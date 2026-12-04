@@ -15,16 +15,16 @@ use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{DimPoint, Fixed, PhysicalRect};
-use potato_bro::data::{CharacterId, WeaponId};
+use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
 use potato_bro::i18n::Lang;
 use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::sim::{Phase, Pickup, PickupKind};
+use potato_bro::sim::{AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, WeaponInst};
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 18] = [
+const SCENES: [&str; 19] = [
     "title",
     "title_records",
     "title_hover",
@@ -41,6 +41,7 @@ const SCENES: [&str; 18] = [
     "levelup",
     "shop",
     "shop_broke",
+    "shop_worst",
     "pause",
     "results",
 ];
@@ -270,6 +271,69 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
             game.buy(0);
             game.toggle_lock(1);
             game.update(|state| state.sim.player.materials = 17);
+        }
+        "shop_worst" => {
+            enter_arena(game);
+            advance_to_phase(app, game, Phase::Shop);
+            game.update(|state| {
+                state.sim.player.materials = 120;
+                // Fill the loadout: the starter plus five more, longest names first.
+                for def in [
+                    WeaponId::ShockArrow,
+                    WeaponId::MultiArrow,
+                    WeaponId::FireStrike,
+                    WeaponId::ShortClub,
+                    WeaponId::HeavyClub,
+                ] {
+                    state.sim.weapons.push(WeaponInst {
+                        def,
+                        tier: 4,
+                        cooldown: Fixed::ZERO,
+                        cooldown_total: Fixed::ONE,
+                        aim: Fixed::ZERO,
+                        swing: Fixed::ZERO,
+                        swing_dir: Fixed::ZERO,
+                        idle_angle: Fixed::ZERO,
+                    });
+                }
+                // One past the model's capacity, so the list is full once the
+                // sell below has synced it.
+                for slot in 0..65usize {
+                    state.sim.items.push(ItemInst {
+                        def: ItemId::ALL[slot % ItemId::ALL.len()],
+                        tier: slot as u8 % 4 + 1,
+                    });
+                }
+                // A boss on the field, so its meter is lit behind the overlay.
+                state.sim.enemies.push(Enemy {
+                    uid: 900_001,
+                    kind: EnemyId::Butcher,
+                    x: Fixed::from_int(200),
+                    y: Fixed::from_int(120),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(200),
+                    max_hp: Fixed::from_int(200),
+                    radius: Fixed::from_int(30),
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: AiState::Idle,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::ZERO,
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 0,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                });
+                state.sim.boss_uid = Some(900_001);
+            });
+            // Selling one item is what syncs the model's item view: 64 remain.
+            game.sell_item(0);
         }
         "shop_broke" => {
             enter_arena(game);

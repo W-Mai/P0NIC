@@ -1,34 +1,68 @@
 //! Shop overlay: four offers (buy / lock), reroll, next wave, and selling
 //! weapons / items.
+//!
+//! The overlay keeps its scrim and centred panel. Every box wears a [`Surface`]
+//! and every label sits in a line box. Widths never come from content: the
+//! panel is fixed, a card's width comes from the panel's content width, and
+//! the owned chips are fixed-width pills laid out in explicit rows, so nothing
+//! can push the panel wider or taller than planned.
 
 use mirui::prelude::*;
-use mirui::ui::widgets::{Button, Text};
+use mirui::ui::widgets::Text;
 
 use crate::i18n;
-use crate::model::{Game, Screen};
+use crate::model::{Game, GameHandle, Screen};
 use crate::sim::Phase;
 use crate::theme;
+use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    BTN_NEUTRAL, BTN_PRIMARY, BTN_QUIET, CARD, CARD_HEAD, CARD_NAME_WRAP, CARD_NOTE, CHIPS, DIM,
-    GRID, PANEL, PANEL_FOOT, PANEL_HEAD, PRICE, SECTION, SECTION_LABEL, STAT_LABEL, STAT_VALUE,
-    TITLE, card_height_when_compact, card_width, control_height, digit_cap, digit_hint, gap,
-    grid_height_when_compact, is_compact, key_cap, offer_grant, offer_grant_stat,
-    offer_grant_value, offer_note, offer_phrase, offer_tier, pad, pick, tier_pips,
+    CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TITLE,
+    card_width, digit_cap, digit_hint, gap, is_compact, key_cap_on_primary, line_box, offer_grant,
+    offer_grant_stat, offer_grant_value, offer_note, offer_phrase, offer_tier, pad, pick,
+    tier_pips, title_size,
 };
 
-/// Offer cards per row. Four abreast on a desktop viewport and at the headless
-/// size, where the offer name wraps to a second line instead of shrinking.
-const PER_ROW: i32 = 4;
-const CARD_H_COMPACT: i32 = 116;
-/// Panel width on a desktop viewport; the compact layout takes the full width.
+/// Panel width on a desktop viewport, padding included; the compact layout
+/// takes the full width.
 const PANEL_W_WIDE: i32 = 1040;
+/// Offer cards per row, at both sizes.
+const PER_ROW: i32 = 4;
+/// Card height at each size: head, name, note, three grant lines, price and
+/// actions on a desktop viewport; name-with-price and actions at the headless
+/// size.
+const CARD_H_COMPACT: i32 = 46;
+const CARD_H_WIDE: i32 = 224;
 /// Longest item modifier list in the data tables.
 const GRANT_ROWS: usize = 3;
+/// Height of a quiet in-card action at the headless size.
+const ACTION_H_COMPACT: i32 = 18;
+/// Owned chips: one fixed width, so a row's extent is known before it is laid
+/// out and the sell label at the row end can never be reached.
+const CHIP_W: i32 = 96;
+const CHIP_H_COMPACT: i32 = 18;
+/// Width of the `+N` chip that stands in for the items left out.
+const MORE_W: i32 = 56;
+/// Items shown per row and in total; the simulation holds up to 64.
+const ITEMS_PER_ROW_WIDE: usize = 8;
+const ITEMS_WIDE: usize = 16;
+const ITEMS_PER_ROW_COMPACT: usize = 3;
+const ITEMS_COMPACT: usize = 5;
+/// Weapon slots, and how many of them share a row at the headless size.
+const WEAPON_SLOTS: usize = 6;
+const WEAPONS_PER_ROW_COMPACT: usize = 3;
+/// Footer buttons. The two are equal on a desktop viewport, so the hint
+/// between them sits on the panel's axis.
+const REROLL_W_COMPACT: i32 = 100;
+const NEXT_W_COMPACT: i32 = 160;
+const FOOT_W_WIDE: i32 = 220;
+const FOOT_H_COMPACT: i32 = 24;
+/// Width of the key-cap column inside the primary button.
+const CAP_SLOT_W: i32 = 46;
 
 #[compose]
 pub fn shop(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        View (
             visible: ${ game.screen() == Screen::Arena && game.hud().phase == Phase::Shop },
             position: Position::Absolute,
             top: 0,
@@ -37,217 +71,439 @@ pub fn shop(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::Center,
+            padding: @width { pad(width, theme::GAP_XS, 0) },
             bg_color: DIM,
             container: true
         ) {
             Column (
-                style: PANEL,
-                container: true,
                 width: @width { pick(width, Dimension::FULL, Dimension::px(PANEL_W_WIDE)) },
-                padding: @width { pad(width, 6, 16) },
-                row_gap: @width { gap(width, 4, 12) },
-                column_gap: @width { gap(width, 4, 12) }
-            ) {
-                Row (style: PANEL_HEAD) {
+                min_width: 0,
+                padding: @width { pad(width, theme::GAP_XS, theme::GAP_LG) },
+                row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
+                column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
+                align: AlignItems::Stretch,
+                container: true
+            ) [
+                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+            ] {
+                // Head. At the headless size the bar at the foot carries the
+                // purse instead, so the offers get the height.
+                Row (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween,
+                    visible: @width { !is_compact(width) }
+                ) {
                     Text (
                         style: TITLE,
-                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                        font_size: @width { title_size(width) },
+                        height: @width { Dimension::px(line_box(title_size(width))) },
                         text: ${ i18n::SHOP }
                     )
-                    Text (
-                        style: PRICE,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        text: ${ format_args!("{} {}", i18n::MATERIALS.get(), game.hud().materials) },
-                        capacity: 48
-                    )
+                    purse (game.clone())
                 }
                 Row (
-                    style: GRID,
-                    container: true,
-                    height: @width { grid_height_when_compact(width, 1, CARD_H_COMPACT) }
+                    width: Dimension::FULL,
+                    gap: theme::GAP_SM,
+                    align: AlignItems::Stretch,
+                    height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+                    container: true
                 ) {
                     walk ${ 0..4usize } with index by index {
                         offer_card (game.clone(), index)
                     }
                 }
-                Row (style: SECTION) {
-                    Text (style: SECTION_LABEL, text: ${ i18n::WEAPON })
-                    Row (style: CHIPS) {
-                        walk ${ 0..6usize } with slot by slot {
-                            sell_weapon_chip (game.clone(), slot)
-                        }
+                Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
+                    Text (
+                        style: SECTION_LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::WEAPON }
+                    )
+                    Column (
+                        grow: 1,
+                        min_width: 0,
+                        row_gap: theme::GAP_XS,
+                        column_gap: theme::GAP_XS,
+                        visible: @width { !is_compact(width) }
+                    ) {
+                        weapon_chip_row (game.clone(), 0, WEAPON_SLOTS)
                     }
-                    Spacer ()
-                    Text (style: SECTION_LABEL, text: ${ i18n::SELL })
-                }
-                Row (style: SECTION, visible: ${ game.items().entries().count() > 0 }) {
-                    Text (style: SECTION_LABEL, text: ${ i18n::ITEM })
-                    Row (style: CHIPS) {
-                        walk ${ 0..game.items().entries().count() } with index by index {
-                            sell_item_chip (game.clone(), index)
-                        }
+                    Column (
+                        grow: 1,
+                        min_width: 0,
+                        row_gap: theme::GAP_XS,
+                        column_gap: theme::GAP_XS,
+                        visible: @width { is_compact(width) }
+                    ) {
+                        weapon_chip_row (game.clone(), 0, WEAPONS_PER_ROW_COMPACT)
+                        weapon_chip_row (game.clone(), WEAPONS_PER_ROW_COMPACT, WEAPON_SLOTS)
                     }
-                    Spacer ()
-                    Text (style: SECTION_LABEL, text: ${ i18n::SELL })
+                    Text (
+                        style: SECTION_LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::SELL }
+                    )
                 }
-                Row (style: PANEL_FOOT) {
-                    Row (gap: theme::GAP_SM, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
+                Row (
+                    width: Dimension::FULL,
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Center,
+                    visible: ${ item_count(&game) > 0 }
+                ) {
+                    Text (
+                        style: SECTION_LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::ITEM }
+                    )
+                    Column (
+                        grow: 1,
+                        min_width: 0,
+                        row_gap: theme::GAP_XS,
+                        column_gap: theme::GAP_XS,
+                        visible: @width { !is_compact(width) }
+                    ) {
+                        item_chip_row (game.clone(), 0, ITEMS_PER_ROW_WIDE, false)
+                        item_chip_row (game.clone(), ITEMS_PER_ROW_WIDE, ITEMS_WIDE, true)
+                    }
+                    Column (
+                        grow: 1,
+                        min_width: 0,
+                        row_gap: theme::GAP_XS,
+                        column_gap: theme::GAP_XS,
+                        visible: @width { is_compact(width) }
+                    ) {
+                        item_chip_row (game.clone(), 0, ITEMS_PER_ROW_COMPACT, false)
+                        item_chip_row (game.clone(), ITEMS_PER_ROW_COMPACT, ITEMS_COMPACT, true)
+                    }
+                    Text (
+                        style: SECTION_LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::SELL }
+                    )
+                }
+                Row (
+                    width: Dimension::FULL,
+                    height: @width { Dimension::px(pick(width, FOOT_H_COMPACT, theme::CONTROL_H)) },
+                    gap: theme::GAP_SM,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::SpaceBetween
+                ) {
+                    Row (align: AlignItems::Center, visible: @width { is_compact(width) }) {
+                        purse (game.clone())
+                    }
+                    reroll_button (game.clone())
+                    Row (align: AlignItems::Center, visible: @width { !is_compact(width) }) {
                         digit_hint (${ i18n::BUY })
                     }
-                    Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-                        Text (
-                            style: PRICE,
-                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                            text_color: ${
-                                if game.hud().materials < game.reroll_cost() {
-                                    ColorToken::Error
-                                } else {
-                                    theme::COIN
-                                }
-                            },
-                            text: ${ format_args!("{}", game.reroll_cost()) },
-                            capacity: 12
-                        )
-                        Button (
-                            style: BTN_NEUTRAL,
-                            height: @width { control_height(width) },
-                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                            padding: @width { Padding::hv_px(pick(width, 6, 12), 0) },
-                            normal_color: ${
-                                if game.hud().materials < game.reroll_cost() {
-                                    theme::CARD_MUTED
-                                } else {
-                                    theme::CARD
-                                }
-                            },
-                            text_color: ${
-                                if game.hud().materials < game.reroll_cost() {
-                                    ColorToken::OnSurfaceVariant
-                                } else {
-                                    ColorToken::OnSurface
-                                }
-                            },
-                            text: ${ i18n::REROLL }
-                        ) on Tap { game.reroll(); }
-                        Button (
-                            style: BTN_PRIMARY,
-                            height: @width { control_height(width) },
-                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                            padding: @width { Padding::hv_px(pick(width, 6, 12), 0) },
-                            text: ${ i18n::NEXT_WAVE }
-                        ) on Tap { game.next_wave(); }
-                        key_cap ("Enter")
-                    }
+                    next_wave_button (game.clone())
                 }
             }
         }
     }
 }
 
-/// One shop offer: tier accent, tier pips, key cap, name, flavour line, what
-/// it grants, the price and the buy / lock actions.
+/// Items the model holds, however many the simulation carries.
+fn item_count(game: &GameHandle) -> usize {
+    game.items().entries().count()
+}
+
+/// The purse: the materials figure in coin colour.
+#[compose]
+fn purse(game: model!(Game)) -> Entity {
+    ui! {
+        Text (
+            style: FIGURE,
+            text_color: theme::COIN,
+            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
+            height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE))) },
+            text: ${ format_args!("{} {}", i18n::MATERIALS.get(), game.hud().materials) },
+            capacity: 48
+        )
+    }
+}
+
+/// One shop offer. The skin follows the offer: muted once sold, plain while
+/// locked, otherwise rarity edged in its tier. The fixed-size holder carries
+/// every variant, and the visible one owns the card's body.
 #[compose]
 fn offer_card(game: model!(Game), index: usize) -> Entity {
     ui! {
-        Column (
-            style: CARD,
+        View (
             width: @width { card_width(width, PER_ROW) },
-            height: @width { card_height_when_compact(width, CARD_H_COMPACT) },
-            padding: @width { pad(width, 4, 8) },
-            row_gap: @width { gap(width, 2, 4) },
-            column_gap: @width { gap(width, 2, 4) },
-            border_color: ${ if game.offers()[index].sold { theme::EDGE_SOFT } else { theme::tier(offer_tier(game.offers()[index])) } },
-            bg_color: ${ if game.offers()[index].sold { theme::CARD_MUTED } else { theme::CARD } }
+            min_width: 0,
+            height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) }
         ) {
-            Row (style: CARD_HEAD) {
+            View (
+                visible: ${ game.offers()[index].sold },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
+            ] {
+                offer_body (game.clone(), index)
+            }
+            View (
+                visible: ${ !game.offers()[index].sold && game.offers()[index].locked },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Card, accent: ColorToken::Primary },
+            ] {
+                offer_body (game.clone(), index)
+            }
+            View (
+                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) <= 1 },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Rarity, accent: theme::TIER[0] },
+            ] {
+                offer_body (game.clone(), index)
+            }
+            View (
+                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) == 2 },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Rarity, accent: theme::TIER[1] },
+            ] {
+                offer_body (game.clone(), index)
+            }
+            View (
+                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) == 3 },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Rarity, accent: theme::TIER[2] },
+            ] {
+                offer_body (game.clone(), index)
+            }
+            View (
+                visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) >= 4 },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Rarity, accent: theme::TIER[3] },
+            ] {
+                offer_body (game.clone(), index)
+            }
+        }
+    }
+}
+
+/// What an offer card shows: tier pips, key cap, name, flavour line, what it
+/// grants, the price and the buy / lock actions. At the headless size the
+/// price shares the name's line and the rest is dropped.
+#[compose]
+fn offer_body(game: model!(Game), index: usize) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
+            row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+            column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+            align: AlignItems::Stretch
+        ) {
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                visible: @width { !is_compact(width) }
+            ) {
                 tier_pips (${ offer_tier(game.offers()[index]) })
                 digit_cap (index as u8 + 1)
             }
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                visible: @width { is_compact(width) }
+            ) {
+                Text (
+                    grow: 1,
+                    min_width: 0,
+                    style: CARD_NAME,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ offer_phrase(game.offers()[index]) }
+                )
+                price (game.clone(), index)
+            }
             Text (
-                style: CARD_NAME_WRAP,
-                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                style: CARD_NAME,
+                font_size: theme::TEXT_BODY,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                visible: @width { !is_compact(width) },
                 text: ${ offer_phrase(game.offers()[index]) }
             )
             Text (
                 style: CARD_NOTE,
                 visible: @width { !is_compact(width) },
+                height: Dimension::px(line_box(theme::TEXT_CAPTION) * 2),
                 text: ${ offer_note(game.offers()[index]) }
             )
-            Row (
-                width: Dimension::FULL,
-                align: AlignItems::Center,
-                visible: ${ offer_grant(game.offers()[index], 0).is_some() }
-            ) {
-                Text (
-                    style: STAT_LABEL,
-                    text: ${ i18n::phrase(offer_grant_stat(game.offers()[index], 0).meta().name) }
-                )
-                Text (
-                    style: STAT_VALUE,
-                    text: ${ format_args!("{}", offer_grant_value(game.offers()[index], 0)) },
-                    capacity: 8
-                )
-            }
-            Column (width: Dimension::FULL, gap: 2, visible: @width { !is_compact(width) }) {
-                walk ${ 1..GRANT_ROWS } with row by row {
-                    Row (
-                        width: Dimension::FULL,
-                        align: AlignItems::Center,
-                        visible: ${ offer_grant(game.offers()[index], row).is_some() }
-                    ) {
-                        Text (
-                            style: STAT_LABEL,
-                            text: ${ i18n::phrase(offer_grant_stat(game.offers()[index], row).meta().name) }
-                        )
-                        Text (
-                            style: STAT_VALUE,
-                            text: ${ format_args!("{}", offer_grant_value(game.offers()[index], row)) },
-                            capacity: 8
-                        )
-                    }
+            Column (width: Dimension::FULL, visible: @width { !is_compact(width) }) {
+                walk ${ 0..GRANT_ROWS } with row by row {
+                    grant_row (game.clone(), index, row)
                 }
             }
+            Row (
+                width: Dimension::FULL,
+                justify: JustifyContent::Center,
+                visible: @width { !is_compact(width) }
+            ) {
+                price (game.clone(), index)
+            }
+            View (grow: 1, visible: @width { !is_compact(width) })
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
+                View (
+                    grow: 1,
+                    min_width: 0,
+                    height: @width { Dimension::px(pick(width, ACTION_H_COMPACT, theme::CONTROL_H_QUIET)) },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                ] on Tap { game.buy(index); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ if game.offers()[index].sold { i18n::SOLD } else { i18n::BUY } }
+                    )
+                }
+                View (
+                    grow: 1,
+                    min_width: 0,
+                    height: @width { Dimension::px(pick(width, ACTION_H_COMPACT, theme::CONTROL_H_QUIET)) },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                ] on Tap { game.toggle_lock(index); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ if game.offers()[index].locked { i18n::LOCKED } else { i18n::LOCK } }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// One line of what an offer grants: the stat's name and its figure.
+#[compose]
+fn grant_row(game: model!(Game), index: usize, row: usize) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            align: AlignItems::Center,
+            visible: ${ offer_grant(game.offers()[index], row).is_some() }
+        ) {
             Text (
-                style: PRICE,
-                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                text_color: ${
-                    if game.offers()[index].sold { theme::EDGE }
-                    else if game.hud().materials < game.offers()[index].price { ColorToken::Error }
-                    else { theme::COIN }
-                },
-                text: ${ format_args!("{}", game.offers()[index].price) },
-                capacity: 12
+                style: STAT_LABEL,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(offer_grant_stat(game.offers()[index], row).meta().name) }
             )
-            Button (
-                style: BTN_PRIMARY,
-                width: Dimension::FULL,
-                height: @width { pick(width, 18, 28) },
-                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                padding: @width { Padding::hv_px(pick(width, 4, 12), 0) },
-                normal_color: ${
-                    if game.offers()[index].sold || game.hud().materials < game.offers()[index].price {
-                        theme::CARD_MUTED
-                    } else {
-                        ColorToken::Primary
-                    }
-                },
-                text_color: ${
-                    if game.offers()[index].sold || game.hud().materials < game.offers()[index].price {
-                        ColorToken::OnSurfaceVariant
-                    } else {
-                        ColorToken::OnPrimary
-                    }
-                },
-                text: ${ if game.offers()[index].sold { i18n::SOLD } else { i18n::BUY } }
-            ) on Tap { game.buy(index); }
-            Button (
-                style: BTN_QUIET,
-                width: Dimension::FULL,
-                height: @width { pick(width, 14, 24) },
-                normal_color: ${ if game.offers()[index].locked { ColorToken::Tertiary } else { theme::CARD_MUTED } },
-                text_color: ${ if game.offers()[index].locked { ColorToken::OnTertiary } else { ColorToken::OnSurfaceVariant } },
-                text: ${ if game.offers()[index].locked { i18n::LOCKED } else { i18n::LOCK } }
-            ) on Tap { game.toggle_lock(index); }
+            Text (
+                style: STAT_VALUE,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ format_args!("{}", offer_grant_value(game.offers()[index], row)) },
+                capacity: 8
+            )
+        }
+    }
+}
+
+/// The offer's price: dim once sold, red while it is out of reach, gold
+/// otherwise.
+#[compose]
+fn price(game: model!(Game), index: usize) -> Entity {
+    ui! {
+        Text (
+            style: LABEL,
+            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+            height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+            text_color: ${
+                if game.offers()[index].sold { theme::EDGE }
+                else if game.hud().materials < game.offers()[index].price { ColorToken::Error }
+                else { theme::COIN }
+            },
+            text: ${ format_args!("{}", game.offers()[index].price) },
+            capacity: 12
+        )
+    }
+}
+
+/// One row of owned weapons, `start..end` of the loadout.
+#[compose]
+fn weapon_chip_row(game: model!(Game), start: usize, end: usize) -> Entity {
+    ui! {
+        Row (
+            gap: theme::GAP_XS,
+            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, theme::CONTROL_H_QUIET)) },
+            align: AlignItems::Center,
+            visible: ${ game.weapon_count() as usize > start }
+        ) {
+            walk ${ start..end.min(game.weapon_count() as usize) } with slot by slot {
+                sell_weapon_chip (game.clone(), slot)
+            }
+        }
+    }
+}
+
+/// One row of owned items, `start..end` of what the model holds. The last row
+/// of a layout closes with the `+N` chip when items are left out; it rides the
+/// walk so it lands after the chips rather than before them.
+#[compose]
+fn item_chip_row(game: model!(Game), start: usize, end: usize, last: bool) -> Entity {
+    ui! {
+        Row (
+            gap: theme::GAP_XS,
+            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, theme::CONTROL_H_QUIET)) },
+            align: AlignItems::Center,
+            visible: ${ item_count(&game) > start }
+        ) {
+            walk ${ start..(end + 1).min(item_count(&game)) } with index by index {
+                View (
+                    visible: ${ index < end },
+                    width: Dimension::px(CHIP_W),
+                    height: Dimension::FULL,
+                    padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                ] on Tap { game.sell_item(index); } {
+                    Text (
+                        style: CARD_NAME,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ game.items().get(index).map(|item| i18n::phrase(item.def().def().name)).unwrap_or(i18n::SELL) }
+                    )
+                }
+                View (
+                    visible: ${ last && index >= end && item_count(&game) > end },
+                    width: Dimension::px(MORE_W),
+                    height: Dimension::FULL,
+                    padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ format_args!("+{}", item_count(&game).saturating_sub(end)) },
+                        capacity: 8
+                    )
+                }
+            }
         }
     }
 }
@@ -256,23 +512,118 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
 #[compose]
 fn sell_weapon_chip(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        Button (
-            style: BTN_QUIET,
-            height: 22,
+        View (
             visible: ${ (slot as u32) < game.weapon_count() },
-            text: ${ i18n::phrase(game.weapons()[slot].def.def().name) }
-        ) on Tap { game.sell_weapon(slot); }
+            width: Dimension::px(CHIP_W),
+            height: Dimension::FULL,
+            padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+        ] on Tap { game.sell_weapon(slot); } {
+            Text (
+                style: CARD_NAME,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(game.weapons()[slot].def.def().name) }
+            )
+        }
     }
 }
 
-/// Loadout item chip; tapping it sells the item.
+/// Reroll with its cost. The skin follows the purse: secondary while the cost
+/// is in reach, quiet once it is not.
 #[compose]
-fn sell_item_chip(game: model!(Game), index: usize) -> Entity {
+fn reroll_button(game: model!(Game)) -> Entity {
     ui! {
-        Button (
-            style: BTN_QUIET,
-            height: 22,
-            text: ${ game.items().get(index).map(|item| i18n::phrase(item.def().def().name)).unwrap_or(i18n::SELL) }
-        ) on Tap { game.sell_item(index); }
+        View (
+            width: @width { Dimension::px(pick(width, REROLL_W_COMPACT, FOOT_W_WIDE)) },
+            height: @width { Dimension::px(pick(width, FOOT_H_COMPACT, theme::CONTROL_H)) }
+        ) {
+            View (
+                visible: ${ game.hud().materials >= game.reroll_cost() },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+            ] on Tap { game.reroll(); } {
+                reroll_label (game.clone())
+            }
+            View (
+                visible: ${ game.hud().materials < game.reroll_cost() },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            ] on Tap { game.reroll(); } {
+                reroll_label (game.clone())
+            }
+        }
+    }
+}
+
+#[compose]
+fn reroll_label(game: model!(Game)) -> Entity {
+    ui! {
+        Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+            Text (
+                style: LABEL,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+                text: ${ i18n::REROLL }
+            )
+            Text (
+                style: LABEL,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+                text_color: ${
+                    if game.hud().materials < game.reroll_cost() { ColorToken::Error } else { theme::COIN }
+                },
+                text: ${ format_args!("{}", game.reroll_cost()) },
+                capacity: 12
+            )
+        }
+    }
+}
+
+/// Next wave, with its key cap inside the button so the label stays on the
+/// button's own axis.
+#[compose]
+fn next_wave_button(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            width: @width { Dimension::px(pick(width, NEXT_W_COMPACT, FOOT_W_WIDE)) },
+            height: @width { Dimension::px(pick(width, FOOT_H_COMPACT, theme::CONTROL_H)) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+        ] on Tap { game.next_wave(); } {
+            Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
+                View (width: Dimension::px(CAP_SLOT_W), height: Dimension::px(1))
+                Text (
+                    grow: 1,
+                    min_width: 0,
+                    style: LABEL,
+                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+                    text_color: ColorToken::OnPrimary,
+                    text: ${ i18n::NEXT_WAVE }
+                )
+                View (
+                    width: Dimension::px(CAP_SLOT_W),
+                    height: Dimension::px(20),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    key_cap_on_primary ("Enter")
+                }
+            }
+        }
     }
 }
