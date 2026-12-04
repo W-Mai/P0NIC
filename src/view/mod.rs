@@ -2,6 +2,7 @@
 //! them over a full-resolution vector ground, with vector effects on top.
 
 pub mod arena;
+pub mod menu;
 pub mod models;
 
 pub use arena::Fx;

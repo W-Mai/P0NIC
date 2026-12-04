@@ -69,6 +69,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     let game = app.add_model(Game::new(locale, save)).finish();
 
     view::arena::install(app, &game);
+    view::menu::install(app, &game);
     app.with_widget(ui::surface::paint_surface::view());
     app.with_widget(ui::surface::paint_backdrop::view());
     app.with_widget(ui::live::paint_pulse::view());

@@ -26,6 +26,7 @@ use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap_on_primary,
     line_box, pad, pick, ratio,
 };
+use crate::view::menu::menu_stage;
 
 /// Waves a run can reach: a record tile's bar is full at this wave.
 const FINAL_WAVE: i32 = 20;
@@ -63,6 +64,7 @@ pub fn title(game: model!(Game)) -> Entity {
             ) [
                 Backdrop { glow: true, game: game.clone() },
             ]
+            menu_stage (game.clone())
             Column (
                 width: Dimension::FULL,
                 height: Dimension::FULL,

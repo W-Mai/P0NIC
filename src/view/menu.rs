@@ -1,0 +1,720 @@
+//! Title-screen voxel stage: the whole cast stands around the title panel.
+//!
+//! Ten heroes crowd the ground either side of the panel and four enemies prowl
+//! the far ground behind it. Every one of them breathes, turns to the pointer
+//! and hops when the logo is kicked, while a slow camera sway keeps the ground
+//! moving. The members only exist while the title screen is up, so any other
+//! screen pays nothing for the stage.
+//!
+//! The cast is authored against a fixed world width ([`WORLD_WIDTH`]) and the
+//! camera scale adapts to the viewport, so the layout holds from the 400x225
+//! headless size up to a desktop window; a compact viewport drops the slots
+//! that would not fit.
+
+use core::cell::RefCell;
+
+use mirui::core::model::ModelHandle;
+use mirui::prelude::*;
+use mirui::ui::{ComputedRect, IgnoreHitTest};
+use mirui_sprite_stack::{
+    Camera, Geometry, Pose, StackStage, StackStageCommands, StackStageHandle, StackViewport,
+    StackVisual,
+};
+
+use crate::data::{CharacterId, EnemyId};
+use crate::model::{Game, GameHandle, Screen};
+use crate::ui::widgets::is_compact;
+use crate::view::arena::camera::{self, project, project_camera_space, visible_half};
+use crate::view::arena::paint::ArenaPainter;
+use crate::view::arena::stage::facing_yaw;
+use crate::view::models::{self, ModelKind};
+
+/// Stage members the title cast may hold at once.
+const STAGE_CAPACITY: usize = 16;
+/// Slots in [`SLOTS`].
+const SLOT_COUNT: usize = 14;
+/// World width the camera frames. The layout is authored against it and the
+/// camera scale is derived from it, so the cast keeps its place at any size.
+const WORLD_WIDTH: i32 = 356;
+/// Depth the layout is authored against, in world units either side of the
+/// camera: a viewport that shows less squeezes the far rows in.
+const LAYOUT_DEPTH: i32 = 189;
+/// Camera tilt: low enough that the cast reads as standing on the ground.
+const PITCH_DEG: i32 = 32;
+/// Camera sway amplitude and period: a slow drift, never a swing. A compact
+/// viewport halves it, because the cast stands much closer to the panel there.
+const SWAY_DEG: i32 = 8;
+const SWAY_COMPACT_DEG: i32 = 4;
+const SWAY_PERIOD_MS: u64 = 10_000;
+/// Idle breathing: one vertical cycle per period.
+const BREATH_PERIOD_MS: u64 = 2_600;
+/// Enemy patrol: one pass across the far ground per period.
+const WANDER_PERIOD_MS: u64 = 7_400;
+/// Logo kick: one hop, then a small settle. Each slot lags the last a little.
+const HOP_MS: u64 = 420;
+const SETTLE_MS: u64 = 260;
+const HOP_HEIGHT: i32 = 13;
+const HOP_STAGGER_MS: u64 = 18;
+/// How close the pointer has to come before a skittish enemy backs off, and
+/// how far it backs off.
+const RECOIL_REACH: i32 = 72;
+const RECOIL_PUSH: i32 = 14;
+/// Turning toward the pointer: time constant and top rate, per millisecond.
+const TURN_TAU_MS: i32 = 140;
+const TURN_RATE: i32 = 6;
+/// Ground shadows: a wide soft disc and a darker core inside it.
+const SHADOW_SOFT: Color = Color::rgba(8, 6, 14, 46);
+const SHADOW_CORE: Color = Color::rgba(8, 6, 14, 62);
+
+/// One cast member: what it is and where it stands.
+struct Slot {
+    kind: ModelKind,
+    /// Ground position in the wide layout, in world units (x right, z away).
+    wide: [i32; 2],
+    /// Ground position on a compact viewport, or `None` when the slot is
+    /// dropped there to keep the cast clear of the panel.
+    compact: Option<[i32; 2]>,
+    /// Breathing and patrol phase, in milliseconds.
+    phase_ms: i32,
+    /// Patrol amplitude along x, in world units; zero stands still.
+    wander: i32,
+    /// Whether a nearby pointer makes it back away.
+    skittish: bool,
+}
+
+/// The cast: five heroes either side of the panel, four enemies behind it.
+const SLOTS: [Slot; SLOT_COUNT] = [
+    Slot {
+        kind: ModelKind::Player(CharacterId::Allrounder),
+        wide: [-160, -34],
+        compact: Some([-106, -149]),
+        phase_ms: 0,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Mage),
+        wide: [-130, -34],
+        compact: Some([-72, -149]),
+        phase_ms: 410,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Ranger),
+        wide: [-100, -34],
+        compact: None,
+        phase_ms: 830,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Tank),
+        wide: [-145, 34],
+        compact: None,
+        phase_ms: 1_240,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Healer),
+        wide: [-115, 34],
+        compact: None,
+        phase_ms: 1_650,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Warrior),
+        wide: [100, -34],
+        compact: Some([72, -149]),
+        phase_ms: 260,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Assassin),
+        wide: [130, -34],
+        compact: Some([106, -149]),
+        phase_ms: 690,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Hunter),
+        wide: [160, -34],
+        compact: None,
+        phase_ms: 1_100,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Guardian),
+        wide: [115, 34],
+        compact: None,
+        phase_ms: 1_520,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Player(CharacterId::Engineer),
+        wide: [145, 34],
+        compact: None,
+        phase_ms: 1_930,
+        wander: 0,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Chaser),
+        wide: [-118, 118],
+        compact: Some([-140, -149]),
+        phase_ms: 300,
+        wander: 22,
+        skittish: true,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Wraith),
+        wide: [-38, 132],
+        compact: Some([140, -149]),
+        phase_ms: 1_700,
+        wander: 30,
+        skittish: true,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Exploder),
+        wide: [36, 132],
+        compact: None,
+        phase_ms: 2_400,
+        wander: 26,
+        skittish: true,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Tyrant),
+        wide: [122, 116],
+        compact: None,
+        phase_ms: 900,
+        wander: 8,
+        skittish: false,
+    },
+];
+
+/// Everything the stage draws from: the camera, the layout in use and the eased
+/// per-slot state. Written once per tick by [`reconcile`] and read by the member
+/// visuals and the shadow view, so both always agree.
+struct Cast {
+    camera: Camera,
+    /// Widget pixels per frame pixel, used to turn the pointer back into world
+    /// units and to size the ground shadows.
+    frame_scale: Fixed,
+    /// How much of the layout's depth the viewport can show, at most one.
+    depth_fit: Fixed,
+    compact: bool,
+    /// Slots currently on stage.
+    live: [bool; SLOT_COUNT],
+    /// Eased facing per slot, in sim radians (0 = +x, 90 degrees = +z).
+    facing: [Fixed; SLOT_COUNT],
+    /// Eased back-off per slot, in world units.
+    recoil: [[Fixed; 2]; SLOT_COUNT],
+    last_ms: u64,
+}
+
+impl Cast {
+    const fn new() -> Self {
+        Self {
+            camera: Camera {
+                center: [Fixed::ZERO; 3],
+                yaw: Fixed::ZERO,
+                pitch: Fixed::from_int(PITCH_DEG),
+                scale: Fixed::ONE,
+                focal_distance: None,
+                range: Fixed::from_int(460),
+            },
+            frame_scale: Fixed::ONE,
+            depth_fit: Fixed::ONE,
+            compact: false,
+            live: [false; SLOT_COUNT],
+            facing: [Fixed::ZERO; SLOT_COUNT],
+            recoil: [[Fixed::ZERO; 2]; SLOT_COUNT],
+            last_ms: 0,
+        }
+    }
+
+    /// Advance the eased state one tick and return the slots that should be on
+    /// stage.
+    fn step(
+        &mut self,
+        clock_ms: u64,
+        rect: Rect,
+        pointer: [Fixed; 2],
+        present: bool,
+        on_title: bool,
+    ) -> [bool; SLOT_COUNT] {
+        let dt = clock_ms.saturating_sub(self.last_ms).min(64) as i32;
+        self.last_ms = clock_ms;
+        let (width, height, frame_scale) = frame_of(rect);
+        self.frame_scale = frame_scale;
+        self.compact = is_compact(rect.w);
+        // The integer-resolution frame may be larger than the surface, so the
+        // camera frames the part of it that can actually be seen.
+        let visible = (
+            width.min(rect.w / frame_scale),
+            height.min(rect.h / frame_scale),
+        );
+        self.camera = camera_for(visible.0, clock_ms, self.compact);
+        self.depth_fit = (visible.1
+            / (self.camera.scale * 2 * Fixed::sin_deg(self.camera.pitch))
+            / Fixed::from_int(LAYOUT_DEPTH))
+        .min(Fixed::ONE);
+        let ground = present.then(|| pointer_ground(self.camera, rect, frame_scale, pointer));
+        let mut desired = [false; SLOT_COUNT];
+        for slot in 0..SLOT_COUNT {
+            let spec = &SLOTS[slot];
+            let [x, z] = ground_of(slot, clock_ms, self.compact, self.depth_fit);
+            let (x, z) = (x + self.recoil[slot][0], z + self.recoil[slot][1]);
+            let target = match ground {
+                Some(point) if point[0] != x || point[1] != z => {
+                    Fixed::atan2(point[1] - z, point[0] - x)
+                }
+                _ => default_facing(slot),
+            };
+            let delta = wrap_pi(target - self.facing[slot]);
+            let top = Fixed::from_ratio(dt * TURN_RATE, 1_000);
+            let step = (delta * Fixed::from_ratio(dt, TURN_TAU_MS)).clamp(-top, top);
+            self.facing[slot] = wrap_pi(self.facing[slot] + step);
+            self.recoil[slot] = recoil_target(spec, self.recoil[slot], ground, x, z, dt);
+            desired[slot] = on_title && (!self.compact || spec.compact.is_some());
+        }
+        self.live = desired;
+        desired
+    }
+}
+
+thread_local! {
+    static CAST: RefCell<Cast> = const { RefCell::new(Cast::new()) };
+    static STAGE: RefCell<Option<StackStageHandle>> = const { RefCell::new(None) };
+}
+
+/// Register the title stage: its own `StackStage`, the shadow view and the
+/// system that keeps the cast in step with the title screen.
+///
+/// Without this the stage still composes — it simply has no members.
+pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandle) {
+    let stage = app.add_model(StackStage::bounded(STAGE_CAPACITY)).finish();
+    STAGE.with(|slot| *slot.borrow_mut() = Some(stage));
+    app.with_widget(paint_shadows::view());
+    app.add_system(reconcile::system(game.clone()));
+}
+
+/// The title screen's voxel stage: ground shadows, then the voxel cast over
+/// them. Transparent, so the title backdrop shows through, and it never takes
+/// input.
+#[compose]
+pub fn menu_stage(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            visible: ${ game.screen() == Screen::Title }
+        ) [IgnoreHitTest] {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                MenuShadows { game: game.clone() },
+            ]
+            StackViewport (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                stage: ${ stage_handle(&game) },
+                camera: ${ stage_camera(&game) },
+                resolution: camera::resolution()
+            )
+        }
+    }
+}
+
+/// Marks a stage member and the slot it plays.
+#[component]
+struct MenuMember {
+    slot: u8,
+}
+
+/// Keeps the cast in step with the title screen: eases every facing, decides
+/// which slots belong on stage and spawns or despawns to match. Nothing is
+/// allocated once the set has settled.
+#[system(order = Normal)]
+fn reconcile(
+    game: model!(Game),
+    views: query!(MenuShadows, ComputedRect),
+    members: query!(Entity, MenuMember, StackVisual),
+    commands: commands!(),
+) {
+    let Some((_, computed)) = views.into_iter().next() else {
+        return;
+    };
+    let rect = computed.0;
+    let (clock_ms, on_title, pointer, present) = game.read(|state| {
+        (
+            state.clock_ms,
+            state.screen == Screen::Title,
+            state.input.pointer,
+            state.input.pointer_present,
+        )
+    });
+    let desired = CAST.with(|cast| {
+        cast.borrow_mut()
+            .step(clock_ms, rect, pointer, present, on_title)
+    });
+    let mut mounted = 0u32;
+    for (entity, member, _) in members {
+        let slot = usize::from(member.slot);
+        if slot < SLOT_COUNT && desired[slot] {
+            mounted |= 1 << slot;
+        } else {
+            commands.despawn(entity);
+        }
+    }
+    let stage = stage_handle(game);
+    for (slot, &wanted) in desired.iter().enumerate() {
+        if wanted && mounted & (1 << slot) == 0 {
+            commands.stage(&stage).spawn(
+                MenuMember { slot: slot as u8 },
+                StackVisual::from_model(game, move |handle| {
+                    handle.revision();
+                    handle.read(|state| member_visual(state, slot))
+                }),
+            );
+        }
+    }
+}
+
+/// Soft ground shadows, painted under the stage.
+#[component]
+pub struct MenuShadows {
+    pub game: model!(Game),
+}
+
+#[view(component = MenuShadows, invalidation = Visual)]
+pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint!()) {
+    let rect = paint.rect();
+    let (camera, frame_scale, depth_fit, compact, live) = CAST.with(|cast| {
+        let cast = cast.borrow();
+        (
+            cast.camera,
+            cast.frame_scale,
+            cast.depth_fit,
+            cast.compact,
+            cast.live,
+        )
+    });
+    let px_per_unit = camera.scale * frame_scale;
+    let squash = Fixed::sin_deg(camera.pitch);
+    let mut painter = ArenaPainter::new(paint);
+    for slot in 0..SLOT_COUNT {
+        if !live[slot] {
+            continue;
+        }
+        let model = models::model(SLOTS[slot].kind);
+        let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit);
+        let Some(feet) = project(camera, rect, [x, Fixed::ZERO, z]) else {
+            continue;
+        };
+        // A hop lifts the body off the ground, so its shadow shrinks and fades.
+        let lift = hop(game.clock_ms, game.logo_kick_ms, slot);
+        let shrink = Fixed::ONE - (lift / Fixed::from_int(48)).clamp(Fixed::ZERO, Fixed::ONE) / 2;
+        let rx = model.radius * px_per_unit * shrink;
+        let ry = rx * squash;
+        painter.ellipse(feet, rx, ry, SHADOW_SOFT);
+        painter.ellipse(feet, rx * 3 / 4, ry * 3 / 4, SHADOW_CORE);
+    }
+}
+
+fn stage_handle(game: &GameHandle) -> StackStageHandle {
+    let _ = game.revision();
+    STAGE
+        .with(|slot| slot.borrow().clone())
+        .unwrap_or_else(|| game.stage())
+}
+
+fn stage_camera(game: &GameHandle) -> Camera {
+    let _ = game.revision();
+    CAST.with(|cast| cast.borrow().camera)
+}
+
+fn member_visual(game: &Game, slot: usize) -> StackVisual {
+    let model = models::model(SLOTS[slot].kind);
+    let (compact, depth_fit, facing, recoil) = CAST.with(|cast| {
+        let cast = cast.borrow();
+        (
+            cast.compact,
+            cast.depth_fit,
+            cast.facing[slot],
+            cast.recoil[slot],
+        )
+    });
+    let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit);
+    let lift = breath(game.clock_ms, &SLOTS[slot]) + hop(game.clock_ms, game.logo_kick_ms, slot);
+    StackVisual::new(Geometry::Sampled(model.stack)).at(Pose {
+        position: [x + recoil[0], lift, z + recoil[1]],
+        yaw: facing_yaw(facing),
+        pitch: Fixed::ZERO,
+        roll: Fixed::ZERO,
+    })
+}
+
+/// Where a slot stands: its home in the current layout plus its patrol.
+fn ground_of(slot: usize, clock_ms: u64, compact: bool, depth_fit: Fixed) -> [Fixed; 2] {
+    let spec = &SLOTS[slot];
+    let home = match (compact, spec.compact) {
+        (true, Some(compact)) => compact,
+        _ => spec.wide,
+    };
+    let patrol = if spec.wander == 0 {
+        Fixed::ZERO
+    } else {
+        let phase = (clock_ms + spec.phase_ms as u64 * 3) % WANDER_PERIOD_MS;
+        Fixed::sin_deg(Fixed::from_ratio(
+            phase as i32 * 360,
+            WANDER_PERIOD_MS as i32,
+        )) * Fixed::from_int(spec.wander)
+    };
+    [
+        Fixed::from_int(home[0]) + patrol,
+        Fixed::from_int(home[1]) * depth_fit,
+    ]
+}
+
+fn breath(clock_ms: u64, spec: &Slot) -> Fixed {
+    let phase = (clock_ms + spec.phase_ms as u64) % BREATH_PERIOD_MS;
+    Fixed::sin_deg(Fixed::from_ratio(
+        phase as i32 * 360,
+        BREATH_PERIOD_MS as i32,
+    )) * Fixed::from_ratio(3, 2)
+}
+
+/// The logo kick: one hop, then a small settle. Each slot lags the last.
+fn hop(clock_ms: u64, kick_ms: u64, slot: usize) -> Fixed {
+    if kick_ms == 0 {
+        return Fixed::ZERO;
+    }
+    let since = clock_ms.saturating_sub(kick_ms + slot as u64 % 5 * HOP_STAGGER_MS);
+    let (span, height) = if since < HOP_MS {
+        (since, HOP_HEIGHT)
+    } else if since < HOP_MS + SETTLE_MS {
+        (since - HOP_MS, HOP_HEIGHT / 4)
+    } else {
+        return Fixed::ZERO;
+    };
+    let limit = if since < HOP_MS { HOP_MS } else { SETTLE_MS };
+    let u = Fixed::from_ratio(span as i32, limit as i32);
+    Fixed::from_int(height) * Fixed::from_int(4) * u * (Fixed::ONE - u)
+}
+
+/// The camera: one world width framed at any viewport size, a low tilt and a
+/// slow sway around the cast.
+fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool) -> Camera {
+    let phase = (clock_ms % SWAY_PERIOD_MS) as i32 * 360;
+    let sway = if compact { SWAY_COMPACT_DEG } else { SWAY_DEG };
+    Camera {
+        center: [Fixed::ZERO; 3],
+        yaw: Fixed::sin_deg(Fixed::from_ratio(phase, SWAY_PERIOD_MS as i32))
+            * Fixed::from_int(sway),
+        pitch: Fixed::from_int(PITCH_DEG),
+        scale: visible_width / Fixed::from_int(WORLD_WIDTH),
+        focal_distance: None,
+        range: Fixed::from_int(460),
+    }
+}
+
+/// Frame geometry for a viewport, read back through the shared projection so
+/// the stage never re-derives the resolution placement: the frame size in frame
+/// pixels, and how many widget pixels one frame pixel covers.
+fn frame_of(rect: Rect) -> (Fixed, Fixed, Fixed) {
+    let probe = Camera {
+        scale: Fixed::ONE,
+        ..Camera::default()
+    };
+    let half = visible_half(probe, rect);
+    let scale = project_camera_space(probe, rect, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO)
+        .map(|(_, scale)| scale)
+        .unwrap_or(Fixed::ONE);
+    (
+        half[0] * 2,
+        half[1] * 2 * Fixed::sin_deg(probe.pitch),
+        scale,
+    )
+}
+
+/// The pointer's point on the ground plane, in world units.
+fn pointer_ground(
+    camera: Camera,
+    rect: Rect,
+    frame_scale: Fixed,
+    pointer: [Fixed; 2],
+) -> [Fixed; 2] {
+    let px_per_unit = camera.scale * frame_scale;
+    let right = (pointer[0] - rect.x - rect.w / 2) / px_per_unit;
+    let forward =
+        -(pointer[1] - rect.y - rect.h / 2) / (px_per_unit * Fixed::sin_deg(camera.pitch));
+    let (sin, cos) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
+    [right * cos + forward * sin, -right * sin + forward * cos]
+}
+
+/// Where a skittish slot wants to stand: pushed directly away from a pointer
+/// that has come within reach, eased toward it.
+fn recoil_target(
+    spec: &Slot,
+    current: [Fixed; 2],
+    ground: Option<[Fixed; 2]>,
+    x: Fixed,
+    z: Fixed,
+    dt: i32,
+) -> [Fixed; 2] {
+    let mut goal = [Fixed::ZERO; 2];
+    if spec.skittish
+        && let Some(point) = ground
+    {
+        let (dx, dz) = (x - point[0], z - point[1]);
+        let distance = (dx * dx + dz * dz).sqrt();
+        let reach = Fixed::from_int(RECOIL_REACH);
+        if distance < reach && distance > Fixed::ONE {
+            let push = (reach - distance) / reach * Fixed::from_int(RECOIL_PUSH);
+            goal = [dx / distance * push, dz / distance * push];
+        }
+    }
+    let ease = Fixed::from_ratio(dt, 160);
+    [
+        current[0] + (goal[0] - current[0]) * ease,
+        current[1] + (goal[1] - current[1]) * ease,
+    ]
+}
+
+/// Without a pointer the cast faces the viewer, turned a little toward the
+/// panel in the middle.
+fn default_facing(slot: usize) -> Fixed {
+    let inward = if SLOTS[slot].wide[0] < 0 { 1 } else { -1 };
+    Fixed::atan2(Fixed::from_int(-4), Fixed::from_int(inward))
+}
+
+/// Fold an angle into (-pi, pi].
+fn wrap_pi(mut angle: Fixed) -> Fixed {
+    let turn = Fixed::PI * 2;
+    while angle > Fixed::PI {
+        angle -= turn;
+    }
+    while angle < -Fixed::PI {
+        angle += turn;
+    }
+    angle
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(width: i32, height: i32) -> Rect {
+        Rect::new(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(width),
+            Fixed::from_int(height),
+        )
+    }
+
+    /// The camera for a viewport, framed the way the stage frames it.
+    fn framed(rect: Rect, clock_ms: u64) -> Camera {
+        let (width, _height, scale) = frame_of(rect);
+        camera_for(width.min(rect.w / scale), clock_ms, is_compact(rect.w))
+    }
+
+    /// Every slot that belongs on a viewport stands inside it, at rest and at
+    /// both ends of the camera sway.
+    #[test]
+    fn the_cast_stands_inside_the_viewport() {
+        for (width, height) in [(1280, 720), (400, 225)] {
+            let rect = view(width, height);
+            let compact = is_compact(rect.w);
+            for clock_ms in [0, SWAY_PERIOD_MS / 4, SWAY_PERIOD_MS * 3 / 4] {
+                let camera = framed(rect, clock_ms);
+                for (slot, spec) in SLOTS.iter().enumerate() {
+                    if compact && spec.compact.is_none() {
+                        continue;
+                    }
+                    let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE);
+                    let feet = project(camera, rect, [x, Fixed::ZERO, z]).expect("feet on screen");
+                    let head =
+                        project(camera, rect, [x, Fixed::from_int(30), z]).expect("head on screen");
+                    assert!(
+                        feet.x >= rect.x
+                            && feet.x <= rect.x + rect.w
+                            && head.y >= rect.y
+                            && feet.y <= rect.y + rect.h,
+                        "slot {slot} leaves the {width}x{height} view at {clock_ms}ms: {feet:?} {head:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// A pointer over the surface unprojects to the ground point that projects
+    /// back onto it. The fixed-point sine and cosine pair is only unit length to
+    /// a fraction of a percent, so a swayed camera drifts a pixel or two.
+    #[test]
+    fn the_pointer_round_trips_through_the_ground() {
+        let rect = view(1280, 720);
+        let (_, _, scale) = frame_of(rect);
+        for (clock_ms, drift) in [(0, Fixed::ONE), (SWAY_PERIOD_MS / 4, Fixed::from_int(3))] {
+            let camera = framed(rect, clock_ms);
+            for pointer in [
+                [Fixed::from_int(120), Fixed::from_int(600)],
+                [Fixed::from_int(1100), Fixed::from_int(90)],
+            ] {
+                let ground = pointer_ground(camera, rect, scale, pointer);
+                let back =
+                    project(camera, rect, [ground[0], Fixed::ZERO, ground[1]]).expect("on screen");
+                assert!(
+                    (back.x - pointer[0]).abs() < drift && (back.y - pointer[1]).abs() < drift,
+                    "{pointer:?} came back as {back:?} at {clock_ms}ms"
+                );
+            }
+        }
+    }
+
+    /// The cast turns toward a pointer on the far side of the screen.
+    #[test]
+    fn the_cast_turns_toward_the_pointer() {
+        let rect = view(1280, 720);
+        let mut cast = Cast::new();
+        let pointer = [Fixed::from_int(60), Fixed::from_int(360)];
+        for step in 0..240u64 {
+            cast.step(step * 16, rect, pointer, true, true);
+        }
+        // The right-hand crowd faces away from a pointer on the left edge.
+        assert!(
+            cast.facing[5].abs() > Fixed::from_int(2),
+            "facing {} did not turn toward the pointer",
+            cast.facing[5]
+        );
+    }
+
+    /// The logo kick lifts the cast once and lets it settle, and later slots
+    /// lag the first.
+    #[test]
+    fn the_logo_kick_hops_and_settles() {
+        let kick = 900;
+        assert_eq!(hop(kick + HOP_MS / 2, 0, 0), Fixed::ZERO);
+        assert!(hop(kick + HOP_MS / 2, kick, 0) > Fixed::from_int(HOP_HEIGHT - 1));
+        assert!(hop(kick + HOP_MS / 2, kick, 0) > hop(kick + HOP_MS / 2, kick, 4));
+        assert_eq!(hop(kick + HOP_MS, kick, 0), Fixed::ZERO);
+        assert_eq!(hop(kick + HOP_MS + SETTLE_MS, kick, 0), Fixed::ZERO);
+    }
+}
