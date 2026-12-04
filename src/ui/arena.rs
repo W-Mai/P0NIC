@@ -15,19 +15,72 @@ use mirui::ui::widgets::{ProgressBar, Text};
 use crate::data::Stat;
 use crate::i18n;
 use crate::model::{Game, Screen};
+use crate::sim::Phase;
 use crate::theme;
 use crate::ui::levelup::levelup;
+use crate::ui::live::{Glint, Pulse};
 use crate::ui::pause::pause;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, is_compact, key_cap, line_box, pad,
-    pick, ratio, tier_pips,
+    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, TITLE, is_compact, key_cap, line_box,
+    pad, pick, ratio, tier_pips,
 };
 use crate::view::arena::layers;
 
 /// Vitals and run state share the top edge; the weapon strip takes the bottom.
 const HUD_EDGE: i32 = theme::GAP_MD;
+/// How long the opening wave banner stays up, and its fade ramps.
+const BANNER_MS: u64 = 1400;
+const BANNER_FADE_IN: u64 = 200;
+const BANNER_FADE_OUT: u64 = 300;
+
+/// Banner opacity: ramp in, hold, ramp out across [`BANNER_MS`].
+fn banner_alpha(elapsed: u64) -> u8 {
+    let elapsed = elapsed.min(BANNER_MS);
+    let a = if elapsed < BANNER_FADE_IN {
+        (elapsed * 255 / BANNER_FADE_IN) as i32
+    } else if elapsed > BANNER_MS - BANNER_FADE_OUT {
+        ((BANNER_MS - elapsed) * 255 / BANNER_FADE_OUT) as i32
+    } else {
+        255
+    };
+    a.clamp(0, 255) as u8
+}
+
+/// The opening banner's wording, per language.
+fn wave_banner_text(lang: crate::i18n::Lang, wave: u32) -> String {
+    match lang {
+        crate::i18n::Lang::Zh => format!("第 {wave} 波"),
+        crate::i18n::Lang::En => format!("Wave {wave}"),
+    }
+}
+
+/// Opening wave banner: centred, fading, and never intercepting input.
+#[compose]
+fn wave_banner(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            visible: ${ game.hud().phase == Phase::Arena && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
+            opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
+        ) [IgnoreHitTest] {
+            Text (
+                style: TITLE,
+                font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
+                text: ${ wave_banner_text(game.lang(), game.hud().wave) },
+                capacity: 24
+            )
+        }
+    }
+}
 
 #[compose]
 pub fn arena(game: model!(Game)) -> Entity {
@@ -57,6 +110,7 @@ pub fn arena(game: model!(Game)) -> Entity {
                 View (grow: 1)
                 hud_bottom (game.clone())
             }
+            wave_banner (game.clone())
             stats_panel (game.clone())
             levelup (game.clone())
             shop (game.clone())
@@ -83,6 +137,17 @@ fn hud_top(game: model!(Game)) -> Entity {
             ) [
                 Surface { skin: Skin::Plate, accent: ColorToken::Primary },
             ] {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    visible: ${ game.hud().max_hp > 0 && game.hud().hp * 10 < game.hud().max_hp * 3 }
+                ) [
+                    Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 700 },
+                    IgnoreHitTest,
+                ]
                 vitals (game.clone())
             }
             View (
@@ -268,6 +333,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
             align: AlignItems::Center
         ) [
             Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+            Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 900 },
             IgnoreHitTest,
         ] {
             Text (
@@ -334,6 +400,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Glint { game: game.clone(), period_ms: 2600 },
                 InteractionFeedback,
             ] on Tap { game.toggle_camera(); } {
                 Text (
@@ -362,6 +429,17 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
             Surface { skin: Skin::Slot, accent: theme::tier(game.weapons()[slot].tier) },
             IgnoreHitTest,
         ] {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.weapons()[slot].cooldown_pct > 0 }
+            ) [
+                Glint { game: game.clone(), period_ms: 1800 },
+                IgnoreHitTest,
+            ]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),

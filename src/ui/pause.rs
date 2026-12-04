@@ -11,14 +11,16 @@ use mirui::ui::widgets::Text;
 use crate::i18n::{self, Lang};
 use crate::model::{Game, Screen};
 use crate::theme;
+use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     DIM, LABEL, TITLE, control_height, gap, is_compact, key_cap_on_primary, key_hint, line_box,
     pad, pick, title_size,
 };
 
-/// Width of the language switch's segments.
+/// Width of the language switch's segments, and the gap between them.
 const SEGMENT_W: i32 = 96;
+const SEGMENT_GAP: i32 = 3;
 /// Width of the two action buttons.
 const ACTION_W: i32 = 200;
 
@@ -46,6 +48,7 @@ pub fn pause(game: model!(Game)) -> Entity {
                 align: AlignItems::Center
             ) [
                 Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                Glint { game: game.clone(), period_ms: 5200 },
             ] {
                 Text (
                     style: TITLE,
@@ -60,6 +63,8 @@ pub fn pause(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
+                    Glint { game: game.clone(), period_ms: 3200 },
                     InteractionFeedback,
                 ] on Tap { game.toggle_pause(); } {
                     Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
@@ -110,62 +115,82 @@ pub fn pause(game: model!(Game)) -> Entity {
     }
 }
 
-/// Language switch: a well with one raised segment per language, the current
-/// one switched by `visible` so the box never changes size.
+/// Language switch: a well, two key-cap segment bodies, a sliding thumb and a
+/// label layer above it — the same three layers as the title screen.
 #[compose]
 fn language_switch(game: model!(Game)) -> Entity {
     ui! {
         View (padding: Padding::px(3)) [
             Surface { skin: Skin::Well, accent: ColorToken::Primary },
         ] {
-            Row (gap: 3) {
-                segment (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
-                segment (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
+            View (
+                width: Dimension::px(SEGMENT_W * 2 + SEGMENT_GAP),
+                height: Dimension::px(28)
+            ) {
+                Row (width: Dimension::FULL, height: Dimension::FULL, gap: SEGMENT_GAP) {
+                    segment_body (game.clone(), ${ Lang::Zh })
+                    segment_body (game.clone(), ${ Lang::En })
+                }
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: ${ game.lang_thumb() * Fixed::from_int(SEGMENT_W + SEGMENT_GAP) },
+                    width: Dimension::px(SEGMENT_W),
+                    height: Dimension::px(28)
+                ) [
+                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    IgnoreHitTest,
+                ]
+                Row (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    gap: SEGMENT_GAP
+                ) [IgnoreHitTest] {
+                    segment_label (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
+                    segment_label (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
+                }
             }
         }
     }
 }
 
+/// One segment's body: the key cap the thumb rests on.
 #[compose]
-fn segment(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entity {
+fn segment_body(game: model!(Game), lang: prop!(Lang)) -> Entity {
     ui! {
-        View (width: Dimension::px(SEGMENT_W), height: 28) {
-            View (
-                visible: ${ game.lang() == lang.get() },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap { game.set_lang(lang.get()); } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnPrimary,
-                    text: ${ label }
-                )
-            }
-            View (
-                visible: ${ game.lang() != lang.get() },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Key, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap { game.set_lang(lang.get()); } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ label }
-                )
-            }
+        View (width: Dimension::px(SEGMENT_W), height: Dimension::px(28)) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap { game.set_lang(lang.get()); } {}
+    }
+}
+
+/// One segment's label, above the thumb so it never covers it.
+#[compose]
+fn segment_label(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entity {
+    ui! {
+        View (
+            width: Dimension::px(SEGMENT_W),
+            height: Dimension::px(28),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if game.lang() == lang.get() {
+                        ColorToken::OnPrimary
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ label }
+            )
         }
     }
 }
