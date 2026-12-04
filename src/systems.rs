@@ -6,6 +6,7 @@
 use mirui::audio::AudioHandle;
 use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
+use mirui::input::event::PointerCursor;
 use mirui::prelude::*;
 
 use crate::model::{CUE_SLOTS, Game};
@@ -26,4 +27,13 @@ pub fn step_game(game: model!(Game), audio: res!(optional AudioHandle)) {
     for cue in cues.into_iter().flatten().take(3) {
         audio.play(cue);
     }
+}
+
+/// Mirrors the pointer into the model, so views can lean toward it.
+#[system(order = Animation)]
+pub fn track_pointer(game: model!(Game), cursor: res!(optional PointerCursor)) {
+    let Some(cursor) = cursor else {
+        return;
+    };
+    game.update(|state| state.input.set_pointer(cursor.x, cursor.y, cursor.present));
 }

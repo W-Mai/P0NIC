@@ -5,6 +5,7 @@
 pub mod arena;
 pub mod char_select;
 pub mod levelup;
+pub mod live;
 pub mod pause;
 pub mod results;
 pub mod shop;

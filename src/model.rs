@@ -196,6 +196,15 @@ pub struct Game {
     pub stats_panel: bool,
     #[observe]
     pub frame: u32,
+    /// Wall clock of the last tick: the time source every animated view reads.
+    #[observe]
+    pub clock_ms: u64,
+    /// Language-switch thumb, eased toward the selected segment each tick.
+    #[observe]
+    pub lang_thumb: Fixed,
+    /// When the logo was last kicked, for its hop.
+    #[observe]
+    pub logo_kick_ms: u64,
     #[observe]
     pub revision: u64,
     #[observe]
@@ -257,6 +266,9 @@ impl Game {
             paused: false,
             stats_panel: false,
             frame: 0,
+            clock_ms: 0,
+            lang_thumb: Fixed::ZERO,
+            logo_kick_ms: 0,
             revision: 1,
             selected_character,
             selected_weapon,
@@ -297,6 +309,18 @@ impl Game {
         let dt = delta.to_fixed();
         self.dt_frac = delta - Fixed64::from_fixed(dt);
         self.last_ms = now_ms;
+        self.clock_ms = now_ms;
+        let goal = if self.lang == Lang::En {
+            Fixed::ONE
+        } else {
+            Fixed::ZERO
+        };
+        let slide = Fixed::from_ratio(elapsed_ms as i32, 140);
+        self.lang_thumb = if self.lang_thumb < goal {
+            (self.lang_thumb + slide).min(goal)
+        } else {
+            (self.lang_thumb - slide).max(goal)
+        };
         self.frame = self.frame.wrapping_add(1);
         self.revision = self.revision.wrapping_add(1);
         self.fx.tick(elapsed_ms);
@@ -573,6 +597,28 @@ impl Game {
             self.input.clear();
             self.last_ms = clock_now_ns() / 1_000_000;
         }
+    }
+
+    /// Vertical offset of the logo's `index`-th letter in pixels: an idle
+    /// wave, plus a damped hop for a moment after the logo is kicked.
+    pub fn logo_lift(&self, index: usize) -> Fixed {
+        let wave = Fixed::sin_rad(
+            Fixed::PI * 2 * Fixed::from_ratio((self.clock_ms % 2600) as i32, 2600)
+                + Fixed::from_ratio(index as i32 * 9, 10),
+        ) * Fixed::from_ratio(3, 2);
+        let since = self.clock_ms.saturating_sub(self.logo_kick_ms);
+        let hop = if since < 720 {
+            let t = Fixed::from_ratio(since as i32, 720);
+            Fixed::sin_rad(t * Fixed::PI * 3) * (Fixed::ONE - t) * Fixed::from_int(6)
+        } else {
+            Fixed::ZERO
+        };
+        wave - hop
+    }
+
+    /// Kick the logo: its letters hop for a moment.
+    pub fn kick_logo(&mut self) {
+        self.logo_kick_ms = self.clock_ms;
     }
 
     pub fn set_lang(&mut self, lang: Lang) {

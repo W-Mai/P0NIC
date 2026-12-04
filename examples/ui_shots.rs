@@ -8,11 +8,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use mirui::anim::ease;
 use mirui::core::model::ModelHandle;
 use mirui::core::time::mock;
+use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::types::{Fixed, PhysicalRect};
+use mirui::types::{DimPoint, Fixed, PhysicalRect};
 use potato_bro::data::{CharacterId, WeaponId};
 use potato_bro::i18n::Lang;
 use potato_bro::input::TurnControl;
@@ -22,9 +24,10 @@ use potato_bro::sim::{Phase, Pickup, PickupKind};
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 17] = [
+const SCENES: [&str; 18] = [
     "title",
     "title_records",
+    "title_hover",
     "charselect",
     "charselect_alt",
     "weaponselect",
@@ -123,6 +126,23 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
                     }
                 });
             });
+        }
+        "title_hover" => {
+            // Park the pointer on the start button and let the hover settle.
+            app.add_system(sim_timeline_system::system());
+            app.add_resource(SimTimeline::new(vec![
+                SimAction::move_to(
+                    DimPoint::percent(50, 95),
+                    DimPoint::percent(50, 55),
+                    200,
+                    ease::ease_out_quad,
+                ),
+                SimAction::wait(5000),
+            ]));
+            for _ in 0..30 {
+                mock::advance_ms(33);
+                app.tick();
+            }
         }
         "charselect" => game.confirm(),
         "charselect_alt" => {

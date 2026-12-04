@@ -6,8 +6,8 @@
 //! it is lit and nothing here writes a colour or a shadow.
 
 use mirui::prelude::*;
-use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{CharacterId, Palette, Stat};
 use crate::i18n;
@@ -71,7 +71,7 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true },
+                Backdrop { glow: true, game: game.clone() },
             ]
             Column (
                 width: Dimension::FULL,
@@ -134,6 +134,7 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.select_character(character); } {
                 character_card_body (game.clone(), character, slot)
             }
@@ -145,6 +146,7 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.select_character(character); } {
                 character_card_body (game.clone(), character, slot)
             }
@@ -357,6 +359,7 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.set_danger(level); } {
                 Text (
                     style: LABEL,
@@ -375,6 +378,7 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Key, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.set_danger(level); } {
                 Text (
                     style: LABEL,
@@ -401,6 +405,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                 height: @width { pick(width, ACTION_H_COMPACT, ACTION_H_WIDE) }
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.back(); } {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                     View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
@@ -426,6 +431,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                 height: @width { pick(width, ACTION_H_COMPACT, ACTION_H_WIDE) }
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.confirm(); } {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                     View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))

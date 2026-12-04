@@ -6,8 +6,8 @@
 //! and nothing here writes a colour or a shadow.
 
 use mirui::prelude::*;
-use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::Text;
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{Stat, WeaponId};
 use crate::i18n;
@@ -49,7 +49,7 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true },
+                Backdrop { glow: true, game: game.clone() },
             ]
             Column (
                 width: Dimension::FULL,
@@ -115,6 +115,7 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
                 weapon_card_body (game.clone(), slot)
             }
@@ -126,6 +127,7 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
                 weapon_card_body (game.clone(), slot)
             }

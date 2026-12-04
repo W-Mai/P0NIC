@@ -1,14 +1,18 @@
 //! Title screen: the hero (logo, tagline, start), the language switch and the
-//! saved records, over the menu backdrop.
+//! saved records, over a backdrop that moves.
 //!
 //! Layout stays on `Column` / `Row` / `View`; every box wears a [`Surface`] in
 //! its bracket list, so what a thing is (hero, button, well, tile) decides how
-//! it is lit and nothing here writes a colour or a shadow.
+//! it is lit and nothing here writes a colour or a shadow. What moves comes
+//! from the game clock: the logo's letters ride a wave and hop when kicked, the
+//! start button breathes, a glint crosses the hero, and the language thumb
+//! slides to the chosen segment.
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::widgets::{ProgressBar, Text};
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::data::CharacterId;
@@ -16,6 +20,7 @@ use crate::i18n::{self, Lang};
 use crate::model::{Game, Screen};
 use crate::save::Save;
 use crate::theme;
+use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap_on_primary,
@@ -24,8 +29,22 @@ use crate::ui::widgets::{
 
 /// Waves a run can reach: a record tile's bar is full at this wave.
 const FINAL_WAVE: i32 = 20;
-/// Width of the language switch's segments.
+/// Width of the language switch's segments, and the gap between them.
 const SEGMENT_W: i32 = 96;
+const SEGMENT_GAP: i32 = 3;
+/// Room above the logo's letters for their wave and hop, in pixels.
+const LOGO_HEADROOM: i32 = 8;
+
+const LOGO_ZH: [&str; 4] = ["土", "豆", "兄", "弟"];
+const LOGO_EN: [&str; 10] = ["P", "O", "T", "A", "T", "O", " ", "B", "R", "O"];
+
+/// The logo's letters for the current language.
+fn logo(lang: Lang) -> &'static [&'static str] {
+    match lang {
+        Lang::Zh => &LOGO_ZH,
+        Lang::En => &LOGO_EN,
+    }
+}
 
 #[compose]
 pub fn title(game: model!(Game)) -> Entity {
@@ -42,7 +61,7 @@ pub fn title(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true },
+                Backdrop { glow: true, game: game.clone() },
             ]
             Column (
                 width: Dimension::FULL,
@@ -62,8 +81,8 @@ pub fn title(game: model!(Game)) -> Entity {
     }
 }
 
-/// The hero: accent rule, logo over its drop copy, tagline, and the start
-/// button with its key cap inside, so the button stays on the panel's axis.
+/// The hero: accent rule, the logo, tagline, and the start button with its key
+/// cap inside, so the button stays on the panel's axis.
 #[compose]
 fn hero(game: model!(Game)) -> Entity {
     ui! {
@@ -76,6 +95,7 @@ fn hero(game: model!(Game)) -> Entity {
             container: true
         ) [
             Surface { skin: Skin::Hero, accent: ColorToken::Primary },
+            Glint { game: game.clone(), period_ms: 5200 },
         ] {
             View (
                 width: Dimension::px(64),
@@ -85,27 +105,21 @@ fn hero(game: model!(Game)) -> Entity {
             )
             View (
                 width: Dimension::FULL,
-                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_DISPLAY))) },
+                height: @width {
+                    pick(
+                        width,
+                        Dimension::px(line_box(theme::TEXT_TITLE) + LOGO_HEADROOM),
+                        Dimension::px(line_box(theme::TEXT_DISPLAY) + LOGO_HEADROOM)
+                    )
+                },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
-            ) {
-                Text (
-                    position: Position::Absolute,
-                    top: 3,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::FULL,
-                    style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
-                    text_color: theme::INK_SHADOW,
-                    text: ${ i18n::APP_TITLE }
-                )
-                Text (
-                    style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
-                    height: Dimension::FULL,
-                    text: ${ i18n::APP_TITLE }
-                )
+            ) on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.kick_logo(); } {
+                Row (align: AlignItems::FlexStart) {
+                    walk ${ 0..logo(game.lang()).len() } with index by index {
+                        logo_letter (game.clone(), index)
+                    }
+                }
             }
             Text (
                 style: SUBTITLE,
@@ -120,6 +134,9 @@ fn hero(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
+                Glint { game: game.clone(), period_ms: 3200 },
+                InteractionFeedback,
             ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                     View (width: Dimension::px(46), height: Dimension::px(1))
@@ -145,59 +162,123 @@ fn hero(game: model!(Game)) -> Entity {
     }
 }
 
-/// Language switch: a well with one raised segment per language.
+/// One logo letter: a spacer of animated height carries it, so the letters
+/// ride a wave and hop when the logo is kicked.
+#[compose]
+fn logo_letter(game: model!(Game), index: usize) -> Entity {
+    ui! {
+        Column (align: AlignItems::Center, row_gap: 0, column_gap: 0) {
+            View (
+                width: Dimension::px(1),
+                height: ${ Dimension::px(LOGO_HEADROOM + game.read(|state| state.logo_lift(index)).to_int()) }
+            )
+            Text (
+                style: TITLE,
+                font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+                height: @width {
+                    pick(
+                        width,
+                        Dimension::px(line_box(theme::TEXT_TITLE)),
+                        Dimension::px(line_box(theme::TEXT_DISPLAY))
+                    )
+                },
+                text_color: theme::INK_SHADOW,
+                text: ${ logo(game.lang())[index] }
+            )
+            Text (
+                position: Position::Absolute,
+                top: 3,
+                style: TITLE,
+                font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+                height: @width {
+                    pick(
+                        width,
+                        Dimension::px(line_box(theme::TEXT_TITLE)),
+                        Dimension::px(line_box(theme::TEXT_DISPLAY))
+                    )
+                },
+                text: ${ logo(game.lang())[index] }
+            )
+        }
+    }
+}
+
+/// Language switch: a well, two segments, and a thumb that slides to the
+/// chosen one.
 #[compose]
 fn language_switch(game: model!(Game)) -> Entity {
     ui! {
         View (padding: Padding::px(3)) [
             Surface { skin: Skin::Well, accent: ColorToken::Primary },
         ] {
-            Row (gap: 3) {
-                segment (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
-                segment (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
+            View (
+                width: Dimension::px(SEGMENT_W * 2 + SEGMENT_GAP),
+                height: Dimension::px(28)
+            ) {
+                Row (width: Dimension::FULL, height: Dimension::FULL, gap: SEGMENT_GAP) {
+                    segment (game.clone(), ${ Lang::Zh })
+                    segment (game.clone(), ${ Lang::En })
+                }
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: ${ game.lang_thumb() * Fixed::from_int(SEGMENT_W + SEGMENT_GAP) },
+                    width: Dimension::px(SEGMENT_W),
+                    height: Dimension::px(28)
+                ) [
+                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    IgnoreHitTest,
+                ]
+                Row (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    gap: SEGMENT_GAP
+                ) [IgnoreHitTest] {
+                    segment_label (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
+                    segment_label (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
+                }
             }
         }
     }
 }
 
+/// One segment's body: the key cap the thumb rests on. The labels sit above
+/// the thumb in their own layer, so they never cover it.
 #[compose]
-fn segment(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entity {
+fn segment(game: model!(Game), lang: prop!(Lang)) -> Entity {
     ui! {
-        View (width: Dimension::px(SEGMENT_W), height: 28) {
-            View (
-                visible: ${ game.lang() == lang.get() },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-            ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(lang.get()); } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnPrimary,
-                    text: ${ label }
-                )
-            }
-            View (
-                visible: ${ game.lang() != lang.get() },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Key, accent: ColorToken::Primary },
-            ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(lang.get()); } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ label }
-                )
-            }
+        View (width: Dimension::px(SEGMENT_W), height: Dimension::px(28)) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(lang.get()); } {}
+    }
+}
+
+#[compose]
+fn segment_label(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entity {
+    ui! {
+        View (
+            width: Dimension::px(SEGMENT_W),
+            height: Dimension::px(28),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if game.lang() == lang.get() {
+                        ColorToken::OnPrimary
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ label }
+            )
         }
     }
 }

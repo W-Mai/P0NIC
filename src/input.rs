@@ -44,6 +44,9 @@ pub struct InputState {
     pub held: u8,
     pub focused: bool,
     pub suspended: bool,
+    /// Pointer position in logical pixels, and whether it is over the surface.
+    pub pointer: [Fixed; 2],
+    pub pointer_present: bool,
 }
 
 impl Default for InputState {
@@ -52,6 +55,8 @@ impl Default for InputState {
             held: 0,
             focused: true,
             suspended: false,
+            pointer: [Fixed::ZERO; 2],
+            pointer_present: false,
         }
     }
 }
@@ -81,6 +86,11 @@ impl InputState {
 
     pub fn clear(&mut self) {
         self.held = 0;
+    }
+
+    pub fn set_pointer(&mut self, x: Fixed, y: Fixed, present: bool) {
+        self.pointer = [x, y];
+        self.pointer_present = present;
     }
 
     pub fn move_input(&self) -> MoveInput {

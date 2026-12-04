@@ -16,6 +16,7 @@ use mirui::ui::Theme;
 use mirui::ui::theme::WidgetState;
 use mirui::ui::view::PaintCtx;
 
+use crate::model::Game;
 use crate::theme;
 
 /// The looks a [`Surface`] can take. Each one fixes tone, edge, radius,
@@ -231,19 +232,20 @@ impl Default for Surface {
 /// Menu backdrop: the page colour, a faint floor grid that strengthens toward
 /// the frame edge, a warm glow behind the content and a dark vignette.
 #[component]
-#[derive(Clone, Copy)]
 pub struct Backdrop {
     /// Whether the warm centre glow is drawn.
     pub glow: bool,
+    /// Time and pointer: the grid leans with the pointer and embers drift.
+    pub game: model!(Game),
 }
 
-impl Default for Backdrop {
-    fn default() -> Self {
-        Self { glow: true }
-    }
-}
-
-fn fill(paint: &mut PaintCtx<'_>, transform: Transform, area: Rect, color: Color, radius: Fixed) {
+pub(super) fn fill(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    area: Rect,
+    color: Color,
+    radius: Fixed,
+) {
     paint.draw(&DrawCommand::Fill {
         area,
         transform,
@@ -254,7 +256,7 @@ fn fill(paint: &mut PaintCtx<'_>, transform: Transform, area: Rect, color: Color
     });
 }
 
-fn stroke(
+pub(super) fn stroke(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
     area: Rect,
@@ -273,7 +275,7 @@ fn stroke(
     });
 }
 
-fn line(
+pub(super) fn line(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
     p1: Point,
@@ -303,7 +305,7 @@ fn scale(color: Color, percent: i32) -> Color {
 }
 
 /// The same colour at another alpha.
-fn alpha(color: Color, a: u8) -> Color {
+pub(super) fn alpha(color: Color, a: u8) -> Color {
     Color { a, ..color }
 }
 
@@ -318,13 +320,26 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         WidgetState::Enabled
     };
     let pressed = state == WidgetState::Pressed;
-    let tone = theme.resolve_in(look.tone, state);
+    let hovered = state == WidgetState::Hovered;
+    let tone = if hovered {
+        theme
+            .resolve(look.tone)
+            .blend_with(Color::rgb(255, 255, 255), Fixed::from_f32(0.07))
+    } else {
+        theme.resolve_in(look.tone, state)
+    };
     let edge_token = if look.accent_edge {
         surface.accent
     } else {
         look.edge
     };
-    let edge = theme.resolve_in(edge_token, state);
+    let edge = if hovered {
+        theme
+            .resolve(edge_token)
+            .blend_with(Color::rgb(255, 255, 255), Fixed::from_f32(0.55))
+    } else {
+        theme.resolve_in(edge_token, state)
+    };
     let lip = if pressed {
         Fixed::ZERO
     } else {
@@ -334,7 +349,8 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     let radius = Fixed::from_int(look.radius).min(body.h / 2);
 
     // Shadow: stacked translucent rounds, widest first, dropping with depth.
-    let mut depth = look.lift;
+    // A hovered surface floats a step higher.
+    let mut depth = look.lift + i32::from(hovered && !pressed);
     while depth > 0 {
         let spread = Fixed::from_int(depth * 3);
         let drop = Fixed::from_int(depth * 2);
@@ -363,6 +379,20 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 transform,
                 Rect::new(body.x - s, body.y - s, body.w + s * 2, body.h + s * 2),
                 alpha(glow, a),
+                radius + s,
+            );
+        }
+    }
+
+    // Hover halo: three rounds of the edge colour hugging the body.
+    if hovered && !pressed {
+        for (spread, a) in [(10, 28), (6, 60), (3, 110)] {
+            let s = Fixed::from_int(spread);
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(body.x - s, body.y - s, body.w + s * 2, body.h + s * 2),
+                alpha(edge, a),
                 radius + s,
             );
         }
@@ -429,9 +459,32 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
 }
 
 #[view(component = Backdrop, name = "Backdrop", priority = 60)]
-pub fn paint_backdrop(backdrop: component!(), theme: res!(Theme), paint: paint!()) {
+pub fn paint_backdrop(
+    backdrop: component!(),
+    game: model!(component.game, watch(revision)),
+    theme: res!(Theme),
+    paint: paint!(),
+) {
     let view = paint.rect();
     let transform = paint.transform();
+    let (clock, pointer, present) = (
+        game.clock_ms,
+        game.input.pointer,
+        game.input.pointer_present,
+    );
+    let cx = view.x + view.w / 2;
+    let cy = view.y + view.h / 2;
+    // Where the pointer sits in the frame, -1..1 on each axis.
+    let (lean_x, lean_y) = if present {
+        (
+            ((pointer[0] - cx) / (view.w / 2)).clamp(-Fixed::ONE, Fixed::ONE),
+            ((pointer[1] - cy) / (view.h / 2)).clamp(-Fixed::ONE, Fixed::ONE),
+        )
+    } else {
+        (Fixed::ZERO, Fixed::ZERO)
+    };
+    let warm = theme.resolve(ColorToken::Primary);
+
     fill(
         &mut *paint,
         transform,
@@ -440,12 +493,13 @@ pub fn paint_backdrop(backdrop: component!(), theme: res!(Theme), paint: paint!(
         Fixed::ZERO,
     );
 
-    // Floor grid, centred on the frame, stronger toward the edges.
+    // Floor grid: slides against the pointer, stronger toward the frame edge.
     const STEP: i32 = 48;
-    let cx = view.x + view.w / 2;
-    let cy = view.y + view.h / 2;
-    let mut x = view.x + Fixed::from_int(view.w.to_int() % STEP / 2);
-    while x <= view.x + view.w {
+    let drift_x = -lean_x * Fixed::from_int(14);
+    let drift_y = -lean_y * Fixed::from_int(9);
+    let mut x =
+        view.x + Fixed::from_int(view.w.to_int() % STEP / 2) + drift_x - Fixed::from_int(STEP);
+    while x <= view.x + view.w + Fixed::from_int(STEP) {
         let far = ((x - cx).abs() / (view.w / 2)).to_int().clamp(0, 100);
         line(
             &mut *paint,
@@ -457,8 +511,9 @@ pub fn paint_backdrop(backdrop: component!(), theme: res!(Theme), paint: paint!(
         );
         x += Fixed::from_int(STEP);
     }
-    let mut y = view.y + Fixed::from_int(view.h.to_int() % STEP / 2);
-    while y <= view.y + view.h {
+    let mut y =
+        view.y + Fixed::from_int(view.h.to_int() % STEP / 2) + drift_y - Fixed::from_int(STEP);
+    while y <= view.y + view.h + Fixed::from_int(STEP) {
         let far = ((y - cy).abs() / (view.h / 2)).to_int().clamp(0, 100);
         line(
             &mut *paint,
@@ -471,21 +526,83 @@ pub fn paint_backdrop(backdrop: component!(), theme: res!(Theme), paint: paint!(
         y += Fixed::from_int(STEP);
     }
 
-    // Warm glow behind the content: stacked translucent pills, brightest at
-    // the centre.
+    // Warm glow behind the content: it breathes, and trails the pointer.
     if backdrop.glow {
-        let warm = theme.resolve(ColorToken::Primary);
-        for (percent, a) in [(62, 7), (48, 8), (36, 10), (24, 12)] {
-            let w = view.w * Fixed::from_int(percent) / Fixed::from_int(100);
-            let h = view.h * Fixed::from_int(percent) / Fixed::from_int(100);
+        let breath = Fixed::sin_rad(Fixed::PI * 2 * Fixed::from_ratio((clock % 5200) as i32, 5200));
+        let grow = Fixed::from_int(100) + breath * Fixed::from_int(3);
+        let gx = cx + lean_x * Fixed::from_int(22);
+        let gy = cy + lean_y * Fixed::from_int(12);
+        for (percent, a) in [(62, 7), (48, 9), (36, 11), (24, 13)] {
+            let p = Fixed::from_int(percent) * grow / Fixed::from_int(100);
+            let w = view.w * p / Fixed::from_int(100);
+            let h = view.h * p / Fixed::from_int(100);
             fill(
                 &mut *paint,
                 transform,
-                Rect::new(cx - w / 2, cy - h / 2, w, h),
+                Rect::new(gx - w / 2, gy - h / 2, w, h),
                 alpha(warm, a),
                 h / 2,
             );
         }
+    }
+
+    // Embers: motes rising from the floor, pushed aside by the pointer.
+    let span = (view.h.to_int() + 40) as u64;
+    for i in 0..40i32 {
+        let seed = (i as u64).wrapping_mul(7919).wrapping_add(104_729);
+        let speed = 10 + seed % 23;
+        let rise = ((clock / 1000).wrapping_mul(speed).wrapping_add(seed % 977) % span) as i32;
+        let sway = Fixed::sin_rad(
+            Fixed::PI * 2 * Fixed::from_ratio((clock % 4000) as i32, 4000)
+                + Fixed::from_int(i * 13),
+        ) * Fixed::from_int(10);
+        let mut ex = view.x
+            + view.w * Fixed::from_int(((seed >> 8) % 1000) as i32) / Fixed::from_int(1000)
+            + sway;
+        let mut ey = view.y + view.h - Fixed::from_int(rise);
+        if present {
+            let (dx, dy) = (ex - pointer[0], ey - pointer[1]);
+            let reach = Fixed::from_int(120);
+            let d2 = dx * dx + dy * dy;
+            if d2 < reach * reach {
+                let d = d2.sqrt().max(Fixed::ONE);
+                let push = (Fixed::ONE - d / reach) * Fixed::from_int(26);
+                ex += dx / d * push;
+                ey += dy / d * push;
+            }
+        }
+        let twinkle = Fixed::sin_rad(
+            Fixed::PI * 2 * Fixed::from_ratio(((clock + seed * 37) % 1900) as i32, 1900),
+        );
+        let size = Fixed::from_int(2 + (seed % 3) as i32);
+        let a = (Fixed::from_int(80) + twinkle * Fixed::from_int(50))
+            .to_int()
+            .clamp(20, 140) as u8;
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(ex, ey, size, size),
+            alpha(warm, a),
+            size / 2,
+        );
+    }
+
+    // A slow shaft of light crossing the floor, left to right.
+    let sweep = Fixed::from_ratio((clock % 9000) as i32, 9000);
+    let sx = view.x - Fixed::from_int(260) + (view.w + Fixed::from_int(520)) * sweep;
+    for (offset, a) in [(0, 4), (40, 6), (90, 8), (150, 6), (220, 4)] {
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(
+                sx + Fixed::from_int(offset),
+                view.y,
+                Fixed::from_int(40),
+                view.h,
+            ),
+            Color::rgba(255, 240, 200, a),
+            Fixed::ZERO,
+        );
     }
 
     // Vignette: dark bands stacking toward the four edges, so the corners
