@@ -1,0 +1,42 @@
+<!doctype html>
+<!--
+  Page shell for the wasm build. The game entry (`src/web.rs`) looks up
+  <canvas id="mirui"> and drives frames from requestAnimationFrame.
+
+  Build the wasm bundle first, then serve this directory over HTTP:
+
+    # option A — wasm-bindgen CLI
+    cargo build --release --target wasm32-unknown-unknown
+    wasm-bindgen --target web --out-dir web-dist \
+        target/wasm32-unknown-unknown/release/potato_bro.wasm
+    # then copy this file next to potato_bro.js / potato_bro_bg.wasm
+
+    # option B — trunk (uses this index.html as-is)
+    trunk serve --open
+
+  Without a bundler the module below will 404; that is expected.
+-->
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>potato-bro</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #14110f;
+      }
+      #mirui {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="mirui"></canvas>
+    <script type="module" src="./potato_bro.js"></script>
+  </body>
+</html>

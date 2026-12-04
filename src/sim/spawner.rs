@@ -1,0 +1,118 @@
+//! Wave spawning: budget-driven spawn telegraphs, boss entry, hazard resolution.
+
+use mirui::types::Fixed;
+
+use super::pickups::{Hazard, HazardKind};
+use super::{ARENA_H, ARENA_W, MAX_ENEMIES, MAX_HAZARDS, Sim, SimEvent, dist};
+use crate::data::EnemyId;
+use mirui::types::Fixed64;
+
+/// Spawn-point cost of an enemy, derived from its threat.
+pub fn spawn_cost(kind: EnemyId) -> Fixed {
+    let def = kind.def();
+    Fixed::ONE + def.hp * Fixed::from_ratio(3, 100) + def.damage * Fixed::from_ratio(2, 25)
+}
+
+impl Sim {
+    pub(crate) fn update_spawner(&mut self, dt: Fixed) {
+        let wdef = self.wave_def();
+        if self.boss_pending {
+            if let Some(boss) = wdef.boss {
+                let (x, y) = self.edge_point();
+                let r = boss.def().radius;
+                self.add_hazard(Hazard {
+                    x,
+                    y,
+                    radius: r,
+                    delay: Fixed::ONE,
+                    total: Fixed::ONE,
+                    damage: Fixed::ZERO,
+                    kind: HazardKind::Spawn(boss, false),
+                });
+            }
+            self.boss_pending = false;
+        }
+        let budget = Fixed64::from_fixed(wdef.budget) * Fixed64::from_fixed(dt) + self.spawn_frac;
+        let whole = budget.to_fixed();
+        self.spawn_frac = budget - Fixed64::from_fixed(whole);
+        self.spawn_accum += whole;
+        let mut pending = self
+            .hazards
+            .iter()
+            .filter(|h| matches!(h.kind, HazardKind::Spawn(..)))
+            .count();
+        loop {
+            if self.enemies.len() + pending >= MAX_ENEMIES {
+                break;
+            }
+            let Some(&kind) = self.rng.weighted(wdef.pool) else {
+                break;
+            };
+            let cost = spawn_cost(kind);
+            if self.spawn_accum < cost {
+                break;
+            }
+            self.spawn_accum -= cost;
+            let elite = self.rng.chance(wdef.elite_chance);
+            let (x, y) = self.edge_point();
+            let r = kind.def().radius;
+            self.add_hazard(Hazard {
+                x,
+                y,
+                radius: r,
+                delay: Fixed::from_ratio(4, 5),
+                total: Fixed::from_ratio(4, 5),
+                damage: Fixed::ZERO,
+                kind: HazardKind::Spawn(kind, elite),
+            });
+            pending += 1;
+        }
+    }
+
+    /// A point just inside a random arena edge.
+    pub(crate) fn edge_point(&mut self) -> (Fixed, Fixed) {
+        let side = self.rng.below(4);
+        let t = self.rng.next_fixed();
+        match side {
+            0 => (t * ARENA_W, Fixed::from_int(20)),
+            1 => (t * ARENA_W, ARENA_H - Fixed::from_int(20)),
+            2 => (Fixed::from_int(20), t * ARENA_H),
+            _ => (ARENA_W - Fixed::from_int(20), t * ARENA_H),
+        }
+    }
+
+    pub(crate) fn add_hazard(&mut self, h: Hazard) {
+        if self.hazards.len() < MAX_HAZARDS {
+            self.hazards.push(h);
+        }
+    }
+
+    pub(crate) fn update_hazards(&mut self, dt: Fixed) {
+        let mut i = 0;
+        while i < self.hazards.len() {
+            self.hazards[i].delay -= dt;
+            if self.hazards[i].delay > Fixed::ZERO {
+                i += 1;
+                continue;
+            }
+            let h = self.hazards[i];
+            match h.kind {
+                HazardKind::Spawn(kind, elite) => {
+                    self.spawn_enemy(kind, h.x, h.y, elite);
+                }
+                _ => {
+                    let d = dist(self.player.x, self.player.y, h.x, h.y);
+                    if d <= h.radius + self.player.radius {
+                        self.hurt_player(h.damage, h.x, h.y);
+                    }
+                    self.emit(SimEvent::Explosion {
+                        x: h.x,
+                        y: h.y,
+                        radius: h.radius,
+                    });
+                }
+            }
+            self.hazards.swap_remove(i);
+        }
+    }
+}

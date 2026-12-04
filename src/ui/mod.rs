@@ -1,0 +1,43 @@
+//! Screen tree. Each screen is a `#[compose]` subtree toggled by
+//! `visible: ${ game.screen() == Screen::X }`; the arena hosts the level-up,
+//! shop and pause overlays. Font size and text colour inherit from the root.
+
+pub mod arena;
+pub mod char_select;
+pub mod levelup;
+pub mod pause;
+pub mod results;
+pub mod shop;
+pub mod title;
+pub mod weapon_select;
+pub mod widgets;
+
+use mirui::prelude::*;
+
+use crate::model::Game;
+use crate::ui::arena::arena;
+use crate::ui::char_select::char_select;
+use crate::ui::results::results;
+use crate::ui::title::title;
+use crate::ui::weapon_select::weapon_select;
+
+#[compose]
+pub fn root(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            grow: 1,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            font_size: 12,
+            text_color: ColorToken::OnSurface,
+            bg_color: ColorToken::Surface,
+            container: true
+        ) {
+            title (game.clone())
+            char_select (game.clone())
+            weapon_select (game.clone())
+            arena (game.clone())
+            results (game.clone())
+        }
+    }
+}

@@ -1,0 +1,165 @@
+//! Shop: offers, buying, selling, reroll, locking, and wave advance.
+
+use mirui::types::Fixed;
+
+use super::{Phase, Sim, SimEvent, WAVE_COUNT};
+use crate::data::{ItemId, WAVES, WeaponId};
+use mirui::types::Fixed64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OfferKind {
+    Weapon(WeaponId, u8),
+    Item(ItemId, u8),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub kind: OfferKind,
+    pub price: i32,
+    pub locked: bool,
+    pub sold: bool,
+}
+
+impl Sim {
+    pub(crate) fn gen_offers(&mut self) {
+        let mut locked: [Option<Offer>; 4] = [None; 4];
+        let mut n = 0;
+        for o in &self.offers {
+            if o.locked && !o.sold && n < 4 {
+                locked[n] = Some(*o);
+                n += 1;
+            }
+        }
+        self.offers.clear();
+        for (i, lo) in locked.iter().enumerate() {
+            if i < n {
+                self.offers.push((*lo).unwrap());
+            } else {
+                let (kind, price) = self.roll_offer();
+                self.offers.push(Offer {
+                    kind,
+                    price,
+                    locked: false,
+                    sold: false,
+                });
+            }
+        }
+    }
+
+    fn roll_offer(&mut self) -> (OfferKind, i32) {
+        if self.rng.chance(Fixed::from_ratio(9, 20)) {
+            let idx = self.rng.below(WeaponId::COUNT as u32) as usize;
+            let id = WeaponId::ALL[idx];
+            let tier = self.roll_tier();
+            let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
+            (OfferKind::Weapon(id, tier), price)
+        } else {
+            let idx = self.rng.below(ItemId::COUNT as u32) as usize;
+            let id = ItemId::ALL[idx];
+            let tier = self.roll_tier();
+            let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
+            (OfferKind::Item(id, tier), price)
+        }
+    }
+
+    pub fn buy(&mut self, offer: usize) -> bool {
+        if self.phase != Phase::Shop || offer >= self.offers.len() || self.offers[offer].sold {
+            return false;
+        }
+        let price = self.offers[offer].price;
+        if self.player.materials < price {
+            return false;
+        }
+        match self.offers[offer].kind {
+            OfferKind::Weapon(id, tier) => {
+                if !self.grant_weapon(id, tier) {
+                    return false;
+                }
+            }
+            OfferKind::Item(id, tier) => self.grant_item(id, tier),
+        }
+        self.player.materials -= price;
+        self.offers[offer].sold = true;
+        self.emit(SimEvent::ShopBought { offer });
+        true
+    }
+
+    pub fn sell_weapon(&mut self, slot: usize) -> bool {
+        if self.phase != Phase::Shop || slot >= self.weapons.len() {
+            return false;
+        }
+        let w = self.weapons[slot];
+        let value = w.def.def().price[(w.tier.saturating_sub(1) as usize).min(3)] / 2;
+        self.player.materials += value;
+        self.weapons.swap_remove(slot);
+        self.emit(SimEvent::ShopSold);
+        true
+    }
+
+    pub fn sell_item(&mut self, index: usize) -> bool {
+        if self.phase != Phase::Shop || index >= self.items.len() {
+            return false;
+        }
+        let it = self.items[index];
+        let value = it.def.def().price[(it.tier.saturating_sub(1) as usize).min(3)] / 2;
+        self.player.materials += value;
+        self.items.swap_remove(index);
+        self.recompute_stats();
+        self.emit(SimEvent::ShopSold);
+        true
+    }
+
+    pub fn reroll_cost(&self) -> i32 {
+        let base = 3 + self.wave as i32;
+        base + self.reroll_count as i32 * base
+    }
+
+    pub fn reroll(&mut self) -> bool {
+        if self.phase != Phase::Shop {
+            return false;
+        }
+        let cost = self.reroll_cost();
+        if self.player.materials < cost {
+            return false;
+        }
+        self.player.materials -= cost;
+        self.reroll_count += 1;
+        for i in 0..self.offers.len() {
+            if self.offers[i].locked && !self.offers[i].sold {
+                continue;
+            }
+            let (kind, price) = self.roll_offer();
+            self.offers[i] = Offer {
+                kind,
+                price,
+                locked: false,
+                sold: false,
+            };
+        }
+        self.emit(SimEvent::ShopRerolled);
+        true
+    }
+
+    pub fn toggle_lock(&mut self, offer: usize) -> bool {
+        if self.phase != Phase::Shop || offer >= self.offers.len() || self.offers[offer].sold {
+            return false;
+        }
+        self.offers[offer].locked = !self.offers[offer].locked;
+        true
+    }
+
+    pub fn next_wave(&mut self) -> bool {
+        if self.phase != Phase::Shop || self.wave >= WAVE_COUNT {
+            return false;
+        }
+        self.wave += 1;
+        self.wave_time = Fixed::ZERO;
+        self.wave_len = WAVES[(self.wave - 1) as usize].duration;
+        self.spawn_accum = Fixed::ZERO;
+        self.spawn_frac = Fixed64::ZERO;
+        self.boss_pending = WAVES[(self.wave - 1) as usize].boss.is_some();
+        self.phase = Phase::Arena;
+        self.emit(SimEvent::WaveStarted { wave: self.wave });
+        true
+    }
+}

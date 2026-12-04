@@ -1,0 +1,194 @@
+//! Persistence round-trip: records and settings written by one application are
+//! restored by a second application opened on the same file.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use mirui::core::model::ModelHandle;
+use mirui::core::persistence::PersistenceStatus;
+use mirui::core::storage::{FileStorage, Storage, StorageHandle};
+use mirui::core::time::mock;
+use mirui::prelude::*;
+use potato_bro::data::{CharacterId, WAVE_COUNT};
+use potato_bro::i18n::Lang;
+use potato_bro::install_with_storage;
+use potato_bro::save;
+
+/// A save file inside a fresh directory under the system temp directory.
+fn temp_save(name: &str) -> PathBuf {
+    let mut dir = std::env::temp_dir();
+    dir.push(format!("potato-bro-save-{}-{name}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create the temp directory");
+    dir.join("save.bin")
+}
+
+fn open(path: &Path) -> Option<StorageHandle> {
+    Some(
+        FileStorage::open(path)
+            .expect("open the save file")
+            .into_handle(),
+    )
+}
+
+fn best_wave_of(save: &potato_bro::save::SaveHandle, character: CharacterId) -> u16 {
+    save.best_wave()[character as usize]
+}
+
+#[test]
+fn records_and_language_survive_a_restart() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("restart");
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+        game.set_lang(Lang::En);
+        save.record_run(CharacterId::Mage, 7, 120, false);
+        save.record_run(CharacterId::Mage, 3, 40, false);
+        save.record_run(CharacterId::Tank, WAVE_COUNT, 900, true);
+        assert_eq!(app.persistence().status(&save), PersistenceStatus::Pending);
+
+        // The autosave the game relies on: half a second of frames.
+        mock::advance_ms(600);
+        app.tick();
+        assert_eq!(app.persistence().status(&save), PersistenceStatus::Clean);
+        assert!(path.exists(), "autosave wrote no file");
+    }
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+
+        let mut expected = [0_u16; CharacterId::COUNT];
+        expected[CharacterId::Mage as usize] = 7;
+        expected[CharacterId::Tank as usize] = WAVE_COUNT as u16;
+        assert_eq!(save.best_wave(), expected);
+        assert_eq!(save.total_kills(), 1060);
+        assert_eq!(save.runs(), 3);
+        assert_eq!(save.victories(), 1);
+        assert_eq!(save.lang(), Lang::En as u8);
+        assert_eq!(save.volume(), 80);
+        assert!(save.shake());
+        // The restored language reached the I18n resource and the game model.
+        assert_eq!(game.lang(), Lang::En);
+    }
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}
+
+#[test]
+fn an_explicit_save_restores_without_a_frame() {
+    let path = temp_save("explicit");
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+        save.record_run(CharacterId::Ranger, 12, 77, false);
+        save.set_volume(35);
+        save.set_shake(false);
+        app.persistence().save(&save).expect("explicit save");
+    }
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+        assert_eq!(best_wave_of(&save, CharacterId::Ranger), 12);
+        assert_eq!(save.total_kills(), 77);
+        assert_eq!(save.runs(), 1);
+        assert_eq!(save.victories(), 0);
+        assert_eq!(save.volume(), 35);
+        assert!(!save.shake());
+    }
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}
+
+#[test]
+fn a_missing_file_starts_from_defaults() {
+    let path = temp_save("missing");
+    let mut app = App::headless(400, 225);
+    let game = install_with_storage(&mut app, open(&path));
+    let save = game.read(|state| state.save.clone());
+    assert_eq!(save.best_wave(), [0; CharacterId::COUNT]);
+    assert_eq!(save.runs(), 0);
+    assert_eq!(game.lang(), Lang::Zh);
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}
+
+#[test]
+fn an_unreadable_save_is_set_aside_and_saving_works_again() {
+    let path = temp_save("corrupt");
+    let first_bytes = b"this is not valid kv bytes";
+    fs::write(&path, first_bytes).expect("write an unreadable save");
+
+    // First launch: the bad file moves aside, the session starts from
+    // defaults, and saving works again.
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(
+            &mut app,
+            Some(save::open_file(&path).expect("a fresh store replaces it")),
+        );
+        let save = game.read(|state| state.save.clone());
+        assert_eq!(save.runs(), 0);
+        assert_eq!(save.best_wave(), [0; CharacterId::COUNT]);
+        save.record_run(CharacterId::Mage, 4, 9, false);
+        app.persistence().save(&save).expect("explicit save");
+    }
+    let first_aside = path.with_file_name("save.bin.corrupt-0");
+    assert_eq!(
+        fs::read(&first_aside).expect("the set-aside file"),
+        first_bytes,
+        "the original bytes must stay on disk"
+    );
+
+    // A later launch reads the new file.
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, Some(save::open_file(&path).expect("reopen")));
+        let save = game.read(|state| state.save.clone());
+        assert_eq!(best_wave_of(&save, CharacterId::Mage), 4);
+        assert_eq!(save.runs(), 1);
+    }
+
+    // A second bad file takes the next free name; the first one is untouched.
+    let second_bytes = b"still not kv bytes";
+    fs::write(&path, second_bytes).expect("corrupt it again");
+    save::open_file(&path).expect("second quarantine");
+    assert_eq!(
+        fs::read(&first_aside).expect("first set-aside file"),
+        first_bytes
+    );
+    assert_eq!(
+        fs::read(path.with_file_name("save.bin.corrupt-1")).expect("second set-aside file"),
+        second_bytes
+    );
+
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}
+
+#[test]
+fn record_run_keeps_the_best_wave_and_saturates() {
+    let mut app = App::headless(400, 225);
+    let save = potato_bro::save::install(&mut app, None);
+    save.record_run(CharacterId::Mage, 7, 10, false);
+    save.record_run(CharacterId::Mage, 3, 5, false);
+    save.record_run(CharacterId::Mage, 9, 1, true);
+    assert_eq!(best_wave_of(&save, CharacterId::Mage), 9);
+    assert_eq!(best_wave_of(&save, CharacterId::Tank), 0);
+    assert_eq!(save.total_kills(), 16);
+    assert_eq!(save.runs(), 3);
+    assert_eq!(save.victories(), 1);
+
+    save.record_run(CharacterId::Mage, u32::MAX, u32::MAX, false);
+    assert_eq!(best_wave_of(&save, CharacterId::Mage), u16::MAX);
+    assert_eq!(save.total_kills(), u32::MAX);
+    assert_eq!(save.runs(), 4);
+}
+
+#[test]
+fn the_desktop_save_lives_in_the_user_data_directory() {
+    let path = save::data_path().expect("HOME or APPDATA is set");
+    assert!(path.is_absolute());
+    assert!(path.ends_with("potato-bro/save.bin"), "{}", path.display());
+}

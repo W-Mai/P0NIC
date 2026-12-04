@@ -1,0 +1,404 @@
+//! Arena presentation tests: stage reconciliation + member cap, follow-camera
+//! centring, projection consistency, and the fixed-capacity effect pools.
+
+use mirui::core::model::ModelHandle;
+use mirui::core::time::mock;
+use mirui::prelude::*;
+use mirui::ui::ComputedRect;
+use mirui_sprite_stack::StackVisual;
+use potato_bro::install;
+use potato_bro::model::{Autoplay, GameHandle, fixed};
+use potato_bro::sim::{self, FIXED_DT, Phase, SimEvent};
+use potato_bro::view::Fx;
+use potato_bro::view::arena::camera::{self, project};
+use potato_bro::view::arena::ground::ArenaGround;
+
+fn enter_arena(game: &GameHandle) {
+    game.confirm();
+    game.confirm();
+    game.confirm();
+}
+
+fn tick<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, frames: u32) {
+    for _ in 0..frames {
+        mock::advance_ms(16);
+        app.tick();
+    }
+}
+
+#[test]
+fn fx_pools_ingest_and_decay_without_allocating() {
+    let mut fx = Fx::new();
+    fx.ingest(&SimEvent::EnemyHit {
+        uid: 1,
+        x: fixed(100.0),
+        y: fixed(100.0),
+        amount: fixed(12.0),
+        crit: true,
+        weapon: None,
+    });
+    fx.ingest(&SimEvent::Explosion {
+        x: fixed(200.0),
+        y: fixed(200.0),
+        radius: fixed(60.0),
+    });
+    assert!(fx.numbers().count() >= 1, "hit spawns a damage number");
+    assert!(fx.rings().count() >= 1, "explosion spawns a ring");
+    assert!(fx.sparks().count() >= 1, "hit spawns sparks");
+    assert!(fx.shake > 0.0, "explosion shakes");
+    // Long after their lifetimes everything has decayed.
+    fx.tick(2000);
+    assert_eq!(fx.numbers().count(), 0);
+    assert_eq!(fx.rings().count(), 0);
+    assert_eq!(fx.sparks().count(), 0);
+    assert_eq!(fx.shake, 0.0);
+}
+
+#[test]
+fn stage_reconciles_members_and_respects_cap() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    enter_arena(&game);
+    tick(&mut app, 12);
+    app.render().unwrap();
+    assert!(
+        app.world.query::<StackVisual>().iter().count() >= 1,
+        "player member"
+    );
+
+    // Fast-forward through the public sim API so enemies spawn.
+    game.set_autoplay(Autoplay::All);
+    game.update(|g| {
+        for _ in 0..1200 {
+            let input = sim::bot_move(&g.sim);
+            g.sim.step(FIXED_DT, input);
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            sim::bot_menu(&mut g.sim);
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+    });
+    tick(&mut app, 20);
+    let members = app.world.query::<StackVisual>().iter().count();
+    assert!(members >= 1);
+    assert!(members <= 128, "member cap exceeded: {members}");
+}
+
+#[test]
+fn follow_camera_centres_the_player() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    enter_arena(&game);
+    // Let the camera converge on the player.
+    tick(&mut app, 90);
+    app.render().unwrap();
+
+    let rect = app
+        .world
+        .query::<ComputedRect>()
+        .iter()
+        .find(|(entity, _)| app.world.has::<ArenaGround>(*entity))
+        .map(|(_, rect)| rect.0)
+        .expect("ground rect");
+    let (cam, px, py) =
+        game.read(|g| (g.fx.camera(), fixed(g.sim.player.x), fixed(g.sim.player.y)));
+    // The player projects to the viewport centre once the camera has converged.
+    let centre = project(cam, rect, [px, Fixed::ZERO, py]).expect("player on screen");
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2;
+    assert!(
+        (centre.x - cx).abs() < Fixed::from_int(24),
+        "player centred x"
+    );
+    assert!(
+        (centre.y - cy).abs() < Fixed::from_int(40),
+        "player centred y"
+    );
+    // Camera stays inside the arena.
+    assert!(cam.center[0] >= Fixed::ZERO && cam.center[0] <= fixed(sim::ARENA_W));
+    assert!(cam.center[2] >= Fixed::ZERO && cam.center[2] <= fixed(sim::ARENA_H));
+    let _ = camera::resolution();
+}
+
+/// Run with `cargo test --release bench_crowded -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn bench_crowded_frame_time() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    enter_arena(&game);
+    game.set_autoplay(Autoplay::All);
+    game.update(|g| {
+        for _ in 0..20000 {
+            if g.sim.wave >= 10 && g.sim.phase == Phase::Arena && g.sim.enemies.len() >= 25 {
+                break;
+            }
+            let input = sim::bot_move(&g.sim);
+            g.sim.step(FIXED_DT, input);
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            sim::bot_menu(&mut g.sim);
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+    });
+    tick(&mut app, 30);
+    let n = 100u32;
+    let start = std::time::Instant::now();
+    tick(&mut app, n);
+    let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+    let (enemies, members) = (
+        game.read(|g| g.sim.enemies.len()),
+        app.world.query::<StackVisual>().iter().count(),
+    );
+    println!("crowded frame: {enemies} enemies, {members} members, {ms:.2} ms/frame");
+}
+
+#[test]
+fn shadows_pair_with_stage_and_boss_bar_sits_above() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    enter_arena(&game);
+    game.set_autoplay(Autoplay::All);
+    game.update(|g| {
+        for _ in 0..4000 {
+            if g.sim.boss_uid.is_some() && g.sim.phase == Phase::Arena {
+                break;
+            }
+            let input = sim::bot_move(&g.sim);
+            g.sim.step(FIXED_DT, input);
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            sim::bot_menu(&mut g.sim);
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+    });
+    tick(&mut app, 20);
+
+    // Every shadow the ground draws comes from the same visible set the stage
+    // reconciles, so member count and visible count agree (no orphan shadows).
+    let (visible, members) = (
+        game.read(|g| g.fx.visible_count),
+        app.world.query::<StackVisual>().iter().count(),
+    );
+    assert_eq!(visible, members, "shadows and stage members must pair");
+    assert!(visible >= 1);
+
+    // The boss health-bar anchor projects above the boss's ground position.
+    let rect = app
+        .world
+        .query::<ComputedRect>()
+        .iter()
+        .find(|(e, _)| app.world.has::<ArenaGround>(*e))
+        .map(|(_, r)| r.0)
+        .expect("ground rect");
+    let above = game.read(|g| {
+        let boss = g
+            .sim
+            .boss_uid
+            .and_then(|uid| g.sim.enemies.iter().find(|e| e.uid == uid && e.alive))
+            .or_else(|| g.sim.enemies.iter().find(|e| e.alive));
+        let Some(boss) = boss else { return false };
+        let model =
+            potato_bro::view::models::model(potato_bro::view::models::ModelKind::Enemy(boss.kind));
+        let head = Fixed::from_int(i32::from(model.layers))
+            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+        let cam = g.fx.camera();
+        let bar = project(cam, rect, [fixed(boss.x), head, fixed(boss.y)]);
+        let ground = project(cam, rect, [fixed(boss.x), Fixed::ZERO, fixed(boss.y)]);
+        match (bar, ground) {
+            (Some(b), Some(gr)) => b.y < gr.y,
+            _ => false,
+        }
+    });
+    assert!(above, "boss bar anchor must project above the boss");
+}
+
+#[test]
+fn every_on_screen_actor_has_a_stage_member() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    enter_arena(&game);
+    game.set_autoplay(Autoplay::All);
+    game.update(|g| {
+        for _ in 0..20000 {
+            if g.sim.wave >= 10 && g.sim.phase == Phase::Arena && g.sim.enemies.len() >= 25 {
+                break;
+            }
+            let input = sim::bot_move(&g.sim);
+            g.sim.step(FIXED_DT, input);
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            sim::bot_menu(&mut g.sim);
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+    });
+    tick(&mut app, 20);
+    let (visible, onscreen) = game.read(|g| {
+        let cam = g.fx.camera();
+        let half = camera::visible_half(cam, g.fx.view_rect);
+        let mut n = 0;
+        for e in &g.sim.enemies {
+            if !e.alive {
+                continue;
+            }
+            if (fixed(e.x) - cam.center[0]).abs() <= half[0]
+                && (fixed(e.y) - cam.center[2]).abs() <= half[1]
+            {
+                n += 1;
+            }
+        }
+        (g.fx.visible_count, n)
+    });
+    let mut sampled = 0;
+    let mut livefield = 0;
+    let mut other = 0;
+    for (_, v) in app.world.query::<StackVisual>().iter() {
+        match v.geometry() {
+            mirui_sprite_stack::Geometry::Sampled(_) => sampled += 1,
+            mirui_sprite_stack::Geometry::LiveField(_) => livefield += 1,
+            _ => other += 1,
+        }
+    }
+    println!(
+        "diag: visible={visible} onscreen_enemies={onscreen} sampled={sampled} livefield={livefield} other={other}"
+    );
+    // Real-world membership: every drawable stage member is a sampled visual,
+    // and the member count equals the shared shadow/bar list length.
+    assert_eq!(sampled + livefield + other, visible);
+    assert_eq!(livefield, 0, "no unresolved placeholder members");
+    // Every actor inside the camera's visible rect must be in the member list.
+    let missing = game.read(|g| {
+        let cam = g.fx.camera();
+        let half = camera::visible_half(cam, g.fx.view_rect);
+        let mut n = 0;
+        for e in &g.sim.enemies {
+            if !e.alive {
+                continue;
+            }
+            if (fixed(e.x) - cam.center[0]).abs() <= half[0]
+                && (fixed(e.y) - cam.center[2]).abs() <= half[1]
+                && !g.fx.visible[..g.fx.visible_count].contains(&e.uid)
+            {
+                n += 1;
+            }
+        }
+        n
+    });
+    assert_eq!(missing, 0, "on-screen actor without a stage member");
+    assert!(visible > onscreen, "player + on-screen enemies listed");
+}
+
+#[test]
+#[ignore]
+fn diag_painted_pixels_per_member() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let last = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let sink = Rc::clone(&last);
+    let surface =
+        mirui::surface::framebuf::FramebufSurface::new(1280, 720, move |buf: &[u8], _| {
+            if let Ok(mut slot) = sink.try_borrow_mut() {
+                slot.clear();
+                slot.extend_from_slice(buf);
+            }
+        });
+    let mut app = App::new(surface);
+    let game = install(&mut app);
+    enter_arena(&game);
+    game.set_autoplay(Autoplay::All);
+    game.update(|g| {
+        for _ in 0..20000 {
+            if g.sim.wave >= 10 && g.sim.phase == Phase::Arena && g.sim.enemies.len() >= 25 {
+                break;
+            }
+            let input = sim::bot_move(&g.sim);
+            g.sim.step(FIXED_DT, input);
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            sim::bot_menu(&mut g.sim);
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+        g.sim.player.x = fixed(800.0);
+        g.sim.player.y = fixed(500.0);
+        g.fx.shake = 0.0;
+        for _ in 0..30 {
+            g.sim.step(
+                FIXED_DT,
+                sim::MoveInput {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                },
+            );
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+    });
+    tick(&mut app, 30);
+    let pixels = last.borrow().clone();
+    let rows = game.read(|g| {
+        let cam = g.fx.camera();
+        let view = g.fx.view_rect;
+        let mut out = Vec::new();
+        for &uid in &g.fx.visible[..g.fx.visible_count] {
+            let (x, y, kind) = if uid == potato_bro::view::arena::stage::PLAYER_UID {
+                (g.sim.player.x, g.sim.player.y, potato_bro::view::models::ModelKind::Player(g.sim.config.character))
+            } else {
+                match g.sim.enemies.iter().find(|e| e.uid == uid) {
+                    Some(e) => (e.x, e.y, potato_bro::view::models::ModelKind::Enemy(e.kind)),
+                    None => continue,
+                }
+            };
+            let m = potato_bro::view::models::model(kind);
+            let pivot = project(cam, view, [fixed(x), Fixed::ZERO, fixed(y)]);
+            let spacing = Fixed::from_ratio(m.stack.spacing_q8(), 256);
+            let head = Fixed::from_int(i32::from(m.layers)) * spacing;
+            let top = project(cam, view, [fixed(x), head, fixed(y)]);
+            let painted = match (pivot, top) {
+                (Some(c), Some(t)) => {
+                    let r = m.radius * Fixed::from_int(4);
+                    let x0 = (c.x - r).to_int().max(0);
+                    let x1 = (c.x + r).to_int().min(1279);
+                    let y0 = (t.y - r).to_int().max(0);
+                    let y1 = (c.y + r).to_int().min(719);
+                    let mut n = 0u32;
+                    for py in y0..=y1 {
+                        for px in x0..=x1 {
+                            let i = (py as usize * 1280 + px as usize) * 4;
+                            let rgb = [pixels[i], pixels[i + 1], pixels[i + 2]];
+                            let packed = u32::from_le_bytes([rgb[0], rgb[1], rgb[2], 255]);
+                            if m.light.contains(&packed) || m.dark.contains(&packed) {
+                                n += 1;
+                            }
+                        }
+                    }
+                    n
+                }
+                _ => 0,
+            };
+            out.push(format!(
+                "uid={uid} pos=({x},{y}) pivot={pivot:?} top={top:?} scale={} spacing={spacing} layers={} painted={painted}",
+                cam.scale, m.layers
+            ));
+        }
+        out
+    });
+    for line in rows {
+        println!("{line}");
+    }
+}

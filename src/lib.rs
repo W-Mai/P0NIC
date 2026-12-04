@@ -1,0 +1,87 @@
+//! potato-bro. A single `install()` drives the desktop SDL, the wasm canvas and
+//! the headless test entries; every host supplies its own surface and storage.
+
+pub mod audio;
+pub mod data;
+pub mod i18n;
+pub mod input;
+pub mod model;
+pub mod save;
+pub mod sim;
+pub mod systems;
+pub mod theme;
+pub mod ui;
+pub mod view;
+
+#[cfg(target_arch = "wasm32")]
+pub mod web;
+
+use mirui::app::plugins::StdInstantClockPlugin;
+use mirui::core::cache::MaxSize;
+use mirui::core::i18n::{I18n, Locale};
+use mirui::core::storage::StorageHandle;
+use mirui::input::event::input::Key;
+use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged};
+use mirui::prelude::*;
+use mirui::render::font::{Font, FontManager, FontToken};
+use mirui_sprite_stack::SpriteStackPlugin;
+
+use crate::model::{Game, GameHandle};
+
+const UI_FONT: &[u8] = include_bytes!("../assets/fonts/play_ui.mirx");
+const ELLIPSIS_FONT: &[u8] = include_bytes!("../assets/fonts/typography_ellipsis.mirx");
+
+/// Install without persistence (tests, snapshots).
+pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> GameHandle {
+    install_with_storage(app, None)
+}
+
+/// Install the whole app: theme, fonts, i18n, plugins, models, step system, key
+/// and lifecycle events, custom views and the screen tree. Returns the model
+/// handle so entries and tests can drive it.
+pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    storage: Option<StorageHandle>,
+) -> GameHandle {
+    app.with_theme(theme::arena());
+    app.with_default_widgets().with_default_systems();
+
+    // Fusion Pixel 12px (Han + ASCII) primary; the ellipsis face backs TextOverflow.
+    let limits = &mirx::reader::PayloadLimits::HOST;
+    let ui_font = Font::from_mirx("FusionPixel", 12, UI_FONT, limits).expect("decode UI atlas");
+    let ellipsis =
+        Font::from_mirx("Ellipsis", 12, ELLIPSIS_FONT, limits).expect("decode ellipsis atlas");
+    let fonts = FontManager::new(MaxSize::Unbound, ui_font.clone())
+        .with_static(FontToken::Default, ui_font)
+        .with_static(FontToken::FALLBACK, ellipsis);
+    app.with_fonts(fonts);
+
+    app.add_plugin(StdInstantClockPlugin);
+    app.add_plugin(SpriteStackPlugin);
+    audio::install(app);
+
+    let i18n = I18n::new(Locale::ZhCn);
+    let locale = i18n.locale_signal();
+    app.add_resource(i18n);
+
+    // Persistence and the save model come before the game model.
+    let save = save::install(app, storage);
+    let game = app.add_model(Game::new(locale, save)).finish();
+
+    view::arena::install(app, &game);
+
+    app.add_system(systems::step_game::system(game.clone()));
+    app.on_event(Key::EVENT, input::key::callback(game.clone()));
+    app.on_event(
+        HostFocusChanged::EVENT,
+        input::focus::callback(game.clone()),
+    );
+    app.on_event(
+        HostVisibilityChanged::EVENT,
+        input::visibility::callback(game.clone()),
+    );
+
+    let root = app.spawn_root().id();
+    app.compose(root, ui::root(game.clone()));
+    game
+}

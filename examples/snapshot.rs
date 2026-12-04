@@ -1,0 +1,339 @@
+//! Headless snapshot tool. Renders a named scene into an in-memory RGBA
+//! framebuffer and writes a PNG for visual inspection.
+//!
+//! Usage: `cargo run --example snapshot -- out.png <scene> [--lang zh|en] [--frames N] [--scale N] [--crop N] [--facing DEG]`
+//! Scenes: title, charselect, weaponselect, arena, levelup, shop, pause, results.
+//! The model is driven into each scene through its public methods.
+//! `--scale N` renders at N× physical pixels (HiDPI), e.g. `--scale 2` for Retina.
+//! `--crop N` writes only the centred N×N physical block; `--facing DEG` pins the
+//! player's facing (0 = +x, 90 = +y) to check the rendered pose.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use mirui::core::model::ModelHandle;
+use mirui::core::time::mock;
+use mirui::prelude::{App, RendererFactory, Surface};
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::types::Fixed;
+use mirui::types::PhysicalRect;
+use potato_bro::i18n::Lang;
+use potato_bro::install;
+use potato_bro::model::{Autoplay, Game, GameHandle, fixed};
+use potato_bro::sim::{self, FIXED_DT, MoveInput, Phase};
+
+const W: u16 = 1280;
+const H: u16 = 720;
+
+fn main() {
+    let mut out = String::from("snapshot.png");
+    let mut scene = String::from("title");
+    let mut lang = Lang::Zh;
+    let mut frames: u32 = 8;
+    let mut scale: u16 = 1;
+    let mut facing: Option<i32> = None;
+    let mut crop: Option<u16> = None;
+    let mut positional = 0;
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--lang" => {
+                lang = match args.next().as_deref() {
+                    Some("en") => Lang::En,
+                    _ => Lang::Zh,
+                };
+            }
+            "--frames" => {
+                frames = args.next().and_then(|v| v.parse().ok()).unwrap_or(8);
+            }
+            "--scale" => {
+                scale = args.next().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+            }
+            "--facing" => {
+                facing = args.next().and_then(|v| v.parse().ok());
+            }
+            "--crop" => {
+                crop = args.next().and_then(|v| v.parse().ok());
+            }
+            _ => {
+                if positional == 0 {
+                    out = arg;
+                } else if positional == 1 {
+                    scene = arg;
+                }
+                positional += 1;
+            }
+        }
+    }
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+
+    let last = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let sink = Rc::clone(&last);
+    let phys_w = W * scale;
+    let phys_h = H * scale;
+    let surface = FramebufSurface::with_scale(
+        phys_w,
+        phys_h,
+        Fixed::from_int(i32::from(scale)),
+        move |buf: &[u8], _area: PhysicalRect| {
+            if let Ok(mut slot) = sink.try_borrow_mut() {
+                slot.clear();
+                slot.extend_from_slice(buf);
+            }
+        },
+    );
+    let mut app = App::new(surface);
+    let game = install(&mut app);
+    game.set_lang(lang);
+
+    match scene.as_str() {
+        "title" => {}
+        "charselect" => game.confirm(),
+        "weaponselect" => {
+            game.confirm();
+            game.confirm();
+        }
+        "arena" => {
+            enter_arena(&game);
+            play_until(&mut app, &game, |g| g.sim.enemies.len() >= 6, 20_000);
+        }
+        "crowd" => {
+            enter_arena(&game);
+            play_until(
+                &mut app,
+                &game,
+                |g| {
+                    g.sim.wave >= 2
+                        && g.sim.enemies.len() >= 25
+                        && g.sim.phase == Phase::Arena
+                        && g.sim.wave_time < g.sim.wave_len / Fixed::from_int(2)
+                },
+                60_000,
+            );
+        }
+        "boss" => {
+            enter_arena(&game);
+            play_until(
+                &mut app,
+                &game,
+                |g| g.sim.boss_uid.is_some() && g.sim.phase == Phase::Arena,
+                90_000,
+            );
+        }
+        "levelup" => {
+            enter_arena(&game);
+            advance_to_phase(&mut app, &game, Phase::LevelUp);
+        }
+        "shop" => {
+            enter_arena(&game);
+            advance_to_phase(&mut app, &game, Phase::LevelUp);
+            game.choose_upgrade(0);
+            game.buy(0);
+        }
+        "pause" => {
+            enter_arena(&game);
+            game.toggle_pause();
+        }
+        "results" => {
+            enter_arena(&game);
+            game.abandon();
+        }
+        other => panic!("unknown scene {other:?}"),
+    }
+
+    // Pin the player's facing (degrees, sim space: 0 = +x, 90 = +y) so the
+    // rendered pose can be checked against the movement direction.
+    if let Some(deg) = facing {
+        game.set_autoplay(Autoplay::Off);
+        game.update(|g| {
+            g.sim.player.facing = Fixed::from_int(deg) * Fixed::PI / Fixed::from_int(180);
+        });
+    }
+
+    for _ in 0..frames {
+        mock::advance_ms(16);
+        app.tick();
+    }
+
+    let pixels = last.borrow();
+    assert_eq!(
+        pixels.len(),
+        phys_w as usize * phys_h as usize * 4,
+        "framebuffer size"
+    );
+    if let Some(parent) = std::path::Path::new(&out).parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    // `--crop N` keeps only the centred N×N physical block, so one actor can be
+    // inspected closely without writing a full-size frame.
+    let cropped = crop.map(|n| {
+        let n = n.min(phys_w).min(phys_h);
+        let x0 = (phys_w - n) / 2;
+        let y0 = (phys_h - n) / 2;
+        let mut buf = Vec::with_capacity(n as usize * n as usize * 4);
+        for row in 0..n {
+            let start = ((y0 + row) as usize * phys_w as usize + x0 as usize) * 4;
+            buf.extend_from_slice(&pixels[start..start + n as usize * 4]);
+        }
+        (n, buf)
+    });
+    let (out_w, out_h, data) = match &cropped {
+        Some((n, buf)) => (u32::from(*n), u32::from(*n), buf.as_slice()),
+        None => (u32::from(phys_w), u32::from(phys_h), pixels.as_slice()),
+    };
+    write_png(&out, out_w, out_h, data);
+    println!(
+        "wrote {out} ({out_w}x{out_h}, scale={scale}, scene={scene}, lang={lang:?}, {frames} frames)"
+    );
+}
+
+fn enter_arena(game: &GameHandle) {
+    game.confirm();
+    game.confirm();
+    game.confirm();
+}
+
+/// Fast-forward the simulation through the public sim API (no rendering), letting
+/// the bot steer and clear menus, until `pred` holds; then render a few frames.
+fn play_until<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    game: &GameHandle,
+    pred: impl Fn(&Game) -> bool,
+    max_steps: usize,
+) {
+    game.set_autoplay(Autoplay::All);
+    game.update(|g| {
+        for _ in 0..max_steps {
+            if pred(g) {
+                break;
+            }
+            let input = sim::bot_move(&g.sim);
+            g.sim.step(FIXED_DT, input);
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            sim::bot_menu(&mut g.sim);
+            g.fx.tick(16);
+            // Snapshot setup: keep the bot alive so it reaches the target wave.
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+        // Gather: centre the player, bring the boss on-screen, let actors converge.
+        g.sim.player.x = fixed(800.0);
+        g.sim.player.y = fixed(500.0);
+        if let Some(boss) = g.sim.boss_uid
+            && let Some(enemy) = g.sim.enemies.iter_mut().find(|e| e.uid == boss)
+        {
+            enemy.x = fixed(980.0);
+            enemy.y = fixed(380.0);
+        }
+        for _ in 0..30 {
+            g.sim.step(
+                FIXED_DT,
+                MoveInput {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                },
+            );
+            for event in g.sim.drain_events() {
+                g.fx.ingest(&event);
+            }
+            g.fx.tick(16);
+            g.sim.player.hp = g.sim.player.max_hp;
+        }
+        let target = [fixed(800.0), Fixed::ZERO, fixed(500.0)];
+        g.fx.follow(target, [fixed(400.0), fixed(400.0)], 1000);
+    });
+    for _ in 0..30 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+}
+
+fn advance_to_phase<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    game: &GameHandle,
+    phase: Phase,
+) {
+    for _ in 0..4000 {
+        if game.hud().phase == phase {
+            return;
+        }
+        game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+        mock::advance_ms(33);
+        app.tick();
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for (i, slot) in table.iter_mut().enumerate() {
+        let mut c = i as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        *slot = c;
+    }
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc = table[((crc ^ byte as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    let mut crc_input = Vec::with_capacity(4 + body.len());
+    crc_input.extend_from_slice(kind);
+    crc_input.extend_from_slice(body);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+}
+
+/// Minimal PNG writer using stored (uncompressed) deflate blocks.
+fn write_png(path: &str, w: u32, h: u32, rgba: &[u8]) {
+    let mut raw = Vec::with_capacity((w as usize * 4 + 1) * h as usize);
+    for y in 0..h as usize {
+        raw.push(0);
+        let row = &rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
+        raw.extend_from_slice(row);
+    }
+
+    let mut zlib = vec![0x78, 0x01];
+    let mut offset = 0;
+    while offset < raw.len() {
+        let len = (raw.len() - offset).min(65_535);
+        let last_block = offset + len == raw.len();
+        zlib.push(u8::from(last_block));
+        zlib.extend_from_slice(&(len as u16).to_le_bytes());
+        zlib.extend_from_slice(&(!(len as u16)).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + len]);
+        offset += len;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).expect("write png");
+}

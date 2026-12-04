@@ -1,0 +1,14 @@
+# Build output
+/target/
+
+# Agent work copies (tools/mkagent.sh) and local verification output
+/.agents/
+/.local/
+
+# Headless render artifacts and ad-hoc archives
+/snapshot.png
+/*.zip
+
+# IDE and OS noise
+/.idea/
+.DS_Store

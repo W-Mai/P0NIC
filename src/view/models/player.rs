@@ -1,0 +1,611 @@
+//! The ten playable potatoes: one shared builder, ten builds.
+//!
+//! A hero is a tapered potato body with boots, stubby arms, a face, a hat and
+//! an accessory. The `CharacterLook` supplies the three colours plus the hat
+//! and accessory family; the per-hero numbers below set the build and pick the
+//! variant inside each family, so every hero reads differently from above.
+
+use super::palette::{
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL,
+    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+};
+use super::sculpt::{
+    CX, CY, Cells, H, Scratch, bands, blank, blob, blob_z, block, cell, cone, cyl, eyes,
+    footprint_radius, limb, pack, paint_back, paint_front, paint_plate, paint_top, put, ring, roof,
+    voxel_model, window,
+};
+use crate::data::{Accessory, CharacterId, CharacterLook, Hat};
+use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
+
+/// Compile-time `CharacterId` to `CharacterLook`. The data table is a `static`,
+/// which a const context cannot read, so the mapping is repeated here and
+/// `tests::baked_looks_match_the_data_tables` keeps it honest.
+pub(super) const fn look(id: CharacterId) -> CharacterLook {
+    match id {
+        CharacterId::Allrounder => CharacterLook::Squire,
+        CharacterId::Warrior => CharacterLook::Brute,
+        CharacterId::Mage => CharacterLook::Mage,
+        CharacterId::Ranger => CharacterLook::Ranger,
+        CharacterId::Tank => CharacterLook::Bulwark,
+        CharacterId::Assassin => CharacterLook::Shadow,
+        CharacterId::Guardian => CharacterLook::Warden,
+        CharacterId::Healer => CharacterLook::Medic,
+        CharacterId::Engineer => CharacterLook::Tinker,
+        CharacterId::Hunter => CharacterLook::Stalker,
+    }
+}
+
+/// One hero's build. Lengths are half-cells; `lift` is the boot height in
+/// cells and `eye` is `[cells from the centre line, width, height]`.
+#[derive(Clone, Copy)]
+struct Hero {
+    look: CharacterLook,
+    body: [i32; 3],
+    lift: i32,
+    power: i32,
+    taper: i32,
+    arms: i32,
+    boots: i32,
+    eye: [i32; 3],
+    hat_style: i32,
+    accessory_style: i32,
+}
+
+const fn build(h: Hero) -> Scratch {
+    let mut g = blank();
+    let rz = h.body[2];
+    let cz = 2 * h.lift + rz;
+    blob_z(
+        &mut g,
+        [CX, CY, cz],
+        h.body,
+        h.power,
+        h.taper,
+        h.lift,
+        H as i32 - 1,
+        BODY,
+    );
+    bands(
+        &mut g,
+        BODY,
+        BODY_HI,
+        BODY_LO,
+        cell(cz + rz / 3),
+        cell(cz - rz / 2),
+    );
+    // potato spots on the crown, before the hat covers them
+    paint_top(&mut g, 21, 23, 31, 33, 0, BODY_LO);
+    paint_top(&mut g, 32, 34, 25, 27, 0, BODY_LO);
+    paint_top(&mut g, 27, 29, 34, 36, 0, BODY_LO);
+    if h.boots > 0 {
+        boots(&mut g, h);
+    }
+    if h.arms > 0 {
+        arms(&mut g, h, cz);
+    }
+    // The face sits in the upper middle of the body and the hat seats itself on
+    // the first layer above it, so a brim shades the eyes instead of hiding them.
+    let ez = cell(cz + rz / 4) - 1;
+    let crown = ez + h.eye[2] + 1;
+    hat(&mut g, h, crown);
+    face(&mut g, h, ez);
+    accessory(&mut g, h, cz, ez);
+    g
+}
+
+/// Boots sit where the lower front of the body is widest, so they read as feet
+/// under a potato instead of floating in front of it.
+const fn boots(g: &mut Scratch, h: Hero) {
+    let fy = CY - h.body[1] * 7 / 10;
+    let mut side = -1;
+    while side <= 1 {
+        let fx = CX + side * h.body[0] * 45 / 100;
+        blob(
+            g,
+            [fx, fy, h.lift + 3],
+            [h.boots, h.boots, h.lift + 4],
+            2,
+            TRIM,
+        );
+        side += 2;
+    }
+}
+
+const fn arms(g: &mut Scratch, h: Hero, cz: i32) {
+    let az = cz + h.body[2] / 5;
+    let mut side = -1;
+    while side <= 1 {
+        let ax = CX + side * (h.body[0] - 1);
+        limb(
+            g,
+            [ax, CY - 2, az],
+            [ax + side * (h.arms / 2 + 1), CY - 5, az - h.arms * 2],
+            h.arms,
+            BODY_LO,
+        );
+        side += 2;
+    }
+}
+
+const fn face(g: &mut Scratch, h: Hero, ez: i32) {
+    let [dx, ew, eh] = h.eye;
+    eyes(g, ez, dx, ew, eh, 1);
+    paint_plate(g, 26, 29, ez - 2, ez - 2, 1, INK);
+}
+
+const fn hat(g: &mut Scratch, h: Hero, base: i32) {
+    match h.look.hat() {
+        Hat::None => {}
+        Hat::Cap => cap(g, h, base, h.hat_style),
+        Hat::Helm => helm(g, h, base, h.hat_style),
+        Hat::Hood => hood(g, h, base, h.hat_style),
+        Hat::Crown => crown(g, h, base),
+        Hat::Wizard => wizard(g, h, base),
+    }
+}
+
+/// Cap: a crown with a brim. Style 1 adds a medic cross, style 2 an antenna.
+const fn cap(g: &mut Scratch, h: Hero, base: i32, style: i32) {
+    let rx = h.body[0] * 3 / 4;
+    let ry = h.body[1] * 3 / 4;
+    blob_z(
+        g,
+        [CX, CY, 2 * base + 3],
+        [rx, ry, 10],
+        2,
+        0,
+        base,
+        H as i32 - 1,
+        TRIM,
+    );
+    blob(g, [CX, CY - ry + 1, 2 * base + 1], [rx, 4, 2], 2, TRIM_HI);
+    if style == 1 {
+        paint_top(g, 27, 28, 23, 32, 0, ACCENT);
+        paint_top(g, 23, 32, 27, 28, 0, ACCENT);
+    } else if style == 2 {
+        limb(
+            g,
+            [CX, CY, 2 * base + 12],
+            [CX, CY, 2 * base + 18],
+            2,
+            STEEL_LO,
+        );
+        blob(g, [CX, CY, 2 * base + 20], [4, 4, 4], 2, GLOW);
+    } else {
+        blob(g, [CX, CY, 2 * base + 12], [3, 4, 4], 2, ACCENT);
+    }
+}
+
+/// Helm: steel over the crown. Style 0 is horned, style 1 a flat-topped great
+/// helm in the secondary colour, style 2 a crested helm.
+const fn helm(g: &mut Scratch, h: Hero, base: i32, style: i32) {
+    let rx = h.body[0] * 4 / 5;
+    let ry = h.body[1] * 4 / 5;
+    if style == 1 {
+        blob_z(
+            g,
+            [CX, CY, 2 * base + 3],
+            [rx, ry, 12],
+            4,
+            0,
+            base,
+            H as i32 - 1,
+            TRIM,
+        );
+        ring(
+            g,
+            [CX, CY],
+            [rx - 3, ry - 3],
+            [rx + 1, ry + 1],
+            base,
+            base + 1,
+            STEEL,
+        );
+        block(
+            g,
+            [27, cell(CY - ry), base + 10],
+            [28, cell(CY + ry), base + 12],
+            ACCENT,
+        );
+    } else {
+        blob_z(
+            g,
+            [CX, CY, 2 * base + 3],
+            [rx, ry, 11],
+            2,
+            0,
+            base,
+            H as i32 - 1,
+            STEEL,
+        );
+        paint_front(g, 27, 28, base - 4, base - 1, 1, STEEL);
+        if style == 0 {
+            limb(
+                g,
+                [CX - rx + 1, CY, 2 * base + 6],
+                [CX - rx - 6, CY - 2, 2 * base + 16],
+                4,
+                BONE,
+            );
+            limb(
+                g,
+                [CX + rx - 1, CY, 2 * base + 6],
+                [CX + rx + 6, CY - 2, 2 * base + 16],
+                4,
+                BONE,
+            );
+        } else {
+            block(
+                g,
+                [27, cell(CY - ry) + 2, base + 8],
+                [28, cell(CY + ry) - 2, base + 14],
+                ACCENT,
+            );
+        }
+    }
+}
+
+/// Hood: a cowl set back from the face so the eyes stay on the body. Style 0
+/// has a peak at the back, style 1 a deeper brow, style 2 ear points.
+const fn hood(g: &mut Scratch, h: Hero, base: i32, style: i32) {
+    let rx = h.body[0] + 1;
+    let ry = h.body[1] + 1;
+    blob_z(
+        g,
+        [CX, CY + 3, 2 * base + 2],
+        [rx, ry, 14],
+        2,
+        0,
+        base - 3,
+        H as i32 - 1,
+        TRIM,
+    );
+    if style == 1 {
+        blob_z(
+            g,
+            [CX, CY - 4, 2 * base + 6],
+            [rx, ry - 4, 6],
+            2,
+            0,
+            base + 2,
+            H as i32 - 1,
+            TRIM_HI,
+        );
+    } else if style == 0 {
+        limb(
+            g,
+            [CX, CY + 8, 2 * base + 10],
+            [CX, CY + 16, 2 * base + 18],
+            4,
+            TRIM,
+        );
+    } else {
+        limb(
+            g,
+            [CX - 8, CY, 2 * base + 12],
+            [CX - 11, CY, 2 * base + 20],
+            3,
+            TRIM,
+        );
+        limb(
+            g,
+            [CX + 8, CY, 2 * base + 12],
+            [CX + 11, CY, 2 * base + 20],
+            3,
+            TRIM,
+        );
+    }
+}
+
+/// Crown: a gold band with points. No current look wears it; the variant
+/// exists so the data enum stays fully covered.
+const fn crown(g: &mut Scratch, h: Hero, base: i32) {
+    let r = h.body[0] * 3 / 4;
+    ring(g, [CX, CY], [r - 4, r - 4], [r, r], base, base + 3, GOLD);
+    const POINTS: [[i32; 2]; 8] = [
+        [10, 0],
+        [7, 7],
+        [0, 10],
+        [-7, 7],
+        [-10, 0],
+        [-7, -7],
+        [0, -10],
+        [7, -7],
+    ];
+    let mut i = 0;
+    while i < 8 {
+        let x = cell(CX + POINTS[i][0] * r / 10);
+        let y = cell(CY + POINTS[i][1] * r / 10);
+        block(g, [x, y, base + 4], [x, y, base + 6], GOLD);
+        i += 1;
+    }
+}
+
+/// Wizard hat: a wide brim, a tall cone with a band and a bent tip.
+const fn wizard(g: &mut Scratch, h: Hero, base: i32) {
+    let brim = h.body[1] + 5;
+    ring(g, [CX, CY], [0, 0], [brim, brim], base, base + 1, TRIM_HI);
+    let cone_r = h.body[0] * 2 / 3;
+    let top = H as i32 - 1;
+    cone(g, [CX, CY], [cone_r, cone_r], [3, 3], base + 2, top, TRIM);
+    ring(
+        g,
+        [CX, CY],
+        [0, 0],
+        [cone_r + 1, cone_r + 1],
+        base + 2,
+        base + 3,
+        ACCENT,
+    );
+    limb(g, [CX, CY, 2 * top - 2], [CX + 7, CY + 3, 2 * top], 2, TRIM);
+}
+
+const fn accessory(g: &mut Scratch, h: Hero, cz: i32, ez: i32) {
+    match h.look.accessory() {
+        Accessory::None => {}
+        Accessory::Scarf => scarf(g, h, ez, h.accessory_style),
+        Accessory::Pack => backpack(g, h, cz, h.accessory_style),
+        Accessory::Charm => charm(g, h, cz, h.accessory_style),
+        Accessory::Visor => visor(g, ez),
+    }
+}
+
+/// Scarf: a band under the chin with a tail down the back. Style 1 pulls it up
+/// over the lower face as a mask.
+const fn scarf(g: &mut Scratch, h: Hero, ez: i32, style: i32) {
+    ring(
+        g,
+        [CX, CY],
+        [0, 0],
+        [h.body[0] + 2, h.body[1] + 2],
+        ez - 5,
+        ez - 4,
+        ACCENT,
+    );
+    let back = cell(CY + h.body[1]);
+    block(
+        g,
+        [24, back - 1, ez - 10],
+        [26, back + 2, ez - 4],
+        ACCENT_HI,
+    );
+    if style == 1 {
+        paint_front(g, 19, 36, ez - 6, ez - 1, 1, ACCENT);
+    }
+}
+
+/// Pack: style 0 a bedroll and a bag, style 1 a medkit with a cross, style 2 a
+/// quiver.
+const fn backpack(g: &mut Scratch, h: Hero, cz: i32, style: i32) {
+    let top = cell(cz + h.body[2]) - 1;
+    let back = cell(CY + h.body[1]);
+    let z0 = cell(cz);
+    if style == 0 {
+        block(g, [22, back - 2, z0], [33, back + 3, top - 4], TRIM);
+        cyl(
+            g,
+            0,
+            [2 * (back + 2) + 1, 2 * (top - 3) + 1],
+            5,
+            20,
+            35,
+            ACCENT,
+        );
+    } else if style == 1 {
+        block(g, [22, back - 2, z0], [33, back + 3, top - 3], EYE);
+        paint_back(g, 27, 28, z0 + 1, top - 1, 1, ACCENT);
+        let mid = cell(cz + h.body[2] / 4);
+        paint_back(g, 24, 31, mid, mid + 1, 1, ACCENT);
+    } else {
+        limb(
+            g,
+            [CX + 8, CY + h.body[1] - 2, 2 * z0],
+            [CX + 2, CY + h.body[1] + 2, 2 * top + 4],
+            5,
+            TRIM,
+        );
+        put(g, cell(CX + 2) - 1, cell(CY + h.body[1] + 2), top + 3, BONE);
+        put(g, cell(CX + 2) + 1, cell(CY + h.body[1] + 2), top + 3, BONE);
+    }
+}
+
+/// Charm: style 0 a gem floating beside the head, style 1 a shield plate on
+/// the chest.
+const fn charm(g: &mut Scratch, h: Hero, cz: i32, style: i32) {
+    if style == 0 {
+        let z = cz + h.body[2] / 2;
+        blob(g, [CX + h.body[0] + 9, CY - 2, z], [4, 4, 5], 2, GLOW);
+        put(
+            g,
+            cell(CX + h.body[0] + 9),
+            cell(CY - 2),
+            cell(z) + 5,
+            ACCENT_HI,
+        );
+    } else {
+        let ez = cell(cz + h.body[2] / 8);
+        paint_front(g, 23, 32, ez - 8, ez - 2, 1, STEEL);
+        paint_front(g, 25, 30, ez - 7, ez - 3, 1, ACCENT);
+    }
+}
+
+/// Visor: a band across the eyes with two glowing lenses.
+const fn visor(g: &mut Scratch, ez: i32) {
+    paint_front(g, 19, 36, ez, ez + 1, 1, ACCENT);
+    paint_front(g, 22, 24, ez, ez + 1, 2, GLOW);
+    paint_front(g, 31, 33, ez, ez + 1, 2, GLOW);
+    paint_front(g, 23, 23, ez, ez + 1, 0, PUPIL);
+    paint_front(g, 32, 32, ez, ez + 1, 0, PUPIL);
+}
+
+const ALLROUNDER_HERO: Hero = Hero {
+    look: look(CharacterId::Allrounder),
+    body: [24, 22, 16],
+    lift: 2,
+    power: 2,
+    taper: 8,
+    arms: 4,
+    boots: 4,
+    eye: [3, 4, 4],
+    hat_style: 0,
+    accessory_style: 0,
+};
+const WARRIOR_HERO: Hero = Hero {
+    look: look(CharacterId::Warrior),
+    body: [26, 22, 18],
+    lift: 2,
+    power: 2,
+    taper: 12,
+    arms: 5,
+    boots: 5,
+    eye: [3, 4, 4],
+    hat_style: 0,
+    accessory_style: 0,
+};
+const MAGE_HERO: Hero = Hero {
+    look: look(CharacterId::Mage),
+    body: [20, 19, 16],
+    lift: 0,
+    power: 2,
+    taper: 16,
+    arms: 3,
+    boots: 0,
+    eye: [3, 4, 4],
+    hat_style: 0,
+    accessory_style: 0,
+};
+const RANGER_HERO: Hero = Hero {
+    look: look(CharacterId::Ranger),
+    body: [21, 20, 17],
+    lift: 2,
+    power: 2,
+    taper: 6,
+    arms: 3,
+    boots: 3,
+    eye: [3, 4, 4],
+    hat_style: 0,
+    accessory_style: 0,
+};
+const TANK_HERO: Hero = Hero {
+    look: look(CharacterId::Tank),
+    body: [26, 22, 18],
+    lift: 2,
+    power: 4,
+    taper: 4,
+    arms: 5,
+    boots: 5,
+    eye: [3, 4, 4],
+    hat_style: 1,
+    accessory_style: 0,
+};
+const ASSASSIN_HERO: Hero = Hero {
+    look: look(CharacterId::Assassin),
+    body: [19, 18, 19],
+    lift: 3,
+    power: 2,
+    taper: 4,
+    arms: 3,
+    boots: 3,
+    eye: [3, 4, 4],
+    hat_style: 1,
+    accessory_style: 1,
+};
+const GUARDIAN_HERO: Hero = Hero {
+    look: look(CharacterId::Guardian),
+    body: [23, 21, 17],
+    lift: 2,
+    power: 2,
+    taper: 8,
+    arms: 5,
+    boots: 4,
+    eye: [3, 4, 4],
+    hat_style: 2,
+    accessory_style: 1,
+};
+const HEALER_HERO: Hero = Hero {
+    look: look(CharacterId::Healer),
+    body: [22, 20, 17],
+    lift: 2,
+    power: 2,
+    taper: 8,
+    arms: 3,
+    boots: 4,
+    eye: [3, 4, 4],
+    hat_style: 1,
+    accessory_style: 1,
+};
+const ENGINEER_HERO: Hero = Hero {
+    look: look(CharacterId::Engineer),
+    body: [23, 21, 15],
+    lift: 2,
+    power: 2,
+    taper: 10,
+    arms: 4,
+    boots: 4,
+    eye: [3, 4, 4],
+    hat_style: 2,
+    accessory_style: 0,
+};
+const HUNTER_HERO: Hero = Hero {
+    look: look(CharacterId::Hunter),
+    body: [20, 19, 18],
+    lift: 3,
+    power: 2,
+    taper: 6,
+    arms: 3,
+    boots: 3,
+    eye: [3, 4, 4],
+    hat_style: 2,
+    accessory_style: 2,
+};
+
+voxel_model!(
+    ALLROUNDER,
+    build(ALLROUNDER_HERO),
+    256,
+    slots(ALLROUNDER_HERO.look.palette())
+);
+voxel_model!(
+    WARRIOR,
+    build(WARRIOR_HERO),
+    256,
+    slots(WARRIOR_HERO.look.palette())
+);
+voxel_model!(MAGE, build(MAGE_HERO), 256, slots(MAGE_HERO.look.palette()));
+voxel_model!(
+    RANGER,
+    build(RANGER_HERO),
+    256,
+    slots(RANGER_HERO.look.palette())
+);
+voxel_model!(TANK, build(TANK_HERO), 256, slots(TANK_HERO.look.palette()));
+voxel_model!(
+    ASSASSIN,
+    build(ASSASSIN_HERO),
+    256,
+    slots(ASSASSIN_HERO.look.palette())
+);
+voxel_model!(
+    GUARDIAN,
+    build(GUARDIAN_HERO),
+    256,
+    slots(GUARDIAN_HERO.look.palette())
+);
+voxel_model!(
+    HEALER,
+    build(HEALER_HERO),
+    256,
+    slots(HEALER_HERO.look.palette())
+);
+voxel_model!(
+    ENGINEER,
+    build(ENGINEER_HERO),
+    256,
+    slots(ENGINEER_HERO.look.palette())
+);
+voxel_model!(
+    HUNTER,
+    build(HUNTER_HERO),
+    256,
+    slots(HUNTER_HERO.look.palette())
+);

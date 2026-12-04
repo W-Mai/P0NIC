@@ -1,0 +1,710 @@
+//! Shared UI vocabulary: the page / panel / card / HUD presets every screen is
+//! built from, the small leaf widgets they repeat (key caps, tier pips, palette
+//! swatches, key hints) and the bilingual label resolution for upgrade choices
+//! and shop offers.
+//!
+//! Screens compose these instead of hand-rolling boxes, so a card looks the
+//! same on character select, weapon select, level-up and the shop. Every preset
+//! is `const` and folds its geometry from [`crate::theme`], so adopting one
+//! costs no allocation and no per-frame work.
+//!
+//! Three rules keep the system consistent:
+//!
+//! * colour and size come from [`crate::theme`] only — the macro can fold a
+//!   constant when it is wrapped in the constructor path it recognises
+//!   (`Dimension::px`, `Padding::px`, `Fixed::from_int`, `FontSize::pixels`,
+//!   `ThemedColor::Token`), and a reactive `${ … }` binding passes the bare
+//!   token;
+//! * a screen marks its page, panel and grid `container: true`, which is what
+//!   the responsive `@width` bindings resolve against. Cards size themselves
+//!   with [`card_width`] and drop secondary rows with [`is_compact`];
+//! * an overlay is a scrim plus a panel with three bands — head, body, foot —
+//!   so the primary action and the key hints always sit in the same place.
+
+use mirui::core::i18n::Phrase;
+use mirui::prelude::*;
+use mirui::ui::IgnoreHitTest;
+use mirui::ui::widgets::{
+    Button, ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign,
+};
+
+use crate::data::{ItemDef, Palette, Stat, WeaponId};
+use crate::i18n;
+use crate::model::{ChoiceView, OfferView};
+use crate::sim::{OfferKind, UpgradeKind};
+use crate::theme;
+
+/// Semi-transparent scrim behind modal overlays.
+pub const DIM: Color = theme::SCRIM;
+
+/// Viewport width below which a screen switches to its compact layout. The
+/// headless tests drive the app at 400x225; desktop windows are far wider.
+pub const COMPACT_WIDTH: i32 = 560;
+
+/// Gap between cards in a wrapping grid.
+pub const GRID_GAP: i32 = theme::GAP_SM;
+
+/// `true` while the nearest container is narrower than [`COMPACT_WIDTH`].
+pub fn is_compact(width: Fixed) -> bool {
+    width < Fixed::from_int(COMPACT_WIDTH)
+}
+
+/// `compact` on the headless size, `wide` on a desktop viewport.
+pub fn pick<T: Copy>(width: Fixed, compact: T, wide: T) -> T {
+    if is_compact(width) { compact } else { wide }
+}
+
+/// Responsive uniform padding.
+pub fn pad(width: Fixed, compact: i32, wide: i32) -> Padding {
+    Padding::px(pick(width, compact, wide))
+}
+
+/// Responsive gap; bind it to `row_gap` and `column_gap`.
+pub fn gap(width: Fixed, compact: i32, wide: i32) -> Dimension {
+    Dimension::px(pick(width, compact, wide))
+}
+
+/// Width of one card in a wrapping grid of `per_row` cards.
+pub fn card_width(available: Fixed, per_row: i32) -> Fixed {
+    (available - Fixed::from_int(GRID_GAP * (per_row - 1))) / per_row
+}
+
+/// Height of a wrapping grid: `rows` rows of `card_height` plus the gaps. The
+/// flex pass measures a wrapping container as one line, so a multi-row grid
+/// has to declare its own height.
+pub fn grid_height(rows: i32, card_height: i32) -> Dimension {
+    Dimension::px(rows * card_height + GRID_GAP * (rows - 1))
+}
+
+/// Grid height for a grid that only wraps at the compact size: the compact
+/// layout pins the height, a single-line grid sizes itself.
+pub fn grid_height_when_compact(width: Fixed, rows: i32, card_height: i32) -> Dimension {
+    if is_compact(width) {
+        grid_height(rows, card_height)
+    } else {
+        Dimension::Auto
+    }
+}
+
+/// Card height for a grid that only wraps at the compact size.
+pub fn card_height_when_compact(width: Fixed, card_height: i32) -> Dimension {
+    pick(width, Dimension::px(card_height), Dimension::Auto)
+}
+
+/// Standard control height at the current size.
+pub fn control_height(width: Fixed) -> i32 {
+    pick(width, theme::CONTROL_H_COMPACT, theme::CONTROL_H)
+}
+
+/// Screen title size at the current size.
+pub fn title_size(width: Fixed) -> u16 {
+    pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE)
+}
+
+/// `tier - 1`, clamped into the four-entry per-tier tables.
+pub fn tier_index(tier: u8) -> usize {
+    (tier.saturating_sub(1) as usize).min(3)
+}
+
+/// One palette slot as a colour.
+pub fn rgb(slot: [u8; 3]) -> Color {
+    Color::rgb(slot[0], slot[1], slot[2])
+}
+
+/// A `0.0..=1.0` meter fraction that never divides by zero.
+pub fn ratio(part: i32, whole: i32) -> f32 {
+    if whole <= 0 {
+        0.0
+    } else {
+        (part as f32 / whole as f32).clamp(0.0, 1.0)
+    }
+}
+
+// ---------------------------------------------------------------- containers
+
+/// Full-bleed page behind a menu screen. Mark it `container: true` so the
+/// responsive `@width` bindings inside resolve against the page.
+pub const PAGE: StylePreset = style! {
+    grow: 1,
+    width: Dimension::FULL,
+    height: Dimension::FULL,
+    align: AlignItems::Center,
+    justify: JustifyContent::Center,
+    gap: Dimension::px(theme::GAP_LG),
+    padding: Padding::px(theme::GAP_XL),
+    bg_color: ColorToken::Surface,
+};
+
+/// Modal panel: the surface an overlay sits on. Compose its three bands with
+/// [`PANEL_HEAD`], the content itself, and [`PANEL_FOOT`].
+pub const PANEL: StylePreset = style! {
+    gap: Dimension::px(theme::GAP_MD),
+    padding: Padding::px(theme::GAP_LG),
+    align: AlignItems::Center,
+    bg_color: ColorToken::Surface,
+    border: (ColorToken::Outline, 1),
+    border_radius: Fixed::from_int(theme::RADIUS_PANEL),
+};
+
+/// Panel title band: the screen's name and its one-line context.
+pub const PANEL_HEAD: StylePreset = style! {
+    width: Dimension::FULL,
+    gap: Dimension::px(theme::GAP_XS),
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween,
+};
+
+/// Panel footer band: key hints, with the primary action on the right.
+pub const PANEL_FOOT: StylePreset = style! {
+    width: Dimension::FULL,
+    gap: Dimension::px(theme::GAP_MD),
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween,
+};
+
+/// Card: the unit every selectable entry is built from. Override `bg_color`
+/// and `border_color` per card for the selected / inert states.
+pub const CARD: StylePreset = style! {
+    padding: Padding::px(theme::GAP_SM),
+    gap: Dimension::px(theme::GAP_XS),
+    align: AlignItems::Stretch,
+    bg_color: ThemedColor::Token(theme::CARD),
+    border: (ThemedColor::Token(theme::EDGE), 2),
+    border_radius: Fixed::from_int(theme::RADIUS_CARD),
+};
+
+/// Card body inside a tappable card. Fills the button and owns the padding so
+/// every card lines its content up the same way.
+pub const CARD_BODY: StylePreset = style! {
+    grow: 1,
+    width: Dimension::FULL,
+    gap: Dimension::px(theme::GAP_XS),
+    padding: Padding::px(theme::GAP_SM),
+    align: AlignItems::Stretch,
+};
+
+/// Header strip inside a card: swatch / pips on the left, key cap on the right.
+pub const CARD_HEAD: StylePreset = style! {
+    width: Dimension::FULL,
+    gap: Dimension::px(theme::GAP_XS),
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween,
+};
+
+/// Wrapping grid of cards. Mark it `container: true` so each card's
+/// `width: @width { card_width(width, n) }` resolves against the grid.
+pub const GRID: StylePreset = style! {
+    width: Dimension::FULL,
+    wrap: FlexWrap::Wrap,
+    row_gap: Dimension::px(theme::GAP_SM),
+    column_gap: Dimension::px(theme::GAP_SM),
+    align: AlignItems::Stretch,
+    justify: JustifyContent::Center,
+};
+
+/// Detail strip under a grid: the selected entry's full read-out.
+pub const DETAIL: StylePreset = style! {
+    width: Dimension::FULL,
+    gap: Dimension::px(theme::GAP_MD),
+    padding: Padding::px(theme::GAP_MD),
+    align: AlignItems::Center,
+    justify: JustifyContent::SpaceBetween,
+    bg_color: ThemedColor::Token(theme::CARD_MUTED),
+    border: (ThemedColor::Token(theme::EDGE_SOFT), 1),
+    border_radius: Fixed::from_int(theme::RADIUS_CARD),
+};
+
+/// Row of action buttons under a panel or page.
+pub const ACTIONS: StylePreset = style! {
+    gap: Dimension::px(theme::GAP_SM),
+    align: AlignItems::Center,
+    justify: JustifyContent::Center,
+};
+
+/// Inset row inside a panel: section label on the left, entries after it.
+pub const SECTION: StylePreset = style! {
+    width: Dimension::FULL,
+    gap: Dimension::px(theme::GAP_SM),
+    align: AlignItems::Center,
+};
+
+/// Wrapping row of chips (loadout entries, stat modifiers). Grows into the
+/// space a section row leaves rather than claiming the whole row.
+pub const CHIPS: StylePreset = style! {
+    grow: 1,
+    min_width: 0,
+    wrap: FlexWrap::Wrap,
+    row_gap: Dimension::px(theme::GAP_XS),
+    column_gap: Dimension::px(theme::GAP_XS),
+    align: AlignItems::Center,
+};
+
+/// One chip: a small pill that carries a label and, optionally, an action.
+pub const CHIP: StylePreset = style! {
+    height: Dimension::px(22),
+    padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+    gap: Dimension::px(theme::GAP_XS),
+    border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+    align: AlignItems::Center,
+    bg_color: ThemedColor::Token(theme::CARD_MUTED),
+    border: (ThemedColor::Token(theme::EDGE_SOFT), 1),
+};
+
+// ------------------------------------------------------------------- the HUD
+
+/// HUD plate: a translucent bar pinned to a screen edge.
+pub const HUD_PLATE: StylePreset = style! {
+    gap: Dimension::px(theme::GAP_LG),
+    padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
+    align: AlignItems::Center,
+    bg_color: ThemedColor::Token(theme::PLATE),
+    border_radius: Fixed::from_int(theme::RADIUS_CARD),
+};
+
+/// A cluster of related read-outs inside a plate.
+pub const HUD_CLUSTER: StylePreset = style! {
+    gap: Dimension::px(theme::GAP_SM),
+    align: AlignItems::Center,
+};
+
+/// A labelled meter: caption above, bar below.
+pub const METER: StylePreset = style! {
+    gap: Dimension::px(theme::GAP_XS),
+    align: AlignItems::Stretch,
+};
+
+/// The bar itself. `track_color` and `fill_color` are `ProgressBar` component
+/// fields rather than style fields, so each meter sets them at the call site.
+pub const METER_BAR: StylePreset = style! {
+    width: Dimension::FULL,
+    height: Dimension::px(theme::METER_H),
+    border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+};
+
+/// Weapon slot in the bottom strip.
+pub const SLOT: StylePreset = style! {
+    width: Dimension::px(88),
+    gap: Dimension::px(theme::GAP_XS),
+    padding: Padding::px(theme::GAP_XS),
+    align: AlignItems::Stretch,
+    bg_color: ThemedColor::Token(theme::PLATE),
+    border: (ThemedColor::Token(theme::EDGE_SOFT), 1),
+    border_radius: Fixed::from_int(theme::RADIUS_CONTROL),
+};
+
+// ---------------------------------------------------------------------- text
+
+/// Screen title.
+pub const TITLE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_HEADLINE),
+    text_color: ColorToken::Primary,
+    paragraph: ParagraphStyle::label(),
+};
+
+/// Secondary line under a title.
+pub const SUBTITLE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label(),
+};
+
+/// Card name: one line, ellipsised rather than clipped.
+pub const CARD_NAME: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label().with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Card name that may wrap to a second line: shop offers carry the longest
+/// names in the game.
+pub const CARD_NAME_WRAP: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(2)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Card flavour line: wrapped, capped at two lines.
+pub const CARD_NOTE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(2)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Detail / panel note: wrapped, capped at two lines, start aligned.
+pub const NOTE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Start)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(2)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Stat label inside a card row.
+pub const STAT_LABEL: StylePreset<Text> = style! {
+    grow: 1,
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label_start(),
+};
+
+/// Stat value inside a card row, right aligned.
+pub const STAT_VALUE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label_end(),
+};
+
+/// The number a card grants: the one large figure on a choice or offer.
+pub const GRANT: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_TITLE),
+    text_color: ColorToken::Primary,
+    paragraph: ParagraphStyle::label(),
+};
+
+/// Price or materials figure.
+pub const PRICE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ThemedColor::Token(theme::COIN),
+    paragraph: ParagraphStyle::label(),
+};
+
+/// Section label in a panel row.
+pub const SECTION_LABEL: StylePreset<Text> = style! {
+    shrink: 0,
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label_start(),
+};
+
+/// Caption above a HUD meter.
+pub const METER_LABEL: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label_start(),
+};
+
+/// Figure beside a HUD meter.
+pub const METER_VALUE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label_end(),
+};
+
+/// The one large read-out on a HUD plate (wave, timer).
+pub const HUD_FIGURE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_TITLE),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label(),
+};
+
+/// Label next to a key cap in a footer hint.
+pub const HINT_LABEL: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::label_start(),
+};
+
+// ------------------------------------------------------------------ controls
+
+/// Primary action: the one button a screen wants pressed.
+pub const BTN_PRIMARY: StylePreset<Button> = style! {
+    height: Dimension::px(theme::CONTROL_H),
+    padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
+    border_radius: Fixed::from_int(theme::RADIUS_CONTROL),
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    normal_color: ColorToken::Primary,
+    pressed_color: ColorToken::Secondary,
+    text_color: ColorToken::OnPrimary,
+};
+
+/// Secondary action.
+pub const BTN_NEUTRAL: StylePreset<Button> = style! {
+    height: Dimension::px(theme::CONTROL_H),
+    padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
+    border_radius: Fixed::from_int(theme::RADIUS_CONTROL),
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    normal_color: ThemedColor::Token(theme::CARD),
+    pressed_color: ColorToken::Outline,
+    text_color: ColorToken::OnSurface,
+    border: (ThemedColor::Token(theme::EDGE), 1),
+};
+
+/// Compact in-card action (lock, sell, danger step).
+pub const BTN_QUIET: StylePreset<Button> = style! {
+    height: Dimension::px(theme::CONTROL_H_QUIET),
+    padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+    border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    normal_color: ThemedColor::Token(theme::CARD_MUTED),
+    pressed_color: ColorToken::Outline,
+    text_color: ColorToken::OnSurfaceVariant,
+    border: (ThemedColor::Token(theme::EDGE_SOFT), 1),
+};
+
+/// Tappable card: a `Button` that fills its grid cell.
+pub const CARD_BUTTON: StylePreset<Button> = style! {
+    padding: 0,
+    border_radius: Fixed::from_int(theme::RADIUS_CARD),
+    normal_color: ThemedColor::Token(theme::CARD),
+    pressed_color: ColorToken::Outline,
+};
+
+// ------------------------------------------------------------- leaf widgets
+
+/// Key-cap chip behind a keyboard hint.
+const KEYCAP: StylePreset = style! {
+    height: Dimension::px(16),
+    padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
+    border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+    bg_color: ThemedColor::Token(theme::KEYCAP),
+    align: AlignItems::Center,
+    justify: JustifyContent::Center,
+};
+
+/// Key-cap ink.
+const KEYCAP_TEXT: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ThemedColor::Token(theme::KEYCAP_INK),
+    paragraph: ParagraphStyle::label(),
+};
+
+/// One tier pip.
+const PIP: StylePreset = style! {
+    frame: (Dimension::px(6), Dimension::px(6)),
+    border_radius: Fixed::from_int(2),
+    bg_color: ThemedColor::Token(theme::EDGE_SOFT),
+};
+
+/// One palette chip.
+const SWATCH: StylePreset = style! {
+    frame: (Dimension::px(10), Dimension::px(10)),
+    border_radius: Fixed::from_int(3),
+};
+
+/// Digit key cap for the `1..=4` shortcuts. Cards past the fourth carry no
+/// cap: the model only binds digits 1-4.
+#[compose]
+pub fn digit_cap(digit: u8) -> Entity {
+    ui! {
+        View (style: KEYCAP, visible: ${ digit <= 4 }) [IgnoreHitTest] {
+            Text (style: KEYCAP_TEXT, text: ${ format_args!("{digit}") }, capacity: 4)
+        }
+    }
+}
+
+/// Named key cap (`Esc`, `Enter`) next to the action it triggers.
+#[compose]
+pub fn key_cap(label: &'static str) -> Entity {
+    ui! {
+        View (style: KEYCAP) [IgnoreHitTest] {
+            Text (style: KEYCAP_TEXT, text: label)
+        }
+    }
+}
+
+/// One footer hint: a key cap and the action it triggers.
+#[compose]
+pub fn key_hint(key: &'static str, label: prop!(Phrase)) -> Entity {
+    ui! {
+        Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+            key_cap (key)
+            Text (style: HINT_LABEL, text: ${ label })
+        }
+    }
+}
+
+/// A footer hint for the `1..=4` group: the four caps and one label.
+#[compose]
+pub fn digit_hint(label: prop!(Phrase)) -> Entity {
+    ui! {
+        Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+            digit_cap (1)
+            digit_cap (2)
+            digit_cap (3)
+            digit_cap (4)
+            Text (style: HINT_LABEL, text: ${ label })
+        }
+    }
+}
+
+/// Four tier pips, `tier` of them filled in that tier's accent. Pass
+/// `${ … }` when the tier follows the model.
+#[compose]
+pub fn tier_pips(tier: prop!(u8)) -> Entity {
+    ui! {
+        Row (gap: 2, align: AlignItems::Center) [IgnoreHitTest] {
+            walk ${ 0..4u8 } with pip by pip {
+                View (
+                    style: PIP,
+                    bg_color: ${
+                        if pip < tier.get() { theme::tier(tier.get()) } else { theme::EDGE_SOFT }
+                    }
+                )
+            }
+        }
+    }
+}
+
+/// Palette swatch: the three colours a voxel model is tinted with. Pass
+/// `${ … }` when the palette follows a selection.
+#[compose]
+pub fn swatch(palette: prop!(Palette)) -> Entity {
+    ui! {
+        Row (gap: 2, align: AlignItems::Center) [IgnoreHitTest] {
+            View (style: SWATCH, bg_color: ${ rgb(palette.get().primary) })
+            View (style: SWATCH, bg_color: ${ rgb(palette.get().secondary) })
+            View (style: SWATCH, bg_color: ${ rgb(palette.get().accent) })
+        }
+    }
+}
+
+// --------------------------------------------------------------- label logic
+
+pub fn choice_phrase(choice: ChoiceView) -> Phrase {
+    match choice.kind {
+        UpgradeKind::Stat(stat) => i18n::phrase(stat.meta().name),
+        UpgradeKind::Weapon(id, _) => i18n::phrase(id.def().name),
+    }
+}
+
+pub fn offer_phrase(offer: OfferView) -> Phrase {
+    match offer.kind {
+        OfferKind::Weapon(id, _) => i18n::phrase(id.def().name),
+        OfferKind::Item(id, _) => i18n::phrase(id.def().name),
+    }
+}
+
+/// Flavour line for an upgrade choice: the stat's or the weapon's own copy.
+pub fn choice_note(choice: ChoiceView) -> Phrase {
+    match choice.kind {
+        UpgradeKind::Stat(stat) => i18n::phrase(stat.meta().desc),
+        UpgradeKind::Weapon(id, _) => i18n::phrase(id.def().desc),
+    }
+}
+
+/// Flavour line for a shop offer.
+pub fn offer_note(offer: OfferView) -> Phrase {
+    match offer.kind {
+        OfferKind::Weapon(id, _) => i18n::phrase(id.def().desc),
+        OfferKind::Item(id, _) => i18n::phrase(id.def().desc),
+    }
+}
+
+/// Tier a shop offer sells at.
+pub fn offer_tier(offer: OfferView) -> u8 {
+    match offer.kind {
+        OfferKind::Weapon(_, tier) | OfferKind::Item(_, tier) => tier,
+    }
+}
+
+/// Damage of a weapon at a tier, rounded for display.
+pub fn weapon_damage(id: WeaponId, tier: u8) -> i32 {
+    crate::model::fixed(id.def().damage[tier_index(tier)]).to_int()
+}
+
+/// Reach of a weapon, rounded for display.
+pub fn weapon_range(id: WeaponId) -> i32 {
+    crate::model::fixed(id.def().range).to_int()
+}
+
+/// What an upgrade choice grants, as a figure: the stat delta with a sign and
+/// a `%` for percentage stats, or the new weapon's damage at its tier.
+#[derive(Clone, Copy)]
+pub struct Grant {
+    pub value: i32,
+    pub signed: bool,
+    pub percent: bool,
+}
+
+impl core::fmt::Display for Grant {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.signed {
+            write!(f, "{:+}", self.value)?;
+        } else {
+            write!(f, "{}", self.value)?;
+        }
+        if self.percent {
+            f.write_str("%")?;
+        }
+        Ok(())
+    }
+}
+
+/// The figure a level-up choice grants.
+pub fn choice_grant(choice: ChoiceView) -> Grant {
+    match choice.kind {
+        UpgradeKind::Stat(stat) => Grant {
+            value: choice.delta,
+            signed: true,
+            percent: stat.meta().percent,
+        },
+        UpgradeKind::Weapon(id, tier) => Grant {
+            value: weapon_damage(id, tier),
+            signed: false,
+            percent: false,
+        },
+    }
+}
+
+/// `true` when a choice is a stat boost rather than a new weapon.
+pub fn choice_is_stat(choice: ChoiceView) -> bool {
+    matches!(choice.kind, UpgradeKind::Stat(_))
+}
+
+/// `n`-th line of what an offer grants: a weapon shows damage then reach, an
+/// item shows its stat modifiers at the offered tier. `None` past the last line.
+pub fn offer_grant(offer: OfferView, n: usize) -> Option<(Stat, i32)> {
+    match offer.kind {
+        OfferKind::Weapon(id, tier) => match n {
+            0 => Some((Stat::Damage, weapon_damage(id, tier))),
+            1 => Some((Stat::Range, weapon_range(id))),
+            _ => None,
+        },
+        OfferKind::Item(id, tier) => item_mod(id.def(), tier, n),
+    }
+}
+
+/// Stat whose name labels the `n`-th grant line.
+pub fn offer_grant_stat(offer: OfferView, n: usize) -> Stat {
+    offer_grant(offer, n).map_or(Stat::MaxHp, |(stat, _)| stat)
+}
+
+/// Figure on the `n`-th grant line.
+pub fn offer_grant_value(offer: OfferView, n: usize) -> i32 {
+    offer_grant(offer, n).map_or(0, |(_, value)| value)
+}
+
+/// `n`-th stat an item modifies at `tier`, skipping entries that are zero at
+/// that tier. `None` once the item has no further modifiers.
+pub fn item_mod(def: &'static ItemDef, tier: u8, n: usize) -> Option<(Stat, i32)> {
+    let index = tier_index(tier);
+    def.mods
+        .iter()
+        .filter(|(_, values)| values[index] != 0)
+        .nth(n)
+        .map(|(stat, values)| (*stat, values[index]))
+}
+
+/// `n`-th non-zero modifier a character starts with: its own array plus the
+/// trait bonus. `None` once the character has no further modifiers.
+pub fn character_mod(character: crate::data::CharacterId, n: usize) -> Option<(Stat, i32)> {
+    let def = character.def();
+    let bonus = def.trait_id.bonus();
+    Stat::ALL
+        .iter()
+        .filter_map(|stat| {
+            let value = def.stats[*stat as usize] + bonus[*stat as usize];
+            (value != 0).then_some((*stat, value))
+        })
+        .nth(n)
+}

@@ -1,0 +1,31 @@
+[package]
+name = "potato-bro"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = []
+sdl-audio = ["mirui/sdl-audio"]
+desktop = ["mirui/sdl", "sdl-audio"]
+
+[dependencies]
+mirui = { path = "../miru", features = ["std", "persistence", "audio"] }
+mirui-sprite-stack = { path = "../miru/extensions/sprite-stack" }
+mirx = { path = "../miru/mirx" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+mirui = { path = "../miru", features = ["web-canvas", "web-audio"] }
+wasm-bindgen = "0.2.122"
+web-sys = { version = "0.3.99", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
+
+[[example]]
+name = "desktop"
+required-features = ["desktop"]
+
+# The voxel rasterizer is the frame budget in debug builds.
+[profile.dev.package.mirui-sprite-stack]
+opt-level = 2

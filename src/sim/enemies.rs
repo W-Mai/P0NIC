@@ -1,0 +1,601 @@
+//! Enemy instances, AI behavior state machines, death and loot.
+
+use mirui::types::Fixed;
+
+use super::pickups::{Hazard, HazardKind};
+use super::projectiles::ProjStyle;
+use super::{ARENA_H, ARENA_W, MAX_ENEMIES, Sim, SimEvent, dist};
+use crate::data::{EnemyBehavior, EnemyId};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AiState {
+    Spawning,
+    Chase,
+    Windup,
+    Dash,
+    Recover,
+    Shoot,
+    Burrowed,
+    Emerge,
+    Flee,
+    Idle,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Enemy {
+    pub uid: u32,
+    pub kind: EnemyId,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub vx: Fixed,
+    pub vy: Fixed,
+    pub hp: Fixed,
+    pub max_hp: Fixed,
+    pub radius: Fixed,
+    pub facing: Fixed,
+    pub elite: bool,
+    pub state: AiState,
+    pub state_time: Fixed,
+    pub attack_cd: Fixed,
+    pub hit_flash: Fixed,
+    pub burn: Fixed,
+    pub burn_dps: Fixed,
+    pub chill: Fixed,
+    pub anim: Fixed,
+    pub phase: u8,
+    pub dash_x: Fixed,
+    pub dash_y: Fixed,
+    pub alive: bool,
+}
+
+impl Sim {
+    /// Spawn an enemy with wave/danger/elite scaling. Returns its uid (0 if full).
+    pub(crate) fn spawn_enemy(&mut self, kind: EnemyId, x: Fixed, y: Fixed, elite: bool) -> u32 {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return 0;
+        }
+        let def = kind.def();
+        let wdef = self.wave_def();
+        let danger = self.danger();
+        let hp = def.hp
+            * wdef.hp_mult
+            * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
+            * if elite {
+                Fixed::from_ratio(5, 2)
+            } else {
+                Fixed::ONE
+            };
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.enemies.push(Enemy {
+            uid,
+            kind,
+            x,
+            y,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: def.radius
+                * if elite {
+                    Fixed::from_ratio(13, 10)
+                } else {
+                    Fixed::ONE
+                },
+            facing: Fixed::ZERO,
+            elite,
+            state: AiState::Spawning,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::ZERO,
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 0,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+        });
+        self.emit(SimEvent::EnemySpawned { uid, kind, x, y });
+        if def.boss {
+            self.boss_uid = Some(uid);
+            self.emit(SimEvent::BossSpawned { kind });
+        }
+        uid
+    }
+
+    pub(crate) fn enemy_damage(&self, e: &Enemy) -> Fixed {
+        let def = e.kind.def();
+        let wdef = self.wave_def();
+        def.damage
+            * wdef.dmg_mult
+            * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 5))
+            * if e.elite {
+                Fixed::from_ratio(3, 2)
+            } else {
+                Fixed::ONE
+            }
+    }
+
+    pub(crate) fn update_enemies(&mut self, dt: Fixed) {
+        let (px, py) = (self.player.x, self.player.y);
+        let count = self.enemies.len();
+        for i in 0..count {
+            if !self.enemies[i].alive {
+                continue;
+            }
+            self.enemies[i].state_time += dt;
+            self.enemies[i].attack_cd -= dt;
+            self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);
+            self.enemies[i].anim += dt;
+            if self.enemies[i].burn > Fixed::ZERO {
+                let burn_dps = self.enemies[i].burn_dps;
+                self.enemies[i].hp -= burn_dps * dt;
+                self.enemies[i].burn -= dt;
+            }
+            if self.enemies[i].chill > Fixed::ZERO {
+                self.enemies[i].chill -= dt;
+            }
+            let kind = self.enemies[i].kind;
+            let def = kind.def();
+            let speed = def.speed
+                * if self.enemies[i].chill > Fixed::ZERO {
+                    Fixed::HALF
+                } else {
+                    Fixed::ONE
+                };
+            let (ex, ey, er) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
+            let d = dist(ex, ey, px, py).max(Fixed::from_ratio(1, 256));
+            let dirx = (px - ex) / d;
+            let diry = (py - ey) / d;
+            let mut vx = Fixed::ZERO;
+            let mut vy = Fixed::ZERO;
+            let mut contact = false;
+
+            if self.enemies[i].state == AiState::Spawning {
+                if self.enemies[i].state_time >= Fixed::from_ratio(1, 5) {
+                    self.enemies[i].state = AiState::Chase;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                }
+            } else {
+                match def.behavior {
+                    EnemyBehavior::Chaser
+                    | EnemyBehavior::Runner
+                    | EnemyBehavior::Tank
+                    | EnemyBehavior::Swarm => {
+                        self.enemies[i].state = AiState::Chase;
+                        vx = dirx * speed;
+                        vy = diry * speed;
+                        contact = true;
+                    }
+                    EnemyBehavior::Shooter => {
+                        contact = false;
+                        if d > Fixed::from_int(300) {
+                            vx = dirx * speed;
+                            vy = diry * speed;
+                        } else if d < Fixed::from_int(200) {
+                            vx = -dirx * speed;
+                            vy = -diry * speed;
+                        }
+                        if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(420) {
+                            let aim = Fixed::atan2(py - ey, px - ex);
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            self.spawn_enemy_shot(
+                                ex,
+                                ey,
+                                aim,
+                                Fixed::from_int(320),
+                                dmg,
+                                ProjStyle::Bullet,
+                            );
+                            self.enemies[i].attack_cd = Fixed::from_int(2);
+                            self.enemies[i].state = AiState::Shoot;
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                        }
+                    }
+                    EnemyBehavior::Turret => {
+                        self.enemies[i].state = AiState::Idle;
+                        if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(520) {
+                            let aim = Fixed::atan2(py - ey, px - ex);
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            self.spawn_enemy_shot(
+                                ex,
+                                ey,
+                                aim,
+                                Fixed::from_int(300),
+                                dmg,
+                                ProjStyle::Bullet,
+                            );
+                            self.enemies[i].attack_cd = Fixed::from_ratio(3, 2);
+                        }
+                    }
+                    EnemyBehavior::Charger => {
+                        contact = true;
+                        self.charger_ai(i, dirx, diry, speed, d);
+                        vx = self.enemies[i].vx;
+                        vy = self.enemies[i].vy;
+                    }
+                    EnemyBehavior::Exploder => {
+                        contact = true;
+                        if self.enemies[i].state == AiState::Windup {
+                            if self.enemies[i].state_time >= Fixed::from_ratio(2, 5) {
+                                let dmg = self.enemy_damage(&self.enemies[i]);
+                                self.add_hazard(Hazard {
+                                    x: ex,
+                                    y: ey,
+                                    radius: Fixed::from_int(70),
+                                    delay: Fixed::ZERO,
+                                    total: Fixed::ZERO,
+                                    damage: dmg * Fixed::from_ratio(3, 2),
+                                    kind: HazardKind::Explosion,
+                                });
+                                self.enemies[i].hp = Fixed::ZERO;
+                            }
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                            vx = dirx * speed;
+                            vy = diry * speed;
+                            if d < Fixed::from_int(45) {
+                                self.enemies[i].state = AiState::Windup;
+                                self.enemies[i].state_time = Fixed::ZERO;
+                                vx = Fixed::ZERO;
+                                vy = Fixed::ZERO;
+                            }
+                        }
+                    }
+                    EnemyBehavior::Splitter => {
+                        self.enemies[i].state = AiState::Chase;
+                        vx = dirx * speed;
+                        vy = diry * speed;
+                        contact = true;
+                    }
+                    EnemyBehavior::Healer => {
+                        self.enemies[i].state = AiState::Flee;
+                        if d < Fixed::from_int(240) {
+                            vx = -dirx * speed;
+                            vy = -diry * speed;
+                        } else if d > Fixed::from_int(330) {
+                            vx = dirx * speed * Fixed::HALF;
+                            vy = diry * speed * Fixed::HALF;
+                        }
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            let uid = self.enemies[i].uid;
+                            for j in 0..self.enemies.len() {
+                                if self.enemies[j].alive
+                                    && self.enemies[j].uid != uid
+                                    && dist(ex, ey, self.enemies[j].x, self.enemies[j].y)
+                                        < Fixed::from_int(150)
+                                {
+                                    let m = self.enemies[j].max_hp;
+                                    self.enemies[j].hp =
+                                        (self.enemies[j].hp + Fixed::from_int(8)).min(m);
+                                }
+                            }
+                            self.enemies[i].attack_cd = Fixed::from_ratio(5, 2);
+                        }
+                    }
+                    EnemyBehavior::Burrower => {
+                        contact = self.enemies[i].state != AiState::Burrowed;
+                        match self.enemies[i].state {
+                            AiState::Burrowed => {
+                                vx = dirx * speed * Fixed::from_ratio(6, 5);
+                                vy = diry * speed * Fixed::from_ratio(6, 5);
+                                if self.enemies[i].state_time >= Fixed::from_ratio(3, 2) {
+                                    let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
+                                    self.enemies[i].x = (px
+                                        + Fixed::cos_rad(ang) * Fixed::from_int(70))
+                                    .clamp(er, ARENA_W - er);
+                                    self.enemies[i].y = (py
+                                        + Fixed::sin_rad(ang) * Fixed::from_int(70))
+                                    .clamp(er, ARENA_H - er);
+                                    self.enemies[i].state = AiState::Emerge;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                    vx = Fixed::ZERO;
+                                    vy = Fixed::ZERO;
+                                }
+                            }
+                            AiState::Emerge => {
+                                if self.enemies[i].state_time >= Fixed::from_ratio(2, 5) {
+                                    self.enemies[i].state = AiState::Chase;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                }
+                            }
+                            _ => {
+                                self.enemies[i].state = AiState::Chase;
+                                vx = dirx * speed;
+                                vy = diry * speed;
+                                if self.enemies[i].state_time >= Fixed::from_ratio(6, 5) {
+                                    self.enemies[i].state = AiState::Burrowed;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                }
+                            }
+                        }
+                    }
+                    EnemyBehavior::Wraith => {
+                        contact = true;
+                        if self.enemies[i].state == AiState::Dash {
+                            vx = self.enemies[i].dash_x * speed * Fixed::from_ratio(5, 2);
+                            vy = self.enemies[i].dash_y * speed * Fixed::from_ratio(5, 2);
+                            if self.enemies[i].state_time >= Fixed::from_ratio(3, 10) {
+                                self.enemies[i].state = AiState::Chase;
+                                self.enemies[i].state_time = Fixed::ZERO;
+                            }
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                            vx = dirx * speed;
+                            vy = diry * speed;
+                            if self.enemies[i].attack_cd <= Fixed::ZERO {
+                                self.enemies[i].state = AiState::Dash;
+                                self.enemies[i].state_time = Fixed::ZERO;
+                                self.enemies[i].dash_x = dirx;
+                                self.enemies[i].dash_y = diry;
+                                self.enemies[i].attack_cd = Fixed::from_int(2);
+                            }
+                        }
+                    }
+                    EnemyBehavior::BossButcher => {
+                        contact = true;
+                        self.boss_phase(i);
+                        let sp = speed
+                            * (Fixed::ONE + Fixed::from_int(self.enemies[i].phase as i32) * 3 / 20);
+                        self.charger_ai(i, dirx, diry, sp, d);
+                        vx = self.enemies[i].vx;
+                        vy = self.enemies[i].vy;
+                    }
+                    EnemyBehavior::BossBrood => {
+                        contact = true;
+                        self.boss_phase(i);
+                        vx = dirx * speed;
+                        vy = diry * speed;
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            for _ in 0..3 {
+                                let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
+                                let sx = (ex + Fixed::cos_rad(ang) * Fixed::from_int(40))
+                                    .clamp(Fixed::from_int(10), ARENA_W - Fixed::from_int(10));
+                                let sy = (ey + Fixed::sin_rad(ang) * Fixed::from_int(40))
+                                    .clamp(Fixed::from_int(10), ARENA_H - Fixed::from_int(10));
+                                self.spawn_enemy(EnemyId::Swarm, sx, sy, false);
+                            }
+                            self.enemies[i].attack_cd = Fixed::from_int(3);
+                        }
+                    }
+                    EnemyBehavior::BossGolem => {
+                        contact = true;
+                        self.boss_phase(i);
+                        vx = dirx * speed;
+                        vy = diry * speed;
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            self.add_hazard(Hazard {
+                                x: ex,
+                                y: ey,
+                                radius: Fixed::from_int(130),
+                                delay: Fixed::from_ratio(4, 5),
+                                total: Fixed::from_ratio(4, 5),
+                                damage: dmg,
+                                kind: HazardKind::Slam,
+                            });
+                            self.enemies[i].attack_cd = Fixed::from_ratio(7, 2);
+                        }
+                    }
+                    EnemyBehavior::BossTyrant => {
+                        contact = true;
+                        self.boss_phase(i);
+                        vx = dirx * speed;
+                        vy = diry * speed;
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            let aim = Fixed::atan2(py - ey, px - ex);
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            for k in -1..=1 {
+                                let a = aim + Fixed::from_int(k) / 4;
+                                self.spawn_enemy_shot(
+                                    ex,
+                                    ey,
+                                    a,
+                                    Fixed::from_int(280),
+                                    dmg * Fixed::from_ratio(7, 10),
+                                    ProjStyle::BossOrb,
+                                );
+                            }
+                            if self.rng.chance(Fixed::from_ratio(2, 5)) {
+                                self.add_hazard(Hazard {
+                                    x: ex,
+                                    y: ey,
+                                    radius: Fixed::from_int(150),
+                                    delay: Fixed::ONE,
+                                    total: Fixed::ONE,
+                                    damage: dmg,
+                                    kind: HazardKind::BossRing,
+                                });
+                            }
+                            self.enemies[i].attack_cd = Fixed::from_int(2);
+                        }
+                    }
+                }
+            }
+
+            self.enemies[i].vx = vx;
+            self.enemies[i].vy = vy;
+            let nx = (self.enemies[i].x + vx * dt).clamp(er, ARENA_W - er);
+            let ny = (self.enemies[i].y + vy * dt).clamp(er, ARENA_H - er);
+            self.enemies[i].x = nx;
+            self.enemies[i].y = ny;
+            self.enemies[i].facing = Fixed::atan2(diry, dirx);
+            if contact && d < er + self.player.radius {
+                let dmg = self.enemy_damage(&self.enemies[i]);
+                self.hurt_player(dmg, ex, ey);
+            }
+        }
+    }
+
+    /// Shared windup/dash/recover cycle for chargers and the Butcher boss.
+    fn charger_ai(&mut self, i: usize, dirx: Fixed, diry: Fixed, speed: Fixed, d: Fixed) {
+        match self.enemies[i].state {
+            AiState::Windup => {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                if self.enemies[i].state_time >= Fixed::HALF {
+                    self.enemies[i].state = AiState::Dash;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                }
+            }
+            AiState::Dash => {
+                self.enemies[i].vx = self.enemies[i].dash_x * speed * Fixed::from_int(3);
+                self.enemies[i].vy = self.enemies[i].dash_y * speed * Fixed::from_int(3);
+                if self.enemies[i].state_time >= Fixed::from_ratio(2, 5) {
+                    self.enemies[i].state = AiState::Recover;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.enemies[i].attack_cd = Fixed::from_ratio(3, 2);
+                }
+            }
+            AiState::Recover => {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                if self.enemies[i].state_time >= Fixed::from_ratio(3, 5) {
+                    self.enemies[i].state = AiState::Chase;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                }
+            }
+            _ => {
+                self.enemies[i].state = AiState::Chase;
+                self.enemies[i].vx = dirx * speed;
+                self.enemies[i].vy = diry * speed;
+                if d < Fixed::from_int(280) && self.enemies[i].attack_cd <= Fixed::ZERO {
+                    self.enemies[i].state = AiState::Windup;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.enemies[i].dash_x = dirx;
+                    self.enemies[i].dash_y = diry;
+                    self.enemies[i].vx = Fixed::ZERO;
+                    self.enemies[i].vy = Fixed::ZERO;
+                }
+            }
+        }
+    }
+
+    fn boss_phase(&mut self, i: usize) {
+        let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
+        let p = if frac > Fixed::from_ratio(33, 50) {
+            0
+        } else if frac > Fixed::from_ratio(33, 100) {
+            1
+        } else {
+            2
+        };
+        if p != self.enemies[i].phase {
+            self.enemies[i].phase = p;
+            let kind = self.enemies[i].kind;
+            self.emit(SimEvent::BossPhase { kind, phase: p });
+        }
+    }
+
+    /// Remove dead enemies, grant kills/loot, and split splitters.
+    pub(crate) fn reap_enemies(&mut self) {
+        let mut i = 0;
+        while i < self.enemies.len() {
+            if self.enemies[i].alive && self.enemies[i].hp <= Fixed::ZERO {
+                let (uid, kind, x, y, elite, radius) = (
+                    self.enemies[i].uid,
+                    self.enemies[i].kind,
+                    self.enemies[i].x,
+                    self.enemies[i].y,
+                    self.enemies[i].elite,
+                    self.enemies[i].radius,
+                );
+                let def = kind.def();
+                self.enemies[i].alive = false;
+                self.kills += 1;
+                self.emit(SimEvent::EnemyKilled {
+                    uid,
+                    kind,
+                    x,
+                    y,
+                    boss: def.boss,
+                });
+                if self.boss_uid == Some(uid) {
+                    self.boss_uid = None;
+                }
+                self.drop_loot(kind, x, y, elite);
+                if def.behavior == EnemyBehavior::Splitter && radius > Fixed::from_int(10) {
+                    for _ in 0..2 {
+                        let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
+                        let sx = (x + Fixed::cos_rad(ang) * Fixed::from_int(16))
+                            .clamp(Fixed::from_int(8), ARENA_W - Fixed::from_int(8));
+                        let sy = (y + Fixed::sin_rad(ang) * Fixed::from_int(16))
+                            .clamp(Fixed::from_int(8), ARENA_H - Fixed::from_int(8));
+                        self.spawn_splitter_child(sx, sy);
+                    }
+                }
+                self.enemies.swap_remove(i);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn spawn_splitter_child(&mut self, x: Fixed, y: Fixed) {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return;
+        }
+        let wdef = self.wave_def();
+        let hp = Fixed::from_int(8)
+            * wdef.hp_mult
+            * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 4));
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.enemies.push(Enemy {
+            uid,
+            kind: EnemyId::Splitter,
+            x,
+            y,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(8),
+            facing: Fixed::ZERO,
+            elite: false,
+            state: AiState::Chase,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::ZERO,
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 0,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+        });
+        self.emit(SimEvent::EnemySpawned {
+            uid,
+            kind: EnemyId::Splitter,
+            x,
+            y,
+        });
+    }
+
+    fn drop_loot(&mut self, kind: EnemyId, x: Fixed, y: Fixed, elite: bool) {
+        let def = kind.def();
+        let total = def.drop as i32 * if elite { 2 } else { 1 };
+        let count = total.clamp(1, 8);
+        let each = (total / count).max(1);
+        for _ in 0..count {
+            self.spawn_pickup(super::PickupKind::Material, x, y, each);
+        }
+        if self.rng.chance(Fixed::from_ratio(2, 25)) {
+            self.spawn_pickup(super::PickupKind::Health, x, y, 5);
+        }
+        let crate_chance = Fixed::from_ratio(3, 100)
+            + if self.has_effect(crate::data::ItemEffect::CrateLuck) {
+                Fixed::from_ratio(1, 20)
+            } else {
+                Fixed::ZERO
+            };
+        if def.boss || self.rng.chance(crate_chance) {
+            self.spawn_pickup(super::PickupKind::Crate, x, y, 0);
+        }
+    }
+}

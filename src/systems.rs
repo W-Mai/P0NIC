@@ -1,0 +1,29 @@
+//! Per-frame step system. Reads the millisecond clock and advances the model;
+//! `tick` derives and clamps `dt` internally, then the cues it raised are handed
+//! to the audio host. Runs in the animation band, after input settles and
+//! before render. No per-frame allocation.
+
+use mirui::audio::AudioHandle;
+use mirui::core::model::ModelHandle;
+use mirui::core::time::clock_now_ns;
+use mirui::prelude::*;
+
+use crate::model::{CUE_SLOTS, Game};
+
+fn now_ms() -> u64 {
+    clock_now_ns() / 1_000_000
+}
+
+#[system(order = Animation)]
+pub fn step_game(game: model!(Game), audio: res!(optional AudioHandle)) {
+    game.tick(now_ms());
+    let Some(audio) = audio.as_deref() else {
+        return;
+    };
+    let mut cues = [None; CUE_SLOTS];
+    game.update(|state| cues = state.take_cues());
+    // One tick may raise several cues; the mixer has eight voices, so keep it sparse.
+    for cue in cues.into_iter().flatten().take(3) {
+        audio.play(cue);
+    }
+}

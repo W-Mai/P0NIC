@@ -1,0 +1,126 @@
+//! Arena palette and the shared UI scale.
+//!
+//! Every colour a screen paints resolves through a token declared here, and
+//! every size comes from the scale below — no screen writes an RGB literal or
+//! an ad-hoc pixel value. `ui::widgets` folds these constants into its `style!`
+//! presets through the constructor paths the macro can evaluate at compile
+//! time (`Dimension::px`, `Padding::px`, `Fixed::from_int`,
+//! `FontSize::pixels`, `ThemedColor::Token`).
+
+use mirui::prelude::{Color, ColorToken, Theme};
+
+/// Tier accents, lowest to highest: grey, blue, purple, amber. Card edges, tier
+/// pips and rarity bars; index `tier - 1`.
+pub const TIER: [ColorToken; 4] = [
+    ColorToken::custom("potato.tier1"),
+    ColorToken::custom("potato.tier2"),
+    ColorToken::custom("potato.tier3"),
+    ColorToken::custom("potato.tier4"),
+];
+
+/// Tier accent for a `1..=4` tier, clamped into range.
+pub fn tier(tier: u8) -> ColorToken {
+    TIER[(tier.max(1) as usize - 1).min(3)]
+}
+
+/// Materials and prices. Gold, deliberately distinct from the amber tier-IV
+/// accent and from `Primary`, which marks the current selection.
+pub const COIN: ColorToken = ColorToken::custom("potato.coin");
+
+/// Resting card fill, one step above `Surface`.
+pub const CARD: ColorToken = ColorToken::custom("potato.card");
+/// Card fill for the current selection.
+pub const CARD_SELECTED: ColorToken = ColorToken::custom("potato.card-selected");
+/// Card fill for sold or otherwise inert entries.
+pub const CARD_MUTED: ColorToken = ColorToken::custom("potato.card-muted");
+/// Resting card edge.
+pub const EDGE: ColorToken = ColorToken::custom("potato.edge");
+/// Hairline used inside a card (row separators, empty tier pips).
+pub const EDGE_SOFT: ColorToken = ColorToken::custom("potato.edge-soft");
+/// Key-cap chip fill behind a keyboard hint.
+pub const KEYCAP: ColorToken = ColorToken::custom("potato.keycap");
+/// Key-cap chip ink.
+pub const KEYCAP_INK: ColorToken = ColorToken::custom("potato.keycap-ink");
+/// HUD plate: translucent so the battlefield stays readable underneath.
+pub const PLATE: ColorToken = ColorToken::custom("potato.plate");
+/// Empty part of a meter.
+pub const TRACK: ColorToken = ColorToken::custom("potato.track");
+/// Fill of the health meter.
+pub const METER_HP: ColorToken = ColorToken::custom("potato.meter-hp");
+/// Fill of the experience meter.
+pub const METER_XP: ColorToken = ColorToken::custom("potato.meter-xp");
+/// Fill of the boss meter.
+pub const METER_BOSS: ColorToken = ColorToken::custom("potato.meter-boss");
+/// Fill of a weapon slot's recharge meter.
+pub const METER_CHARGE: ColorToken = ColorToken::custom("potato.meter-charge");
+
+/// Semi-transparent scrim behind modal overlays.
+pub const SCRIM: Color = Color::rgba(12, 10, 16, 175);
+
+/// Spacing scale. Menus and the HUD only use these gaps and paddings.
+pub const GAP_XS: i32 = 4;
+pub const GAP_SM: i32 = 8;
+pub const GAP_MD: i32 = 12;
+pub const GAP_LG: i32 = 16;
+pub const GAP_XL: i32 = 24;
+
+/// Corner radii: chips, controls, cards, panels.
+pub const RADIUS_CHIP: i32 = 4;
+pub const RADIUS_CONTROL: i32 = 8;
+pub const RADIUS_CARD: i32 = 10;
+pub const RADIUS_PANEL: i32 = 14;
+
+/// Type scale. No screen uses a size outside this set.
+pub const TEXT_CAPTION: u16 = 12;
+pub const TEXT_BODY: u16 = 16;
+pub const TEXT_TITLE: u16 = 18;
+pub const TEXT_HEADLINE: u16 = 24;
+/// The title logo, the only size above the screen-title scale.
+pub const TEXT_DISPLAY: u16 = 48;
+
+/// Control heights.
+pub const CONTROL_H: i32 = 36;
+pub const CONTROL_H_COMPACT: i32 = 28;
+pub const CONTROL_H_QUIET: i32 = 24;
+
+/// Meter geometry.
+pub const METER_H: i32 = 8;
+pub const METER_H_THIN: i32 = 4;
+
+pub fn arena() -> Theme {
+    let rgb = Color::rgb;
+    Theme::dark().with_many([
+        (ColorToken::Surface, rgb(30, 27, 34)),
+        (ColorToken::OnSurface, rgb(238, 232, 220)),
+        (ColorToken::SurfaceVariant, rgb(46, 42, 54)),
+        (ColorToken::OnSurfaceVariant, rgb(176, 168, 158)),
+        (ColorToken::Outline, rgb(86, 79, 96)),
+        (ColorToken::Primary, rgb(242, 182, 64)),
+        (ColorToken::OnPrimary, rgb(32, 25, 14)),
+        (ColorToken::Secondary, rgb(126, 204, 128)),
+        (ColorToken::OnSecondary, rgb(16, 30, 18)),
+        (ColorToken::Tertiary, rgb(122, 162, 247)),
+        (ColorToken::OnTertiary, rgb(14, 20, 34)),
+        (ColorToken::Success, rgb(126, 204, 128)),
+        (ColorToken::Error, rgb(226, 92, 80)),
+        (ColorToken::Shadow, rgb(12, 10, 16)),
+        (TIER[0], rgb(168, 160, 150)),
+        (TIER[1], rgb(122, 162, 247)),
+        (TIER[2], rgb(192, 132, 240)),
+        (TIER[3], rgb(240, 140, 70)),
+        (COIN, rgb(246, 200, 88)),
+        (CARD, rgb(48, 44, 58)),
+        (CARD_SELECTED, rgb(66, 54, 38)),
+        (CARD_MUTED, rgb(38, 35, 44)),
+        (EDGE, rgb(92, 85, 104)),
+        (EDGE_SOFT, rgb(66, 61, 76)),
+        (KEYCAP, rgb(74, 68, 86)),
+        (KEYCAP_INK, rgb(214, 206, 194)),
+        (PLATE, Color::rgba(22, 19, 27, 208)),
+        (TRACK, rgb(14, 12, 17)),
+        (METER_HP, rgb(126, 204, 128)),
+        (METER_XP, rgb(122, 162, 247)),
+        (METER_BOSS, rgb(226, 92, 80)),
+        (METER_CHARGE, rgb(214, 206, 194)),
+    ])
+}

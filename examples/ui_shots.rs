@@ -1,0 +1,277 @@
+//! Headless screenshot sweep. Renders every screen — including the ones this
+//! module does not own — into `.local/ui/` at the desktop size and at the
+//! 400x225 size the headless tests use, in both languages.
+//!
+//! Usage: `cargo run --example ui_shots [-- <scene> ...]`
+//! With no arguments every scene is rendered. Output: `.local/ui/<scene>_<w>x<h>_<lang>.png`.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use mirui::core::model::ModelHandle;
+use mirui::core::time::mock;
+use mirui::prelude::{App, RendererFactory, Surface};
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::types::PhysicalRect;
+use potato_bro::data::{CharacterId, WeaponId};
+use potato_bro::i18n::Lang;
+use potato_bro::install;
+use potato_bro::model::{Autoplay, GameHandle};
+use potato_bro::sim::Phase;
+
+const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
+const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
+const SCENES: [&str; 11] = [
+    "title",
+    "charselect",
+    "charselect_alt",
+    "weaponselect",
+    "weaponselect_alt",
+    "arena",
+    "levelup",
+    "shop",
+    "shop_broke",
+    "pause",
+    "results",
+];
+const FRAMES: u32 = 8;
+
+fn main() {
+    let wanted: Vec<String> = std::env::args().skip(1).collect();
+    let scenes: Vec<&str> = if wanted.is_empty() {
+        SCENES.to_vec()
+    } else {
+        SCENES
+            .iter()
+            .copied()
+            .filter(|scene| wanted.iter().any(|name| name == scene))
+            .collect()
+    };
+    if let Err(error) = std::fs::create_dir_all(".local/ui") {
+        panic!("create .local/ui: {error}");
+    }
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+
+    for scene in scenes {
+        for lang in LANGS {
+            for (width, height) in SIZES {
+                let pixels = render(width, height, lang, scene);
+                let path = format!(".local/ui/{scene}_{width}x{height}_{}.png", lang_tag(lang));
+                write_png(&path, u32::from(width), u32::from(height), &pixels);
+                println!("wrote {path}");
+            }
+        }
+    }
+}
+
+fn lang_tag(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Zh => "zh",
+        Lang::En => "en",
+    }
+}
+
+fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
+    let last = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let sink = Rc::clone(&last);
+    let surface = FramebufSurface::new(width, height, move |buf: &[u8], _area: PhysicalRect| {
+        if let Ok(mut slot) = sink.try_borrow_mut() {
+            slot.clear();
+            slot.extend_from_slice(buf);
+        }
+    });
+    let mut app = App::new(surface);
+    let game = install(&mut app);
+    game.set_lang(lang);
+    drive(scene, &mut app, &game);
+    for _ in 0..FRAMES {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let pixels = last.borrow();
+    assert_eq!(
+        pixels.len(),
+        width as usize * height as usize * 4,
+        "framebuffer size for {scene}"
+    );
+    pixels.clone()
+}
+
+fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, game: &GameHandle) {
+    match scene {
+        "title" => {}
+        "charselect" => game.confirm(),
+        "charselect_alt" => {
+            game.confirm();
+            game.select_character(CharacterId::Warrior);
+            game.set_danger(3);
+        }
+        "weaponselect" => {
+            game.confirm();
+            game.confirm();
+        }
+        "weaponselect_alt" => {
+            game.confirm();
+            game.select_character(CharacterId::Hunter);
+            game.confirm();
+        }
+        "arena" => {
+            enter_arena(game);
+            for _ in 0..90 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "levelup" => {
+            enter_arena(game);
+            advance_to_phase(app, game, Phase::LevelUp);
+        }
+        "shop" => {
+            enter_arena(game);
+            advance_to_phase(app, game, Phase::LevelUp);
+            take_upgrades(game);
+            // Fund one purchase, then leave the rest out of reach.
+            game.update(|state| state.sim.player.materials = 120);
+            game.buy(0);
+            game.toggle_lock(1);
+            game.update(|state| state.sim.player.materials = 17);
+        }
+        "shop_broke" => {
+            enter_arena(game);
+            advance_to_phase(app, game, Phase::LevelUp);
+            take_upgrades(game);
+            game.update(|state| state.sim.player.materials = 120);
+            game.buy(0);
+            game.update(|state| state.sim.player.materials = 0);
+        }
+        "pause" => {
+            enter_arena(game);
+            game.toggle_pause();
+        }
+        "results" => {
+            enter_arena(game);
+            game.abandon();
+        }
+        other => panic!("unknown scene {other:?}"),
+    }
+}
+
+/// Enter the arena with a ranged starter and the built-in bot steering: the
+/// bot keeps its distance, so only a ranged weapon actually reaches the
+/// level-up and shop phases before the first wave ends.
+/// Clear every queued level-up so the shop phase opens.
+fn take_upgrades(game: &GameHandle) {
+    for _ in 0..16 {
+        if game.hud().phase != Phase::LevelUp {
+            return;
+        }
+        game.choose_upgrade(0);
+    }
+}
+
+fn enter_arena(game: &GameHandle) {
+    game.select_weapon(WeaponId::Missile);
+    game.confirm();
+    game.confirm();
+    game.confirm();
+    game.set_autoplay(Autoplay::Move);
+}
+
+/// Advance until `phase`, taking the first upgrade and starting the next wave
+/// exactly as a player would. Gives up if the run ends first.
+fn advance_to_phase<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    game: &GameHandle,
+    phase: Phase,
+) {
+    for _ in 0..12_000 {
+        let now = game.hud().phase;
+        if now == phase || game.screen() == potato_bro::model::Screen::Results {
+            return;
+        }
+        if now == Phase::LevelUp {
+            game.choose_upgrade(0);
+            continue;
+        }
+        if now == Phase::Shop {
+            game.next_wave();
+            continue;
+        }
+        mock::advance_ms(33);
+        app.tick();
+    }
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut table = [0u32; 256];
+    for (i, slot) in table.iter_mut().enumerate() {
+        let mut c = i as u32;
+        for _ in 0..8 {
+            c = if c & 1 != 0 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
+        }
+        *slot = c;
+    }
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc = table[((crc ^ byte as u32) & 0xFF) as usize] ^ (crc >> 8);
+    }
+    crc ^ 0xFFFF_FFFF
+}
+
+fn adler32(data: &[u8]) -> u32 {
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in data {
+        a = (a + byte as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    (b << 16) | a
+}
+
+fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], body: &[u8]) {
+    out.extend_from_slice(&(body.len() as u32).to_be_bytes());
+    out.extend_from_slice(kind);
+    out.extend_from_slice(body);
+    let mut crc_input = Vec::with_capacity(4 + body.len());
+    crc_input.extend_from_slice(kind);
+    crc_input.extend_from_slice(body);
+    out.extend_from_slice(&crc32(&crc_input).to_be_bytes());
+}
+
+/// Minimal PNG writer using stored (uncompressed) deflate blocks.
+fn write_png(path: &str, w: u32, h: u32, rgba: &[u8]) {
+    let mut raw = Vec::with_capacity((w as usize * 4 + 1) * h as usize);
+    for y in 0..h as usize {
+        raw.push(0);
+        let row = &rgba[y * w as usize * 4..(y + 1) * w as usize * 4];
+        raw.extend_from_slice(row);
+    }
+
+    let mut zlib = vec![0x78, 0x01];
+    let mut offset = 0;
+    while offset < raw.len() {
+        let len = (raw.len() - offset).min(65_535);
+        let last_block = offset + len == raw.len();
+        zlib.push(u8::from(last_block));
+        zlib.extend_from_slice(&(len as u16).to_le_bytes());
+        zlib.extend_from_slice(&(!(len as u16)).to_le_bytes());
+        zlib.extend_from_slice(&raw[offset..offset + len]);
+        offset += len;
+    }
+    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
+
+    let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+    let mut ihdr = Vec::new();
+    ihdr.extend_from_slice(&w.to_be_bytes());
+    ihdr.extend_from_slice(&h.to_be_bytes());
+    ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+    chunk(&mut png, b"IHDR", &ihdr);
+    chunk(&mut png, b"IDAT", &zlib);
+    chunk(&mut png, b"IEND", &[]);
+    std::fs::write(path, png).expect("write png");
+}
