@@ -91,6 +91,8 @@ pub const THIRD_PERSON: Phrase = Phrase::new("Third-person", "第三人称");
 pub const BOSS: Phrase = Phrase::new("Boss", "首领");
 pub const ENEMIES: Phrase = Phrase::new("Enemies", "敌人");
 pub const CHOOSE_CHARACTER: Phrase = Phrase::new("Choose Character", "选择角色");
+/// Hint under the character-select title.
+pub const PICK_HERO: Phrase = Phrase::new("Pick a hero", "选择一位角色");
 pub const CHOOSE_WEAPON: Phrase = Phrase::new("Choose Weapon", "选择武器");
 pub const CHOOSE_UPGRADE: Phrase = Phrase::new("Choose Upgrade", "选择升级");
 pub const RUNS: Phrase = Phrase::new("Runs", "局数");

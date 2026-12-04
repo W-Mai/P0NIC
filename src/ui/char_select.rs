@@ -1,169 +1,452 @@
-//! Character select: a grid of character cards, a read-out for the selected
-//! one, the danger selector and back / confirm.
+//! Character select: the roster grid, a read-out for the current pick, the
+//! danger switch and the two actions, over the menu backdrop.
+//!
+//! Layout stays on `Column` / `Row` / `View`; every box wears a [`Surface`] in
+//! its bracket list, so what a thing is (card, panel, well, button) decides how
+//! it is lit and nothing here writes a colour or a shadow.
 
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::widgets::{Button, Text};
+use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 
-use crate::data::{CharacterId, Stat};
+use crate::data::{CharacterId, Palette, Stat};
 use crate::i18n;
 use crate::model::{Game, Screen};
 use crate::theme;
+use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    ACTIONS, BTN_NEUTRAL, BTN_PRIMARY, BTN_QUIET, CARD_BODY, CARD_BUTTON, CARD_HEAD, CARD_NAME,
-    CARD_NOTE, CHIP, DETAIL, GRID, NOTE, PAGE, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TITLE,
-    card_width, character_mod, control_height, digit_cap, gap, grid_height, is_compact, key_cap,
-    pad, pick, swatch, title_size,
+    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, TITLE, card_width, character_mod,
+    digit_cap, gap, grid_height, is_compact, key_cap, key_cap_on_primary, line_box, pad, pick, rgb,
+    swatch, title_size,
 };
 
-/// Cards per grid row. Ten characters fill two rows at either size.
+/// Cards per grid row; ten characters fill two rows at either size.
 const PER_ROW: i32 = 5;
 const ROWS: i32 = 2;
 /// Card height at each size; the grid declares the matching total.
-const CARD_H_COMPACT: i32 = 40;
-const CARD_H_WIDE: i32 = 72;
+const CARD_H_COMPACT: i32 = 46;
+const CARD_H_WIDE: i32 = 104;
+/// Danger segment width.
+const SEGMENT_W: i32 = 34;
+/// Action button geometry.
+const ACTION_W_COMPACT: i32 = 156;
+const ACTION_W_WIDE: i32 = 200;
+const ACTION_H_COMPACT: i32 = 28;
+const ACTION_H_WIDE: i32 = 44;
+/// Key-cap slot inside an action button: a spacer of this width on the left
+/// and the cap on the right keep the label on the button's axis.
+const KEY_SLOT_W: i32 = 46;
+/// Big palette chips in the detail panel.
+const BIG_SWATCH: i32 = 16;
+
+/// Card positioning line: a caption that may wrap to a second line.
+const CARD_LINE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(2)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// One big palette chip.
+const BIG_CHIP: StylePreset = style! {
+    frame: (Dimension::px(BIG_SWATCH), Dimension::px(BIG_SWATCH)),
+    border_radius: Fixed::from_int(3),
+};
 
 #[compose]
 pub fn char_select(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        View (
             visible: ${ game.screen() == Screen::CharSelect },
-            style: PAGE,
-            container: true,
-            padding: @width { pad(width, 6, 24) },
-            row_gap: @width { gap(width, 4, 16) },
-            column_gap: @width { gap(width, 4, 16) }
+            width: Dimension::FULL,
+            height: Dimension::FULL
         ) {
-            Text (
-                style: TITLE,
-                font_size: @width { title_size(width) },
-                text: ${ i18n::CHOOSE_CHARACTER }
-            )
-            Row (
-                style: GRID,
-                container: true,
-                height: @width { grid_height(ROWS, pick(width, CARD_H_COMPACT, CARD_H_WIDE)) }
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Backdrop { glow: true },
+            ]
+            Column (
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                padding: @width { pad(width, 12, 24) },
+                row_gap: @width { gap(width, 4, 12) },
+                column_gap: @width { gap(width, 4, 12) },
+                container: true
             ) {
-                walk ${ CharacterId::ALL.iter().enumerate() } with entry by entry.0 {
-                    character_card (game.clone(), *entry.1, entry.0 as u8)
+                Text (
+                    style: TITLE,
+                    font_size: @width { title_size(width) },
+                    height: @width { Dimension::px(line_box(title_size(width))) },
+                    text: ${ i18n::CHOOSE_CHARACTER }
+                )
+                Text (
+                    style: CAPTION,
+                    visible: @width { !is_compact(width) },
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::PICK_HERO }
+                )
+                Row (
+                    width: Dimension::FULL,
+                    wrap: FlexWrap::Wrap,
+                    row_gap: Dimension::px(theme::GAP_SM),
+                    column_gap: Dimension::px(theme::GAP_SM),
+                    align: AlignItems::Stretch,
+                    justify: JustifyContent::Center,
+                    height: @width { grid_height(ROWS, pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+                    container: true
+                ) {
+                    walk ${ CharacterId::ALL.iter().enumerate() } with entry by entry.0 {
+                        character_card (game.clone(), *entry.1, entry.0 as u8)
+                    }
                 }
-            }
-            character_detail (game.clone())
-            Row (style: ACTIONS) {
-                Text (style: SECTION_LABEL, text: ${ i18n::DANGER })
-                walk ${ 0..=5u8 } with level by level {
-                    Button (
-                        style: BTN_QUIET,
-                        width: 28,
-                        text: ${ format_args!("{level}") },
-                        capacity: 4,
-                        normal_color: ${ if game.danger() == level { ColorToken::Primary } else { theme::CARD_MUTED } },
-                        text_color: ${ if game.danger() == level { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } }
-                    ) on Tap { game.set_danger(level); }
-                }
-            }
-            Row (style: ACTIONS) {
-                Button (
-                    style: BTN_NEUTRAL,
-                    height: @width { control_height(width) },
-                    text: ${ i18n::BACK }
-                ) on Tap { game.back(); }
-                key_cap ("Esc")
-                Button (
-                    style: BTN_PRIMARY,
-                    height: @width { control_height(width) },
-                    text: ${ i18n::CONFIRM }
-                ) on Tap { game.confirm(); }
-                key_cap ("Enter")
+                character_detail (game.clone())
+                danger_switch (game.clone())
+                actions (game.clone())
             }
         }
     }
 }
 
-/// One character card: palette swatch, key cap, name and trait.
+/// One roster card: the selected and resting skins share this fixed box, so
+/// choosing a character re-lights the card without moving anything.
 #[compose]
 fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entity {
-    let def = character.def();
     ui! {
-        Button (
-            style: CARD_BUTTON,
+        View (
             width: @width { card_width(width, PER_ROW) },
-            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) },
-            border_width: 2,
-            border_color: ${ if game.selected_character() == character { ColorToken::Primary } else { theme::EDGE } },
-            normal_color: ${ if game.selected_character() == character { theme::CARD_SELECTED } else { theme::CARD } }
+            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) }
         ) {
-            Column (
-                style: CARD_BODY,
-                padding: @width { pad(width, 4, 8) },
-                row_gap: @width { gap(width, 2, 4) },
-                column_gap: @width { gap(width, 2, 4) }
-            ) [IgnoreHitTest] {
-                Row (style: CARD_HEAD) {
-                    swatch (def.look.palette())
-                    digit_cap (slot + 1)
-                }
-                Text (
-                    style: CARD_NAME,
-                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    text: ${ i18n::phrase(def.name) }
-                )
-                Text (
-                    style: CARD_NOTE,
-                    visible: @width { !is_compact(width) },
-                    text: ${ i18n::phrase(def.trait_id.name()) }
-                )
+            View (
+                visible: ${ game.selected_character() == character },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { pad(width, 4, 10) },
+                align: AlignItems::Stretch
+            ) [
+                Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
+            ] on Tap { game.select_character(character); } {
+                character_card_body (game.clone(), character, slot)
             }
-        } on Tap { game.select_character(character); }
+            View (
+                visible: ${ game.selected_character() != character },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { pad(width, 4, 10) },
+                align: AlignItems::Stretch
+            ) [
+                Surface { skin: Skin::Card, accent: ColorToken::Primary },
+            ] on Tap { game.select_character(character); } {
+                character_card_body (game.clone(), character, slot)
+            }
+        }
     }
 }
 
-/// Read-out for the selected character: name, trait, flavour line and the
-/// stat modifiers it starts with. Collapses to the flavour line when compact.
+/// Card content: palette swatch and key cap on the head row, then the name and
+/// the character's one-line positioning.
+#[compose]
+fn character_card_body(game: model!(Game), character: CharacterId, slot: u8) -> Entity {
+    let def = character.def();
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Stretch,
+            row_gap: @width { gap(width, 2, 4) },
+            column_gap: @width { gap(width, 2, 4) }
+        ) [IgnoreHitTest] {
+            Row (
+                width: Dimension::FULL,
+                height: Dimension::px(20),
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                swatch (def.look.palette())
+                digit_cap (slot + 1)
+            }
+            Text (
+                style: CARD_NAME,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width {
+                    Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
+                },
+                text: ${ i18n::phrase(def.name) }
+            )
+            Text (
+                style: CARD_LINE,
+                visible: @width { !is_compact(width) },
+                height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(def.trait_id.name()) }
+            )
+        }
+    }
+}
+
+/// Read-out for the current pick: palette, name, positioning, description and
+/// the stat modifiers the character starts with.
 #[compose]
 fn character_detail(game: model!(Game)) -> Entity {
     ui! {
-        Row (style: DETAIL, padding: @width { pad(width, 4, 10) }) {
-            Row (gap: 8, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
-                swatch (${ game.selected_character().def().look.palette() })
-                Text (
-                    style: CARD_NAME,
-                    font_size: theme::TEXT_TITLE,
-                    text: ${ i18n::phrase(game.selected_character().def().name) }
-                )
-                Text (
-                    style: NOTE,
-                    text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
-                )
+        Row (
+            visible: @width { !is_compact(width) },
+            width: Dimension::FULL,
+            padding: @width { pad(width, 3, 12) },
+            align: AlignItems::Center,
+            justify: JustifyContent::SpaceBetween,
+            row_gap: @width { gap(width, 8, 16) },
+            column_gap: @width { gap(width, 8, 16) }
+        ) [
+            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+        ] {
+            Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                big_swatch (${ game.selected_character().def().look.palette() })
+                Column (align: AlignItems::FlexStart) {
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                        height: @width {
+                            Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE)))
+                        },
+                        text: ${ i18n::phrase(game.selected_character().def().name) }
+                    )
+                    Text (
+                        style: CAPTION_START,
+                        visible: @width { !is_compact(width) },
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
+                    )
+                }
             }
             Text (
                 style: NOTE,
                 grow: 1,
+                visible: @width { !is_compact(width) },
+                height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::phrase(game.selected_character().def().desc) }
             )
-            Row (gap: 4, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
+            Column (
+                align: AlignItems::FlexStart,
+                row_gap: 2,
+                column_gap: 2,
+                visible: @width { !is_compact(width) }
+            ) {
+                Text (
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::WEAPON }
+                )
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    walk ${ 0..4usize } with slot by slot {
+                        weapon_chip (game.clone(), slot)
+                    }
+                }
+            }
+            Row (gap: theme::GAP_SM, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
                 walk ${ 0..4usize } with slot by slot {
-                    character_mod_chip (game.clone(), slot)
+                    stat_chip (game.clone(), slot)
                 }
             }
         }
     }
 }
 
-/// `slot`-th starting modifier of the selected character as a chip.
+/// `slot`-th starting weapon of the current pick, as a small key-style chip.
+/// The chip reads the model itself: a weapon id passed in as a property would
+/// keep the first character's pool after the selection moves.
 #[compose]
-fn character_mod_chip(game: model!(Game), slot: usize) -> Entity {
+fn weapon_chip(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        Row (
-            style: CHIP,
-            visible: ${ character_mod(game.selected_character(), slot).is_some() }
-        ) {
-            Text (style: STAT_LABEL, grow: 0, text: ${ i18n::phrase(mod_stat(game.selected_character(), slot).name) })
+        View (
+            visible: ${ slot < game.selected_character().def().start_weapons.len() },
+            padding: (Dimension::px(7), Dimension::px(2)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
             Text (
-                style: STAT_VALUE,
-                text: ${ format_args!("{}", mod_value(game.selected_character(), slot)) },
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(game.selected_character().def().start_weapons[slot].def().name) }
+            )
+        }
+    }
+}
+
+/// `slot`-th starting modifier of the current pick, as a caption over a figure.
+#[compose]
+fn stat_chip(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        Column (
+            visible: ${ character_mod(game.selected_character(), slot).is_some() },
+            padding: (Dimension::px(8), Dimension::px(4)),
+            align: AlignItems::Center
+        ) [
+            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+        ] {
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(mod_stat(game.selected_character(), slot).name) }
+            )
+            Text (
+                style: FIGURE,
+                height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                text: ${ format_args!("{:+}", mod_value(game.selected_character(), slot)) },
                 capacity: 8
             )
+        }
+    }
+}
+
+/// The palette at detail size.
+#[compose]
+fn big_swatch(palette: prop!(Palette)) -> Entity {
+    ui! {
+        Row (gap: 2, align: AlignItems::Center) [IgnoreHitTest] {
+            View (style: BIG_CHIP, bg_color: ${ rgb(palette.get().primary) })
+            View (style: BIG_CHIP, bg_color: ${ rgb(palette.get().secondary) })
+            View (style: BIG_CHIP, bg_color: ${ rgb(palette.get().accent) })
+        }
+    }
+}
+
+/// Danger switch: a well holding one raised segment per level.
+#[compose]
+fn danger_switch(game: model!(Game)) -> Entity {
+    ui! {
+        Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::DANGER }
+            )
+            View (padding: Padding::px(3)) [
+                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            ] {
+                Row (gap: 3) {
+                    walk ${ 0..=5u8 } with level by level {
+                        danger_segment (game.clone(), level)
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn danger_segment(game: model!(Game), level: u8) -> Entity {
+    ui! {
+        View (width: Dimension::px(SEGMENT_W), height: @width { pick(width, 20, 28) }) {
+            View (
+                visible: ${ game.danger() == level },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+            ] on Tap { game.set_danger(level); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnPrimary,
+                    text: ${ format_args!("{level}") },
+                    capacity: 4
+                )
+            }
+            View (
+                visible: ${ game.danger() != level },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            ] on Tap { game.set_danger(level); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ format_args!("{level}") },
+                    capacity: 4
+                )
+            }
+        }
+    }
+}
+
+/// Back and confirm, centred as a pair; each button keeps its label on its own
+/// axis by balancing the key cap with a spacer of the same width. Shared with
+/// weapon select, which ends on the same pair.
+#[compose]
+pub(crate) fn actions(game: model!(Game)) -> Entity {
+    ui! {
+        Row (gap: theme::GAP_MD, align: AlignItems::Center, justify: JustifyContent::Center) {
+            View (
+                width: @width { pick(width, ACTION_W_COMPACT, ACTION_W_WIDE) },
+                height: @width { pick(width, ACTION_H_COMPACT, ACTION_H_WIDE) }
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+            ] on Tap { game.back(); } {
+                Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
+                    View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
+                    Text (
+                        grow: 1,
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text: ${ i18n::BACK }
+                    )
+                    View (
+                        width: Dimension::px(KEY_SLOT_W),
+                        height: Dimension::px(20),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) {
+                        key_cap ("Esc")
+                    }
+                }
+            }
+            View (
+                width: @width { pick(width, ACTION_W_COMPACT, ACTION_W_WIDE) },
+                height: @width { pick(width, ACTION_H_COMPACT, ACTION_H_WIDE) }
+            ) [
+                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+            ] on Tap { game.confirm(); } {
+                Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
+                    View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
+                    Text (
+                        grow: 1,
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::OnPrimary,
+                        text: ${ i18n::CONFIRM }
+                    )
+                    View (
+                        width: Dimension::px(KEY_SLOT_W),
+                        height: Dimension::px(20),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) {
+                        key_cap_on_primary ("Enter")
+                    }
+                }
+            }
         }
     }
 }

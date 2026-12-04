@@ -1,74 +1,205 @@
-//! Weapon select: a card per starting weapon of the chosen character.
+//! Weapon select: a card per starting weapon of the chosen character, over the
+//! menu backdrop.
+//!
+//! Layout stays on `Column` / `Row` / `View`; every box wears a [`Surface`] in
+//! its bracket list, so what a thing is (card, button) decides how it is lit
+//! and nothing here writes a colour or a shadow.
 
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::widgets::{Button, Text};
+use mirui::ui::widgets::Text;
 
 use crate::data::{Stat, WeaponId};
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
+use crate::ui::char_select::actions;
+use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    ACTIONS, BTN_NEUTRAL, BTN_PRIMARY, CARD_BODY, CARD_BUTTON, CARD_HEAD, CARD_NAME, CARD_NOTE,
-    GRID, PAGE, STAT_LABEL, STAT_VALUE, SUBTITLE, TITLE, card_height_when_compact, card_width,
-    control_height, digit_cap, gap, grid_height_when_compact, is_compact, key_cap, pad, pick,
-    swatch, tier_pips, title_size, weapon_damage, weapon_range,
+    CARD_NAME, CARD_NOTE, STAT_LABEL, STAT_VALUE, SUBTITLE, TITLE, card_width, digit_cap, gap,
+    grid_height_when_compact, is_compact, line_box, pad, pick, swatch, tier_pips, title_size,
+    weapon_damage, weapon_range,
 };
 
 /// Every run starts its first weapon at tier I.
 const STARTER_TIER: u8 = 1;
 /// Cards per grid row: one row of four on a desktop viewport, two rows of two
-/// at the headless size, where a weapon name no longer fits four abreast.
+/// at the headless size.
 const PER_ROW_WIDE: i32 = 4;
 const PER_ROW_COMPACT: i32 = 2;
-/// Rows the grid needs for the largest starting pool (four weapons).
+/// Rows the compact grid needs for the largest starting pool.
 const ROWS_COMPACT: i32 = 2;
-const CARD_H_COMPACT: i32 = 54;
+/// Card height at each size: head, name, two-line note and the two stat rows
+/// at the wide size; head, name and the damage row at the compact size.
+const CARD_H_COMPACT: i32 = 64;
+const CARD_H_WIDE: i32 = 142;
 
 #[compose]
 pub fn weapon_select(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        View (
             visible: ${ game.screen() == Screen::WeaponSelect },
-            style: PAGE,
-            container: true,
-            padding: @width { pad(width, 6, 24) },
-            row_gap: @width { gap(width, 4, 16) },
-            column_gap: @width { gap(width, 4, 16) }
+            width: Dimension::FULL,
+            height: Dimension::FULL
         ) {
-            Text (
-                style: TITLE,
-                font_size: @width { title_size(width) },
-                text: ${ i18n::CHOOSE_WEAPON }
-            )
-            Text (
-                style: SUBTITLE,
-                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                text: ${ i18n::phrase(game.selected_character().def().name) }
-            )
-            Row (
-                style: GRID,
-                container: true,
-                max_width: @width { pick(width, Dimension::FULL, Dimension::px(1008)) },
-                height: @width { grid_height_when_compact(width, ROWS_COMPACT, CARD_H_COMPACT) }
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Backdrop { glow: true },
+            ]
+            Column (
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                padding: @width { pad(width, 12, 24) },
+                row_gap: @width { gap(width, 4, 12) },
+                column_gap: @width { gap(width, 4, 12) },
+                container: true
             ) {
-                walk ${ 0..game.selected_character().def().start_weapons.len() } with slot by slot {
-                    weapon_card (game.clone(), slot)
+                Column (align: AlignItems::Center, row_gap: 2, column_gap: 2) {
+                    Text (
+                        style: TITLE,
+                        font_size: @width { title_size(width) },
+                        height: @width { Dimension::px(line_box(title_size(width))) },
+                        text: ${ i18n::CHOOSE_WEAPON }
+                    )
+                    Text (
+                        style: SUBTITLE,
+                        visible: @width { !is_compact(width) },
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width {
+                            Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
+                        },
+                        text: ${ i18n::phrase(game.selected_character().def().name) }
+                    )
                 }
+                Row (
+                    width: Dimension::FULL,
+                    wrap: FlexWrap::Wrap,
+                    row_gap: Dimension::px(theme::GAP_SM),
+                    column_gap: Dimension::px(theme::GAP_SM),
+                    align: AlignItems::Stretch,
+                    justify: JustifyContent::Center,
+                    height: @width { grid_height_when_compact(width, ROWS_COMPACT, CARD_H_COMPACT) },
+                    container: true
+                ) {
+                    walk ${ 0..game.selected_character().def().start_weapons.len() } with slot by slot {
+                        weapon_card (game.clone(), slot)
+                    }
+                }
+                actions (game.clone())
             }
-            Row (style: ACTIONS) {
-                Button (
-                    style: BTN_NEUTRAL,
-                    height: @width { control_height(width) },
-                    text: ${ i18n::BACK }
-                ) on Tap { game.back(); }
-                key_cap ("Esc")
-                Button (
-                    style: BTN_PRIMARY,
-                    height: @width { control_height(width) },
-                    text: ${ i18n::CONFIRM }
-                ) on Tap { game.confirm(); }
-                key_cap ("Enter")
+        }
+    }
+}
+
+/// One starter weapon card: the selected and resting skins share this fixed
+/// box, so choosing a weapon re-lights the card without moving anything.
+#[compose]
+fn weapon_card(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        View (
+            width: @width { card_width(width, pick(width, PER_ROW_COMPACT, PER_ROW_WIDE)) },
+            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) }
+        ) {
+            View (
+                visible: ${ game.selected_weapon() == slot_weapon(&game, slot) },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { pad(width, 4, 10) },
+                align: AlignItems::Stretch
+            ) [
+                Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
+            ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
+                weapon_card_body (game.clone(), slot)
+            }
+            View (
+                visible: ${ game.selected_weapon() != slot_weapon(&game, slot) },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { pad(width, 4, 10) },
+                align: AlignItems::Stretch
+            ) [
+                Surface { skin: Skin::Card, accent: ColorToken::Primary },
+            ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
+                weapon_card_body (game.clone(), slot)
+            }
+        }
+    }
+}
+
+/// Card content: palette and tier on the head row, then the name, the weapon's
+/// own description and the damage / reach it starts with.
+#[compose]
+fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Stretch,
+            row_gap: @width { gap(width, 2, 4) },
+            column_gap: @width { gap(width, 2, 4) }
+        ) [IgnoreHitTest] {
+            Row (
+                width: Dimension::FULL,
+                height: Dimension::px(20),
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    swatch (${ slot_weapon(&game, slot).def().look.palette() })
+                    tier_pips (STARTER_TIER)
+                }
+                digit_cap (slot as u8 + 1)
+            }
+            Text (
+                style: CARD_NAME,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width {
+                    Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
+                },
+                text: ${ i18n::phrase(slot_weapon(&game, slot).def().name) }
+            )
+            Text (
+                style: CARD_NOTE,
+                visible: @width { !is_compact(width) },
+                height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(slot_weapon(&game, slot).def().desc) }
+            )
+            Row (width: Dimension::FULL, align: AlignItems::Center) {
+                Text (
+                    style: STAT_LABEL,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::phrase(Stat::Damage.meta().name) }
+                )
+                Text (
+                    style: STAT_VALUE,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ format_args!("{}", weapon_damage(slot_weapon(&game, slot), STARTER_TIER)) },
+                    capacity: 8
+                )
+            }
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                visible: @width { !is_compact(width) }
+            ) {
+                Text (
+                    style: STAT_LABEL,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::phrase(Stat::Range.meta().name) }
+                )
+                Text (
+                    style: STAT_VALUE,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ format_args!("{}", weapon_range(slot_weapon(&game, slot))) },
+                    capacity: 8
+                )
             }
         }
     }
@@ -79,61 +210,4 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
 fn slot_weapon(game: &GameHandle, slot: usize) -> WeaponId {
     let pool = game.selected_character().def().start_weapons;
     pool.get(slot).copied().unwrap_or(pool[0])
-}
-
-/// One starter weapon card: palette swatch, tier pips, key cap, name, flavour
-/// line and the damage / reach it starts with.
-#[compose]
-fn weapon_card(game: model!(Game), slot: usize) -> Entity {
-    ui! {
-        Button (
-            style: CARD_BUTTON,
-            width: @width { card_width(width, pick(width, PER_ROW_COMPACT, PER_ROW_WIDE)) },
-            height: @width { card_height_when_compact(width, CARD_H_COMPACT) },
-            border_width: 2,
-            border_color: ${ if game.selected_weapon() == slot_weapon(&game, slot) { ColorToken::Primary } else { theme::EDGE } },
-            normal_color: ${ if game.selected_weapon() == slot_weapon(&game, slot) { theme::CARD_SELECTED } else { theme::CARD } }
-        ) {
-            Column (
-                style: CARD_BODY,
-                padding: @width { pad(width, 4, 8) },
-                row_gap: @width { gap(width, 2, 4) },
-                column_gap: @width { gap(width, 2, 4) }
-            ) [IgnoreHitTest] {
-                Row (style: CARD_HEAD) {
-                    Row (gap: 6, align: AlignItems::Center) {
-                        swatch (${ slot_weapon(&game, slot).def().look.palette() })
-                        tier_pips (STARTER_TIER)
-                    }
-                    digit_cap (slot as u8 + 1)
-                }
-                Text (
-                    style: CARD_NAME,
-                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
-                    text: ${ i18n::phrase(slot_weapon(&game, slot).def().name) }
-                )
-                Text (
-                    style: CARD_NOTE,
-                    visible: @width { !is_compact(width) },
-                    text: ${ i18n::phrase(slot_weapon(&game, slot).def().desc) }
-                )
-                Row (width: Dimension::FULL, align: AlignItems::Center) {
-                    Text (style: STAT_LABEL, text: ${ i18n::phrase(Stat::Damage.meta().name) })
-                    Text (
-                        style: STAT_VALUE,
-                        text: ${ format_args!("{}", weapon_damage(slot_weapon(&game, slot), STARTER_TIER)) },
-                        capacity: 8
-                    )
-                }
-                Row (width: Dimension::FULL, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
-                    Text (style: STAT_LABEL, text: ${ i18n::phrase(Stat::Range.meta().name) })
-                    Text (
-                        style: STAT_VALUE,
-                        text: ${ format_args!("{}", weapon_range(slot_weapon(&game, slot))) },
-                        capacity: 8
-                    )
-                }
-            }
-        } on Tap { game.select_weapon(slot_weapon(&game, slot)); }
-    }
 }
