@@ -8,6 +8,8 @@ use mirui::prelude::*;
 use crate::model::fixed;
 use crate::sim::{PickupKind, SimEvent};
 
+use super::camera::CameraRig;
+
 const SPARKS: usize = 96;
 const RINGS: usize = 24;
 const NUMBERS: usize = 48;
@@ -99,6 +101,8 @@ const SHAKE_PERIOD_MS: u32 = 50;
 #[derive(Clone)]
 pub struct Fx {
     pub shake: f32,
+    /// Top-down / third-person rig and its springs.
+    pub rig: CameraRig,
     shake_ms: u32,
     cam: [Fixed; 3],
     cam_ready: bool,
@@ -124,6 +128,7 @@ impl Default for Fx {
     fn default() -> Self {
         Self {
             shake: 0.0,
+            rig: CameraRig::new(),
             shake_ms: 0,
             cam: [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(500)],
             cam_ready: false,
@@ -157,6 +162,7 @@ impl Fx {
 
     /// Advance effect lifetimes and decay the screen flashes. Called by the model.
     pub fn tick(&mut self, dt_ms: u32) {
+        self.rig.step(dt_ms);
         let dt = Fixed::from_ratio(dt_ms.min(1000) as i32, 1000);
         // Shake decays in about a fifth of a second; the phase keeps running so
         // the wobble stays smooth however often this is called.
@@ -216,7 +222,7 @@ impl Fx {
         let tau = Fixed::PI * 2;
         let ox = mag * Fixed::sin_rad(tau * t) * Fixed::from_ratio(3, 2);
         let oz = mag * Fixed::sin_rad(tau * t * 2 + Fixed::ONE);
-        super::camera::camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz])
+        super::camera::rig_camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz], &self.rig)
     }
 
     pub fn add_shake(&mut self, amount: f32) {

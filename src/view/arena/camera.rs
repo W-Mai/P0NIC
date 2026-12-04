@@ -19,6 +19,45 @@ use crate::sim::{ARENA_H, ARENA_W};
 const PITCH_DEG: i32 = 55;
 /// Frame pixels per world unit (orthographic zoom).
 const ZOOM: Fixed = Fixed::ONE;
+/// Third-person tilt: low enough to see the far wall, high enough to read the
+/// floor.
+const THIRD_PITCH_DEG: i32 = 22;
+/// Third-person zoom at the look-at plane, in frame pixels per world unit.
+const THIRD_ZOOM: Fixed = Fixed::from_ratio(3, 2);
+/// Eye-to-look-at distance in third person; its reciprocal is the perspective.
+const THIRD_DISTANCE: i64 = 260;
+/// The look-at point rides this far above the player's feet ...
+const THIRD_LOOK_UP: i32 = 22;
+/// ... and this far ahead, so the player sits in the lower third of the frame.
+const THIRD_LOOK_AHEAD: i32 = 30;
+/// Natural frequency (rad/s) and damping ratio of the camera springs. Under 1
+/// the spring overshoots a little, which is what makes the swing read as one.
+const SPRING_OMEGA: Fixed64 = Fixed64::from_bits(9 * 65_536);
+const SPRING_ZETA: Fixed64 = Fixed64::from_bits(40_632);
+/// Integration step in seconds (4 ms): keeps omega * h far below 1.
+const SPRING_STEP: Fixed64 = Fixed64::from_bits(262);
+/// Rest window: inside it a spring snaps onto its goal, so the top-down pose is
+/// an exact zero (the floor's rectangle fast path needs one).
+const SPRING_REST: Fixed64 = Fixed64::from_bits(128);
+const SPRING_REST_SPEED: Fixed64 = Fixed64::from_bits(1_024);
+/// Quiet time after the last manual turn before the camera starts drifting
+/// toward the fight on its own.
+const AUTO_AIM_DELAY_MS: u32 = 2_000;
+/// A rival direction has to stay on top this long before the drift switches.
+const AUTO_AIM_HOLD_MS: u32 = 400;
+/// Time constant of the drift toward the fight, in seconds.
+const AUTO_AIM_TAU: Fixed64 = Fixed64::from_bits(58_982);
+/// Fastest the drift may turn the heading, in degrees per second.
+const AUTO_AIM_RATE: i64 = 80;
+
+/// Where the fight is, as the model sees it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Threat {
+    /// Sector around the player that holds the most enemies.
+    pub sector: u8,
+    /// Camera heading in degrees, in (-180, 180], that looks at it.
+    pub heading: Fixed,
+}
 
 /// Integer pixel-art resolution: a 640×360 frame blitted at 2× into 1280×720.
 pub fn resolution() -> Resolution {
@@ -29,7 +68,195 @@ pub fn resolution() -> Resolution {
     }
 }
 
-/// The shared scene camera centred on a stage point (world x/y → stage x/z).
+/// Damped spring on a scalar; `value` chases `goal`.
+#[derive(Clone, Copy, Debug)]
+struct Spring {
+    value: Fixed64,
+    velocity: Fixed64,
+}
+
+impl Spring {
+    const fn at(value: Fixed64) -> Self {
+        Self {
+            value,
+            velocity: Fixed64::ZERO,
+        }
+    }
+
+    /// Semi-implicit Euler in [`SPRING_STEP`] slices, then a snap at rest.
+    fn step(&mut self, goal: Fixed64, dt: Fixed64) {
+        let mut left = dt;
+        while left > Fixed64::ZERO {
+            let h = if left > SPRING_STEP {
+                SPRING_STEP
+            } else {
+                left
+            };
+            let accel = -(SPRING_OMEGA
+                * (SPRING_ZETA * 2 * self.velocity + SPRING_OMEGA * (self.value - goal)));
+            self.velocity += accel * h;
+            self.value += self.velocity * h;
+            left -= h;
+        }
+        let offset = self.value - goal;
+        if magnitude(offset) < SPRING_REST && magnitude(self.velocity) < SPRING_REST_SPEED {
+            self.value = goal;
+            self.velocity = Fixed64::ZERO;
+        }
+    }
+}
+
+fn magnitude(value: Fixed64) -> Fixed64 {
+    if value < Fixed64::ZERO { -value } else { value }
+}
+
+/// Fold an angle in degrees into (-180, 180].
+fn wrap_degrees(value: Fixed64) -> Fixed64 {
+    let degrees = value.to_fixed().to_int();
+    Fixed64::from_int(i64::from((degrees + 180).rem_euclid(360) - 180))
+}
+
+/// The camera rig: which view the player asked for, and the springs that carry
+/// the camera between the top-down and the third-person pose.
+#[derive(Clone, Copy, Debug)]
+pub struct CameraRig {
+    /// The view the springs are heading for.
+    pub third_person: bool,
+    blend: Spring,
+    yaw: Spring,
+    /// Heading the player steers in third person, in degrees.
+    heading: Fixed64,
+    /// Milliseconds since the player last turned the camera by hand.
+    idle_ms: u32,
+    /// Sector the drift is heading for, and how long a rival has led it.
+    aim_sector: u8,
+    aim_hold_ms: u32,
+    /// Direction the drift is easing toward: the last accepted threat heading.
+    aim_heading: Fixed64,
+}
+
+impl Default for CameraRig {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CameraRig {
+    pub fn new() -> Self {
+        Self {
+            third_person: false,
+            blend: Spring::at(Fixed64::ZERO),
+            yaw: Spring::at(Fixed64::ZERO),
+            heading: Fixed64::ZERO,
+            idle_ms: 0,
+            aim_sector: u8::MAX,
+            aim_hold_ms: 0,
+            aim_heading: Fixed64::ZERO,
+        }
+    }
+
+    /// Swap the target view. The third-person camera starts behind the player,
+    /// whose sim facing is `facing` in radians (0 = +x, 90° = +y).
+    pub fn toggle(&mut self, facing: Fixed) {
+        self.third_person = !self.third_person;
+        self.yaw.value = wrap_degrees(self.yaw.value);
+        self.yaw.velocity = Fixed64::ZERO;
+        self.idle_ms = 0;
+        self.aim_hold_ms = 0;
+        if self.third_person {
+            self.heading = wrap_degrees(Fixed64::from_int(90) - Fixed64::from(facing));
+        }
+    }
+
+    /// Steer the third-person heading; ignored in the top-down view.
+    pub fn turn(&mut self, degrees: Fixed) {
+        if self.third_person {
+            self.heading += Fixed64::from(degrees);
+            self.idle_ms = 0;
+            self.aim_hold_ms = 0;
+        }
+    }
+
+    /// Ease the heading toward `threat` once the player has left the camera
+    /// alone for [`AUTO_AIM_DELAY_MS`]. The drift never pauses: a rival sector
+    /// must lead for [`AUTO_AIM_HOLD_MS`] before the direction it is heading
+    /// for changes, and the approach is exponential under a speed cap, so the
+    /// turn is slow in and slow out.
+    pub fn drift(&mut self, dt_ms: u32, threat: Option<Threat>) {
+        self.idle_ms = self.idle_ms.saturating_add(dt_ms);
+        if !self.third_person || self.idle_ms < AUTO_AIM_DELAY_MS {
+            return;
+        }
+        let Some(threat) = threat else {
+            self.aim_hold_ms = 0;
+            return;
+        };
+        if threat.sector != self.aim_sector {
+            self.aim_hold_ms = self.aim_hold_ms.saturating_add(dt_ms);
+            if self.aim_hold_ms >= AUTO_AIM_HOLD_MS {
+                self.aim_sector = threat.sector;
+                self.aim_heading = Fixed64::from(threat.heading);
+                self.aim_hold_ms = 0;
+            }
+        } else {
+            // Same sector: follow its slowly moving mean direction.
+            self.aim_heading = Fixed64::from(threat.heading);
+            self.aim_hold_ms = 0;
+        }
+        let dt = Fixed64::from_int(i64::from(dt_ms.min(1000))) / Fixed64::from_int(1000);
+        let delta = wrap_degrees(self.aim_heading - self.heading);
+        let cap = Fixed64::from_int(AUTO_AIM_RATE) * dt;
+        self.heading += (delta * (dt / AUTO_AIM_TAU)).clamp(-cap, cap);
+    }
+
+    /// The heading the springs are sent to, in degrees.
+    pub fn heading(&self) -> Fixed {
+        self.heading.to_fixed()
+    }
+
+    /// Whether the camera is free to drift toward the fight.
+    pub fn auto_aiming(&self) -> bool {
+        self.third_person && self.idle_ms >= AUTO_AIM_DELAY_MS
+    }
+
+    /// Advance both springs by `dt_ms`.
+    pub fn step(&mut self, dt_ms: u32) {
+        let dt = Fixed64::from_int(i64::from(dt_ms.min(1000))) / Fixed64::from_int(1000);
+        self.blend.step(
+            if self.third_person {
+                Fixed64::ONE
+            } else {
+                Fixed64::ZERO
+            },
+            dt,
+        );
+        self.yaw.step(
+            if self.third_person {
+                self.heading
+            } else {
+                Fixed64::ZERO
+            },
+            dt,
+        );
+    }
+
+    /// 0 at the top-down pose, 1 at the third-person pose, a little past either
+    /// while the spring overshoots.
+    pub fn blend(&self) -> Fixed {
+        self.blend
+            .value
+            .to_fixed()
+            .clamp(Fixed::from_ratio(-1, 10), Fixed::from_ratio(6, 5))
+    }
+
+    /// Current heading in degrees; 0 looks along +z (up-screen in the top-down
+    /// view).
+    pub fn yaw(&self) -> Fixed {
+        self.yaw.value.to_fixed()
+    }
+}
+
+/// The top-down scene camera centred on a stage point (world x/y → stage x/z).
 pub fn camera(center: [Fixed; 3]) -> Camera {
     Camera {
         center,
@@ -39,6 +266,41 @@ pub fn camera(center: [Fixed; 3]) -> Camera {
         focal_distance: None,
         range: Fixed::from_int(460),
     }
+}
+
+/// The scene camera for a follow centre and a rig: the top-down pose at rest,
+/// the third-person pose at full blend, and every pose between while the
+/// springs swing. `center` is the stage point the view follows.
+pub fn rig_camera(center: [Fixed; 3], rig: &CameraRig) -> Camera {
+    let blend = rig.blend();
+    let yaw = rig.yaw();
+    if blend.is_zero() && yaw.is_zero() {
+        return camera(center);
+    }
+    let perspective = Fixed64::from(blend) / Fixed64::from_int(THIRD_DISTANCE);
+    let focal_distance =
+        (perspective > Fixed64::ZERO).then(|| (Fixed64::ONE / perspective).to_fixed());
+    let ahead = Fixed::from_int(THIRD_LOOK_AHEAD) * blend;
+    Camera {
+        center: [
+            center[0] + Fixed::sin_deg(yaw) * ahead,
+            center[1] + Fixed::from_int(THIRD_LOOK_UP) * blend,
+            center[2] + Fixed::cos_deg(yaw) * ahead,
+        ],
+        yaw,
+        pitch: lerp(
+            Fixed::from_int(PITCH_DEG),
+            Fixed::from_int(THIRD_PITCH_DEG),
+            blend,
+        ),
+        scale: lerp(ZOOM, THIRD_ZOOM, blend),
+        focal_distance,
+        range: Fixed::from_int(460),
+    }
+}
+
+fn lerp(from: Fixed, to: Fixed, t: Fixed) -> Fixed {
+    from + (to - from) * t
 }
 
 fn viewport_pixels(viewport: Rect) -> [u16; 2] {
@@ -71,30 +333,89 @@ fn placement(viewport: Rect) -> (Point, Fixed, Fixed, [u16; 2]) {
     }
 }
 
-/// Project a stage point (world x/y mapped to x/z, height y) to widget logical
-/// pixels. `None` when the point is behind the camera or the viewport is empty.
-pub fn project(camera: Camera, viewport: Rect, world: [Fixed; 3]) -> Option<Point> {
-    let (origin, sx, sy, pixels) = placement(viewport);
-    if pixels.contains(&0) {
-        return None;
-    }
-    let projection = Projection {
-        perspective: Fixed64::ZERO,
+/// The crate's camera-space projection for a frame: the perspective is the
+/// reciprocal of the eye-to-target distance, zero for the orthographic pose.
+fn projection(camera: Camera, pixels: [u16; 2]) -> Projection {
+    let perspective = match camera.focal_distance {
+        Some(distance) if distance.is_positive() => Fixed64::ONE / Fixed64::from(distance),
+        _ => Fixed64::ZERO,
+    };
+    Projection {
+        perspective,
         slope: Fixed::ZERO,
         scale: camera.scale,
         center: [Fixed::from(pixels[0]) / 2, Fixed::from(pixels[1]) / 2],
-    };
+    }
+}
+
+/// World point → camera space: right, up and depth, the basis the crate's
+/// projection takes. Depth is 0 on the plane through `camera.center`.
+pub fn to_camera(camera: Camera, world: [Fixed; 3]) -> [Fixed; 3] {
     let x = world[0] - camera.center[0];
     let y = world[1] - camera.center[1];
     let z = world[2] - camera.center[2];
     let (s, c) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
     let (sp, cp) = (Fixed::sin_deg(camera.pitch), Fixed::cos_deg(camera.pitch));
     let forward = x * s + z * c;
-    let right = x * c - z * s;
-    let depth = forward * cp - y * sp;
-    let up = y * cp + forward * sp;
-    let [fx, fy, _, _] = projection.project_camera(right, up, depth)?;
-    Some(Point::new(origin.x + fx * sx, origin.y + fy * sy))
+    [x * c - z * s, y * cp + forward * sp, forward * cp - y * sp]
+}
+
+/// Shallowest depth the projection accepts: `project_camera` rejects a
+/// denominator (1 + depth * perspective) below 0.12, so this keeps a margin.
+pub fn near_depth(camera: Camera) -> Fixed {
+    match camera.focal_distance {
+        Some(distance) => -distance * Fixed::from_ratio(87, 100),
+        None => Fixed::MIN,
+    }
+}
+
+/// Camera space → widget logical pixels and the widget scale there (pixels per
+/// world unit at that depth). `None` behind the near plane.
+pub fn project_camera_space(
+    camera: Camera,
+    viewport: Rect,
+    right: Fixed,
+    up: Fixed,
+    depth: Fixed,
+) -> Option<(Point, Fixed)> {
+    let (origin, sx, sy, pixels) = placement(viewport);
+    if pixels.contains(&0) {
+        return None;
+    }
+    let [fx, fy, scale, _] = projection(camera, pixels).project_camera(right, up, depth)?;
+    Some((
+        Point::new(origin.x + fx * sx, origin.y + fy * sy),
+        scale * sx,
+    ))
+}
+
+/// Project a stage point (world x/y mapped to x/z, height y) to widget logical
+/// pixels. `None` when the point is behind the camera or the viewport is empty.
+pub fn project(camera: Camera, viewport: Rect, world: [Fixed; 3]) -> Option<Point> {
+    let [right, up, depth] = to_camera(camera, world);
+    project_camera_space(camera, viewport, right, up, depth).map(|(point, _)| point)
+}
+
+/// True while the camera is the plain top-down pose, where world axes map to
+/// screen axes and a floor cell projects to an axis-aligned rectangle.
+pub fn is_flat(camera: Camera) -> bool {
+    camera.yaw.is_zero() && camera.focal_distance.is_none()
+}
+
+/// Widget y of the horizon: where the ground plane runs off to depth infinity.
+/// `None` without perspective, or when the camera looks level or up.
+pub fn horizon_y(camera: Camera, viewport: Rect) -> Option<Fixed> {
+    let distance = camera.focal_distance?;
+    let (origin, _, sy, pixels) = placement(viewport);
+    if pixels.contains(&0) {
+        return None;
+    }
+    let tan = Fixed::sin_deg(camera.pitch) / Fixed::cos_deg(camera.pitch);
+    if !tan.is_positive() {
+        return None;
+    }
+    let frame_y = Fixed::from(pixels[1]) / 2 - camera.scale * distance * tan;
+    Some(origin.y + frame_y * sy)
 }
 
 /// Half-extents of the visible world rectangle around the camera centre, used

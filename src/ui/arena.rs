@@ -6,9 +6,10 @@
 //! boss meter hangs under the top plate only while a boss is alive.
 
 use mirui::core::i18n::Phrase;
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::widgets::{ProgressBar, Text};
+use mirui::ui::widgets::{Button, ProgressBar, Text};
 
 use crate::data::Stat;
 use crate::i18n;
@@ -18,8 +19,8 @@ use crate::ui::levelup::levelup;
 use crate::ui::pause::pause;
 use crate::ui::shop::shop;
 use crate::ui::widgets::{
-    HUD_CLUSTER, HUD_FIGURE, HUD_PLATE, METER, METER_BAR, METER_LABEL, METER_VALUE, SECTION_LABEL,
-    SLOT, STAT_LABEL, STAT_VALUE, is_compact, pick, ratio, tier_pips,
+    BTN_QUIET, HUD_CLUSTER, HUD_FIGURE, HUD_PLATE, METER, METER_BAR, METER_LABEL, METER_VALUE,
+    SECTION_LABEL, SLOT, STAT_LABEL, STAT_VALUE, is_compact, key_cap, pick, ratio, tier_pips,
 };
 use crate::view::arena::layers;
 
@@ -224,14 +225,43 @@ fn boss_meter(game: model!(Game)) -> Entity {
     }
 }
 
-/// Bottom strip: one slot per carried weapon, with its tier and cooldown.
+/// Bottom strip: one slot per carried weapon, with its tier and cooldown, and
+/// the camera toggle at the far end.
 #[compose]
 fn hud_bottom(game: model!(Game)) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::FlexEnd, shrink: 0) [IgnoreHitTest] {
-            walk ${ 0..6usize } with slot by slot {
-                weapon_slot (game.clone(), slot)
+        Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::FlexEnd, shrink: 0) {
+            Row (gap: theme::GAP_SM, align: AlignItems::FlexEnd) [IgnoreHitTest] {
+                walk ${ 0..6usize } with slot by slot {
+                    weapon_slot (game.clone(), slot)
+                }
             }
+            View (grow: 1) [IgnoreHitTest]
+            camera_toggle (game.clone())
+        }
+    }
+}
+
+/// Camera view toggle: names the current view, and shows the turn keys while
+/// the third-person view is up.
+#[compose]
+fn camera_toggle(game: model!(Game)) -> Entity {
+    ui! {
+        Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+            Text (
+                visible: ${ { let _ = game.revision(); game.read(|g| g.fx.rig.third_person) } },
+                text: "Q / E",
+                font_size: theme::TEXT_CAPTION,
+                height: 18,
+                text_color: ColorToken::OnSurfaceVariant
+            ) [IgnoreHitTest]
+            Button (
+                style: BTN_QUIET,
+                height: @width { pick(width, 22, 26) },
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                text: ${ { let _ = game.revision(); if game.read(|g| g.fx.rig.third_person) { i18n::THIRD_PERSON } else { i18n::TOP_DOWN } } }
+            ) on Tap { game.toggle_camera(); }
+            key_cap ("V")
         }
     }
 }

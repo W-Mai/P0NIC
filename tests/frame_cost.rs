@@ -9,7 +9,7 @@ use potato_bro::data::WeaponId;
 use potato_bro::install;
 use potato_bro::model::Autoplay;
 
-fn measure(scale: u16) -> std::time::Duration {
+fn measure(scale: u16, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
@@ -27,6 +27,13 @@ fn measure(scale: u16) -> std::time::Duration {
         mock::advance_ms(16);
         app.tick();
     }
+    if third_person {
+        game.toggle_camera();
+        for _ in 0..90 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+    }
     let start = std::time::Instant::now();
     for _ in 0..30 {
         mock::advance_ms(16);
@@ -38,11 +45,23 @@ fn measure(scale: u16) -> std::time::Duration {
 #[test]
 #[ignore = "perf probe"]
 fn frame_cost_1x() {
-    println!("scale 1: {:?} per frame", measure(1));
+    println!("top-down, scale 1: {:?} per frame", measure(1, false));
 }
 
 #[test]
 #[ignore = "perf probe"]
 fn frame_cost_2x() {
-    println!("scale 2: {:?} per frame", measure(2));
+    println!("top-down, scale 2: {:?} per frame", measure(2, false));
+}
+
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_third_person_1x() {
+    println!("third person, scale 1: {:?} per frame", measure(1, true));
+}
+
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_third_person_2x() {
+    println!("third person, scale 2: {:?} per frame", measure(2, true));
 }

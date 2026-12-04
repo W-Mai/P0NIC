@@ -1,8 +1,14 @@
-//! Title screen: logo, tagline, start, language toggle, and saved records.
+//! Title screen: the hero (logo, tagline, start), the language switch and the
+//! saved records, over the menu backdrop.
+//!
+//! Layout stays on `Column` / `Row` / `View`; every box wears a [`Surface`] in
+//! its bracket list, so what a thing is (hero, button, well, tile) decides how
+//! it is lit and nothing here writes a colour or a shadow.
 
+use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
-use mirui::ui::widgets::{Button, Text};
+use mirui::ui::widgets::{ProgressBar, Text};
 
 use crate::audio;
 use crate::data::CharacterId;
@@ -10,115 +16,284 @@ use crate::i18n::{self, Lang};
 use crate::model::{Game, Screen};
 use crate::save::Save;
 use crate::theme;
+use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    ACTIONS, BTN_PRIMARY, BTN_QUIET, PAGE, PANEL, SUBTITLE, TITLE, control_height, gap, is_compact,
-    key_cap, pad, pick,
+    CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap_on_primary,
+    line_box, pad, pick, ratio,
 };
+
+/// Waves a run can reach: a record tile's bar is full at this wave.
+const FINAL_WAVE: i32 = 20;
+/// Width of the language switch's segments.
+const SEGMENT_W: i32 = 96;
 
 #[compose]
 pub fn title(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        View (
             visible: ${ game.screen() == Screen::Title },
-            style: PAGE,
-            container: true,
-            padding: @width { pad(width, 6, 24) },
-            row_gap: @width { gap(width, 4, 16) },
-            column_gap: @width { gap(width, 4, 16) }
+            width: Dimension::FULL,
+            height: Dimension::FULL
         ) {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Backdrop { glow: true },
+            ]
             Column (
-                style: PANEL,
-                width: @width { pick(width, Dimension::FULL, Dimension::px(520)) },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
                 align: AlignItems::Center,
-                padding: @width { pad(width, 12, 32) },
-                row_gap: @width { gap(width, 8, 12) },
-                column_gap: @width { gap(width, 8, 12) }
+                justify: JustifyContent::Center,
+                padding: @width { pad(width, 6, 24) },
+                row_gap: @width { gap(width, 6, 14) },
+                column_gap: @width { gap(width, 6, 14) },
+                container: true
             ) {
-                View (
-                    width: @width { pick(width, Dimension::px(48), Dimension::px(96)) },
-                    height: Dimension::px(4),
-                    border_radius: 2,
-                    bg_color: ColorToken::Primary
-                )
-                Text (
-                    style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
-                    text: ${ i18n::APP_TITLE }
-                )
-                Text (
-                    style: SUBTITLE,
-                    visible: @width { !is_compact(width) },
-                    text: ${ i18n::TAGLINE }
-                )
-                Row (style: ACTIONS) {
-                    Button (
-                        style: BTN_PRIMARY,
-                        width: @width { pick(width, 120, 240) },
-                        height: @width { control_height(width) },
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        text: ${ i18n::START }
-                    ) on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); }
-                    key_cap ("Enter")
-                }
+                hero (game.clone())
+                language_switch (game.clone())
+                records (game.read(|state| state.save.clone()))
             }
-            Row (style: ACTIONS) {
-                Button (
-                    style: BTN_QUIET,
-                    width: 96,
-                    height: @width { pick(width, 22, 26) },
-                    normal_color: ${ if game.lang() == Lang::Zh { ColorToken::Primary } else { theme::CARD_MUTED } },
-                    text_color: ${ if game.lang() == Lang::Zh { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
-                    text: ${ i18n::LANG_ZH }
-                ) on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(Lang::Zh); }
-                Button (
-                    style: BTN_QUIET,
-                    width: 96,
-                    height: @width { pick(width, 22, 26) },
-                    normal_color: ${ if game.lang() == Lang::En { ColorToken::Primary } else { theme::CARD_MUTED } },
-                    text_color: ${ if game.lang() == Lang::En { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
-                    text: ${ i18n::LANG_EN }
-                ) on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(Lang::En); }
-            }
-            records (game.read(|state| state.save.clone()))
         }
     }
 }
 
-/// Saved totals and the best wave per character, hidden until a run is
-/// recorded. Two rows of five keep the grid inside a 320 px content width;
-/// the cells grow up to a cap on wider canvases.
+/// The hero: accent rule, logo over its drop copy, tagline, and the start
+/// button with its key cap inside, so the button stays on the panel's axis.
+#[compose]
+fn hero(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            width: @width { pick(width, Dimension::FULL, Dimension::px(600)) },
+            padding: @width { pad(width, 10, 32) },
+            align: AlignItems::Center,
+            row_gap: @width { gap(width, 6, 10) },
+            column_gap: @width { gap(width, 6, 10) },
+            container: true
+        ) [
+            Surface { skin: Skin::Hero, accent: ColorToken::Primary },
+        ] {
+            View (
+                width: Dimension::px(64),
+                height: Dimension::px(4),
+                border_radius: 2,
+                bg_color: ColorToken::Primary
+            )
+            View (
+                width: Dimension::FULL,
+                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_DISPLAY))) },
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) {
+                Text (
+                    position: Position::Absolute,
+                    top: 3,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+                    text_color: theme::INK_SHADOW,
+                    text: ${ i18n::APP_TITLE }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+                    height: Dimension::FULL,
+                    text: ${ i18n::APP_TITLE }
+                )
+            }
+            Text (
+                style: SUBTITLE,
+                visible: @width { !is_compact(width) },
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text: ${ i18n::TAGLINE }
+            )
+            View (
+                width: @width { pick(width, 140, 260) },
+                height: @width { pick(width, 30, 48) },
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+            ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
+                Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
+                    View (width: Dimension::px(46), height: Dimension::px(1))
+                    Text (
+                        grow: 1,
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::OnPrimary,
+                        text: ${ i18n::START }
+                    )
+                    View (
+                        width: Dimension::px(46),
+                        height: Dimension::px(20),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) {
+                        key_cap_on_primary ("Enter")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Language switch: a well with one raised segment per language.
+#[compose]
+fn language_switch(game: model!(Game)) -> Entity {
+    ui! {
+        View (padding: Padding::px(3)) [
+            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+        ] {
+            Row (gap: 3) {
+                segment (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
+                segment (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
+            }
+        }
+    }
+}
+
+#[compose]
+fn segment(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entity {
+    ui! {
+        View (width: Dimension::px(SEGMENT_W), height: 28) {
+            View (
+                visible: ${ game.lang() == lang.get() },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+            ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(lang.get()); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnPrimary,
+                    text: ${ label }
+                )
+            }
+            View (
+                visible: ${ game.lang() != lang.get() },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(lang.get()); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ label }
+                )
+            }
+        }
+    }
+}
+
+/// Saved records: the best wave per character and the lifetime totals, hidden
+/// until a run has been recorded.
 #[compose]
 fn records(save: model!(Save)) -> Entity {
     ui! {
-        Column (visible: ${ save.runs() > 0 }, width: Dimension::FULL, gap: 6, align: AlignItems::Center) {
-            Row (width: Dimension::FULL, gap: 8, justify: JustifyContent::Center) {
-                walk ${ CharacterId::ALL[..5].iter().enumerate() } with entry by entry.0 {
-                    best_wave_cell (save.clone(), *entry.1)
-                }
-            }
-            Row (width: Dimension::FULL, gap: 8, justify: JustifyContent::Center) {
-                walk ${ CharacterId::ALL[5..].iter().enumerate() } with entry by entry.0 {
-                    best_wave_cell (save.clone(), *entry.1)
-                }
-            }
+        Column (
+            visible: ${ save.runs() > 0 },
+            width: @width { pick(width, Dimension::FULL, Dimension::px(600)) },
+            padding: @width { pad(width, 6, 16) },
+            row_gap: @width { gap(width, 6, 10) },
+            column_gap: @width { gap(width, 6, 10) },
+            align: AlignItems::Stretch,
+            container: true
+        ) [
+            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+        ] {
             Text (
-                text: ${ format_args!("{} {} · {} {} · {} {}", i18n::TOTAL_KILLS.get(), save.total_kills(), i18n::RUNS, save.runs(), i18n::VICTORY.get(), save.victories()) },
-                capacity: 64, font_size: 14, height: 22, text_color: ColorToken::OnSurfaceVariant
+                style: CAPTION_START,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::RECORDS }
+            )
+            Row (width: Dimension::FULL, gap: theme::GAP_SM, visible: @width { !is_compact(width) }) {
+                walk ${ CharacterId::ALL[..5].iter().enumerate() } with entry by entry.0 {
+                    best_wave_tile (save.clone(), *entry.1)
+                }
+            }
+            Row (width: Dimension::FULL, gap: theme::GAP_SM, visible: @width { !is_compact(width) }) {
+                walk ${ CharacterId::ALL[5..].iter().enumerate() } with entry by entry.0 {
+                    best_wave_tile (save.clone(), *entry.1)
+                }
+            }
+            Row (width: Dimension::FULL, gap: theme::GAP_SM) {
+                total_tile (${ save.total_kills() }, ${ i18n::TOTAL_KILLS })
+                total_tile (${ save.runs() }, ${ i18n::RUNS })
+                total_tile (${ save.victories() }, ${ i18n::VICTORY })
+            }
+        }
+    }
+}
+
+/// One character's best wave, with a bar against the final wave.
+#[compose]
+fn best_wave_tile(save: model!(Save), character: CharacterId) -> Entity {
+    let index = character as usize;
+    ui! {
+        Column (
+            grow: 1,
+            max_width: 104,
+            padding: (Dimension::px(8), Dimension::px(6)),
+            align: AlignItems::Stretch,
+            row_gap: 2,
+            column_gap: 2
+        ) [
+            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+        ] {
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::phrase(character.def().name) }
+            )
+            Text (
+                style: LABEL,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text: ${ format_args!("{} {}", i18n::WAVE.get(), save.best_wave()[index]) },
+                capacity: 16
+            )
+            ProgressBar (
+                height: Dimension::px(3),
+                border_radius: Fixed::from_int(2),
+                track_color: theme::TRACK,
+                fill_color: theme::METER_XP,
+                value: ${ ratio(i32::from(save.best_wave()[index]), FINAL_WAVE) }
             )
         }
     }
 }
 
-/// One character's best wave.
+/// One lifetime total: the figure over its caption.
 #[compose]
-fn best_wave_cell(save: model!(Save), character: CharacterId) -> Entity {
-    let index = character as usize;
+fn total_tile(value: prop!(u32), label: prop!(Phrase)) -> Entity {
     ui! {
-        Column (min_width: 56, max_width: 96, grow: 1, gap: 2, align: AlignItems::Center) {
-            Text (text: ${ i18n::phrase(character.def().name) }, font_size: 12, height: 18, text_color: ColorToken::OnSurfaceVariant)
+        Column (grow: 1, align: AlignItems::Center) {
             Text (
-                text: ${ format_args!("{} {}", i18n::WAVE.get(), save.best_wave()[index]) },
-                capacity: 16, font_size: 14, height: 20, text_color: ColorToken::OnSurface
+                style: FIGURE,
+                height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                text: ${ format_args!("{}", value.get()) },
+                capacity: 16
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ label }
             )
         }
     }

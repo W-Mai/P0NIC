@@ -1,0 +1,338 @@
+//! The camera rig: the springs settle on the pose they are sent to (with the
+//! overshoot that makes the swing read as a spring), the yaw spring takes the
+//! short way home, and third-person steering follows the camera's own basis.
+
+use mirui::core::model::ModelHandle;
+use mirui::core::time::mock;
+use mirui::prelude::*;
+use mirui::types::Fixed;
+use potato_bro::data::WeaponId;
+use potato_bro::input::MoveControl;
+use potato_bro::install;
+use potato_bro::model::Autoplay;
+use potato_bro::view::arena::camera::{CameraRig, Threat, camera, is_flat, project, rig_camera};
+
+fn settle(rig: &mut CameraRig) {
+    for _ in 0..240 {
+        rig.step(16);
+    }
+}
+
+#[test]
+fn springs_settle_on_both_poses() {
+    let mut rig = CameraRig::new();
+    let origin = [Fixed::ZERO; 3];
+    assert!(
+        is_flat(rig_camera(origin, &rig)),
+        "rest pose is the flat camera"
+    );
+
+    // Facing +x puts the third-person camera behind the player, looking +x.
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    assert!(rig.third_person);
+    assert_eq!(rig.blend(), Fixed::ONE);
+    assert_eq!(rig.yaw(), Fixed::from_int(90));
+    let third = rig_camera(origin, &rig);
+    assert!(!is_flat(third));
+    assert!(
+        third.focal_distance.is_some(),
+        "third person uses perspective"
+    );
+    assert!(
+        third.pitch < camera(origin).pitch,
+        "third person looks lower"
+    );
+
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    assert_eq!(rig.blend(), Fixed::ZERO);
+    assert_eq!(rig.yaw(), Fixed::ZERO);
+    assert!(
+        is_flat(rig_camera(origin, &rig)),
+        "back on the rectangle fast path"
+    );
+}
+
+#[test]
+fn spring_overshoots_a_little_then_settles() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    let mut peak = Fixed::ZERO;
+    let mut last = Fixed::ZERO;
+    let mut passed = false;
+    for _ in 0..60 {
+        rig.step(16);
+        let blend = rig.blend();
+        if !passed {
+            assert!(blend >= last, "blend rises until it passes the goal");
+            passed = blend >= Fixed::ONE;
+        }
+        peak = peak.max(blend);
+        last = blend;
+    }
+    assert!(
+        peak > Fixed::ONE,
+        "an under-damped spring overshoots: {peak}"
+    );
+    assert!(peak < Fixed::from_ratio(6, 5), "but only a little: {peak}");
+    settle(&mut rig);
+    assert_eq!(rig.blend(), Fixed::ONE);
+}
+
+#[test]
+fn yaw_returns_the_short_way_round() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    // Swing past the half turn, then go home: the spring must not unwind it.
+    rig.turn(Fixed::from_int(100));
+    settle(&mut rig);
+    assert_eq!(rig.yaw(), Fixed::from_int(190));
+    rig.toggle(Fixed::ZERO);
+    rig.step(16);
+    let yaw = rig.yaw();
+    assert!(
+        yaw > Fixed::from_int(-170) && yaw <= Fixed::ZERO,
+        "the return swing starts from the folded angle: {yaw}"
+    );
+    settle(&mut rig);
+    assert_eq!(rig.yaw(), Fixed::ZERO);
+}
+
+#[test]
+fn turn_is_ignored_in_the_top_down_view() {
+    let mut rig = CameraRig::new();
+    rig.turn(Fixed::from_int(90));
+    settle(&mut rig);
+    assert_eq!(rig.yaw(), Fixed::ZERO);
+    assert_eq!(rig.blend(), Fixed::ZERO);
+}
+
+#[test]
+fn third_person_forward_and_right_match_the_projection() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    let cam = rig_camera([Fixed::ZERO; 3], &rig);
+    let view = Rect::new(
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::from_int(1280),
+        Fixed::from_int(720),
+    );
+    let look = project(cam, view, cam.center).expect("look-at point projects");
+    // Ground level right under the look-at point: the row a floor point shares.
+    let ground = project(cam, view, [cam.center[0], Fixed::ZERO, cam.center[2]])
+        .expect("ground under the look-at point projects");
+    // Heading 90°: forward is +x and right is -z, by the camera's own basis.
+    let ahead = project(
+        cam,
+        view,
+        [
+            cam.center[0] + Fixed::from_int(100),
+            Fixed::ZERO,
+            cam.center[2],
+        ],
+    )
+    .expect("point ahead projects");
+    let right = project(
+        cam,
+        view,
+        [
+            cam.center[0],
+            Fixed::ZERO,
+            cam.center[2] - Fixed::from_int(100),
+        ],
+    )
+    .expect("point to the right projects");
+    let tol = Fixed::from_int(2);
+    assert!(
+        (ahead.x - look.x).abs() <= tol,
+        "ahead stays on the centre column"
+    );
+    assert!(ahead.y < ground.y, "ahead is further, so higher on screen");
+    assert!(right.x > ground.x, "right is to the right");
+    assert!(
+        (right.y - ground.y).abs() <= tol,
+        "right stays on the ground row"
+    );
+}
+
+#[test]
+fn drift_waits_then_eases_toward_the_fight() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    let threat = Threat {
+        sector: 6,
+        heading: Fixed::from_int(-90),
+    };
+    for _ in 0..100 {
+        rig.drift(16, Some(threat));
+        rig.step(16);
+    }
+    assert!(!rig.auto_aiming(), "still inside the quiet window");
+    assert_eq!(rig.heading(), Fixed::from_int(90));
+
+    for _ in 0..600 {
+        rig.drift(16, Some(threat));
+        rig.step(16);
+    }
+    assert!(rig.auto_aiming());
+    let off = ((rig.yaw().to_int() + 90 + 180).rem_euclid(360) - 180).abs();
+    assert!(off <= 1, "the camera looks at the fight: yaw {}", rig.yaw());
+}
+
+#[test]
+fn manual_turn_holds_the_drift_off() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    let threat = Threat {
+        sector: 3,
+        heading: Fixed::ZERO,
+    };
+    for _ in 0..300 {
+        rig.drift(16, Some(threat));
+        rig.step(16);
+    }
+    assert!(
+        rig.heading() < Fixed::from_int(60),
+        "drifted toward 0 from 90: {}",
+        rig.heading()
+    );
+    rig.turn(Fixed::from_int(30));
+    let held = rig.heading();
+    for _ in 0..100 {
+        rig.drift(16, Some(threat));
+        rig.step(16);
+    }
+    assert_eq!(
+        rig.heading(),
+        held,
+        "a manual turn restarts the quiet window"
+    );
+}
+
+#[test]
+fn a_rival_sector_must_lead_before_the_drift_switches() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    let first = Threat {
+        sector: 6,
+        heading: Fixed::from_int(-90),
+    };
+    for _ in 0..400 {
+        rig.drift(16, Some(first));
+        rig.step(16);
+    }
+    let settled = rig.heading();
+    let rival = Threat {
+        sector: 0,
+        heading: Fixed::ZERO,
+    };
+    for _ in 0..10 {
+        rig.drift(16, Some(rival));
+        rig.step(16);
+    }
+    let moved = (rig.heading() - settled).abs();
+    assert!(
+        moved < Fixed::from_int(3),
+        "a brief lead does not turn the camera: moved {moved}"
+    );
+    for _ in 0..600 {
+        rig.drift(16, Some(rival));
+        rig.step(16);
+    }
+    assert!((rig.heading() - Fixed::ZERO).abs() < Fixed::ONE);
+}
+
+#[test]
+fn camera_turns_toward_the_biggest_cluster() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.set_autoplay(Autoplay::Off);
+    for _ in 0..8 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    // Face west so the camera starts looking away from the pack, then hold the
+    // pack east of the player for the whole run.
+    game.update(|g| g.sim.player.facing = Fixed::PI);
+    game.toggle_camera();
+    for _ in 0..220 {
+        game.update(|g| {
+            g.sim.player.hp = g.sim.player.max_hp;
+            let (px, pz) = (g.sim.player.x, g.sim.player.y);
+            for (i, enemy) in g.sim.enemies.iter_mut().enumerate() {
+                if !enemy.alive {
+                    continue;
+                }
+                enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
+                enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+                enemy.hp = enemy.max_hp;
+            }
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let yaw = game.read(|g| g.fx.rig.yaw()).to_int();
+    let off = (yaw - 90 + 180).rem_euclid(360) - 180;
+    assert!(
+        off.abs() <= 6,
+        "the camera looks east at the pack: yaw {yaw}"
+    );
+}
+
+#[test]
+fn third_person_steering_is_camera_relative() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.set_autoplay(Autoplay::Off);
+    for _ in 0..8 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    // Face +x so the third-person camera looks along +x, then let it settle
+    // with the camera held by hand so the drift toward the fight stays off.
+    game.update(|g| g.sim.player.facing = Fixed::ZERO);
+    game.toggle_camera();
+    for _ in 0..60 {
+        game.update(|g| {
+            g.sim.player.hp = g.sim.player.max_hp;
+            g.fx.rig.turn(Fixed::ZERO);
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let (x0, y0, yaw) = game.read(|g| (g.sim.player.x, g.sim.player.y, g.fx.rig.yaw()));
+    assert_eq!(yaw, Fixed::from_int(90));
+    game.update(|g| g.input.set_move(MoveControl::Up, true));
+    for _ in 0..12 {
+        game.update(|g| {
+            g.sim.player.hp = g.sim.player.max_hp;
+            g.fx.rig.turn(Fixed::ZERO);
+        });
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let (x1, y1) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+    assert!(
+        x1 > x0 + Fixed::from_int(20),
+        "Up walks away from the camera, along +x: {x0} -> {x1}"
+    );
+    assert!(
+        (y1 - y0).abs() < Fixed::from_int(20),
+        "and does not drift sideways: {y0} -> {y1}"
+    );
+}

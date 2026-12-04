@@ -5,12 +5,12 @@
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::ComputedRect;
-use mirui_sprite_stack::{Geometry, Pose, StackStageCommands, StackVisual};
+use mirui_sprite_stack::{Camera, Geometry, Pose, StackStageCommands, StackVisual};
 
 use crate::data::CharacterId;
 use crate::model::{Game, fixed};
 use crate::sim::MAX_ENEMIES;
-use crate::view::arena::camera::{self, visible_half};
+use crate::view::arena::camera::{self, project, visible_half};
 use crate::view::arena::ground::ArenaGround;
 use crate::view::models::{self, ModelKind};
 
@@ -41,8 +41,11 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
     game.update(|g| {
         let player = &g.sim.player;
         let target = [fixed(player.x), Fixed::ZERO, fixed(player.y)];
+        // The top-down view is clamped to the arena; the third-person camera
+        // follows the player out to the edge, so the clamp fades with the blend.
+        let free = Fixed::ONE - g.fx.rig.blend().clamp(Fixed::ZERO, Fixed::ONE);
         let half = visible_half(camera::camera(target), rect);
-        g.fx.follow(target, half, 16);
+        g.fx.follow(target, [half[0] * free, half[1] * free], 16);
         g.fx.view_rect = rect;
         let (visible, count) = visible_set(g);
         g.fx.visible = visible;
@@ -90,6 +93,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         count = 1;
     }
     let cam = game.fx.camera();
+    let flat = camera::is_flat(cam);
     let half = visible_half(cam, game.fx.view_rect);
     let px = fixed(game.sim.player.x);
     let pz = fixed(game.sim.player.y);
@@ -101,8 +105,19 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         }
         let ex = fixed(enemy.x);
         let ez = fixed(enemy.y);
-        if (ex - cam.center[0]).abs() > half[0] || (ez - cam.center[2]).abs() > half[1] {
-            continue;
+        if flat {
+            if (ex - cam.center[0]).abs() > half[0] || (ez - cam.center[2]).abs() > half[1] {
+                continue;
+            }
+        } else {
+            // Yaw and perspective turn the visible ground into a wedge, so the
+            // cull asks the projection instead of a world rectangle.
+            let model = models::model(ModelKind::Enemy(enemy.kind));
+            let head = Fixed::from_int(i32::from(model.layers))
+                * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+            if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
+                continue;
+            }
         }
         let dx = ex - px;
         let dz = ez - pz;
@@ -127,6 +142,20 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         count += 1;
     }
     (out, count)
+}
+
+/// Whether an actor of the given height reaches into the view: its feet or its
+/// head projects inside the frame, with a margin for the body's width.
+fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bool {
+    let margin = Fixed::from_int(96);
+    let inside = |pt: Point| {
+        pt.x >= view.x - margin
+            && pt.x <= view.x + view.w + margin
+            && pt.y >= view.y - margin
+            && pt.y <= view.y + view.h + margin
+    };
+    project(cam, view, [x, Fixed::ZERO, z]).is_some_and(inside)
+        || project(cam, view, [x, head, z]).is_some_and(inside)
 }
 
 fn actor_visual(game: &Game, uid: u32) -> StackVisual {

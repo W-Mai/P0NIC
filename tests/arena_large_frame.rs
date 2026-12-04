@@ -59,6 +59,29 @@ fn arena_paints_on_a_hidpi_frame() {
     assert!(frame.width() > 0 && frame.height() > 0);
 }
 
+/// The third-person floor is the path that still submits projected quads: at
+/// 3840×2160 the slabs nearest the camera are thousands of pixels long, so this
+/// covers the split-and-clip guards around the shoelace.
+#[test]
+fn third_person_paints_on_a_large_physical_frame() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(3840, 2160);
+    let game = install(&mut app);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.toggle_camera();
+    for _ in 0..10 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    let frame = app
+        .snapshot()
+        .expect("snapshot the large frame")
+        .expect("a rendered frame");
+    assert!(frame.width() > 0 && frame.height() > 0);
+}
+
 /// Past the 4K ceiling the floor falls back to a flat axis-aligned fill; this
 /// keeps that fallback covered and guards the rasterizer's Q24.8 limits for the
 /// HUD quads that still reach it at 5120×2880 physical.

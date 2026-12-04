@@ -24,6 +24,19 @@ impl MoveControl {
     }
 }
 
+/// Held camera turn, for the third-person view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TurnControl {
+    Left,
+    Right,
+}
+
+impl TurnControl {
+    fn bit(self) -> u8 {
+        1 << (self as u8 + 4)
+    }
+}
+
 /// Non-observed input latch. Movement is a normalized key vector; the stats
 /// panel toggle and host focus/visibility live here too.
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +63,20 @@ impl InputState {
         } else {
             self.held &= !control.bit();
         }
+    }
+
+    pub fn set_turn(&mut self, control: TurnControl, pressed: bool) {
+        if pressed {
+            self.held |= control.bit();
+        } else {
+            self.held &= !control.bit();
+        }
+    }
+
+    /// -1, 0 or +1: which way the camera is being turned.
+    pub fn turn_input(&self) -> i8 {
+        i8::from(self.held & TurnControl::Right.bit() != 0)
+            - i8::from(self.held & TurnControl::Left.bit() != 0)
     }
 
     pub fn clear(&mut self) {
@@ -102,6 +129,15 @@ pub fn move_control(key: PhysicalKey) -> Option<MoveControl> {
         PhysicalKey::ArrowDown | PhysicalKey::KeyS => Some(MoveControl::Down),
         PhysicalKey::ArrowLeft | PhysicalKey::KeyA => Some(MoveControl::Left),
         PhysicalKey::ArrowRight | PhysicalKey::KeyD => Some(MoveControl::Right),
+        _ => None,
+    }
+}
+
+/// Map a physical key to a camera turn, if it is one.
+pub fn turn_control(key: PhysicalKey) -> Option<TurnControl> {
+    match key {
+        PhysicalKey::KeyQ => Some(TurnControl::Left),
+        PhysicalKey::KeyE => Some(TurnControl::Right),
         _ => None,
     }
 }

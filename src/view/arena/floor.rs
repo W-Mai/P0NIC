@@ -1,0 +1,634 @@
+//! Projected arena floor for a camera that yaws or uses perspective: the same
+//! slabs, bevels, flecks, cracks and seams as the top-down path, carried
+//! through the camera as polygons, plus the sky and far walls the third-person
+//! pose reveals.
+//!
+//! Every polygon is cut at the camera's near plane, projected, cut to the view
+//! and only then submitted, and never as a quad with a zero-length edge. The
+//! software rasterizer decides a quad's winding with a shoelace in Q24.8 over
+//! absolute physical pixels, which overflows for corners far outside the frame
+//! and mis-fills a degenerate quad, so [`emit`] keeps the corners inside the
+//! view and splits polygons that grow past [`MAX_EDGE_PX`].
+
+use mirui::prelude::*;
+use mirui_sprite_stack::Camera;
+
+use crate::model::fixed;
+use crate::sim::{ARENA_H, ARENA_W};
+use crate::view::arena::camera::{horizon_y, near_depth, project_camera_space, to_camera};
+use crate::view::arena::ground::{
+    CRACK, FLECK_DARK, FLECK_LIGHT, FLOOR_FLAT, GRID, RIM, TILE, cell_hash, slab_color,
+};
+use crate::view::arena::paint::ArenaPainter;
+
+/// Corner budget: a convex polygon gains at most two corners per cut, four
+/// cuts follow the near plane, and the parity fix may add one more.
+const MAX_CORNERS: usize = 16;
+/// Longest polygon edge, in physical pixels, the winding test stays exact for:
+/// its running sum is bounded by (|x| + |y|) * edge, so 384 px keeps the Q24.8
+/// sum inside i32 for frames far wider than 4K.
+const MAX_EDGE_PX: i32 = 384;
+/// How often a polygon may be quartered to get under [`MAX_EDGE_PX`].
+const MAX_SPLITS: u32 = 4;
+/// Physical frame area past which a single shoelace product (x * y in Q24.8)
+/// leaves i32, so the floor falls back to a flat fill.
+const SAFE_AREA: i64 = 8_388_608;
+/// Bevel strip along a slab's far and right edges, in world units.
+const RIM_WORLD: i32 = 4;
+/// Far-wall height at full third-person weight, in world units.
+const WALL_H: i32 = 56;
+/// A slab narrower than this on screen drops its bevel, flecks and crack.
+const DETAIL_MIN_PX: i32 = 28;
+/// A fleck's world radius is the slab width over this, plus a hash offset.
+const FLECK_DIVISOR: i32 = 22;
+
+/// Beyond the arena floor and under the horizon.
+const VOID: Color = Color::rgb(20, 17, 20);
+/// Sky bands from the top of the frame down to the horizon.
+const SKY: [Color; 5] = [
+    Color::rgb(14, 16, 28),
+    Color::rgb(20, 22, 36),
+    Color::rgb(28, 29, 44),
+    Color::rgb(38, 36, 50),
+    Color::rgb(52, 44, 54),
+];
+const WALL: Color = Color::rgb(46, 40, 36);
+const WALL_CAP: Color = Color::rgb(108, 94, 76);
+/// Outer face of the platform, seen below the floor edge when the eye is
+/// outside the arena.
+const SKIRT: Color = Color::rgb(30, 26, 27);
+
+/// What every floor helper needs: the camera, the view and the frame's scale.
+#[derive(Clone, Copy)]
+struct Frame {
+    cam: Camera,
+    view: Rect,
+    /// Physical pixels per logical pixel.
+    scale: Fixed,
+    /// Shallowest depth the projection accepts.
+    near: Fixed,
+}
+
+/// A projected polygon in widget pixels.
+#[derive(Clone, Copy)]
+struct Poly {
+    pts: [Point; MAX_CORNERS],
+    n: usize,
+}
+
+impl Poly {
+    fn empty() -> Self {
+        Self {
+            pts: [Point::new(Fixed::ZERO, Fixed::ZERO); MAX_CORNERS],
+            n: 0,
+        }
+    }
+
+    fn push(&mut self, pt: Point) {
+        if self.n < MAX_CORNERS {
+            self.pts[self.n] = pt;
+            self.n += 1;
+        }
+    }
+
+    fn bounds(&self) -> Rect {
+        let (mut x0, mut y0) = (Fixed::MAX, Fixed::MAX);
+        let (mut x1, mut y1) = (Fixed::MIN, Fixed::MIN);
+        for pt in &self.pts[..self.n] {
+            x0 = x0.min(pt.x);
+            y0 = y0.min(pt.y);
+            x1 = x1.max(pt.x);
+            y1 = y1.max(pt.y);
+        }
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+}
+
+/// Paint the floor for a camera that is not the plain top-down pose. `blend`
+/// is the rig's third-person weight, which raises the walls as it climbs.
+pub fn projected_floor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, blend: Fixed) {
+    backdrop(p, cam, view);
+    let scale = p.output_scale().max(Fixed::ONE);
+    let area = i64::from((view.w * scale).to_int()) * i64::from((view.h * scale).to_int());
+    if area >= SAFE_AREA {
+        // Past 4K no quad is safe: the floor goes flat rather than wrong.
+        p.fill(view, FLOOR_FLAT, Fixed::ZERO);
+        return;
+    }
+    let f = Frame {
+        cam,
+        view,
+        scale,
+        near: near_depth(cam),
+    };
+    let aw = fixed(ARENA_W);
+    let ah = fixed(ARENA_H);
+    let tile = Fixed::from_int(TILE);
+    let mut x = Fixed::ZERO;
+    let mut ix = 0;
+    while x < aw {
+        let x1 = (x + tile).min(aw);
+        let mut z = Fixed::ZERO;
+        let mut iz = 0;
+        while z < ah {
+            let z1 = (z + tile).min(ah);
+            slab(p, f, ix, iz, x, x1, z, z1);
+            z = z1;
+            iz += 1;
+        }
+        x = x1;
+        ix += 1;
+    }
+    grid(p, f, aw, ah);
+    walls(
+        p,
+        f,
+        Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO),
+        aw,
+        ah,
+    );
+}
+
+/// Void everywhere, then sky bands down to the horizon.
+fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
+    p.fill(view, VOID, Fixed::ZERO);
+    let Some(horizon) = horizon_y(cam, view) else {
+        return;
+    };
+    let height = horizon.min(view.y + view.h) - view.y;
+    if height <= Fixed::ZERO {
+        return;
+    }
+    let bands = SKY.len() as i32;
+    for (i, color) in SKY.iter().enumerate() {
+        let y0 = view.y + height * Fixed::from_int(i as i32) / Fixed::from_int(bands);
+        let y1 = view.y + height * Fixed::from_int(i as i32 + 1) / Fixed::from_int(bands);
+        // A pixel of overlap hides the seam between two bands.
+        p.fill(
+            Rect::new(view.x, y0, view.w, y1 - y0 + Fixed::ONE),
+            *color,
+            Fixed::ZERO,
+        );
+    }
+}
+
+fn ground_quad(x0: Fixed, x1: Fixed, z0: Fixed, z1: Fixed) -> [[Fixed; 3]; 4] {
+    [
+        [x0, Fixed::ZERO, z0],
+        [x1, Fixed::ZERO, z0],
+        [x1, Fixed::ZERO, z1],
+        [x0, Fixed::ZERO, z1],
+    ]
+}
+
+/// One slab: face, bevel strips, flecks and the occasional crack. Details are
+/// dropped where the slab is too small on screen to show them.
+#[allow(clippy::too_many_arguments)]
+fn slab(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    ix: i32,
+    iz: i32,
+    x0: Fixed,
+    x1: Fixed,
+    z0: Fixed,
+    z1: Fixed,
+) {
+    // A hair of overlap hides the antialiasing seam the next slab paints over.
+    let overlap = Fixed::from_ratio(1, 2);
+    emit(
+        p,
+        f,
+        ground_quad(x0, x1 + overlap, z0, z1 + overlap),
+        slab_color(ix, iz),
+        0,
+    );
+    let centre = to_camera(f.cam, [(x0 + x1) / 2, Fixed::ZERO, (z0 + z1) / 2]);
+    let Some((_, px)) = project_camera_space(f.cam, f.view, centre[0], centre[1], centre[2]) else {
+        return;
+    };
+    if px * Fixed::from_int(TILE) < Fixed::from_int(DETAIL_MIN_PX) {
+        return;
+    }
+    let rim = Fixed::from_int(RIM_WORLD);
+    emit(p, f, ground_quad(x0, x1, z1 - rim, z1), RIM, 0);
+    emit(p, f, ground_quad(x1 - rim, x1, z0, z1 - rim), RIM, 0);
+    flecks(p, f, ix, iz, x0, x1, z0, z1);
+    if cell_hash(ix, iz).is_multiple_of(8) {
+        crack(p, f, ix, iz, x0, x1, z0, z1);
+    }
+}
+
+/// Project a world quad, cut it to the view, quarter it while it is too long
+/// for the winding test, and fill it.
+fn emit(p: &mut ArenaPainter<'_, '_>, f: Frame, world: [[Fixed; 3]; 4], color: Color, level: u32) {
+    let Some(mut poly) = project_quad(f, world) else {
+        return;
+    };
+    cut_to_view(&mut poly, f.view);
+    normalize(&mut poly);
+    if poly.n < 4 {
+        return;
+    }
+    let bounds = poly.bounds();
+    if bounds.w.max(bounds.h) * f.scale > Fixed::from_int(MAX_EDGE_PX) && level < MAX_SPLITS {
+        // Quarter in world space: a planar quad stays exact under bilinear
+        // subdivision of its corners, perspective included.
+        let mid = |a: [Fixed; 3], b: [Fixed; 3]| {
+            [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2]
+        };
+        let (w0, w1, w2, w3) = (world[0], world[1], world[2], world[3]);
+        let (m01, m12, m23, m30) = (mid(w0, w1), mid(w1, w2), mid(w2, w3), mid(w3, w0));
+        let c = mid(m01, m23);
+        emit(p, f, [w0, m01, c, m30], color, level + 1);
+        emit(p, f, [m01, w1, m12, c], color, level + 1);
+        emit(p, f, [c, m12, w2, m23], color, level + 1);
+        emit(p, f, [m30, c, m23, w3], color, level + 1);
+        return;
+    }
+    let mut i = 1;
+    while i + 2 < poly.n {
+        p.quad(
+            [poly.pts[0], poly.pts[i], poly.pts[i + 1], poly.pts[i + 2]],
+            color,
+        );
+        i += 2;
+    }
+}
+
+/// Cut a world quad at the near plane and project what is left. `None` when
+/// nothing is in front of the camera.
+fn project_quad(f: Frame, world: [[Fixed; 3]; 4]) -> Option<Poly> {
+    let mut space = [[Fixed::ZERO; 3]; MAX_CORNERS];
+    let mut count = 0;
+    let mut prev = to_camera(f.cam, world[3]);
+    let mut prev_in = prev[2] >= f.near;
+    for corner in &world {
+        let cur = to_camera(f.cam, *corner);
+        let cur_in = cur[2] >= f.near;
+        if cur_in != prev_in {
+            // The two ends straddle the plane, so the divisor is not zero.
+            let t = (f.near - prev[2]) / (cur[2] - prev[2]);
+            space[count] = [
+                prev[0] + (cur[0] - prev[0]) * t,
+                prev[1] + (cur[1] - prev[1]) * t,
+                f.near,
+            ];
+            count += 1;
+        }
+        if cur_in {
+            space[count] = cur;
+            count += 1;
+        }
+        prev = cur;
+        prev_in = cur_in;
+    }
+    if count < 3 {
+        return None;
+    }
+    let mut poly = Poly::empty();
+    for c in &space[..count] {
+        let (pt, _) = project_camera_space(f.cam, f.view, c[0], c[1], c[2])?;
+        poly.push(pt);
+    }
+    Some(poly)
+}
+
+/// Sutherland–Hodgman against the four view edges, so every corner the
+/// rasterizer sees lies inside the frame.
+fn cut_to_view(poly: &mut Poly, view: Rect) {
+    let left = view.x;
+    let right = view.x + view.w;
+    let top = view.y;
+    let bottom = view.y + view.h;
+    let mut out = Poly::empty();
+    for edge in 0..4 {
+        if poly.n == 0 {
+            break;
+        }
+        out.n = 0;
+        let mut prev = poly.pts[poly.n - 1];
+        for &cur in &poly.pts[..poly.n] {
+            let (prev_in, cur_in) = match edge {
+                0 => (prev.x >= left, cur.x >= left),
+                1 => (prev.x <= right, cur.x <= right),
+                2 => (prev.y >= top, cur.y >= top),
+                _ => (prev.y <= bottom, cur.y <= bottom),
+            };
+            if prev_in != cur_in {
+                // Straddling the edge: the divisor is not zero.
+                let t = match edge {
+                    0 => (left - prev.x) / (cur.x - prev.x),
+                    1 => (right - prev.x) / (cur.x - prev.x),
+                    2 => (top - prev.y) / (cur.y - prev.y),
+                    _ => (bottom - prev.y) / (cur.y - prev.y),
+                };
+                out.push(Point::new(
+                    prev.x + (cur.x - prev.x) * t,
+                    prev.y + (cur.y - prev.y) * t,
+                ));
+            }
+            if cur_in {
+                out.push(cur);
+            }
+            prev = cur;
+        }
+        *poly = out;
+    }
+}
+
+/// Drop corners that sit on their predecessor and add one on the longest edge
+/// when the count is odd, so the polygon fills as quads with no zero-length
+/// edge (a degenerate edge leaves the whole quad half transparent).
+fn normalize(poly: &mut Poly) {
+    let quarter = Fixed::from_ratio(1, 4);
+    let gap = |a: Point, b: Point| (b.x - a.x).abs().max((b.y - a.y).abs());
+    let mut i = 0;
+    while i < poly.n && poly.n > 3 {
+        let next = (i + 1) % poly.n;
+        if gap(poly.pts[i], poly.pts[next]) >= quarter {
+            i += 1;
+            continue;
+        }
+        for k in next..poly.n - 1 {
+            poly.pts[k] = poly.pts[k + 1];
+        }
+        poly.n -= 1;
+    }
+    if poly.n < 3 {
+        poly.n = 0;
+        return;
+    }
+    if poly.n.is_multiple_of(2) {
+        return;
+    }
+    let mut best = 0;
+    let mut longest = Fixed::ZERO;
+    for k in 0..poly.n {
+        let span = gap(poly.pts[k], poly.pts[(k + 1) % poly.n]);
+        if span > longest {
+            longest = span;
+            best = k;
+        }
+    }
+    let a = poly.pts[best];
+    let b = poly.pts[(best + 1) % poly.n];
+    for k in (best + 1..poly.n).rev() {
+        poly.pts[k + 1] = poly.pts[k];
+    }
+    poly.pts[best + 1] = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
+    poly.n += 1;
+}
+
+/// A world segment cut at the near plane, projected and cut to the view, so the
+/// stroker never sees a span outside the frame.
+fn world_segment(f: Frame, a: [Fixed; 3], b: [Fixed; 3]) -> Option<(Point, Point)> {
+    let (mut ca, mut cb) = (to_camera(f.cam, a), to_camera(f.cam, b));
+    if ca[2] < f.near || cb[2] < f.near {
+        if ca[2] < f.near && cb[2] < f.near {
+            return None;
+        }
+        let t = (f.near - ca[2]) / (cb[2] - ca[2]);
+        let cut = [
+            ca[0] + (cb[0] - ca[0]) * t,
+            ca[1] + (cb[1] - ca[1]) * t,
+            f.near,
+        ];
+        if ca[2] < f.near {
+            ca = cut;
+        } else {
+            cb = cut;
+        }
+    }
+    let (pa, _) = project_camera_space(f.cam, f.view, ca[0], ca[1], ca[2])?;
+    let (pb, _) = project_camera_space(f.cam, f.view, cb[0], cb[1], cb[2])?;
+    clip_segment(f.view, pa, pb)
+}
+
+/// Liang–Barsky: the part of segment `a`→`b` that lies inside the view.
+fn clip_segment(view: Rect, a: Point, b: Point) -> Option<(Point, Point)> {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let (mut t0, mut t1) = (Fixed::ZERO, Fixed::ONE);
+    let edges = [
+        (-dx, a.x - view.x),
+        (dx, view.x + view.w - a.x),
+        (-dy, a.y - view.y),
+        (dy, view.y + view.h - a.y),
+    ];
+    for (p, q) in edges {
+        if p.is_zero() {
+            if q < Fixed::ZERO {
+                return None;
+            }
+            continue;
+        }
+        let r = q / p;
+        if p < Fixed::ZERO {
+            if r > t1 {
+                return None;
+            }
+            t0 = t0.max(r);
+        } else {
+            if r < t0 {
+                return None;
+            }
+            t1 = t1.min(r);
+        }
+    }
+    Some((
+        Point::new(a.x + dx * t0, a.y + dy * t0),
+        Point::new(a.x + dx * t1, a.y + dy * t1),
+    ))
+}
+
+/// Deterministic flecks per slab, sized by the perspective scale where they
+/// sit so they shrink with distance.
+#[allow(clippy::too_many_arguments)]
+fn flecks(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    ix: i32,
+    iz: i32,
+    x0: Fixed,
+    x1: Fixed,
+    z0: Fixed,
+    z1: Fixed,
+) {
+    for k in 0..3 {
+        let h = cell_hash(ix * 4 + k, iz);
+        if h & 3 == 0 {
+            continue;
+        }
+        let world_r =
+            Fixed::from_int(TILE) / Fixed::from_int(FLECK_DIVISOR + ((h >> 16) % 28) as i32);
+        let u = Fixed::from_ratio((h & 0xFF) as i32, 256);
+        let v = Fixed::from_ratio(((h >> 8) & 0xFF) as i32, 256);
+        let c = to_camera(f.cam, [x0 + (x1 - x0) * u, Fixed::ZERO, z0 + (z1 - z0) * v]);
+        let Some((pt, px)) = project_camera_space(f.cam, f.view, c[0], c[1], c[2]) else {
+            continue;
+        };
+        if pt.x < f.view.x
+            || pt.x > f.view.x + f.view.w
+            || pt.y < f.view.y
+            || pt.y > f.view.y + f.view.h
+        {
+            continue;
+        }
+        let r = (world_r * px).max(Fixed::ONE);
+        let tone = if (h >> 24) & 1 == 0 {
+            FLECK_DARK
+        } else {
+            FLECK_LIGHT
+        };
+        p.fill(
+            Rect::new(pt.x - r, pt.y - r, r * 2, r * 2),
+            tone,
+            Fixed::ZERO,
+        );
+    }
+}
+
+/// Two-segment crack across one slab, anchored to the cell hash.
+#[allow(clippy::too_many_arguments)]
+fn crack(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    ix: i32,
+    iz: i32,
+    x0: Fixed,
+    x1: Fixed,
+    z0: Fixed,
+    z1: Fixed,
+) {
+    let h = cell_hash(ix + 7919, iz - 104_729);
+    let at = |bits: u32| Fixed::from_ratio((bits & 0xFF) as i32, 256);
+    let world = [
+        [
+            x0 + (x1 - x0) * at(h),
+            Fixed::ZERO,
+            z0 + (z1 - z0) * at(h >> 8),
+        ],
+        [
+            x0 + (x1 - x0) * at(h >> 16),
+            Fixed::ZERO,
+            z0 + (z1 - z0) * at(h >> 24),
+        ],
+        [
+            x0 + (x1 - x0) * at(h.rotate_left(5)),
+            Fixed::ZERO,
+            z0 + (z1 - z0) * at(h.rotate_left(13)),
+        ],
+    ];
+    for pair in world.windows(2) {
+        let Some((a, b)) = world_segment(f, pair[0], pair[1]) else {
+            return;
+        };
+        p.line(a, b, CRACK, Fixed::ONE);
+    }
+}
+
+/// Tile seams over the whole arena: they carry the floor's structure at
+/// distances where the bevel strips shrink below a pixel.
+fn grid(p: &mut ArenaPainter<'_, '_>, f: Frame, aw: Fixed, ah: Fixed) {
+    let tile = Fixed::from_int(TILE);
+    let mut x = Fixed::ZERO;
+    while x <= aw {
+        if let Some((a, b)) = world_segment(f, [x, Fixed::ZERO, Fixed::ZERO], [x, Fixed::ZERO, ah])
+        {
+            p.line(a, b, GRID, Fixed::ONE);
+        }
+        x += tile;
+    }
+    let mut z = Fixed::ZERO;
+    while z <= ah {
+        if let Some((a, b)) = world_segment(f, [Fixed::ZERO, Fixed::ZERO, z], [aw, Fixed::ZERO, z])
+        {
+            p.line(a, b, GRID, Fixed::ONE);
+        }
+        z += tile;
+    }
+}
+
+/// The arena's far walls: the inner faces the eye is in front of, rising with
+/// the rig's third-person weight so they grow in as the camera drops. The near
+/// wall is left out; it would sit between the eye and the actors, and the
+/// vector layer paints under the stage.
+fn walls(p: &mut ArenaPainter<'_, '_>, f: Frame, height: Fixed, aw: Fixed, ah: Fixed) {
+    let Some(distance) = f.cam.focal_distance else {
+        return;
+    };
+    if height <= Fixed::ONE {
+        return;
+    }
+    let reach = distance * Fixed::cos_deg(f.cam.pitch);
+    let eye = [
+        f.cam.center[0] - Fixed::sin_deg(f.cam.yaw) * reach,
+        f.cam.center[2] - Fixed::cos_deg(f.cam.yaw) * reach,
+    ];
+    if eye[1] > Fixed::ZERO {
+        wall(p, f, [Fixed::ZERO, Fixed::ZERO], [aw, Fixed::ZERO], height);
+    }
+    if eye[1] < ah {
+        wall(p, f, [Fixed::ZERO, ah], [aw, ah], height);
+    }
+    if eye[0] > Fixed::ZERO {
+        wall(p, f, [Fixed::ZERO, Fixed::ZERO], [Fixed::ZERO, ah], height);
+    }
+    if eye[0] < aw {
+        wall(p, f, [aw, Fixed::ZERO], [aw, ah], height);
+    }
+    // Near edges: with the eye outside the arena the floor ends in a drop, so
+    // the platform's outer face shows below that edge. It hangs below floor
+    // level, where no actor reaches.
+    if eye[1] <= Fixed::ZERO {
+        skirt(p, f, [Fixed::ZERO, Fixed::ZERO], [aw, Fixed::ZERO], height);
+    }
+    if eye[1] >= ah {
+        skirt(p, f, [Fixed::ZERO, ah], [aw, ah], height);
+    }
+    if eye[0] <= Fixed::ZERO {
+        skirt(p, f, [Fixed::ZERO, Fixed::ZERO], [Fixed::ZERO, ah], height);
+    }
+    if eye[0] >= aw {
+        skirt(p, f, [aw, Fixed::ZERO], [aw, ah], height);
+    }
+}
+
+/// The platform's outer face under one edge, with a lit rim along the floor.
+fn skirt(p: &mut ArenaPainter<'_, '_>, f: Frame, a: [Fixed; 2], b: [Fixed; 2], height: Fixed) {
+    emit(
+        p,
+        f,
+        [
+            [a[0], Fixed::ZERO, a[1]],
+            [b[0], Fixed::ZERO, b[1]],
+            [b[0], -height, b[1]],
+            [a[0], -height, a[1]],
+        ],
+        SKIRT,
+        0,
+    );
+    if let Some((p0, p1)) = world_segment(f, [a[0], Fixed::ZERO, a[1]], [b[0], Fixed::ZERO, b[1]]) {
+        p.line(p0, p1, WALL_CAP, Fixed::from_int(2));
+    }
+}
+
+fn wall(p: &mut ArenaPainter<'_, '_>, f: Frame, a: [Fixed; 2], b: [Fixed; 2], height: Fixed) {
+    emit(
+        p,
+        f,
+        [
+            [a[0], Fixed::ZERO, a[1]],
+            [b[0], Fixed::ZERO, b[1]],
+            [b[0], height, b[1]],
+            [a[0], height, a[1]],
+        ],
+        WALL,
+        0,
+    );
+    // Lit cap along the top edge.
+    if let Some((p0, p1)) = world_segment(f, [a[0], height, a[1]], [b[0], height, b[1]]) {
+        p.line(p0, p1, WALL_CAP, Fixed::from_int(2));
+    }
+}

@@ -18,6 +18,7 @@ use crate::input::{self, InputState};
 use crate::save::SaveHandle;
 use crate::sim::{OfferKind, Phase, RunConfig, RunSummary, Sim, UpgradeKind};
 use crate::view::Fx;
+use crate::view::arena::camera::Threat;
 
 const RUN_SEED: u64 = 0x504F_5441_544F_4252;
 const MAX_ITEMS: usize = 64;
@@ -26,6 +27,8 @@ pub const STAGE_CAPACITY: usize = 192;
 
 /// Longest step one frame may advance the simulation, in milliseconds.
 const MAX_STEP_MS: u64 = 33;
+/// Camera turn rate in degrees per second while Q / E is held.
+const TURN_RATE: i32 = 140;
 
 /// Presentation boundary: the arena view converts simulation numbers to mirui's
 /// `Fixed` here. The simulation already speaks `Fixed`, so this is an identity
@@ -297,6 +300,14 @@ impl Game {
         self.frame = self.frame.wrapping_add(1);
         self.revision = self.revision.wrapping_add(1);
         self.fx.tick(elapsed_ms);
+        if self.screen == Screen::Arena {
+            let turn = self.input.turn_input();
+            if turn != 0 {
+                self.fx
+                    .rig
+                    .turn(Fixed::from_int(i32::from(turn)) * Fixed::from_int(TURN_RATE) * dt);
+            }
+        }
         if self.screen == Screen::Arena
             && !self.paused
             && self.input.focused
@@ -307,10 +318,20 @@ impl Game {
                     Autoplay::Off => self.input.move_input(),
                     Autoplay::Move | Autoplay::All => crate::sim::bot_move(&self.sim),
                 };
+                // Third person steers relative to the camera heading, as a 3D
+                // game would; the top-down view keeps its screen axes.
+                let move_input = if self.fx.rig.third_person {
+                    Self::camera_relative(move_input, self.fx.rig.yaw())
+                } else {
+                    move_input
+                };
                 self.sim.step(dt, move_input);
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
             }
+            // Left alone, the camera turns toward wherever the fight is.
+            let threat = self.threat();
+            self.fx.rig.drift(elapsed_ms, threat);
             for event in self.sim.drain_events() {
                 if let Some(cue) = crate::audio::cue_for(&event) {
                     self.cues.push(cue);
@@ -336,6 +357,84 @@ impl Game {
         self.autoplay = mode;
     }
 
+    /// Swap between the top-down and the third-person camera.
+    pub fn toggle_camera(&mut self) {
+        let facing = self.sim.player.facing * Fixed::from_int(180) / Fixed::PI;
+        self.fx.rig.toggle(facing);
+        self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    /// Rotate a screen-relative move (right, forward) into world axes for a
+    /// camera heading `yaw`: right is (cos, -sin) and forward (sin, cos).
+    fn camera_relative(input: crate::sim::MoveInput, yaw: Fixed) -> crate::sim::MoveInput {
+        let (s, c) = (Fixed::sin_deg(yaw), Fixed::cos_deg(yaw));
+        crate::sim::MoveInput {
+            x: input.x * c + input.y * s,
+            y: -input.x * s + input.y * c,
+        }
+    }
+
+    /// Where the fight is: the 30° sector around the player that holds the most
+    /// enemies (a boss counts for four), refined to the mean direction of that
+    /// sector and its neighbours. `None` while nothing is alive.
+    fn threat(&self) -> Option<Threat> {
+        const SECTORS: usize = 12;
+        let (px, pz) = (self.sim.player.x, self.sim.player.y);
+        let mut dirs = [(Fixed::ZERO, Fixed::ZERO); SECTORS];
+        for (i, dir) in dirs.iter_mut().enumerate() {
+            let degrees = Fixed::from_int(i as i32 * 30);
+            *dir = (Fixed::cos_deg(degrees), Fixed::sin_deg(degrees));
+        }
+        let mut weight = [Fixed::ZERO; SECTORS];
+        let mut sum = [(Fixed::ZERO, Fixed::ZERO); SECTORS];
+        for enemy in &self.sim.enemies {
+            if !enemy.alive {
+                continue;
+            }
+            let (dx, dz) = (enemy.x - px, enemy.y - pz);
+            if dx * dx + dz * dz < Fixed::from_int(256) {
+                continue;
+            }
+            let mut sector = 0;
+            let mut best = Fixed::MIN;
+            for (i, dir) in dirs.iter().enumerate() {
+                let dot = dx * dir.0 + dz * dir.1;
+                if dot > best {
+                    best = dot;
+                    sector = i;
+                }
+            }
+            let w = if enemy.kind.def().boss {
+                Fixed::from_int(4)
+            } else {
+                Fixed::ONE
+            };
+            weight[sector] += w;
+            sum[sector] = (sum[sector].0 + dx * w, sum[sector].1 + dz * w);
+        }
+        let mut top = 0;
+        for i in 1..SECTORS {
+            if weight[i] > weight[top] {
+                top = i;
+            }
+        }
+        if weight[top].is_zero() {
+            return None;
+        }
+        let (mut sx, mut sz) = (Fixed::ZERO, Fixed::ZERO);
+        for offset in [SECTORS - 1, 0, 1] {
+            let i = (top + offset) % SECTORS;
+            sx += sum[i].0;
+            sz += sum[i].1;
+        }
+        // The camera looks along (sin yaw, cos yaw) in (x, z).
+        let heading = Fixed::atan2(sx, sz) * Fixed::from_int(180) / Fixed::PI;
+        Some(Threat {
+            sector: top as u8,
+            heading,
+        })
+    }
+
     /// Sound cues raised by the last tick.
     #[model(local)]
     pub fn take_cues(&mut self) -> [Option<CueId>; CUE_SLOTS] {
@@ -348,10 +447,20 @@ impl Game {
             self.input.set_move(control, pressed);
             return true;
         }
+        if let Some(turn) = input::turn_control(key) {
+            self.input.set_turn(turn, pressed);
+            return true;
+        }
         if repeat || !pressed {
             return false;
         }
         match key {
+            PhysicalKey::KeyV => {
+                if self.screen == Screen::Arena {
+                    self.toggle_camera();
+                }
+                true
+            }
             PhysicalKey::Escape => {
                 match self.screen {
                     Screen::Arena => self.toggle_pause(),

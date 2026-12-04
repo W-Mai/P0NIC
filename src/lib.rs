@@ -69,6 +69,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     let game = app.add_model(Game::new(locale, save)).finish();
 
     view::arena::install(app, &game);
+    app.with_widget(ui::surface::paint_surface::view());
+    app.with_widget(ui::surface::paint_backdrop::view());
 
     app.add_system(systems::step_game::system(game.clone()));
     app.on_event(Key::EVENT, input::key::callback(game.clone()));

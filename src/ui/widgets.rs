@@ -33,6 +33,7 @@ use crate::i18n;
 use crate::model::{ChoiceView, OfferView};
 use crate::sim::{OfferKind, UpgradeKind};
 use crate::theme;
+use crate::ui::surface::{Skin, Surface};
 
 /// Semi-transparent scrim behind modal overlays.
 pub const DIM: Color = theme::SCRIM;
@@ -99,6 +100,19 @@ pub fn control_height(width: Fixed) -> i32 {
 /// Screen title size at the current size.
 pub fn title_size(width: Fixed) -> u16 {
     pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE)
+}
+
+/// Line box for a type-scale size. Every label sits centred in its box, so a
+/// row of mixed sizes shares one optical centre instead of a ragged baseline.
+pub const fn line_box(size: u16) -> i32 {
+    match size {
+        theme::TEXT_CAPTION => 16,
+        theme::TEXT_BODY => 22,
+        theme::TEXT_TITLE => 24,
+        theme::TEXT_HEADLINE => 32,
+        theme::TEXT_DISPLAY => 56,
+        _ => size as i32 + 6,
+    }
 }
 
 /// `tier - 1`, clamped into the four-entry per-tier tables.
@@ -298,14 +312,54 @@ pub const SLOT: StylePreset = style! {
 pub const TITLE: StylePreset<Text> = style! {
     font_size: FontSize::pixels(theme::TEXT_HEADLINE),
     text_color: ColorToken::Primary,
-    paragraph: ParagraphStyle::label(),
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
 };
 
 /// Secondary line under a title.
 pub const SUBTITLE: StylePreset<Text> = style! {
     font_size: FontSize::pixels(theme::TEXT_BODY),
     text_color: ColorToken::OnSurfaceVariant,
-    paragraph: ParagraphStyle::label(),
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
+};
+
+/// Single-line label, centred in its line box.
+pub const LABEL: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
+};
+
+/// Small dim label, centred in its line box.
+pub const CAPTION: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
+};
+
+/// Small dim label, start aligned: section headings and list rows.
+pub const CAPTION_START: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Start)
+        .with_vertical_align(TextVerticalAlign::Center),
+};
+
+/// The figure a tile leads with: value over caption.
+pub const FIGURE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_TITLE),
+    text_color: ColorToken::Primary,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
 };
 
 /// Card name: one line, ellipsised rather than clipped.
@@ -461,21 +515,22 @@ pub const CARD_BUTTON: StylePreset<Button> = style! {
 
 // ------------------------------------------------------------- leaf widgets
 
-/// Key-cap chip behind a keyboard hint.
-const KEYCAP: StylePreset = style! {
-    height: Dimension::px(16),
-    padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
-    border_radius: Fixed::from_int(theme::RADIUS_CHIP),
-    bg_color: ThemedColor::Token(theme::KEYCAP),
-    align: AlignItems::Center,
-    justify: JustifyContent::Center,
-};
-
 /// Key-cap ink.
 const KEYCAP_TEXT: StylePreset<Text> = style! {
     font_size: FontSize::pixels(theme::TEXT_CAPTION),
     text_color: ThemedColor::Token(theme::KEYCAP_INK),
-    paragraph: ParagraphStyle::label(),
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
+};
+
+/// Key-cap ink on a primary button.
+const KEYCAP_TEXT_ON_PRIMARY: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnPrimary,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
 };
 
 /// One tier pip.
@@ -496,7 +551,17 @@ const SWATCH: StylePreset = style! {
 #[compose]
 pub fn digit_cap(digit: u8) -> Entity {
     ui! {
-        View (style: KEYCAP, visible: ${ digit <= 4 }) [IgnoreHitTest] {
+        View (
+            visible: ${ digit <= 4 },
+            height: Dimension::px(20),
+            min_width: Dimension::px(20),
+            padding: (Dimension::px(5), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
             Text (style: KEYCAP_TEXT, text: ${ format_args!("{digit}") }, capacity: 4)
         }
     }
@@ -506,8 +571,34 @@ pub fn digit_cap(digit: u8) -> Entity {
 #[compose]
 pub fn key_cap(label: &'static str) -> Entity {
     ui! {
-        View (style: KEYCAP) [IgnoreHitTest] {
+        View (
+            height: Dimension::px(20),
+            padding: (Dimension::px(6), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
             Text (style: KEYCAP_TEXT, text: label)
+        }
+    }
+}
+
+/// Key cap that sits inside a primary button.
+#[compose]
+pub fn key_cap_on_primary(label: &'static str) -> Entity {
+    ui! {
+        View (
+            height: Dimension::px(20),
+            padding: (Dimension::px(6), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::KeyOnPrimary, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
+            Text (style: KEYCAP_TEXT_ON_PRIMARY, text: label)
         }
     }
 }

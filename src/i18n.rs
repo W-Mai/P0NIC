@@ -83,6 +83,11 @@ pub const TIME: Phrase = Phrase::new("Time", "时间");
 pub const KILLS: Phrase = Phrase::new("Kills", "击杀");
 /// Lifetime tally, told apart from a single run's kills on the results panel.
 pub const TOTAL_KILLS: Phrase = Phrase::new("Total kills", "累计击杀");
+/// Heading of the saved-records panel on the title screen.
+pub const RECORDS: Phrase = Phrase::new("Records", "战绩");
+/// Camera toggle on the arena HUD, and the two views it switches between.
+pub const TOP_DOWN: Phrase = Phrase::new("Top-down", "俯视");
+pub const THIRD_PERSON: Phrase = Phrase::new("Third-person", "第三人称");
 pub const BOSS: Phrase = Phrase::new("Boss", "首领");
 pub const ENEMIES: Phrase = Phrase::new("Enemies", "敌人");
 pub const CHOOSE_CHARACTER: Phrase = Phrase::new("Choose Character", "选择角色");

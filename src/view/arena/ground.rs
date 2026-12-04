@@ -7,21 +7,22 @@ use mirui_sprite_stack::Camera;
 
 use crate::model::{Game, fixed};
 use crate::sim::{ARENA_H, ARENA_W};
-use crate::view::arena::camera::{project, visible_half};
+use crate::view::arena::camera::{is_flat, project, visible_half};
+use crate::view::arena::floor;
 use crate::view::arena::paint::ArenaPainter;
 
-const TILE: i32 = 80;
+pub(super) const TILE: i32 = 80;
 /// Slab shades as RGB triples so each slab can add a small hash jitter.
 const SLAB_A: (i32, i32, i32) = (76, 68, 59);
 const SLAB_B: (i32, i32, i32) = (66, 59, 51);
 /// Flat fill used when quads are unsafe (past the 4K ceiling).
-const FLOOR_FLAT: Color = Color::rgb(71, 63, 55);
+pub(super) const FLOOR_FLAT: Color = Color::rgb(71, 63, 55);
 /// Dark rim left visible around each slab's inset face.
-const RIM: Color = Color::rgb(48, 41, 35);
-const GRID: Color = Color::rgb(56, 49, 42);
-const FLECK_DARK: Color = Color::rgb(50, 44, 37);
-const FLECK_LIGHT: Color = Color::rgb(96, 87, 76);
-const CRACK: Color = Color::rgb(36, 31, 27);
+pub(super) const RIM: Color = Color::rgb(48, 41, 35);
+pub(super) const GRID: Color = Color::rgb(56, 49, 42);
+pub(super) const FLECK_DARK: Color = Color::rgb(50, 44, 37);
+pub(super) const FLECK_LIGHT: Color = Color::rgb(96, 87, 76);
+pub(super) const CRACK: Color = Color::rgb(36, 31, 27);
 const EDGE: Color = Color::rgb(104, 90, 72);
 const SHADOW: Color = Color::rgba(10, 8, 12, 90);
 const SUN: [Fixed; 2] = [Fixed::from_int(5), Fixed::from_int(4)];
@@ -37,21 +38,21 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
     let cam = game.fx.camera();
     let mut p = ArenaPainter::new(paint);
 
-    // Visible world range (+margin) for the floor cells, grid and boundary.
-    let half = visible_half(cam, view);
-    let margin = Fixed::from_int(96);
-    let aw = fixed(ARENA_W);
-    let ah = fixed(ARENA_H);
-    let x0 = (cam.center[0] - half[0] - margin).max(Fixed::ZERO);
-    let x1 = (cam.center[0] + half[0] + margin).min(aw);
-    let z0 = (cam.center[2] - half[1] - margin).max(Fixed::ZERO);
-    let z1 = (cam.center[2] + half[1] + margin).min(ah);
-    if x1 > x0 && z1 > z0 {
-        if !cam.yaw.is_zero() {
-            // The slab rectangles below assume the camera never yaws; with a
-            // yaw the cells shear and the cheap rect path would be wrong.
-            p.fill(view, FLOOR_FLAT, Fixed::ZERO);
-        } else {
+    if !is_flat(cam) {
+        // Yaw or perspective shears the cells, so they go through the
+        // projected floor: clipped polygons instead of screen rectangles.
+        floor::projected_floor(&mut p, cam, view, game.fx.rig.blend());
+    } else {
+        // Visible world range (+margin) for the floor cells, grid and boundary.
+        let half = visible_half(cam, view);
+        let margin = Fixed::from_int(96);
+        let aw = fixed(ARENA_W);
+        let ah = fixed(ARENA_H);
+        let x0 = (cam.center[0] - half[0] - margin).max(Fixed::ZERO);
+        let x1 = (cam.center[0] + half[0] + margin).min(aw);
+        let z0 = (cam.center[2] - half[1] - margin).max(Fixed::ZERO);
+        let z1 = (cam.center[2] + half[1] + margin).min(ah);
+        if x1 > x0 && z1 > z0 {
             // World-anchored slabs. With no yaw, world x maps to screen x and
             // world z to screen y without shear, so every slab is an
             // axis-aligned rectangle: plain rect fills, no quads and no
@@ -88,63 +89,63 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     }
                 }
             }
-        }
 
-        // Tile grid and boundary, clipped to the visible world range so segment
-        // coordinates stay small enough for the fixed-point line rasterizer.
-        let mut x = (x0.to_int() / TILE) * TILE;
-        while x <= x1.to_int() {
-            if let (Some(a), Some(b)) = (
-                project(cam, view, [fixed(x as f32), Fixed::ZERO, z0]),
-                project(cam, view, [fixed(x as f32), Fixed::ZERO, z1]),
-            ) {
-                p.line(a, b, GRID, Fixed::ONE);
+            // Tile grid and boundary, clipped to the visible world range so segment
+            // coordinates stay small enough for the fixed-point line rasterizer.
+            let mut x = (x0.to_int() / TILE) * TILE;
+            while x <= x1.to_int() {
+                if let (Some(a), Some(b)) = (
+                    project(cam, view, [fixed(x as f32), Fixed::ZERO, z0]),
+                    project(cam, view, [fixed(x as f32), Fixed::ZERO, z1]),
+                ) {
+                    p.line(a, b, GRID, Fixed::ONE);
+                }
+                x += TILE;
             }
-            x += TILE;
-        }
-        let mut z = (z0.to_int() / TILE) * TILE;
-        while z <= z1.to_int() {
-            if let (Some(a), Some(b)) = (
-                project(cam, view, [x0, Fixed::ZERO, fixed(z as f32)]),
-                project(cam, view, [x1, Fixed::ZERO, fixed(z as f32)]),
-            ) {
-                p.line(a, b, GRID, Fixed::ONE);
+            let mut z = (z0.to_int() / TILE) * TILE;
+            while z <= z1.to_int() {
+                if let (Some(a), Some(b)) = (
+                    project(cam, view, [x0, Fixed::ZERO, fixed(z as f32)]),
+                    project(cam, view, [x1, Fixed::ZERO, fixed(z as f32)]),
+                ) {
+                    p.line(a, b, GRID, Fixed::ONE);
+                }
+                z += TILE;
             }
-            z += TILE;
-        }
-        // Boundary edges, only where the view reaches them.
-        let edge = Fixed::from_int(3);
-        if x0.is_zero()
-            && let (Some(a), Some(b)) = (
-                project(cam, view, [Fixed::ZERO, Fixed::ZERO, z0]),
-                project(cam, view, [Fixed::ZERO, Fixed::ZERO, z1]),
-            )
-        {
-            p.line(a, b, EDGE, edge);
-        }
-        if x1 >= aw
-            && let (Some(a), Some(b)) = (
-                project(cam, view, [aw, Fixed::ZERO, z0]),
-                project(cam, view, [aw, Fixed::ZERO, z1]),
-            )
-        {
-            p.line(a, b, EDGE, edge);
-        }
-        if z0.is_zero()
-            && let (Some(a), Some(b)) = (
-                project(cam, view, [x0, Fixed::ZERO, Fixed::ZERO]),
-                project(cam, view, [x1, Fixed::ZERO, Fixed::ZERO]),
-            )
-        {
-            p.line(a, b, EDGE, edge);
-        }
-        if z1 >= ah
-            && let (Some(a), Some(b)) = (
-                project(cam, view, [x0, Fixed::ZERO, ah]),
-                project(cam, view, [x1, Fixed::ZERO, ah]),
-            )
-        {
-            p.line(a, b, EDGE, edge);
+            // Boundary edges, only where the view reaches them.
+            let edge = Fixed::from_int(3);
+            if x0.is_zero()
+                && let (Some(a), Some(b)) = (
+                    project(cam, view, [Fixed::ZERO, Fixed::ZERO, z0]),
+                    project(cam, view, [Fixed::ZERO, Fixed::ZERO, z1]),
+                )
+            {
+                p.line(a, b, EDGE, edge);
+            }
+            if x1 >= aw
+                && let (Some(a), Some(b)) = (
+                    project(cam, view, [aw, Fixed::ZERO, z0]),
+                    project(cam, view, [aw, Fixed::ZERO, z1]),
+                )
+            {
+                p.line(a, b, EDGE, edge);
+            }
+            if z0.is_zero()
+                && let (Some(a), Some(b)) = (
+                    project(cam, view, [x0, Fixed::ZERO, Fixed::ZERO]),
+                    project(cam, view, [x1, Fixed::ZERO, Fixed::ZERO]),
+                )
+            {
+                p.line(a, b, EDGE, edge);
+            }
+            if z1 >= ah
+                && let (Some(a), Some(b)) = (
+                    project(cam, view, [x0, Fixed::ZERO, ah]),
+                    project(cam, view, [x1, Fixed::ZERO, ah]),
+                )
+            {
+                p.line(a, b, EDGE, edge);
+            }
         }
     }
 
@@ -218,10 +219,13 @@ fn shadow(
     {
         return;
     }
-    let rx = project(cam, view, [base[0] + r, Fixed::ZERO, base[2]])
+    // Radii along the camera's right and forward axes, so the disc foreshortens
+    // the right way at any heading.
+    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let rx = project(cam, view, [base[0] + c * r, Fixed::ZERO, base[2] - s * r])
         .map(|q| (q.x - center.x).abs())
         .unwrap_or(r);
-    let ry = project(cam, view, [base[0], Fixed::ZERO, base[2] + r])
+    let ry = project(cam, view, [base[0] + s * r, Fixed::ZERO, base[2] + c * r])
         .map(|q| (q.y - center.y).abs())
         .unwrap_or(r);
     p.ellipse(
@@ -252,9 +256,8 @@ fn screen_rect(
     Some(Rect::new(x, y, right - x, bottom - y))
 }
 
-/// Slab face: the whole cell in a jittered shade, so no two neighbours read as
-/// the same flat swatch.
-fn slab_face(p: &mut ArenaPainter<'_, '_>, rect: Rect, ix: i32, iz: i32) {
+/// A slab's jittered shade, so no two neighbours read as the same flat swatch.
+pub(super) fn slab_color(ix: i32, iz: i32) -> Color {
     let base = if (ix + iz) & 1 == 0 { SLAB_A } else { SLAB_B };
     // Per-slab jitter plus two coarser octaves: brightness drifts across the
     // floor without paying for large translucent fills every frame.
@@ -263,11 +266,12 @@ fn slab_face(p: &mut ArenaPainter<'_, '_>, rect: Rect, ix: i32, iz: i32) {
             + (cell_hash(ix / 7 - 13, iz / 7 + 29) % 5) as i32
             - 2;
     let rgb = |c: i32| (c + jitter).clamp(0, 255) as u8;
-    p.fill(
-        rect,
-        Color::rgb(rgb(base.0), rgb(base.1), rgb(base.2)),
-        Fixed::ZERO,
-    );
+    Color::rgb(rgb(base.0), rgb(base.1), rgb(base.2))
+}
+
+/// Slab face: the whole cell in its jittered shade.
+fn slab_face(p: &mut ArenaPainter<'_, '_>, rect: Rect, ix: i32, iz: i32) {
+    p.fill(rect, slab_color(ix, iz), Fixed::ZERO);
 }
 
 /// Shadow strips along the slab's bottom and right edges: a cheap bevel that
@@ -381,7 +385,7 @@ fn flecks(
 }
 
 /// Deterministic per-cell hash for the floor flecks (no RNG, no allocation).
-fn cell_hash(ix: i32, iz: i32) -> u32 {
+pub(super) fn cell_hash(ix: i32, iz: i32) -> u32 {
     let mut h = (ix as u32).wrapping_mul(0x9E37_79B9) ^ (iz as u32).wrapping_mul(0x85EB_CA6B);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);

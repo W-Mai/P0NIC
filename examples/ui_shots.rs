@@ -12,22 +12,28 @@ use mirui::core::model::ModelHandle;
 use mirui::core::time::mock;
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::types::PhysicalRect;
+use mirui::types::{Fixed, PhysicalRect};
 use potato_bro::data::{CharacterId, WeaponId};
 use potato_bro::i18n::Lang;
+use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
 use potato_bro::sim::Phase;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 11] = [
+const SCENES: [&str; 16] = [
     "title",
+    "title_records",
     "charselect",
     "charselect_alt",
     "weaponselect",
     "weaponselect_alt",
     "arena",
+    "thirdperson",
+    "thirdperson_turn",
+    "thirdperson_auto",
+    "transition",
     "levelup",
     "shop",
     "shop_broke",
@@ -102,6 +108,21 @@ fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
 fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, game: &GameHandle) {
     match scene {
         "title" => {}
+        "title_records" => {
+            // Seed a few finished runs so the records panel has something to show.
+            game.update(|state| {
+                state.save.update(|save| {
+                    for (i, character) in CharacterId::ALL.iter().enumerate() {
+                        save.record_run(
+                            *character,
+                            20 - (i as u32 % 9) * 2,
+                            180 + i as u32 * 37,
+                            i % 4 == 0,
+                        );
+                    }
+                });
+            });
+        }
         "charselect" => game.confirm(),
         "charselect_alt" => {
             game.confirm();
@@ -123,6 +144,60 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
                 mock::advance_ms(33);
                 app.tick();
             }
+        }
+        "thirdperson" => {
+            enter_arena(game);
+            for _ in 0..60 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.toggle_camera();
+            for _ in 0..70 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "thirdperson_turn" => {
+            enter_arena(game);
+            for _ in 0..60 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.toggle_camera();
+            for _ in 0..40 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.update(|state| state.input.set_turn(TurnControl::Right, true));
+            for _ in 0..30 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "thirdperson_auto" => {
+            enter_arena(game);
+            for _ in 0..60 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            // Face west, then hold the pack east: the camera has to swing round.
+            game.update(|state| state.sim.player.facing = Fixed::PI);
+            game.toggle_camera();
+            for _ in 0..150 {
+                cluster_east(game);
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "transition" => {
+            enter_arena(game);
+            for _ in 0..60 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.toggle_camera();
+            mock::advance_ms(33);
+            app.tick();
         }
         "levelup" => {
             enter_arena(game);
@@ -156,6 +231,23 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
         }
         other => panic!("unknown scene {other:?}"),
     }
+}
+
+/// Keep every live enemy in a tight pack east of the player, so the camera has
+/// one obvious direction to drift toward.
+fn cluster_east(game: &GameHandle) {
+    game.update(|state| {
+        state.sim.player.hp = state.sim.player.max_hp;
+        let (px, pz) = (state.sim.player.x, state.sim.player.y);
+        for (i, enemy) in state.sim.enemies.iter_mut().enumerate() {
+            if !enemy.alive {
+                continue;
+            }
+            enemy.x = px + Fixed::from_int(150 + (i % 5) as i32 * 16);
+            enemy.y = pz + Fixed::from_int((i % 7) as i32 * 16 - 48);
+            enemy.hp = enemy.max_hp;
+        }
+    });
 }
 
 /// Enter the arena with a ranged starter and the built-in bot steering: the

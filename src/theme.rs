@@ -41,6 +41,8 @@ pub const EDGE_SOFT: ColorToken = ColorToken::custom("potato.edge-soft");
 pub const KEYCAP: ColorToken = ColorToken::custom("potato.keycap");
 /// Key-cap chip ink.
 pub const KEYCAP_INK: ColorToken = ColorToken::custom("potato.keycap-ink");
+/// Edge and lip of the gold primary button, and of the key cap that sits on it.
+pub const PRIMARY_EDGE: ColorToken = ColorToken::custom("potato.primary-edge");
 /// HUD plate: translucent so the battlefield stays readable underneath.
 pub const PLATE: ColorToken = ColorToken::custom("potato.plate");
 /// Empty part of a meter.
@@ -56,6 +58,8 @@ pub const METER_CHARGE: ColorToken = ColorToken::custom("potato.meter-charge");
 
 /// Semi-transparent scrim behind modal overlays.
 pub const SCRIM: Color = Color::rgba(12, 10, 16, 175);
+/// Drop copy of display text, painted behind it for depth.
+pub const INK_SHADOW: Color = Color::rgba(8, 6, 12, 140);
 
 /// Spacing scale. Menus and the HUD only use these gaps and paddings.
 pub const GAP_XS: i32 = 4;
@@ -64,11 +68,12 @@ pub const GAP_MD: i32 = 12;
 pub const GAP_LG: i32 = 16;
 pub const GAP_XL: i32 = 24;
 
-/// Corner radii: chips, controls, cards, panels.
+/// Corner radii: chips, controls, cards, panels, the title hero.
 pub const RADIUS_CHIP: i32 = 4;
 pub const RADIUS_CONTROL: i32 = 8;
 pub const RADIUS_CARD: i32 = 10;
 pub const RADIUS_PANEL: i32 = 14;
+pub const RADIUS_HERO: i32 = 18;
 
 /// Type scale. No screen uses a size outside this set.
 pub const TEXT_CAPTION: u16 = 12;
@@ -116,6 +121,7 @@ pub fn arena() -> Theme {
         (EDGE_SOFT, rgb(66, 61, 76)),
         (KEYCAP, rgb(74, 68, 86)),
         (KEYCAP_INK, rgb(214, 206, 194)),
+        (PRIMARY_EDGE, rgb(150, 104, 28)),
         (PLATE, Color::rgba(22, 19, 27, 208)),
         (TRACK, rgb(14, 12, 17)),
         (METER_HP, rgb(126, 204, 128)),

@@ -8,6 +8,7 @@ pub mod levelup;
 pub mod pause;
 pub mod results;
 pub mod shop;
+pub mod surface;
 pub mod title;
 pub mod weapon_select;
 pub mod widgets;

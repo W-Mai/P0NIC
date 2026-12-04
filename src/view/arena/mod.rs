@@ -5,6 +5,7 @@
 
 pub mod camera;
 pub mod effects;
+pub mod floor;
 pub mod fx;
 pub mod ground;
 pub mod paint;
