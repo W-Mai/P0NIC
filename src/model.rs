@@ -205,6 +205,14 @@ pub struct Game {
     /// When the logo was last kicked, for its hop.
     #[observe]
     pub logo_kick_ms: u64,
+    /// When the current screen, and the arena phase under it, was entered:
+    /// entrance animations count from here.
+    #[observe]
+    pub screen_ms: u64,
+    #[observe]
+    pub phase_ms: u64,
+    last_screen: Option<Screen>,
+    last_phase: Option<Phase>,
     #[observe]
     pub revision: u64,
     #[observe]
@@ -269,6 +277,10 @@ impl Game {
             clock_ms: 0,
             lang_thumb: Fixed::ZERO,
             logo_kick_ms: 0,
+            screen_ms: 0,
+            phase_ms: 0,
+            last_screen: None,
+            last_phase: None,
             revision: 1,
             selected_character,
             selected_weapon,
@@ -310,6 +322,14 @@ impl Game {
         self.dt_frac = delta - Fixed64::from_fixed(dt);
         self.last_ms = now_ms;
         self.clock_ms = now_ms;
+        if self.last_screen != Some(self.screen) {
+            self.last_screen = Some(self.screen);
+            self.screen_ms = now_ms;
+        }
+        if self.last_phase != Some(self.hud.phase) {
+            self.last_phase = Some(self.hud.phase);
+            self.phase_ms = now_ms;
+        }
         let goal = if self.lang == Lang::En {
             Fixed::ONE
         } else {

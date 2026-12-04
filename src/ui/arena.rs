@@ -9,6 +9,7 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
+use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::{ProgressBar, Text};
 
 use crate::data::Stat;
@@ -333,6 +334,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.toggle_camera(); } {
                 Text (
                     style: LABEL,

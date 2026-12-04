@@ -4,6 +4,7 @@
 
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
+use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
 
 use crate::audio;
@@ -112,6 +113,7 @@ pub fn results(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        InteractionFeedback,
                     ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
                         Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                             View (width: Dimension::px(46), height: Dimension::px(1))
@@ -140,6 +142,7 @@ pub fn results(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        InteractionFeedback,
                     ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.back_to_title(); } {
                         Row (gap: theme::GAP_XS, align: AlignItems::Center) {
                             Text (

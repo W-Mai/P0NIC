@@ -5,6 +5,7 @@
 use mirui::core::i18n::Phrase;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
+use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
 
 use crate::i18n::{self, Lang};
@@ -59,6 +60,7 @@ pub fn pause(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    InteractionFeedback,
                 ] on Tap { game.toggle_pause(); } {
                     Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                         View (width: Dimension::px(46), height: Dimension::px(1))
@@ -87,6 +89,7 @@ pub fn pause(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                    InteractionFeedback,
                 ] on Tap { game.abandon(); } {
                     Text (
                         style: LABEL,
@@ -135,6 +138,7 @@ fn segment(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entit
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.set_lang(lang.get()); } {
                 Text (
                     style: LABEL,
@@ -152,6 +156,7 @@ fn segment(game: model!(Game), lang: prop!(Lang), label: prop!(Phrase)) -> Entit
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Key, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.set_lang(lang.get()); } {
                 Text (
                     style: LABEL,
