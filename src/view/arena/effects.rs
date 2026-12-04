@@ -11,7 +11,7 @@ use mirui_sprite_stack::Camera;
 
 use crate::model::{Game, fixed};
 use crate::sim::{HazardKind, PickupKind, ProjStyle};
-use crate::view::arena::camera::project;
+use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models::{self, ModelKind};
 
@@ -42,14 +42,13 @@ pub fn paint_effects(
     flashes(&mut p, view, &game.fx);
 }
 
-/// Widget-pixel radius of a world radius at a stage point.
+/// Widget-pixel radius of a world radius at a stage point: the scale at that
+/// depth, so the size follows perspective and never the camera's heading.
 fn radius_px(cam: Camera, view: Rect, base: [Fixed; 3], r: Fixed) -> Fixed {
-    match (
-        project(cam, view, base),
-        project(cam, view, [base[0] + r, base[1], base[2]]),
-    ) {
-        (Some(a), Some(b)) => (b.x - a.x).abs().max(Fixed::ONE),
-        _ => r.max(Fixed::ONE),
+    let [right, up, depth] = to_camera(cam, base);
+    match project_camera_space(cam, view, right, up, depth) {
+        Some((_, scale)) => (r * scale).max(Fixed::ONE),
+        None => r.max(Fixed::ONE),
     }
 }
 
@@ -378,4 +377,79 @@ fn fmt_int(mut value: i32, buf: &mut [u8; 12]) -> usize {
         len += 1;
     }
     len
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::arena::camera::camera;
+
+    fn view() -> Rect {
+        Rect::new(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(1280),
+            Fixed::from_int(720),
+        )
+    }
+
+    fn third_person(yaw: i32) -> Camera {
+        Camera {
+            center: [Fixed::ZERO, Fixed::from_int(60), Fixed::ZERO],
+            yaw: Fixed::from_int(yaw),
+            pitch: Fixed::from_int(40),
+            scale: Fixed::from_int(2),
+            focal_distance: Some(Fixed::from_int(400)),
+            range: Fixed::from_int(460),
+        }
+    }
+
+    /// A pickup a fixed distance ahead of the camera, wherever it is turned.
+    fn ahead(yaw: i32, reach: i32) -> [Fixed; 3] {
+        let (s, c) = (
+            Fixed::sin_deg(Fixed::from_int(yaw)),
+            Fixed::cos_deg(Fixed::from_int(yaw)),
+        );
+        [
+            s * Fixed::from_int(reach),
+            Fixed::ZERO,
+            c * Fixed::from_int(reach),
+        ]
+    }
+
+    #[test]
+    fn radius_follows_depth_not_heading() {
+        let r = fixed(5.0);
+        let mut sizes = [Fixed::ZERO; 4];
+        for (slot, yaw) in [0, 45, 90, 135].into_iter().enumerate() {
+            sizes[slot] = radius_px(third_person(yaw), view(), ahead(yaw, 100), r);
+        }
+        for size in sizes {
+            assert!(
+                (size - sizes[0]).abs() <= Fixed::from_ratio(1, 16),
+                "a pickup at one depth changed size with the heading: {sizes:?}"
+            );
+        }
+        assert!(sizes[0] > Fixed::from_int(2), "collapsed to a dot");
+    }
+
+    #[test]
+    fn nearer_pickups_are_larger() {
+        let r = fixed(5.0);
+        let cam = third_person(30);
+        let near = radius_px(cam, view(), ahead(30, 60), r);
+        let far = radius_px(cam, view(), ahead(30, 220), r);
+        assert!(near > far, "near {near} should exceed far {far}");
+    }
+
+    #[test]
+    fn top_down_radius_is_the_projected_width() {
+        let cam = camera([Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+        let base = [Fixed::from_int(120), Fixed::ZERO, Fixed::from_int(-80)];
+        let r = fixed(6.0);
+        let a = project(cam, view(), base).expect("base on screen");
+        let b = project(cam, view(), [base[0] + r, base[1], base[2]]).expect("edge on screen");
+        let width = (b.x - a.x).abs();
+        assert!((radius_px(cam, view(), base, r) - width).abs() <= Fixed::from_ratio(1, 16));
+    }
 }

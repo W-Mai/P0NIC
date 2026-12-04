@@ -18,11 +18,11 @@ use potato_bro::i18n::Lang;
 use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::sim::Phase;
+use potato_bro::sim::{Phase, Pickup, PickupKind};
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 16] = [
+const SCENES: [&str; 17] = [
     "title",
     "title_records",
     "charselect",
@@ -31,6 +31,7 @@ const SCENES: [&str; 16] = [
     "weaponselect_alt",
     "arena",
     "thirdperson",
+    "thirdperson_orbs",
     "thirdperson_turn",
     "thirdperson_auto",
     "transition",
@@ -156,6 +157,43 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
                 mock::advance_ms(33);
                 app.tick();
             }
+        }
+        "thirdperson_orbs" => {
+            enter_arena(game);
+            for _ in 0..60 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.toggle_camera();
+            for _ in 0..70 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            // A ring of pickups at six depths, so every heading and distance
+            // gets an orb: none of them may collapse to a dot.
+            game.update(|state| {
+                let (px, py) = (state.sim.player.x, state.sim.player.y);
+                for i in 0..24 {
+                    let angle = Fixed::from_int(i * 15) * Fixed::PI / Fixed::from_int(180);
+                    let reach = Fixed::from_int(70 + (i % 6) * 45);
+                    state.sim.pickups.push(Pickup {
+                        x: px + Fixed::cos_rad(angle) * reach,
+                        y: py + Fixed::sin_rad(angle) * reach,
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        kind: match i % 3 {
+                            0 => PickupKind::Material,
+                            1 => PickupKind::Health,
+                            _ => PickupKind::Crate,
+                        },
+                        value: 1,
+                        age: Fixed::ZERO,
+                        magnet: false,
+                    });
+                }
+            });
+            mock::advance_ms(33);
+            app.tick();
         }
         "thirdperson_turn" => {
             enter_arena(game);
