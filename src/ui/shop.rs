@@ -8,12 +8,14 @@
 //! can push the panel wider or taller than planned.
 
 use mirui::prelude::*;
+use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
 
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::Phase;
 use crate::theme;
+use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TITLE,
@@ -58,6 +60,18 @@ const FOOT_W_WIDE: i32 = 220;
 const FOOT_H_COMPACT: i32 = 24;
 /// Width of the key-cap column inside the primary button.
 const CAP_SLOT_W: i32 = 46;
+/// Entrance deal, as on character select: milliseconds between two cards, how
+/// long one card takes to settle, and how far it rises into place. The rise
+/// stays within the tightest gap, so a card on its way in never touches the
+/// row below it.
+const STAGGER_MS: u64 = 40;
+const DEAL_MS: u64 = 300;
+const DEAL_RISE: i32 = 4;
+/// Breath of the next-wave call to action.
+const PULSE_MS: u32 = 2400;
+/// Glint period: along the panel's top edge, across the next-wave button and
+/// over a locked offer's lock button.
+const GLINT_MS: u32 = 2600;
 
 #[compose]
 pub fn shop(game: model!(Game)) -> Entity {
@@ -85,6 +99,7 @@ pub fn shop(game: model!(Game)) -> Entity {
                 container: true
             ) [
                 Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                Glint { game: game.clone(), period_ms: GLINT_MS },
             ] {
                 // Head. At the headless size the bar at the foot carries the
                 // purse instead, so the offers get the height.
@@ -231,7 +246,10 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
         View (
             width: @width { card_width(width, PER_ROW) },
             min_width: 0,
-            height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) }
+            height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+            translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, index)) },
+            scale_x: ${ deal_scale(&game, index) },
+            scale_y: ${ deal_scale(&game, index) }
         ) {
             View (
                 visible: ${ game.offers()[index].sold },
@@ -365,6 +383,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
                 ] on Tap { game.buy(index); } {
                     Text (
                         style: LABEL,
@@ -373,21 +392,74 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         text: ${ if game.offers()[index].sold { i18n::SOLD } else { i18n::BUY } }
                     )
                 }
+                // Locked and unlocked share one box; the locked state carries
+                // the glint that says the offer will still be here after a reroll.
                 View (
                     grow: 1,
                     min_width: 0,
-                    height: @width { Dimension::px(pick(width, ACTION_H_COMPACT, theme::CONTROL_H_QUIET)) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                ] on Tap { game.toggle_lock(index); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ if game.offers()[index].locked { i18n::LOCKED } else { i18n::LOCK } }
-                    )
+                    height: @width { Dimension::px(pick(width, ACTION_H_COMPACT, theme::CONTROL_H_QUIET)) }
+                ) {
+                    // The glint is a streak wider than the button and is not
+                    // clipped to its surface, so at the headless size it would
+                    // run on across the next card: there it stays a plain lock.
+                    View (
+                        visible: ${ game.offers()[index].locked },
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) {
+                        View (
+                            visible: @width { !is_compact(width) },
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            Glint { game: game.clone(), period_ms: GLINT_MS },
+                            InteractionFeedback,
+                        ] on Tap { game.toggle_lock(index); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::LOCKED }
+                            )
+                        }
+                        View (
+                            visible: @width { is_compact(width) },
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.toggle_lock(index); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::LOCKED }
+                            )
+                        }
+                    }
+                    View (
+                        visible: ${ !game.offers()[index].locked },
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.toggle_lock(index); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::LOCK }
+                        )
+                    }
                 }
             }
         }
@@ -477,6 +549,7 @@ fn item_chip_row(game: model!(Game), start: usize, end: usize, last: bool) -> En
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
                 ] on Tap { game.sell_item(index); } {
                     Text (
                         style: CARD_NAME,
@@ -521,6 +594,7 @@ fn sell_weapon_chip(game: model!(Game), slot: usize) -> Entity {
             justify: JustifyContent::Center
         ) [
             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
         ] on Tap { game.sell_weapon(slot); } {
             Text (
                 style: CARD_NAME,
@@ -549,6 +623,7 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.reroll(); } {
                 reroll_label (game.clone())
             }
@@ -560,6 +635,7 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) [
                 Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                InteractionFeedback,
             ] on Tap { game.reroll(); } {
                 reroll_label (game.clone())
             }
@@ -603,6 +679,9 @@ fn next_wave_button(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center
         ) [
             Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: PULSE_MS },
+            Glint { game: game.clone(), period_ms: GLINT_MS },
+            InteractionFeedback,
         ] on Tap { game.next_wave(); } {
             Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                 View (width: Dimension::px(CAP_SLOT_W), height: Dimension::px(1))
@@ -626,4 +705,23 @@ fn next_wave_button(game: model!(Game)) -> Entity {
             }
         }
     }
+}
+
+/// 0.0 before a card's turn in the entrance deal, easing to 1.0 once it has
+/// settled. The deal counts from the moment the phase opened.
+fn deal_progress(game: &GameHandle, slot: usize) -> Fixed {
+    let since = game
+        .clock_ms()
+        .saturating_sub(game.phase_ms())
+        .saturating_sub(slot as u64 * STAGGER_MS);
+    let t = Fixed::from_ratio(since.min(DEAL_MS) as i32, DEAL_MS as i32);
+    let inv = Fixed::ONE - t;
+    Fixed::ONE - inv * inv
+}
+
+/// Scale a card has reached in the deal: it pops from slightly small to size.
+/// The surface painters ignore a widget's opacity, so the deal reads through
+/// position and scale instead of a fade.
+fn deal_scale(game: &GameHandle, slot: usize) -> Fixed {
+    Fixed::ONE - (Fixed::ONE - deal_progress(game, slot)) * Fixed::from_ratio(14, 100)
 }

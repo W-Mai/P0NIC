@@ -68,16 +68,18 @@ pub fn paint_glint(
     }
     let bar = Fixed::from_int(64);
     let x = rect.x - bar + (rect.w + bar * 2) * travel;
+    // The glint stays on its own surface: every band is clipped to the rect,
+    // so a narrow button never spills light onto its neighbour.
     for (inset, a) in [(0, 40), (12, 90), (26, 210)] {
+        let from = (x + Fixed::from_int(inset)).max(rect.x);
+        let to = (x + bar - Fixed::from_int(inset)).min(rect.x + rect.w);
+        if to <= from {
+            continue;
+        }
         fill(
             &mut *paint,
             transform,
-            Rect::new(
-                x + Fixed::from_int(inset),
-                rect.y + Fixed::ONE,
-                bar - Fixed::from_int(inset * 2),
-                Fixed::from_int(2),
-            ),
+            Rect::new(from, rect.y + Fixed::ONE, to - from, Fixed::from_int(2)),
             Color::rgba(255, 255, 255, a),
             Fixed::ONE,
         );

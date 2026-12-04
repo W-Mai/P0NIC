@@ -7,14 +7,15 @@
 //! the viewport.
 
 use mirui::prelude::*;
-use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::Text;
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::Stat;
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::Phase;
 use crate::theme;
+use crate::ui::live::Glint;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, STAT_LABEL, STAT_VALUE, TITLE, card_width,
@@ -33,6 +34,17 @@ const CARD_H_COMPACT: i32 = 56;
 const CARD_H_WIDE: i32 = 138;
 /// Panel width on a desktop viewport; the compact layout takes the full width.
 const PANEL_W_WIDE: i32 = 920;
+/// Entrance deal: milliseconds between two cards, how long one card takes to
+/// settle, and how far it rises into place. The rise stays within the tightest
+/// gap, so a card on its way in never touches the row below it.
+const STAGGER_MS: u64 = 40;
+const DEAL_MS: u64 = 300;
+const DEAL_RISE: i32 = 4;
+/// Glint period along the panel's top edge, and on a high-tier card: each
+/// slot runs a little apart from the next.
+const PANEL_GLINT_MS: u32 = 2600;
+const CARD_GLINT_MS: u32 = 2400;
+const CARD_GLINT_STEP_MS: u32 = 150;
 
 #[compose]
 pub fn levelup(game: model!(Game)) -> Entity {
@@ -60,6 +72,7 @@ pub fn levelup(game: model!(Game)) -> Entity {
                 container: true
             ) [
                 Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                Glint { game: game.clone(), period_ms: PANEL_GLINT_MS },
             ] {
                 Row (
                     width: Dimension::FULL,
@@ -113,7 +126,10 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
         View (
             width: @width { card_width(width, pick(width, PER_ROW_COMPACT, PER_ROW_WIDE)) },
             min_width: 0,
-            height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) }
+            height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+            translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, index)) },
+            scale_x: ${ deal_scale(&game, index) },
+            scale_y: ${ deal_scale(&game, index) }
         ) {
             View (
                 visible: ${ game.choices()[index].tier <= 1 },
@@ -121,6 +137,7 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[0] },
+                InteractionFeedback,
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
@@ -130,6 +147,7 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[1] },
+                InteractionFeedback,
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
@@ -139,6 +157,8 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[2] },
+                Glint { game: game.clone(), period_ms: CARD_GLINT_MS + index as u32 * CARD_GLINT_STEP_MS },
+                InteractionFeedback,
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
@@ -148,6 +168,8 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[3] },
+                Glint { game: game.clone(), period_ms: CARD_GLINT_MS + index as u32 * CARD_GLINT_STEP_MS },
+                InteractionFeedback,
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
@@ -244,4 +266,23 @@ fn weapon_damage_of(game: &GameHandle, index: usize) -> i32 {
         crate::sim::UpgradeKind::Weapon(id, tier) => weapon_damage(id, tier),
         crate::sim::UpgradeKind::Stat(_) => 0,
     }
+}
+
+/// 0.0 before a card's turn in the entrance deal, easing to 1.0 once it has
+/// settled. The deal counts from the moment the phase opened.
+fn deal_progress(game: &GameHandle, slot: usize) -> Fixed {
+    let since = game
+        .clock_ms()
+        .saturating_sub(game.phase_ms())
+        .saturating_sub(slot as u64 * STAGGER_MS);
+    let t = Fixed::from_ratio(since.min(DEAL_MS) as i32, DEAL_MS as i32);
+    let inv = Fixed::ONE - t;
+    Fixed::ONE - inv * inv
+}
+
+/// Scale a card has reached in the deal: it pops from slightly small to size.
+/// The surface painters ignore a widget's opacity, so the deal reads through
+/// position and scale instead of a fade.
+fn deal_scale(game: &GameHandle, slot: usize) -> Fixed {
+    Fixed::ONE - (Fixed::ONE - deal_progress(game, slot)) * Fixed::from_ratio(14, 100)
 }
