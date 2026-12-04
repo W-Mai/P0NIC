@@ -5,14 +5,16 @@
 //! its bracket list, so what a thing is (card, panel, well, button) decides how
 //! it is lit and nothing here writes a colour or a shadow.
 
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{CharacterId, Palette, Stat};
 use crate::i18n;
-use crate::model::{Game, Screen};
+use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
+use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, TITLE, card_width, character_mod,
@@ -38,6 +40,16 @@ const ACTION_H_WIDE: i32 = 44;
 const KEY_SLOT_W: i32 = 46;
 /// Big palette chips in the detail panel.
 const BIG_SWATCH: i32 = 16;
+/// Entrance deal: milliseconds between two cards, how long one card takes to
+/// settle, and how far it rises into place.
+const STAGGER_MS: u64 = 40;
+const DEAL_MS: u64 = 300;
+const DEAL_RISE: i32 = 8;
+/// Parallax depth: the card field and the read-out move by different amounts.
+const PARALLAX_GRID: i32 = 2;
+const PARALLAX_DETAIL: i32 = 3;
+/// Compact inset that keeps a selected card's halo inside the page margin.
+const HALO_INSET: i32 = 10;
 
 /// Card positioning line: a caption that may wrap to a second line.
 const CARD_LINE: StylePreset<Text> = style! {
@@ -98,11 +110,14 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 Row (
                     width: Dimension::FULL,
                     wrap: FlexWrap::Wrap,
-                    row_gap: Dimension::px(theme::GAP_SM),
-                    column_gap: Dimension::px(theme::GAP_SM),
+                    row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+                    column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+                    padding: @width { Padding::hv_px(pick(width, HALO_INSET, 0), 0) },
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
                     height: @width { grid_height(ROWS, pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+                    translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
+                    translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
                     container: true
                 ) {
                     walk ${ CharacterId::ALL.iter().enumerate() } with entry by entry.0 {
@@ -123,8 +138,11 @@ pub fn char_select(game: model!(Game)) -> Entity {
 fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entity {
     ui! {
         View (
-            width: @width { card_width(width, PER_ROW) },
-            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) }
+            width: @width { card_width(inner_width(width), PER_ROW) },
+            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) },
+            translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot)) },
+            scale_x: ${ deal_scale(&game, slot) },
+            scale_y: ${ deal_scale(&game, slot) }
         ) {
             View (
                 visible: ${ game.selected_character() == character },
@@ -134,6 +152,7 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
                 InteractionFeedback,
             ] on Tap { game.select_character(character); } {
                 character_card_body (game.clone(), character, slot)
@@ -202,6 +221,8 @@ fn character_detail(game: model!(Game)) -> Entity {
         Row (
             visible: @width { !is_compact(width) },
             width: Dimension::FULL,
+            translate_x: ${ parallax(&game, PARALLAX_DETAIL).0 },
+            translate_y: ${ parallax(&game, PARALLAX_DETAIL).1 },
             padding: @width { pad(width, 3, 12) },
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
@@ -209,6 +230,7 @@ fn character_detail(game: model!(Game)) -> Entity {
             column_gap: @width { gap(width, 8, 16) }
         ) [
             Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+            Glint { game: game.clone(), period_ms: 2600 },
         ] {
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                 big_swatch (${ game.selected_character().def().look.palette() })
@@ -455,6 +477,51 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
             }
         }
     }
+}
+
+/// Width the grid can lay cards into: the container's box less its own inset.
+/// `@width` reports the outer box, so the padding has to come off here.
+pub(crate) fn inner_width(width: Fixed) -> Fixed {
+    width - Fixed::from_int(2 * pick(width, HALO_INSET, 0))
+}
+
+/// 0.0 before a card's turn in the entrance deal, easing to 1.0 once it has
+/// settled. Shared with weapon select, which deals its four cards the same way.
+pub(crate) fn deal_progress(game: &GameHandle, slot: u8) -> Fixed {
+    let since = game
+        .clock_ms()
+        .saturating_sub(game.screen_ms())
+        .saturating_sub(u64::from(slot) * STAGGER_MS);
+    let t = Fixed::from_ratio(since.min(DEAL_MS) as i32, DEAL_MS as i32);
+    let inv = Fixed::ONE - t;
+    Fixed::ONE - inv * inv
+}
+
+/// Scale a card has reached in the deal: it pops from slightly small to size.
+/// The surface painters ignore a widget's opacity, so the deal reads through
+/// position and scale instead of a fade.
+pub(crate) fn deal_scale(game: &GameHandle, slot: u8) -> Fixed {
+    Fixed::ONE - (Fixed::ONE - deal_progress(game, slot)) * Fixed::from_ratio(14, 100)
+}
+
+/// Pointer offset for a layer: the pointer's distance from the screen centre,
+/// scaled by `depth` and clamped, so nothing drifts out of its place. Reads the
+/// clock as well because the pointer is not an observed field.
+pub(crate) fn parallax(game: &GameHandle, depth: i32) -> (Fixed, Fixed) {
+    let _ = game.clock_ms();
+    let (x, y, present) = game.read(|state| {
+        (
+            state.input.pointer[0],
+            state.input.pointer[1],
+            state.input.pointer_present,
+        )
+    });
+    if !present {
+        return (Fixed::ZERO, Fixed::ZERO);
+    }
+    let dx = ((x - Fixed::from_int(640)) / Fixed::from_int(640)).clamp(-Fixed::ONE, Fixed::ONE);
+    let dy = ((y - Fixed::from_int(360)) / Fixed::from_int(360)).clamp(-Fixed::ONE, Fixed::ONE);
+    (dx * Fixed::from_int(depth), dy * Fixed::from_int(depth))
 }
 
 fn mod_stat(character: CharacterId, slot: usize) -> &'static crate::data::StatMeta {

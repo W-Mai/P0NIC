@@ -13,7 +13,8 @@ use crate::data::{Stat, WeaponId};
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
-use crate::ui::char_select::actions;
+use crate::ui::char_select::{actions, deal_progress, deal_scale, inner_width, parallax};
+use crate::ui::live::Pulse;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CARD_NAME, CARD_NOTE, STAT_LABEL, STAT_VALUE, SUBTITLE, TITLE, card_width, digit_cap, gap,
@@ -33,6 +34,12 @@ const ROWS_COMPACT: i32 = 2;
 /// at the wide size; head, name and the damage row at the compact size.
 const CARD_H_COMPACT: i32 = 64;
 const CARD_H_WIDE: i32 = 142;
+/// How far a card rises into place during the entrance deal.
+const DEAL_RISE: i32 = 8;
+/// Parallax depth of the card field.
+const PARALLAX_GRID: i32 = 2;
+/// Compact inset that keeps a selected card's halo inside the page margin.
+const HALO_INSET: i32 = 10;
 
 #[compose]
 pub fn weapon_select(game: model!(Game)) -> Entity {
@@ -81,11 +88,14 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                 Row (
                     width: Dimension::FULL,
                     wrap: FlexWrap::Wrap,
-                    row_gap: Dimension::px(theme::GAP_SM),
-                    column_gap: Dimension::px(theme::GAP_SM),
+                    row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+                    column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+                    padding: @width { Padding::hv_px(pick(width, HALO_INSET, 0), 0) },
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
                     height: @width { grid_height_when_compact(width, ROWS_COMPACT, CARD_H_COMPACT) },
+                    translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
+                    translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
                     container: true
                 ) {
                     walk ${ 0..game.selected_character().def().start_weapons.len() } with slot by slot {
@@ -104,8 +114,15 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
 fn weapon_card(game: model!(Game), slot: usize) -> Entity {
     ui! {
         View (
-            width: @width { card_width(width, pick(width, PER_ROW_COMPACT, PER_ROW_WIDE)) },
-            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) }
+            width: @width {
+                card_width(inner_width(width), pick(width, PER_ROW_COMPACT, PER_ROW_WIDE))
+            },
+            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) },
+            translate_y: ${
+                Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot as u8))
+            },
+            scale_x: ${ deal_scale(&game, slot as u8) },
+            scale_y: ${ deal_scale(&game, slot as u8) }
         ) {
             View (
                 visible: ${ game.selected_weapon() == slot_weapon(&game, slot) },
@@ -115,6 +132,7 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
                 InteractionFeedback,
             ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
                 weapon_card_body (game.clone(), slot)
