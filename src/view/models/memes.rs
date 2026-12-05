@@ -11,72 +11,81 @@ use super::palette::{
     light_bank, outline_color, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, Scratch, bands, blank, blob, blob_z, cone, footprint_radius, limb, pack,
-    paint_front, paint_top, roof, voxel_model, window,
+    CX, CY, Cells, Scratch, bands, blank, blob, cone, footprint_radius, limb, pack, paint_front,
+    paint_top, roof, voxel_model, window,
 };
 use crate::data::Palette;
 use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
 
-/// Milk Frog: a pear of a body, widest at the bottom, running straight up into
-/// a small head with no neck and two nubs of horn on it. A cream belly, dark
-/// hands held on it, and the laugh it is known for: mouth wide open.
+/// Milk Frog: an upright pear of saturated yellow, a wide belly narrowing into
+/// a chest with a small head sunk into it, so there is no neck anywhere. Two
+/// stubby legs stand straight under the body with the feet pointing forward,
+/// the arms hang from the shoulders to rest their dark hands on a cream belly,
+/// and the face is the laugh it is known for: wide-set green eyes half shut
+/// over an open mouth.
 const fn milk_frog() -> Scratch {
     let mut g = blank();
-    blob_z(&mut g, [CX, CY + 2, 14], [24, 23, 14], 2, 30, 0, 31, BODY);
-    blob(&mut g, [CX, CY, 34], [16, 15, 9], 2, BODY);
-    limb(&mut g, [CX, CY + 20, 8], [CX + 3, CY + 27, 12], 6, BODY);
+    // Belly, chest and head stacked so each one overlaps the next.
+    blob(&mut g, [CX, CY, 14], [17, 16, 10], 2, BODY);
+    blob(&mut g, [CX, CY, 28], [12, 11, 10], 2, BODY);
+    blob(&mut g, [CX, CY, 42], [11, 11, 8], 2, BODY);
+    // Legs: two columns straight under the body, feet forward.
+    blob(&mut g, [CX - 7, CY, 4], [6, 6, 4], 2, BODY);
+    blob(&mut g, [CX + 7, CY, 4], [6, 6, 4], 2, BODY);
+    blob(&mut g, [CX - 7, CY - 9, 2], [6, 6, 2], 2, BODY);
+    blob(&mut g, [CX + 7, CY - 9, 2], [6, 6, 2], 2, BODY);
+    // Tail: thick at the root, thinning out behind the lower back.
+    limb(&mut g, [CX, CY + 14, 10], [CX + 3, CY + 24, 8], 5, BODY);
     limb(
         &mut g,
-        [CX + 3, CY + 27, 12],
-        [CX + 6, CY + 30, 17],
+        [CX + 3, CY + 24, 8],
+        [CX + 6, CY + 30, 12],
         3,
         BODY_LO,
     );
-    blob(&mut g, [CX - 14, CY - 4, 5], [9, 10, 6], 2, BODY);
-    blob(&mut g, [CX + 14, CY - 4, 5], [9, 10, 6], 2, BODY);
-    bands(&mut g, BODY, BODY_HI, BODY_LO, 22, 3);
-    // The horns sit on top of the head, so they are painted after the bands.
-    blob(&mut g, [CX - 11, CY, 44], [3, 3, 4], 2, BODY_LO);
-    blob(&mut g, [CX + 11, CY, 44], [3, 3, 4], 2, BODY_LO);
-    // The cream belly, stepped so it reads as an oval from the chest down.
-    paint_front(&mut g, 18, 37, 3, 8, 1, TRIM);
-    paint_front(&mut g, 20, 35, 8, 12, 1, TRIM);
-    paint_front(&mut g, 23, 32, 12, 13, 1, TRIM);
-    // Arms end in dark hands that rest on the belly.
+    bands(&mut g, BODY, BODY_HI, BODY_LO, 21, 2);
+    // The two nubs of horn on the crown, painted after the bands.
+    blob(&mut g, [CX - 8, CY, 49], [2, 2, 2], 2, BODY_LO);
+    blob(&mut g, [CX + 8, CY, 49], [2, 2, 2], 2, BODY_LO);
+    // The cream belly, stepped so it reads as an oval from chest to lower belly.
+    paint_front(&mut g, 18, 37, 4, 12, 1, TRIM);
+    paint_front(&mut g, 20, 35, 12, 18, 1, TRIM);
+    paint_front(&mut g, 22, 33, 18, 22, 1, TRIM);
+    // Arms from the shoulders down to the belly, ending in dark hands.
     limb(
         &mut g,
-        [CX - 26, CY - 8, 22],
-        [CX - 15, CY - 22, 13],
-        5,
+        [CX - 14, CY - 4, 26],
+        [CX - 8, CY - 16, 16],
+        4,
         BODY,
     );
     limb(
         &mut g,
-        [CX + 26, CY - 8, 22],
-        [CX + 15, CY - 22, 13],
-        5,
+        [CX + 14, CY - 4, 26],
+        [CX + 8, CY - 16, 16],
+        4,
         BODY,
     );
-    blob(&mut g, [CX - 13, CY - 24, 11], [5, 4, 4], 2, STEEL_LO);
-    blob(&mut g, [CX + 13, CY - 24, 11], [5, 4, 4], 2, STEEL_LO);
+    blob(&mut g, [CX - 8, CY - 18, 15], [4, 4, 4], 2, STEEL_LO);
+    blob(&mut g, [CX + 8, CY - 18, 15], [4, 4, 4], 2, STEEL_LO);
     let mut claw = -1;
     while claw <= 1 {
-        blob(&mut g, [CX - 13 + claw * 4, CY - 29, 10], [1, 1, 2], 2, INK);
-        blob(&mut g, [CX + 13 + claw * 4, CY - 29, 10], [1, 1, 2], 2, INK);
+        blob(&mut g, [CX - 8 + claw * 3, CY - 22, 14], [1, 1, 2], 2, INK);
+        blob(&mut g, [CX + 8 + claw * 3, CY - 22, 14], [1, 1, 2], 2, INK);
         claw += 1;
     }
     // Three toes on each foot, dark at the tips.
-    paint_front(&mut g, 17, 25, 0, 1, 1, INK);
-    paint_front(&mut g, 30, 38, 0, 1, 1, INK);
-    // The face: eyes wide apart, half shut over a green iris, and the laugh.
-    paint_front(&mut g, 20, 25, 17, 19, 1, ACCENT);
-    paint_front(&mut g, 30, 35, 17, 19, 1, ACCENT);
-    paint_front(&mut g, 21, 24, 17, 18, 2, PUPIL);
-    paint_front(&mut g, 31, 34, 17, 18, 2, PUPIL);
-    paint_front(&mut g, 20, 25, 20, 20, 1, BODY_LO);
-    paint_front(&mut g, 30, 35, 20, 20, 1, BODY_LO);
-    paint_front(&mut g, 22, 33, 13, 16, 2, INK);
-    paint_front(&mut g, 23, 32, 15, 15, 3, EYE);
+    paint_front(&mut g, 21, 27, 0, 1, 1, INK);
+    paint_front(&mut g, 28, 34, 0, 1, 1, INK);
+    // The face: eyes wide apart and half shut over a green iris, then the laugh.
+    paint_front(&mut g, 22, 25, 21, 23, 1, ACCENT);
+    paint_front(&mut g, 30, 33, 21, 23, 1, ACCENT);
+    paint_front(&mut g, 23, 24, 21, 22, 2, PUPIL);
+    paint_front(&mut g, 31, 32, 21, 22, 2, PUPIL);
+    paint_front(&mut g, 22, 25, 24, 24, 1, BODY_LO);
+    paint_front(&mut g, 30, 33, 24, 24, 1, BODY_LO);
+    paint_front(&mut g, 24, 31, 17, 20, 2, INK);
+    paint_front(&mut g, 25, 30, 19, 19, 3, EYE);
     g
 }
 
