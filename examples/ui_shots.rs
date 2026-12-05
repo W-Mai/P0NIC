@@ -163,7 +163,8 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "charselect" => game.confirm(),
         "charselect_alt" => {
             game.confirm();
-            game.select_character(CharacterId::Warrior);
+            // Tank starts with one weapon, so its hidden weapon chips must stay harmless.
+            game.select_character(CharacterId::Tank);
             game.set_danger(3);
         }
         "charselect_hover" => {

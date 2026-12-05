@@ -302,7 +302,7 @@ fn weapon_chip(game: model!(Game), slot: usize) -> Entity {
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::phrase(game.selected_character().def().start_weapons[slot].def().name) }
+                text: ${ i18n::phrase(game.selected_character().def().start_weapons.get(slot).map_or(("", ""), |w| w.def().name)) }
             )
         }
     }
