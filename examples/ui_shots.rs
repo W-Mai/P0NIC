@@ -20,11 +20,13 @@ use potato_bro::i18n::Lang;
 use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::sim::{AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, WeaponInst};
+use potato_bro::sim::{
+    AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, ProjStyle, Projectile, WeaponInst,
+};
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 23] = [
+const SCENES: [&str; 25] = [
     "title",
     "title_records",
     "title_hover",
@@ -37,6 +39,8 @@ const SCENES: [&str; 23] = [
     "ranger",
     "ranger_tp",
     "memes",
+    "meme_arsenal",
+    "meme_arsenal_tp",
     "thirdperson",
     "thirdperson_orbs",
     "thirdperson_turn",
@@ -284,6 +288,29 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 app.tick();
             }
         }
+        "meme_arsenal" => {
+            let pins = stage_meme_arsenal(game);
+            for i in 0..100 {
+                mock::advance_ms(33);
+                app.tick();
+                if i == 95 {
+                    spray_meme_styles(game, &pins);
+                }
+                pin_meme_arsenal(game, &pins);
+            }
+        }
+        "meme_arsenal_tp" => {
+            let pins = stage_meme_arsenal(game);
+            game.toggle_camera();
+            for i in 0..100 {
+                mock::advance_ms(33);
+                app.tick();
+                if i == 95 {
+                    spray_meme_styles(game, &pins);
+                }
+                pin_meme_arsenal(game, &pins);
+            }
+        }
         "thirdperson" => {
             enter_arena(game);
             for _ in 0..60 {
@@ -508,6 +535,172 @@ fn enter_arena(game: &GameHandle) {
     game.confirm();
     game.confirm();
     game.set_autoplay(Autoplay::Move);
+}
+
+/// Stage all eight meme weapons against a frozen cast so one frame shows every
+/// meme projectile style at once: cooldowns are staggered to fire 2-5 ticks
+/// before the capture, leaving each shot mid-flight (or its blast still open).
+fn stage_meme_arsenal(game: &GameHandle) -> [(Fixed, Fixed); 9] {
+    enter_arena(game);
+    game.set_autoplay(Autoplay::Off);
+    let (px, pz) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+    let offsets = [
+        (-90i32, -40i32),
+        (70, 60),
+        (0, -110),
+        (110, -20),
+        (-130, 30),
+        (40, 120),
+        (-40, 90),
+        (130, 90),
+    ];
+    let mut pins = [(px, pz); 9];
+    for (i, (dx, dz)) in offsets.into_iter().enumerate() {
+        pins[i + 1] = (px + Fixed::from_int(dx), pz + Fixed::from_int(dz));
+    }
+    game.update(|state| {
+        state.sim.player.hp = Fixed::from_int(400);
+        state.sim.player.max_hp = Fixed::from_int(400);
+        // Only the two blast weapons fit the loadout cap; the six projectile
+        // styles are injected mid-flight by the scene loop instead.
+        state.sim.weapons.clear();
+        let loadout = [(WeaponId::TuiTuiTui, 3u8), (WeaponId::PoDing, 5)];
+        for (def, lead) in loadout {
+            state.sim.weapons.push(WeaponInst {
+                def,
+                tier: 3,
+                cooldown: Fixed::from_int(i32::from(lead)) / 30,
+                cooldown_total: Fixed::ONE,
+                aim: Fixed::ZERO,
+                swing: Fixed::ZERO,
+                swing_dir: Fixed::ZERO,
+                idle_angle: Fixed::ZERO,
+            });
+        }
+        let kinds = [
+            EnemyId::Hakimi,
+            EnemyId::MaoDie,
+            EnemyId::MilkFrog,
+            EnemyId::Capybara,
+            EnemyId::Malou,
+            EnemyId::Mambo,
+            EnemyId::Hakimi,
+            EnemyId::Capybara,
+        ];
+        for (i, kind) in kinds.into_iter().enumerate() {
+            state.sim.enemies.push(Enemy {
+                uid: 900_300 + i as u32,
+                kind,
+                x: pins[i + 1].0,
+                y: pins[i + 1].1,
+                vx: Fixed::ZERO,
+                vy: Fixed::ZERO,
+                hp: Fixed::from_int(200 + i as i32 * 60),
+                max_hp: Fixed::from_int(200 + i as i32 * 60),
+                radius: kind.def().radius,
+                facing: Fixed::ZERO,
+                elite: false,
+                state: AiState::Idle,
+                state_time: Fixed::ZERO,
+                attack_cd: Fixed::from_int(5),
+                hit_flash: Fixed::ZERO,
+                burn: Fixed::ZERO,
+                burn_dps: Fixed::ZERO,
+                chill: Fixed::ZERO,
+                anim: Fixed::ZERO,
+                phase: 0,
+                dash_x: Fixed::ZERO,
+                dash_y: Fixed::ZERO,
+                alive: true,
+            });
+        }
+    });
+    pins
+}
+
+/// Inject one mid-flight volley of every projectile meme style 4 ticks before
+/// capture, so a single frame shows all eight styles together (the loadout cap
+/// cannot hold eight weapons).
+fn spray_meme_styles(game: &GameHandle, pins: &[(Fixed, Fixed); 9]) {
+    game.update(|state| {
+        let (px, py) = (state.sim.player.x, state.sim.player.y);
+        // (style, weapon, speed, damage, target pin index, fan offset deg)
+        let shots = [
+            (
+                ProjStyle::Keycap,
+                WeaponId::KeyboardWarrior,
+                600,
+                7,
+                1usize,
+                -14i32,
+            ),
+            (ProjStyle::Keycap, WeaponId::KeyboardWarrior, 600, 7, 1, -7),
+            (ProjStyle::Keycap, WeaponId::KeyboardWarrior, 600, 7, 1, 0),
+            (ProjStyle::Keycap, WeaponId::KeyboardWarrior, 600, 7, 1, 7),
+            (ProjStyle::Keycap, WeaponId::KeyboardWarrior, 600, 7, 1, 14),
+            (ProjStyle::Copy, WeaponId::CopyPaste, 550, 11, 2, -4),
+            (ProjStyle::Copy, WeaponId::CopyPaste, 550, 11, 2, 4),
+            (ProjStyle::Bsod, WeaponId::Bsod, 450, 13, 3, 0),
+            (ProjStyle::Regex, WeaponId::Regex, 600, 11, 4, 0),
+            (ProjStyle::Regex, WeaponId::Regex, 600, 0, 5, 0),
+            (ProjStyle::Merge, WeaponId::MergeConflict, 550, 13, 6, 0),
+            (ProjStyle::CtrlF, WeaponId::CtrlF, 900, 26, 8, 0),
+        ];
+        for (style, weapon, speed, damage, target, off) in shots {
+            let (tx, ty) = pins[target];
+            let aim = Fixed::atan2(ty - py, tx - px) + Fixed::from_int(off) * Fixed::PI / 180;
+            let (sn, cs) = (Fixed::sin_rad(aim), Fixed::cos_rad(aim));
+            let speed = Fixed::from_int(speed);
+            state.sim.projectiles.push(Projectile {
+                x: px + cs * Fixed::from_int(20),
+                y: py + sn * Fixed::from_int(20),
+                vx: cs * speed,
+                vy: sn * speed,
+                radius: Fixed::from_int(4),
+                damage: Fixed::from_int(damage),
+                crit: false,
+                pierce_left: if style == ProjStyle::Regex { 255 } else { 0 },
+                life: Fixed::ONE,
+                from_player: true,
+                weapon: Some(weapon),
+                style,
+                explosion: if style == ProjStyle::Bsod {
+                    Fixed::from_int(70)
+                } else {
+                    Fixed::ZERO
+                },
+                burn: Fixed::ZERO,
+                chill: if style == ProjStyle::Bsod {
+                    Fixed::from_ratio(3, 5)
+                } else {
+                    Fixed::ZERO
+                },
+                chain: 0,
+                last_hit: 0,
+                hit_count: 0,
+            });
+        }
+    });
+}
+
+/// Re-pin the cast and the player so the capture frame keeps the staged
+/// geometry: without this the foes chase and every shot lands before capture.
+fn pin_meme_arsenal(game: &GameHandle, pins: &[(Fixed, Fixed); 9]) {
+    game.update(|state| {
+        state.sim.player.x = pins[0].0;
+        state.sim.player.y = pins[0].1;
+        state.sim.player.hp = Fixed::from_int(400);
+        for e in state.sim.enemies.iter_mut() {
+            if e.uid >= 900_300 && e.uid < 900_308 {
+                let p = pins[(e.uid - 900_300) as usize + 1];
+                e.x = p.0;
+                e.y = p.1;
+                e.vx = Fixed::ZERO;
+                e.vy = Fixed::ZERO;
+                e.attack_cd = Fixed::from_int(5);
+            }
+        }
+    });
 }
 
 /// Advance until `phase`, taking the first upgrade and starting the next wave
