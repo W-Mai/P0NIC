@@ -56,7 +56,8 @@ fn wave_banner_text(lang: crate::i18n::Lang, wave: u32) -> String {
     }
 }
 
-/// Opening wave banner: centred, fading, and never intercepting input.
+/// Opening wave banner: under the HUD plates and above the fight, fading, and
+/// never intercepting input.
 #[compose]
 fn wave_banner(game: model!(Game)) -> Entity {
     ui! {
@@ -67,7 +68,8 @@ fn wave_banner(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             align: AlignItems::Center,
-            justify: JustifyContent::Center,
+            justify: JustifyContent::FlexStart,
+            padding: @width { Padding::px(pick(width, 46, 124)) },
             visible: ${ game.hud().phase == Phase::Arena && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
             opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
         ) [IgnoreHitTest] {

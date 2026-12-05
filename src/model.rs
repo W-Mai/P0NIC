@@ -211,6 +211,9 @@ pub struct Game {
     pub screen_ms: u64,
     #[observe]
     pub phase_ms: u64,
+    /// When the shop was last rerolled: its offers deal in again from here.
+    #[observe]
+    pub reroll_ms: u64,
     last_screen: Option<Screen>,
     last_phase: Option<Phase>,
     #[observe]
@@ -279,6 +282,7 @@ impl Game {
             logo_kick_ms: 0,
             screen_ms: 0,
             phase_ms: 0,
+            reroll_ms: 0,
             last_screen: None,
             last_phase: None,
             revision: 1,
@@ -594,6 +598,7 @@ impl Game {
 
     pub fn reroll(&mut self) {
         if self.sim.reroll() {
+            self.reroll_ms = self.clock_ms;
             self.refresh();
         }
     }

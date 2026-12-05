@@ -64,7 +64,25 @@ pub fn title(game: model!(Game)) -> Entity {
             ) [
                 Backdrop { glow: true, game: game.clone() },
             ]
-            menu_stage (game.clone())
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: @width { !is_compact(width) }
+            ) {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    visible: ${ game.read(|state| state.save.runs()) == 0 }
+                ) {
+                    menu_stage (game.clone())
+                }
+            }
             Column (
                 width: Dimension::FULL,
                 height: Dimension::FULL,

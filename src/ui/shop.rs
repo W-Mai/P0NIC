@@ -708,11 +708,11 @@ fn next_wave_button(game: model!(Game)) -> Entity {
 }
 
 /// 0.0 before a card's turn in the entrance deal, easing to 1.0 once it has
-/// settled. The deal counts from the moment the phase opened.
+/// settled. The deal counts from the phase opening, or from the last reroll.
 fn deal_progress(game: &GameHandle, slot: usize) -> Fixed {
     let since = game
         .clock_ms()
-        .saturating_sub(game.phase_ms())
+        .saturating_sub(game.phase_ms().max(game.reroll_ms()))
         .saturating_sub(slot as u64 * STAGGER_MS);
     let t = Fixed::from_ratio(since.min(DEAL_MS) as i32, DEAL_MS as i32);
     let inv = Fixed::ONE - t;

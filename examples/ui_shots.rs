@@ -14,7 +14,7 @@ use mirui::core::time::mock;
 use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
-use mirui::types::{DimPoint, Fixed, PhysicalRect};
+use mirui::types::{Fixed, PhysicalRect, Point};
 use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
 use potato_bro::i18n::Lang;
 use potato_bro::input::TurnControl;
@@ -24,12 +24,13 @@ use potato_bro::sim::{AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, Weapo
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 19] = [
+const SCENES: [&str; 20] = [
     "title",
     "title_records",
     "title_hover",
     "charselect",
     "charselect_alt",
+    "charselect_hover",
     "weaponselect",
     "weaponselect_alt",
     "arena",
@@ -96,7 +97,11 @@ fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
     let mut app = App::new(surface);
     let game = install(&mut app);
     game.set_lang(lang);
-    drive(scene, &mut app, &game);
+    drive(scene, &mut app, &game, width, height);
+    // Let clock-driven entrance animations finish: the snapshot shows the
+    // settled screen, not the middle of a deal.
+    mock::advance_ms(900);
+    app.tick();
     for _ in 0..FRAMES {
         mock::advance_ms(16);
         app.tick();
@@ -110,7 +115,13 @@ fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
     pixels.clone()
 }
 
-fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, game: &GameHandle) {
+fn drive<B: Surface, F: RendererFactory<B>>(
+    scene: &str,
+    app: &mut App<B, F>,
+    game: &GameHandle,
+    width: u16,
+    height: u16,
+) {
     match scene {
         "title" => {}
         "title_records" => {
@@ -130,11 +141,14 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
         }
         "title_hover" => {
             // Park the pointer on the start button and let the hover settle.
+            // Absolute points: percentage points do not resolve in a headless
+            // surface, and the pointer then never leaves (0, 0).
+            let (w, h) = (i32::from(width), i32::from(height));
             app.add_system(sim_timeline_system::system());
             app.add_resource(SimTimeline::new(vec![
                 SimAction::move_to(
-                    DimPoint::percent(50, 95),
-                    DimPoint::percent(50, 55),
+                    Point::new(Fixed::from_int(w / 2), Fixed::from_int(h * 95 / 100)),
+                    Point::new(Fixed::from_int(w / 2), Fixed::from_int(h * 55 / 100)),
                     200,
                     ease::ease_out_quad,
                 ),
@@ -150,6 +164,29 @@ fn drive<B: Surface, F: RendererFactory<B>>(scene: &str, app: &mut App<B, F>, ga
             game.confirm();
             game.select_character(CharacterId::Warrior);
             game.set_danger(3);
+        }
+        "charselect_hover" => {
+            // Park the pointer on the second character card, which is not selected.
+            game.confirm();
+            let (w, h) = (i32::from(width), i32::from(height));
+            let (fx, fy) = if width >= 560 { (306, 360) } else { (300, 260) };
+            app.add_system(sim_timeline_system::system());
+            app.add_resource(SimTimeline::new(vec![
+                SimAction::move_to(
+                    Point::new(Fixed::from_int(w / 2), Fixed::from_int(h * 95 / 100)),
+                    Point::new(
+                        Fixed::from_int(w * fx / 1000),
+                        Fixed::from_int(h * fy / 1000),
+                    ),
+                    200,
+                    ease::ease_out_quad,
+                ),
+                SimAction::wait(5000),
+            ]));
+            for _ in 0..30 {
+                mock::advance_ms(33);
+                app.tick();
+            }
         }
         "weaponselect" => {
             game.confirm();
