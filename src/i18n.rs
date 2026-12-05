@@ -125,3 +125,65 @@ pub const MEME_MAMBO: Phrase = Phrase::new(
     "Mambo: the sunfish. It drifts, then flops.",
     "曼波：翻车鱼，漂着漂着就拍下来。",
 );
+
+// Meme gear copy: one-liners for the programmer-meme items and attack styles.
+pub const GEAR_SLACKING: Phrase = Phrase::new(
+    "Slacking: stand still, sip tea, heal. Master the art of doing nothing.",
+    "摸鱼：站着不动喝茶回血，鱼就是这么摸的。",
+);
+pub const GEAR_404: Phrase = Phrase::new(
+    "404: the enemy looked for you and got Not Found.",
+    "404：敌人找你，返回 Not Found。",
+);
+pub const GEAR_CTRLZ: Phrase = Phrase::new(
+    "Ctrl+Z: undo the last mistake, once per wave.",
+    "Ctrl+Z：撤销上一次的失误，每波一次。",
+);
+pub const GEAR_PIE: Phrase = Phrase::new(
+    "Pie Promise: the boss paints a pie; one free reroll.",
+    "画饼：老板画的饼，兑现一次免费刷新。",
+);
+pub const GEAR_INVOLUTION: Phrase = Phrase::new(
+    "Involution: everyone else grinds, so you grind faster.",
+    "内卷：别人都在卷，你只能卷得更快。",
+);
+pub const GEAR_BLAME: Phrase = Phrase::new(
+    "Take the Blame: you carry the pot, and the damage.",
+    "背锅：锅你背，伤害也你背一点。",
+);
+pub const GEAR_BUG: Phrase = Phrase::new(
+    "Legacy Bug: nobody dares touch it; it crits and bites.",
+    "祖传 Bug：没人敢动，会暴击也会咬人。",
+);
+pub const GEAR_OVERTIME: Phrase = Phrase::new(
+    "Overtime: 996 pays materials, collects your hair and HP.",
+    "加班：996 换材料，收走头发和血上限。",
+);
+pub const GEAR_LIEFLAT: Phrase = Phrase::new(
+    "Lie Flat: stop trying, get tanky, move slowly.",
+    "躺平：不努力了，变硬但变慢。",
+);
+pub const GEAR_BUCK: Phrase = Phrase::new(
+    "Pass the Buck: the damage is someone else's problem now.",
+    "甩锅：这伤害现在是别人的问题了。",
+);
+pub const GEAR_HAIR: Phrase = Phrase::new(
+    "Hair Loss: stronger with every strand gone.",
+    "脱发：每掉一根头发，就变强一点。",
+);
+pub const GEAR_LOOP: Phrase = Phrase::new(
+    "Infinite Loop: the shot never exits; it keeps bouncing.",
+    "死循环：弹道没有出口，一直弹。",
+);
+pub const GEAR_KEYBOARD: Phrase = Phrase::new(
+    "Keyboard Warrior: spray keycaps, win the argument.",
+    "键盘侠：喷出一排键帽，吵赢为止。",
+);
+pub const GEAR_CTRLCV: Phrase = Phrase::new(
+    "Ctrl+C/V: the last attack, copied and pasted.",
+    "Ctrl+C/V：上一次攻击，复制粘贴再来一遍。",
+);
+pub const GEAR_BSOD: Phrase = Phrase::new(
+    "Blue Screen: the enemy stops responding.",
+    "蓝屏：敌人停止响应。",
+);

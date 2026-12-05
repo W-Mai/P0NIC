@@ -132,6 +132,8 @@ pub struct Sim {
     pub(crate) upgrade_bonus: [i32; STAT_COUNT],
     pub(crate) boss_pending: bool,
     pub(crate) early_meme_done: bool,
+    pub(crate) undo_used: bool,
+    pub(crate) free_reroll_used: bool,
 }
 
 impl Sim {
@@ -186,6 +188,8 @@ impl Sim {
             upgrade_bonus: [0; STAT_COUNT],
             boss_pending: WAVES[0].boss.is_some(),
             early_meme_done: false,
+            undo_used: false,
+            free_reroll_used: false,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -289,6 +293,12 @@ impl Sim {
                 }
             }
             self.stats.values[i] = clamp_stat(stat, v);
+        }
+        // 内卷: attack speed climbs with the wave count.
+        if self.has_effect(ItemEffect::Involution) {
+            let i = Stat::AttackSpeed as usize;
+            let v = self.stats.values[i] + self.wave as i32 * 2;
+            self.stats.values[i] = clamp_stat(Stat::AttackSpeed, v);
         }
         let new_max = Fixed::from_int(self.stat(Stat::MaxHp));
         self.player.max_hp = new_max;
@@ -403,8 +413,17 @@ impl Sim {
             }
             return;
         }
+        // Ctrl+Z: once per wave, undo the incoming hit.
+        if self.has_effect(ItemEffect::UndoShield) && !self.undo_used {
+            self.undo_used = true;
+            return;
+        }
         let armor = Fixed::from_int(self.stat(Stat::Armor));
-        let dmg = amount * armor_multiplier(armor);
+        let mut dmg = amount * armor_multiplier(armor);
+        // 背锅: shoulder the blame, shaving a fifth off the hit.
+        if self.has_effect(ItemEffect::BlameShield) {
+            dmg = dmg * Fixed::from_ratio(4, 5);
+        }
         self.player.hp -= dmg;
         self.damage_taken += dmg;
         self.player.invuln = HURT_INVULN;
@@ -465,7 +484,14 @@ impl Sim {
             self.player.facing = Fixed::atan2(iy, ix);
             self.player.walk_cycle += speed * dt * Fixed::from_ratio(1, 20);
         }
-        let regen = Fixed::from_int(self.stat(Stat::HpRegen)) / 5;
+        let mut regen = Fixed::from_int(self.stat(Stat::HpRegen)) / 5;
+        // 摸鱼: standing still sips tea and slowly recovers.
+        if self.has_effect(ItemEffect::SlackRegen)
+            && self.player.vx == Fixed::ZERO
+            && self.player.vy == Fixed::ZERO
+        {
+            regen += Fixed::from_ratio(2, 5);
+        }
         if regen > Fixed::ZERO {
             self.heal_player(regen * dt);
         }
@@ -563,6 +589,10 @@ impl Sim {
         }
         if self.has_effect(ItemEffect::Interest) {
             income += (self.player.materials / 10).min(20);
+        }
+        // 加班: overtime pays out extra materials.
+        if self.has_effect(ItemEffect::Overtime) {
+            income += 3 + self.wave as i32;
         }
         if income > 0 {
             self.player.materials += income;

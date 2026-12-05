@@ -143,6 +143,12 @@ impl Sim {
             if self.enemies[i].chill > Fixed::ZERO {
                 self.enemies[i].chill -= dt;
             }
+            // 404: foes occasionally lose the target and stall.
+            if self.has_effect(crate::data::ItemEffect::Confuse)
+                && self.rng.chance(Fixed::from_ratio(1, 300))
+            {
+                self.enemies[i].chill = self.enemies[i].chill.max(Fixed::ONE);
+            }
             let kind = self.enemies[i].kind;
             let def = kind.def();
             let speed = def.speed

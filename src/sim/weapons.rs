@@ -33,6 +33,9 @@ pub fn proj_style(id: WeaponId) -> ProjStyle {
         WeaponId::SparkOrb => ProjStyle::Spark,
         WeaponId::LightOrb => ProjStyle::Orb,
         WeaponId::BurstShell => ProjStyle::Grenade,
+        WeaponId::KeyboardWarrior => ProjStyle::Keycap,
+        WeaponId::CopyPaste => ProjStyle::Copy,
+        WeaponId::Bsod => ProjStyle::Bsod,
         _ => ProjStyle::Bullet,
     }
 }
@@ -186,6 +189,11 @@ impl Sim {
         if self.has_effect(ItemEffect::ExtraProjectile) {
             pellets = pellets.saturating_add(1);
         }
+        let mut pierce = def.pierce;
+        // 死循环: shots keep looping through extra foes.
+        if self.has_effect(ItemEffect::LoopPierce) {
+            pierce = pierce.saturating_add(2);
+        }
         let spread = deg_to_rad(def.spread_deg);
         let style = proj_style(id);
         let speed = def.projectile_speed.max(Fixed::ONE);
@@ -210,7 +218,7 @@ impl Sim {
                 radius: def.proj_radius,
                 damage: dmg,
                 crit,
-                pierce_left: def.pierce,
+                pierce_left: pierce,
                 life,
                 from_player: true,
                 weapon: Some(id),
@@ -308,6 +316,33 @@ impl Sim {
         }
         if chain > 0 {
             self.chain_lightning(idx, chain, amount / 2, weapon);
+        }
+        // 甩锅: pass half the hit on to a nearby enemy.
+        if self.has_effect(ItemEffect::BuckPass) {
+            let mut best = usize::MAX;
+            let mut best_d = Fixed::from_int(140);
+            for (j, e) in self.enemies.iter().enumerate() {
+                if j == idx || !e.alive {
+                    continue;
+                }
+                let d = dist(x, y, e.x, e.y);
+                if d < best_d {
+                    best_d = d;
+                    best = j;
+                }
+            }
+            if best != usize::MAX {
+                self.apply_direct_damage(best, dmg / 2, false, weapon);
+            }
+        }
+        // 祖传Bug: the ancestral bug occasionally bites back.
+        if self.has_effect(ItemEffect::LegacyBug) && self.rng.chance(Fixed::from_ratio(1, 25)) {
+            self.player.hp = (self.player.hp - Fixed::ONE).max(Fixed::ZERO);
+            self.emit(SimEvent::PlayerHit {
+                amount: Fixed::ONE,
+                x: self.player.x,
+                y: self.player.y,
+            });
         }
     }
 

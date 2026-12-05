@@ -2,8 +2,8 @@
 
 use mirui::types::Fixed;
 use potato_bro::data::{
-    CharacterId, EnemyId, ItemId, STAT_COUNT, STAT_META, Stat, WAVE_COUNT, WAVES, WeaponId,
-    WeaponKind,
+    CharacterId, EnemyId, ItemEffect, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META, Stat,
+    WAVE_COUNT, WAVES, WeaponId, WeaponKind,
 };
 
 #[test]
@@ -22,8 +22,8 @@ fn characters_consistent() {
 
 #[test]
 fn weapons_consistent_and_split() {
-    assert_eq!(WeaponId::COUNT, 24);
-    assert_eq!(WeaponId::ALL.len(), 24);
+    assert_eq!(WeaponId::COUNT, 27);
+    assert_eq!(WeaponId::ALL.len(), 27);
     let mut melee = 0;
     let mut ranged = 0;
     for (i, id) in WeaponId::ALL.iter().enumerate() {
@@ -43,13 +43,13 @@ fn weapons_consistent_and_split() {
         }
     }
     assert_eq!(melee, 12);
-    assert_eq!(ranged, 12);
+    assert_eq!(ranged, 15);
 }
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 36);
-    assert_eq!(ItemId::ALL.len(), 36);
+    assert_eq!(ItemId::COUNT, 48);
+    assert_eq!(ItemId::ALL.len(), 48);
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();
@@ -108,4 +108,41 @@ fn waves_schedule_bosses() {
     // Durations escalate from 20s toward 60s.
     assert_eq!(WAVES[0].duration, Fixed::from_int(20));
     assert_eq!(WAVES[19].duration, Fixed::from_int(60));
+}
+
+#[test]
+fn meme_round_gear() {
+    // At least ten new meme items, each with a real (non-stat) effect.
+    let meme_items = [
+        ItemId::Slacking,
+        ItemId::NotFound404,
+        ItemId::UndoCtrlZ,
+        ItemId::PiePromise,
+        ItemId::Involution,
+        ItemId::BlameShield,
+        ItemId::LegacyBug,
+        ItemId::Overtime,
+        ItemId::LieFlat,
+        ItemId::BuckPass,
+        ItemId::HairLoss,
+        ItemId::LoopHole,
+    ];
+    assert!(meme_items.len() >= 10);
+    for id in meme_items {
+        assert_ne!(id.def().effect, ItemEffect::None);
+        assert!(!id.def().desc.0.is_empty() && !id.def().desc.1.is_empty());
+    }
+    // Six to eight old pure-stat items are retired from the pool.
+    assert!((6..=8).contains(&RETIRED_ITEMS.len()));
+    for id in RETIRED_ITEMS {
+        assert_eq!(id.def().effect, ItemEffect::None);
+    }
+    // Three new meme attack styles.
+    for id in [
+        WeaponId::KeyboardWarrior,
+        WeaponId::CopyPaste,
+        WeaponId::Bsod,
+    ] {
+        assert_eq!(id.def().kind, WeaponKind::Ranged);
+    }
 }

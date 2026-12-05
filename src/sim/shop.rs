@@ -47,15 +47,23 @@ impl Sim {
     }
 
     fn roll_offer(&mut self) -> (OfferKind, i32) {
+        // Waves 1-3 keep the original pool so the opening balance is unchanged;
+        // meme gear and retirements enter from wave 6.
+        let early = self.wave < 6;
         if self.rng.chance(Fixed::from_ratio(9, 20)) {
-            let idx = self.rng.below(WeaponId::COUNT as u32) as usize;
-            let id = WeaponId::ALL[idx];
+            let count = if early { 24 } else { WeaponId::COUNT };
+            let id = WeaponId::ALL[self.rng.below(count as u32) as usize];
             let tier = self.roll_tier();
             let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
             (OfferKind::Weapon(id, tier), price)
         } else {
-            let idx = self.rng.below(ItemId::COUNT as u32) as usize;
-            let id = ItemId::ALL[idx];
+            let count = if early { 36 } else { ItemId::COUNT };
+            let mut id = ItemId::ALL[self.rng.below(count as u32) as usize];
+            if !early {
+                while crate::data::RETIRED_ITEMS.contains(&id) {
+                    id = ItemId::ALL[self.rng.below(count as u32) as usize];
+                }
+            }
             let tier = self.roll_tier();
             let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
             (OfferKind::Item(id, tier), price)
@@ -118,9 +126,13 @@ impl Sim {
         if self.phase != Phase::Shop {
             return false;
         }
-        let cost = self.reroll_cost();
+        let free = self.has_effect(crate::data::ItemEffect::FreeReroll) && !self.free_reroll_used;
+        let cost = if free { 0 } else { self.reroll_cost() };
         if self.player.materials < cost {
             return false;
+        }
+        if free {
+            self.free_reroll_used = true;
         }
         self.player.materials -= cost;
         self.reroll_count += 1;
@@ -159,6 +171,8 @@ impl Sim {
         self.spawn_frac = Fixed64::ZERO;
         self.boss_pending = WAVES[(self.wave - 1) as usize].boss.is_some();
         self.early_meme_done = false;
+        self.undo_used = false;
+        self.free_reroll_used = false;
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true

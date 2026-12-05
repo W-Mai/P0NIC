@@ -20,6 +20,10 @@ pub enum ProjStyle {
     Spore,
     Venom,
     BossOrb,
+    // --- meme round ---
+    Keycap,
+    Copy,
+    Bsod,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

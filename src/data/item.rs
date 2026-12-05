@@ -40,11 +40,24 @@ pub enum ItemId {
     CritStone,
     LuckStone,
     VitalRing,
+    // --- meme round ---
+    Slacking,
+    NotFound404,
+    UndoCtrlZ,
+    PiePromise,
+    Involution,
+    BlameShield,
+    LegacyBug,
+    Overtime,
+    LieFlat,
+    BuckPass,
+    HairLoss,
+    LoopHole,
 }
 
 impl ItemId {
-    pub const COUNT: usize = 36;
-    pub const ALL: [Self; 36] = [
+    pub const COUNT: usize = 48;
+    pub const ALL: [Self; 48] = [
         ItemId::LifeStone,
         ItemId::RegenRing,
         ItemId::HitRing,
@@ -81,6 +94,18 @@ impl ItemId {
         ItemId::CritStone,
         ItemId::LuckStone,
         ItemId::VitalRing,
+        ItemId::Slacking,
+        ItemId::NotFound404,
+        ItemId::UndoCtrlZ,
+        ItemId::PiePromise,
+        ItemId::Involution,
+        ItemId::BlameShield,
+        ItemId::LegacyBug,
+        ItemId::Overtime,
+        ItemId::LieFlat,
+        ItemId::BuckPass,
+        ItemId::HairLoss,
+        ItemId::LoopHole,
     ];
 
     pub fn def(self) -> &'static ItemDef {
@@ -102,6 +127,19 @@ pub enum ItemEffect {
     DodgeBlast,
     Thorns,
     HarvestBonus,
+    // --- meme round ---
+    SlackRegen,
+    Confuse,
+    UndoShield,
+    FreeReroll,
+    Involution,
+    BlameShield,
+    LegacyBug,
+    Overtime,
+    LieFlat,
+    BuckPass,
+    HairLoss,
+    LoopPierce,
 }
 
 pub struct ItemDef {
@@ -446,4 +484,161 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         price: [22, 37, 60, 95],
         rarity: 2,
     },
+    // --- meme round: distinct mechanics, not just stats ---
+    ItemDef {
+        id: ItemId::Slacking,
+        name: ("Slacking", "摸鱼"),
+        desc: (
+            "Stand still to sip tea and recover HP.",
+            "站着不动摸鱼，慢慢回血。",
+        ),
+        mods: &[],
+        effect: ItemEffect::SlackRegen,
+        price: [32, 52, 82, 124],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::NotFound404,
+        name: ("404 Not Found", "404"),
+        desc: (
+            "Enemies sometimes lose your target: 404.",
+            "敌人偶尔丢失目标：404。",
+        ),
+        mods: &[],
+        effect: ItemEffect::Confuse,
+        price: [34, 54, 86, 130],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::UndoCtrlZ,
+        name: ("Ctrl+Z", "Ctrl+Z"),
+        desc: (
+            "Once per wave, undo the last hit you took.",
+            "每波一次，撤销最近一次受伤。",
+        ),
+        mods: &[],
+        effect: ItemEffect::UndoShield,
+        price: [36, 58, 92, 140],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::PiePromise,
+        name: ("Pie Promise", "画饼"),
+        desc: (
+            "The boss promises one free shop reroll each wave.",
+            "老板画饼：每波免费刷新一次。",
+        ),
+        mods: &[],
+        effect: ItemEffect::FreeReroll,
+        price: [16, 27, 45, 72],
+        rarity: 1,
+    },
+    ItemDef {
+        id: ItemId::Involution,
+        name: ("Involution", "内卷"),
+        desc: (
+            "Attack speed climbs with every wave.",
+            "攻速随波次一起内卷。",
+        ),
+        mods: &[],
+        effect: ItemEffect::Involution,
+        price: [20, 33, 54, 88],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::BlameShield,
+        name: ("Take the Blame", "背锅"),
+        desc: (
+            "You take the blame: reduce damage taken.",
+            "背锅侠：降低受到的伤害。",
+        ),
+        mods: &[],
+        effect: ItemEffect::BlameShield,
+        price: [34, 54, 86, 130],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::LegacyBug,
+        name: ("Legacy Bug", "祖传Bug"),
+        desc: (
+            "Ancestral bug: big crits, but it sometimes bites you.",
+            "祖传 Bug：高暴击，偶尔反噬自己。",
+        ),
+        mods: &[(Stat::CritChance, [4, 6, 9, 13])],
+        effect: ItemEffect::LegacyBug,
+        price: [18, 30, 48, 76],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::Overtime,
+        name: ("Overtime", "加班"),
+        desc: (
+            "Overtime pays materials but costs max HP.",
+            "加班换材料，但扣生命上限。",
+        ),
+        mods: &[(Stat::MaxHp, [-2, -3, -4, -5])],
+        effect: ItemEffect::Overtime,
+        price: [14, 24, 40, 65],
+        rarity: 1,
+    },
+    ItemDef {
+        id: ItemId::LieFlat,
+        name: ("Lie Flat", "躺平"),
+        desc: ("Lie flat: tankier but slower.", "躺平：更硬但更慢。"),
+        mods: &[(Stat::Armor, [2, 3, 5, 7]), (Stat::Speed, [-3, -4, -5, -6])],
+        effect: ItemEffect::LieFlat,
+        price: [30, 48, 76, 116],
+        rarity: 1,
+    },
+    ItemDef {
+        id: ItemId::BuckPass,
+        name: ("Pass the Buck", "甩锅"),
+        desc: (
+            "Pass the buck: hits splash onto another enemy.",
+            "甩锅：命中把伤害甩给另一个敌人。",
+        ),
+        mods: &[],
+        effect: ItemEffect::BuckPass,
+        price: [22, 37, 60, 95],
+        rarity: 2,
+    },
+    ItemDef {
+        id: ItemId::HairLoss,
+        name: ("Hair Loss", "脱发"),
+        desc: (
+            "Trade hair for power: stronger, less dodgy.",
+            "脱发变强：输出高但闪避低。",
+        ),
+        mods: &[
+            (Stat::Damage, [4, 6, 9, 13]),
+            (Stat::Dodge, [-2, -3, -4, -5]),
+        ],
+        effect: ItemEffect::HairLoss,
+        price: [16, 27, 45, 72],
+        rarity: 1,
+    },
+    ItemDef {
+        id: ItemId::LoopHole,
+        name: ("Infinite Loop", "死循环"),
+        desc: (
+            "Infinite loop: shots pierce and bounce between foes.",
+            "死循环：弹道穿透并在敌人间反弹。",
+        ),
+        mods: &[],
+        effect: ItemEffect::LoopPierce,
+        price: [24, 40, 65, 100],
+        rarity: 2,
+    },
+];
+
+/// Old pure-stat items retired from the shop / crate pool this round.
+pub static RETIRED_ITEMS: &[ItemId] = &[
+    ItemId::DamageStone,
+    ItemId::ArmorStone,
+    ItemId::CritStone,
+    ItemId::LuckStone,
+    ItemId::MeleeRing,
+    ItemId::RangedRing,
+    ItemId::RangeRing,
+    ItemId::HarvestRing,
 ];

@@ -16,7 +16,7 @@ mod weapon;
 
 pub use character::{CharacterDef, CharacterId, Trait, Unlock};
 pub use enemy::{EnemyBehavior, EnemyDef, EnemyId};
-pub use item::{ItemDef, ItemEffect, ItemId};
+pub use item::{ItemDef, ItemEffect, ItemId, RETIRED_ITEMS};
 pub use look::{Accessory, CharacterLook, EnemyLook, Hat, Palette, WeaponLook};
 pub use wave::{WAVES, WaveDef};
 pub use weapon::{WeaponDef, WeaponId, WeaponKind, WeaponTag};

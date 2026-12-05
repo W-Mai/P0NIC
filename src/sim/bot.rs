@@ -109,11 +109,15 @@ fn upgrade_score(kind: UpgradeKind, tier: u8) -> i32 {
 }
 
 fn combat_item(id: ItemId) -> bool {
-    id.def()
-        .mods
+    let d = id.def();
+    // Skip meme trade-offs that carry a penalty; the bot only wants upside.
+    if d.mods.iter().any(|(_, m)| m.iter().any(|&v| v < 0)) {
+        return false;
+    }
+    d.mods
         .iter()
         .any(|(s, _)| !matches!(s, Stat::Luck | Stat::Harvest | Stat::Range))
-        || id.def().effect != crate::data::ItemEffect::None
+        || d.effect != crate::data::ItemEffect::None
 }
 
 /// Spend pending level-ups on the best combat choice, buy weapons then combat

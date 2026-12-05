@@ -135,8 +135,14 @@ impl Sim {
 
     fn open_crate(&mut self) {
         let tier = self.roll_tier();
-        let idx = self.rng.below(ItemId::COUNT as u32) as usize;
-        let item = ItemId::ALL[idx];
+        let early = self.wave < 6;
+        let count = if early { 36 } else { ItemId::COUNT };
+        let mut item = ItemId::ALL[self.rng.below(count as u32) as usize];
+        if !early {
+            while crate::data::RETIRED_ITEMS.contains(&item) {
+                item = ItemId::ALL[self.rng.below(count as u32) as usize];
+            }
+        }
         self.grant_item(item, tier);
         self.emit(SimEvent::CrateOpened { item, tier });
     }
