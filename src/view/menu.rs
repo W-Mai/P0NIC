@@ -1,7 +1,8 @@
 //! Title-screen voxel stage: the whole cast stands around the title panel.
 //!
-//! Ten heroes crowd the ground either side of the panel and four enemies prowl
-//! the far ground behind it. Every one of them breathes, turns to the pointer
+//! Ten heroes crowd the ground either side of the panel, four enemies prowl
+//! the far ground behind it and the six meme mobs mill about in front of and
+//! beside the heroes. Every one of them breathes, turns to the pointer
 //! and hops when the logo is kicked, while a slow camera sway keeps the ground
 //! moving. The members only exist while the title screen is up, so any other
 //! screen pays nothing for the stage.
@@ -24,15 +25,14 @@ use mirui_sprite_stack::{
 use crate::data::{CharacterId, EnemyId};
 use crate::model::{Game, GameHandle, Screen};
 use crate::ui::widgets::is_compact;
-use crate::view::arena::camera::{self, project, project_camera_space, visible_half};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::arena::stage::facing_yaw;
 use crate::view::models::{self, ModelKind};
 
 /// Stage members the title cast may hold at once.
-const STAGE_CAPACITY: usize = 16;
+const STAGE_CAPACITY: usize = 24;
 /// Slots in [`SLOTS`].
-const SLOT_COUNT: usize = 14;
+const SLOT_COUNT: usize = 20;
 /// World width the camera frames. The layout is authored against it and the
 /// camera scale is derived from it, so the cast keeps its place at any size.
 const WORLD_WIDTH: i32 = 356;
@@ -62,9 +62,8 @@ const RECOIL_PUSH: i32 = 14;
 /// Turning toward the pointer: time constant and top rate, per millisecond.
 const TURN_TAU_MS: i32 = 140;
 const TURN_RATE: i32 = 6;
-/// Ground shadows: a wide soft disc and a darker core inside it.
+/// Ground shadows: a wide soft disc under each member.
 const SHADOW_SOFT: Color = Color::rgba(8, 6, 14, 46);
-const SHADOW_CORE: Color = Color::rgba(8, 6, 14, 62);
 
 /// One cast member: what it is and where it stands.
 struct Slot {
@@ -87,7 +86,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     Slot {
         kind: ModelKind::Player(CharacterId::Allrounder),
         wide: [-160, -34],
-        compact: Some([-106, -149]),
+        compact: Some([-106, -110]),
         phase_ms: 0,
         wander: 0,
         skittish: false,
@@ -95,7 +94,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     Slot {
         kind: ModelKind::Player(CharacterId::Mage),
         wide: [-130, -34],
-        compact: Some([-72, -149]),
+        compact: Some([-72, -110]),
         phase_ms: 410,
         wander: 0,
         skittish: false,
@@ -127,7 +126,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     Slot {
         kind: ModelKind::Player(CharacterId::Warrior),
         wide: [100, -34],
-        compact: Some([72, -149]),
+        compact: Some([72, -110]),
         phase_ms: 260,
         wander: 0,
         skittish: false,
@@ -135,7 +134,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     Slot {
         kind: ModelKind::Player(CharacterId::Assassin),
         wide: [130, -34],
-        compact: Some([106, -149]),
+        compact: Some([106, -110]),
         phase_ms: 690,
         wander: 0,
         skittish: false,
@@ -167,7 +166,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     Slot {
         kind: ModelKind::Enemy(EnemyId::Chaser),
         wide: [-118, 118],
-        compact: Some([-140, -149]),
+        compact: Some([-140, -110]),
         phase_ms: 300,
         wander: 22,
         skittish: true,
@@ -175,7 +174,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     Slot {
         kind: ModelKind::Enemy(EnemyId::Wraith),
         wide: [-38, 132],
-        compact: Some([140, -149]),
+        compact: Some([140, -110]),
         phase_ms: 1_700,
         wander: 30,
         skittish: true,
@@ -194,6 +193,56 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         compact: None,
         phase_ms: 900,
         wander: 8,
+        skittish: false,
+    },
+    // The meme crew: scattered around the heroes and in front of the panel,
+    // each with its own patrol so they read as a crowd, not a lineup.
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Hakimi),
+        wide: [-96, -70],
+        compact: Some([-40, -110]),
+        phase_ms: 210,
+        wander: 12,
+        skittish: true,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::MaoDie),
+        wide: [96, -70],
+        compact: Some([40, -110]),
+        phase_ms: 640,
+        wander: 10,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::MilkFrog),
+        wide: [-120, 6],
+        compact: Some([0, -110]),
+        phase_ms: 1_050,
+        wander: 16,
+        skittish: true,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Capybara),
+        wide: [120, 6],
+        compact: None,
+        phase_ms: 1_480,
+        wander: 5,
+        skittish: false,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Malou),
+        wide: [-60, -110],
+        compact: None,
+        phase_ms: 1_890,
+        wander: 22,
+        skittish: true,
+    },
+    Slot {
+        kind: ModelKind::Enemy(EnemyId::Mambo),
+        wide: [60, -110],
+        compact: None,
+        phase_ms: 2_320,
+        wander: 18,
         skittish: false,
     },
 ];
@@ -336,7 +385,7 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 stage: ${ stage_handle(&game) },
                 camera: ${ stage_camera(&game) },
-                resolution: camera::resolution()
+                resolution: title_resolution()
             )
         }
     }
@@ -425,7 +474,7 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
         }
         let model = models::model(SLOTS[slot].kind);
         let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit);
-        let Some(feet) = project(camera, rect, [x, Fixed::ZERO, z]) else {
+        let Some(feet) = project_title(camera, rect, [x, Fixed::ZERO, z]) else {
             continue;
         };
         // A hop lifts the body off the ground, so its shadow shrinks and fades.
@@ -434,7 +483,6 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
         let rx = model.radius * px_per_unit * shrink;
         let ry = rx * squash;
         painter.ellipse(feet, rx, ry, SHADOW_SOFT);
-        painter.ellipse(feet, rx * 3 / 4, ry * 3 / 4, SHADOW_CORE);
     }
 }
 
@@ -469,6 +517,71 @@ fn member_visual(game: &Game, slot: usize) -> StackVisual {
         pitch: Fixed::ZERO,
         roll: Fixed::ZERO,
     })
+}
+
+/// The title stage renders at a coarser internal frame than the arena: twenty
+/// cast members repainting every frame must stay inside the frame budget, and
+/// the pixel-art look tolerates the softer cell grid.
+fn title_resolution() -> mirui_sprite_stack::Resolution {
+    mirui_sprite_stack::Resolution::Integer {
+        limit: [
+            core::num::NonZeroU16::new(480).unwrap(),
+            core::num::NonZeroU16::new(270).unwrap(),
+        ],
+        minimum: [240, 135],
+        scale: core::num::NonZeroU16::new(2).unwrap(),
+    }
+}
+
+/// World → widget projection for the title frame, mirroring the placement the
+/// `StackViewport` uses with [`title_resolution`] so shadows sit under feet.
+fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
+    let pixels = [
+        rect.w.to_int().clamp(0, u16::MAX as i32) as u16,
+        rect.h.to_int().clamp(0, u16::MAX as i32) as u16,
+    ];
+    let frame = title_resolution().fit(pixels);
+    let px = frame.pixels();
+    if px.contains(&0) {
+        return None;
+    }
+    let (origin, sx, sy) = match frame.integer_scale() {
+        Some(scale) => {
+            let s = Fixed::from(scale.get());
+            let w = Fixed::from(px[0]) * s;
+            let h = Fixed::from(px[1]) * s;
+            (
+                Point::new(
+                    rect.x + ((rect.w - w) / 2).round(),
+                    rect.y + ((rect.h - h) / 2).round(),
+                ),
+                s,
+                s,
+            )
+        }
+        None => (
+            Point::new(rect.x, rect.y),
+            rect.w / Fixed::from(px[0].max(1)),
+            rect.h / Fixed::from(px[1].max(1)),
+        ),
+    };
+    let projection = mirui_sprite_stack::raster::Projection {
+        perspective: mirui::types::Fixed64::ZERO,
+        slope: Fixed::ZERO,
+        scale: cam.scale,
+        center: [Fixed::from(px[0]) / 2, Fixed::from(px[1]) / 2],
+    };
+    let x = world[0] - cam.center[0];
+    let y = world[1] - cam.center[1];
+    let z = world[2] - cam.center[2];
+    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let (sp, cp) = (Fixed::sin_deg(cam.pitch), Fixed::cos_deg(cam.pitch));
+    let forward = x * s + z * c;
+    let right = x * c - z * s;
+    let depth = forward * cp - y * sp;
+    let up = y * cp + forward * sp;
+    let [fx, fy, _, _] = projection.project_camera(right, up, depth)?;
+    Some(Point::new(origin.x + fx * sx, origin.y + fy * sy))
 }
 
 /// Where a slot stands: its home in the current layout plus its patrol.
@@ -539,19 +652,17 @@ fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool) -> Camera {
 /// the stage never re-derives the resolution placement: the frame size in frame
 /// pixels, and how many widget pixels one frame pixel covers.
 fn frame_of(rect: Rect) -> (Fixed, Fixed, Fixed) {
-    let probe = Camera {
-        scale: Fixed::ONE,
-        ..Camera::default()
+    let pixels = [
+        rect.w.to_int().clamp(0, u16::MAX as i32) as u16,
+        rect.h.to_int().clamp(0, u16::MAX as i32) as u16,
+    ];
+    let frame = title_resolution().fit(pixels);
+    let px = frame.pixels();
+    let scale = match frame.integer_scale() {
+        Some(s) => Fixed::from(s.get()),
+        None => rect.w / Fixed::from(px[0].max(1)),
     };
-    let half = visible_half(probe, rect);
-    let scale = project_camera_space(probe, rect, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO)
-        .map(|(_, scale)| scale)
-        .unwrap_or(Fixed::ONE);
-    (
-        half[0] * 2,
-        half[1] * 2 * Fixed::sin_deg(probe.pitch),
-        scale,
-    )
+    (Fixed::from(px[0]), Fixed::from(px[1]), scale)
 }
 
 /// The pointer's point on the ground plane, in world units.
@@ -650,9 +761,10 @@ mod tests {
                         continue;
                     }
                     let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE);
-                    let feet = project(camera, rect, [x, Fixed::ZERO, z]).expect("feet on screen");
-                    let head =
-                        project(camera, rect, [x, Fixed::from_int(30), z]).expect("head on screen");
+                    let feet =
+                        project_title(camera, rect, [x, Fixed::ZERO, z]).expect("feet on screen");
+                    let head = project_title(camera, rect, [x, Fixed::from_int(30), z])
+                        .expect("head on screen");
                     assert!(
                         feet.x >= rect.x
                             && feet.x <= rect.x + rect.w
@@ -679,8 +791,8 @@ mod tests {
                 [Fixed::from_int(1100), Fixed::from_int(90)],
             ] {
                 let ground = pointer_ground(camera, rect, scale, pointer);
-                let back =
-                    project(camera, rect, [ground[0], Fixed::ZERO, ground[1]]).expect("on screen");
+                let back = project_title(camera, rect, [ground[0], Fixed::ZERO, ground[1]])
+                    .expect("on screen");
                 assert!(
                     (back.x - pointer[0]).abs() < drift && (back.y - pointer[1]).abs() < drift,
                     "{pointer:?} came back as {back:?} at {clock_ms}ms"

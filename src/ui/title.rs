@@ -147,6 +147,13 @@ fn hero(game: model!(Game)) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_BODY)),
                 text: ${ i18n::TAGLINE }
             )
+            Text (
+                style: CAPTION,
+                visible: @width { !is_compact(width) },
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ meme_line(game.clock_ms()) },
+                capacity: 96
+            )
             View (
                 width: @width { pick(width, 140, 260) },
                 height: @width { pick(width, 30, 48) },
@@ -398,4 +405,18 @@ fn total_tile(value: prop!(u32), label: prop!(Phrase)) -> Entity {
             )
         }
     }
+}
+
+/// The meme crew's rotating one-liner: one intro per few seconds, so the six
+/// mobs on the stage each get their moment in the copy.
+fn meme_line(clock_ms: u64) -> Phrase {
+    const LINES: [Phrase; 6] = [
+        i18n::MEME_HAKIMI,
+        i18n::MEME_MAO_DIE,
+        i18n::MEME_MILK_FROG,
+        i18n::MEME_CAPYBARA,
+        i18n::MEME_MALOU,
+        i18n::MEME_MAMBO,
+    ];
+    LINES[((clock_ms / 3_500) % 6) as usize]
 }
