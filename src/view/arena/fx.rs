@@ -112,6 +112,7 @@ struct Ring {
     life: Fixed,
     total: Fixed,
     color: Color,
+    glitch: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +151,7 @@ const RING: Ring = Ring {
     life: Fixed::ZERO,
     total: Fixed::ONE,
     color: Color::rgb(0, 0, 0),
+    glitch: false,
 };
 const NUMBER: Number = Number {
     x: Fixed::ZERO,
@@ -231,6 +233,7 @@ pub struct Fx {
     pub visible_count: usize,
     pub hurt: Fixed,
     pub level: Fixed,
+    bsod_window: Fixed,
     sparks: [Spark; SPARKS],
     spark_head: usize,
     rings: [Ring; RINGS],
@@ -272,6 +275,7 @@ impl Default for Fx {
             visible_count: 0,
             hurt: Fixed::ZERO,
             level: Fixed::ZERO,
+            bsod_window: Fixed::ZERO,
             sparks: [SPARK; SPARKS],
             spark_head: 0,
             rings: [RING; RINGS],
@@ -307,6 +311,7 @@ impl Fx {
         // Shake decays in about a fifth of a second; the phase keeps running so
         // the wobble stays smooth however often this is called.
         self.shake = (self.shake - dt_ms as f32 / 60.0).max(0.0);
+        self.bsod_window = (self.bsod_window - dt).max(Fixed::ZERO);
         self.shake_ms = self.shake_ms.wrapping_add(dt_ms);
         self.hurt = (self.hurt - dt * 3).max(Fixed::ZERO);
         self.level = (self.level - dt * 2).max(Fixed::ZERO);
@@ -424,8 +429,16 @@ impl Fx {
             life,
             total: life,
             color,
+            glitch: false,
         };
         self.ring_head = (self.ring_head + 1) % RINGS;
+    }
+
+    /// A screen-fault ring: scanlines and RGB-split blocks instead of a shockwave.
+    fn ring_glitch(&mut self, x: Fixed, y: Fixed, radius: Fixed, color: Color, life: Fixed) {
+        let i = self.ring_head;
+        self.ring(x, y, radius, color, life);
+        self.rings[i].glitch = true;
     }
 
     fn number(&mut self, x: Fixed, y: Fixed, value: i32, crit: bool, heal: bool) {
@@ -460,8 +473,14 @@ impl Fx {
                     3 => (Color::rgb(250, 240, 150), 0, 3),
                     4 => (Color::rgb(200, 150, 250), 2, 2),
                     5 => (Color::rgb(255, 190, 110), 0, 4),
+                    6 => (Color::rgb(235, 235, 240), 6, 4),
+                    7 => (Color::rgb(120, 240, 200), 7, 2),
+                    8 => (Color::rgb(90, 160, 255), 8, 4),
                     _ => (Color::rgb(255, 220, 130), 0, 2),
                 };
+                if element == 8 {
+                    self.ring_glitch(x, y, fixed(30.0), color, Fixed::from_ratio(3, 10));
+                }
                 for _ in 0..count {
                     self.bit(x, y, color, shape, fixed(90.0));
                 }
@@ -554,25 +573,73 @@ impl Fx {
                 self.number(fixed(x), fixed(y), amount.to_int(), false, false);
                 self.hurt = Fixed::ONE;
                 self.add_shake(1.8);
+                if amount <= Fixed::ONE {
+                    // Legacy Bug backfire: a one-point glitch bite, not a wound.
+                    self.ring_glitch(
+                        fixed(x),
+                        fixed(y),
+                        fixed(22.0),
+                        Color::rgb(255, 90, 90),
+                        Fixed::from_ratio(3, 10),
+                    );
+                }
             }
             SimEvent::PlayerHealed { amount } => {
                 self.number(self.player[0], self.player[2], amount.to_int(), false, true);
+                // Slacking / Ctrl+Z / pie promise: a calm steam ring, no combat flash.
+                self.ring(
+                    self.player[0],
+                    self.player[2],
+                    fixed(18.0),
+                    Color::rgb(150, 230, 160),
+                    Fixed::from_ratio(4, 10),
+                );
             }
-            SimEvent::Explosion { x, y, radius } => {
+            SimEvent::PlayerDodged { x, y } => {
+                // 404 / lie-flat: a ghost outline where the hit should have landed.
                 self.ring(
                     fixed(x),
                     fixed(y),
-                    fixed(radius),
-                    Color::rgb(255, 170, 80),
-                    Fixed::from_ratio(4, 10),
+                    fixed(16.0),
+                    Color::rgb(220, 220, 230),
+                    Fixed::from_ratio(3, 10),
                 );
-                self.burst(
-                    fixed(x),
-                    fixed(y),
-                    Color::rgb(255, 200, 120),
-                    12,
-                    fixed(200.0),
-                );
+            }
+            SimEvent::Explosion { x, y, radius } => {
+                if self.bsod_window > Fixed::ZERO {
+                    // Blue-screen crash: fault frame + glitch pixels, no fire.
+                    self.ring_glitch(
+                        fixed(x),
+                        fixed(y),
+                        fixed(radius),
+                        Color::rgb(90, 160, 255),
+                        Fixed::from_ratio(5, 10),
+                    );
+                    for _ in 0..10 {
+                        self.bit(
+                            fixed(x),
+                            fixed(y),
+                            Color::rgb(120, 190, 255),
+                            8,
+                            fixed(180.0),
+                        );
+                    }
+                } else {
+                    self.ring(
+                        fixed(x),
+                        fixed(y),
+                        fixed(radius),
+                        Color::rgb(255, 170, 80),
+                        Fixed::from_ratio(4, 10),
+                    );
+                    self.burst(
+                        fixed(x),
+                        fixed(y),
+                        Color::rgb(255, 200, 120),
+                        12,
+                        fixed(200.0),
+                    );
+                }
                 self.decal(
                     fixed(x),
                     fixed(y),
@@ -634,7 +701,13 @@ impl Fx {
                     _ => {}
                 }
             }
-            SimEvent::ShotFired { x, y, .. } | SimEvent::EnemyShot { x, y } => {
+            SimEvent::ShotFired { x, y, weapon, .. } => {
+                self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                if weapon == crate::data::WeaponId::Bsod {
+                    self.bsod_window = Fixed::from_ratio(12, 10);
+                }
+            }
+            SimEvent::EnemyShot { x, y } => {
                 self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
             }
             SimEvent::BossSpawned { .. } => {
@@ -708,10 +781,10 @@ impl Fx {
             })
     }
 
-    pub fn rings(&self) -> impl Iterator<Item = (Point, Fixed, Fixed, Color)> + '_ {
+    pub fn rings(&self) -> impl Iterator<Item = (Point, Fixed, Fixed, Color, bool)> + '_ {
         self.rings.iter().filter(|r| r.life > Fixed::ZERO).map(|r| {
             let t = r.life / r.total;
-            (Point::new(r.x, r.y), r.radius, t, r.color)
+            (Point::new(r.x, r.y), r.radius, t, r.color, r.glitch)
         })
     }
 
@@ -824,6 +897,12 @@ impl Fx {
 /// Element family of a weapon: 1 fire, 2 ice, 3 lightning, 4 arcane, 5 explosive.
 fn element_of(weapon: Option<crate::data::WeaponId>) -> u8 {
     let Some(id) = weapon else { return 0 };
+    match id {
+        crate::data::WeaponId::KeyboardWarrior => return 6,
+        crate::data::WeaponId::CopyPaste => return 7,
+        crate::data::WeaponId::Bsod => return 8,
+        _ => {}
+    }
     let tags = id.def().tags;
     if tags.contains(&crate::data::WeaponTag::Fire) {
         1

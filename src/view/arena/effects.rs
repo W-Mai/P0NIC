@@ -36,6 +36,7 @@ pub fn paint_effects(
     spawns(&mut p, cam, view, &game.fx);
     deaths(&mut p, cam, view, &game.fx);
     projectiles(&mut p, cam, view, &game.sim);
+    statuses(&mut p, cam, view, &game.sim, &game.fx);
     swings(&mut p, cam, view, &game.fx);
     bits(&mut p, cam, view, &game.fx);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
@@ -130,6 +131,9 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
         ProjStyle::Orb | ProjStyle::BossOrb => Color::rgb(200, 150, 250),
         ProjStyle::Spore | ProjStyle::Venom => Color::rgb(160, 220, 120),
         ProjStyle::Grenade => Color::rgb(220, 200, 140),
+        ProjStyle::Keycap => Color::rgb(235, 235, 240),
+        ProjStyle::Copy => Color::rgb(120, 240, 200),
+        ProjStyle::Bsod => Color::rgb(70, 140, 255),
         _ => Color::rgb(255, 235, 170),
     }
 }
@@ -306,6 +310,149 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                 let fuse = Point::new(center.x + r, center.y - r);
                 p.line(center, fuse, Color::rgb(120, 100, 80), Fixed::ONE);
                 p.disc(fuse, Fixed::from_int(2), Color::rgb(255, 220, 120));
+            }
+            ProjStyle::Keycap => {
+                // Tumbling keycap: dark skirt, light top face, legend strokes,
+                // and two flip ghosts trailing against the travel direction.
+                let (sn, cs) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
+                let k = r * Fixed::from_ratio(12, 10);
+                for g in 1..=2i32 {
+                    let off = Fixed::from_int(g) * k;
+                    let gc = Point::new(center.x - dir[0] * off, center.y - dir[1] * off);
+                    p.fill(
+                        Rect::new(gc.x - k, gc.y - k, k * 2, k * 2),
+                        Color {
+                            a: (90 / g as u8).max(20),
+                            ..color
+                        },
+                        Fixed::ZERO,
+                    );
+                }
+                let q = [
+                    Point::new(center.x + (cs - sn) * k, center.y + (sn + cs) * k),
+                    Point::new(center.x - (cs + sn) * k, center.y + (cs - sn) * k),
+                    Point::new(center.x - (cs - sn) * k, center.y - (sn + cs) * k),
+                    Point::new(center.x + (cs + sn) * k, center.y - (cs - sn) * k),
+                ];
+                p.quad(q, Color::rgb(70, 72, 80));
+                let mut top = q;
+                for pt in top.iter_mut() {
+                    pt.x = center.x + (pt.x - center.x) * Fixed::from_ratio(62, 100)
+                        - k * Fixed::from_ratio(15, 100);
+                    pt.y = center.y + (pt.y - center.y) * Fixed::from_ratio(62, 100)
+                        - k * Fixed::from_ratio(25, 100);
+                }
+                p.quad(top, color);
+                let mid = Point::new((top[0].x + top[2].x) / 2, (top[0].y + top[2].y) / 2);
+                let lx = (top[1].x - top[0].x) * Fixed::from_ratio(3, 10);
+                let ly = (top[3].y - top[0].y) * Fixed::from_ratio(3, 10);
+                p.line(
+                    Point::new(mid.x - lx, mid.y),
+                    Point::new(mid.x + lx, mid.y),
+                    Color::rgb(70, 72, 80),
+                    Fixed::ONE,
+                );
+                p.line(
+                    Point::new(mid.x, mid.y - ly),
+                    Point::new(mid.x, mid.y + ly),
+                    Color::rgb(70, 72, 80),
+                    Fixed::ONE,
+                );
+            }
+            ProjStyle::Copy => {
+                // Ctrl+C/V: a pasted page over its source, folded corner, and a
+                // mirrored ghost behind so the pair reads as one duplicated shot.
+                let k = r * Fixed::from_ratio(11, 10);
+                let off = k * Fixed::from_ratio(6, 10);
+                let back = Rect::new(center.x - k - off, center.y - k - off, k * 2, k * 2);
+                p.fill(
+                    back,
+                    Color { a: 110, ..color },
+                    k * Fixed::from_ratio(3, 10),
+                );
+                p.border(
+                    back,
+                    Color { a: 150, ..color },
+                    Fixed::ONE,
+                    k * Fixed::from_ratio(3, 10),
+                );
+                let front = Rect::new(center.x - k, center.y - k, k * 2, k * 2);
+                p.fill(
+                    front,
+                    Color { a: 230, ..color },
+                    k * Fixed::from_ratio(3, 10),
+                );
+                p.quad(
+                    [
+                        Point::new(front.x + front.w - k * Fixed::from_ratio(6, 10), front.y),
+                        Point::new(front.x + front.w, front.y),
+                        Point::new(front.x + front.w, front.y + k * Fixed::from_ratio(6, 10)),
+                        Point::new(
+                            front.x + front.w - k * Fixed::from_ratio(6, 10),
+                            front.y + k * Fixed::from_ratio(6, 10),
+                        ),
+                    ],
+                    Color::rgb(255, 255, 255),
+                );
+                let gc = Point::new(center.x - dir[0] * k * 2, center.y - dir[1] * k * 2);
+                p.border(
+                    Rect::new(gc.x - k, gc.y - k, k * 2, k * 2),
+                    Color { a: 70, ..color },
+                    Fixed::ONE,
+                    Fixed::ZERO,
+                );
+            }
+            ProjStyle::Bsod => {
+                // A flying blue screen: panel, scanlines, RGB-split edges and a
+                // breathing fault frame; the crash itself is an Explosion event.
+                let k = r * Fixed::from_ratio(13, 10);
+                let area = Rect::new(
+                    center.x - k,
+                    center.y - k * Fixed::from_ratio(8, 10),
+                    k * 2,
+                    k * Fixed::from_ratio(16, 10),
+                );
+                p.fill(
+                    area,
+                    Color { a: 230, ..color },
+                    k * Fixed::from_ratio(2, 10),
+                );
+                for i in 1..=3i32 {
+                    let y = area.y + area.h * Fixed::from_int(i) / 4;
+                    p.line(
+                        Point::new(area.x, y),
+                        Point::new(area.x + area.w, y),
+                        Color::rgba(255, 255, 255, 110),
+                        Fixed::ONE,
+                    );
+                }
+                p.fill(
+                    Rect::new(
+                        area.x - Fixed::from_int(2),
+                        area.y,
+                        Fixed::from_int(2),
+                        area.h,
+                    ),
+                    Color::rgba(255, 80, 80, 140),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(area.x + area.w, area.y, Fixed::from_int(2), area.h),
+                    Color::rgba(80, 255, 255, 140),
+                    Fixed::ZERO,
+                );
+                let grow = Fixed::ONE + Fixed::sin_rad(spin) * Fixed::from_ratio(15, 100);
+                p.border(
+                    Rect::new(
+                        center.x - k * grow,
+                        center.y - k * grow,
+                        k * grow * 2,
+                        k * grow * 2,
+                    ),
+                    Color { a: 120, ..color },
+                    Fixed::ONE,
+                    Fixed::ZERO,
+                );
             }
             ProjStyle::Arrow => {
                 // Shaft plus head, aligned with travel.
@@ -491,6 +638,77 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
                     c,
                 );
             }
+            6 => {
+                // Keycap shard: a tumbling square chip with a light top edge.
+                let r = Fixed::from_int(3) * t + Fixed::ONE;
+                let (s, co) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+                p.quad(
+                    [
+                        Point::new(center.x + (co - s) * r, center.y + (s + co) * r),
+                        Point::new(center.x - (co + s) * r, center.y + (co - s) * r),
+                        Point::new(center.x - (co - s) * r, center.y - (s + co) * r),
+                        Point::new(center.x + (co + s) * r, center.y - (co - s) * r),
+                    ],
+                    c,
+                );
+                p.line(
+                    Point::new(center.x - co * r, center.y - s * r),
+                    Point::new(center.x + co * r, center.y + s * r),
+                    Color {
+                        a: alpha,
+                        ..Color::rgb(255, 255, 255)
+                    },
+                    Fixed::ONE,
+                );
+            }
+            7 => {
+                // Copy fragment: two mirrored pages flying apart.
+                let r = Fixed::from_int(3) * t + Fixed::ONE;
+                let o = r * Fixed::from_ratio(7, 10);
+                p.fill(
+                    Rect::new(center.x - r - o, center.y - r - o, r * 2, r * 2),
+                    Color {
+                        a: alpha / 2,
+                        ..color
+                    },
+                    Fixed::ONE,
+                );
+                p.fill(
+                    Rect::new(center.x - r + o, center.y - r + o, r * 2, r * 2),
+                    c,
+                    Fixed::ONE,
+                );
+            }
+            8 => {
+                // Glitch pixel: a block with RGB-split slivers on both sides.
+                let r = Fixed::from_int(3) * t + Fixed::ONE;
+                p.fill(
+                    Rect::new(center.x - r, center.y - r, r * 2, r * 2),
+                    c,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        center.x - r - Fixed::from_int(2),
+                        center.y - r,
+                        Fixed::from_int(2),
+                        r * 2,
+                    ),
+                    Color {
+                        a: alpha / 2,
+                        ..Color::rgb(255, 80, 80)
+                    },
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(center.x + r, center.y - r, Fixed::from_int(2), r * 2),
+                    Color {
+                        a: alpha / 2,
+                        ..Color::rgb(80, 255, 255)
+                    },
+                    Fixed::ZERO,
+                );
+            }
             _ => p.disc(center, Fixed::from_int(2) * t + Fixed::ONE, c),
         }
     }
@@ -555,6 +773,86 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
                 r * (Fixed::ONE - t) + Fixed::from_int(2),
                 Color { a: alpha, ..color },
                 Fixed::from_int(2),
+            );
+        }
+    }
+}
+
+/// Status feedback read straight from sim state: chilled foes (including 404
+/// stalls, which set chill without an event) get a fault box, burning foes an
+/// ember flicker. Gated on the shared visible list and capped like the rest.
+fn statuses(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    fx: &crate::view::arena::Fx,
+) {
+    let mut drawn = 0;
+    for &uid in &fx.visible[..fx.visible_count] {
+        if drawn >= 24 {
+            break;
+        }
+        if uid == crate::view::arena::stage::PLAYER_UID {
+            continue;
+        }
+        let Some(e) = sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
+            continue;
+        };
+        if e.chill <= Fixed::ZERO && e.burn <= Fixed::ZERO {
+            continue;
+        }
+        let base = [fixed(e.x), fixed(6.0), fixed(e.y)];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let r = radius_px(cam, view, base, fixed(e.kind.def().radius)) * Fixed::from_ratio(14, 10);
+        if e.chill > Fixed::ZERO {
+            let area = Rect::new(
+                center.x - r,
+                center.y - r * Fixed::from_ratio(12, 10),
+                r * 2,
+                r * Fixed::from_ratio(24, 10),
+            );
+            p.border(
+                area,
+                Color::rgba(120, 190, 255, 150),
+                Fixed::ONE,
+                Fixed::ZERO,
+            );
+            let y = area.y + area.h * Fixed::from_ratio(1, 3);
+            p.line(
+                Point::new(area.x, y),
+                Point::new(area.x + area.w, y),
+                Color::rgba(200, 230, 255, 110),
+                Fixed::ONE,
+            );
+            p.fill(
+                Rect::new(
+                    area.x - Fixed::from_int(2),
+                    area.y,
+                    Fixed::from_int(2),
+                    area.h,
+                ),
+                Color::rgba(255, 90, 90, 90),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(area.x + area.w, area.y, Fixed::from_int(2), area.h),
+                Color::rgba(90, 255, 255, 90),
+                Fixed::ZERO,
+            );
+        }
+        if e.burn > Fixed::ZERO {
+            let f = Fixed::sin_rad(e.burn * 20 + fixed(e.x));
+            p.disc(
+                Point::new(center.x + f * r * Fixed::from_ratio(5, 10), center.y - r),
+                Fixed::from_int(2),
+                Color::rgba(255, 150, 60, 180),
             );
         }
     }
@@ -644,7 +942,7 @@ fn sparks(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
 }
 
 fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
-    for (pos, radius, t, color) in fx.rings() {
+    for (pos, radius, t, color, glitch) in fx.rings() {
         let base = [pos.x, Fixed::ZERO, pos.y];
         let Some(center) = project(cam, view, base) else {
             continue;
@@ -655,6 +953,52 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
         let rp = radius_px(cam, view, base, radius);
         let grow = Fixed::ONE + (Fixed::ONE - t) * Fixed::from_ratio(3, 10);
         let alpha = (t * 220).to_int().clamp(0, 255) as u8;
+        if glitch {
+            // Screen fault: an expanding frame, scanlines and RGB-split edges.
+            let w = rp * grow;
+            let h = w * Fixed::from_ratio(7, 10);
+            let area = Rect::new(center.x - w, center.y - h, w * 2, h * 2);
+            p.border(
+                area,
+                Color { a: alpha, ..color },
+                Fixed::from_int(2),
+                Fixed::ZERO,
+            );
+            for i in 1..=3i32 {
+                let y = area.y + area.h * Fixed::from_int(i) / 4;
+                p.line(
+                    Point::new(area.x, y),
+                    Point::new(area.x + area.w, y),
+                    Color {
+                        a: alpha / 2,
+                        ..Color::rgb(220, 240, 255)
+                    },
+                    Fixed::ONE,
+                );
+            }
+            p.fill(
+                Rect::new(
+                    area.x - Fixed::from_int(3),
+                    area.y,
+                    Fixed::from_int(3),
+                    area.h,
+                ),
+                Color {
+                    a: alpha / 2,
+                    ..Color::rgb(255, 80, 80)
+                },
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(area.x + area.w, area.y, Fixed::from_int(3), area.h),
+                Color {
+                    a: alpha / 2,
+                    ..Color::rgb(80, 255, 255)
+                },
+                Fixed::ZERO,
+            );
+            continue;
+        }
         p.ring(
             center,
             rp * grow,
