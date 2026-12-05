@@ -36,6 +36,11 @@ pub fn proj_style(id: WeaponId) -> ProjStyle {
         WeaponId::KeyboardWarrior => ProjStyle::Keycap,
         WeaponId::CopyPaste => ProjStyle::Copy,
         WeaponId::Bsod => ProjStyle::Bsod,
+        WeaponId::TuiTuiTui => ProjStyle::TuiRing,
+        WeaponId::PoDing => ProjStyle::PoDing,
+        WeaponId::Regex => ProjStyle::Regex,
+        WeaponId::MergeConflict => ProjStyle::Merge,
+        WeaponId::CtrlF => ProjStyle::CtrlF,
         _ => ProjStyle::Bullet,
     }
 }
@@ -44,7 +49,8 @@ impl Sim {
     pub(crate) fn update_weapons(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
         let as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
-            .max(Fixed::from_ratio(1, 5));
+            .max(Fixed::from_ratio(1, 5))
+            * self.meme_as_mult();
         let range_bonus = Fixed::from_int(self.stat(Stat::Range));
         for slot in 0..self.weapons.len() {
             self.weapons[slot].cooldown -= dt;
@@ -52,11 +58,20 @@ impl Sim {
             if self.weapons[slot].cooldown > Fixed::ZERO {
                 continue;
             }
+            if !self.meme_can_attack() {
+                self.weapons[slot].cooldown = Fixed::ZERO;
+                continue;
+            }
             let id = self.weapons[slot].def;
             let tier = self.weapons[slot].tier;
             let def = id.def();
             let range = def.range + range_bonus;
-            let Some(ti) = self.nearest_enemy(px, py, range) else {
+            let ti = if id == WeaponId::CtrlF {
+                self.max_hp_enemy(px, py, range)
+            } else {
+                self.nearest_enemy(px, py, range)
+            };
+            let Some(ti) = ti else {
                 self.weapons[slot].cooldown = Fixed::ZERO;
                 continue;
             };
@@ -66,6 +81,9 @@ impl Sim {
             let cd = def.cooldown[(tier.saturating_sub(1) as usize).min(3)] / as_mult;
             self.weapons[slot].cooldown = cd;
             self.weapons[slot].cooldown_total = cd;
+            if self.meme_fire_special(id, tier, px, py, tx, ty) {
+                continue;
+            }
             if def.kind == WeaponKind::Melee {
                 self.weapons[slot].swing = Fixed::from_ratio(1, 4);
                 self.weapons[slot].swing_dir = -self.weapons[slot].swing_dir;
@@ -122,6 +140,7 @@ impl Sim {
         };
         let kind_pct = Fixed::from_int(self.stat(kind_stat)) / 100;
         let mut dmg = base * (Fixed::ONE + dmg_pct) * (Fixed::ONE + kind_pct);
+        dmg = dmg * self.meme_damage_mult();
         let crit_chance = BASE_CRIT + Fixed::from_int(self.stat(Stat::CritChance)) / 100;
         let crit = self.rng.chance(crit_chance);
         if crit {
@@ -209,7 +228,11 @@ impl Sim {
                 Fixed::ZERO
             };
             let a = aim + offset;
-            let (dmg, crit) = self.compute_hit(base, WeaponKind::Ranged, def.crit_mult);
+            let (mut dmg, crit) = self.compute_hit(base, WeaponKind::Ranged, def.crit_mult);
+            // 正则: 20% of matches fail and the shot whiffs.
+            if id == WeaponId::Regex && self.rng.chance(Fixed::from_ratio(1, 5)) {
+                dmg = Fixed::ZERO;
+            }
             self.projectiles.push(Projectile {
                 x: px + Fixed::cos_rad(a) * Fixed::from_int(20),
                 y: py + Fixed::sin_rad(a) * Fixed::from_int(20),
@@ -260,6 +283,11 @@ impl Sim {
             self.enemies[idx].uid,
             self.enemies[idx].kind.def().knockback_resist,
         );
+        let dmg = if self.is_vulnerable(uid) {
+            dmg * Fixed::from_ratio(5, 4)
+        } else {
+            dmg
+        };
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;

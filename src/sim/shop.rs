@@ -149,6 +149,7 @@ impl Sim {
             };
         }
         self.emit(SimEvent::ShopRerolled);
+        self.meme_on_reroll();
         true
     }
 
@@ -173,6 +174,7 @@ impl Sim {
         self.early_meme_done = false;
         self.undo_used = false;
         self.free_reroll_used = false;
+        self.meme_on_wave_start();
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true

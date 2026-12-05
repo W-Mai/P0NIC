@@ -187,3 +187,125 @@ pub const GEAR_BSOD: Phrase = Phrase::new(
     "Blue Screen: the enemy stops responding.",
     "蓝屏：敌人停止响应。",
 );
+
+// Meme gear copy, batch 2.
+pub const GEAR_TUI: Phrase = Phrase::new(
+    "Tui Tui Tui: the internet's exorcism shout; everything backs off.",
+    "退退退：全网驱邪喊话，全都给我退后。",
+);
+pub const GEAR_PODING: Phrase = Phrase::new(
+    "Break The Cauldron: a Nezha line; charge it with kills.",
+    "助我破鼎：哪吒台词，用击杀给它蓄力。",
+);
+pub const GEAR_REGEX: Phrase = Phrase::new(
+    "Regex: matches everything, except when it doesn't.",
+    "正则：匹配一切，除了匹配失败的时候。",
+);
+pub const GEAR_MERGE: Phrase = Phrase::new(
+    "Merge Conflict: one hit, two branches, no resolution.",
+    "合并冲突：一次命中，两个分支，无法解决。",
+);
+pub const GEAR_CTRLF: Phrase = Phrase::new(
+    "Ctrl+F: find the biggest problem on screen and highlight it.",
+    "Ctrl+F：找出屏幕上最大的问题并高亮。",
+);
+pub const GEAR_DROPDB: Phrase = Phrase::new(
+    "Drop & Run: rm -rf the arena, then run with half the loot.",
+    "删库跑路：rm -rf 全场，带走一半材料跑路。",
+);
+pub const GEAR_IFITRUNS: Phrase = Phrase::new(
+    "If It Runs: do not touch it; the streak is the build.",
+    "能跑就别动：别碰它，不受伤就在叠输出。",
+);
+pub const GEAR_SHIT: Phrase = Phrase::new(
+    "Legacy Heap: nobody knows why it explodes, it just does.",
+    "屎山：没人知道为什么炸，反正就是炸。",
+);
+pub const GEAR_P0: Phrase = Phrase::new(
+    "P0 Incident: everyone pages, everyone stuns.",
+    "P0 事故：全员被叫起来，全员眩晕。",
+);
+pub const GEAR_HOTFIX: Phrase = Phrase::new(
+    "Hotfix: patch prod directly, heal on hit.",
+    "热修复：直接线上打补丁，受伤即回血。",
+);
+pub const GEAR_BREAKPOINT: Phrase = Phrase::new(
+    "Breakpoint: the whole world pauses at line 15 and 30.",
+    "断点：第 15/30 秒，全世界暂停。",
+);
+pub const GEAR_ALTF4: Phrase = Phrase::new(
+    "Alt+F4: close the weak ones without saving.",
+    "Alt+F4：不保存直接关掉残血的。",
+);
+pub const GEAR_STACK: Phrase = Phrase::new(
+    "Stack Overflow: kills push frames until you get hit.",
+    "栈溢出：击杀一直压栈，受伤就清空。",
+);
+pub const GEAR_MEMLEAK: Phrase = Phrase::new(
+    "Memory Leak: grows all wave, never frees, drops less.",
+    "内存泄漏：整波只涨不释放，掉落变少。",
+);
+pub const GEAR_DEADLOCK: Phrase = Phrase::new(
+    "Deadlock: three threads waiting on each other, forever.",
+    "死锁：三个线程互相等待，永远不动。",
+);
+pub const GEAR_YOLO: Phrase = Phrase::new(
+    "YOLO Mode: push to prod on Friday, take the hit.",
+    "YOLO 模式：周五直接上生产，挨打也认。",
+);
+pub const GEAR_ACCEPTALL: Phrase = Phrase::new(
+    "Accept All: merge every suggestion without reading.",
+    "全部接受：不看内容全部合并。",
+);
+pub const GEAR_WOMM: Phrase = Phrase::new(
+    "Works On My Machine: the bug is someone else's now.",
+    "在我电脑上没问题：这 bug 现在是别人的了。",
+);
+pub const GEAR_WORKSMELL: Phrase = Phrase::new(
+    "Office Aura: the grind clings to you and slows them.",
+    "班味：班味缠身，靠近的敌人都被拖慢。",
+);
+pub const GEAR_CRYING: Phrase = Phrase::new(
+    "Already Crying: the lower the HP, the faster the tears.",
+    "你已急哭：血越少，手越快。",
+);
+pub const GEAR_HERETIC: Phrase = Phrase::new(
+    "Heretic Path: steal life, pay with your own cap.",
+    "邪修：吸别人的血，扣自己的上限。",
+);
+pub const GEAR_FRICTION: Phrase = Phrase::new(
+    "External Friction: your pain becomes their problem.",
+    "外耗：你的痛苦变成周围敌人的问题。",
+);
+pub const GEAR_CARDCHECK: Phrase = Phrase::new(
+    "Card Check: inspect one foe at the door each wave.",
+    "验牌：每波开局门口验一个敌人。",
+);
+pub const GEAR_LEISURELY: Phrase = Phrase::new(
+    "Unhurried: stand still, sip tea, hit harder.",
+    "从从容容：站着不动喝茶，输出更高。",
+);
+pub const GEAR_HURRIED: Phrase = Phrase::new(
+    "Scrambling: roll and crawl, dodge everything.",
+    "匆匆忙忙连滚带爬：连滚带爬，闪避拉满。",
+);
+pub const GEAR_GRACEFUL: Phrase = Phrase::new(
+    "Graceful: one dodge, double tempo for two seconds.",
+    "曼妙：一次闪避，两秒攻速翻倍。",
+);
+pub const GEAR_RESIGN: Phrase = Phrase::new(
+    "Quiet Quitting: present but offline; invulnerable, idle.",
+    "精神离职：人在工位心已离职，无敌但不出手。",
+);
+pub const GEAR_GOODS: Phrase = Phrase::new(
+    "Merch Drop: every reroll is a permanent pull.",
+    "谷子：每次刷新都是一次永久抽卡。",
+);
+pub const GEAR_OLDSELF: Phrase = Phrase::new(
+    "Old Self: level up and remember to heal.",
+    "老己：升级时记得抱抱自己回口血。",
+);
+pub const GEAR_CYBER: Phrase = Phrase::new(
+    "Cyber Ledger: unspent coins reconcile into damage.",
+    "赛博对账：没花的钱对账成永久伤害。",
+);

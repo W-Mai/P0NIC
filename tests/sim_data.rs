@@ -22,8 +22,8 @@ fn characters_consistent() {
 
 #[test]
 fn weapons_consistent_and_split() {
-    assert_eq!(WeaponId::COUNT, 27);
-    assert_eq!(WeaponId::ALL.len(), 27);
+    assert_eq!(WeaponId::COUNT, 32);
+    assert_eq!(WeaponId::ALL.len(), 32);
     let mut melee = 0;
     let mut ranged = 0;
     for (i, id) in WeaponId::ALL.iter().enumerate() {
@@ -42,14 +42,14 @@ fn weapons_consistent_and_split() {
             assert!(d.price[t] > 0);
         }
     }
-    assert_eq!(melee, 12);
-    assert_eq!(ranged, 15);
+    assert_eq!(melee, 13);
+    assert_eq!(ranged, 19);
 }
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 48);
-    assert_eq!(ItemId::ALL.len(), 48);
+    assert_eq!(ItemId::COUNT, 73);
+    assert_eq!(ItemId::ALL.len(), 73);
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();
@@ -144,5 +144,53 @@ fn meme_round_gear() {
         WeaponId::Bsod,
     ] {
         assert_eq!(id.def().kind, WeaponKind::Ranged);
+    }
+}
+
+#[test]
+fn meme_round2_gear() {
+    // Batch-2 attack styles: all five present.
+    for id in [
+        WeaponId::TuiTuiTui,
+        WeaponId::PoDing,
+        WeaponId::Regex,
+        WeaponId::MergeConflict,
+        WeaponId::CtrlF,
+    ] {
+        assert!(!id.def().name.0.is_empty() && !id.def().name.1.is_empty());
+    }
+    assert_eq!(WeaponId::Regex.def().pierce, 255);
+    // Batch-2 items: at least 16, each with a real effect and bilingual copy.
+    let batch2 = [
+        ItemId::DropDb,
+        ItemId::IfItRuns,
+        ItemId::ShitMountain,
+        ItemId::P0Incident,
+        ItemId::Hotfix,
+        ItemId::Breakpoint,
+        ItemId::AltF4,
+        ItemId::StackOverflow,
+        ItemId::MemLeak,
+        ItemId::Deadlock,
+        ItemId::Yolo,
+        ItemId::AcceptAll,
+        ItemId::WorksOnMyMachine,
+        ItemId::WorkSmell,
+        ItemId::AlreadyCrying,
+        ItemId::Heretic,
+        ItemId::ExternalFriction,
+        ItemId::CardCheck,
+        ItemId::Leisurely,
+        ItemId::Hurried,
+        ItemId::Graceful,
+        ItemId::MentalResign,
+        ItemId::Goods,
+        ItemId::OldSelf,
+        ItemId::CyberRecon,
+    ];
+    assert!(batch2.len() >= 16);
+    for id in batch2 {
+        assert_ne!(id.def().effect, ItemEffect::None);
+        assert!(!id.def().desc.0.is_empty() && !id.def().desc.1.is_empty());
     }
 }

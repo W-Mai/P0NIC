@@ -19,6 +19,8 @@ pub mod stats;
 pub mod upgrades;
 pub mod weapons;
 
+mod meme;
+
 #[cfg(test)]
 mod tests;
 
@@ -134,6 +136,24 @@ pub struct Sim {
     pub(crate) early_meme_done: bool,
     pub(crate) undo_used: bool,
     pub(crate) free_reroll_used: bool,
+    // --- meme round 2 state ---
+    pub(crate) streak_time: Fixed,
+    pub(crate) kill_stack: i32,
+    pub(crate) hotfix_cd: Fixed,
+    pub(crate) p0_timer: Fixed,
+    pub(crate) deadlock_timer: Fixed,
+    pub(crate) player_stun: Fixed,
+    pub(crate) grace_timer: Fixed,
+    pub(crate) idle_time: Fixed,
+    pub(crate) resign_timer: Fixed,
+    pub(crate) perm_damage: i32,
+    pub(crate) charge_kills: i32,
+    pub(crate) dropdb_done: bool,
+    pub(crate) breakpoint_mask: u8,
+    pub(crate) cardcheck_done: bool,
+    pub(crate) accept_done: bool,
+    pub(crate) vulnerable_uids: [u32; 8],
+    pub(crate) vuln_n: usize,
 }
 
 impl Sim {
@@ -190,6 +210,23 @@ impl Sim {
             early_meme_done: false,
             undo_used: false,
             free_reroll_used: false,
+            streak_time: Fixed::ZERO,
+            kill_stack: 0,
+            hotfix_cd: Fixed::ZERO,
+            p0_timer: Fixed::ZERO,
+            deadlock_timer: Fixed::ZERO,
+            player_stun: Fixed::ZERO,
+            grace_timer: Fixed::ZERO,
+            idle_time: Fixed::ZERO,
+            resign_timer: Fixed::ZERO,
+            perm_damage: 0,
+            charge_kills: 0,
+            dropdb_done: false,
+            breakpoint_mask: 0,
+            cardcheck_done: false,
+            accept_done: false,
+            vulnerable_uids: [0; 8],
+            vuln_n: 0,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -209,6 +246,7 @@ impl Sim {
         self.time += dt;
         self.wave_time += dt;
         self.update_player(dt, input);
+        self.meme_tick(dt);
         self.update_weapons(dt);
         self.update_projectiles(dt);
         self.update_enemies(dt);
@@ -393,6 +431,7 @@ impl Sim {
             self.emit(SimEvent::LevelUp {
                 level: self.player.level,
             });
+            self.meme_on_levelup();
         }
     }
 
@@ -401,12 +440,23 @@ impl Sim {
         if !self.player.alive || self.player.invuln > Fixed::ZERO || amount <= Fixed::ZERO {
             return;
         }
-        let dodge = (Fixed::from_int(self.stat(Stat::Dodge)) / 100).min(DODGE_CAP);
+        let amount = if self.has_effect(ItemEffect::Yolo) {
+            amount * Fixed::from_ratio(13, 10)
+        } else {
+            amount
+        };
+        let mut dodge = (Fixed::from_int(self.stat(Stat::Dodge)) / 100).min(DODGE_CAP);
+        if self.has_effect(ItemEffect::Hurried)
+            && (self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO)
+        {
+            dodge = (dodge + Fixed::from_ratio(15, 100)).min(DODGE_CAP);
+        }
         if dodge > Fixed::ZERO && self.rng.chance(dodge) {
             self.emit(SimEvent::PlayerDodged {
                 x: self.player.x,
                 y: self.player.y,
             });
+            self.meme_on_dodge();
             if self.has_effect(ItemEffect::DodgeBlast) {
                 let (px, py) = (self.player.x, self.player.y);
                 self.explode(px, py, Fixed::from_int(80), Fixed::from_int(12), None);
@@ -433,6 +483,7 @@ impl Sim {
             let (px, py) = (self.player.x, self.player.y);
             self.thorns_burst(px, py);
         }
+        self.meme_on_hurt(dmg);
     }
 
     fn thorns_burst(&mut self, x: Fixed, y: Fixed) {
@@ -542,6 +593,11 @@ impl Sim {
             self.enemies[idx].y,
             self.enemies[idx].uid,
         );
+        let dmg = if self.is_vulnerable(uid) {
+            dmg * Fixed::from_ratio(5, 4)
+        } else {
+            dmg
+        };
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
@@ -558,6 +614,7 @@ impl Sim {
     // ---- wave flow ------------------------------------------------------
 
     fn end_wave(&mut self) {
+        self.meme_on_wave_end();
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
         self.enemies.clear();
         self.boss_uid = None;

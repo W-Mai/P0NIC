@@ -24,6 +24,12 @@ pub enum ProjStyle {
     Keycap,
     Copy,
     Bsod,
+    // --- meme round 2 ---
+    TuiRing,
+    PoDing,
+    Regex,
+    Merge,
+    CtrlF,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -115,6 +121,9 @@ impl Sim {
                         self.projectiles[i].last_hit = uid;
                         self.projectiles[i].hit_count =
                             self.projectiles[i].hit_count.saturating_add(1);
+                        if self.projectiles[i].style == ProjStyle::Merge {
+                            self.spawn_merge_children(x, y, damage);
+                        }
                         if explosion > Fixed::ZERO {
                             removed = true;
                             break;

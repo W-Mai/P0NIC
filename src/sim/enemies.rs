@@ -151,6 +151,25 @@ impl Sim {
             }
             let kind = self.enemies[i].kind;
             let def = kind.def();
+            // 班味: the grind slows foes that close in.
+            if self.has_effect(crate::data::ItemEffect::WorkSmell)
+                && dist(
+                    self.player.x,
+                    self.player.y,
+                    self.enemies[i].x,
+                    self.enemies[i].y,
+                ) < Fixed::from_int(150)
+            {
+                self.enemies[i].chill = self.enemies[i].chill.max(Fixed::HALF);
+            }
+            // Alt+F4: execute weakened normal foes.
+            if self.has_effect(crate::data::ItemEffect::AltF4)
+                && !def.boss
+                && !self.enemies[i].elite
+                && self.enemies[i].hp < self.enemies[i].max_hp * Fixed::from_ratio(15, 100)
+            {
+                self.enemies[i].hp = Fixed::ZERO;
+            }
             let speed = def.speed
                 * if self.enemies[i].chill > Fixed::ZERO {
                     Fixed::HALF
@@ -665,7 +684,12 @@ impl Sim {
                 if self.boss_uid == Some(uid) {
                     self.boss_uid = None;
                 }
-                self.drop_loot(kind, x, y, elite);
+                if !(self.has_effect(crate::data::ItemEffect::MemLeak)
+                    && self.rng.chance(Fixed::HALF))
+                {
+                    self.drop_loot(kind, x, y, elite);
+                }
+                self.meme_on_kill(x, y);
                 if def.behavior == EnemyBehavior::Splitter && radius > Fixed::from_int(10) {
                     for _ in 0..2 {
                         let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
