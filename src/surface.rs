@@ -8,10 +8,14 @@
 //! physical size, and nearest-neighbour upscales each damaged region into the
 //! inner surface before it presents.
 //!
-//! Two independent knobs:
+//! Three independent knobs:
 //!
 //! * `divisor` — internal physical pixels per output pixel along each axis
 //!   (`1` keeps the inner framebuffer, `2` renders a quarter of the pixels).
+//! * a fixed internal size ([`ScaledSurface::with_internal_size`]) — render
+//!   into exactly that framebuffer whatever the window is, upscaled to the
+//!   window with nearest-neighbour sampling. The ratio may be fractional, and
+//!   a window resize leaves the internal resolution alone.
 //! * `logical` — the layout size the UI is authored against. Overriding it
 //!   makes the UI more compact without touching the framebuffer.
 
@@ -27,10 +31,20 @@ pub struct ScaledSurface<S> {
     inner: S,
     divisor: u16,
     logical: Option<(u16, u16)>,
-    /// Internal framebuffer; empty while `divisor == 1`, which borrows the inner one.
+    /// Internal framebuffer size that does not follow the window.
+    fixed: Option<(u16, u16)>,
+    /// Whether the inner framebuffer is handed to the framework unchanged.
+    passthrough: bool,
+    /// Internal framebuffer; empty while `passthrough`.
     buf: Vec<u8>,
     /// One upscaled output row, reused across rows and frames.
     row: Vec<u8>,
+    /// Output column to internal column, and the first output column of each
+    /// internal column. Both are rebuilt only when the geometry changes.
+    xmap: Vec<u16>,
+    ymap: Vec<u16>,
+    xfirst: Vec<u16>,
+    yfirst: Vec<u16>,
     width: u16,
     height: u16,
     out_width: u16,
@@ -54,8 +68,14 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             inner,
             divisor,
             logical,
+            fixed: None,
+            passthrough: false,
             buf: Vec::new(),
             row: Vec::new(),
+            xmap: Vec::new(),
+            ymap: Vec::new(),
+            xfirst: Vec::new(),
+            yfirst: Vec::new(),
             width: 0,
             height: 0,
             out_width: 0,
@@ -66,12 +86,42 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         surface
     }
 
+    /// Render into exactly `width` x `height` physical pixels and upscale to
+    /// the window, whatever size the window is or becomes. Overrides `divisor`.
+    pub fn with_internal_size(mut self, width: u16, height: u16) -> Self {
+        self.fixed = Some((width.max(1), height.max(1)));
+        self.resync();
+        self
+    }
+
     /// Internal physical size, and the output size it presents to.
     pub fn sizes(&self) -> ((u16, u16), (u16, u16)) {
         ((self.width, self.height), (self.out_width, self.out_height))
     }
 
-    /// Re-derive the internal geometry after the inner surface resized.
+    /// Whether the inner framebuffer is used directly, without a copy.
+    pub fn is_passthrough(&self) -> bool {
+        self.passthrough
+    }
+
+    /// Output pixels per internal pixel along each axis.
+    pub fn upscale(&self) -> (Fixed, Fixed) {
+        (
+            Fixed::from_ratio(i32::from(self.out_width), i32::from(self.width.max(1))),
+            Fixed::from_ratio(i32::from(self.out_height), i32::from(self.height.max(1))),
+        )
+    }
+
+    /// Drop the cached geometry so the next `sync` rebuilds it.
+    fn resync(&mut self) {
+        self.out_width = 0;
+        self.out_height = 0;
+        self.inner_logical = (0, 0);
+        self.sync();
+    }
+
+    /// Re-derive the internal geometry after the inner surface resized. A
+    /// fixed internal size survives the resize; only the sampling maps change.
     fn sync(&mut self) {
         let (ow, oh) = self.inner.physical_size();
         let (ow, oh) = (
@@ -84,21 +134,28 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         {
             return;
         }
-        let (w, h) = if self.divisor == 1 {
-            (ow, oh)
-        } else {
-            (
+        let (w, h) = match self.fixed {
+            Some((fixed_w, fixed_h)) => (fixed_w, fixed_h),
+            None if self.divisor == 1 => (ow, oh),
+            None => (
                 ow.div_ceil(self.divisor).max(1),
                 oh.div_ceil(self.divisor).max(1),
-            )
+            ),
         };
-        let len = usize::from(w) * usize::from(h) * 4;
-        self.buf.clear();
-        self.buf.resize(len, 0);
+        let passthrough = (w, h) == (ow, oh);
+        if passthrough {
+            self.buf = Vec::new();
+        } else {
+            self.buf.clear();
+            self.buf.resize(usize::from(w) * usize::from(h) * 4, 0);
+        }
         self.row.clear();
         self.row.resize(usize::from(ow) * 4, 0);
+        build_axis(ow, w, &mut self.xmap, &mut self.xfirst);
+        build_axis(oh, h, &mut self.ymap, &mut self.yfirst);
         self.width = w;
         self.height = h;
+        self.passthrough = passthrough;
         self.out_width = ow;
         self.out_height = oh;
         self.inner_logical = (info.width, info.height);
@@ -174,11 +231,10 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), mirui::render::RenderError> {
-        if self.divisor == 1 {
+        self.sync();
+        if self.passthrough {
             return self.inner.flush(area);
         }
-        self.sync();
-        let d = self.divisor;
         let x0 = area.x().min(self.width);
         let y0 = area.y().min(self.height);
         let x1 = area.right().min(self.width);
@@ -186,10 +242,10 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
         if x1 <= x0 || y1 <= y0 {
             return Ok(());
         }
-        let ox0 = x0 * d;
-        let oy0 = y0 * d;
-        let ox1 = (x1 * d).min(self.out_width);
-        let oy1 = (y1 * d).min(self.out_height);
+        let ox0 = self.xfirst[usize::from(x0)];
+        let ox1 = self.xfirst[usize::from(x1)];
+        let oy0 = self.yfirst[usize::from(y0)];
+        let oy1 = self.yfirst[usize::from(y1)];
         if ox1 <= ox0 || oy1 <= oy0 {
             return Ok(());
         }
@@ -200,28 +256,25 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
             let in_stride = usize::from(self.width) * 4;
             let out_stride = usize::from(self.out_width) * 4;
             let row_bytes = usize::from(ox1 - ox0) * 4;
-            let repeat = usize::from(d);
-            for iy in y0..y1 {
-                let src_start = usize::from(iy) * in_stride + usize::from(x0) * 4;
-                let src_end = usize::from(iy) * in_stride + usize::from(x1) * 4;
-                let mut written = 0;
-                for px in self.buf[src_start..src_end].as_chunks::<4>().0 {
-                    for _ in 0..repeat {
-                        if written + 4 > row_bytes {
-                            break;
-                        }
-                        self.row[written..written + 4].copy_from_slice(px);
-                        written += 4;
+            let mut built: Option<u16> = None;
+            for oy in oy0..oy1 {
+                let iy = self.ymap[usize::from(oy)];
+                if built != Some(iy) {
+                    let source = usize::from(iy) * in_stride;
+                    let src = &self.buf[source..source + in_stride];
+                    for (offset, px) in self.row[..row_bytes]
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .enumerate()
+                    {
+                        let ix = usize::from(self.xmap[usize::from(ox0) + offset]);
+                        px.copy_from_slice(&src[ix * 4..ix * 4 + 4]);
                     }
-                    if written >= row_bytes {
-                        break;
-                    }
+                    built = Some(iy);
                 }
-                let first = usize::from(iy) * repeat;
-                for oy in first..(first + repeat).min(usize::from(oy1)) {
-                    let start = oy * out_stride + usize::from(ox0) * 4;
-                    dst[start..start + row_bytes].copy_from_slice(&self.row[..row_bytes]);
-                }
+                let start = usize::from(oy) * out_stride + usize::from(ox0) * 4;
+                dst[start..start + row_bytes].copy_from_slice(&self.row[..row_bytes]);
             }
         }
         let Some(rect) = PhysicalRect::new(ox0, oy0, ox1 - ox0, oy1 - oy0) else {
@@ -293,7 +346,8 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
 
 impl<S: FramebufferAccess> FramebufferAccess for ScaledSurface<S> {
     fn framebuffer(&mut self) -> Texture<'_> {
-        if self.divisor == 1 {
+        self.sync();
+        if self.passthrough {
             return self.inner.framebuffer();
         }
         Texture::new(
@@ -306,12 +360,31 @@ impl<S: FramebufferAccess> FramebufferAccess for ScaledSurface<S> {
     }
 }
 
+/// Nearest-neighbour sampling of `inner` output pixels over `outer` output
+/// pixels, plus the first output pixel that maps to each internal pixel.
+fn build_axis(outer: u16, inner: u16, map: &mut Vec<u16>, first: &mut Vec<u16>) {
+    map.clear();
+    map.reserve(usize::from(outer));
+    for index in 0..outer {
+        map.push((u32::from(index) * u32::from(inner) / u32::from(outer)) as u16);
+    }
+    first.clear();
+    first.reserve(usize::from(inner) + 1);
+    let mut next = 0usize;
+    for index in 0..=inner {
+        while next < map.len() && usize::from(map[next]) < usize::from(index) {
+            next += 1;
+        }
+        first.push(next as u16);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use mirui::surface::PointerKind;
     use mirui::surface::framebuf::FramebufSurface;
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     type Seen = Rc<RefCell<Vec<u8>>>;
@@ -430,7 +503,7 @@ mod tests {
     }
 
     #[test]
-    fn uneven_divisor_clips_the_last_output_column() {
+    fn uneven_divisor_samples_nearest_neighbour() {
         let seen = Seen::default();
         let mut surface = ScaledSurface::new(inner(10, 4, Fixed::ONE, Rc::clone(&seen)), 3, None);
         assert_eq!(surface.sizes(), ((4, 2), (10, 4)));
@@ -444,9 +517,130 @@ mod tests {
         assert_eq!(out.len(), 10 * 4 * 4);
         for y in 0..4usize {
             for x in 0..10usize {
-                let source = (y / 3).min(1) * 4 + (x / 3).min(3);
+                let source = (y * 2 / 4) * 4 + (x * 4 / 10);
                 assert_eq!(out[(y * 10 + x) * 4], source as u8, "pixel {x},{y}");
             }
         }
+    }
+    /// A surface whose physical size the test can change, to exercise resizes.
+    struct Resizable {
+        size: Rc<Cell<(u16, u16)>>,
+        buf: Vec<u8>,
+        seen: Seen,
+    }
+
+    impl mirui::core::cache::InspectCaches for Resizable {}
+
+    impl Surface for Resizable {
+        fn display_info(&self) -> DisplayInfo {
+            let (width, height) = self.size.get();
+            DisplayInfo {
+                width,
+                height,
+                scale: Fixed::ONE,
+                format: ColorFormat::RGBA8888,
+            }
+        }
+
+        fn physical_size(&self) -> (u32, u32) {
+            let (width, height) = self.size.get();
+            (u32::from(width), u32::from(height))
+        }
+
+        fn flush(&mut self, _area: PhysicalRect) -> Result<(), mirui::render::RenderError> {
+            *self.seen.borrow_mut() = self.buf.clone();
+            Ok(())
+        }
+
+        fn poll_event(&mut self) -> Option<InputEvent> {
+            None
+        }
+    }
+
+    impl FramebufferAccess for Resizable {
+        fn framebuffer(&mut self) -> Texture<'_> {
+            let (width, height) = self.size.get();
+            let needed = usize::from(width) * usize::from(height) * 4;
+            if self.buf.len() != needed {
+                self.buf.resize(needed, 0);
+            }
+            Texture::new(&mut self.buf, width, height, ColorFormat::RGBA8888)
+                .expect("test framebuffer")
+        }
+    }
+
+    #[test]
+    fn fixed_internal_size_samples_nearest_neighbour() {
+        let seen = Seen::default();
+        let mut surface = ScaledSurface::new(inner(10, 4, Fixed::ONE, Rc::clone(&seen)), 1, None)
+            .with_internal_size(3, 2);
+        assert_eq!(surface.sizes(), ((3, 2), (10, 4)));
+        paint_internal(&mut surface, |index, px| {
+            px.copy_from_slice(&[index as u8, 0, 0, 255]);
+        });
+        surface
+            .flush(PhysicalRect::new(0, 0, 3, 2).expect("rect"))
+            .expect("flush");
+        let out = seen.borrow();
+        let mut sampled = [false; 6];
+        for y in 0..4usize {
+            for x in 0..10usize {
+                let value = usize::from(out[(y * 10 + x) * 4]);
+                assert!(value < 6, "pixel {x},{y} came from {value}");
+                sampled[value] = true;
+            }
+        }
+        assert!(
+            sampled.iter().all(|hit| *hit),
+            "every internal pixel is sampled"
+        );
+        assert_eq!(out[0], 0, "top-left corner");
+        assert_eq!(out[(3 * 10 + 9) * 4], 5, "bottom-right corner");
+    }
+
+    #[test]
+    fn fixed_internal_size_survives_a_window_resize() {
+        let seen = Seen::default();
+        let size = Rc::new(Cell::new((10u16, 4u16)));
+        let inner = Resizable {
+            size: Rc::clone(&size),
+            buf: Vec::new(),
+            seen: Rc::clone(&seen),
+        };
+        let mut surface = ScaledSurface::new(inner, 1, None).with_internal_size(3, 2);
+        assert_eq!(surface.sizes(), ((3, 2), (10, 4)));
+        size.set((20, 8));
+        surface.sync();
+        assert_eq!(surface.sizes(), ((3, 2), (20, 8)), "internal size is fixed");
+        paint_internal(&mut surface, |index, px| {
+            px.copy_from_slice(&[index as u8, 0, 0, 255]);
+        });
+        surface
+            .flush(PhysicalRect::new(0, 0, 3, 2).expect("rect"))
+            .expect("flush");
+        let out = seen.borrow();
+        assert_eq!(out.len(), 20 * 8 * 4);
+        for y in 0..8usize {
+            for x in 0..20usize {
+                let value = usize::from(out[(y * 20 + x) * 4]);
+                assert!(value < 6, "pixel {x},{y} came from {value}");
+            }
+        }
+        assert_eq!(out[0], 0, "top-left corner");
+        assert_eq!(out[(7 * 20 + 19) * 4], 5, "bottom-right corner");
+    }
+
+    #[test]
+    fn fixed_size_equal_to_the_window_is_passthrough() {
+        let seen = Seen::default();
+        let mut surface = ScaledSurface::new(inner(8, 4, Fixed::ONE, Rc::clone(&seen)), 1, None)
+            .with_internal_size(8, 4);
+        assert!(surface.is_passthrough());
+        assert_eq!(surface.upscale(), (Fixed::ONE, Fixed::ONE));
+        paint_internal(&mut surface, |_, px| px.copy_from_slice(&[9, 9, 9, 255]));
+        surface
+            .flush(PhysicalRect::new(0, 0, 8, 4).expect("rect"))
+            .expect("flush");
+        assert_eq!(seen.borrow()[..4], [9, 9, 9, 255]);
     }
 }

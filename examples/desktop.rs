@@ -1,18 +1,13 @@
 //! Desktop entry: SDL surface + the shared install() + run loop.
 //!
-//! Options (all optional):
-//!   --auto              hand the run to the built-in bot
-//!   --size <W>x<H>      window size in logical pixels (default 1280x720)
-//!   --scale <N>         rasterize at 1/N of the window's physical resolution (default: the display's HiDPI factor)
-//!   --logical <W>x<H>   lay the UI out against this logical size
-//!   --no-vsync          do not block on the display refresh
-//!   --fps <N>           cap the tick rate at N frames per second
-//!
-//! `--scale` shrinks the framebuffer the software rasterizer fills, which is
-//! what the frame time follows; `--logical` only changes how compact the UI is.
+//! `--res` / `--res-preset` pick the internal render resolution; the frame is
+//! upscaled to the window with nearest-neighbour sampling. `--scale` does the
+//! same thing as a divisor of the window size, and `--logical` only changes
+//! how compact the UI is.
 
 use mirui::app::plugins::FrameRateCapPlugin;
 use mirui::prelude::App;
+use mirui::surface::Surface;
 use mirui::surface::sdl::SdlSurface;
 use potato_bro::data::WeaponId;
 use potato_bro::install_with_storage;
@@ -20,14 +15,38 @@ use potato_bro::model::Autoplay;
 use potato_bro::save;
 use potato_bro::surface::ScaledSurface;
 
-const USAGE: &str =
-    "usage: desktop [--auto] [--size WxH] [--scale N] [--logical WxH] [--no-vsync] [--fps N]";
+const USAGE: &str = "\
+usage: desktop [options]
+
+  --auto                hand the run to the built-in bot
+  --size <W>x<H>        window size in logical pixels (default 1280x720)
+  --res <W>x<H>         internal render resolution, upscaled to the window
+                        (e.g. 960x540); keep the window's aspect or it stretches
+  --res-preset <name>   internal render resolution by name: native (the
+                        window's physical size), 1440p, 1080p, 720p, 540p;
+                        the width follows the window's aspect
+  --scale <N>           rasterize at 1/N of the window's physical resolution
+                        (default: the display's HiDPI factor)
+  --logical <W>x<H>     lay the UI out against this logical size
+  --no-vsync            do not block on the display refresh
+  --fps <N>             cap the tick rate at N frames per second
+
+--res and --res-preset are mutually exclusive; both override --scale.";
+
+const PRESETS: [(&str, u16); 4] = [
+    ("1440p", 1440),
+    ("1080p", 1080),
+    ("720p", 720),
+    ("540p", 540),
+];
 
 struct Options {
     auto: bool,
     size: (u16, u16),
     scale: u16,
     logical: Option<(u16, u16)>,
+    res: Option<(u16, u16)>,
+    res_preset: Option<String>,
     vsync: bool,
     fps: Option<u32>,
 }
@@ -43,6 +62,8 @@ fn parse_options() -> Options {
         size: (1280, 720),
         scale: 0,
         logical: None,
+        res: None,
+        res_preset: None,
         vsync: true,
         fps: None,
     };
@@ -75,6 +96,21 @@ fn parse_options() -> Options {
                     std::process::exit(2);
                 }));
             }
+            "--res" => {
+                let text = value("--res");
+                options.res = Some(parse_pair(&text).unwrap_or_else(|| {
+                    eprintln!("{USAGE}\nbad --res {text}");
+                    std::process::exit(2);
+                }));
+            }
+            "--res-preset" => {
+                let text = value("--res-preset");
+                if text != "native" && !PRESETS.iter().any(|(name, _)| *name == text) {
+                    eprintln!("{USAGE}\nunknown --res-preset {text}");
+                    std::process::exit(2);
+                }
+                options.res_preset = Some(text);
+            }
             "--scale" => {
                 let text = value("--scale");
                 options.scale = text
@@ -101,18 +137,60 @@ fn parse_options() -> Options {
             }
         }
     }
+    if options.res.is_some() && options.res_preset.is_some() {
+        eprintln!("{USAGE}\n--res and --res-preset cannot be combined");
+        std::process::exit(2);
+    }
     options
+}
+
+/// The internal framebuffer size, or `None` for the window's own resolution.
+fn internal_size(options: &Options, window: (u16, u16)) -> Option<(u16, u16)> {
+    if let Some(size) = options.res {
+        return Some((size.0.max(1), size.1.max(1)));
+    }
+    let preset = options.res_preset.as_deref()?;
+    if preset == "native" {
+        return None;
+    }
+    let height = PRESETS
+        .iter()
+        .find(|(name, _)| *name == preset)
+        .map(|(_, height)| *height)?;
+    // Keep the window's aspect so the upscaled frame is not stretched, and
+    // never ask for more pixels than the window has.
+    let height = height.min(window.1).max(1);
+    let width = (u32::from(height) * u32::from(window.0) / u32::from(window.1.max(1))).max(1);
+    Some((u16::try_from(width).unwrap_or(u16::MAX), height))
 }
 
 fn main() {
     let options = parse_options();
     let sdl =
         SdlSurface::new_with_vsync("potato-bro", options.size.0, options.size.1, options.vsync);
+    let (window_width, window_height) = sdl.physical_size();
+    let window = (
+        u16::try_from(window_width).unwrap_or(u16::MAX),
+        u16::try_from(window_height).unwrap_or(u16::MAX),
+    );
     let surface = ScaledSurface::new(sdl, options.scale, options.logical);
+    let surface = match internal_size(&options, window) {
+        Some((width, height)) => surface.with_internal_size(width, height),
+        None => surface,
+    };
     let ((in_w, in_h), (out_w, out_h)) = surface.sizes();
+    let (upscale_x, upscale_y) = surface.upscale();
     println!(
-        "potato-bro: window {out_w}x{out_h} physical, rendering {in_w}x{in_h}, vsync {}, cap {:?}",
-        options.vsync, options.fps
+        "potato-bro: window {out_w}x{out_h} physical, rendering {in_w}x{in_h} (x{:.2} by x{:.2} upscale{}), vsync {}, fps cap {:?}",
+        upscale_x.to_f32(),
+        upscale_y.to_f32(),
+        if surface.is_passthrough() {
+            ", direct"
+        } else {
+            ""
+        },
+        options.vsync,
+        options.fps
     );
     let mut app = App::new(surface);
     let game = install_with_storage(&mut app, save::open_storage());
