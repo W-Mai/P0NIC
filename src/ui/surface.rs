@@ -278,7 +278,29 @@ pub(super) fn stroke(
     });
 }
 
-pub(super) fn line(
+/// Linear-alpha fill for the backdrop layers only: `opa: 255` stops the
+/// renderer folding the colour alpha into itself a second time, so a wash of
+/// `a` lands at `a`, not `a * a / 255`. Surface skins keep [`fill`] / [`line`]
+/// / [`stroke`], whose squared alpha they were tuned against.
+fn fill_linear(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    area: Rect,
+    color: Color,
+    radius: Fixed,
+) {
+    paint.draw(&DrawCommand::Fill {
+        area,
+        transform,
+        quad: None,
+        color,
+        radius,
+        opa: 255,
+    });
+}
+
+/// Linear-alpha stroke for the backdrop grid. See [`fill_linear`].
+fn line_linear(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
     p1: Point,
@@ -292,7 +314,7 @@ pub(super) fn line(
         transform,
         color,
         width,
-        opa: color.a,
+        opa: 255,
     });
 }
 
@@ -499,7 +521,18 @@ thread_local! {
 /// Largest glow layer, as a percentage of the frame. The baked texture covers
 /// exactly this rect at `grow == 100`; breathing scales the blit around it.
 const GLOW_PERCENT: i32 = 62;
-const GLOW_WASHES: [(i32, u8); 4] = [(62, 7), (48, 9), (36, 11), (24, 13)];
+/// Eight thin washes instead of four thick ones: with linear alpha each step
+/// adds ~1/255, so the halo reads as a soft bloom without concentric banding.
+const GLOW_WASHES: [(i32, u8); 8] = [
+    (62, 3),
+    (54, 4),
+    (46, 5),
+    (38, 6),
+    (30, 7),
+    (22, 8),
+    (14, 9),
+    (8, 10),
+];
 const VIGNETTE_BANDS: i32 = 5;
 /// The light shaft: five fixed bands, each `SHAFT_WIDTH` wide, that slide
 /// across the frame together.
@@ -507,13 +540,12 @@ const SHAFT_BANDS: [(i32, u8); 5] = [(0, 4), (40, 6), (90, 8), (150, 6), (220, 4
 const SHAFT_WIDTH: i32 = 40;
 const SHAFT_SPAN: i32 = 260;
 
-/// The alpha a wash of `a` actually lands at. [`fill`] and [`line`] pass
-/// `opa: color.a`, and the renderer folds `opa` into the colour's alpha, so a
-/// wash is drawn at `a * a / 255` — which is why the faint washes here are
-/// fainter still. Baking has to use the same number or the cached layers come
-/// out stronger than the live ones they replace.
+/// The alpha a wash of `a` actually lands at. The backdrop draws with
+/// [`fill_linear`] / [`line_linear`] (`opa: 255`), so a wash lands at `a`
+/// itself. Baking has to use the same number or the cached layers come out
+/// stronger than the live ones they replace.
 fn wash_alpha(a: u8) -> u8 {
-    ((u16::from(a) * u16::from(a)) / 255) as u8
+    a
 }
 
 /// A baked backdrop layer. `Blank` means it rasterised to nothing visible, so
@@ -813,7 +845,7 @@ pub fn paint_backdrop(
         view.x + Fixed::from_int(view.w.to_int() % STEP / 2) + drift_x - Fixed::from_int(STEP);
     while x <= view.x + view.w + Fixed::from_int(STEP) {
         let far = ((x - cx).abs() / (view.w / 2)).to_int().clamp(0, 100);
-        line(
+        line_linear(
             &mut *paint,
             transform,
             Point::new(x, view.y),
@@ -827,7 +859,7 @@ pub fn paint_backdrop(
         view.y + Fixed::from_int(view.h.to_int() % STEP / 2) + drift_y - Fixed::from_int(STEP);
     while y <= view.y + view.h + Fixed::from_int(STEP) {
         let far = ((y - cy).abs() / (view.h / 2)).to_int().clamp(0, 100);
-        line(
+        line_linear(
             &mut *paint,
             transform,
             Point::new(view.x, y),
@@ -849,7 +881,7 @@ pub fn paint_backdrop(
                 let p = Fixed::from_int(percent) * grow / Fixed::from_int(100);
                 let w = view.w * p / Fixed::from_int(100);
                 let h = view.h * p / Fixed::from_int(100);
-                fill(
+                fill_linear(
                     &mut *paint,
                     transform,
                     Rect::new(gx - w / 2, gy - h / 2, w, h),
@@ -892,7 +924,7 @@ pub fn paint_backdrop(
         let a = (Fixed::from_int(80) + twinkle * Fixed::from_int(50))
             .to_int()
             .clamp(20, 140) as u8;
-        fill(
+        fill_linear(
             &mut *paint,
             transform,
             Rect::new(ex, ey, size, size),
@@ -906,7 +938,7 @@ pub fn paint_backdrop(
     let sx = view.x - Fixed::from_int(260) + (view.w + Fixed::from_int(520)) * sweep;
     if !blit_shafts(&mut *paint, transform, view, warm, sx) {
         for (offset, a) in SHAFT_BANDS {
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(
@@ -927,28 +959,28 @@ pub fn paint_backdrop(
         for band in 0..VIGNETTE_BANDS {
             let thickness = Fixed::from_int(band * 22 + 14);
             let shade = Color::rgba(0, 0, 0, (10 + band * 7) as u8);
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(view.x, view.y, view.w, thickness),
                 shade,
                 Fixed::ZERO,
             );
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(view.x, view.y + view.h - thickness, view.w, thickness),
                 shade,
                 Fixed::ZERO,
             );
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(view.x, view.y, thickness, view.h),
                 shade,
                 Fixed::ZERO,
             );
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(view.x + view.w - thickness, view.y, thickness, view.h),

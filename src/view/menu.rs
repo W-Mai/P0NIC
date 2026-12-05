@@ -247,6 +247,32 @@ const SLOTS: [Slot; SLOT_COUNT] = [
     },
 ];
 
+/// Where the cast stands once the records panel joins the page: four heroes
+/// and all six memes in the free bands beside and above the panels, so nothing
+/// hides behind the records. `None` drops the slot while records are up.
+const RECORDS_HOMES: [Option<[i32; 2]>; SLOT_COUNT] = [
+    Some([-150, -10]), // Allrounder
+    Some([-120, 45]),  // Mage
+    None,              // Ranger
+    None,              // Tank
+    None,              // Healer
+    Some([150, -10]),  // Warrior
+    Some([120, 45]),   // Assassin
+    None,              // Hunter
+    None,              // Guardian
+    None,              // Engineer
+    None,              // Chaser
+    None,              // Wraith
+    None,              // Exploder
+    None,              // Tyrant
+    Some([-95, -45]),  // Hakimi
+    Some([95, -45]),   // MaoDie
+    Some([-150, 60]),  // MilkFrog
+    Some([160, 60]),   // Capybara
+    Some([-110, 80]),  // Malou
+    Some([110, 80]),   // Mambo
+];
+
 /// Everything the stage draws from: the camera, the layout in use and the eased
 /// per-slot state. Written once per tick by [`reconcile`] and read by the member
 /// visuals and the shadow view, so both always agree.
@@ -258,6 +284,7 @@ struct Cast {
     /// How much of the layout's depth the viewport can show, at most one.
     depth_fit: Fixed,
     compact: bool,
+    records: bool,
     /// Slots currently on stage.
     live: [bool; SLOT_COUNT],
     /// Eased facing per slot, in sim radians (0 = +x, 90 degrees = +z).
@@ -281,6 +308,7 @@ impl Cast {
             frame_scale: Fixed::ONE,
             depth_fit: Fixed::ONE,
             compact: false,
+            records: false,
             live: [false; SLOT_COUNT],
             facing: [Fixed::ZERO; SLOT_COUNT],
             recoil: [[Fixed::ZERO; 2]; SLOT_COUNT],
@@ -297,12 +325,14 @@ impl Cast {
         pointer: [Fixed; 2],
         present: bool,
         on_title: bool,
+        records: bool,
     ) -> [bool; SLOT_COUNT] {
         let dt = clock_ms.saturating_sub(self.last_ms).min(64) as i32;
         self.last_ms = clock_ms;
         let (width, height, frame_scale) = frame_of(rect);
         self.frame_scale = frame_scale;
         self.compact = is_compact(rect.w);
+        self.records = records;
         // The integer-resolution frame may be larger than the surface, so the
         // camera frames the part of it that can actually be seen.
         let visible = (
@@ -318,7 +348,7 @@ impl Cast {
         let mut desired = [false; SLOT_COUNT];
         for slot in 0..SLOT_COUNT {
             let spec = &SLOTS[slot];
-            let [x, z] = ground_of(slot, clock_ms, self.compact, self.depth_fit);
+            let [x, z] = ground_of(slot, clock_ms, self.compact, self.depth_fit, records);
             let (x, z) = (x + self.recoil[slot][0], z + self.recoil[slot][1]);
             let target = match ground {
                 Some(point) if point[0] != x || point[1] != z => {
@@ -331,7 +361,9 @@ impl Cast {
             let step = (delta * Fixed::from_ratio(dt, TURN_TAU_MS)).clamp(-top, top);
             self.facing[slot] = wrap_pi(self.facing[slot] + step);
             self.recoil[slot] = recoil_target(spec, self.recoil[slot], ground, x, z, dt);
-            desired[slot] = on_title && (!self.compact || spec.compact.is_some());
+            desired[slot] = on_title
+                && (!self.compact || spec.compact.is_some())
+                && (!records || RECORDS_HOMES[slot].is_some());
         }
         self.live = desired;
         desired
@@ -411,17 +443,18 @@ fn reconcile(
         return;
     };
     let rect = computed.0;
-    let (clock_ms, on_title, pointer, present) = game.read(|state| {
+    let (clock_ms, on_title, pointer, present, records) = game.read(|state| {
         (
             state.clock_ms,
             state.screen == Screen::Title,
             state.input.pointer,
             state.input.pointer_present,
+            state.save.runs() > 0,
         )
     });
     let desired = CAST.with(|cast| {
         cast.borrow_mut()
-            .step(clock_ms, rect, pointer, present, on_title)
+            .step(clock_ms, rect, pointer, present, on_title, records)
     });
     let mut mounted = 0u32;
     for (entity, member, _) in members {
@@ -455,13 +488,14 @@ pub struct MenuShadows {
 #[view(component = MenuShadows, invalidation = Visual)]
 pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint!()) {
     let rect = paint.rect();
-    let (camera, frame_scale, depth_fit, compact, live) = CAST.with(|cast| {
+    let (camera, frame_scale, depth_fit, compact, records, live) = CAST.with(|cast| {
         let cast = cast.borrow();
         (
             cast.camera,
             cast.frame_scale,
             cast.depth_fit,
             cast.compact,
+            cast.records,
             cast.live,
         )
     });
@@ -473,7 +507,7 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
             continue;
         }
         let model = models::model(SLOTS[slot].kind);
-        let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit);
+        let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit, records);
         let Some(feet) = project_title(camera, rect, [x, Fixed::ZERO, z]) else {
             continue;
         };
@@ -500,16 +534,17 @@ fn stage_camera(game: &GameHandle) -> Camera {
 
 fn member_visual(game: &Game, slot: usize) -> StackVisual {
     let model = models::model(SLOTS[slot].kind);
-    let (compact, depth_fit, facing, recoil) = CAST.with(|cast| {
+    let (compact, depth_fit, records, facing, recoil) = CAST.with(|cast| {
         let cast = cast.borrow();
         (
             cast.compact,
             cast.depth_fit,
+            cast.records,
             cast.facing[slot],
             cast.recoil[slot],
         )
     });
-    let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit);
+    let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit, records);
     let lift = breath(game.clock_ms, &SLOTS[slot]) + hop(game.clock_ms, game.logo_kick_ms, slot);
     StackVisual::new(Geometry::Sampled(model.stack)).at(Pose {
         position: [x + recoil[0], lift, z + recoil[1]],
@@ -585,11 +620,20 @@ fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
 }
 
 /// Where a slot stands: its home in the current layout plus its patrol.
-fn ground_of(slot: usize, clock_ms: u64, compact: bool, depth_fit: Fixed) -> [Fixed; 2] {
+fn ground_of(
+    slot: usize,
+    clock_ms: u64,
+    compact: bool,
+    depth_fit: Fixed,
+    records: bool,
+) -> [Fixed; 2] {
     let spec = &SLOTS[slot];
-    let home = match (compact, spec.compact) {
-        (true, Some(compact)) => compact,
-        _ => spec.wide,
+    let home = if compact {
+        spec.compact.unwrap_or(spec.wide)
+    } else if records {
+        RECORDS_HOMES[slot].unwrap_or(spec.wide)
+    } else {
+        spec.wide
     };
     let patrol = if spec.wander == 0 {
         Fixed::ZERO
@@ -756,22 +800,27 @@ mod tests {
             let compact = is_compact(rect.w);
             for clock_ms in [0, SWAY_PERIOD_MS / 4, SWAY_PERIOD_MS * 3 / 4] {
                 let camera = framed(rect, clock_ms);
-                for (slot, spec) in SLOTS.iter().enumerate() {
-                    if compact && spec.compact.is_none() {
-                        continue;
+                for records in [false, true] {
+                    for (slot, spec) in SLOTS.iter().enumerate() {
+                        if compact && spec.compact.is_none() {
+                            continue;
+                        }
+                        if records && RECORDS_HOMES[slot].is_none() {
+                            continue;
+                        }
+                        let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE, records);
+                        let feet = project_title(camera, rect, [x, Fixed::ZERO, z])
+                            .expect("feet on screen");
+                        let head = project_title(camera, rect, [x, Fixed::from_int(30), z])
+                            .expect("head on screen");
+                        assert!(
+                            feet.x >= rect.x
+                                && feet.x <= rect.x + rect.w
+                                && head.y >= rect.y
+                                && feet.y <= rect.y + rect.h,
+                            "slot {slot} leaves the {width}x{height} view at {clock_ms}ms: {feet:?} {head:?}"
+                        );
                     }
-                    let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE);
-                    let feet =
-                        project_title(camera, rect, [x, Fixed::ZERO, z]).expect("feet on screen");
-                    let head = project_title(camera, rect, [x, Fixed::from_int(30), z])
-                        .expect("head on screen");
-                    assert!(
-                        feet.x >= rect.x
-                            && feet.x <= rect.x + rect.w
-                            && head.y >= rect.y
-                            && feet.y <= rect.y + rect.h,
-                        "slot {slot} leaves the {width}x{height} view at {clock_ms}ms: {feet:?} {head:?}"
-                    );
                 }
             }
         }
@@ -808,7 +857,7 @@ mod tests {
         let mut cast = Cast::new();
         let pointer = [Fixed::from_int(60), Fixed::from_int(360)];
         for step in 0..240u64 {
-            cast.step(step * 16, rect, pointer, true, true);
+            cast.step(step * 16, rect, pointer, true, true, false);
         }
         // The right-hand crowd faces away from a pointer on the left edge.
         assert!(

@@ -77,8 +77,7 @@ pub fn title(game: model!(Game)) -> Entity {
                     top: 0,
                     left: 0,
                     width: Dimension::FULL,
-                    height: Dimension::FULL,
-                    visible: ${ game.read(|state| state.save.runs()) == 0 }
+                    height: Dimension::FULL
                 ) {
                     menu_stage (game.clone())
                 }
