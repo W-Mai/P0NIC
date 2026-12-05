@@ -30,7 +30,7 @@ use mirui_sprite_stack::SpriteStackPlugin;
 use crate::model::{Game, GameHandle};
 
 const UI_FONT: &[u8] = include_bytes!("../assets/fonts/play_ui.mirx");
-const ELLIPSIS_FONT: &[u8] = include_bytes!("../assets/fonts/typography_ellipsis.mirx");
+const PATCH_FONT: &[u8] = include_bytes!("../assets/fonts/play_ui_patch.mirx");
 
 /// Install without persistence (tests, snapshots).
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> GameHandle {
@@ -47,14 +47,14 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_theme(theme::arena());
     app.with_default_widgets().with_default_systems();
 
-    // Fusion Pixel 12px (Han + ASCII) primary; the ellipsis face backs TextOverflow.
+    // Ark Pixel 12px (Han + ASCII) primary; the patch face backs the glyphs it lacks.
     let limits = &mirx::reader::PayloadLimits::HOST;
-    let ui_font = Font::from_mirx("FusionPixel", 12, UI_FONT, limits).expect("decode UI atlas");
-    let ellipsis =
-        Font::from_mirx("Ellipsis", 12, ELLIPSIS_FONT, limits).expect("decode ellipsis atlas");
+    let ui_font = Font::from_mirx("ArkPixel", 12, UI_FONT, limits).expect("decode UI atlas");
+    let patch =
+        Font::from_mirx("ArkPixelPatch", 12, PATCH_FONT, limits).expect("decode patch atlas");
     let fonts = FontManager::new(MaxSize::Unbound, ui_font.clone())
         .with_static(FontToken::Default, ui_font)
-        .with_static(FontToken::FALLBACK, ellipsis);
+        .with_static(FontToken::FALLBACK, patch);
     app.with_fonts(fonts);
 
     app.add_plugin(StdInstantClockPlugin);

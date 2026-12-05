@@ -1,6 +1,6 @@
 //! Font coverage: every character in a `src/` string literal must exist in the
-//! play_ui atlas (Fusion Pixel 12px: printable ASCII, UI punctuation and
-//! GB2312 level 1 + level 2 hanzi, minus what the face lacks).
+//! registered font stack — the Ark Pixel 12px play_ui atlas, or the Fusion Pixel
+//! patch face that backs the glyphs Ark lacks.
 
 use std::path::{Path, PathBuf};
 
@@ -8,6 +8,7 @@ use mirui::render::font::FontProvider;
 use mirui::render::font::mirx::MirxFontProvider;
 
 const FONT_BYTES: &[u8] = include_bytes!("../assets/fonts/play_ui.mirx");
+const PATCH_BYTES: &[u8] = include_bytes!("../assets/fonts/play_ui_patch.mirx");
 
 /// Yields the characters inside the string literals of `source`, skipping line
 /// comments and character literals. Ported from the miru gallery font test.
@@ -62,8 +63,9 @@ fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn play_font_draws_every_string() {
-    let provider =
-        MirxFontProvider::from_mirx(FONT_BYTES, &mirx::reader::PayloadLimits::HOST).unwrap();
+    let limits = &mirx::reader::PayloadLimits::HOST;
+    let primary = MirxFontProvider::from_mirx(FONT_BYTES, limits).unwrap();
+    let patch = MirxFontProvider::from_mirx(PATCH_BYTES, limits).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     collect_rs(&root, &mut files);
@@ -72,8 +74,8 @@ fn play_font_draws_every_string() {
         let source = std::fs::read_to_string(&path).expect("read source");
         for scalar in literal_chars(&source).filter(|scalar| !scalar.is_whitespace()) {
             assert!(
-                provider.map_char(scalar).is_some(),
-                "{} uses {scalar:?}, which the play_ui atlas lacks",
+                primary.map_char(scalar).is_some() || patch.map_char(scalar).is_some(),
+                "{} uses {scalar:?}, which no face in the stack maps",
                 path.display()
             );
         }
