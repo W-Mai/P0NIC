@@ -45,14 +45,31 @@ impl Sim {
             if self.enemies.len() + pending >= MAX_ENEMIES {
                 break;
             }
-            let Some(&kind) = self.rng.weighted(wdef.pool) else {
+            let Some(&picked) = self.rng.weighted(wdef.pool) else {
                 break;
             };
-            let cost = spawn_cost(kind);
+            let cost = spawn_cost(picked);
             if self.spawn_accum < cost {
                 break;
             }
             self.spawn_accum -= cost;
+            // Guarantee a meme guest on waves 1-3 by re-skinning the first
+            // basic enemy as its meme counterpart. Each guest is stat- and
+            // behavior-identical to the enemy it replaces (MilkFrog=Chaser,
+            // Hakimi=Runner, same collision radius), so the relabel consumes no
+            // extra RNG and leaves the tuned balance and view models untouched.
+            let mut kind = picked;
+            if self.wave <= 3 && !self.early_meme_done {
+                let guest = match picked {
+                    EnemyId::Chaser => Some(EnemyId::MilkFrog),
+                    EnemyId::Runner => Some(EnemyId::Hakimi),
+                    _ => None,
+                };
+                if let Some(g) = guest {
+                    kind = g;
+                    self.early_meme_done = true;
+                }
+            }
             let elite = self.rng.chance(wdef.elite_chance);
             let (x, y) = self.edge_point();
             let r = kind.def().radius;

@@ -455,3 +455,43 @@ fn item_mods_apply_by_tier() {
     let t4 = sim.stat(Stat::MaxHp);
     assert!(t4 > t1);
 }
+
+#[test]
+fn early_waves_field_memes() {
+    fn is_meme(k: EnemyId) -> bool {
+        matches!(
+            k,
+            EnemyId::Hakimi
+                | EnemyId::MaoDie
+                | EnemyId::MilkFrog
+                | EnemyId::Capybara
+                | EnemyId::Malou
+                | EnemyId::Mambo
+        )
+    }
+    // Runtime: each of waves 1-3 actually fields a meme enemy (the spawner
+    // re-skins the first Chaser of these waves as a meme guest). Track by the
+    // sim's own wave counter so menu transitions cannot desync the check.
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    let mut meme_wave = [false; 4];
+    for _ in 0..(60 * 240) {
+        sim.step(FIXED_DT, bot_move(&sim));
+        sim.drain_events().for_each(|_| {});
+        let w = sim.wave;
+        if (1..=3).contains(&w) && sim.enemies.iter().any(|e| is_meme(e.kind)) {
+            meme_wave[w as usize] = true;
+        }
+        if sim.phase != Phase::Arena {
+            if sim.phase == Phase::Victory || sim.phase == Phase::Defeat {
+                break;
+            }
+            bot_menu(&mut sim);
+        }
+        if sim.wave > 3 {
+            break;
+        }
+    }
+    for (w, &seen) in meme_wave.iter().enumerate().skip(1) {
+        assert!(seen, "wave {w} never fielded a meme");
+    }
+}

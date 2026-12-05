@@ -158,6 +158,7 @@ impl Sim {
         self.spawn_accum = Fixed::ZERO;
         self.spawn_frac = Fixed64::ZERO;
         self.boss_pending = WAVES[(self.wave - 1) as usize].boss.is_some();
+        self.early_meme_done = false;
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true

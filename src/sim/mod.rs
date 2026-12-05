@@ -131,6 +131,7 @@ pub struct Sim {
     pub(crate) next_uid: u32,
     pub(crate) upgrade_bonus: [i32; STAT_COUNT],
     pub(crate) boss_pending: bool,
+    pub(crate) early_meme_done: bool,
 }
 
 impl Sim {
@@ -184,6 +185,7 @@ impl Sim {
             next_uid: 1,
             upgrade_bonus: [0; STAT_COUNT],
             boss_pending: WAVES[0].boss.is_some(),
+            early_meme_done: false,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
