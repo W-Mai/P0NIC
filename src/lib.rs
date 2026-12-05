@@ -59,7 +59,6 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
 
     app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(SpriteStackPlugin);
-    audio::install(app);
 
     let i18n = I18n::new(Locale::ZhCn);
     let locale = i18n.locale_signal();
@@ -68,6 +67,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     // Persistence and the save model come before the game model.
     let save = save::install(app, storage);
     let game = app.add_model(Game::new(locale, save)).finish();
+    audio::install_with_game(app, &game);
 
     view::arena::install(app, &game);
     view::menu::install(app, &game);

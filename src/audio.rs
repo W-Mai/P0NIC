@@ -1,14 +1,27 @@
 //! Synthesised sound effects and music. Every cue is a static score, so audio
 //! needs no asset files: the model maps simulation events to cue ids, the step
-//! system hands them to the audio host, and `install` wires the host sink.
+//! system hands them to the audio host, and `install` wires the host sink and
+//! the scene-following music.
 
-use mirui::audio::{AudioBank, AudioCue, NoteEvent, Score, Waveform};
+mod director;
+mod music;
+mod score;
+mod sfx;
+#[cfg(test)]
+mod tests;
+
+use std::cell::Cell;
+
+use mirui::audio::{AudioBank, AudioCue};
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 
 use crate::data::WAVE_COUNT;
 use crate::model::{GameHandle, fixed};
 use crate::sim::SimEvent;
+
+use music::MUSIC_CUES;
+use sfx::SFX_CUES;
 
 /// Sound cue identifier handed to the audio host.
 pub type CueId = mirui::audio::CueId;
@@ -30,298 +43,81 @@ pub const BOSS_SPAWN: CueId = CueId::new(14);
 pub const BOSS_DEATH: CueId = CueId::new(15);
 pub const VICTORY: CueId = CueId::new(16);
 pub const LOW_HP: CueId = CueId::new(17);
+/// The menu arpeggio, and the loop the original bank played on its own.
 pub const MUSIC: CueId = CueId::new(18);
+pub const CRIT: CueId = CueId::new(19);
+pub const MENU_PAD: CueId = CueId::new(20);
+pub const MENU_BASS: CueId = CueId::new(21);
+pub const MENU_LEAD: CueId = CueId::new(22);
+pub const MENU_SHAKER: CueId = CueId::new(23);
+pub const BATTLE_BASS: CueId = CueId::new(30);
+pub const BATTLE_ARP: CueId = CueId::new(31);
+pub const BATTLE_LEAD: CueId = CueId::new(32);
+pub const BATTLE_DRUMS: CueId = CueId::new(33);
+pub const BOSS_BASS: CueId = CueId::new(40);
+pub const BOSS_ARP: CueId = CueId::new(41);
+pub const BOSS_LEAD: CueId = CueId::new(42);
+pub const BOSS_DRUMS: CueId = CueId::new(43);
+pub const SHOP_BASS: CueId = CueId::new(50);
+pub const SHOP_ARP: CueId = CueId::new(51);
+pub const SHOP_LEAD: CueId = CueId::new(52);
+pub const SHOP_DRUMS: CueId = CueId::new(53);
+pub const RESULTS_WIN: CueId = CueId::new(60);
+pub const RESULTS_LOSE: CueId = CueId::new(61);
 
-/// The mixer plays one note per voice at a time, so every score is a
-/// monophonic line: notes in start order, none overlapping, all inside the
-/// score length. One tick is one millisecond.
-static CUES: &[AudioCue] = &[
-    // Menu cursor tick.
-    AudioCue::new(
-        UI_MOVE,
-        Score::new(
-            1000,
-            40,
-            false,
-            &[NoteEvent::new(0, 30, 76, 40, Waveform::Triangle)],
-        ),
-    ),
-    // Menu confirm: two rising notes.
-    AudioCue::new(
-        UI_CONFIRM,
-        Score::new(
-            1000,
-            150,
-            false,
-            &[
-                NoteEvent::new(0, 55, 72, 46, Waveform::Triangle),
-                NoteEvent::new(55, 90, 79, 50, Waveform::Triangle),
-            ],
-        ),
-    ),
-    // Wave start: a rising horn call.
-    AudioCue::new(
-        WAVE_START,
-        Score::new(
-            1000,
-            330,
-            false,
-            &[
-                NoteEvent::new(0, 90, 55, 50, Waveform::Square),
-                NoteEvent::new(90, 90, 60, 52, Waveform::Square),
-                NoteEvent::new(180, 140, 64, 56, Waveform::Square),
-            ],
-        ),
-    ),
-    // Melee hit: noise crunch over a low thump.
-    AudioCue::new(
-        MELEE_HIT,
-        Score::new(
-            1000,
-            105,
-            false,
-            &[
-                NoteEvent::new(0, 40, 48, 72, Waveform::Noise),
-                NoteEvent::new(40, 60, 40, 60, Waveform::Square),
-            ],
-        ),
-    ),
-    // Ranged shot: a short falling zap.
-    AudioCue::new(
-        RANGED_SHOT,
-        Score::new(
-            1000,
-            85,
-            false,
-            &[
-                NoteEvent::new(0, 35, 84, 42, Waveform::Square),
-                NoteEvent::new(35, 45, 72, 40, Waveform::Square),
-            ],
-        ),
-    ),
-    // Enemy death: a burst that sags away.
-    AudioCue::new(
-        ENEMY_DEATH,
-        Score::new(
-            1000,
-            205,
-            false,
-            &[
-                NoteEvent::new(0, 60, 50, 58, Waveform::Noise),
-                NoteEvent::new(60, 60, 55, 48, Waveform::Triangle),
-                NoteEvent::new(120, 80, 45, 44, Waveform::Triangle),
-            ],
-        ),
-    ),
-    // Pickup: a soft high blip.
-    AudioCue::new(
-        PICKUP,
-        Score::new(
-            1000,
-            115,
-            false,
-            &[
-                NoteEvent::new(0, 40, 84, 44, Waveform::Sine),
-                NoteEvent::new(40, 70, 88, 46, Waveform::Sine),
-            ],
-        ),
-    ),
-    // Level up: a major arpeggio.
-    AudioCue::new(
-        LEVEL_UP,
-        Score::new(
-            1000,
-            380,
-            false,
-            &[
-                NoteEvent::new(0, 70, 60, 52, Waveform::Triangle),
-                NoteEvent::new(70, 70, 64, 52, Waveform::Triangle),
-                NoteEvent::new(140, 70, 67, 54, Waveform::Triangle),
-                NoteEvent::new(210, 160, 72, 58, Waveform::Triangle),
-            ],
-        ),
-    ),
-    // Shop buy: a coin that rings upward.
-    AudioCue::new(
-        SHOP_BUY,
-        Score::new(
-            1000,
-            170,
-            false,
-            &[
-                NoteEvent::new(0, 45, 88, 42, Waveform::Square),
-                NoteEvent::new(45, 120, 91, 44, Waveform::Square),
-            ],
-        ),
-    ),
-    // Shop sell: the same coin, rung downward.
-    AudioCue::new(
-        SHOP_SELL,
-        Score::new(
-            1000,
-            160,
-            false,
-            &[
-                NoteEvent::new(0, 45, 91, 40, Waveform::Square),
-                NoteEvent::new(45, 110, 86, 40, Waveform::Square),
-            ],
-        ),
-    ),
-    // Shop reroll: three even ticks.
-    AudioCue::new(
-        SHOP_REROLL,
-        Score::new(
-            1000,
-            125,
-            false,
-            &[
-                NoteEvent::new(0, 30, 69, 42, Waveform::Triangle),
-                NoteEvent::new(45, 30, 69, 42, Waveform::Triangle),
-                NoteEvent::new(90, 30, 69, 42, Waveform::Triangle),
-            ],
-        ),
-    ),
-    // Player hurt: a low harsh buzz.
-    AudioCue::new(
-        PLAYER_HURT,
-        Score::new(
-            1000,
-            175,
-            false,
-            &[
-                NoteEvent::new(0, 70, 45, 62, Waveform::Square),
-                NoteEvent::new(70, 100, 42, 60, Waveform::Square),
-            ],
-        ),
-    ),
-    // Player death: a long descending line.
-    AudioCue::new(
-        PLAYER_DEATH,
-        Score::new(
-            1000,
-            760,
-            false,
-            &[
-                NoteEvent::new(0, 90, 52, 60, Waveform::Noise),
-                NoteEvent::new(90, 110, 64, 56, Waveform::Triangle),
-                NoteEvent::new(200, 110, 60, 54, Waveform::Triangle),
-                NoteEvent::new(310, 110, 57, 52, Waveform::Triangle),
-                NoteEvent::new(420, 110, 52, 50, Waveform::Triangle),
-                NoteEvent::new(530, 220, 48, 48, Waveform::Triangle),
-            ],
-        ),
-    ),
-    // Boss spawn: a slow low growl.
-    AudioCue::new(
-        BOSS_SPAWN,
-        Score::new(
-            1000,
-            570,
-            false,
-            &[
-                NoteEvent::new(0, 150, 36, 60, Waveform::Square),
-                NoteEvent::new(150, 150, 39, 60, Waveform::Square),
-                NoteEvent::new(300, 260, 36, 64, Waveform::Square),
-            ],
-        ),
-    ),
-    // Boss death: a blast and a falling square wave.
-    AudioCue::new(
-        BOSS_DEATH,
-        Score::new(
-            1000,
-            670,
-            false,
-            &[
-                NoteEvent::new(0, 120, 43, 70, Waveform::Noise),
-                NoteEvent::new(120, 100, 60, 56, Waveform::Square),
-                NoteEvent::new(220, 100, 55, 54, Waveform::Square),
-                NoteEvent::new(320, 100, 48, 52, Waveform::Square),
-                NoteEvent::new(420, 240, 36, 56, Waveform::Square),
-            ],
-        ),
-    ),
-    // Victory: a rising fanfare.
-    AudioCue::new(
-        VICTORY,
-        Score::new(
-            1000,
-            730,
-            false,
-            &[
-                NoteEvent::new(0, 100, 60, 54, Waveform::Triangle),
-                NoteEvent::new(100, 100, 64, 54, Waveform::Triangle),
-                NoteEvent::new(200, 100, 67, 56, Waveform::Triangle),
-                NoteEvent::new(300, 100, 72, 58, Waveform::Triangle),
-                NoteEvent::new(400, 320, 76, 60, Waveform::Triangle),
-            ],
-        ),
-    ),
-    // Low health: a double alarm beep.
-    AudioCue::new(
-        LOW_HP,
-        Score::new(
-            1000,
-            170,
-            false,
-            &[
-                NoteEvent::new(0, 60, 81, 38, Waveform::Square),
-                NoteEvent::new(100, 60, 81, 38, Waveform::Square),
-            ],
-        ),
-    ),
-    AudioCue::new(MUSIC, Score::new(4, MUSIC_TICKS, true, &MUSIC_NOTES)),
+/// Ids 1 to 18: the effects and the single loop the original bank held.
+const LEGACY_IDS: [u16; 18] = [
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
 ];
 
-/// Ticks in one bar: eight eighth notes.
-const MUSIC_BAR_TICKS: u16 = 8;
-/// Loop length in ticks: four bars, eight seconds at four ticks per second.
-const MUSIC_TICKS: u16 = MUSIC_BAR_TICKS * 4;
-/// (bass, root, third, fifth) for the four bars: Am, F, C and G.
-const MUSIC_CHORDS: [(u8, u8, u8, u8); 4] = [
-    (45, 57, 60, 64),
-    (41, 53, 57, 60),
-    (48, 55, 60, 64),
-    (43, 55, 59, 62),
-];
-/// One bar as (chord index, ticks); index 4 is the bass.
-const MUSIC_STEPS: [(u8, u16); 6] = [(4, 2), (0, 1), (1, 1), (4, 2), (2, 1), (1, 1)];
-
-/// A bass note on each half bar with the chord arpeggiating between. One tick
-/// is an eighth note at 120 BPM. Kept quiet so the effects read over it.
-const fn music_notes() -> [NoteEvent; MUSIC_CHORDS.len() * MUSIC_STEPS.len()] {
-    let mut notes =
-        [NoteEvent::new(0, 1, 0, 0, Waveform::Triangle); MUSIC_CHORDS.len() * MUSIC_STEPS.len()];
-    let mut bar = 0;
-    while bar < MUSIC_CHORDS.len() {
-        let (bass, root, third, fifth) = MUSIC_CHORDS[bar];
-        let mut step = 0;
-        let mut tick = 0;
-        while step < MUSIC_STEPS.len() {
-            let (index, duration) = MUSIC_STEPS[step];
-            let (pitch, velocity) = match index {
-                4 => (bass, 34),
-                0 => (root, 26),
-                1 => (third, 26),
-                _ => (fifth, 26),
-            };
-            let start = bar as u16 * MUSIC_BAR_TICKS + tick;
-            notes[bar * MUSIC_STEPS.len() + step] =
-                NoteEvent::new(start, duration, pitch, velocity, Waveform::Triangle);
-            tick += duration;
-            step += 1;
-        }
-        bar += 1;
+const fn join<const N: usize>(first: &[AudioCue], second: &[AudioCue]) -> [AudioCue; N] {
+    assert!(first.len() + second.len() == N, "join: cue count mismatch");
+    let mut out = [first[0]; N];
+    let mut i = 0;
+    while i < first.len() {
+        out[i] = first[i];
+        i += 1;
     }
-    notes
+    let mut j = 0;
+    while j < second.len() {
+        out[first.len() + j] = second[j];
+        j += 1;
+    }
+    out
 }
 
-static MUSIC_NOTES: [NoteEvent; MUSIC_CHORDS.len() * MUSIC_STEPS.len()] = music_notes();
+const fn pick<const N: usize>(cues: &[AudioCue], ids: &[u16]) -> [AudioCue; N] {
+    assert!(ids.len() == N, "pick: id count mismatch");
+    let mut out = [cues[0]; N];
+    let mut i = 0;
+    while i < N {
+        let mut j = 0;
+        while cues[j].id.get() != ids[i] {
+            j += 1;
+        }
+        out[i] = cues[j];
+        i += 1;
+    }
+    out
+}
 
-static BANK: AudioBank = AudioBank::new(CUES);
+/// Every cue the game plays: the effects, the result phrases and the looping
+/// parts of the four music scenes.
+const ALL: [AudioCue; SFX_CUES.len() + MUSIC_CUES.len()] = join(SFX_CUES, MUSIC_CUES);
+static ALL_CUES: &[AudioCue] = &ALL;
+static LEGACY_CUES: [AudioCue; 18] = pick(ALL_CUES, &LEGACY_IDS);
+static BANK: AudioBank = AudioBank::new(&LEGACY_CUES);
+static SYNTH: AudioBank = AudioBank::new(ALL_CUES);
 
+/// The original eighteen-cue bank, for hosts and tests that only know ids 1
+/// to 18. The game itself plays [`synth_bank`].
 pub fn audio_bank() -> &'static AudioBank {
     &BANK
+}
+
+/// The full bank `install` gives the audio host.
+pub fn synth_bank() -> &'static AudioBank {
+    &SYNTH
 }
 
 /// Maps a simulation event to the cue it should play, if any.
@@ -332,6 +128,9 @@ pub fn cue_for(event: &SimEvent) -> Option<CueId> {
         SimEvent::WaveCleared { wave } if fixed(*wave) >= fixed(WAVE_COUNT) => VICTORY,
         SimEvent::MeleeSwing { .. } => MELEE_HIT,
         SimEvent::ShotFired { .. } => RANGED_SHOT,
+        // Ordinary hits stay silent: they arrive several per tick. A critical
+        // one rings once.
+        SimEvent::EnemyHit { crit: true, .. } => CRIT,
         SimEvent::EnemyKilled { boss: false, .. } => ENEMY_DEATH,
         SimEvent::EnemyKilled { boss: true, .. } => BOSS_DEATH,
         SimEvent::Pickup { .. } => PICKUP,
@@ -346,10 +145,28 @@ pub fn cue_for(event: &SimEvent) -> Option<CueId> {
     })
 }
 
+/// A menu cue repeated within this many milliseconds is dropped, so a double
+/// tap, or a tap together with a key press, does not stack two voices.
+pub const UI_REPEAT_MS: u64 = 40;
+
+thread_local! {
+    static LAST_UI: Cell<(u16, u64)> = const { Cell::new((0, 0)) };
+}
+
 /// Queues a menu cue on the game's cue queue. The step system hands it to the
-/// audio host on the next tick, on any screen.
+/// audio host on the next tick, on any screen. The first call also tells the
+/// music director which game to follow.
 pub fn queue_ui(game: &GameHandle, cue: CueId) {
-    game.update(|state| state.cues.push(cue));
+    director::attach(game);
+    let now = game.clock_ms();
+    let repeated = LAST_UI.with(|last| {
+        let (id, at) = last.get();
+        last.set((cue.get(), now));
+        id == cue.get() && now.saturating_sub(at) < UI_REPEAT_MS
+    });
+    if !repeated {
+        game.update(|state| state.cues.push(cue));
+    }
 }
 
 /// The warning starts at or below a quarter of the maximum health.
@@ -365,22 +182,25 @@ pub fn low_hp_warning(hp: i32, max_hp: i32, frame: u32) -> Option<CueId> {
     (low && frame.is_multiple_of(LOW_HP_PERIOD)).then_some(LOW_HP)
 }
 
-/// Installs the audio plugin for the current target. Desktop uses the SDL sink,
-/// wasm the Web Audio sink; without a host the game stays silent.
+/// Installs the audio plugin for the current target and the music director.
+/// Desktop uses the SDL sink, wasm the Web Audio sink; without a host the game
+/// stays silent.
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+    director::reset();
     let _ = app;
     #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
     app.add_plugin(mirui::app::plugins::AudioPlugin::new(
         mirui::audio::SdlAudioSink::new(),
-        audio_bank(),
+        synth_bank(),
     ));
     #[cfg(target_arch = "wasm32")]
     app.add_plugin(mirui::app::plugins::AudioPlugin::new(
         mirui::audio::WebAudioSink::new(),
-        audio_bank(),
+        synth_bank(),
     ));
-    // One looping voice, started once. The command waits in the bus until the
-    // host output is ready: the browser unlocks Web Audio on the first gesture.
+    app.add_system(director::direct_music::system());
+    // The menu layers start once. The commands wait in the bus until the host
+    // output is ready: the browser unlocks Web Audio on the first gesture.
     #[cfg(any(
         all(feature = "sdl-audio", not(target_arch = "wasm32")),
         target_arch = "wasm32"
@@ -390,6 +210,16 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
             .state()
             .is_some_and(|state| state.output != mirui::audio::AudioOutputState::Failed)
     }) {
-        audio.play(MUSIC);
+        director::start(&audio, director::Scene::Menu);
     }
+}
+
+/// `install` with the game handle, so the music follows the scene from the
+/// first tick instead of from the first menu tap.
+pub fn install_with_game<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    game: &GameHandle,
+) {
+    install(app);
+    director::attach(game);
 }
