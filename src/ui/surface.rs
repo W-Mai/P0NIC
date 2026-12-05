@@ -9,9 +9,12 @@
 //! Everything is plain fills and strokes: no offscreen pass, no blur, nothing
 //! allocated per frame.
 
+use std::cell::RefCell;
+
 use mirui::prelude::*;
-use mirui::render::command::DrawCommand;
-use mirui::types::Transform;
+use mirui::render::command::{CompositeMode, DrawCommand};
+use mirui::render::texture::{ColorFormat, Texture};
+use mirui::types::{Transform, TransformClass};
 use mirui::ui::Theme;
 use mirui::ui::theme::WidgetState;
 use mirui::ui::view::PaintCtx;
@@ -458,6 +461,315 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     stroke(&mut *paint, transform, body, edge, Fixed::ONE, radius);
 }
 
+/// Backdrop layers that never change between frames, baked once per frame
+/// size: the four warm glow washes and the twenty vignette bands. Together
+/// they are most of a menu frame's fill cost, and both are pure functions of
+/// the frame size, so they are rasterised once and blitted after that. The
+/// glow still breathes and trails the pointer, because the baked layer is
+/// blitted scaled and offset rather than redrawn.
+struct BackdropLayers {
+    size: (u16, u16),
+    glow: Layer,
+    shafts: Layer,
+    vignette: Option<Texture<'static>>,
+}
+
+impl BackdropLayers {
+    const EMPTY: Self = Self {
+        size: (0, 0),
+        glow: Layer::Unavailable,
+        shafts: Layer::Unavailable,
+        vignette: None,
+    };
+
+    fn bake(size: (u16, u16), warm: Color) -> Self {
+        Self {
+            size,
+            glow: bake_glow(size, warm),
+            shafts: bake_shafts(size),
+            vignette: bake_vignette(size),
+        }
+    }
+}
+
+thread_local! {
+    static LAYERS: RefCell<BackdropLayers> = const { RefCell::new(BackdropLayers::EMPTY) };
+}
+
+/// Largest glow layer, as a percentage of the frame. The baked texture covers
+/// exactly this rect at `grow == 100`; breathing scales the blit around it.
+const GLOW_PERCENT: i32 = 62;
+const GLOW_WASHES: [(i32, u8); 4] = [(62, 7), (48, 9), (36, 11), (24, 13)];
+const VIGNETTE_BANDS: i32 = 5;
+/// The light shaft: five fixed bands, each `SHAFT_WIDTH` wide, that slide
+/// across the frame together.
+const SHAFT_BANDS: [(i32, u8); 5] = [(0, 4), (40, 6), (90, 8), (150, 6), (220, 4)];
+const SHAFT_WIDTH: i32 = 40;
+const SHAFT_SPAN: i32 = 260;
+
+/// The alpha a wash of `a` actually lands at. [`fill`] and [`line`] pass
+/// `opa: color.a`, and the renderer folds `opa` into the colour's alpha, so a
+/// wash is drawn at `a * a / 255` — which is why the faint washes here are
+/// fainter still. Baking has to use the same number or the cached layers come
+/// out stronger than the live ones they replace.
+fn wash_alpha(a: u8) -> u8 {
+    ((u16::from(a) * u16::from(a)) / 255) as u8
+}
+
+/// A baked backdrop layer. `Blank` means it rasterised to nothing visible, so
+/// the frame can skip it rather than pay for a no-op.
+enum Layer {
+    Baked(Texture<'static>),
+    Blank,
+    Unavailable,
+}
+
+impl Layer {
+    fn from_texture(texture: Option<Texture<'static>>, blank: bool) -> Self {
+        match texture {
+            Some(texture) => Self::Baked(texture),
+            None if blank => Self::Blank,
+            None => Self::Unavailable,
+        }
+    }
+}
+
+/// Rasterise the light shaft's bands into one transparent strip.
+fn bake_shafts(size: (u16, u16)) -> Layer {
+    let h = usize::from(size.1);
+    let w = SHAFT_SPAN as usize;
+    if h == 0 {
+        return Layer::Unavailable;
+    }
+    let mut px = vec![0u8; w * h * 4];
+    let mut visible = false;
+    for (offset, a) in SHAFT_BANDS {
+        let a = wash_alpha(a);
+        visible |= a > 0;
+        for y in 0..h {
+            for x in offset as usize..(offset + SHAFT_WIDTH) as usize {
+                let i = (y * w + x) * 4;
+                px[i..i + 4].copy_from_slice(&[255, 240, 200, a]);
+            }
+        }
+    }
+    Layer::from_texture(
+        Texture::from_vec(px, w as u16, size.1, ColorFormat::RGBA8888).ok(),
+        !visible,
+    )
+}
+
+/// Rasterise the glow washes into a transparent texture at `grow == 100`.
+fn bake_glow(size: (u16, u16), warm: Color) -> Layer {
+    let (vw, vh) = (f32::from(size.0), f32::from(size.1));
+    let (gw, gh) = (
+        vw * GLOW_PERCENT as f32 / 100.0,
+        vh * GLOW_PERCENT as f32 / 100.0,
+    );
+    let (tw, th) = (gw.ceil() as usize, gh.ceil() as usize);
+    if tw == 0 || th == 0 || tw > u16::MAX as usize || th > u16::MAX as usize {
+        return Layer::Unavailable;
+    }
+    let mut px = vec![0u8; tw * th * 4];
+    let (cx, cy) = (gw / 2.0, gh / 2.0);
+    let mut visible = false;
+    for (percent, a) in GLOW_WASHES {
+        let a = wash_alpha(a);
+        visible |= a > 0;
+        let (lw, lh) = (vw * percent as f32 / 100.0, vh * percent as f32 / 100.0);
+        let r = lh / 2.0;
+        let (hx, hy) = (lw / 2.0 - r, lh / 2.0 - r);
+        let wash = f32::from(a) / 255.0;
+        for y in 0..th {
+            for x in 0..tw {
+                // Rounded-box signed distance: 0.5 - d is the pixel coverage.
+                let qx = (x as f32 + 0.5 - cx).abs() - hx;
+                let qy = (y as f32 + 0.5 - cy).abs() - hy;
+                let d = (qx.max(0.0) * qx.max(0.0) + qy.max(0.0) * qy.max(0.0)).sqrt()
+                    + qx.max(qy).min(0.0)
+                    - r;
+                let cover = (0.5 - d).clamp(0.0, 1.0);
+                if cover <= 0.0 {
+                    continue;
+                }
+                let src_a = wash * cover;
+                let i = (y * tw + x) * 4;
+                let dst_a = f32::from(px[i + 3]) / 255.0;
+                let out_a = src_a + dst_a * (1.0 - src_a);
+                for (c, channel) in [warm.r, warm.g, warm.b].into_iter().enumerate() {
+                    let src = f32::from(channel) * src_a;
+                    let dst = f32::from(px[i + c]) * dst_a * (1.0 - src_a);
+                    px[i + c] = ((src + dst) / out_a).round().clamp(0.0, 255.0) as u8;
+                }
+                px[i + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    Layer::from_texture(
+        Texture::from_vec(px, tw as u16, th as u16, ColorFormat::RGBA8888).ok(),
+        !visible,
+    )
+}
+
+/// Rasterise the vignette into a transparent black texture. Every band is a
+/// flat black wash, so a pixel's alpha is one minus the product of the
+/// (1 - a) of every band that covers it, counted once per edge. The product
+/// runs in f32: twenty truncating integer steps drift far enough to darken
+/// the corners visibly.
+fn bake_vignette(size: (u16, u16)) -> Option<Texture<'static>> {
+    let (w, h) = (usize::from(size.0), usize::from(size.1));
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut px = vec![0u8; w * h * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let mut keep = 1.0f32;
+            for band in 0..VIGNETTE_BANDS {
+                let reach = (band * 22 + 14) as usize;
+                let wash = 1.0 - f32::from(wash_alpha((10 + band * 7) as u8)) / 255.0;
+                if y < reach {
+                    keep *= wash;
+                }
+                if y + reach >= h {
+                    keep *= wash;
+                }
+                if x < reach {
+                    keep *= wash;
+                }
+                if x + reach >= w {
+                    keep *= wash;
+                }
+            }
+            px[(y * w + x) * 4 + 3] = ((1.0 - keep) * 255.0).round().clamp(0.0, 255.0) as u8;
+        }
+    }
+    Texture::from_vec(px, size.0, size.1, ColorFormat::RGBA8888).ok()
+}
+
+/// Blit the baked glow, scaled by `grow` (percent) and centred on `(gx, gy)`.
+/// Returns false when the cache cannot serve this frame, so the caller can
+/// fall back to drawing the washes directly.
+fn blit_glow(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    view: Rect,
+    warm: Color,
+    grow: Fixed,
+    gx: Fixed,
+    gy: Fixed,
+) -> bool {
+    if !matches!(
+        transform.classify(),
+        TransformClass::Identity | TransformClass::Translate
+    ) {
+        return false;
+    }
+    let size = frame_size(view);
+    let w = view.w * Fixed::from_int(GLOW_PERCENT) * grow / Fixed::from_int(10_000);
+    let h = view.h * Fixed::from_int(GLOW_PERCENT) * grow / Fixed::from_int(10_000);
+    LAYERS.with(|cell| {
+        let mut layers = cell.borrow_mut();
+        if layers.size != size {
+            *layers = BackdropLayers::bake(size, warm);
+        }
+        let layer = match &layers.glow {
+            Layer::Baked(layer) => layer,
+            Layer::Blank => return true,
+            Layer::Unavailable => return false,
+        };
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(gx - w / 2, gy - h / 2),
+            size: Point::new(w, h),
+            transform,
+            quad: None,
+            texture: layer,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+        true
+    })
+}
+
+/// Blit the baked light shaft at the sweep position. See [`blit_glow`].
+fn blit_shafts(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    view: Rect,
+    warm: Color,
+    sx: Fixed,
+) -> bool {
+    if !matches!(
+        transform.classify(),
+        TransformClass::Identity | TransformClass::Translate
+    ) {
+        return false;
+    }
+    let size = frame_size(view);
+    LAYERS.with(|cell| {
+        let mut layers = cell.borrow_mut();
+        if layers.size != size {
+            *layers = BackdropLayers::bake(size, warm);
+        }
+        let layer = match &layers.shafts {
+            Layer::Baked(layer) => layer,
+            Layer::Blank => return true,
+            Layer::Unavailable => return false,
+        };
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(sx, view.y),
+            size: Point::new(Fixed::from_int(SHAFT_SPAN), view.h),
+            transform,
+            quad: None,
+            texture: layer,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+        true
+    })
+}
+
+/// Blit the baked vignette over the frame. See [`blit_glow`] for the fallback.
+fn blit_vignette(paint: &mut PaintCtx<'_>, transform: Transform, view: Rect, warm: Color) -> bool {
+    if !matches!(
+        transform.classify(),
+        TransformClass::Identity | TransformClass::Translate
+    ) {
+        return false;
+    }
+    let size = frame_size(view);
+    LAYERS.with(|cell| {
+        let mut layers = cell.borrow_mut();
+        if layers.size != size {
+            *layers = BackdropLayers::bake(size, warm);
+        }
+        let Some(layer) = layers.vignette.as_ref() else {
+            return false;
+        };
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(view.x, view.y),
+            size: Point::new(view.w, view.h),
+            transform,
+            quad: None,
+            texture: layer,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+        true
+    })
+}
+
+/// Cache key: the frame size in whole pixels, clamped to the texture range.
+fn frame_size(view: Rect) -> (u16, u16) {
+    (
+        view.w.to_int().clamp(1, i32::from(u16::MAX)) as u16,
+        view.h.to_int().clamp(1, i32::from(u16::MAX)) as u16,
+    )
+}
+
 #[view(component = Backdrop, name = "Backdrop", priority = 60)]
 pub fn paint_backdrop(
     backdrop: component!(),
@@ -532,17 +844,19 @@ pub fn paint_backdrop(
         let grow = Fixed::from_int(100) + breath * Fixed::from_int(3);
         let gx = cx + lean_x * Fixed::from_int(22);
         let gy = cy + lean_y * Fixed::from_int(12);
-        for (percent, a) in [(62, 7), (48, 9), (36, 11), (24, 13)] {
-            let p = Fixed::from_int(percent) * grow / Fixed::from_int(100);
-            let w = view.w * p / Fixed::from_int(100);
-            let h = view.h * p / Fixed::from_int(100);
-            fill(
-                &mut *paint,
-                transform,
-                Rect::new(gx - w / 2, gy - h / 2, w, h),
-                alpha(warm, a),
-                h / 2,
-            );
+        if !blit_glow(&mut *paint, transform, view, warm, grow, gx, gy) {
+            for (percent, a) in GLOW_WASHES {
+                let p = Fixed::from_int(percent) * grow / Fixed::from_int(100);
+                let w = view.w * p / Fixed::from_int(100);
+                let h = view.h * p / Fixed::from_int(100);
+                fill(
+                    &mut *paint,
+                    transform,
+                    Rect::new(gx - w / 2, gy - h / 2, w, h),
+                    alpha(warm, a),
+                    h / 2,
+                );
+            }
         }
     }
 
@@ -590,53 +904,57 @@ pub fn paint_backdrop(
     // A slow shaft of light crossing the floor, left to right.
     let sweep = Fixed::from_ratio((clock % 9000) as i32, 9000);
     let sx = view.x - Fixed::from_int(260) + (view.w + Fixed::from_int(520)) * sweep;
-    for (offset, a) in [(0, 4), (40, 6), (90, 8), (150, 6), (220, 4)] {
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(
-                sx + Fixed::from_int(offset),
-                view.y,
-                Fixed::from_int(40),
-                view.h,
-            ),
-            Color::rgba(255, 240, 200, a),
-            Fixed::ZERO,
-        );
+    if !blit_shafts(&mut *paint, transform, view, warm, sx) {
+        for (offset, a) in SHAFT_BANDS {
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    sx + Fixed::from_int(offset),
+                    view.y,
+                    Fixed::from_int(SHAFT_WIDTH),
+                    view.h,
+                ),
+                Color::rgba(255, 240, 200, a),
+                Fixed::ZERO,
+            );
+        }
     }
 
     // Vignette: dark bands stacking toward the four edges, so the corners
     // come out darkest.
-    for band in 0..5 {
-        let thickness = Fixed::from_int(band * 22 + 14);
-        let shade = Color::rgba(0, 0, 0, (10 + band * 7) as u8);
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(view.x, view.y, view.w, thickness),
-            shade,
-            Fixed::ZERO,
-        );
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(view.x, view.y + view.h - thickness, view.w, thickness),
-            shade,
-            Fixed::ZERO,
-        );
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(view.x, view.y, thickness, view.h),
-            shade,
-            Fixed::ZERO,
-        );
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(view.x + view.w - thickness, view.y, thickness, view.h),
-            shade,
-            Fixed::ZERO,
-        );
+    if !blit_vignette(&mut *paint, transform, view, warm) {
+        for band in 0..VIGNETTE_BANDS {
+            let thickness = Fixed::from_int(band * 22 + 14);
+            let shade = Color::rgba(0, 0, 0, (10 + band * 7) as u8);
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(view.x, view.y, view.w, thickness),
+                shade,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(view.x, view.y + view.h - thickness, view.w, thickness),
+                shade,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(view.x, view.y, thickness, view.h),
+                shade,
+                Fixed::ZERO,
+            );
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(view.x + view.w - thickness, view.y, thickness, view.h),
+                shade,
+                Fixed::ZERO,
+            );
+        }
     }
 }
