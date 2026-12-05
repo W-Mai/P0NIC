@@ -27,6 +27,10 @@ pub const STAGE_CAPACITY: usize = 192;
 
 /// Longest step one frame may advance the simulation, in milliseconds.
 const MAX_STEP_MS: u64 = 33;
+/// How often a menu screen repaints. `revision` invalidates every watching
+/// view, so bumping it costs a full-screen repaint; menus only drift, so they
+/// take it at 20 Hz and the frames in between are free.
+const MENU_TICK_MS: u64 = 50;
 /// Camera turn rate in degrees per second while Q / E is held.
 const TURN_RATE: i32 = 140;
 
@@ -320,13 +324,15 @@ impl Game {
     /// Per-frame advance. `dt` is derived from the millisecond clock and clamped
     /// to 1/30 s. The simulation only steps while fighting in the arena.
     pub fn tick(&mut self, now_ms: u64) {
+        let menu_tick = now_ms / MENU_TICK_MS != self.last_ms / MENU_TICK_MS;
         let elapsed_ms = now_ms.saturating_sub(self.last_ms).min(MAX_STEP_MS) as u32;
         let delta = Fixed64::from_int(elapsed_ms as i64) / Fixed64::from_int(1000) + self.dt_frac;
         let dt = delta.to_fixed();
         self.dt_frac = delta - Fixed64::from_fixed(dt);
         self.last_ms = now_ms;
         self.clock_ms = now_ms;
-        if self.last_screen != Some(self.screen) {
+        let screen_changed = self.last_screen != Some(self.screen);
+        if screen_changed {
             self.last_screen = Some(self.screen);
             self.screen_ms = now_ms;
         }
@@ -346,7 +352,14 @@ impl Game {
             (self.lang_thumb - slide).max(goal)
         };
         self.frame = self.frame.wrapping_add(1);
-        self.revision = self.revision.wrapping_add(1);
+        // `revision` is what invalidates every watching view, so bumping it
+        // repaints the whole screen. The fight moves every frame and needs
+        // that; a menu only drifts — embers, sway, breathing, the logo wave —
+        // so it repaints on a coarse grid instead and the frames in between
+        // cost nothing at all.
+        if self.screen == Screen::Arena || menu_tick || screen_changed {
+            self.revision = self.revision.wrapping_add(1);
+        }
         self.fx.tick(elapsed_ms);
         if self.screen == Screen::Arena {
             let turn = self.input.turn_input();
