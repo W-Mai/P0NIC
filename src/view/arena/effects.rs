@@ -37,6 +37,7 @@ pub fn paint_effects(
     deaths(&mut p, cam, view, &game.fx);
     projectiles(&mut p, cam, view, &game.sim);
     statuses(&mut p, cam, view, &game.sim, &game.fx);
+    ctrl_f_lock(&mut p, cam, view, &game.sim, &game.fx);
     swings(&mut p, cam, view, &game.fx);
     bits(&mut p, cam, view, &game.fx);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
@@ -134,6 +135,9 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
         ProjStyle::Keycap => Color::rgb(235, 235, 240),
         ProjStyle::Copy => Color::rgb(120, 240, 200),
         ProjStyle::Bsod => Color::rgb(70, 140, 255),
+        ProjStyle::Regex => Color::rgb(180, 240, 180),
+        ProjStyle::Merge => Color::rgb(255, 140, 140),
+        ProjStyle::CtrlF => Color::rgb(255, 220, 120),
         _ => Color::rgb(255, 235, 170),
     }
 }
@@ -454,6 +458,221 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                     Fixed::ZERO,
                 );
             }
+            ProjStyle::Regex => {
+                // 正则: a running match box with `.*` glyphs and a dashed pierce
+                // trail. A whiffed match (damage 0, sim emits no hit event) reads
+                // as a struck-through grey box, and flashes the fail cross on the
+                // foe it passes through.
+                let k = r * Fixed::from_ratio(13, 10);
+                let area = Rect::new(
+                    center.x - k,
+                    center.y - k * Fixed::from_ratio(7, 10),
+                    k * 2,
+                    k * Fixed::from_ratio(14, 10),
+                );
+                let failed = proj.damage <= Fixed::ZERO;
+                let bc = if failed {
+                    Color::rgb(170, 170, 180)
+                } else {
+                    color
+                };
+                if failed {
+                    for e in 0..4i32 {
+                        let (a, b) = match e {
+                            0 => (
+                                Point::new(area.x, area.y),
+                                Point::new(area.x + area.w, area.y),
+                            ),
+                            1 => (
+                                Point::new(area.x, area.y + area.h),
+                                Point::new(area.x + area.w, area.y + area.h),
+                            ),
+                            2 => (
+                                Point::new(area.x, area.y),
+                                Point::new(area.x, area.y + area.h),
+                            ),
+                            _ => (
+                                Point::new(area.x + area.w, area.y),
+                                Point::new(area.x + area.w, area.y + area.h),
+                            ),
+                        };
+                        let m = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
+                        let q1 = Point::new((a.x + m.x) / 2, (a.y + m.y) / 2);
+                        let q2 = Point::new((m.x + b.x) / 2, (m.y + b.y) / 2);
+                        p.line(a, q1, Color { a: 200, ..bc }, Fixed::ONE);
+                        p.line(q2, b, Color { a: 200, ..bc }, Fixed::ONE);
+                    }
+                    p.line(
+                        Point::new(area.x, area.y + area.h),
+                        Point::new(area.x + area.w, area.y),
+                        Color { a: 200, ..bc },
+                        Fixed::ONE,
+                    );
+                } else {
+                    p.border(area, Color { a: 200, ..bc }, Fixed::ONE, Fixed::ZERO);
+                    p.disc(
+                        Point::new(center.x - k * Fixed::from_ratio(4, 10), center.y),
+                        Fixed::from_int(2),
+                        bc,
+                    );
+                    let sx = center.x + k * Fixed::from_ratio(3, 10);
+                    for a in 0..3i32 {
+                        let ang = Fixed::from_int(a * 60);
+                        let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                        let l = k * Fixed::from_ratio(4, 10);
+                        p.line(
+                            Point::new(sx - cs * l, center.y - sn * l),
+                            Point::new(sx + cs * l, center.y + sn * l),
+                            bc,
+                            Fixed::ONE,
+                        );
+                    }
+                }
+                for g in 1..=2i32 {
+                    let off = Fixed::from_int(g) * k * Fixed::from_ratio(14, 10);
+                    let a = Point::new(center.x - dir[0] * off, center.y - dir[1] * off);
+                    let b = Point::new(
+                        center.x - dir[0] * (off + k * Fixed::from_ratio(6, 10)),
+                        center.y - dir[1] * (off + k * Fixed::from_ratio(6, 10)),
+                    );
+                    p.line(
+                        a,
+                        b,
+                        Color {
+                            a: (120 / g as u8).max(30),
+                            ..bc
+                        },
+                        Fixed::ONE,
+                    );
+                }
+                if failed {
+                    // The whiff itself: cross out the foe the pattern missed.
+                    for e in &sim.enemies {
+                        if !e.alive {
+                            continue;
+                        }
+                        let dx = e.x - proj.x;
+                        let dy = e.y - proj.y;
+                        if dx * dx + dy * dy > (proj.radius + e.radius) * (proj.radius + e.radius) {
+                            continue;
+                        }
+                        let eb = [fixed(e.x), fixed(6.0), fixed(e.y)];
+                        let Some(ec) = project(cam, view, eb) else {
+                            continue;
+                        };
+                        let er = radius_px(cam, view, eb, fixed(e.kind.def().radius));
+                        let xw = er * Fixed::from_ratio(6, 10);
+                        p.line(
+                            Point::new(ec.x - xw, ec.y - xw),
+                            Point::new(ec.x + xw, ec.y + xw),
+                            Color::rgba(255, 90, 90, 220),
+                            Fixed::from_int(2),
+                        );
+                        p.line(
+                            Point::new(ec.x - xw, ec.y + xw),
+                            Point::new(ec.x + xw, ec.y - xw),
+                            Color::rgba(255, 90, 90, 220),
+                            Fixed::from_int(2),
+                        );
+                        p.border(
+                            Rect::new(ec.x - er, ec.y - er, er * 2, er * 2),
+                            Color::rgba(200, 200, 210, 160),
+                            Fixed::ONE,
+                            Fixed::ZERO,
+                        );
+                        break;
+                    }
+                }
+            }
+            ProjStyle::Merge => {
+                // 合并冲突: << | >> conflict badge, red incoming / green incoming
+                // halves separated by a marker bar; the hit forks (bits 11).
+                let k = r * Fixed::from_ratio(13, 10);
+                p.fill(
+                    Rect::new(
+                        center.x - k,
+                        center.y - k * Fixed::from_ratio(7, 10),
+                        k,
+                        k * Fixed::from_ratio(14, 10),
+                    ),
+                    Color::rgba(255, 120, 120, 90),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        center.x,
+                        center.y - k * Fixed::from_ratio(7, 10),
+                        k,
+                        k * Fixed::from_ratio(14, 10),
+                    ),
+                    Color::rgba(140, 240, 160, 90),
+                    Fixed::ZERO,
+                );
+                for e in [-1i32, 1] {
+                    let cx = center.x + Fixed::from_int(e) * k * Fixed::from_ratio(5, 10);
+                    let d = Fixed::from_int(e) * k * Fixed::from_ratio(4, 10);
+                    p.line(
+                        Point::new(cx + d, center.y - k * Fixed::from_ratio(5, 10)),
+                        Point::new(cx, center.y),
+                        Color::rgb(255, 240, 240),
+                        Fixed::from_int(2),
+                    );
+                    p.line(
+                        Point::new(cx, center.y),
+                        Point::new(cx + d, center.y + k * Fixed::from_ratio(5, 10)),
+                        Color::rgb(255, 240, 240),
+                        Fixed::from_int(2),
+                    );
+                }
+                p.line(
+                    Point::new(center.x, center.y - k * Fixed::from_ratio(8, 10)),
+                    Point::new(center.x, center.y + k * Fixed::from_ratio(8, 10)),
+                    Color::rgb(255, 255, 255),
+                    Fixed::from_int(2),
+                );
+            }
+            ProjStyle::CtrlF => {
+                // Ctrl+F: a flying search box with a blinking caret and a
+                // magnifier handle; the lock brackets live on the target itself.
+                let k = r * Fixed::from_ratio(15, 10);
+                let area = Rect::new(
+                    center.x - k,
+                    center.y - k * Fixed::from_ratio(5, 10),
+                    k * 2,
+                    k,
+                );
+                p.border(area, Color { a: 220, ..color }, Fixed::ONE, Fixed::ZERO);
+                let blink = Fixed::sin_rad(proj.life * 12) > Fixed::ZERO;
+                if blink {
+                    p.line(
+                        Point::new(center.x + k * Fixed::from_ratio(5, 10), area.y + Fixed::ONE),
+                        Point::new(
+                            center.x + k * Fixed::from_ratio(5, 10),
+                            area.y + area.h - Fixed::ONE,
+                        ),
+                        color,
+                        Fixed::ONE,
+                    );
+                }
+                p.ring(
+                    Point::new(center.x - k * Fixed::from_ratio(3, 10), center.y),
+                    k * Fixed::from_ratio(3, 10),
+                    color,
+                    Fixed::ONE,
+                );
+                p.line(
+                    Point::new(
+                        center.x - k * Fixed::from_ratio(1, 10),
+                        center.y + k * Fixed::from_ratio(2, 10),
+                    ),
+                    Point::new(
+                        center.x + k * Fixed::from_ratio(2, 10),
+                        center.y + k * Fixed::from_ratio(5, 10),
+                    ),
+                    color,
+                    Fixed::from_int(2),
+                );
+            }
             ProjStyle::Arrow => {
                 // Shaft plus head, aligned with travel.
                 let len = r * 3;
@@ -679,6 +898,66 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
                     Fixed::ONE,
                 );
             }
+            9 => {
+                // Cauldron shard: a bronze trapezoid tumbling out of the crash.
+                let r = Fixed::from_int(4) * t + Fixed::ONE;
+                let (s, co) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+                p.quad(
+                    [
+                        Point::new(center.x + (co - s) * r, center.y + (s + co) * r),
+                        Point::new(center.x - (co + s) * r, center.y + (co - s) * r),
+                        Point::new(
+                            center.x - (co - s) * r * Fixed::from_ratio(6, 10),
+                            center.y - (s + co) * r * Fixed::from_ratio(6, 10),
+                        ),
+                        Point::new(
+                            center.x + (co + s) * r * Fixed::from_ratio(6, 10),
+                            center.y - (co - s) * r * Fixed::from_ratio(6, 10),
+                        ),
+                    ],
+                    c,
+                );
+            }
+            10 => {
+                // Shout chevron: a > pushing outward from the ring centre.
+                let r = Fixed::from_int(5) * t + Fixed::from_int(2);
+                let (s, co) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+                let tip = Point::new(center.x + co * r, center.y + s * r);
+                let b1 = Point::new(
+                    center.x - co * r * Fixed::from_ratio(4, 10) - s * r * Fixed::from_ratio(6, 10),
+                    center.y - s * r * Fixed::from_ratio(4, 10) + co * r * Fixed::from_ratio(6, 10),
+                );
+                let b2 = Point::new(
+                    center.x - co * r * Fixed::from_ratio(4, 10) + s * r * Fixed::from_ratio(6, 10),
+                    center.y - s * r * Fixed::from_ratio(4, 10) - co * r * Fixed::from_ratio(6, 10),
+                );
+                p.line(b1, tip, c, Fixed::from_int(2));
+                p.line(tip, b2, c, Fixed::from_int(2));
+            }
+            11 => {
+                // Conflict fork: two diverging strokes from one seam point.
+                let r = Fixed::from_int(4) * t + Fixed::ONE;
+                let (s, co) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+                let o = Point::new(center.x - co * r, center.y - s * r);
+                p.line(
+                    o,
+                    Point::new(
+                        center.x + co * r - s * r * Fixed::from_ratio(6, 10),
+                        center.y + s * r + co * r * Fixed::from_ratio(6, 10),
+                    ),
+                    c,
+                    Fixed::from_int(2),
+                );
+                p.line(
+                    o,
+                    Point::new(
+                        center.x + co * r + s * r * Fixed::from_ratio(6, 10),
+                        center.y + s * r - co * r * Fixed::from_ratio(6, 10),
+                    ),
+                    c,
+                    Fixed::from_int(2),
+                );
+            }
             8 => {
                 // Glitch pixel: a block with RGB-split slivers on both sides.
                 let r = Fixed::from_int(3) * t + Fixed::ONE;
@@ -858,6 +1137,66 @@ fn statuses(
     }
 }
 
+/// Ctrl+F target lock: corner brackets + a search-highlight underline on the
+/// highest-HP foe that actually has a live stage member this frame. One target.
+fn ctrl_f_lock(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    fx: &crate::view::arena::Fx,
+) {
+    let mut best: Option<(Fixed, Fixed, Fixed)> = None;
+    for &uid in &fx.visible[..fx.visible_count] {
+        if uid == crate::view::arena::stage::PLAYER_UID {
+            continue;
+        }
+        let Some(e) = sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
+            continue;
+        };
+        if best.map(|(hp, _, _)| e.hp > hp).unwrap_or(true) {
+            best = Some((e.hp, e.x, e.y));
+        }
+    }
+    let Some((_, wx, wy)) = best else { return };
+    let base = [fixed(wx), fixed(6.0), fixed(wy)];
+    let Some(center) = project(cam, view, base) else {
+        return;
+    };
+    if !on_screen(view, center) {
+        return;
+    }
+    let r = radius_px(cam, view, base, fixed(18.0));
+    let l = r * Fixed::from_ratio(4, 10);
+    let c = Color::rgba(255, 220, 120, 200);
+    for (sx, sy) in [(-1i32, -1i32), (1, -1), (-1, 1), (1, 1)] {
+        let cx = center.x + Fixed::from_int(sx) * r;
+        let cy = center.y + Fixed::from_int(sy) * r * Fixed::from_ratio(12, 10);
+        p.line(
+            Point::new(cx, cy),
+            Point::new(cx - Fixed::from_int(sx) * l, cy),
+            c,
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(cx, cy),
+            Point::new(cx, cy - Fixed::from_int(sy) * l),
+            c,
+            Fixed::from_int(2),
+        );
+    }
+    p.fill(
+        Rect::new(
+            center.x - r,
+            center.y + r * Fixed::from_ratio(13, 10),
+            r * 2,
+            Fixed::from_int(3),
+        ),
+        Color::rgba(255, 220, 120, 110),
+        Fixed::ZERO,
+    );
+}
+
 /// Health bars for exactly the actors that have a live stage member this frame
 /// (the same `fx.visible` list the ground shadows and the reconcile use), so a
 /// bar never floats over an actor with no voxel.
@@ -942,7 +1281,7 @@ fn sparks(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
 }
 
 fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
-    for (pos, radius, t, color, glitch) in fx.rings() {
+    for (pos, radius, t, color, kind) in fx.rings() {
         let base = [pos.x, Fixed::ZERO, pos.y];
         let Some(center) = project(cam, view, base) else {
             continue;
@@ -953,7 +1292,214 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
         let rp = radius_px(cam, view, base, radius);
         let grow = Fixed::ONE + (Fixed::ONE - t) * Fixed::from_ratio(3, 10);
         let alpha = (t * 220).to_int().clamp(0, 255) as u8;
-        if glitch {
+        if kind == 2 {
+            // 退退退: three shouted waves plus outward push chevrons.
+            let w = rp * grow;
+            for i in 0..3i32 {
+                let f = Fixed::ONE - Fixed::from_int(i) * Fixed::from_ratio(26, 100);
+                p.ring(
+                    center,
+                    w * f,
+                    Color { a: alpha, ..color },
+                    Fixed::from_int(3 - i),
+                );
+            }
+            for i in 0..8i32 {
+                let ang = Fixed::from_int(i * 45);
+                let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                let tip = Point::new(center.x + cs * w, center.y + sn * w);
+                let b1 = Point::new(
+                    center.x + cs * w * Fixed::from_ratio(8, 10)
+                        - sn * w * Fixed::from_ratio(1, 10),
+                    center.y
+                        + sn * w * Fixed::from_ratio(8, 10)
+                        + cs * w * Fixed::from_ratio(1, 10),
+                );
+                let b2 = Point::new(
+                    center.x
+                        + cs * w * Fixed::from_ratio(8, 10)
+                        + sn * w * Fixed::from_ratio(1, 10),
+                    center.y + sn * w * Fixed::from_ratio(8, 10)
+                        - cs * w * Fixed::from_ratio(1, 10),
+                );
+                p.line(
+                    b1,
+                    tip,
+                    Color {
+                        a: alpha,
+                        ..Color::rgb(255, 240, 230)
+                    },
+                    Fixed::from_int(2),
+                );
+                p.line(
+                    tip,
+                    b2,
+                    Color {
+                        a: alpha,
+                        ..Color::rgb(255, 240, 230)
+                    },
+                    Fixed::from_int(2),
+                );
+            }
+            continue;
+        }
+        if kind == 3 {
+            // 破鼎: crack star + double shockwave under the flying shards.
+            let w = rp * grow;
+            p.ring(center, w, Color { a: alpha, ..color }, Fixed::from_int(3));
+            p.ring(
+                center,
+                w * Fixed::from_ratio(6, 10),
+                Color {
+                    a: alpha / 2,
+                    ..color
+                },
+                Fixed::from_int(2),
+            );
+            for i in 0..6i32 {
+                let ang = Fixed::from_int(i * 60 + 15);
+                let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                p.line(
+                    Point::new(
+                        center.x + cs * w * Fixed::from_ratio(2, 10),
+                        center.y + sn * w * Fixed::from_ratio(2, 10),
+                    ),
+                    Point::new(
+                        center.x + cs * w * Fixed::from_ratio(9, 10),
+                        center.y + sn * w * Fixed::from_ratio(9, 10),
+                    ),
+                    Color {
+                        a: alpha,
+                        ..Color::rgb(255, 240, 200)
+                    },
+                    Fixed::ONE,
+                );
+            }
+            // The cauldron itself, cracking apart at the centre of the blast.
+            let k = w * Fixed::from_ratio(22, 100) * t;
+            let bronze = Color {
+                a: alpha,
+                ..Color::rgb(220, 180, 120)
+            };
+            p.quad(
+                [
+                    Point::new(center.x - k, center.y - k * Fixed::from_ratio(6, 10)),
+                    Point::new(center.x + k, center.y - k * Fixed::from_ratio(6, 10)),
+                    Point::new(
+                        center.x + k * Fixed::from_ratio(7, 10),
+                        center.y + k * Fixed::from_ratio(6, 10),
+                    ),
+                    Point::new(
+                        center.x - k * Fixed::from_ratio(7, 10),
+                        center.y + k * Fixed::from_ratio(6, 10),
+                    ),
+                ],
+                bronze,
+            );
+            p.line(
+                Point::new(center.x - k, center.y - k * Fixed::from_ratio(6, 10)),
+                Point::new(center.x + k, center.y - k * Fixed::from_ratio(6, 10)),
+                Color {
+                    a: alpha,
+                    ..Color::rgb(255, 240, 200)
+                },
+                Fixed::from_int(2),
+            );
+            for e in [-1i32, 1] {
+                p.ring(
+                    Point::new(
+                        center.x + Fixed::from_int(e) * k * Fixed::from_ratio(8, 10),
+                        center.y - k * Fixed::from_ratio(9, 10),
+                    ),
+                    k * Fixed::from_ratio(3, 10),
+                    bronze,
+                    Fixed::ONE,
+                );
+            }
+            for l in [-1i32, 0, 1] {
+                let lx = center.x + Fixed::from_int(l) * k * Fixed::from_ratio(5, 10);
+                p.line(
+                    Point::new(lx, center.y + k * Fixed::from_ratio(6, 10)),
+                    Point::new(lx, center.y + k),
+                    bronze,
+                    Fixed::from_int(2),
+                );
+            }
+            p.line(
+                Point::new(
+                    center.x - k * Fixed::from_ratio(3, 10),
+                    center.y - k * Fixed::from_ratio(4, 10),
+                ),
+                Point::new(
+                    center.x + k * Fixed::from_ratio(2, 10),
+                    center.y + k * Fixed::from_ratio(3, 10),
+                ),
+                Color {
+                    a: alpha,
+                    ..Color::rgb(90, 70, 50)
+                },
+                Fixed::ONE,
+            );
+            continue;
+        }
+        if kind == 4 {
+            // 匹配失败: dashed box, strike-through and a red cross.
+            let w = rp * grow;
+            let h = w * Fixed::from_ratio(7, 10);
+            let area = Rect::new(center.x - w, center.y - h, w * 2, h * 2);
+            for e in 0..4i32 {
+                let (a, b) = match e {
+                    0 => (
+                        Point::new(area.x, area.y),
+                        Point::new(area.x + area.w, area.y),
+                    ),
+                    1 => (
+                        Point::new(area.x, area.y + area.h),
+                        Point::new(area.x + area.w, area.y + area.h),
+                    ),
+                    2 => (
+                        Point::new(area.x, area.y),
+                        Point::new(area.x, area.y + area.h),
+                    ),
+                    _ => (
+                        Point::new(area.x + area.w, area.y),
+                        Point::new(area.x + area.w, area.y + area.h),
+                    ),
+                };
+                let m = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
+                let q1 = Point::new((a.x + m.x) / 2, (a.y + m.y) / 2);
+                let q2 = Point::new((m.x + b.x) / 2, (m.y + b.y) / 2);
+                p.line(a, q1, Color { a: alpha, ..color }, Fixed::ONE);
+                p.line(q2, b, Color { a: alpha, ..color }, Fixed::ONE);
+            }
+            p.line(
+                Point::new(area.x, area.y + area.h),
+                Point::new(area.x + area.w, area.y),
+                Color { a: alpha, ..color },
+                Fixed::ONE,
+            );
+            let xw = w * Fixed::from_ratio(4, 10);
+            p.line(
+                Point::new(center.x - xw, center.y - xw),
+                Point::new(center.x + xw, center.y + xw),
+                Color {
+                    a: alpha,
+                    ..Color::rgb(255, 90, 90)
+                },
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(center.x - xw, center.y + xw),
+                Point::new(center.x + xw, center.y - xw),
+                Color {
+                    a: alpha,
+                    ..Color::rgb(255, 90, 90)
+                },
+                Fixed::from_int(2),
+            );
+            continue;
+        }
+        if kind == 1 {
             // Screen fault: an expanding frame, scanlines and RGB-split edges.
             let w = rp * grow;
             let h = w * Fixed::from_ratio(7, 10);

@@ -112,7 +112,8 @@ struct Ring {
     life: Fixed,
     total: Fixed,
     color: Color,
-    glitch: bool,
+    /// 0 shockwave, 1 screen fault, 2 shout ring, 3 cauldron crash, 4 match fail.
+    kind: u8,
 }
 
 #[derive(Clone, Copy)]
@@ -151,7 +152,7 @@ const RING: Ring = Ring {
     life: Fixed::ZERO,
     total: Fixed::ONE,
     color: Color::rgb(0, 0, 0),
-    glitch: false,
+    kind: 0,
 };
 const NUMBER: Number = Number {
     x: Fixed::ZERO,
@@ -429,16 +430,28 @@ impl Fx {
             life,
             total: life,
             color,
-            glitch: false,
+            kind: 0,
         };
         self.ring_head = (self.ring_head + 1) % RINGS;
     }
 
-    /// A screen-fault ring: scanlines and RGB-split blocks instead of a shockwave.
-    fn ring_glitch(&mut self, x: Fixed, y: Fixed, radius: Fixed, color: Color, life: Fixed) {
+    fn ring_kind(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        radius: Fixed,
+        color: Color,
+        life: Fixed,
+        kind: u8,
+    ) {
         let i = self.ring_head;
         self.ring(x, y, radius, color, life);
-        self.rings[i].glitch = true;
+        self.rings[i].kind = kind;
+    }
+
+    /// A screen-fault ring: scanlines and RGB-split blocks instead of a shockwave.
+    fn ring_glitch(&mut self, x: Fixed, y: Fixed, radius: Fixed, color: Color, life: Fixed) {
+        self.ring_kind(x, y, radius, color, life, 1);
     }
 
     fn number(&mut self, x: Fixed, y: Fixed, value: i32, crit: bool, heal: bool) {
@@ -480,6 +493,20 @@ impl Fx {
                 };
                 if element == 8 {
                     self.ring_glitch(x, y, fixed(30.0), color, Fixed::from_ratio(3, 10));
+                }
+                if weapon == Some(crate::data::WeaponId::MergeConflict) {
+                    // 合并冲突: the hit forks; conflict markers flash at the seam.
+                    self.ring(
+                        x,
+                        y,
+                        fixed(20.0),
+                        Color::rgb(255, 120, 120),
+                        Fixed::from_ratio(3, 10),
+                    );
+                    for _ in 0..4 {
+                        self.bit(x, y, Color::rgb(255, 140, 140), 11, fixed(140.0));
+                        self.bit(x, y, Color::rgb(140, 240, 160), 11, fixed(140.0));
+                    }
                 }
                 for _ in 0..count {
                     self.bit(x, y, color, shape, fixed(90.0));
@@ -606,7 +633,36 @@ impl Fx {
                 );
             }
             SimEvent::Explosion { x, y, radius } => {
-                if self.bsod_window > Fixed::ZERO {
+                let (ex, ey) = (fixed(x), fixed(y));
+                let at_player =
+                    (ex - self.player[0]).abs() + (ey - self.player[2]).abs() < Fixed::from_int(12);
+                if at_player && radius >= Fixed::from_int(100) {
+                    // 退退退: a shouted ring centred on the player, pushing out.
+                    self.ring_kind(
+                        ex,
+                        ey,
+                        fixed(radius),
+                        Color::rgb(255, 120, 90),
+                        Fixed::from_ratio(5, 10),
+                        2,
+                    );
+                    for _ in 0..8 {
+                        self.bit(ex, ey, Color::rgb(255, 220, 200), 10, fixed(220.0));
+                    }
+                } else if radius >= Fixed::from_int(140) {
+                    // 助我破鼎: the cauldron shatters into shards and crack waves.
+                    self.ring_kind(
+                        ex,
+                        ey,
+                        fixed(radius),
+                        Color::rgb(255, 200, 120),
+                        Fixed::from_ratio(6, 10),
+                        3,
+                    );
+                    for _ in 0..6 {
+                        self.bit(ex, ey, Color::rgb(180, 150, 110), 9, fixed(190.0));
+                    }
+                } else if self.bsod_window > Fixed::ZERO {
                     // Blue-screen crash: fault frame + glitch pixels, no fire.
                     self.ring_glitch(
                         fixed(x),
@@ -781,10 +837,10 @@ impl Fx {
             })
     }
 
-    pub fn rings(&self) -> impl Iterator<Item = (Point, Fixed, Fixed, Color, bool)> + '_ {
+    pub fn rings(&self) -> impl Iterator<Item = (Point, Fixed, Fixed, Color, u8)> + '_ {
         self.rings.iter().filter(|r| r.life > Fixed::ZERO).map(|r| {
             let t = r.life / r.total;
-            (Point::new(r.x, r.y), r.radius, t, r.color, r.glitch)
+            (Point::new(r.x, r.y), r.radius, t, r.color, r.kind)
         })
     }
 
