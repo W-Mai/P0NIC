@@ -24,7 +24,7 @@ use potato_bro::sim::{AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, Weapo
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 20] = [
+const SCENES: [&str; 21] = [
     "title",
     "title_records",
     "title_hover",
@@ -34,6 +34,7 @@ const SCENES: [&str; 20] = [
     "weaponselect",
     "weaponselect_alt",
     "arena",
+    "memes",
     "thirdperson",
     "thirdperson_orbs",
     "thirdperson_turn",
@@ -200,6 +201,55 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "arena" => {
             enter_arena(game);
             for _ in 0..90 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "memes" => {
+            enter_arena(game);
+            for _ in 0..30 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.update(|state| {
+                let (px, pz) = (state.sim.player.x, state.sim.player.y);
+                let cast = [
+                    (EnemyId::Hakimi, 10, -120, -40),
+                    (EnemyId::MaoDie, 17, -60, 70),
+                    (EnemyId::MilkFrog, 13, 0, -90),
+                    (EnemyId::Capybara, 18, 70, 60),
+                    (EnemyId::Malou, 9, 130, -30),
+                    (EnemyId::Mambo, 17, -150, 50),
+                ];
+                for (i, (kind, radius, dx, dz)) in cast.into_iter().enumerate() {
+                    state.sim.enemies.push(Enemy {
+                        uid: 900_100 + i as u32,
+                        kind,
+                        x: px + Fixed::from_int(dx),
+                        y: pz + Fixed::from_int(dz),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: Fixed::from_int(500),
+                        max_hp: Fixed::from_int(500),
+                        radius: Fixed::from_int(radius),
+                        facing: Fixed::ZERO,
+                        elite: false,
+                        state: AiState::Idle,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::ZERO,
+                        hit_flash: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        anim: Fixed::ZERO,
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                    });
+                }
+            });
+            for _ in 0..12 {
                 mock::advance_ms(33);
                 app.tick();
             }
