@@ -32,6 +32,8 @@ pub enum HazardKind {
     Slam,
     Spore,
     BossRing,
+    /// MilkFrog's belly-laugh shockwave: damage plus a knockback shove.
+    Laugh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -495,3 +495,45 @@ fn early_waves_field_memes() {
         assert!(seen, "wave {w} never fielded a meme");
     }
 }
+
+#[test]
+fn milkfrog_belly_laugh_shockwave() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.wave_len = Fixed::from_int(1000);
+    let (px, py) = (sim.player.x, sim.player.y);
+    // A MilkFrog right next to the player winds up its belly laugh.
+    push_enemy(
+        &mut sim,
+        EnemyId::MilkFrog,
+        px + Fixed::from_int(30),
+        py,
+        Fixed::from_int(200),
+    );
+    let idx = sim.enemies.len() - 1;
+    sim.step(
+        FIXED_DT,
+        MoveInput {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+        },
+    );
+    assert_eq!(sim.enemies[idx].state, AiState::Laugh);
+    assert!(
+        sim.hazards
+            .iter()
+            .any(|h| matches!(h.kind, HazardKind::Laugh))
+    );
+    // The windup resolves into a shockwave that damages and shoves the player.
+    let x0 = sim.player.x;
+    for _ in 0..40 {
+        sim.step(
+            FIXED_DT,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+    }
+    assert!(sim.damage_taken > Fixed::ZERO);
+    assert!(sim.player.x < x0, "laugh should knock the player away");
+}

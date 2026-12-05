@@ -162,7 +162,7 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
 }
 
 fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
-    let (kind, x, y, facing, flash, cycle) = if uid == PLAYER_UID {
+    let (kind, x, y, facing, flash, cycle, laughing) = if uid == PLAYER_UID {
         let p = &game.sim.player;
         (
             ModelKind::Player(game.sim.config.character),
@@ -171,6 +171,7 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
             p.facing,
             p.hurt_flash,
             p.walk_cycle,
+            false,
         )
     } else {
         match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
@@ -181,6 +182,7 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
                 e.facing,
                 e.hit_flash,
                 e.anim,
+                e.state == crate::sim::AiState::Laugh,
             ),
             None => (
                 ModelKind::Player(CharacterId::ALL[0]),
@@ -189,11 +191,12 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
                 Fixed::ZERO,
                 Fixed::ZERO,
                 Fixed::ZERO,
+                false,
             ),
         }
     };
     let model = models::model(kind);
-    let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash));
+    let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
     let pose = Pose {
         position: [fixed(x), bob, fixed(y)],
         yaw: facing_yaw(facing),
@@ -234,7 +237,12 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
 
 /// Per-family gait: hop, float, crawl, pre-explode inflate; plus a hit squash.
 /// Returns (bob, roll degrees, scale x, scale y).
-fn gait(kind: ModelKind, cycle: Fixed, flash: Fixed) -> (Fixed, Fixed, Fixed, Fixed) {
+fn gait(
+    kind: ModelKind,
+    cycle: Fixed,
+    flash: Fixed,
+    laughing: bool,
+) -> (Fixed, Fixed, Fixed, Fixed) {
     let mut bob = Fixed::sin_rad(cycle).abs() * Fixed::from_ratio(3, 2);
     let mut roll = Fixed::ZERO;
     let mut sx = Fixed::ONE;
@@ -261,6 +269,15 @@ fn gait(kind: ModelKind, cycle: Fixed, flash: Fixed) -> (Fixed, Fixed, Fixed, Fi
             }
             E::Tank | E::Golem | E::Turret => {
                 bob = Fixed::sin_rad(cycle * Fixed::from_ratio(1, 2)).abs();
+            }
+            E::MilkFrog if laughing => {
+                // Exaggerated belly laugh: big vertical squash-and-stretch bounce
+                // (~±25%) with a ±12° lean-back, driven by the fast laugh anim.
+                let osc = Fixed::sin_rad(cycle * 4);
+                sy = Fixed::ONE + osc * Fixed::from_ratio(25, 100);
+                sx = Fixed::ONE - osc * Fixed::from_ratio(10, 100);
+                roll = osc * Fixed::from_int(12);
+                bob = Fixed::sin_rad(cycle * 4).abs() * Fixed::from_int(6);
             }
             _ => {}
         }

@@ -19,6 +19,7 @@ pub enum AiState {
     Emerge,
     Flee,
     Idle,
+    Laugh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,7 +129,12 @@ impl Sim {
             self.enemies[i].state_time += dt;
             self.enemies[i].attack_cd -= dt;
             self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);
-            self.enemies[i].anim += dt;
+            let anim_rate = if self.enemies[i].state == AiState::Laugh {
+                Fixed::from_int(8)
+            } else {
+                Fixed::ONE
+            };
+            self.enemies[i].anim += dt * anim_rate;
             if self.enemies[i].burn > Fixed::ZERO {
                 let burn_dps = self.enemies[i].burn_dps;
                 self.enemies[i].hp -= burn_dps * dt;
@@ -396,32 +402,50 @@ impl Sim {
                         }
                     }
                     EnemyBehavior::Cackler => {
-                        // Keeps a mid distance and fires a three-way spread.
-                        contact = false;
-                        if d > Fixed::from_int(280) {
-                            vx = dirx * speed;
-                            vy = diry * speed;
-                        } else if d < Fixed::from_int(180) {
-                            vx = -dirx * speed;
-                            vy = -diry * speed;
-                        }
-                        if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(400) {
-                            let aim = Fixed::atan2(py - ey, px - ex);
-                            let dmg = self.enemy_damage(&self.enemies[i]);
-                            for k in -1..=1 {
-                                self.spawn_enemy_shot(
-                                    ex,
-                                    ey,
-                                    aim + Fixed::from_int(k) / 5,
-                                    Fixed::from_int(260),
-                                    dmg / 2,
-                                    ProjStyle::Pellet,
-                                );
+                        // MilkFrog waddles in, then doubles over in a belly laugh
+                        // that releases a shockwave around itself.
+                        contact = true;
+                        match self.enemies[i].state {
+                            AiState::Laugh => {
+                                vx = Fixed::ZERO;
+                                vy = Fixed::ZERO;
+                                if self.enemies[i].state_time >= Fixed::from_ratio(3, 5) {
+                                    self.enemies[i].state = AiState::Recover;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                }
                             }
-                            self.enemies[i].attack_cd = Fixed::from_int(3);
-                            self.enemies[i].state = AiState::Shoot;
-                        } else {
-                            self.enemies[i].state = AiState::Chase;
+                            AiState::Recover => {
+                                vx = Fixed::ZERO;
+                                vy = Fixed::ZERO;
+                                if self.enemies[i].state_time >= Fixed::from_ratio(1, 5) {
+                                    self.enemies[i].state = AiState::Chase;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                }
+                            }
+                            _ => {
+                                self.enemies[i].state = AiState::Chase;
+                                vx = dirx * speed;
+                                vy = diry * speed;
+                                if self.enemies[i].attack_cd <= Fixed::ZERO
+                                    && d < Fixed::from_int(40)
+                                {
+                                    self.enemies[i].state = AiState::Laugh;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                    vx = Fixed::ZERO;
+                                    vy = Fixed::ZERO;
+                                    let dmg = self.enemy_damage(&self.enemies[i]);
+                                    self.add_hazard(Hazard {
+                                        x: ex,
+                                        y: ey,
+                                        radius: Fixed::from_int(105),
+                                        delay: Fixed::from_ratio(3, 5),
+                                        total: Fixed::from_ratio(3, 5),
+                                        damage: dmg / 2,
+                                        kind: HazardKind::Laugh,
+                                    });
+                                    self.enemies[i].attack_cd = Fixed::from_int(4);
+                                }
+                            }
                         }
                     }
                     EnemyBehavior::Zen => {

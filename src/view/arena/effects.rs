@@ -91,6 +91,7 @@ fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
             HazardKind::Slam => Color::rgba(200, 160, 90, 150),
             HazardKind::Spore => Color::rgba(150, 220, 120, 140),
             HazardKind::BossRing => Color::rgba(220, 120, 240, 170),
+            HazardKind::Laugh => Color::rgba(255, 214, 110, 165),
         };
         p.ring(center, r, color, Fixed::from_int(2));
         p.disc(center, r * progress, Color { a: 50, ..color });

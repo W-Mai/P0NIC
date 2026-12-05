@@ -117,6 +117,26 @@ impl Sim {
                 HazardKind::Spawn(kind, elite) => {
                     self.spawn_enemy(kind, h.x, h.y, elite);
                 }
+                HazardKind::Laugh => {
+                    let d = dist(self.player.x, self.player.y, h.x, h.y);
+                    if d <= h.radius + self.player.radius {
+                        self.hurt_player(h.damage, h.x, h.y);
+                        // The laugh shockwave shoves the player away from the frog.
+                        let dd = d.max(Fixed::from_ratio(1, 4));
+                        let push = Fixed::from_int(12);
+                        let kx = (self.player.x - h.x) / dd * push;
+                        let ky = (self.player.y - h.y) / dd * push;
+                        self.player.x = (self.player.x + kx)
+                            .clamp(self.player.radius, ARENA_W - self.player.radius);
+                        self.player.y = (self.player.y + ky)
+                            .clamp(self.player.radius, ARENA_H - self.player.radius);
+                    }
+                    self.emit(SimEvent::Explosion {
+                        x: h.x,
+                        y: h.y,
+                        radius: h.radius,
+                    });
+                }
                 _ => {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
                     if d <= h.radius + self.player.radius {

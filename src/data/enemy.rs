@@ -402,7 +402,7 @@ pub static ENEMIES: [EnemyDef; EnemyId::COUNT] = [
         speed: Fixed::from_int(95),
         damage: Fixed::from_int(12),
         radius: Fixed::from_int(13),
-        behavior: EnemyBehavior::Swarm,
+        behavior: EnemyBehavior::Cackler,
         armor: Fixed::ZERO,
         knockback_resist: Fixed::ZERO,
         drop: 1,
