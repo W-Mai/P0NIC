@@ -33,7 +33,11 @@ pub fn paint_effects(
 
     hazards(&mut p, cam, view, &game.sim);
     pickups(&mut p, cam, view, &game.sim);
+    spawns(&mut p, cam, view, &game.fx);
+    deaths(&mut p, cam, view, &game.fx);
     projectiles(&mut p, cam, view, &game.sim);
+    swings(&mut p, cam, view, &game.fx);
+    bits(&mut p, cam, view, &game.fx);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
     sparks(&mut p, cam, view, &game.fx);
     rings(&mut p, cam, view, &game.fx);
@@ -129,8 +133,16 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
     }
 }
 
+/// Per-style projectile silhouettes: every family reads differently at a
+/// glance — flame trail, spinning ice diamond, zigzag arc, pulsing orb with
+/// satellites, jittering spore blob, dripping venom, fused grenade, dart.
+/// Capped so a screen full of shots cannot flood the command list.
 fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    let mut drawn = 0;
     for proj in &sim.projectiles {
+        if drawn >= 48 {
+            break;
+        }
         let base = [fixed(proj.x), fixed(6.0), fixed(proj.y)];
         let Some(center) = project(cam, view, base) else {
             continue;
@@ -138,25 +150,384 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
         if !on_screen(view, center) {
             continue;
         }
+        drawn += 1;
         let color = projectile_color(proj.style, proj.from_player);
         let r = radius_px(cam, view, base, fixed(proj.radius));
-        // Motion streak.
-        let tail = [
-            proj.x - proj.vx * Fixed::from_ratio(3, 100),
-            fixed(6.0),
-            proj.y - proj.vy * Fixed::from_ratio(3, 100),
-        ];
-        if let Some(t) = project(cam, view, tail) {
-            p.line(t, center, Color { a: 130, ..color }, r);
+        let dir = [proj.vx, proj.vy];
+        let spin = fixed(proj.x + proj.y) + proj.life * 8;
+        match proj.style {
+            ProjStyle::Fireball => {
+                // Tapering flame trail plus two embers.
+                for i in 1..=3 {
+                    let t = Fixed::from_int(i) * Fixed::from_ratio(3, 100);
+                    if let Some(pt) = project(
+                        cam,
+                        view,
+                        [proj.x - dir[0] * t, fixed(6.0), proj.y - dir[1] * t],
+                    ) {
+                        p.disc(
+                            pt,
+                            r * (Fixed::ONE - Fixed::from_int(i) * Fixed::from_ratio(2, 10)),
+                            Color {
+                                a: 150 - i as u8 * 35,
+                                ..color
+                            },
+                        );
+                    }
+                }
+                p.disc(center, r, color);
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(4, 10),
+                    Color::rgb(255, 240, 190),
+                );
+            }
+            ProjStyle::IceShard => {
+                // Spinning diamond with a frost streak.
+                let (s, c) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
+                let q = [
+                    Point::new(center.x + c * r * 2, center.y + s * r * 2),
+                    Point::new(center.x - s * r, center.y + c * r),
+                    Point::new(center.x - c * r * 2, center.y - s * r * 2),
+                    Point::new(center.x + s * r, center.y - c * r),
+                ];
+                p.quad(q, color);
+                if let Some(t) = project(
+                    cam,
+                    view,
+                    [
+                        proj.x - dir[0] * Fixed::from_ratio(4, 100),
+                        fixed(6.0),
+                        proj.y - dir[1] * Fixed::from_ratio(4, 100),
+                    ],
+                ) {
+                    p.line(t, center, Color::rgba(230, 245, 255, 120), Fixed::ONE);
+                }
+            }
+            ProjStyle::Spark | ProjStyle::Bolt => {
+                // Zigzag arc from tail to head.
+                let tail = [
+                    proj.x - dir[0] * Fixed::from_ratio(6, 100),
+                    proj.y - dir[1] * Fixed::from_ratio(6, 100),
+                ];
+                let mut prev = project(cam, view, [tail[0], fixed(6.0), tail[1]]).unwrap_or(center);
+                for i in 1..=4 {
+                    let f = Fixed::from_int(i) / 4;
+                    let side = if i % 2 == 0 { Fixed::ONE } else { -Fixed::ONE };
+                    let px = tail[0] + dir[0] * Fixed::from_ratio(6, 100) * f
+                        - dir[1] * side * Fixed::from_ratio(2, 100);
+                    let py = tail[1]
+                        + dir[1] * Fixed::from_ratio(6, 100) * f
+                        + dir[0] * side * Fixed::from_ratio(2, 100);
+                    let next = project(cam, view, [px, fixed(6.0), py]).unwrap_or(center);
+                    p.line(prev, next, color, Fixed::from_int(2));
+                    prev = next;
+                }
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(6, 10),
+                    Color::rgb(255, 255, 220),
+                );
+            }
+            ProjStyle::Orb | ProjStyle::BossOrb => {
+                // Pulsing sphere with three orbiting satellites.
+                let pulse =
+                    Fixed::ONE + Fixed::sin_rad(proj.life * 10) * Fixed::from_ratio(15, 100);
+                p.disc(center, r * pulse, Color { a: 170, ..color });
+                p.disc(
+                    center,
+                    r * pulse * Fixed::from_ratio(5, 10),
+                    Color::rgb(240, 220, 255),
+                );
+                for i in 0..3 {
+                    let a = proj.life * 6 + Fixed::from_int(i * 120);
+                    let o = Point::new(
+                        center.x + Fixed::cos_rad(a) * r * 2,
+                        center.y + Fixed::sin_rad(a) * r * 2,
+                    );
+                    p.disc(o, Fixed::from_int(2), color);
+                }
+            }
+            ProjStyle::Spore => {
+                // Jittering blob shedding spores.
+                let j = Fixed::sin_rad(proj.life * 20) * Fixed::from_int(2);
+                p.disc(Point::new(center.x + j, center.y - j), r, color);
+                for i in 0..3 {
+                    let a = proj.life * 5 + Fixed::from_int(i * 120);
+                    let o = Point::new(
+                        center.x + Fixed::cos_rad(a) * r * 2,
+                        center.y + Fixed::sin_rad(a) * r * 2,
+                    );
+                    p.disc(o, Fixed::ONE, Color { a: 140, ..color });
+                }
+            }
+            ProjStyle::Venom => {
+                // Dripping trail under a glossy drop.
+                p.disc(center, r, color);
+                for i in 1..=2 {
+                    let d = Point::new(center.x, center.y + Fixed::from_int(i) * r);
+                    p.disc(
+                        d,
+                        r / Fixed::from_int(i + 1),
+                        Color {
+                            a: 150 - i as u8 * 50,
+                            ..color
+                        },
+                    );
+                }
+            }
+            ProjStyle::Grenade => {
+                // Body plus a lit fuse; the blast itself is an Explosion event.
+                p.disc(center, r, color);
+                let fuse = Point::new(center.x + r, center.y - r);
+                p.line(center, fuse, Color::rgb(120, 100, 80), Fixed::ONE);
+                p.disc(fuse, Fixed::from_int(2), Color::rgb(255, 220, 120));
+            }
+            ProjStyle::Arrow => {
+                // Shaft plus head, aligned with travel.
+                let len = r * 3;
+                let n = norm(dir);
+                let tip = Point::new(center.x + n[0] * len, center.y + n[1] * len);
+                let back = Point::new(center.x - n[0] * len, center.y - n[1] * len);
+                p.line(back, tip, color, Fixed::from_int(2));
+                p.disc(tip, r * Fixed::from_ratio(6, 10), color);
+            }
+            ProjStyle::Pellet => {
+                p.disc(center, r * Fixed::from_ratio(7, 10), color);
+                p.disc(
+                    Point::new(center.x - r, center.y - r),
+                    r * Fixed::from_ratio(4, 10),
+                    Color { a: 160, ..color },
+                );
+            }
+            _ => {
+                // Dart: a slim triangle along travel.
+                let n = norm(dir);
+                let q = [
+                    Point::new(center.x + n[0] * r * 2, center.y + n[1] * r * 2),
+                    Point::new(
+                        center.x - n[1] * r - n[0] * r,
+                        center.y + n[0] * r - n[1] * r,
+                    ),
+                    Point::new(center.x - n[0] * r, center.y - n[1] * r),
+                    Point::new(
+                        center.x + n[1] * r - n[0] * r,
+                        center.y - n[0] * r - n[1] * r,
+                    ),
+                ];
+                p.quad(q, color);
+            }
         }
-        p.disc(center, r + Fixed::ONE, Color::rgba(10, 8, 12, 140));
-        p.disc(center, r, color);
         if proj.crit {
             p.ring(
                 center,
                 r + Fixed::from_int(2),
                 Color::rgb(255, 255, 255),
                 Fixed::ONE,
+            );
+        }
+    }
+}
+
+/// Unit direction of a world velocity, zero-safe.
+fn norm(v: [Fixed; 2]) -> [Fixed; 2] {
+    let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
+    if len <= Fixed::ZERO {
+        [Fixed::ONE, Fixed::ZERO]
+    } else {
+        [v[0] / len, v[1] / len]
+    }
+}
+
+/// Melee feedback: swing arcs sampled in world space (so they follow the
+/// camera), thrust lanes, and two fading afterimages for heavy/blunt swings.
+fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    let mut drawn = 0;
+    for (pos, aim, arc, thrust, wide, color, t) in fx.swings() {
+        if drawn >= 16 {
+            break;
+        }
+        let base = [pos.x, fixed(4.0), pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let reach = if thrust { fixed(46.0) } else { fixed(30.0) };
+        let alpha = (t * 220).to_int().clamp(0, 255) as u8;
+        if thrust {
+            let tip = [
+                pos.x + Fixed::cos_rad(aim) * reach,
+                pos.y + Fixed::sin_rad(aim) * reach,
+            ];
+            if let Some(tp) = project(cam, view, [tip[0], fixed(4.0), tip[1]]) {
+                p.line(center, tp, Color { a: alpha, ..color }, Fixed::from_int(3));
+                p.disc(tp, Fixed::from_int(3), Color { a: alpha, ..color });
+            }
+        } else {
+            let half = arc / 2;
+            for (scale, fade) in [
+                (Fixed::ONE, alpha),
+                (Fixed::from_ratio(8, 10), alpha / 2),
+                (Fixed::from_ratio(6, 10), alpha / 4),
+            ] {
+                if !wide && fade != alpha {
+                    continue;
+                }
+                let mut prev: Option<Point> = None;
+                for i in 0..=4 {
+                    let a = aim - half + arc * Fixed::from_int(i) / 4;
+                    let w = [
+                        pos.x + Fixed::cos_rad(a) * reach * scale,
+                        pos.y + Fixed::sin_rad(a) * reach * scale,
+                    ];
+                    let Some(pt) = project(cam, view, [w[0], fixed(4.0), w[1]]) else {
+                        continue;
+                    };
+                    if let Some(pr) = prev {
+                        p.line(
+                            pr,
+                            pt,
+                            Color { a: fade, ..color },
+                            if wide {
+                                Fixed::from_int(4)
+                            } else {
+                                Fixed::from_int(2)
+                            },
+                        );
+                    }
+                    prev = Some(pt);
+                }
+            }
+        }
+    }
+}
+
+/// Element bits: embers, ice diamonds, soft mist, kill shards.
+fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    let mut drawn = 0;
+    for (pos, t, color, shape, rot) in fx.bits() {
+        if drawn >= 96 {
+            break;
+        }
+        let base = [pos.x, fixed(3.0), pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let alpha = (t * 230).to_int().clamp(0, 255) as u8;
+        let c = Color { a: alpha, ..color };
+        match shape {
+            1 => {
+                let r = Fixed::from_int(3) * t + Fixed::ONE;
+                let (s, co) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+                p.quad(
+                    [
+                        Point::new(center.x + co * r, center.y + s * r),
+                        Point::new(
+                            center.x - s * r * Fixed::from_ratio(6, 10),
+                            center.y + co * r * Fixed::from_ratio(6, 10),
+                        ),
+                        Point::new(center.x - co * r, center.y - s * r),
+                        Point::new(
+                            center.x + s * r * Fixed::from_ratio(6, 10),
+                            center.y - co * r * Fixed::from_ratio(6, 10),
+                        ),
+                    ],
+                    c,
+                );
+            }
+            2 => p.ellipse(
+                center,
+                Fixed::from_int(5) * t + Fixed::from_int(2),
+                Fixed::from_int(3) * t + Fixed::ONE,
+                Color {
+                    a: alpha / 2,
+                    ..color
+                },
+            ),
+            3 => {
+                let r = Fixed::from_int(3) * t + Fixed::ONE;
+                let (s, co) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+                p.quad(
+                    [
+                        Point::new(center.x + co * r, center.y + s * r),
+                        Point::new(center.x - s * r, center.y + co * r),
+                        Point::new(
+                            center.x - co * r * Fixed::from_ratio(5, 10),
+                            center.y - s * r * Fixed::from_ratio(5, 10),
+                        ),
+                        Point::new(center.x + s * r, center.y - co * r),
+                    ],
+                    c,
+                );
+            }
+            _ => p.disc(center, Fixed::from_int(2) * t + Fixed::ONE, c),
+        }
+    }
+}
+
+/// Death collapse: the body flattens and spreads into a stain while shards fly.
+fn deaths(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    let mut drawn = 0;
+    for (pos, radius, color, t, _seed) in fx.deaths() {
+        if drawn >= 24 {
+            break;
+        }
+        let base = [pos.x, Fixed::ZERO, pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let r = radius_px(cam, view, base, radius);
+        let alpha = (t * 180).to_int().clamp(0, 255) as u8;
+        p.ellipse(
+            center,
+            r * (Fixed::ONE + (Fixed::ONE - t) * Fixed::from_ratio(6, 10)),
+            r * t * Fixed::from_ratio(7, 10),
+            Color { a: alpha, ..color },
+        );
+    }
+}
+
+/// Spawn landing: a dust ring for walkers, a rising mound for burrowers.
+fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    let mut drawn = 0;
+    for (pos, burrow, color, t) in fx.spawns() {
+        if drawn >= 24 {
+            break;
+        }
+        let base = [pos.x, Fixed::ZERO, pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let r = radius_px(cam, view, base, fixed(12.0));
+        let alpha = (t * 160).to_int().clamp(0, 255) as u8;
+        if burrow {
+            p.ellipse(
+                center,
+                r * (Fixed::ONE - t) + Fixed::from_int(2),
+                (r * (Fixed::ONE - t) + Fixed::from_int(2)) * Fixed::from_ratio(6, 10),
+                Color { a: alpha, ..color },
+            );
+        } else {
+            p.ring(
+                center,
+                r * (Fixed::ONE - t) + Fixed::from_int(2),
+                Color { a: alpha, ..color },
+                Fixed::from_int(2),
             );
         }
     }

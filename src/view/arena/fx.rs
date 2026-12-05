@@ -14,6 +14,62 @@ const SPARKS: usize = 96;
 const RINGS: usize = 24;
 const NUMBERS: usize = 48;
 const CHAINS: usize = 16;
+/// Element / fragment bits: embers, ice shards, mist, kill shards, spawn dust.
+const BITS: usize = 160;
+/// Melee swing arcs / thrusts / afterimages.
+const SWINGS: usize = 24;
+/// Death collapses (the stage member is gone the same frame).
+const DEATHS: usize = 40;
+/// Spawn landings / burrow mounds.
+const SPAWNS: usize = 40;
+
+/// Bit shapes: 0 ember disc, 1 ice diamond, 2 soft mist, 3 kill shard.
+#[derive(Clone, Copy)]
+struct Bit {
+    x: Fixed,
+    y: Fixed,
+    vx: Fixed,
+    vy: Fixed,
+    life: Fixed,
+    total: Fixed,
+    color: Color,
+    shape: u8,
+    rot: Fixed,
+}
+
+#[derive(Clone, Copy)]
+struct Swing {
+    x: Fixed,
+    y: Fixed,
+    aim: Fixed,
+    arc: Fixed,
+    thrust: bool,
+    wide: bool,
+    color: Color,
+    life: Fixed,
+    total: Fixed,
+}
+
+#[derive(Clone, Copy)]
+struct Death {
+    x: Fixed,
+    y: Fixed,
+    radius: Fixed,
+    color: Color,
+    life: Fixed,
+    total: Fixed,
+    seed: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Spawn {
+    x: Fixed,
+    y: Fixed,
+    burrow: bool,
+    color: Color,
+    life: Fixed,
+    total: Fixed,
+}
 
 #[derive(Clone, Copy)]
 struct Spark {
@@ -89,6 +145,45 @@ const CHAIN: Chain = Chain {
     y1: Fixed::ZERO,
     life: Fixed::ZERO,
 };
+const BIT: Bit = Bit {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    vx: Fixed::ZERO,
+    vy: Fixed::ZERO,
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+    color: Color::rgb(0, 0, 0),
+    shape: 0,
+    rot: Fixed::ZERO,
+};
+const SWING: Swing = Swing {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    aim: Fixed::ZERO,
+    arc: Fixed::ZERO,
+    thrust: false,
+    wide: false,
+    color: Color::rgb(0, 0, 0),
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+};
+const DEATH: Death = Death {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    radius: Fixed::ZERO,
+    color: Color::rgb(0, 0, 0),
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+    seed: 0,
+};
+const SPAWN: Spawn = Spawn {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    burrow: false,
+    color: Color::rgb(0, 0, 0),
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+};
 
 /// Longest shake in world units: stacked explosions must not push the whole
 /// arena around.
@@ -122,6 +217,14 @@ pub struct Fx {
     number_head: usize,
     chains: [Chain; CHAINS],
     chain_head: usize,
+    bits: [Bit; BITS],
+    bit_head: usize,
+    swings: [Swing; SWINGS],
+    swing_head: usize,
+    deaths: [Death; DEATHS],
+    death_head: usize,
+    spawns: [Spawn; SPAWNS],
+    spawn_head: usize,
 }
 
 impl Default for Fx {
@@ -151,6 +254,14 @@ impl Default for Fx {
             number_head: 0,
             chains: [CHAIN; CHAINS],
             chain_head: 0,
+            bits: [BIT; BITS],
+            bit_head: 0,
+            swings: [SWING; SWINGS],
+            swing_head: 0,
+            deaths: [DEATH; DEATHS],
+            death_head: 0,
+            spawns: [SPAWN; SPAWNS],
+            spawn_head: 0,
         }
     }
 }
@@ -190,6 +301,26 @@ impl Fx {
         }
         for chain in &mut self.chains {
             chain.life -= dt;
+        }
+        for bit in &mut self.bits {
+            if bit.life > Fixed::ZERO {
+                bit.life -= dt;
+                bit.x += bit.vx * dt;
+                bit.y += bit.vy * dt;
+                // Mist drifts up, embers and shards fall a little.
+                bit.vy += if bit.shape == 2 { dt * 10 } else { -dt * 60 };
+                bit.vx = bit.vx * (Fixed::ONE - dt * 3).max(Fixed::ZERO);
+                bit.rot += dt * 6;
+            }
+        }
+        for swing in &mut self.swings {
+            swing.life -= dt;
+        }
+        for death in &mut self.deaths {
+            death.life -= dt;
+        }
+        for spawn in &mut self.spawns {
+            spawn.life -= dt;
         }
     }
 
@@ -281,27 +412,58 @@ impl Fx {
     pub fn ingest(&mut self, event: &SimEvent) {
         match *event {
             SimEvent::EnemyHit {
-                x, y, amount, crit, ..
+                x,
+                y,
+                amount,
+                crit,
+                weapon,
+                ..
             } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.burst(
-                    x,
-                    y,
-                    Color::rgb(255, 220, 130),
-                    if crit { 5 } else { 2 },
-                    fixed(90.0),
-                );
+                let element = element_of(weapon);
+                let (color, shape, count) = match element {
+                    1 => (Color::rgb(255, 150, 60), 0u8, 3),
+                    2 => (Color::rgb(170, 225, 250), 1, 3),
+                    3 => (Color::rgb(250, 240, 150), 0, 3),
+                    4 => (Color::rgb(200, 150, 250), 2, 2),
+                    5 => (Color::rgb(255, 190, 110), 0, 4),
+                    _ => (Color::rgb(255, 220, 130), 0, 2),
+                };
+                for _ in 0..count {
+                    self.bit(x, y, color, shape, fixed(90.0));
+                }
+                if crit {
+                    self.ring(
+                        x,
+                        y,
+                        fixed(26.0),
+                        Color::rgb(255, 255, 255),
+                        Fixed::from_ratio(2, 10),
+                    );
+                    self.bit(x, y, Color::rgb(255, 255, 255), 3, fixed(150.0));
+                }
                 self.number(x, y, amount.to_int(), crit, false);
             }
-            SimEvent::EnemyKilled { x, y, boss, .. } => {
+            SimEvent::EnemyKilled {
+                x, y, boss, kind, ..
+            } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.burst(
+                let color = kill_color(kind, boss);
+                let radius = fixed(kind.def().radius);
+                self.deaths[self.death_head] = Death {
                     x,
                     y,
-                    Color::rgb(240, 150, 90),
-                    if boss { 16 } else { 6 },
-                    fixed(140.0),
-                );
+                    radius,
+                    color,
+                    life: Fixed::from_ratio(4, 10),
+                    total: Fixed::from_ratio(4, 10),
+                    seed: kind as u32,
+                };
+                self.death_head = (self.death_head + 1) % DEATHS;
+                let shards = (4 + (radius.to_int() / 3)).clamp(4, 10);
+                for _ in 0..shards {
+                    self.bit(x, y, color, 3, fixed(140.0));
+                }
                 if boss {
                     self.ring(
                         x,
@@ -311,6 +473,25 @@ impl Fx {
                         Fixed::from_ratio(6, 10),
                     );
                     self.add_shake(2.4);
+                }
+            }
+            SimEvent::EnemySpawned { x, y, kind, .. } => {
+                let (x, y) = (fixed(x), fixed(y));
+                let burrow = matches!(
+                    kind,
+                    crate::data::EnemyId::Burrower | crate::data::EnemyId::Splitter
+                );
+                self.spawns[self.spawn_head] = Spawn {
+                    x,
+                    y,
+                    burrow,
+                    color: kill_color(kind, false),
+                    life: Fixed::from_ratio(5, 10),
+                    total: Fixed::from_ratio(5, 10),
+                };
+                self.spawn_head = (self.spawn_head + 1) % SPAWNS;
+                for _ in 0..3 {
+                    self.bit(x, y, Color::rgb(150, 135, 115), 2, fixed(40.0));
                 }
             }
             SimEvent::PlayerHit { amount, x, y } => {
@@ -348,14 +529,36 @@ impl Fx {
                     Fixed::from_ratio(6, 10),
                 );
             }
-            SimEvent::MeleeSwing { x, y, .. } => {
-                self.burst(
-                    fixed(x),
-                    fixed(y),
-                    Color::rgb(230, 230, 250),
-                    3,
-                    fixed(120.0),
-                );
+            SimEvent::MeleeSwing {
+                x,
+                y,
+                weapon,
+                aim,
+                arc,
+                thrust,
+                ..
+            } => {
+                let (x, y) = (fixed(x), fixed(y));
+                let def = weapon.def();
+                let wide = def.tags.contains(&crate::data::WeaponTag::Blunt);
+                self.swings[self.swing_head] = Swing {
+                    x,
+                    y,
+                    aim: fixed(aim),
+                    arc: fixed(arc),
+                    thrust,
+                    wide,
+                    color: swing_color(weapon),
+                    life: Fixed::from_ratio(22, 100),
+                    total: Fixed::from_ratio(22, 100),
+                };
+                self.swing_head = (self.swing_head + 1) % SWINGS;
+                match element_of(Some(weapon)) {
+                    1 => self.bit(x, y, Color::rgb(255, 150, 60), 0, fixed(70.0)),
+                    2 => self.bit(x, y, Color::rgb(170, 225, 250), 1, fixed(70.0)),
+                    3 => self.bit(x, y, Color::rgb(250, 240, 150), 0, fixed(70.0)),
+                    _ => {}
+                }
             }
             SimEvent::ShotFired { x, y, .. } | SimEvent::EnemyShot { x, y } => {
                 self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
@@ -370,8 +573,19 @@ impl Fx {
                     Fixed::from_ratio(8, 10),
                 );
             }
-            SimEvent::BossPhase { .. } => {
+            SimEvent::BossPhase { kind, phase } => {
                 self.add_shake(2.2);
+                let color = kill_color(kind, true);
+                self.ring(
+                    self.player[0],
+                    self.player[2],
+                    fixed(140.0) + Fixed::from_int(phase as i32 * 20),
+                    color,
+                    Fixed::from_ratio(8, 10),
+                );
+                for _ in 0..6 {
+                    self.bit(self.player[0], self.player[2], color, 2, fixed(60.0));
+                }
             }
             SimEvent::Chain { x0, y0, x1, y1 } => {
                 self.chains[self.chain_head] = Chain {
@@ -421,5 +635,137 @@ impl Fx {
             .iter()
             .filter(|c| c.life > Fixed::ZERO)
             .map(|c| (Point::new(c.x0, c.y0), Point::new(c.x1, c.y1), c.life))
+    }
+
+    fn bit(&mut self, x: Fixed, y: Fixed, color: Color, shape: u8, speed: Fixed) {
+        let angle = Fixed::from_int((self.bit_head as i32 * 137) % 360);
+        self.bits[self.bit_head] = Bit {
+            x,
+            y,
+            vx: Fixed::cos_deg(angle) * speed,
+            vy: Fixed::sin_deg(angle) * speed,
+            life: Fixed::from_ratio(4, 10),
+            total: Fixed::from_ratio(4, 10),
+            color,
+            shape,
+            rot: angle,
+        };
+        self.bit_head = (self.bit_head + 1) % BITS;
+    }
+
+    /// (position, life fraction, color, shape, rotation) for element bits.
+    pub fn bits(&self) -> impl Iterator<Item = (Point, Fixed, Color, u8, Fixed)> + '_ {
+        self.bits.iter().filter(|b| b.life > Fixed::ZERO).map(|b| {
+            (
+                Point::new(b.x, b.y),
+                b.life / b.total,
+                b.color,
+                b.shape,
+                b.rot,
+            )
+        })
+    }
+
+    /// (centre, aim, arc, thrust, wide, colour, life fraction) for melee arcs.
+    #[allow(clippy::type_complexity)]
+    pub fn swings(
+        &self,
+    ) -> impl Iterator<Item = (Point, Fixed, Fixed, bool, bool, Color, Fixed)> + '_ {
+        self.swings
+            .iter()
+            .filter(|s| s.life > Fixed::ZERO)
+            .map(|s| {
+                (
+                    Point::new(s.x, s.y),
+                    s.aim,
+                    s.arc,
+                    s.thrust,
+                    s.wide,
+                    s.color,
+                    s.life / s.total,
+                )
+            })
+    }
+
+    /// (centre, radius, colour, life fraction, seed) for death collapses.
+    pub fn deaths(&self) -> impl Iterator<Item = (Point, Fixed, Color, Fixed, u32)> + '_ {
+        self.deaths
+            .iter()
+            .filter(|d| d.life > Fixed::ZERO)
+            .map(|d| {
+                (
+                    Point::new(d.x, d.y),
+                    d.radius,
+                    d.color,
+                    d.life / d.total,
+                    d.seed,
+                )
+            })
+    }
+
+    /// (centre, burrow, colour, life fraction) for spawn landings.
+    pub fn spawns(&self) -> impl Iterator<Item = (Point, bool, Color, Fixed)> + '_ {
+        self.spawns
+            .iter()
+            .filter(|s| s.life > Fixed::ZERO)
+            .map(|s| (Point::new(s.x, s.y), s.burrow, s.color, s.life / s.total))
+    }
+}
+
+/// Element family of a weapon: 1 fire, 2 ice, 3 lightning, 4 arcane, 5 explosive.
+fn element_of(weapon: Option<crate::data::WeaponId>) -> u8 {
+    let Some(id) = weapon else { return 0 };
+    let tags = id.def().tags;
+    if tags.contains(&crate::data::WeaponTag::Fire) {
+        1
+    } else if tags.contains(&crate::data::WeaponTag::Ice) {
+        2
+    } else if tags.contains(&crate::data::WeaponTag::Lightning) {
+        3
+    } else if tags.contains(&crate::data::WeaponTag::Explosive) {
+        5
+    } else if tags.contains(&crate::data::WeaponTag::Arcane) {
+        4
+    } else {
+        0
+    }
+}
+
+/// Kill / collapse colour by family and size; bosses keep their violet.
+fn kill_color(kind: crate::data::EnemyId, boss: bool) -> Color {
+    use crate::data::EnemyId as E;
+    if boss {
+        return Color::rgb(220, 120, 240);
+    }
+    match kind {
+        E::Chaser | E::HeavyChaser | E::Butcher => Color::rgb(235, 120, 90),
+        E::Runner | E::Charger => Color::rgb(240, 170, 90),
+        E::Tank | E::Golem | E::Turret => Color::rgb(170, 160, 150),
+        E::Shooter | E::Wraith => Color::rgb(190, 140, 230),
+        E::Exploder | E::Brood => Color::rgb(250, 190, 80),
+        E::Splitter | E::Swarm | E::BigSwarm | E::Burrower => Color::rgb(160, 210, 120),
+        E::Healer => Color::rgb(150, 230, 170),
+        _ => Color::rgb(230, 150, 100),
+    }
+}
+
+/// Melee arc colour by weapon family.
+fn swing_color(weapon: crate::data::WeaponId) -> Color {
+    match element_of(Some(weapon)) {
+        1 => Color::rgb(255, 160, 70),
+        2 => Color::rgb(160, 220, 250),
+        3 => Color::rgb(250, 240, 150),
+        4 => Color::rgb(200, 150, 250),
+        5 => Color::rgb(255, 190, 110),
+        _ => {
+            let tags = weapon.def().tags;
+            if tags.contains(&crate::data::WeaponTag::Pierce) {
+                Color::rgb(220, 230, 250)
+            } else if tags.contains(&crate::data::WeaponTag::Blunt) {
+                Color::rgb(235, 220, 190)
+            } else {
+                Color::rgb(240, 240, 250)
+            }
+        }
     }
 }

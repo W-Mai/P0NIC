@@ -5,7 +5,10 @@
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::ComputedRect;
-use mirui_sprite_stack::{Camera, Geometry, Pose, StackStageCommands, StackVisual};
+use mirui_sprite_stack::raster::sprites::SpritePaint;
+use mirui_sprite_stack::{
+    Camera, Geometry, LayerEntrance, Pose, SampledStyle, StackStageCommands, StackVisual,
+};
 
 use crate::data::CharacterId;
 use crate::model::{Game, fixed};
@@ -158,7 +161,7 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
         || project(cam, view, [x, head, z]).is_some_and(inside)
 }
 
-fn actor_visual(game: &Game, uid: u32) -> StackVisual {
+fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
     let (kind, x, y, facing, flash, cycle) = if uid == PLAYER_UID {
         let p = &game.sim.player;
         (
@@ -190,16 +193,88 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
         }
     };
     let model = models::model(kind);
-    let bob = Fixed::sin_rad(cycle).abs() * Fixed::from_ratio(3, 2);
+    let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash));
     let pose = Pose {
         position: [fixed(x), bob, fixed(y)],
         yaw: facing_yaw(facing),
         pitch: Fixed::ZERO,
-        roll: Fixed::ZERO,
+        roll,
+    };
+    let spacing = Fixed::from_ratio(model.stack.spacing_q8(), 256);
+    let style = SampledStyle {
+        axes: [
+            [Fixed::ONE, Fixed::ZERO, Fixed::ZERO],
+            [Fixed::ZERO, Fixed::ZERO, Fixed::ONE],
+            [Fixed::ZERO, Fixed::ONE, Fixed::ZERO],
+        ],
+        scale: spacing * sx,
+        layer_spacing: spacing * sy,
+        depth_radius: model.radius + Fixed::from_int(i32::from(model.layers)) * spacing,
+        max_cell_pixels: Fixed::from_int(4),
+        cull_margin: Fixed::ZERO,
+        entrance: LayerEntrance {
+            elapsed: Fixed::ONE,
+            delay_per_layer: Fixed::ZERO,
+            duration: Fixed::ONE,
+            viewport_height_scale: Fixed::ZERO,
+            distance: Fixed::ZERO,
+        },
+        paint: SpritePaint {
+            depth_bias: Fixed::ZERO,
+            opacity: Fixed::ONE,
+            outline: Some(model.outline),
+        },
+        palettes: [model.light, model.dark],
     };
     StackVisual::new(Geometry::Sampled(model.stack))
         .at(pose)
         .with_flash(fixed(flash).clamp(Fixed::ZERO, Fixed::ONE))
+        .with_sampled_style(style)
+}
+
+/// Per-family gait: hop, float, crawl, pre-explode inflate; plus a hit squash.
+/// Returns (bob, roll degrees, scale x, scale y).
+fn gait(kind: ModelKind, cycle: Fixed, flash: Fixed) -> (Fixed, Fixed, Fixed, Fixed) {
+    let mut bob = Fixed::sin_rad(cycle).abs() * Fixed::from_ratio(3, 2);
+    let mut roll = Fixed::ZERO;
+    let mut sx = Fixed::ONE;
+    let mut sy = Fixed::ONE;
+    if let ModelKind::Enemy(k) = kind {
+        use crate::data::EnemyId as E;
+        match k {
+            E::Runner | E::Chaser | E::HeavyChaser => {
+                bob = Fixed::sin_rad(cycle * 2).abs() * 3;
+            }
+            E::Wraith | E::Shooter => {
+                bob = Fixed::from_int(2) + Fixed::sin_rad(cycle) * Fixed::from_ratio(3, 2);
+                roll = Fixed::sin_rad(cycle) * 3;
+            }
+            E::Burrower | E::Swarm | E::BigSwarm | E::Splitter => {
+                bob = Fixed::sin_rad(cycle * 3).abs() * Fixed::from_ratio(6, 10);
+                roll = Fixed::sin_rad(cycle * 2) * 4;
+            }
+            E::Exploder | E::Brood => {
+                let inflate = Fixed::sin_rad(cycle * 4).abs() * Fixed::from_ratio(12, 100);
+                sx = Fixed::ONE + inflate;
+                sy = Fixed::ONE + inflate;
+                bob = Fixed::sin_rad(cycle * 6).abs();
+            }
+            E::Tank | E::Golem | E::Turret => {
+                bob = Fixed::sin_rad(cycle * Fixed::from_ratio(1, 2)).abs();
+            }
+            _ => {}
+        }
+    }
+    if flash > Fixed::ZERO {
+        sx += flash * Fixed::from_ratio(25, 100);
+        sy -= flash * Fixed::from_ratio(30, 100);
+    }
+    (
+        bob,
+        roll,
+        sx.max(Fixed::from_ratio(5, 10)),
+        sy.max(Fixed::from_ratio(5, 10)),
+    )
 }
 
 /// Stage yaw that turns a model's face along the sim facing `facing` (radians,

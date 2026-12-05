@@ -284,6 +284,8 @@ const fn wraith() -> Scratch {
     let mut g = blank();
     cone(&mut g, [CX, CY], [6, 6], [20, 18], 0, 18, BODY);
     blob(&mut g, [CX, CY, 40], [20, 18, 14], 2, BODY);
+    // A peaked hood so the shade reads apart from the robe-less shooters.
+    blob(&mut g, [CX, CY, 50], [8, 8, 8], 2, BODY_HI);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 22, 4);
     carve(&mut g, [20, 20, 0], [22, 36, 2]);
     carve(&mut g, [30, 20, 0], [32, 36, 3]);
