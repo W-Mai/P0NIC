@@ -25,6 +25,7 @@ use mirui::types::Fixed;
 use mirui_sprite_stack::PreparedSpriteStack;
 
 mod foes;
+mod memes;
 mod palette;
 mod player;
 mod sculpt;
@@ -85,6 +86,12 @@ pub fn model(kind: ModelKind) -> &'static VoxelModel {
             EnemyId::Brood => &foes::BROOD,
             EnemyId::Golem => &foes::GOLEM,
             EnemyId::Tyrant => &foes::TYRANT,
+            EnemyId::Hakimi => &memes::HAKIMI,
+            EnemyId::MaoDie => &memes::MAO_DIE,
+            EnemyId::MilkFrog => &memes::MILK_FROG,
+            EnemyId::Capybara => &memes::CAPYBARA,
+            EnemyId::Malou => &memes::MALOU,
+            EnemyId::Mambo => &memes::MAMBO,
         },
     }
 }

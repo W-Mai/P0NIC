@@ -63,8 +63,8 @@ fn items_consistent() {
 
 #[test]
 fn enemies_consistent_with_bosses() {
-    assert_eq!(EnemyId::COUNT, 18);
-    assert_eq!(EnemyId::ALL.len(), 18);
+    assert_eq!(EnemyId::COUNT, 24);
+    assert_eq!(EnemyId::ALL.len(), 24);
     let mut bosses = 0;
     for (i, id) in EnemyId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);

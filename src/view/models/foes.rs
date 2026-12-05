@@ -49,6 +49,12 @@ pub(super) const fn look(id: EnemyId) -> EnemyLook {
         EnemyId::Brood => EnemyLook::Brood,
         EnemyId::Golem => EnemyLook::Golem,
         EnemyId::Tyrant => EnemyLook::Tyrant,
+        EnemyId::Hakimi => EnemyLook::Hakimi,
+        EnemyId::MaoDie => EnemyLook::MaoDie,
+        EnemyId::MilkFrog => EnemyLook::MilkFrog,
+        EnemyId::Capybara => EnemyLook::Capybara,
+        EnemyId::Malou => EnemyLook::Malou,
+        EnemyId::Mambo => EnemyLook::Mambo,
     }
 }
 

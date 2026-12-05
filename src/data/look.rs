@@ -189,6 +189,12 @@ pub enum EnemyLook {
     Brood,
     Golem,
     Tyrant,
+    Hakimi,
+    MaoDie,
+    MilkFrog,
+    Capybara,
+    Malou,
+    Mambo,
 }
 
 impl EnemyLook {
@@ -212,6 +218,12 @@ impl EnemyLook {
             EnemyLook::Brood => Palette::new([150, 110, 170], [86, 60, 100], [230, 180, 250]),
             EnemyLook::Golem => Palette::new([120, 124, 120], [66, 70, 66], [190, 200, 190]),
             EnemyLook::Tyrant => Palette::new([120, 60, 140], [66, 32, 80], [230, 120, 250]),
+            EnemyLook::Hakimi => Palette::new([236, 190, 96], [250, 240, 214], [255, 150, 120]),
+            EnemyLook::MaoDie => Palette::new([226, 132, 44], [246, 240, 230], [250, 204, 72]),
+            EnemyLook::MilkFrog => Palette::new([246, 214, 70], [196, 168, 44], [110, 220, 90]),
+            EnemyLook::Capybara => Palette::new([150, 96, 62], [206, 164, 110], [90, 60, 44]),
+            EnemyLook::Malou => Palette::new([136, 96, 64], [232, 196, 160], [240, 150, 130]),
+            EnemyLook::Mambo => Palette::new([150, 160, 172], [206, 212, 220], [90, 100, 116]),
         }
     }
 }

@@ -98,3 +98,30 @@ pub const CHOOSE_UPGRADE: Phrase = Phrase::new("Choose Upgrade", "选择升级")
 pub const RUNS: Phrase = Phrase::new("Runs", "局数");
 pub const LANG_ZH: Phrase = Phrase::new("Chinese", "中文");
 pub const LANG_EN: Phrase = Phrase::new("English", "EN");
+
+// Meme cast copy. The names themselves live in the enemy table; these are the
+// one-liners a bestiary or a wave banner can show next to them.
+pub const MEME_HAKIMI: Phrase = Phrase::new(
+    "Hakimi: honey in Japanese, a cat on the Chinese internet. It hops.",
+    "哈基米：日语蜂蜜的空耳，网上是猫。蹦着过来。",
+);
+pub const MEME_MAO_DIE: Phrase = Phrase::new(
+    "Round-head Cat Dad: an orange stray that never opens its eyes. It hisses.",
+    "圆头耄耋：从不睁眼的橘猫，哈气是它的问候。",
+);
+pub const MEME_MILK_FROG: Phrase = Phrase::new(
+    "Milk Frog: yellow, round-eyed, green in the whites. It cackles.",
+    "奶蛙：黄皮圆眼，眼白发绿，笑声很魔性。",
+);
+pub const MEME_CAPYBARA: Phrase = Phrase::new(
+    "Capybara: nothing bothers it. It heals while it walks.",
+    "卡皮巴拉：情绪稳定，边走边回血。",
+);
+pub const MEME_MALOU: Phrase = Phrase::new(
+    "Malou: a monkey with a job. It comes in numbers.",
+    "吗喽：打工的猴子，成群结队。",
+);
+pub const MEME_MAMBO: Phrase = Phrase::new(
+    "Mambo: the sunfish. It drifts, then flops.",
+    "曼波：翻车鱼，漂着漂着就拍下来。",
+);

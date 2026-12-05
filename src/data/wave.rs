@@ -52,6 +52,7 @@ static P7: &[(EnemyId, u16)] = &[
     (EnemyId::Tank, 2),
     (EnemyId::Charger, 2),
     (EnemyId::Exploder, 2),
+    (EnemyId::Malou, 1),
 ];
 static P8: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 4),
@@ -62,6 +63,8 @@ static P8: &[(EnemyId, u16)] = &[
     (EnemyId::Charger, 2),
     (EnemyId::Exploder, 2),
     (EnemyId::Splitter, 2),
+    (EnemyId::Hakimi, 1),
+    (EnemyId::MilkFrog, 1),
 ];
 static P9: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 4),
@@ -73,6 +76,8 @@ static P9: &[(EnemyId, u16)] = &[
     (EnemyId::Exploder, 2),
     (EnemyId::Splitter, 2),
     (EnemyId::Healer, 1),
+    (EnemyId::Malou, 1),
+    (EnemyId::Capybara, 1),
 ];
 static P10: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 4),
@@ -85,6 +90,8 @@ static P10: &[(EnemyId, u16)] = &[
     (EnemyId::Splitter, 2),
     (EnemyId::Healer, 1),
     (EnemyId::Burrower, 2),
+    (EnemyId::MaoDie, 1),
+    (EnemyId::Hakimi, 1),
 ];
 static P11: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 3),
@@ -98,6 +105,8 @@ static P11: &[(EnemyId, u16)] = &[
     (EnemyId::Healer, 1),
     (EnemyId::Burrower, 2),
     (EnemyId::Wraith, 2),
+    (EnemyId::MilkFrog, 1),
+    (EnemyId::Mambo, 1),
 ];
 static P12: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 3),
@@ -112,6 +121,8 @@ static P12: &[(EnemyId, u16)] = &[
     (EnemyId::Burrower, 2),
     (EnemyId::Wraith, 2),
     (EnemyId::Turret, 2),
+    (EnemyId::MaoDie, 1),
+    (EnemyId::Malou, 1),
 ];
 static P13: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 3),
@@ -128,6 +139,9 @@ static P13: &[(EnemyId, u16)] = &[
     (EnemyId::Turret, 2),
     (EnemyId::BigSwarm, 2),
     (EnemyId::HeavyChaser, 2),
+    (EnemyId::Mambo, 1),
+    (EnemyId::Capybara, 1),
+    (EnemyId::MaoDie, 1),
 ];
 
 pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [

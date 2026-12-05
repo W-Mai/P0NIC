@@ -25,11 +25,17 @@ pub enum EnemyId {
     Brood,
     Golem,
     Tyrant,
+    Hakimi,
+    MaoDie,
+    MilkFrog,
+    Capybara,
+    Malou,
+    Mambo,
 }
 
 impl EnemyId {
-    pub const COUNT: usize = 18;
-    pub const ALL: [Self; 18] = [
+    pub const COUNT: usize = 24;
+    pub const ALL: [Self; 24] = [
         EnemyId::Chaser,
         EnemyId::Runner,
         EnemyId::Tank,
@@ -48,6 +54,12 @@ impl EnemyId {
         EnemyId::Brood,
         EnemyId::Golem,
         EnemyId::Tyrant,
+        EnemyId::Hakimi,
+        EnemyId::MaoDie,
+        EnemyId::MilkFrog,
+        EnemyId::Capybara,
+        EnemyId::Malou,
+        EnemyId::Mambo,
     ];
 
     pub fn def(self) -> &'static EnemyDef {
@@ -75,6 +87,16 @@ pub enum EnemyBehavior {
     BossBrood,
     BossGolem,
     BossTyrant,
+    /// Hop-dash approach: a pause, then a short fast leap.
+    Hopper,
+    /// Walks in and hisses: a short windup, then a burst around itself.
+    Hisser,
+    /// Keeps its distance and fires a three-way spread.
+    Cackler,
+    /// Slow, unshakeable and slowly healing.
+    Zen,
+    /// Weaves toward the player and flops down with a slam.
+    Drifter,
 }
 
 pub struct EnemyDef {
@@ -344,5 +366,89 @@ pub static ENEMIES: [EnemyDef; EnemyId::COUNT] = [
         drop: 60,
         boss: true,
         look: EnemyLook::Tyrant,
+    },
+    EnemyDef {
+        id: EnemyId::Hakimi,
+        name: ("Hakimi", "哈基米"),
+        hp: Fixed::from_int(10),
+        speed: Fixed::from_int(120),
+        damage: Fixed::from_int(6),
+        radius: Fixed::from_int(10),
+        behavior: EnemyBehavior::Hopper,
+        armor: Fixed::ZERO,
+        knockback_resist: Fixed::ZERO,
+        drop: 1,
+        boss: false,
+        look: EnemyLook::Hakimi,
+    },
+    EnemyDef {
+        id: EnemyId::MaoDie,
+        name: ("Round-head Cat Dad", "圆头耄耋"),
+        hp: Fixed::from_int(55),
+        speed: Fixed::from_int(62),
+        damage: Fixed::from_int(10),
+        radius: Fixed::from_int(17),
+        behavior: EnemyBehavior::Hisser,
+        armor: Fixed::from_int(2),
+        knockback_resist: Fixed::from_ratio(3, 5),
+        drop: 3,
+        boss: false,
+        look: EnemyLook::MaoDie,
+    },
+    EnemyDef {
+        id: EnemyId::MilkFrog,
+        name: ("Milk Frog", "奶蛙"),
+        hp: Fixed::from_int(20),
+        speed: Fixed::from_int(58),
+        damage: Fixed::from_int(5),
+        radius: Fixed::from_int(13),
+        behavior: EnemyBehavior::Cackler,
+        armor: Fixed::ZERO,
+        knockback_resist: Fixed::from_ratio(1, 5),
+        drop: 2,
+        boss: false,
+        look: EnemyLook::MilkFrog,
+    },
+    EnemyDef {
+        id: EnemyId::Capybara,
+        name: ("Capybara", "卡皮巴拉"),
+        hp: Fixed::from_int(70),
+        speed: Fixed::from_int(40),
+        damage: Fixed::from_int(9),
+        radius: Fixed::from_int(18),
+        behavior: EnemyBehavior::Zen,
+        armor: Fixed::from_int(3),
+        knockback_resist: Fixed::ONE,
+        drop: 3,
+        boss: false,
+        look: EnemyLook::Capybara,
+    },
+    EnemyDef {
+        id: EnemyId::Malou,
+        name: ("Malou", "吗喽"),
+        hp: Fixed::from_int(7),
+        speed: Fixed::from_int(135),
+        damage: Fixed::from_int(4),
+        radius: Fixed::from_int(9),
+        behavior: EnemyBehavior::Swarm,
+        armor: Fixed::ZERO,
+        knockback_resist: Fixed::ZERO,
+        drop: 1,
+        boss: false,
+        look: EnemyLook::Malou,
+    },
+    EnemyDef {
+        id: EnemyId::Mambo,
+        name: ("Mambo", "曼波"),
+        hp: Fixed::from_int(46),
+        speed: Fixed::from_int(48),
+        damage: Fixed::from_int(9),
+        radius: Fixed::from_int(17),
+        behavior: EnemyBehavior::Drifter,
+        armor: Fixed::from_int(1),
+        knockback_resist: Fixed::from_ratio(4, 5),
+        drop: 3,
+        boss: false,
+        look: EnemyLook::Mambo,
     },
 ];

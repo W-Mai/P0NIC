@@ -335,6 +335,125 @@ impl Sim {
                             }
                         }
                     }
+                    EnemyBehavior::Hopper => {
+                        // A pause, then a short fast leap toward the player.
+                        contact = true;
+                        if self.enemies[i].state == AiState::Dash {
+                            vx = dirx * speed * Fixed::from_ratio(8, 5);
+                            vy = diry * speed * Fixed::from_ratio(8, 5);
+                            if self.enemies[i].state_time >= Fixed::from_ratio(1, 5) {
+                                self.enemies[i].state = AiState::Windup;
+                                self.enemies[i].state_time = Fixed::ZERO;
+                            }
+                        } else {
+                            self.enemies[i].state = AiState::Windup;
+                            if self.enemies[i].state_time >= Fixed::from_ratio(2, 5) {
+                                self.enemies[i].state = AiState::Dash;
+                                self.enemies[i].state_time = Fixed::ZERO;
+                            }
+                        }
+                    }
+                    EnemyBehavior::Hisser => {
+                        // Walks in; inside its reach it stops, winds up and hisses.
+                        contact = true;
+                        match self.enemies[i].state {
+                            AiState::Windup => {
+                                if self.enemies[i].state_time >= Fixed::from_ratio(2, 5) {
+                                    let dmg = self.enemy_damage(&self.enemies[i]);
+                                    self.add_hazard(Hazard {
+                                        x: ex,
+                                        y: ey,
+                                        radius: Fixed::from_int(80),
+                                        delay: Fixed::ZERO,
+                                        total: Fixed::ZERO,
+                                        damage: dmg,
+                                        kind: HazardKind::Slam,
+                                    });
+                                    self.enemies[i].state = AiState::Recover;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                    self.enemies[i].attack_cd = Fixed::from_int(4);
+                                }
+                            }
+                            AiState::Recover => {
+                                if self.enemies[i].state_time >= Fixed::from_ratio(1, 2) {
+                                    self.enemies[i].state = AiState::Chase;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                }
+                            }
+                            _ => {
+                                self.enemies[i].state = AiState::Chase;
+                                vx = dirx * speed;
+                                vy = diry * speed;
+                                if d < Fixed::from_int(80)
+                                    && self.enemies[i].attack_cd <= Fixed::ZERO
+                                {
+                                    self.enemies[i].state = AiState::Windup;
+                                    self.enemies[i].state_time = Fixed::ZERO;
+                                    vx = Fixed::ZERO;
+                                    vy = Fixed::ZERO;
+                                }
+                            }
+                        }
+                    }
+                    EnemyBehavior::Cackler => {
+                        // Keeps a mid distance and fires a three-way spread.
+                        contact = false;
+                        if d > Fixed::from_int(280) {
+                            vx = dirx * speed;
+                            vy = diry * speed;
+                        } else if d < Fixed::from_int(180) {
+                            vx = -dirx * speed;
+                            vy = -diry * speed;
+                        }
+                        if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(400) {
+                            let aim = Fixed::atan2(py - ey, px - ex);
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            for k in -1..=1 {
+                                self.spawn_enemy_shot(
+                                    ex,
+                                    ey,
+                                    aim + Fixed::from_int(k) / 5,
+                                    Fixed::from_int(260),
+                                    dmg / 2,
+                                    ProjStyle::Pellet,
+                                );
+                            }
+                            self.enemies[i].attack_cd = Fixed::from_int(3);
+                            self.enemies[i].state = AiState::Shoot;
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                        }
+                    }
+                    EnemyBehavior::Zen => {
+                        // Unshakeable: walks in and slowly recovers.
+                        contact = true;
+                        self.enemies[i].state = AiState::Chase;
+                        vx = dirx * speed;
+                        vy = diry * speed;
+                        let m = self.enemies[i].max_hp;
+                        self.enemies[i].hp = (self.enemies[i].hp + dt).min(m);
+                    }
+                    EnemyBehavior::Drifter => {
+                        // Weaves in from the side and flops down with a slam.
+                        contact = true;
+                        self.enemies[i].state = AiState::Chase;
+                        let sway = Fixed::sin_rad(self.enemies[i].anim * 2);
+                        vx = dirx * speed - diry * speed * sway / 2;
+                        vy = diry * speed + dirx * speed * sway / 2;
+                        if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(200) {
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            self.add_hazard(Hazard {
+                                x: ex,
+                                y: ey,
+                                radius: Fixed::from_int(80),
+                                delay: Fixed::from_ratio(1, 2),
+                                total: Fixed::from_ratio(1, 2),
+                                damage: dmg,
+                                kind: HazardKind::Slam,
+                            });
+                            self.enemies[i].attack_cd = Fixed::from_int(4);
+                        }
+                    }
                     EnemyBehavior::BossButcher => {
                         contact = true;
                         self.boss_phase(i);
