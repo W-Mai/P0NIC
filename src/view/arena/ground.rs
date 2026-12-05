@@ -20,8 +20,8 @@ pub(super) const FLOOR_FLAT: Color = Color::rgb(71, 63, 55);
 /// Dark rim left visible around each slab's inset face.
 pub(super) const RIM: Color = Color::rgb(48, 41, 35);
 pub(super) const GRID: Color = Color::rgb(56, 49, 42);
-pub(super) const FLECK_DARK: Color = Color::rgb(50, 44, 37);
-pub(super) const FLECK_LIGHT: Color = Color::rgb(96, 87, 76);
+pub(super) const FLECK_DARK: Color = Color::rgba(50, 44, 37, 128);
+pub(super) const FLECK_LIGHT: Color = Color::rgba(96, 87, 76, 128);
 pub(super) const CRACK: Color = Color::rgb(36, 31, 27);
 const EDGE: Color = Color::rgb(104, 90, 72);
 const SHADOW: Color = Color::rgba(10, 8, 12, 90);

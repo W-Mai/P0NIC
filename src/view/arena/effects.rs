@@ -705,7 +705,7 @@ fn numbers(
                 glyphs: &glyphs[..count],
                 font,
                 color: Color { a: alpha, ..color },
-                opa: alpha,
+                opa: 255,
             });
         }
     }

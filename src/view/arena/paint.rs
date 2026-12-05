@@ -51,7 +51,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             quad: None,
             color,
             radius,
-            opa: color.a,
+            opa: 255,
         });
     }
 
@@ -70,7 +70,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             quad: Some(q),
             color,
             radius: Fixed::ZERO,
-            opa: color.a,
+            opa: 255,
         });
     }
 
@@ -82,7 +82,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             color,
             width,
             radius,
-            opa: color.a,
+            opa: 255,
         });
     }
 
@@ -122,7 +122,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             transform: self.transform,
             color,
             width,
-            opa: color.a,
+            opa: 255,
         });
     }
 
@@ -136,7 +136,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             path: &UNIT_DISC,
             transform: self.transform.compose(&local),
             paint: &Paint::Color(Color { a: 255, ..color }.into()),
-            opa: color.a,
+            opa: 255,
             fill_rule: FillRule::NonZero,
         });
     }
@@ -157,7 +157,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             transform: self.transform.compose(&local),
             paint: &Paint::Color(Color { a: 255, ..color }.into()),
             width,
-            opa: color.a,
+            opa: 255,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             miter_limit: Fixed::from_int(4),
@@ -182,7 +182,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             end_angle,
             color,
             width,
-            opa: color.a,
+            opa: 255,
         });
     }
 }
