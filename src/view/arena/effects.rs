@@ -154,7 +154,30 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
         drawn += 1;
         let color = projectile_color(proj.style, proj.from_player);
         let r = radius_px(cam, view, base, fixed(proj.radius));
-        let dir = [proj.vx, proj.vy];
+        // Screen-space travel direction: project a point ahead on the world
+        // path, so the camera's yaw and pitch turn the silhouette with it.
+        let world_dir = norm([proj.vx, proj.vy]);
+        let ahead = project(
+            cam,
+            view,
+            [
+                base[0] + world_dir[0] * Fixed::from_int(8),
+                base[1],
+                base[2] + world_dir[1] * Fixed::from_int(8),
+            ],
+        );
+        let dir = match ahead {
+            Some(point) => {
+                let d = [point.x - center.x, point.y - center.y];
+                let len = (d[0] * d[0] + d[1] * d[1]).sqrt();
+                if len > Fixed::ZERO {
+                    [d[0] / len, d[1] / len]
+                } else {
+                    world_dir
+                }
+            }
+            None => world_dir,
+        };
         let spin = fixed(proj.x + proj.y) + proj.life * 8;
         match proj.style {
             ProjStyle::Fireball => {

@@ -24,7 +24,7 @@ use potato_bro::sim::{AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, Weapo
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 21] = [
+const SCENES: [&str; 23] = [
     "title",
     "title_records",
     "title_hover",
@@ -34,6 +34,8 @@ const SCENES: [&str; 21] = [
     "weaponselect",
     "weaponselect_alt",
     "arena",
+    "ranger",
+    "ranger_tp",
     "memes",
     "thirdperson",
     "thirdperson_orbs",
@@ -204,6 +206,33 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             for _ in 0..90 {
                 mock::advance_ms(33);
                 app.tick();
+            }
+        }
+        "ranger" | "ranger_tp" => {
+            game.confirm();
+            game.select_character(CharacterId::Ranger);
+            game.confirm();
+            game.select_weapon(WeaponId::ShortArrow);
+            game.confirm();
+            game.confirm();
+            game.confirm();
+            game.set_autoplay(Autoplay::Move);
+            if scene == "ranger_tp" {
+                game.toggle_camera();
+                for _ in 0..30 {
+                    mock::advance_ms(33);
+                    app.tick();
+                }
+            }
+            // Stop on a frame with an arrow in flight.
+            let shots = std::cell::Cell::new(0usize);
+            for _ in 0..900 {
+                mock::advance_ms(33);
+                app.tick();
+                game.update(|state| shots.set(state.sim.projectiles.len()));
+                if shots.get() > 0 {
+                    break;
+                }
             }
         }
         "memes" => {
