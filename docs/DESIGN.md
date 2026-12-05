@@ -493,26 +493,35 @@ pub struct Game {
 
 ### 12.1 字体
 
-- UI 字体是本项目自烘的 Fusion Pixel 12px Mono zh-Hans 图集：`assets/fonts/play_ui.mirx`
-  （OFL 1.1，许可文本 `assets/fonts/FusionPixel-OFL.txt`）。多字重 1-bit 覆盖率图，设计 ppem
-  12 / 16 / 20 / 24 合并进同一个 FONT chunk；**6,748 个映射字符**、3,046,816 字节。
+- UI 字体是本项目自烘的 Ark Pixel 12px Mono zh-Hans 图集：`assets/fonts/play_ui.mirx`
+  （OFL 1.1，许可文本 `assets/fonts/ArkPixel-OFL.txt`）。4 档 1-bit 覆盖率图，设计 ppem
+  12 / 16 / 18 / 24 合并进同一个 FONT chunk；**6,414 个映射字符**、2,808,656 字节。
   字符集清单：`assets/fonts/potato_charset.txt`（可打印 ASCII + UI 标点 + `src/` 现有字面量字符
-  + GB2312 一二级汉字 ∩ 字体真实 cmap + 游戏词表）。省略号仍用
-  `assets/fonts/typography_ellipsis.mirx`（只含 `…`）作回退。
-- 重烘命令：`tools/bake_font.sh`（内部 `icu bake-font` ×4 + 合并），可字节级复现。
-  **必须走这个脚本**：这么宽的图集（6.7k 字形、~0.96 MB shaping）如果直接用 `icu bake-font` 产出，
+  + GB2312 一二级汉字 + 梗字表 + 游戏词表，∩ Ark 真实 cmap；汉字 6,286 个，其中 GB2312 一级 3,583 个）。
+- Ark 缺 172 个 GB2312 一级汉字（`避 窗 杀 奖 即 势 塑 垫 俊 …`），文案已经在用其中 8 个
+  （`即 拖 杀 滚 热 班 蛮 避`）。补丁字库 `assets/fonts/play_ui_patch.mirx`（Fusion Pixel 12px
+  Mono zh-Hans，OFL 1.1，许可文本 `assets/fonts/FusionPixel-OFL.txt`）只烘 Ark 没有的字符：
+  **342 个映射字符**、164,092 字节，清单 `assets/fonts/potato_charset_patch.txt`。
+  省略号回退字体 `typography_ellipsis.mirx` 已删除，`…` 由主字库提供。来源、版本、SHA256
+  与不可用字符清单见 `assets/fonts/PROVENANCE.md`。
+- 重烘命令：`POTATO_BAKE_CONFIRM=1 tools/bake_font.sh`（内部 `icu bake-font` ×4 ×2 个字体 + 合并）；
+  只想试烘就 `POTATO_BAKE_DIR=<绝对路径> tools/bake_font.sh`，脚本默认拒绝覆盖仓库里的字库。
+  **必须走这个脚本**：这么宽的图集（6.4k 字形、~0.9 MB shaping）如果直接用 `icu bake-font` 产出，
   会被 `mirx::Reader::open` 的默认 `PayloadLimits::EMBEDDED`（≤4096 字形、≤512 KiB shaping）拒绝；
   合并步骤用 `Document::push_font` 写成非 CRITICAL chunk，才能被现有加载路径直接读取。
-- 注册：`Font::from_mirx("FusionPixel", 12, include_bytes!("../assets/fonts/play_ui.mirx"),
-  &mirx::reader::PayloadLimits::HOST)` → `FontManager::new(MaxSize::Unbound,
-  font.clone())` → `add_static(FontToken::Default, font)` → 回退字体 → `app.with_fonts(fonts)`。
-  `font` / `font_size` / `text_color` 是 Style 字段，沿父链继承，在根上设。
-- 字号：12 / 16 / 20 / 24 命中同 ppem 的覆盖率图，像素级精确；14→12、18→16、28 / 32 / 40→24
-  取最近字重再重采样（清晰但笔画粗细略不匀）。2× 屏按 `ceil(font_size × scale)` 选字重。
-- 缺字显示为 `?`，没有自动回退。图集**没有**的符号：`✓ ✗ ∞ ≈ ≠ ≤ ≥`（以及 143 个生僻
-  GB2312 汉字，以 `assets/fonts/potato_charset.txt` 为准）；文案不要用它们。
-- `tests/font_coverage.rs` 扫描 `src/` 下所有字符串字面量，逐字符断言 `font.map_char(c).is_some()`
-  （移植 `src/gallery/play/font.rs` 的 `literal_chars` 与 `play_font_draws_every_game_string`）。
+- 注册：`Font::from_mirx("ArkPixel", 12, include_bytes!("../assets/fonts/play_ui.mirx"),
+  &mirx::reader::PayloadLimits::HOST)` → `FontManager::new(MaxSize::Unbound, ui_font.clone())` →
+  `with_static(FontToken::Default, ui_font)` → 补丁字库 `with_static(FontToken::FALLBACK, patch)` →
+  `app.with_fonts(fonts)`。`font` / `font_size` / `text_color` 是 Style 字段，沿父链继承，在根上设。
+- 字号：12 / 16 / 18 / 24 命中同 ppem 的覆盖率图，像素级精确；48 由 24 档 ×2 得到，同样精确；其余字号
+  取最近字重再重采样。2× 屏按 `ceil(font_size × scale)` 选字重：12 / 24 / 48 仍然精确，16 / 18 从
+  24 档重采样（清晰但略软）。16 / 18 档是 12 px 像素网格的非整数倍栅格化，笔画粗细略不匀。
+- 回退只到补丁字库：主字库没有的字符由 `FontToken::FALLBACK` 补；两套字库都没有的字符只能落到
+  notdef 字形（画不出原字）。图集**没有**的符号：`✓ ✗ ∞ ≈ ≠ ≤ ≥`（以及 143 个生僻 GB2312 汉字，
+  以 `assets/fonts/PROVENANCE.md` 为准）；文案不要用它们。
+- `tests/font_coverage.rs` 扫描 `src/` 下所有字符串字面量，逐字符断言主字库或补丁字库
+  `map_char(c).is_some()`（移植 `src/gallery/play/font.rs` 的 `literal_chars` 与
+  `play_font_draws_every_game_string`）。
 
 ### 12.2 i18n
 

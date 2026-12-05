@@ -24,13 +24,13 @@ SHA256:
 | upstream | https://github.com/TakWolf/ark-pixel-font | https://github.com/TakWolf/fusion-pixel-font |
 | metrics | unitsPerEm 1200, ascender 1000, descender −200, lineGap 0 | unitsPerEm 1200 |
 
-`NotoSans-OFL.txt` and `typography_ellipsis.mirx` are leftovers from earlier atlases and are no
-longer loaded.
+`NotoSans-OFL.txt` and `typography_ellipsis.mirx` were leftovers from earlier atlases and have
+been deleted.
 
 ## Why two faces
 
 Ark Pixel 12px has no glyph for 172 GB2312 level-1 hanzi (`避 窗 杀 奖 即 势 塑 垫 俊 …`) and the
-current copy already uses three of them (`杀`, `蛮`, `避`). `play_ui_patch.mirx` carries exactly
+current copy already uses eight of them (`即 拖 杀 滚 热 班 蛮 避`). `play_ui_patch.mirx` carries exactly
 the characters the primary lacks — 341 hanzi plus U+2026 — so Ark draws everything it can and the
 fallback only fills the holes. `tests/font_coverage.rs` asserts every `src/` literal character is
 mapped by one of the two.

@@ -1,42 +1,87 @@
 #!/bin/sh
-# Re-bake assets/fonts/play_ui.mirx from Fusion Pixel 12px Mono zh-Hans (OFL 1.1).
+# Re-bake the two UI atlases from their OFL pixel faces.
 #
-#   tools/bake_font.sh
+#   POTATO_BAKE_CONFIRM=1 tools/bake_font.sh
 #
-# 1. Build assets/fonts/potato_charset.txt: printable ASCII, UI punctuation,
-#    every character in a src/**/*.rs string literal, GB2312 level 1 + level 2
-#    hanzi and the game vocabulary, intersected with the font's real cmap.
-# 2. Bake one 1-bit coverage strike per size with the icu tool.
-# 3. Merge the strikes into one multi-representation FONT chunk.
+# 1. Rebuild assets/fonts/potato_charset.txt and potato_charset_patch.txt from
+#    src/ plus the static union (printable ASCII, UI punctuation, GB2312 level
+#    1 + level 2, a slang/meme set and the game vocabulary), split by each
+#    font's real cmap.
+# 2. Bake one 1-bit coverage strike per size with the icu tool, for both faces.
+# 3. Merge each face's strikes into one multi-representation FONT chunk.
 #
-# The pixel face is baked at whole multiples of its 12 px grid, so 12/16/20/24
-# render exactly and every other size takes the nearest strike.
+# play_ui.mirx is Ark Pixel 12px Mono zh-Hans, the primary face.
+# play_ui_patch.mirx is Fusion Pixel 12px Mono zh-Hans and carries only the
+# characters Ark lacks, so it never takes over a glyph Ark can draw.
+# Provenance, licences, hashes and the merge helper: assets/fonts/PROVENANCE.md.
 #
-# Env: MIRU_DIR (default ../miru), MIRU_ICU_BIN, POTATO_FONT, POTATO_STRIKES.
+# Both atlases and both charset lists are overwritten in place, so the run is
+# refused unless POTATO_BAKE_CONFIRM=1. POTATO_BAKE_DIR=<dir> writes them
+# somewhere else instead, which is how to try the bake without touching the
+# checked-in assets.
+#
+# Env: MIRU_DIR (default ../miru), MIRU_ICU_BIN, POTATO_ARK_FONT,
+#      POTATO_PATCH_FONT, POTATO_STRIKES (default "12 16 18 24"),
+#      POTATO_BAKE_CONFIRM, POTATO_BAKE_DIR.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 miru=${MIRU_DIR:-"$root/../miru"}
 icu=${MIRU_ICU_BIN:-"$miru/.local/tools/icu-sprite-stack"}
-font=${POTATO_FONT:-"$miru/.local/nearby-font/fusion/nearby-pixel.otf"}
-strikes=${POTATO_STRIKES:-"12 16 20 24"}
-out="$root/assets/fonts/play_ui.mirx"
-charset="$root/assets/fonts/potato_charset.txt"
+ark=${POTATO_ARK_FONT:-"$miru/.local/nearby-font/ark-pixel-12px-monospaced-zh_hans.otf"}
+patch_font=${POTATO_PATCH_FONT:-"$miru/.local/nearby-font/fusion/nearby-pixel.otf"}
+strikes=${POTATO_STRIKES:-"12 16 18 24"}
+
+for required in "$icu" "$ark" "$patch_font"; do
+    if [ ! -e "$required" ]; then
+        echo "bake_font.sh: missing $required" >&2
+        exit 1
+    fi
+done
+
+if [ -n "${POTATO_BAKE_DIR:-}" ]; then
+    case "$POTATO_BAKE_DIR" in
+        /*) out_dir=${POTATO_BAKE_DIR%/} ;;
+        *)
+            echo "bake_font.sh: POTATO_BAKE_DIR must be an absolute path" >&2
+            exit 2
+            ;;
+    esac
+else
+    out_dir="$root/assets/fonts"
+    if [ "${POTATO_BAKE_CONFIRM:-}" != "1" ]; then
+        echo "bake_font.sh: refusing to overwrite $out_dir" >&2
+        echo "bake_font.sh: re-run with POTATO_BAKE_CONFIRM=1," >&2
+        echo "bake_font.sh: or set POTATO_BAKE_DIR=<absolute dir> for a trial bake" >&2
+        exit 2
+    fi
+fi
+
+mkdir -p "$out_dir"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# 1. charset ------------------------------------------------------------------
-python3 - "$root/src" "$font" "$charset" <<'PY'
+# 1. charsets -----------------------------------------------------------------
+python3 - "$root/src" "$ark" "$patch_font" \
+    "$out_dir/potato_charset.txt" "$out_dir/potato_charset_patch.txt" <<'PY'
+#!/usr/bin/env python3
+"""Split the potato charset into an Ark primary set and a Fusion patch set.
+
+usage: gen_charset.py <src_root> <ark.otf> <fusion.otf> <out_primary.txt> <out_patch.txt>
+"""
 import pathlib
 import struct
 import sys
 
-# UI punctuation, plus the symbols the previous atlas carried (deg, NE/SE
-# arrows, star) so copy written against it keeps rendering.
 UI_PUNCT = ("\u00b7\u00d7\u2192\u2190\u2191\u2193\u2026\u2014\u2013\uff05\uff0b\uff0d"
             "\uff1a\uff1b\uff0c\u3002\uff01\uff1f\uff08\uff09\u3010\u3011\u300a\u300b"
             "\u201c\u201d\u2018\u2019\u3001%+-:/"
             "\u00b0\u2197\u2198\u2605")
+
+# Slang / meme hanzi that GB2312 misses; Ark covers some of them.
+EXTRA = ("\u56e7\u56cd\u55b5\u6c6a\u54d4\u86e4\u5c82\u561f\u549a\u5496\u5657\u5561\u5420\u54d2"
+         "\u5570\u565c\u568e\u55d2\u545c\u5652\u5520\u5622\u56b7\u5495\u55e2\u5413\u54c4\u55f7"
+         "\u5df2\u5c34\u5fcf\u5c2a\u5c16\u5c3a\u5c4b\u5c3d\u5c3e\u5c3c\u5c3f\u5c3e\u5c3c\u5c3f")
 
 VOCAB = ("\u4f24\u5bb3 \u6b66\u5668 \u654c\u4eba \u5546\u5e97 \u8d2d\u4e70 \u51fa\u552e \u5237\u65b0 \u9501\u5b9a "
          "\u653b\u51fb \u62a4\u7532 \u95ea\u907f \u66b4\u51fb \u5c5e\u6027 \u6280\u80fd \u80dc\u5229 \u5931\u8d25 \u8bed\u8a00 "
@@ -55,7 +100,7 @@ VOCAB = ("\u4f24\u5bb3 \u6b66\u5668 \u654c\u4eba \u5546\u5e97 \u8d2d\u4e70 \u51f
          "\u6807\u9898 \u961f\u4f0d \u7ade\u6280\u573a \u5e78\u5b58\u8005").replace(" ", "")
 
 
-def gb2312_hanzi():
+def gb2312():
     out = []
     for row in range(0xB0, 0xF8):
         for col in range(0xA1, 0xFF):
@@ -67,7 +112,6 @@ def gb2312_hanzi():
 
 
 def literal_chars(source):
-    """Mirror tests/font_coverage.rs: characters inside string literals."""
     chars = set()
     for line in source.splitlines():
         inside = False
@@ -100,84 +144,98 @@ def literal_chars(source):
 
 def read_cmap(path):
     data = pathlib.Path(path).read_bytes()
-    num_tables = struct.unpack_from(">H", data, 4)[0]
+    num = struct.unpack_from(">H", data, 4)[0]
     tables = {}
-    for index in range(num_tables):
+    for index in range(num):
         offset = 12 + 16 * index
         tables[data[offset:offset + 4]] = struct.unpack_from(">II", data, offset + 8)
     base = tables[b"cmap"][0]
-    best = None
-    for index in range(struct.unpack_from(">H", data, base + 2)[0]):
-        platform, encoding, sub = struct.unpack_from(">HHI", data, base + 4 + 8 * index)
-        fmt = struct.unpack_from(">H", data, base + sub)[0]
-        rank = {(3, 10): 5, (0, 4): 4, (0, 6): 4, (3, 1): 3}.get((platform, encoding), 0)
-        if fmt not in (4, 12):
-            rank = 0
-        if best is None or rank > best[0]:
-            best = (rank, base + sub, fmt)
-    _, offset, fmt = best
     mapping = {}
-    if fmt == 12:
-        for group in range(struct.unpack_from(">I", data, offset + 12)[0]):
-            start, end, glyph = struct.unpack_from(">III", data, offset + 16 + 12 * group)
-            for code in range(start, end + 1):
-                mapping[code] = glyph + (code - start)
-    else:
-        seg_x2 = struct.unpack_from(">H", data, offset + 6)[0]
-        seg = seg_x2 // 2
-        ends = struct.unpack_from(">%dH" % seg, data, offset + 14)
-        starts = struct.unpack_from(">%dH" % seg, data, offset + 16 + seg_x2)
-        deltas = struct.unpack_from(">%dh" % seg, data, offset + 16 + 2 * seg_x2)
-        range_base = offset + 16 + 3 * seg_x2
-        ranges = struct.unpack_from(">%dH" % seg, data, range_base)
-        for index in range(seg):
-            for code in range(starts[index], ends[index] + 1):
-                if code == 0xFFFF:
-                    continue
-                if ranges[index] == 0:
-                    glyph = (code + deltas[index]) & 0xFFFF
-                else:
-                    at = range_base + 2 * index + ranges[index] + 2 * (code - starts[index])
-                    glyph = struct.unpack_from(">H", data, at)[0]
-                    if glyph != 0:
-                        glyph = (glyph + deltas[index]) & 0xFFFF
-                if glyph:
-                    mapping[code] = glyph
+    for index in range(struct.unpack_from(">H", data, base + 2)[0]):
+        _pid, _eid, sub = struct.unpack_from(">HHI", data, base + 4 + 8 * index)
+        offset = base + sub
+        fmt = struct.unpack_from(">H", data, offset)[0]
+        if fmt == 12:
+            for group in range(struct.unpack_from(">I", data, offset + 12)[0]):
+                start, end, glyph = struct.unpack_from(">III", data, offset + 16 + 12 * group)
+                for code in range(start, end + 1):
+                    mapping.setdefault(code, glyph + (code - start))
+        elif fmt == 4:
+            seg_x2 = struct.unpack_from(">H", data, offset + 6)[0]
+            seg = seg_x2 // 2
+            ends = struct.unpack_from(">%dH" % seg, data, offset + 14)
+            starts = struct.unpack_from(">%dH" % seg, data, offset + 16 + seg_x2)
+            deltas = struct.unpack_from(">%dh" % seg, data, offset + 16 + 2 * seg_x2)
+            range_base = offset + 16 + 3 * seg_x2
+            ranges = struct.unpack_from(">%dH" % seg, data, range_base)
+            for i in range(seg):
+                for code in range(starts[i], ends[i] + 1):
+                    if code == 0xFFFF:
+                        continue
+                    if ranges[i] == 0:
+                        glyph = (code + deltas[i]) & 0xFFFF
+                    else:
+                        at = range_base + 2 * i + ranges[i] + 2 * (code - starts[i])
+                        glyph = struct.unpack_from(">H", data, at)[0]
+                        if glyph:
+                            glyph = (glyph + deltas[i]) & 0xFFFF
+                    if glyph:
+                        mapping.setdefault(code, glyph)
     return mapping
 
 
+def write(path, chars):
+    body = "".join(sorted(chars))
+    path.write_text("\n".join(body[i:i + 64] for i in range(0, len(body), 64)) + "\n", encoding="utf-8")
+    return len(body)
+
+
 def main():
-    src_root, font, out = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
+    src_root, ark_path, fusion_path, out_primary, out_patch = sys.argv[1:6]
     wanted = set(chr(code) for code in range(0x20, 0x7F))
     wanted |= set(UI_PUNCT)
+    wanted |= set(EXTRA)
     wanted |= set(VOCAB)
-    wanted |= set(gb2312_hanzi())
+    wanted |= set(gb2312())
     for path in sorted(pathlib.Path(src_root).rglob("*.rs")):
         wanted |= literal_chars(path.read_text(encoding="utf-8"))
     wanted = {char for char in wanted if char == " " or not char.isspace()}
-    cmap = read_cmap(font)
-    kept = sorted(char for char in wanted if ord(char) in cmap)
-    dropped = sorted(char for char in wanted if ord(char) not in cmap)
-    body = "".join(kept)
-    out.write_text("\n".join(body[index:index + 64] for index in range(0, len(body), 64)) + "\n",
-                   encoding="utf-8")
-    print("charset: %d wanted, %d baked, %d dropped (font has no glyph)" % (
-        len(wanted), len(kept), len(dropped)))
-    if dropped:
-        print("  dropped: " + "".join(dropped))
+
+    ark = read_cmap(ark_path)
+    fusion = read_cmap(fusion_path)
+    primary = {char for char in wanted if ord(char) in ark}
+    missing = {char for char in wanted if ord(char) not in ark}
+    patch = {char for char in missing if ord(char) in fusion} | {"\u2026"}
+    patch = {char for char in patch if ord(char) in fusion}
+    lost = sorted(char for char in missing if ord(char) not in fusion)
+
+    hanzi = lambda chars: sum(1 for c in chars if 0x4E00 <= ord(c) <= 0x9FFF)
+    print("wanted %d (hanzi %d)" % (len(wanted), hanzi(wanted)))
+    print("primary (Ark) %d (hanzi %d)" % (len(primary), hanzi(primary)))
+    print("patch (Fusion) %d (hanzi %d)" % (len(patch), hanzi(patch)))
+    print("unavailable in both fonts: %d %s" % (len(lost), "".join(lost)))
+    print("primary file chars:", write(pathlib.Path(out_primary), primary))
+    print("patch file chars:", write(pathlib.Path(out_patch), patch))
 
 
 main()
 PY
 
 # 2. strikes ------------------------------------------------------------------
-stem=$(basename "$font")
-stem=${stem%.*}
-inputs=""
+ark_stem=$(basename "$ark")
+ark_stem=${ark_stem%.*}
+patch_stem=$(basename "$patch_font")
+patch_stem=${patch_stem%.*}
+mkdir -p "$work/ark" "$work/patch"
+ark_inputs=""
+patch_inputs=""
 for size in $strikes; do
-    "$icu" bake-font "$font" --size "$size" --bit-depth 1 --format gray \
-        --charset-file "$charset" -O "$work" -r
-    inputs="$inputs $work/${stem}_coverage_${size}.mirx"
+    "$icu" bake-font "$ark" --size "$size" --bit-depth 1 --format gray \
+        --charset-file "$out_dir/potato_charset.txt" -O "$work/ark" -r
+    "$icu" bake-font "$patch_font" --size "$size" --bit-depth 1 --format gray \
+        --charset-file "$out_dir/potato_charset_patch.txt" -O "$work/patch" -r
+    ark_inputs="$ark_inputs $work/ark/${ark_stem}_coverage_${size}.mirx"
+    patch_inputs="$patch_inputs $work/patch/${patch_stem}_coverage_${size}.mirx"
 done
 
 # 3. merge --------------------------------------------------------------------
@@ -192,10 +250,10 @@ edition = "2024"
 mirx = { path = "$miru/mirx" }
 EOF
 cat > "$work/merge/src/main.rs" <<'RS'
-//! Merge single-strike MIRX fonts into one multi-representation FONT chunk.
-//! Mirrors miru's gallery/examples/tools/merge_font_strikes.rs, but opens the
-//! inputs and writes the document with host payload limits: a GB2312-wide
-//! atlas exceeds mirx's embedded profile (4096 glyphs, 512 KiB shaping).
+//! Merge one or more single-strike MIRX fonts into one FONT chunk, opening the
+//! inputs and writing the document with host payload limits.
+//!
+//! usage: merge-font-strikes in1.mirx [in2.mirx ...] out.mirx
 
 use mirx::document::EncodeOptions;
 use mirx::font::{Font, FontAsset, RepresentationAsset};
@@ -204,8 +262,8 @@ use mirx::{ChunkType, Document, Reader};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 3 {
-        return Err("usage: merge-font-strikes in1.mirx in2.mirx [...] out.mirx".into());
+    if args.len() < 2 {
+        return Err("usage: merge-font-strikes in1.mirx [in2.mirx ...] out.mirx".into());
     }
     let out = args.last().expect("inputs followed by output");
     let options = ReadOptions::new().with_payload_limits(PayloadLimits::HOST);
@@ -261,11 +319,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .encode(&EncodeOptions::new())
         .map_err(|e| format!("encode {e:?}"))?;
     std::fs::write(out, &bytes)?;
-    println!("{} strikes, {} bytes -> {out}", fonts.len(), bytes.len());
+    println!("{} strike(s), {} bytes -> {out}", fonts.len(), bytes.len());
     Ok(())
 }
 RS
-# shellcheck disable=SC2086
-(cd "$work/merge" && cargo run --release --offline --quiet -- $inputs "$out")
 
-"$icu" info "$out"
+# shellcheck disable=SC2086
+(cd "$work/merge" && cargo run --release --offline --quiet -- $ark_inputs "$out_dir/play_ui.mirx")
+# shellcheck disable=SC2086
+(cd "$work/merge" && cargo run --release --offline --quiet -- $patch_inputs "$out_dir/play_ui_patch.mirx")
+
+"$icu" info "$out_dir/play_ui.mirx"
+"$icu" info "$out_dir/play_ui_patch.mirx"
