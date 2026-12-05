@@ -513,11 +513,13 @@ fn deaths(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         drawn += 1;
         let r = radius_px(cam, view, base, radius);
         let alpha = (t * 180).to_int().clamp(0, 255) as u8;
-        p.ellipse(
-            center,
-            r * (Fixed::ONE + (Fixed::ONE - t) * Fixed::from_ratio(6, 10)),
-            r * t * Fixed::from_ratio(7, 10),
+        let rx = r * (Fixed::ONE + (Fixed::ONE - t) * Fixed::from_ratio(6, 10));
+        let ry = r * t * Fixed::from_ratio(7, 10);
+        // Fill squares alpha, so the blast reads as translucent fire, not a disc.
+        p.fill(
+            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
             Color { a: alpha, ..color },
+            ry.max(Fixed::ONE),
         );
     }
 }
@@ -540,11 +542,12 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         let r = radius_px(cam, view, base, fixed(12.0));
         let alpha = (t * 160).to_int().clamp(0, 255) as u8;
         if burrow {
-            p.ellipse(
-                center,
-                r * (Fixed::ONE - t) + Fixed::from_int(2),
-                (r * (Fixed::ONE - t) + Fixed::from_int(2)) * Fixed::from_ratio(6, 10),
+            let rx = r * (Fixed::ONE - t) + Fixed::from_int(2);
+            let ry = rx * Fixed::from_ratio(6, 10);
+            p.fill(
+                Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
                 Color { a: alpha, ..color },
+                ry.max(Fixed::ONE),
             );
         } else {
             p.ring(
@@ -658,6 +661,26 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
             Color { a: alpha, ..color },
             Fixed::from_int(2),
         );
+        // A trailing echo and a flat ground splash give the shock two layers.
+        p.ring(
+            center,
+            rp * grow * Fixed::from_ratio(7, 10),
+            Color {
+                a: alpha / 2,
+                ..color
+            },
+            Fixed::ONE,
+        );
+        let grx = rp * grow;
+        let gry = grx * Fixed::from_ratio(1, 2);
+        p.fill(
+            Rect::new(center.x - grx, center.y - gry, grx * 2, gry * 2),
+            Color {
+                a: alpha / 5,
+                ..color
+            },
+            gry.max(Fixed::ONE),
+        );
     }
 }
 
@@ -670,7 +693,21 @@ fn chains(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             continue;
         };
         let alpha = (life * 5 * 255).to_int().clamp(0, 255) as u8;
-        p.line(a, b, Color::rgba(180, 220, 255, alpha), Fixed::from_int(2));
+        let bolt = Color::rgba(180, 220, 255, alpha);
+        let mut prev = a;
+        for k in 1..4i32 {
+            let f = Fixed::from_int(k) / 4;
+            let side = if k % 2 == 0 { Fixed::ONE } else { -Fixed::ONE };
+            let mid = Point::new(
+                a.x + (b.x - a.x) * f + (b.y - a.y) * side * Fixed::from_ratio(6, 100),
+                a.y + (b.y - a.y) * f - (b.x - a.x) * side * Fixed::from_ratio(6, 100),
+            );
+            p.line(prev, mid, bolt, Fixed::from_int(2));
+            prev = mid;
+        }
+        p.line(prev, b, bolt, Fixed::from_int(2));
+        p.disc(a, Fixed::from_int(3), Color::rgba(255, 255, 255, alpha));
+        p.disc(b, Fixed::from_int(3), Color::rgba(255, 255, 255, alpha));
     }
 }
 
@@ -736,6 +773,10 @@ fn numbers(
 }
 
 fn flashes(p: &mut ArenaPainter<'_, '_>, view: Rect, fx: &crate::view::arena::Fx) {
+    if fx.boom > Fixed::ZERO {
+        let a = (fx.boom * 70).to_int().clamp(0, 255) as u8;
+        p.fill(view, Color::rgba(255, 236, 190, a), Fixed::ZERO);
+    }
     if fx.hurt > Fixed::ZERO {
         let a = (fx.hurt * 90).to_int().clamp(0, 255) as u8;
         p.fill(view, Color::rgba(200, 40, 40, a), Fixed::ZERO);

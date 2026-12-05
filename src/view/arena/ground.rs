@@ -2,11 +2,15 @@
 //! soft actor shadows. Painted before the sprite-stack stage so the voxel actors
 //! composite over it. Static paths only; no per-frame allocation.
 
+use core::cell::RefCell;
+
 use mirui::prelude::*;
+use mirui::ui::Theme;
 use mirui_sprite_stack::Camera;
 
 use crate::model::{Game, fixed};
 use crate::sim::{ARENA_H, ARENA_W};
+use crate::theme;
 use crate::view::arena::camera::{is_flat, project, visible_half};
 use crate::view::arena::floor;
 use crate::view::arena::paint::ArenaPainter;
@@ -33,15 +37,20 @@ pub struct ArenaGround {
 }
 
 #[view(component = ArenaGround, invalidation = Visual)]
-pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!()) {
+pub fn paint_ground(
+    game: model!(component.game, watch(revision)),
+    theme_res: res!(Theme),
+    paint: paint!(),
+) {
     let view = paint.rect();
     let cam = game.fx.camera();
+    set_theme(game.sim.wave, game.sim.boss_uid.is_some(), &theme_res);
     let mut p = ArenaPainter::new(paint);
 
     if !is_flat(cam) {
         // Yaw or perspective shears the cells, so they go through the
         // projected floor: clipped polygons instead of screen rectangles.
-        floor::projected_floor(&mut p, cam, view, game.fx.rig.blend());
+        floor::projected_floor(&mut p, cam, view, game.fx.rig.blend(), game.clock_ms);
     } else {
         // Visible world range (+margin) for the floor cells, grid and boundary.
         let half = visible_half(cam, view);
@@ -98,7 +107,7 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     project(cam, view, [fixed(x as f32), Fixed::ZERO, z0]),
                     project(cam, view, [fixed(x as f32), Fixed::ZERO, z1]),
                 ) {
-                    p.line(a, b, GRID, Fixed::ONE);
+                    p.line(a, b, theme().grid, Fixed::ONE);
                 }
                 x += TILE;
             }
@@ -108,7 +117,7 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     project(cam, view, [x0, Fixed::ZERO, fixed(z as f32)]),
                     project(cam, view, [x1, Fixed::ZERO, fixed(z as f32)]),
                 ) {
-                    p.line(a, b, GRID, Fixed::ONE);
+                    p.line(a, b, theme().grid, Fixed::ONE);
                 }
                 z += TILE;
             }
@@ -120,7 +129,7 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     project(cam, view, [Fixed::ZERO, Fixed::ZERO, z1]),
                 )
             {
-                p.line(a, b, EDGE, edge);
+                p.line(a, b, theme().edge, edge);
             }
             if x1 >= aw
                 && let (Some(a), Some(b)) = (
@@ -128,7 +137,7 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     project(cam, view, [aw, Fixed::ZERO, z1]),
                 )
             {
-                p.line(a, b, EDGE, edge);
+                p.line(a, b, theme().edge, edge);
             }
             if z0.is_zero()
                 && let (Some(a), Some(b)) = (
@@ -136,7 +145,7 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     project(cam, view, [x1, Fixed::ZERO, Fixed::ZERO]),
                 )
             {
-                p.line(a, b, EDGE, edge);
+                p.line(a, b, theme().edge, edge);
             }
             if z1 >= ah
                 && let (Some(a), Some(b)) = (
@@ -144,10 +153,16 @@ pub fn paint_ground(game: model!(component.game, watch(revision)), paint: paint!
                     project(cam, view, [x1, Fixed::ZERO, ah]),
                 )
             {
-                p.line(a, b, EDGE, edge);
+                p.line(a, b, theme().edge, edge);
             }
         }
     }
+
+    // Ground residue, drifting light spots and the theme's weather, under the cast.
+    decals(&mut p, cam, view, &game.fx);
+    spots(&mut p, cam, view, game.clock_ms);
+    weather(&mut p, view, game.clock_ms);
+    decor(&mut p, cam, view);
 
     // Actor shadows for exactly the visible set the stage renders (no floaters).
     for &uid in &game.fx.visible[..game.fx.visible_count] {
@@ -258,7 +273,12 @@ fn screen_rect(
 
 /// A slab's jittered shade, so no two neighbours read as the same flat swatch.
 pub(super) fn slab_color(ix: i32, iz: i32) -> Color {
-    let base = if (ix + iz) & 1 == 0 { SLAB_A } else { SLAB_B };
+    let t = theme();
+    let base = if (ix + iz) & 1 == 0 {
+        t.slab_a
+    } else {
+        t.slab_b
+    };
     // Per-slab jitter plus two coarser octaves: brightness drifts across the
     // floor without paying for large translucent fills every frame.
     let jitter =
@@ -280,12 +300,12 @@ fn slab_shade(p: &mut ArenaPainter<'_, '_>, rect: Rect) {
     let t = (rect.w / Fixed::from_int(20)).max(Fixed::ONE);
     p.fill(
         Rect::new(rect.x, rect.y + rect.h - t, rect.w, t),
-        RIM,
+        theme().rim,
         Fixed::ZERO,
     );
     p.fill(
         Rect::new(rect.x + rect.w - t, rect.y, t, rect.h - t),
-        RIM,
+        theme().rim,
         Fixed::ZERO,
     );
 }
@@ -329,7 +349,7 @@ fn crack(
         let Some(next) = project(cam, view, *pt) else {
             return;
         };
-        p.line(prev, next, CRACK, Fixed::ONE);
+        p.line(prev, next, theme().crack, Fixed::ONE);
         prev = next;
     }
 }
@@ -372,9 +392,9 @@ fn flecks(
             continue;
         }
         let tone = if (h >> 24) & 1 == 0 {
-            FLECK_DARK
+            theme().fleck_dark
         } else {
-            FLECK_LIGHT
+            theme().fleck_light
         };
         p.fill(
             Rect::new(pt.x - r, pt.y - r, r * 2, r * 2),
@@ -391,4 +411,352 @@ pub(super) fn cell_hash(ix: i32, iz: i32) -> u32 {
     h = h.wrapping_mul(0x2C1B_3C6D);
     h ^= h >> 12;
     h
+}
+
+/// One ground theme: palette, seam style, boundary decor and weather. Cycled
+/// every five waves; boss waves override with their own scarred ground.
+#[derive(Clone, Copy)]
+pub(super) struct GroundTheme {
+    pub slab_a: (i32, i32, i32),
+    pub slab_b: (i32, i32, i32),
+    pub rim: Color,
+    pub grid: Color,
+    pub fleck_dark: Color,
+    pub fleck_light: Color,
+    pub crack: Color,
+    pub edge: Color,
+    pub flat: Color,
+    pub void: Color,
+    pub sky: [Color; 5],
+    pub wall: Color,
+    pub wall_cap: Color,
+    pub skirt: Color,
+    pub accent: Color,
+    /// 0 straight seams, 1 offset brick courses.
+    pub seam: u8,
+    /// Boundary decor family.
+    pub decor: u8,
+    /// Weather family: 0 embers, 1 snow, 2 spores, 3 ash, 4 boss rain.
+    pub weather: u8,
+}
+
+const EARTH: GroundTheme = GroundTheme {
+    slab_a: SLAB_A,
+    slab_b: SLAB_B,
+    rim: RIM,
+    grid: GRID,
+    fleck_dark: FLECK_DARK,
+    fleck_light: FLECK_LIGHT,
+    crack: CRACK,
+    edge: EDGE,
+    flat: FLOOR_FLAT,
+    void: Color::rgb(20, 17, 20),
+    sky: [
+        Color::rgb(14, 16, 28),
+        Color::rgb(20, 22, 36),
+        Color::rgb(28, 29, 44),
+        Color::rgb(38, 36, 50),
+        Color::rgb(52, 44, 54),
+    ],
+    wall: Color::rgb(46, 40, 36),
+    wall_cap: Color::rgb(108, 94, 76),
+    skirt: Color::rgb(30, 26, 27),
+    accent: Color::rgb(104, 90, 72),
+    seam: 0,
+    decor: 0,
+    weather: 0,
+};
+
+thread_local! {
+    static GROUND: RefCell<GroundTheme> = const { RefCell::new(EARTH) };
+}
+
+pub(super) fn theme() -> GroundTheme {
+    GROUND.with(|g| *g.borrow())
+}
+
+fn mix3(base: (i32, i32, i32), acc: Color, pct: i32) -> (i32, i32, i32) {
+    let m = |b: i32, a: u8| (b * (100 - pct) + i32::from(a) * pct) / 100;
+    (m(base.0, acc.r), m(base.1, acc.g), m(base.2, acc.b))
+}
+
+fn mixc(base: Color, acc: Color, pct: i32) -> Color {
+    base.blend_with(acc, Fixed::from_ratio(pct, 100))
+}
+
+/// Pick the theme for the current wave and bake its palette from the shared
+/// tokens, so every fifth wave reads as a different place.
+pub(super) fn set_theme(wave: u32, boss: bool, t: &Theme) {
+    let cycle = (wave.saturating_sub(1) / 5) % 4;
+    let accent = match (boss, cycle) {
+        (true, _) => t
+            .resolve(theme::METER_BOSS)
+            .blend_with(t.resolve(ColorToken::Primary), Fixed::from_ratio(1, 2)),
+        (_, 1) => t.resolve(theme::TIER[1]),
+        (_, 2) => t.resolve(ColorToken::Secondary),
+        (_, 3) => t.resolve(theme::TIER[3]),
+        _ => t.resolve(ColorToken::Outline),
+    };
+    let pct = if boss { 42 } else { 30 };
+    let g = if boss || cycle > 0 {
+        GroundTheme {
+            slab_a: mix3(SLAB_A, accent, pct),
+            slab_b: mix3(SLAB_B, accent, pct),
+            rim: mixc(RIM, accent, pct / 2),
+            grid: mixc(GRID, accent, pct),
+            fleck_dark: mixc(FLECK_DARK, accent, pct / 2),
+            fleck_light: mixc(FLECK_LIGHT, accent, pct),
+            crack: mixc(CRACK, accent, pct / 3),
+            edge: mixc(EDGE, accent, pct + 20),
+            flat: mixc(FLOOR_FLAT, accent, pct),
+            void: mixc(EARTH.void, accent, 12),
+            sky: [
+                mixc(EARTH.sky[0], accent, 10),
+                mixc(EARTH.sky[1], accent, 12),
+                mixc(EARTH.sky[2], accent, 14),
+                mixc(EARTH.sky[3], accent, 16),
+                mixc(EARTH.sky[4], accent, 20),
+            ],
+            wall: mixc(EARTH.wall, accent, pct),
+            wall_cap: mixc(EARTH.wall_cap, accent, pct + 15),
+            skirt: mixc(EARTH.skirt, accent, pct / 2),
+            accent,
+            seam: if boss { 1 } else { (cycle % 2) as u8 },
+            decor: if boss { 4 } else { cycle as u8 },
+            weather: if boss { 4 } else { cycle as u8 },
+        }
+    } else {
+        EARTH
+    };
+    GROUND.with(|cell| *cell.borrow_mut() = g);
+}
+
+/// Ground residual decals: scorch stains, frost patches, electric scars.
+fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    let mut drawn = 0;
+    for (pos, radius, kind, life, seed) in fx.decals() {
+        if drawn >= 20 {
+            break;
+        }
+        let base = [pos.x, Fixed::ZERO, pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if center.x < view.x
+            || center.x > view.x + view.w
+            || center.y < view.y
+            || center.y > view.y + view.h
+        {
+            continue;
+        }
+        drawn += 1;
+        let rx = radius_px(cam, view, base, radius);
+        let ry = rx * Fixed::from_ratio(1, 2);
+        let a = (life * 160).to_int().clamp(0, 255) as u8;
+        let (color, rim) = match kind {
+            1 => (
+                Color::rgba(170, 220, 250, a / 2),
+                Color::rgba(220, 245, 255, a),
+            ),
+            2 => (
+                Color::rgba(250, 240, 150, a / 3),
+                Color::rgba(255, 250, 200, a),
+            ),
+            _ => (Color::rgba(18, 12, 9, a), Color::rgba(40, 26, 18, a)),
+        };
+        p.fill(
+            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
+            color,
+            ry,
+        );
+        p.ring(center, rx * Fixed::from_ratio(3, 4), rim, Fixed::ONE);
+        if kind == 2 {
+            let h = seed;
+            for k in 0..3 {
+                let ang = Fixed::from_int(((h >> (k * 5)) % 360) as i32);
+                let tip = Point::new(
+                    center.x + Fixed::cos_deg(ang) * rx,
+                    center.y + Fixed::sin_deg(ang) * ry,
+                );
+                p.line(center, tip, rim, Fixed::ONE);
+            }
+        }
+    }
+}
+
+/// Three slow light spots drifting over the floor, tinted by the theme.
+fn spots(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, clock: u64) {
+    let t = theme();
+    for i in 0..2i32 {
+        let ph = Fixed::from_ratio((clock % 17000) as i32, 17000) * Fixed::PI * 2
+            + Fixed::from_int(i * 120);
+        let wx = fixed(ARENA_W / 2) + Fixed::cos_deg(ph) * fixed(180.0);
+        let wz = fixed(ARENA_H / 2) + Fixed::sin_deg(ph * Fixed::from_ratio(2, 3)) * fixed(140.0);
+        let base = [wx, Fixed::ZERO, wz];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if center.x < view.x
+            || center.x > view.x + view.w
+            || center.y < view.y
+            || center.y > view.y + view.h
+        {
+            continue;
+        }
+        let rx = radius_px(cam, view, base, fixed(34.0));
+        let ry = rx * Fixed::from_ratio(1, 2);
+        let breath = Fixed::from_int(50) + Fixed::sin_rad(ph * 3) * Fixed::from_int(12);
+        let glow = Color::rgb(
+            (t.slab_a.0 + 26).clamp(0, 255) as u8,
+            (t.slab_a.1 + 24).clamp(0, 255) as u8,
+            (t.slab_a.2 + 20).clamp(0, 255) as u8,
+        );
+        // Rounded-rect fill: path fills ignore alpha, fills square it, so a
+        // mid alpha lands as a faint warm patch instead of a solid stain.
+        p.fill(
+            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
+            Color {
+                a: breath.to_int().clamp(0, 255) as u8,
+                ..glow
+            },
+            ry,
+        );
+    }
+}
+
+/// Theme weather: embers rise, snow falls, spores drift, ash settles, boss rain.
+pub(super) fn weather(p: &mut ArenaPainter<'_, '_>, view: Rect, clock: u64) {
+    let t = theme();
+    let span = (view.h.to_int() + 40) as u64;
+    for i in 0..20i32 {
+        let seed = (i as u64).wrapping_mul(7919).wrapping_add(104_729);
+        let speed = 8 + seed % 19;
+        let rise = ((clock / 1000).wrapping_mul(speed).wrapping_add(seed % 977) % span) as i32;
+        let sway = Fixed::sin_rad(
+            Fixed::PI * 2 * Fixed::from_ratio((clock % 5000) as i32, 5000)
+                + Fixed::from_int(i * 17),
+        ) * Fixed::from_int(12);
+        let x = view.x
+            + view.w * Fixed::from_int(((seed >> 8) % 1000) as i32) / Fixed::from_int(1000)
+            + sway;
+        let (y, color, size) = match t.weather {
+            1 => (
+                view.y + Fixed::from_int(rise),
+                Color::rgba(230, 240, 250, 90),
+                Fixed::from_int(2),
+            ),
+            2 => (
+                view.y + view.h - Fixed::from_int(rise) * Fixed::from_ratio(1, 2),
+                Color::rgba(160, 220, 120, 70),
+                Fixed::from_int(3),
+            ),
+            3 => (
+                view.y + Fixed::from_int(rise),
+                Color::rgba(120, 110, 100, 80),
+                Fixed::from_int(2),
+            ),
+            4 => (
+                view.y + Fixed::from_int(rise),
+                Color::rgba(200, 180, 220, 60),
+                Fixed::from_int(1),
+            ),
+            _ => (
+                view.y + view.h - Fixed::from_int(rise),
+                Color::rgba(255, 170, 90, 100),
+                Fixed::from_int(2),
+            ),
+        };
+        if t.weather == 4 {
+            p.line(
+                Point::new(x, y),
+                Point::new(x - Fixed::from_int(3), y + Fixed::from_int(9)),
+                color,
+                Fixed::ONE,
+            );
+        } else {
+            p.fill(Rect::new(x, y, size, size), color, Fixed::ZERO);
+        }
+    }
+}
+
+/// Boundary decor: posts, runes, mushrooms, banners or boss spikes along the
+/// arena rim, every fourth tile inside the visible range.
+fn decor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
+    let t = theme();
+    let half = visible_half(cam, view);
+    let aw = fixed(ARENA_W);
+    let ah = fixed(ARENA_H);
+    let x0 = (cam.center[0] - half[0]).max(Fixed::ZERO);
+    let x1 = (cam.center[0] + half[0]).min(aw);
+    let z0 = (cam.center[2] - half[1]).max(Fixed::ZERO);
+    let z1 = (cam.center[2] + half[1]).min(ah);
+    let mut drawn = 0;
+    let mut x = (x0.to_int() / (TILE * 4)) * (TILE * 4);
+    while x <= x1.to_int() && drawn < 12 {
+        for z in [z0, z1] {
+            let Some(pt) = project(cam, view, [fixed(x as f32), Fixed::ZERO, z]) else {
+                continue;
+            };
+            if pt.x < view.x || pt.x > view.x + view.w || pt.y < view.y || pt.y > view.y + view.h {
+                continue;
+            }
+            drawn += 1;
+            let s = radius_px(cam, view, [fixed(x as f32), Fixed::ZERO, z], fixed(6.0));
+            match t.decor {
+                1 => p.ring(pt, s, Color { a: 120, ..t.accent }, Fixed::ONE),
+                2 => p.ellipse(
+                    pt,
+                    s,
+                    s * Fixed::from_ratio(2, 3),
+                    Color { a: 140, ..t.accent },
+                ),
+                3 => {
+                    p.line(pt, Point::new(pt.x, pt.y - s * 3), t.edge, Fixed::ONE);
+                    p.fill(
+                        Rect::new(pt.x, pt.y - s * 3, s * 2, s),
+                        Color { a: 160, ..t.accent },
+                        Fixed::ZERO,
+                    );
+                }
+                4 => {
+                    p.line(
+                        pt,
+                        Point::new(pt.x - s, pt.y - s * 3),
+                        t.edge,
+                        Fixed::from_int(2),
+                    );
+                    p.line(
+                        pt,
+                        Point::new(pt.x + s, pt.y - s * 3),
+                        t.edge,
+                        Fixed::from_int(2),
+                    );
+                }
+                _ => {
+                    p.fill(
+                        Rect::new(pt.x - s / 2, pt.y - s * 2, s, s * 2),
+                        t.wall,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(pt.x - s, pt.y - s * 2 - s / 2, s * 2, s / 2),
+                        t.wall_cap,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        }
+        x += TILE * 4;
+    }
+}
+
+/// Widget-pixel radius of a world radius at a ground point.
+fn radius_px(cam: Camera, view: Rect, base: [Fixed; 3], r: Fixed) -> Fixed {
+    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let edge = project(cam, view, [base[0] + c * r, Fixed::ZERO, base[2] - s * r]);
+    let center = project(cam, view, base);
+    match (edge, center) {
+        (Some(e), Some(c0)) => (e.x - c0.x).abs().max(Fixed::ONE),
+        _ => r.max(Fixed::ONE),
+    }
 }

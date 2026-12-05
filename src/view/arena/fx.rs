@@ -22,6 +22,28 @@ const SWINGS: usize = 24;
 const DEATHS: usize = 40;
 /// Spawn landings / burrow mounds.
 const SPAWNS: usize = 40;
+/// Ground residual decals: scorch / frost / electric scars left by impacts.
+const DECALS: usize = 48;
+
+/// Decal kinds: 0 scorch, 1 frost, 2 electric.
+#[derive(Clone, Copy)]
+struct Decal {
+    x: Fixed,
+    y: Fixed,
+    radius: Fixed,
+    kind: u8,
+    life: Fixed,
+    seed: u32,
+}
+
+const DECAL: Decal = Decal {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    radius: Fixed::ZERO,
+    kind: 0,
+    life: Fixed::ZERO,
+    seed: 0,
+};
 
 /// Bit shapes: 0 ember disc, 1 ice diamond, 2 soft mist, 3 kill shard.
 #[derive(Clone, Copy)]
@@ -225,6 +247,10 @@ pub struct Fx {
     death_head: usize,
     spawns: [Spawn; SPAWNS],
     spawn_head: usize,
+    decals: [Decal; DECALS],
+    decal_head: usize,
+    /// White-gold screen flash for crits, bosses and blasts.
+    pub boom: Fixed,
 }
 
 impl Default for Fx {
@@ -262,6 +288,9 @@ impl Default for Fx {
             death_head: 0,
             spawns: [SPAWN; SPAWNS],
             spawn_head: 0,
+            decals: [DECAL; DECALS],
+            decal_head: 0,
+            boom: Fixed::ZERO,
         }
     }
 }
@@ -322,6 +351,10 @@ impl Fx {
         for spawn in &mut self.spawns {
             spawn.life -= dt;
         }
+        for decal in &mut self.decals {
+            decal.life -= dt / 6;
+        }
+        self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
     }
 
     /// Smooth the follow camera toward the player, clamped to the arena.
@@ -460,10 +493,18 @@ impl Fx {
                     seed: kind as u32,
                 };
                 self.death_head = (self.death_head + 1) % DEATHS;
-                let shards = (4 + (radius.to_int() / 3)).clamp(4, 10);
+                let shards = (6 + (radius.to_int() / 2)).clamp(6, 14);
                 for _ in 0..shards {
-                    self.bit(x, y, color, 3, fixed(140.0));
+                    self.bit(x, y, color, 3, fixed(160.0));
                 }
+                self.ring(x, y, radius * 2, color, Fixed::from_ratio(3, 10));
+                self.decal(
+                    x,
+                    y,
+                    radius * 2,
+                    if boss { 2 } else { 0 },
+                    1400 + kind as u32,
+                );
                 if boss {
                     self.ring(
                         x,
@@ -472,6 +513,14 @@ impl Fx {
                         Color::rgb(250, 180, 90),
                         Fixed::from_ratio(6, 10),
                     );
+                    self.ring(
+                        x,
+                        y,
+                        fixed(70.0),
+                        Color::rgb(255, 240, 200),
+                        Fixed::from_ratio(4, 10),
+                    );
+                    self.boom = Fixed::ONE;
                     self.add_shake(2.4);
                 }
             }
@@ -490,9 +539,16 @@ impl Fx {
                     total: Fixed::from_ratio(5, 10),
                 };
                 self.spawn_head = (self.spawn_head + 1) % SPAWNS;
-                for _ in 0..3 {
-                    self.bit(x, y, Color::rgb(150, 135, 115), 2, fixed(40.0));
+                for _ in 0..5 {
+                    self.bit(x, y, Color::rgb(150, 135, 115), 2, fixed(50.0));
                 }
+                self.ring(
+                    x,
+                    y,
+                    fixed(20.0),
+                    Color::rgb(150, 135, 115),
+                    Fixed::from_ratio(3, 10),
+                );
             }
             SimEvent::PlayerHit { amount, x, y } => {
                 self.number(fixed(x), fixed(y), amount.to_int(), false, false);
@@ -514,13 +570,31 @@ impl Fx {
                     fixed(x),
                     fixed(y),
                     Color::rgb(255, 200, 120),
-                    8,
-                    fixed(180.0),
+                    12,
+                    fixed(200.0),
                 );
+                self.decal(
+                    fixed(x),
+                    fixed(y),
+                    fixed(radius),
+                    0,
+                    2000u32.wrapping_add(x.to_int() as u32),
+                );
+                self.boom = (self.boom + Fixed::from_ratio(50, 100)).min(Fixed::ONE);
                 self.add_shake(1.0);
             }
             SimEvent::LevelUp { .. } => {
                 self.level = Fixed::ONE;
+                self.boom = (self.boom + Fixed::from_ratio(40, 100)).min(Fixed::ONE);
+                for _ in 0..8 {
+                    self.bit(
+                        self.player[0],
+                        self.player[2],
+                        Color::rgb(250, 220, 120),
+                        0,
+                        fixed(90.0),
+                    );
+                }
                 self.ring(
                     self.player[0],
                     self.player[2],
@@ -596,6 +670,13 @@ impl Fx {
                     life: Fixed::from_ratio(2, 10),
                 };
                 self.chain_head = (self.chain_head + 1) % CHAINS;
+                self.decal(
+                    (fixed(x0) + fixed(x1)) / 2,
+                    (fixed(y0) + fixed(y1)) / 2,
+                    fixed(16.0),
+                    2,
+                    700u32.wrapping_add(x0.to_int() as u32),
+                );
             }
             SimEvent::Pickup { kind, x, y, .. } => {
                 let color = match kind {
@@ -604,6 +685,14 @@ impl Fx {
                     PickupKind::Crate => Color::rgb(240, 200, 120),
                 };
                 self.spark(fixed(x), fixed(y), color, fixed(50.0));
+                self.spark(fixed(x), fixed(y), Color::rgb(255, 255, 255), fixed(70.0));
+                self.ring(
+                    fixed(x),
+                    fixed(y),
+                    fixed(12.0),
+                    color,
+                    Fixed::from_ratio(2, 10),
+                );
             }
             _ => {}
         }
@@ -651,6 +740,26 @@ impl Fx {
             rot: angle,
         };
         self.bit_head = (self.bit_head + 1) % BITS;
+    }
+
+    fn decal(&mut self, x: Fixed, y: Fixed, radius: Fixed, kind: u8, seed: u32) {
+        self.decals[self.decal_head] = Decal {
+            x,
+            y,
+            radius,
+            kind,
+            life: Fixed::ONE,
+            seed,
+        };
+        self.decal_head = (self.decal_head + 1) % DECALS;
+    }
+
+    /// (centre, radius, kind, life fraction, seed) for ground decals.
+    pub fn decals(&self) -> impl Iterator<Item = (Point, Fixed, u8, Fixed, u32)> + '_ {
+        self.decals
+            .iter()
+            .filter(|d| d.life > Fixed::ZERO)
+            .map(|d| (Point::new(d.x, d.y), d.radius, d.kind, d.life, d.seed))
     }
 
     /// (position, life fraction, color, shape, rotation) for element bits.

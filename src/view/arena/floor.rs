@@ -16,9 +16,7 @@ use mirui_sprite_stack::Camera;
 use crate::model::fixed;
 use crate::sim::{ARENA_H, ARENA_W};
 use crate::view::arena::camera::{horizon_y, near_depth, project_camera_space, to_camera};
-use crate::view::arena::ground::{
-    CRACK, FLECK_DARK, FLECK_LIGHT, FLOOR_FLAT, GRID, RIM, TILE, cell_hash, slab_color,
-};
+use crate::view::arena::ground::{TILE, cell_hash, slab_color, theme};
 use crate::view::arena::paint::ArenaPainter;
 
 /// Corner budget: a convex polygon gains at most two corners per cut, four
@@ -35,28 +33,12 @@ const MAX_SPLITS: u32 = 4;
 const SAFE_AREA: i64 = 8_388_608;
 /// Bevel strip along a slab's far and right edges, in world units.
 const RIM_WORLD: i32 = 4;
-/// Far-wall height at full third-person weight, in world units.
-const WALL_H: i32 = 56;
 /// A slab narrower than this on screen drops its bevel, flecks and crack.
 const DETAIL_MIN_PX: i32 = 28;
 /// A fleck's world radius is the slab width over this, plus a hash offset.
 const FLECK_DIVISOR: i32 = 22;
-
-/// Beyond the arena floor and under the horizon.
-const VOID: Color = Color::rgb(20, 17, 20);
-/// Sky bands from the top of the frame down to the horizon.
-const SKY: [Color; 5] = [
-    Color::rgb(14, 16, 28),
-    Color::rgb(20, 22, 36),
-    Color::rgb(28, 29, 44),
-    Color::rgb(38, 36, 50),
-    Color::rgb(52, 44, 54),
-];
-const WALL: Color = Color::rgb(46, 40, 36);
-const WALL_CAP: Color = Color::rgb(108, 94, 76);
-/// Outer face of the platform, seen below the floor edge when the eye is
-/// outside the arena.
-const SKIRT: Color = Color::rgb(30, 26, 27);
+/// Far-wall height at full third-person weight, in world units.
+const WALL_H: i32 = 56;
 
 /// What every floor helper needs: the camera, the view and the frame's scale.
 #[derive(Clone, Copy)]
@@ -106,13 +88,19 @@ impl Poly {
 
 /// Paint the floor for a camera that is not the plain top-down pose. `blend`
 /// is the rig's third-person weight, which raises the walls as it climbs.
-pub fn projected_floor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, blend: Fixed) {
+pub fn projected_floor(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    blend: Fixed,
+    clock: u64,
+) {
     backdrop(p, cam, view);
     let scale = p.output_scale().max(Fixed::ONE);
     let area = i64::from((view.w * scale).to_int()) * i64::from((view.h * scale).to_int());
     if area >= SAFE_AREA {
         // Past 4K no quad is safe: the floor goes flat rather than wrong.
-        p.fill(view, FLOOR_FLAT, Fixed::ZERO);
+        p.fill(view, theme().flat, Fixed::ZERO);
         return;
     }
     let f = Frame {
@@ -140,6 +128,7 @@ pub fn projected_floor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, bl
         ix += 1;
     }
     grid(p, f, aw, ah);
+    crate::view::arena::ground::weather(p, view, clock);
     walls(
         p,
         f,
@@ -151,7 +140,7 @@ pub fn projected_floor(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, bl
 
 /// Void everywhere, then sky bands down to the horizon.
 fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
-    p.fill(view, VOID, Fixed::ZERO);
+    p.fill(view, theme().void, Fixed::ZERO);
     let Some(horizon) = horizon_y(cam, view) else {
         return;
     };
@@ -159,14 +148,40 @@ fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
     if height <= Fixed::ZERO {
         return;
     }
-    let bands = SKY.len() as i32;
-    for (i, color) in SKY.iter().enumerate() {
+    let bands = theme().sky.len() as i32;
+    for (i, color) in theme().sky.iter().enumerate() {
         let y0 = view.y + height * Fixed::from_int(i as i32) / Fixed::from_int(bands);
         let y1 = view.y + height * Fixed::from_int(i as i32 + 1) / Fixed::from_int(bands);
         // A pixel of overlap hides the seam between two bands.
         p.fill(
             Rect::new(view.x, y0, view.w, y1 - y0 + Fixed::ONE),
             *color,
+            Fixed::ZERO,
+        );
+    }
+    // A cold moon and three far silhouettes, so the horizon is not empty.
+    let t = theme();
+    let mx = view.x + view.w * Fixed::from_ratio(78, 100);
+    let my = view.y + height * Fixed::from_ratio(22, 100);
+    let mr = (view.h * Fixed::from_ratio(4, 100)).max(Fixed::from_int(6));
+    p.disc(Point::new(mx, my), mr, Color::rgba(230, 230, 240, 60));
+    p.disc(
+        Point::new(mx - mr / 3, my - mr / 4),
+        mr * Fixed::from_ratio(3, 4),
+        t.void,
+    );
+    for i in 0..3i32 {
+        let tx = view.x + view.w * Fixed::from_int(18 + i * 31) / Fixed::from_int(100);
+        let tw = view.w * Fixed::from_ratio(3, 100);
+        let th = height * Fixed::from_int(30 + i * 12) / Fixed::from_int(100);
+        p.fill(
+            Rect::new(tx, horizon - th, tw, th),
+            Color { a: 150, ..t.void },
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(tx - tw / 4, horizon - th - tw / 3, tw + tw / 2, tw / 3),
+            Color { a: 150, ..t.void },
             Fixed::ZERO,
         );
     }
@@ -211,8 +226,14 @@ fn slab(
         return;
     }
     let rim = Fixed::from_int(RIM_WORLD);
-    emit(p, f, ground_quad(x0, x1, z1 - rim, z1), RIM, 0);
-    emit(p, f, ground_quad(x1 - rim, x1, z0, z1 - rim), RIM, 0);
+    emit(p, f, ground_quad(x0, x1, z1 - rim, z1), theme().rim, 0);
+    emit(
+        p,
+        f,
+        ground_quad(x1 - rim, x1, z0, z1 - rim),
+        theme().rim,
+        0,
+    );
     flecks(p, f, ix, iz, x0, x1, z0, z1);
     if cell_hash(ix, iz).is_multiple_of(8) {
         crack(p, f, ix, iz, x0, x1, z0, z1);
@@ -477,9 +498,9 @@ fn flecks(
         }
         let r = (world_r * px).max(Fixed::ONE);
         let tone = if (h >> 24) & 1 == 0 {
-            FLECK_DARK
+            theme().fleck_dark
         } else {
-            FLECK_LIGHT
+            theme().fleck_light
         };
         p.fill(
             Rect::new(pt.x - r, pt.y - r, r * 2, r * 2),
@@ -524,7 +545,7 @@ fn crack(
         let Some((a, b)) = world_segment(f, pair[0], pair[1]) else {
             return;
         };
-        p.line(a, b, CRACK, Fixed::ONE);
+        p.line(a, b, theme().crack, Fixed::ONE);
     }
 }
 
@@ -536,17 +557,33 @@ fn grid(p: &mut ArenaPainter<'_, '_>, f: Frame, aw: Fixed, ah: Fixed) {
     while x <= aw {
         if let Some((a, b)) = world_segment(f, [x, Fixed::ZERO, Fixed::ZERO], [x, Fixed::ZERO, ah])
         {
-            p.line(a, b, GRID, Fixed::ONE);
+            p.line(a, b, theme().grid, Fixed::ONE);
         }
         x += tile;
     }
     let mut z = Fixed::ZERO;
+    let mut row = 0;
     while z <= ah {
         if let Some((a, b)) = world_segment(f, [Fixed::ZERO, Fixed::ZERO, z], [aw, Fixed::ZERO, z])
         {
-            p.line(a, b, GRID, Fixed::ONE);
+            p.line(a, b, theme().grid, Fixed::ONE);
+        }
+        // Offset brick courses: half-tile vertical seams on odd rows.
+        if theme().seam == 1 && row & 3 == 1 {
+            let mut bx = tile / 2;
+            while bx < aw {
+                if let Some((a, b)) = world_segment(
+                    f,
+                    [bx, Fixed::ZERO, z],
+                    [bx, Fixed::ZERO, (z + tile).min(ah)],
+                ) {
+                    p.line(a, b, theme().grid, Fixed::ONE);
+                }
+                bx += tile;
+            }
         }
         z += tile;
+        row += 1;
     }
 }
 
@@ -606,11 +643,11 @@ fn skirt(p: &mut ArenaPainter<'_, '_>, f: Frame, a: [Fixed; 2], b: [Fixed; 2], h
             [b[0], -height, b[1]],
             [a[0], -height, a[1]],
         ],
-        SKIRT,
+        theme().skirt,
         0,
     );
     if let Some((p0, p1)) = world_segment(f, [a[0], Fixed::ZERO, a[1]], [b[0], Fixed::ZERO, b[1]]) {
-        p.line(p0, p1, WALL_CAP, Fixed::from_int(2));
+        p.line(p0, p1, theme().wall_cap, Fixed::from_int(2));
     }
 }
 
@@ -624,11 +661,11 @@ fn wall(p: &mut ArenaPainter<'_, '_>, f: Frame, a: [Fixed; 2], b: [Fixed; 2], he
             [b[0], height, b[1]],
             [a[0], height, a[1]],
         ],
-        WALL,
+        theme().wall,
         0,
     );
     // Lit cap along the top edge.
     if let Some((p0, p1)) = world_segment(f, [a[0], height, a[1]], [b[0], height, b[1]]) {
-        p.line(p0, p1, WALL_CAP, Fixed::from_int(2));
+        p.line(p0, p1, theme().wall_cap, Fixed::from_int(2));
     }
 }
