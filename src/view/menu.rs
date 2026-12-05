@@ -46,6 +46,18 @@ const PITCH_DEG: i32 = 32;
 const SWAY_DEG: i32 = 8;
 const SWAY_COMPACT_DEG: i32 = 4;
 const SWAY_PERIOD_MS: u64 = 10_000;
+/// The stage's clock grid. The viewport re-rasterises the whole cast whenever
+/// the camera or any member's pose changes, so the cast only moves on this
+/// grid: between ticks nothing changes and the viewport reuses its cached
+/// frame. Everything on stage is slow — sway, breathing, patrol — so a coarse
+/// tick reads the same, and it halves the stage's cost per frame.
+const STAGE_TICK_MS: u64 = 33;
+
+/// Snap a clock reading to the stage's tick grid.
+fn stage_tick(clock_ms: u64) -> u64 {
+    clock_ms / STAGE_TICK_MS * STAGE_TICK_MS
+}
+
 /// Idle breathing: one vertical cycle per period.
 const BREATH_PERIOD_MS: u64 = 2_600;
 /// Enemy patrol: one pass across the far ground per period.
@@ -327,6 +339,7 @@ impl Cast {
         on_title: bool,
         records: bool,
     ) -> [bool; SLOT_COUNT] {
+        let clock_ms = stage_tick(clock_ms);
         let dt = clock_ms.saturating_sub(self.last_ms).min(64) as i32;
         self.last_ms = clock_ms;
         let (width, height, frame_scale) = frame_of(rect);
@@ -501,18 +514,19 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
     });
     let px_per_unit = camera.scale * frame_scale;
     let squash = Fixed::sin_deg(camera.pitch);
+    let clock_ms = stage_tick(game.clock_ms);
     let mut painter = ArenaPainter::new(paint);
     for slot in 0..SLOT_COUNT {
         if !live[slot] {
             continue;
         }
         let model = models::model(SLOTS[slot].kind);
-        let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit, records);
+        let [x, z] = ground_of(slot, clock_ms, compact, depth_fit, records);
         let Some(feet) = project_title(camera, rect, [x, Fixed::ZERO, z]) else {
             continue;
         };
         // A hop lifts the body off the ground, so its shadow shrinks and fades.
-        let lift = hop(game.clock_ms, game.logo_kick_ms, slot);
+        let lift = hop(clock_ms, game.logo_kick_ms, slot);
         let shrink = Fixed::ONE - (lift / Fixed::from_int(48)).clamp(Fixed::ZERO, Fixed::ONE) / 2;
         let rx = model.radius * px_per_unit * shrink;
         let ry = rx * squash;
@@ -520,8 +534,11 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
     }
 }
 
+/// The title stage's handle. It is installed once and never changes, so this
+/// reads no model revision on purpose: a `stage:` binding that re-evaluates
+/// every frame makes `StackViewport` advance its stamp and re-rasterise the
+/// whole cast even when nothing moved.
 fn stage_handle(game: &GameHandle) -> StackStageHandle {
-    let _ = game.revision();
     STAGE
         .with(|slot| slot.borrow().clone())
         .unwrap_or_else(|| game.stage())
@@ -544,8 +561,9 @@ fn member_visual(game: &Game, slot: usize) -> StackVisual {
             cast.recoil[slot],
         )
     });
-    let [x, z] = ground_of(slot, game.clock_ms, compact, depth_fit, records);
-    let lift = breath(game.clock_ms, &SLOTS[slot]) + hop(game.clock_ms, game.logo_kick_ms, slot);
+    let clock_ms = stage_tick(game.clock_ms);
+    let [x, z] = ground_of(slot, clock_ms, compact, depth_fit, records);
+    let lift = breath(clock_ms, &SLOTS[slot]) + hop(clock_ms, game.logo_kick_ms, slot);
     StackVisual::new(Geometry::Sampled(model.stack)).at(Pose {
         position: [x + recoil[0], lift, z + recoil[1]],
         yaw: facing_yaw(facing),
