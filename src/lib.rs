@@ -8,6 +8,7 @@ pub mod input;
 pub mod model;
 pub mod save;
 pub mod sim;
+pub mod surface;
 pub mod systems;
 pub mod theme;
 pub mod ui;
