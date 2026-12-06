@@ -535,7 +535,7 @@ pub(super) fn set_theme(wave: u32, boss: bool, t: &Theme) {
 fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
     let mut drawn = 0;
     for (pos, radius, kind, life, seed) in fx.decals() {
-        if drawn >= 20 {
+        if drawn >= 12 {
             break;
         }
         let base = [pos.x, Fixed::ZERO, pos.y];
@@ -552,33 +552,90 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         drawn += 1;
         let rx = radius_px(cam, view, base, radius);
         let ry = rx * Fixed::from_ratio(1, 2);
-        let a = (life * 160).to_int().clamp(0, 255) as u8;
-        let (color, rim) = match kind {
-            1 => (
-                Color::rgba(170, 220, 250, a / 2),
-                Color::rgba(220, 245, 255, a),
+        let t = theme();
+        // Stain colours stay in the floor's family; only the accents glow.
+        let (color, accent) = match kind {
+            1 => (Color::rgb(140, 190, 225), Color::rgb(230, 248, 255)),
+            2 => (Color::rgb(110, 100, 55), Color::rgb(255, 245, 180)),
+            _ => (
+                Color::rgb(
+                    (t.slab_a.0 / 3) as u8,
+                    (t.slab_a.1 / 3) as u8,
+                    (t.slab_a.2 / 3) as u8,
+                ),
+                Color::rgb(255, 150, 70),
             ),
-            2 => (
-                Color::rgba(250, 240, 150, a / 3),
-                Color::rgba(255, 250, 200, a),
-            ),
-            _ => (Color::rgba(18, 12, 9, a), Color::rgba(40, 26, 18, a)),
         };
-        p.fill(
-            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
-            color,
-            ry,
-        );
-        p.ring(center, rx * Fixed::from_ratio(3, 4), rim, Fixed::ONE);
-        if kind == 2 {
-            let h = seed;
-            for k in 0..3 {
-                let ang = Fixed::from_int(((h >> (k * 5)) % 360) as i32);
-                let tip = Point::new(
-                    center.x + Fixed::cos_deg(ang) * rx,
-                    center.y + Fixed::sin_deg(ang) * ry,
-                );
-                p.line(center, tip, rim, Fixed::ONE);
+        p.stain(center, rx, ry, color, life, seed);
+        let ga = (life * Fixed::from_int(90)).to_int().clamp(0, 255) as u8;
+        match kind {
+            1 => {
+                // Frost: two crystal facets catching the light.
+                for k in 0..2i32 {
+                    let ang = Fixed::from_int(((seed >> (k * 6)) % 360) as i32);
+                    let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                    let c = Point::new(
+                        center.x + cs * rx * Fixed::from_ratio(4, 10),
+                        center.y + sn * ry * Fixed::from_ratio(4, 10),
+                    );
+                    let q = rx * Fixed::from_ratio(2, 10);
+                    p.quad(
+                        [
+                            Point::new(c.x + cs * q, c.y + sn * q),
+                            Point::new(
+                                c.x - sn * q * Fixed::from_ratio(6, 10),
+                                c.y + cs * q * Fixed::from_ratio(6, 10),
+                            ),
+                            Point::new(c.x - cs * q, c.y - sn * q),
+                            Point::new(
+                                c.x + sn * q * Fixed::from_ratio(6, 10),
+                                c.y - cs * q * Fixed::from_ratio(6, 10),
+                            ),
+                        ],
+                        Color { a: ga, ..accent },
+                    );
+                }
+            }
+            2 => {
+                // Electric: forked scars, thicker than a hairline and fading.
+                for k in 0..2u32 {
+                    let ang = Fixed::from_int(((seed >> (k * 5)) % 360) as i32);
+                    let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                    let m = Point::new(
+                        center.x + cs * rx * Fixed::from_ratio(5, 10),
+                        center.y + sn * ry * Fixed::from_ratio(5, 10),
+                    );
+                    let tip = Point::new(
+                        center.x + cs * rx * Fixed::from_ratio(9, 10),
+                        center.y + sn * ry * Fixed::from_ratio(9, 10),
+                    );
+                    let fork = Point::new(
+                        m.x - sn * rx * Fixed::from_ratio(3, 10),
+                        m.y + cs * ry * Fixed::from_ratio(3, 10),
+                    );
+                    p.line(center, m, Color { a: ga, ..accent }, Fixed::from_int(2));
+                    p.line(m, tip, Color { a: ga, ..accent }, Fixed::from_int(2));
+                    p.line(
+                        m,
+                        fork,
+                        Color {
+                            a: ga / 2,
+                            ..accent
+                        },
+                        Fixed::ONE,
+                    );
+                }
+            }
+            _ => {
+                // Scorch: a few embers still glowing at the ragged edge.
+                for k in 0..3u32 {
+                    let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k as i32 * 120);
+                    let c = Point::new(
+                        center.x + Fixed::cos_deg(ang) * rx * Fixed::from_ratio(6, 10),
+                        center.y + Fixed::sin_deg(ang) * ry * Fixed::from_ratio(6, 10),
+                    );
+                    p.disc(c, Fixed::from_int(2), Color { a: ga, ..accent });
+                }
             }
         }
     }

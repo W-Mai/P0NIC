@@ -21,12 +21,13 @@ use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
 use potato_bro::sim::{
-    AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, ProjStyle, Projectile, WeaponInst,
+    AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, ProjStyle, Projectile, SimEvent,
+    WeaponInst,
 };
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 25] = [
+const SCENES: [&str; 26] = [
     "title",
     "title_records",
     "title_hover",
@@ -39,6 +40,7 @@ const SCENES: [&str; 25] = [
     "ranger",
     "ranger_tp",
     "memes",
+    "decals",
     "meme_arsenal",
     "meme_arsenal_tp",
     "thirdperson",
@@ -286,6 +288,75 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             for _ in 0..12 {
                 mock::advance_ms(33);
                 app.tick();
+            }
+        }
+        "decals" => {
+            // Regression frame: all three decal kinds at old / mid / fresh age,
+            // plus a fresh shock ring, a burrow mound and a death stain.
+            enter_arena(game);
+            game.set_autoplay(Autoplay::Off);
+            let (px, pz) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+            let at = |dx: i32, dz: i32| (px + Fixed::from_int(dx), pz + Fixed::from_int(dz));
+            let trio = [
+                (0u32, [(-160, -90), (-40, -120), (90, -90)]),
+                (45, [(-170, 20), (-30, 40), (100, 10)]),
+                (85, [(-150, 120), (-20, 140), (110, 110)]),
+            ];
+            for i in 0..100 {
+                mock::advance_ms(33);
+                app.tick();
+                game.update(|state| {
+                    for (tick, spots) in trio {
+                        if tick != i {
+                            continue;
+                        }
+                        let (ax, az) = at(spots[0].0, spots[0].1);
+                        state.fx.ingest(&SimEvent::Explosion {
+                            x: ax,
+                            y: az,
+                            radius: Fixed::from_int(60),
+                        });
+                        let (bx, bz) = at(spots[1].0, spots[1].1);
+                        state.fx.ingest(&SimEvent::Chain {
+                            x0: bx,
+                            y0: bz,
+                            x1: bx + Fixed::from_int(40),
+                            y1: bz + Fixed::from_int(20),
+                        });
+                        let (cx, cz) = at(spots[2].0, spots[2].1);
+                        state.fx.ingest(&SimEvent::EnemyHit {
+                            uid: 1,
+                            x: cx,
+                            y: cz,
+                            amount: Fixed::from_int(5),
+                            crit: false,
+                            weapon: Some(WeaponId::IceShard),
+                        });
+                    }
+                    if i == 96 {
+                        let (jx, jz) = at(0, -40);
+                        state.fx.ingest(&SimEvent::Explosion {
+                            x: jx,
+                            y: jz,
+                            radius: Fixed::from_int(50),
+                        });
+                        let (kx, kz) = at(60, 60);
+                        state.fx.ingest(&SimEvent::EnemySpawned {
+                            uid: 900_400,
+                            kind: EnemyId::Burrower,
+                            x: kx,
+                            y: kz,
+                        });
+                        let (lx, lz) = at(-80, -40);
+                        state.fx.ingest(&SimEvent::EnemyKilled {
+                            uid: 900_401,
+                            kind: EnemyId::Hakimi,
+                            x: lx,
+                            y: lz,
+                            boss: false,
+                        });
+                    }
+                });
             }
         }
         "meme_arsenal" => {

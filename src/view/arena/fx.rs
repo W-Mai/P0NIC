@@ -494,6 +494,10 @@ impl Fx {
                 if element == 8 {
                     self.ring_glitch(x, y, fixed(30.0), color, Fixed::from_ratio(3, 10));
                 }
+                if element == 2 {
+                    // Ice hits leave a frost patch on the floor.
+                    self.decal(x, y, fixed(14.0), 1, 700u32.wrapping_add(x.to_int() as u32));
+                }
                 if weapon == Some(crate::data::WeaponId::MergeConflict) {
                     // 合并冲突: the hit forks; conflict markers flash at the seam.
                     self.ring(

@@ -996,7 +996,7 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
 /// Death collapse: the body flattens and spreads into a stain while shards fly.
 fn deaths(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
     let mut drawn = 0;
-    for (pos, radius, color, t, _seed) in fx.deaths() {
+    for (pos, radius, color, t, seed) in fx.deaths() {
         if drawn >= 24 {
             break;
         }
@@ -1009,15 +1009,9 @@ fn deaths(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         }
         drawn += 1;
         let r = radius_px(cam, view, base, radius);
-        let alpha = (t * 180).to_int().clamp(0, 255) as u8;
         let rx = r * (Fixed::ONE + (Fixed::ONE - t) * Fixed::from_ratio(6, 10));
         let ry = r * t * Fixed::from_ratio(7, 10);
-        // Fill squares alpha, so the blast reads as translucent fire, not a disc.
-        p.fill(
-            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
-            Color { a: alpha, ..color },
-            ry.max(Fixed::ONE),
-        );
+        p.stain(center, rx, ry, color, t, seed);
     }
 }
 
@@ -1041,17 +1035,13 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         if burrow {
             let rx = r * (Fixed::ONE - t) + Fixed::from_int(2);
             let ry = rx * Fixed::from_ratio(6, 10);
-            p.fill(
-                Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
-                Color { a: alpha, ..color },
-                ry.max(Fixed::ONE),
-            );
+            p.stain(center, rx, ry, color, t, 17);
         } else {
-            p.ring(
+            p.soft_ring(
                 center,
                 r * (Fixed::ONE - t) + Fixed::from_int(2),
                 Color { a: alpha, ..color },
-                Fixed::from_int(2),
+                Fixed::from_int(3) * t + Fixed::ONE,
             );
         }
     }
@@ -1297,11 +1287,11 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
             let w = rp * grow;
             for i in 0..3i32 {
                 let f = Fixed::ONE - Fixed::from_int(i) * Fixed::from_ratio(26, 100);
-                p.ring(
+                p.soft_ring(
                     center,
                     w * f,
                     Color { a: alpha, ..color },
-                    Fixed::from_int(3 - i),
+                    Fixed::from_int(6 - 2 * i) * t + Fixed::ONE,
                 );
             }
             for i in 0..8i32 {
@@ -1346,15 +1336,20 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
         if kind == 3 {
             // 破鼎: crack star + double shockwave under the flying shards.
             let w = rp * grow;
-            p.ring(center, w, Color { a: alpha, ..color }, Fixed::from_int(3));
-            p.ring(
+            p.soft_ring(
+                center,
+                w,
+                Color { a: alpha, ..color },
+                Fixed::from_int(5) * t + Fixed::ONE,
+            );
+            p.soft_ring(
                 center,
                 w * Fixed::from_ratio(6, 10),
                 Color {
                     a: alpha / 2,
                     ..color
                 },
-                Fixed::from_int(2),
+                Fixed::from_int(3) * t + Fixed::ONE,
             );
             for i in 0..6i32 {
                 let ang = Fixed::from_int(i * 60 + 15);
@@ -1469,8 +1464,18 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
                 let m = Point::new((a.x + b.x) / 2, (a.y + b.y) / 2);
                 let q1 = Point::new((a.x + m.x) / 2, (a.y + m.y) / 2);
                 let q2 = Point::new((m.x + b.x) / 2, (m.y + b.y) / 2);
-                p.line(a, q1, Color { a: alpha, ..color }, Fixed::ONE);
-                p.line(q2, b, Color { a: alpha, ..color }, Fixed::ONE);
+                p.line(
+                    a,
+                    q1,
+                    Color { a: alpha, ..color },
+                    Fixed::from_int(2) * t + Fixed::ONE,
+                );
+                p.line(
+                    q2,
+                    b,
+                    Color { a: alpha, ..color },
+                    Fixed::from_int(2) * t + Fixed::ONE,
+                );
             }
             p.line(
                 Point::new(area.x, area.y + area.h),
@@ -1507,7 +1512,7 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
             p.border(
                 area,
                 Color { a: alpha, ..color },
-                Fixed::from_int(2),
+                Fixed::from_int(3) * t + Fixed::ONE,
                 Fixed::ZERO,
             );
             for i in 1..=3i32 {
@@ -1545,32 +1550,25 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
             );
             continue;
         }
-        p.ring(
+        p.soft_ring(
             center,
             rp * grow,
             Color { a: alpha, ..color },
-            Fixed::from_int(2),
+            Fixed::from_int(4) * t + Fixed::ONE,
         );
-        // A trailing echo and a flat ground splash give the shock two layers.
-        p.ring(
+        // A trailing echo and a soft ground splash give the shock two layers.
+        p.soft_ring(
             center,
             rp * grow * Fixed::from_ratio(7, 10),
             Color {
                 a: alpha / 2,
                 ..color
             },
-            Fixed::ONE,
+            Fixed::from_int(3) * t + Fixed::ONE,
         );
         let grx = rp * grow;
         let gry = grx * Fixed::from_ratio(1, 2);
-        p.fill(
-            Rect::new(center.x - grx, center.y - gry, grx * 2, gry * 2),
-            Color {
-                a: alpha / 5,
-                ..color
-            },
-            gry.max(Fixed::ONE),
-        );
+        p.stain(center, grx, gry, color, t, 91);
     }
 }
 

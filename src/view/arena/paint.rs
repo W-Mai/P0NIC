@@ -145,6 +145,98 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         self.ellipse(center, radius, radius, color);
     }
 
+    /// Layered ground stain: three concentric translucent fills plus offset
+    /// blobs and radial streaks, so the silhouette stays soft and irregular
+    /// instead of a hard rounded slab. Fill squares alpha, so these alphas
+    /// compound to at most ~31% darkening at the core; `life` shrinks and fades.
+    pub fn stain(
+        &mut self,
+        center: Point,
+        rx: Fixed,
+        ry: Fixed,
+        color: Color,
+        life: Fixed,
+        seed: u32,
+    ) {
+        let s = Fixed::from_ratio(55, 100) + life * Fixed::from_ratio(45, 100);
+        for (rf, af) in [(100i32, 40i32), (72, 80), (45, 120)] {
+            let fx = rx * s * Fixed::from_int(rf) / 100;
+            let fy = ry * s * Fixed::from_int(rf) / 100;
+            self.fill(
+                Rect::new(center.x - fx, center.y - fy, fx * 2, fy * 2),
+                Color {
+                    a: (Fixed::from_int(af) * life).to_int().clamp(0, 255) as u8,
+                    ..color
+                },
+                fy,
+            );
+        }
+        for k in 0..4u32 {
+            let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k as i32 * 90);
+            let d = Fixed::from_int(55 + ((seed >> (k * 3)) % 35) as i32) / 100;
+            let bx = center.x + Fixed::cos_deg(ang) * rx * s * d;
+            let by = center.y + Fixed::sin_deg(ang) * ry * s * d;
+            let br = rx * s * Fixed::from_ratio(3, 10);
+            let bh = br * Fixed::from_ratio(1, 2);
+            self.fill(
+                Rect::new(bx - br, by - bh, br * 2, bh * 2),
+                Color {
+                    a: (Fixed::from_int(50) * life).to_int().clamp(0, 255) as u8,
+                    ..color
+                },
+                bh,
+            );
+        }
+        for k in 0..3u32 {
+            let ang = Fixed::from_int(((seed >> (k * 5 + 2)) % 360) as i32);
+            let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+            self.line(
+                Point::new(
+                    center.x + cs * rx * s * Fixed::from_ratio(5, 10),
+                    center.y + sn * ry * s * Fixed::from_ratio(5, 10),
+                ),
+                Point::new(
+                    center.x + cs * rx * s * Fixed::from_ratio(95, 100),
+                    center.y + sn * ry * s * Fixed::from_ratio(95, 100),
+                ),
+                Color {
+                    a: (Fixed::from_int(45) * life).to_int().clamp(0, 255) as u8,
+                    ..color
+                },
+                Fixed::from_int(2),
+            );
+        }
+    }
+
+    /// A shock ring drawn as a soft band: three concentric strokes with an
+    /// alpha gradient, so it reads as a wave instead of a hairline sketch.
+    pub fn soft_ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
+        self.ring(
+            center,
+            radius,
+            Color {
+                a: color.a / 3,
+                ..color
+            },
+            width,
+        );
+        self.ring(
+            center,
+            radius * Fixed::from_ratio(94, 100),
+            Color {
+                a: (u16::from(color.a) * 2 / 3) as u8,
+                ..color
+            },
+            width,
+        );
+        self.ring(
+            center,
+            radius * Fixed::from_ratio(88, 100),
+            color,
+            width * Fixed::from_ratio(2, 3),
+        );
+    }
+
     /// Stroked circle outline (shockwave rings, hazard telegraphs).
     pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
         if radius <= Fixed::ZERO {
