@@ -15,6 +15,7 @@
 use core::cell::RefCell;
 
 use mirui::core::model::ModelHandle;
+use mirui::input::event::input::Key;
 use mirui::prelude::*;
 use mirui::ui::{ComputedRect, IgnoreHitTest};
 use mirui_sprite_stack::{
@@ -24,6 +25,8 @@ use mirui_sprite_stack::{
 
 use crate::data::{CharacterId, EnemyId};
 use crate::model::{Game, GameHandle, Screen};
+use crate::ui::codex::{self, meta_ui};
+use crate::ui::title;
 use crate::ui::widgets::is_compact;
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::arena::stage::facing_yaw;
@@ -397,6 +400,24 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &Ga
     STAGE.with(|slot| *slot.borrow_mut() = Some(stage));
     app.with_widget(paint_shadows::view());
     app.add_system(reconcile::system(game.clone()));
+    // A node-level `on Key` only fires while the node is focused, so the
+    // collection screens' shortcuts hang off an App-level listener instead.
+    app.on_event(Key::EVENT, meta_key::callback(game.clone()));
+}
+
+/// Route a key press to the collection screens: their own keys while one is
+/// open, the two title entries otherwise. Returns `true` when it handled the
+/// press, which keeps it from the game's own key handling.
+#[event]
+fn meta_key(event: event!(Key), game: model!(Game)) -> bool {
+    let state = meta_ui().get();
+    if state.open {
+        return codex::meta_key(event, state.achievements, game);
+    }
+    if game.read(|game| game.screen) != Screen::Title {
+        return false;
+    }
+    title::title_key(event)
 }
 
 /// The title screen's voxel stage: ground shadows, then the voxel cast over

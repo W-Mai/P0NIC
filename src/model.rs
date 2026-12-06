@@ -269,12 +269,18 @@ impl Game {
         let lang = Lang::from_locale(locale.get_untracked());
         let selected_character = CharacterId::ALL[0];
         let selected_weapon = selected_character.def().start_weapons[0];
-        let sim = Sim::new(RunConfig {
+        let mut sim = Sim::new(RunConfig {
             character: selected_character,
             weapon: selected_weapon,
             danger: 0,
             seed: RUN_SEED,
         });
+        // The collection screens read the live meta on the title screen, so the
+        // save's snapshot has to be in place before the first paint — starting
+        // a run is not what loads it.
+        if let Some(meta) = save.read(|s| MetaState::decode(&s.meta_bytes)) {
+            sim.set_meta(meta);
+        }
         let mut game = Self {
             screen: Screen::Title,
             lang,

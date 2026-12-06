@@ -1,0 +1,309 @@
+//! Headless checks for the collection screens: every keyboard shortcut, the
+//! unlock banner's rise and fall, and a save that has already made progress.
+//!
+//! Input goes through the simulated-input resource, as the playthrough does —
+//! no direct World access.
+
+use mirui::core::model::ModelHandle;
+use mirui::core::time::mock;
+use mirui::input::event::input::PhysicalKey;
+use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+use mirui::prelude::*;
+use mirui::surface::InputEvent;
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::types::{Fixed, PhysicalRect};
+use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
+use potato_bro::install;
+use potato_bro::sim::MetaState;
+use potato_bro::ui::achievements::banner_showing;
+use potato_bro::ui::codex::{WIDE_PER_PAGE, last_page_of, meta_ui};
+
+type Flush = fn(&[u8], PhysicalRect);
+const FLUSH: Flush = |_buf, _area| {};
+
+const STEP_MS: u64 = 33;
+/// The banner stays up for 2.6 s; step well past it before asserting it fell.
+const BANNER_GONE_TICKS: u32 = 100;
+
+fn key_event(key: PhysicalKey, pressed: bool) -> InputEvent {
+    InputEvent::Key {
+        physical: Some(key),
+        code: 0,
+        pressed,
+        modifiers: Some(Default::default()),
+        repeat: Some(false),
+    }
+}
+
+fn press<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, key: PhysicalKey) {
+    app.add_resource(SimulatedInput::new(vec![
+        SimCommand::at(0, key_event(key, true)),
+        SimCommand::at(0, key_event(key, false)),
+    ]));
+    app.tick();
+}
+
+fn tick<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+    mock::advance_ms(STEP_MS);
+    app.tick();
+}
+
+/// A save with progress: discoveries, kills, runs and a few achievements.
+fn progress_meta() -> MetaState {
+    let mut meta = MetaState {
+        runs: 9,
+        wins: 2,
+        playtime_ms: 3_600_000,
+        best_wave: 14,
+        boss_kills: 1,
+        graze: 120,
+        ..MetaState::default()
+    };
+    for (index, id) in ItemId::ALL.iter().enumerate().take(40) {
+        meta.record_item(*id, 1 + (index % 4) as u8);
+    }
+    for (index, id) in WeaponId::ALL.iter().enumerate().take(20) {
+        meta.record_weapon(*id, 1 + (index % 3) as u8);
+    }
+    for (index, id) in EnemyId::ALL.iter().enumerate().take(12) {
+        meta.record_enemy_seen(*id);
+        for _ in 0..(index as u32 * 7 + 3) {
+            meta.record_enemy_kill(*id, false);
+        }
+    }
+    for (index, _) in CharacterId::ALL.iter().enumerate() {
+        meta.char_runs[index] = index as u16 + 1;
+        meta.char_wins[index] = index as u16 / 3;
+        meta.char_best[index] = 4 + index as u16 * 2;
+    }
+    meta.ach[0] = 0b1011;
+    meta
+}
+
+#[test]
+fn title_shortcuts_open_and_close_both_screens() {
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let _game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+
+    press(&mut app, PhysicalKey::KeyC);
+    let state = meta_ui().get();
+    assert!(state.open, "C opens the codex");
+    assert!(!state.achievements, "C opens the codex, not achievements");
+
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!meta_ui().get().open, "Esc closes the codex");
+
+    press(&mut app, PhysicalKey::KeyA);
+    let state = meta_ui().get();
+    assert!(state.open, "A opens achievements");
+    assert!(state.achievements, "A opens achievements, not the codex");
+
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!meta_ui().get().open, "Esc closes achievements");
+}
+
+#[test]
+fn codex_arrows_turn_pages_and_walk_tabs() {
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let _game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+
+    press(&mut app, PhysicalKey::KeyC);
+    assert_eq!(meta_ui().get().page, 0);
+
+    press(&mut app, PhysicalKey::ArrowRight);
+    assert_eq!(meta_ui().get().page, 1, "right arrow turns one page");
+    press(&mut app, PhysicalKey::ArrowRight);
+    assert_eq!(meta_ui().get().page, 2);
+
+    press(&mut app, PhysicalKey::ArrowLeft);
+    assert_eq!(meta_ui().get().page, 1, "left arrow turns one page back");
+    press(&mut app, PhysicalKey::ArrowLeft);
+    press(&mut app, PhysicalKey::ArrowLeft);
+    assert_eq!(meta_ui().get().page, 0, "the first page is the floor");
+
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(meta_ui().get().tab, 1, "down arrow walks to the next tab");
+    assert_eq!(meta_ui().get().page, 0, "a new tab starts on page one");
+    press(&mut app, PhysicalKey::ArrowUp);
+    assert_eq!(meta_ui().get().tab, 0, "up arrow walks back");
+}
+
+#[test]
+fn codex_filters_and_fast_jumps() {
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let _game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+
+    press(&mut app, PhysicalKey::KeyC);
+
+    press(&mut app, PhysicalKey::KeyR);
+    assert_eq!(meta_ui().get().rarity, 1, "R walks the rarity filter");
+    for _ in 0..4 {
+        press(&mut app, PhysicalKey::KeyR);
+    }
+    assert_eq!(meta_ui().get().rarity, 0, "the filter wraps back to all");
+
+    press(&mut app, PhysicalKey::KeyX);
+    assert!(meta_ui().get().exclusive, "X turns the exclusive filter on");
+    press(&mut app, PhysicalKey::KeyX);
+    assert!(!meta_ui().get().exclusive, "X turns it off again");
+
+    // The whole items tab, in the wide layout's pages.
+    let last = last_page_of(ItemId::ALL.len(), WIDE_PER_PAGE) as u8;
+    assert!(last > 5, "the jumps below need more than five pages");
+
+    press(&mut app, PhysicalKey::PageDown);
+    assert_eq!(meta_ui().get().page, 5, "PageDown jumps five pages");
+    press(&mut app, PhysicalKey::Home);
+    assert_eq!(meta_ui().get().page, 0, "Home goes to the first page");
+    press(&mut app, PhysicalKey::End);
+    assert_eq!(meta_ui().get().page, last, "End goes to the last page");
+    press(&mut app, PhysicalKey::PageUp);
+    assert_eq!(
+        meta_ui().get().page,
+        last - 5,
+        "PageUp jumps five pages back"
+    );
+    press(&mut app, PhysicalKey::PageDown);
+    press(&mut app, PhysicalKey::PageDown);
+    assert_eq!(
+        meta_ui().get().page,
+        last,
+        "PageDown clamps at the last page"
+    );
+    press(&mut app, PhysicalKey::Home);
+    press(&mut app, PhysicalKey::PageUp);
+    assert_eq!(meta_ui().get().page, 0, "PageUp clamps at the first page");
+}
+
+#[test]
+fn banner_rises_on_unlock_and_falls_again() {
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    // A real load settles the save and the live meta together.
+    let meta = progress_meta();
+    game.update(|state| {
+        state.save.update(|save| save.meta_bytes = meta.encode());
+        state.sim.set_meta(meta);
+    });
+    for _ in 0..4 {
+        tick(&mut app);
+    }
+    assert_eq!(
+        banner_showing(),
+        None,
+        "a save that already holds achievements does not fire a banner"
+    );
+
+    // Unlock achievement 9 while the app runs.
+    game.update(|state| state.sim.meta.ach[0] |= 1 << 9);
+    for _ in 0..4 {
+        tick(&mut app);
+    }
+    assert_eq!(banner_showing(), Some(9), "the banner shows the new unlock");
+
+    for _ in 0..BANNER_GONE_TICKS {
+        tick(&mut app);
+    }
+    assert_eq!(banner_showing(), None, "the banner comes down after 2.6 s");
+}
+
+#[test]
+fn a_filter_bounds_the_pages_it_leaves() {
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let _game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+
+    press(&mut app, PhysicalKey::KeyC);
+    // What the items tab keeps, counted the way the screen's own filter does.
+    let kept = |rarity: u8, exclusive: bool| {
+        ItemId::ALL
+            .iter()
+            .filter(|id| {
+                let def = id.def();
+                (rarity == 0 || def.rarity == rarity) && (!exclusive || def.owner.is_some())
+            })
+            .count()
+    };
+
+    // One rarity tier: End lands on that tier's last page, and a step back
+    // leaves it, instead of on an index the unfiltered table would have had.
+    press(&mut app, PhysicalKey::KeyR);
+    assert_eq!(meta_ui().get().rarity, 1);
+    let tier = kept(1, false);
+    assert!(
+        tier > 0 && tier < ItemId::ALL.len(),
+        "tier one is a real subset: {tier}"
+    );
+    let last = last_page_of(tier, WIDE_PER_PAGE) as u8;
+    press(&mut app, PhysicalKey::End);
+    assert_eq!(
+        meta_ui().get().page,
+        last,
+        "End lands on the filtered tab's last page"
+    );
+    press(&mut app, PhysicalKey::ArrowLeft);
+    assert_eq!(
+        meta_ui().get().page,
+        last.saturating_sub(1),
+        "left steps back off the filtered last page"
+    );
+
+    // The exclusive filter on its own.
+    for _ in 0..4 {
+        press(&mut app, PhysicalKey::KeyR);
+    }
+    assert_eq!(meta_ui().get().rarity, 0);
+    press(&mut app, PhysicalKey::KeyX);
+    let exclusive = kept(0, true);
+    assert!(exclusive > 0, "the exclusive filter has something to show");
+    let last = last_page_of(exclusive, WIDE_PER_PAGE) as u8;
+    press(&mut app, PhysicalKey::End);
+    assert_eq!(
+        meta_ui().get().page,
+        last,
+        "End lands on the exclusive tab's last page"
+    );
+}
+
+#[test]
+fn the_rarity_chips_match_the_item_data() {
+    let mut tiers = [0_usize; 5];
+    let mut exclusive = 0_usize;
+    for id in ItemId::ALL.iter() {
+        let def = id.def();
+        assert!(
+            (1..=4).contains(&def.rarity),
+            "{id:?} has rarity {}, which no chip selects",
+            def.rarity
+        );
+        tiers[usize::from(def.rarity)] += 1;
+        exclusive += usize::from(def.owner.is_some());
+    }
+    assert_eq!(ItemId::ALL.len(), ItemId::COUNT);
+    for (tier, count) in tiers.iter().enumerate().skip(1) {
+        assert!(
+            *count * 50 >= ItemId::ALL.len() && *count * 10 <= ItemId::ALL.len() * 7,
+            "tier {tier} holds {count} of {} items, which makes the filter meaningless: {tiers:?}",
+            ItemId::ALL.len()
+        );
+    }
+    assert!(exclusive > 0, "the exclusive filter has something to show");
+}

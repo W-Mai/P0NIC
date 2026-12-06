@@ -93,7 +93,7 @@ pub static ACHIEVEMENTS: [AchievementDef; ACH_COUNT] = [
     ),
     ach!(
         3,
-        "Genocide Run",
+        "Clean Sweep",
         "清场局",
         "Kill 2000 enemies.",
         "击杀 2000 个敌人。",

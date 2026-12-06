@@ -11,7 +11,6 @@ use core::cell::RefCell;
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
-use mirui::input::event::input::Key;
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
@@ -22,7 +21,7 @@ use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::MetaState;
 use crate::theme;
-use crate::ui::codex::{last_page_of, meta_key, meta_ui, turn_page};
+use crate::ui::codex::{last_page_of, meta_ui, turn_page};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad,
@@ -74,6 +73,10 @@ thread_local! {
             current: None,
         })
     };
+    /// The settled save's bytes the banner last baselined against, so a save
+    /// that arrives or settles after the first paint re-baselines it instead
+    /// of firing for everything it holds.
+    static BASELINE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// The achievement the banner should be showing right now, if any. The first
@@ -82,12 +85,35 @@ thread_local! {
 fn banner_id(game: &GameHandle) -> Option<u16> {
     let _ = game.revision();
     let (ach, now) = game.read(|game| (game.sim.meta.ach, game.clock_ms));
+    // Comparing the saved bytes costs nothing per frame; decoding them only
+    // happens when the save actually changed.
+    let rebased = BASELINE.with(|cell| {
+        let mut stored = cell.borrow_mut();
+        game.read(|game| {
+            game.save.read(|save| {
+                if stored.as_slice() == save.meta_bytes.as_slice() {
+                    return false;
+                }
+                stored.clear();
+                stored.extend_from_slice(&save.meta_bytes);
+                true
+            })
+        })
+    });
     BANNER.with(|cell| {
         let mut banner = cell.borrow_mut();
-        if !banner.primed {
+        if rebased || !banner.primed {
             banner.primed = true;
-            copy_words(&mut banner.seen, &ach);
-            return None;
+            let saved = game.read(|game| {
+                game.save
+                    .read(|save| MetaState::decode(&save.meta_bytes).map(|meta| meta.ach))
+            });
+            copy_words(&mut banner.seen, saved.as_ref().unwrap_or(&ach));
+            // A banner already in flight keeps its remaining time.
+            return banner
+                .current
+                .filter(|(_, until)| now < *until)
+                .map(|(id, _)| id);
         }
         if banner.current.is_some_and(|(_, until)| now < until) {
             return banner.current.map(|(id, _)| id);
@@ -113,6 +139,12 @@ fn copy_words(into: &mut [u64; 8], from: &[u64]) {
     for (slot, word) in into.iter_mut().zip(from.iter()) {
         *slot = *word;
     }
+}
+
+/// The achievement the banner is showing right now, if any, without driving
+/// it. Tests read this to assert the banner came up and came down.
+pub fn banner_showing() -> Option<u16> {
+    BANNER.with(|cell| cell.borrow().current.map(|(id, _)| id))
 }
 
 /// The name of the achievement the banner is showing.
@@ -282,7 +314,7 @@ pub fn achievements(game: model!(Game)) -> Entity {
                 height: Dimension::FULL
             ) [
                 Backdrop { glow: true, game: game.clone() },
-            ] on Key(move |key: &Key| meta_key(key, true))
+            ]
             Column (
                 width: Dimension::FULL,
                 height: Dimension::FULL,

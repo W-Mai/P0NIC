@@ -1694,6 +1694,32 @@ pub struct ItemDef {
     pub owner: Option<CharacterId>,
 }
 
+/// The rarity tier of a generated item, from what its one effect does: plain
+/// numbers and pocket change are common, on-hit and defensive tricks uncommon,
+/// build-shaping rules rare, and the run-defining ones legendary. Hand-written
+/// entries set their own tier; this only keeps the generated catalogue from
+/// sitting in a single tier. Anything not named here is treated as uncommon.
+const fn generated_rarity(effect: EffectSpec) -> u8 {
+    match effect {
+        EffectSpec::StatAdd(..)
+        | EffectSpec::StatMul(..)
+        | EffectSpec::Magnet
+        | EffectSpec::Interest
+        | EffectSpec::HarvestBonus
+        | EffectSpec::CrateLuck => 1,
+        EffectSpec::BurnOnHit
+        | EffectSpec::ChillOnHit
+        | EffectSpec::Thorns
+        | EffectSpec::DodgeBlast => 2,
+        EffectSpec::Hotfix
+        | EffectSpec::SlackRegen
+        | EffectSpec::Involution
+        | EffectSpec::Confuse => 3,
+        EffectSpec::ExtraProjectile | EffectSpec::Revive | EffectSpec::LoopPierce => 4,
+        _ => 2,
+    }
+}
+
 macro_rules! exclusive_item {
     ($id:ident, $en:expr, $zh:expr, $den:expr, $dzh:expr, $eff:expr, $owner:expr) => {
         ItemDef {
@@ -1703,7 +1729,7 @@ macro_rules! exclusive_item {
             mods: &[],
             effects: &[$eff],
             price: [30, 48, 76, 116],
-            rarity: 2,
+            rarity: generated_rarity($eff),
             owner: $owner,
         }
     };

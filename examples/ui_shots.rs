@@ -21,8 +21,8 @@ use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
 use potato_bro::sim::{
-    AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, ProjStyle, Projectile, SimEvent,
-    WeaponInst,
+    AiState, Enemy, ItemInst, MetaState, Phase, Pickup, PickupKind, ProjStyle, Projectile,
+    SimEvent, WeaponInst,
 };
 use potato_bro::ui::codex::meta_ui;
 
@@ -63,6 +63,17 @@ const SCENES: [&str; 32] = [
     "results",
 ];
 const FRAMES: u32 = 8;
+/// The collection scenes read a save injected after install; the menu's 50 ms
+/// repaint grid needs longer than the usual settle to recompute every binding.
+const META_FRAMES: u32 = 40;
+
+/// Whether `scene` is one of the collection screens.
+fn is_meta_scene(scene: &str) -> bool {
+    matches!(
+        scene,
+        "codex_items" | "codex_weapons" | "codex_enemies" | "codex_heroes" | "achievements"
+    )
+}
 
 fn main() {
     let wanted: Vec<String> = std::env::args().skip(1).collect();
@@ -118,7 +129,12 @@ fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
     // settled screen, not the middle of a deal.
     mock::advance_ms(900);
     app.tick();
-    for _ in 0..FRAMES {
+    let frames = if is_meta_scene(scene) {
+        META_FRAMES
+    } else {
+        FRAMES
+    };
+    for _ in 0..frames {
         mock::advance_ms(16);
         app.tick();
     }
@@ -131,6 +147,38 @@ fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
     pixels.clone()
 }
 
+/// A save with progress: discoveries, kills, runs and a few achievements.
+fn progress_meta() -> MetaState {
+    let mut meta = MetaState {
+        runs: 9,
+        wins: 2,
+        playtime_ms: 3_600_000,
+        best_wave: 14,
+        boss_kills: 1,
+        graze: 120,
+        ..MetaState::default()
+    };
+    for (index, id) in ItemId::ALL.iter().enumerate().take(40) {
+        meta.record_item(*id, 1 + (index % 4) as u8);
+    }
+    for (index, id) in WeaponId::ALL.iter().enumerate().take(20) {
+        meta.record_weapon(*id, 1 + (index % 3) as u8);
+    }
+    for (index, id) in EnemyId::ALL.iter().enumerate().take(12) {
+        meta.record_enemy_seen(*id);
+        for _ in 0..(index as u32 * 7 + 3) {
+            meta.record_enemy_kill(*id, false);
+        }
+    }
+    for (index, _) in CharacterId::ALL.iter().enumerate() {
+        meta.char_runs[index] = index as u16 + 1;
+        meta.char_wins[index] = index as u16 / 3;
+        meta.char_best[index] = 4 + index as u16 * 2;
+    }
+    meta.ach[0] = 0b1011;
+    meta
+}
+
 fn drive<B: Surface, F: RendererFactory<B>>(
     scene: &str,
     app: &mut App<B, F>,
@@ -141,6 +189,13 @@ fn drive<B: Surface, F: RendererFactory<B>>(
     match scene {
         "title" => {}
         "codex_items" | "codex_weapons" | "codex_enemies" | "codex_heroes" | "achievements" => {
+            // A save with progress, so the screens show discovered entries,
+            // figures and reached achievements rather than an empty list.
+            let meta = progress_meta();
+            game.update(|state| {
+                state.save.update(|save| save.meta_bytes = meta.encode());
+                state.sim.set_meta(meta);
+            });
             // Open the collection screen on its tab. The signal is shared with
             // the title's two entries, so this is what a tap there does.
             let tab = match scene {

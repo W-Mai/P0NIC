@@ -32,15 +32,15 @@ use crate::ui::widgets::{
 pub const TABS: usize = 4;
 /// Entries per page on a desktop viewport, and on the compact one.
 pub const WIDE_PER_PAGE: usize = 24;
-pub const COMPACT_PER_PAGE: usize = 8;
+pub const COMPACT_PER_PAGE: usize = 6;
 /// Columns per row, rows per page, card height and gap at each size. The grid
 /// declares its own height: the flex pass measures a wrapping row as one line.
 const WIDE_COLUMNS: i32 = 4;
 const COMPACT_COLUMNS: i32 = 2;
 const WIDE_ROWS: i32 = 6;
-const COMPACT_ROWS: i32 = 4;
+const COMPACT_ROWS: i32 = 3;
 const WIDE_CARD_H: i32 = 40;
-const COMPACT_CARD_H: i32 = 28;
+const COMPACT_CARD_H: i32 = 38;
 const WIDE_GAP: i32 = 6;
 const COMPACT_GAP: i32 = 3;
 
@@ -58,6 +58,10 @@ const UNKNOWN: Phrase = Phrase::new("???", "？？？");
 const ACQUIRED: Phrase = Phrase::new("Owned", "获得");
 const KILLS: Phrase = Phrase::new("Kills", "击杀");
 const RUNS: Phrase = Phrase::new("Runs", "局数");
+const SEEN: Phrase = Phrase::new("Seen", "见过");
+const WINS: Phrase = Phrase::new("Wins", "胜场");
+const BEST: Phrase = Phrase::new("Best", "最佳");
+const LEVEL: Phrase = Phrase::new("Lv", "等级");
 const PAGE: Phrase = Phrase::new("Page", "页");
 /// Items-tab filter chips: every rarity, then one chip per tier.
 const TIER_CHIP: [Phrase; 5] = [
@@ -116,7 +120,7 @@ pub fn meta_ui() -> Signal<MetaUi> {
 /// Handle one key press on a meta screen. Arrows turn the page and walk the
 /// tabs, Escape closes. Returns `true` so the press is consumed rather than
 /// reaching the game's own key handling.
-pub fn meta_key(key: &Key, achievements: bool) -> bool {
+pub fn meta_key(key: &Key, achievements: bool, game: &GameHandle) -> bool {
     if !key.pressed || key.repeat == Some(true) {
         return false;
     }
@@ -127,10 +131,10 @@ pub fn meta_key(key: &Key, achievements: bool) -> bool {
     let (wide_total, compact_total) = if achievements {
         (ACH_COUNT, ACH_COUNT)
     } else {
-        (
-            tab_len(usize::from(meta_ui().get().tab)),
-            tab_len(usize::from(meta_ui().get().tab)),
-        )
+        // The bounds follow the filters: an unfiltered count would let End and
+        // the arrows run past the last page the filtered tab really has.
+        let total = visible_len(game, usize::from(meta_ui().get().tab));
+        (total, total)
     };
     match physical {
         PhysicalKey::Escape => meta_ui().update(|state| state.open = false),
@@ -157,12 +161,12 @@ pub fn meta_key(key: &Key, achievements: bool) -> bool {
             last(COMPACT_PER_PAGE, compact_total),
         ),
         PhysicalKey::Home => jump_page(
-            i32::MAX,
+            i32::MIN,
             last(WIDE_PER_PAGE, wide_total),
             last(COMPACT_PER_PAGE, compact_total),
         ),
         PhysicalKey::End => jump_page(
-            i32::MIN,
+            i32::MAX,
             last(WIDE_PER_PAGE, wide_total),
             last(COMPACT_PER_PAGE, compact_total),
         ),
@@ -244,11 +248,6 @@ pub fn last_page_of(total: usize, per_page: usize) -> usize {
     total.saturating_sub(1) / per_page.max(1)
 }
 
-/// The last page index for a tab at a given page size.
-pub fn last_page(tab: usize, per_page: usize) -> usize {
-    last_page_of(tab_len(tab), per_page)
-}
-
 /// Step the page, clamped to `last` so both layouts of a screen can share one
 /// page index.
 pub fn turn_page(forward: bool, last: u8, last_compact: u8) {
@@ -285,46 +284,88 @@ fn page_range(game: &GameHandle, per_page: usize) -> core::ops::Range<usize> {
     start..(start + per_page).min(total)
 }
 
-/// Whether the entry at `index` has been met, and its figure if so.
-fn entry_met(game: &GameHandle, index: usize) -> Option<(Phrase, u32)> {
+/// Whether the entry at `index` has been met.
+fn entry_met(game: &GameHandle, index: usize) -> bool {
+    figure_a(game, index).is_some()
+}
+
+/// The entry's first figure: acquisitions, sightings or runs.
+fn figure_a(game: &GameHandle, index: usize) -> Option<(Phrase, u32)> {
+    figure(game, index, 0)
+}
+
+/// The entry's second figure: best level, kills or wins.
+fn figure_b(game: &GameHandle, index: usize) -> Option<(Phrase, u32)> {
+    figure(game, index, 1)
+}
+
+/// The entry's third figure: a hero's best wave.
+fn figure_c(game: &GameHandle, index: usize) -> Option<(Phrase, u32)> {
+    figure(game, index, 2)
+}
+
+/// One of an entry's figures. A card outlives the page it was built for while
+/// the walk reconciles a shorter tab, so an index past the end reads as "not
+/// met" instead of reaching past the table.
+fn figure(game: &GameHandle, index: usize, slot: u8) -> Option<(Phrase, u32)> {
     let state = meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let index = visible_index(game, tab, index);
-    // A card outlives the page it was built for while the walk reconciles a
-    // shorter tab, so an index past the end reads as "not met" instead of
-    // reaching past the table.
     if index >= tab_len(tab) {
         return None;
     }
     let _ = game.revision();
     game.read(|game| {
         let meta = &game.sim.meta;
-        match tab {
-            0 => {
+        match (tab, slot) {
+            (0, 0) => {
                 let id = ItemId::ALL[index];
                 meta.item_discovered(id)
                     .then(|| (ACQUIRED, u32::from(meta.item_acquires(id))))
             }
-            1 => {
+            (0, 1) => {
+                let id = ItemId::ALL[index];
+                meta.item_discovered(id)
+                    .then(|| (LEVEL, u32::from(meta.item_max_level(id))))
+            }
+            (1, 0) => {
                 let id = WeaponId::ALL[index];
                 meta.weapon_discovered(id)
                     .then(|| (ACQUIRED, u32::from(meta.weapon_acquires(id))))
             }
-            2 => {
+            (1, 1) => {
+                let id = WeaponId::ALL[index];
+                meta.weapon_discovered(id)
+                    .then(|| (LEVEL, u32::from(meta.weapon_max_level(id))))
+            }
+            (2, 0) => {
+                let id = EnemyId::ALL[index];
+                (meta.enemy_seen(id) > 0).then(|| (SEEN, u32::from(meta.enemy_seen(id))))
+            }
+            (2, 1) => {
                 let id = EnemyId::ALL[index];
                 (meta.enemy_seen(id) > 0).then(|| (KILLS, meta.enemy_kills(id)))
             }
-            _ => {
+            (3, 0) => {
                 let id = CharacterId::ALL[index];
                 Some((RUNS, u32::from(meta.char_runs(id))))
             }
+            (3, 1) => {
+                let id = CharacterId::ALL[index];
+                Some((WINS, u32::from(meta.char_wins(id))))
+            }
+            (3, 2) => {
+                let id = CharacterId::ALL[index];
+                Some((BEST, u32::from(meta.char_best(id))))
+            }
+            _ => None,
         }
     })
 }
 
 /// The entry's name, or `???` while it has not been met.
 fn entry_name(game: &GameHandle, index: usize) -> Phrase {
-    if entry_met(game, index).is_none() {
+    if !entry_met(game, index) {
         return UNKNOWN;
     }
     let state = meta_ui().get();
@@ -388,7 +429,7 @@ pub fn codex(game: model!(Game)) -> Entity {
                 height: Dimension::FULL
             ) [
                 Backdrop { glow: true, game: game.clone() },
-            ] on Key(move |key: &Key| meta_key(key, false))
+            ]
             Column (
                 width: Dimension::FULL,
                 height: Dimension::FULL,
@@ -697,34 +738,56 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
         ] {
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if entry_met(&game, index).is_some() {
-                        ColorToken::OnSurface
-                    } else {
-                        ColorToken::OnSurfaceVariant
-                    }
-                },
-                text: ${ entry_name(&game, index) },
-                capacity: 48
-            )
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if entry_met(&game, index) {
+                            ColorToken::OnSurface
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ entry_name(&game, index) },
+                    capacity: 48
+                )
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    visible: ${ figure_c(&game, index).is_some() },
+                    text: ${
+                        format_args!(
+                            "{} {}",
+                            figure_c(&game, index).map_or(BEST, |figure| figure.0).get(),
+                            figure_c(&game, index).map_or(0, |figure| figure.1)
+                        )
+                    },
+                    capacity: 24
+                )
+            }
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ entry_met(&game, index).is_some() },
+                visible: ${ entry_met(&game, index) },
                 text: ${
                     format_args!(
-                        "{} {}{}",
-                        entry_met(&game, index).map_or(ACQUIRED, |figure| figure.0).get(),
-                        entry_met(&game, index).map_or(0, |figure| figure.1),
+                        "{} {} · {} {}{}",
+                        figure_a(&game, index).map_or(ACQUIRED, |figure| figure.0).get(),
+                        figure_a(&game, index).map_or(0, |figure| figure.1),
+                        figure_b(&game, index).map_or(LEVEL, |figure| figure.0).get(),
+                        figure_b(&game, index).map_or(0, |figure| figure.1),
                         if entry_exclusive(&game, index) { " ★" } else { "" }
                     )
                 },
-                capacity: 32
+                capacity: 48
             )
         }
     }
@@ -744,34 +807,56 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
         ] {
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if entry_met(&game, index).is_some() {
-                        ColorToken::OnSurface
-                    } else {
-                        ColorToken::OnSurfaceVariant
-                    }
-                },
-                text: ${ entry_name(&game, index) },
-                capacity: 48
-            )
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if entry_met(&game, index) {
+                            ColorToken::OnSurface
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ entry_name(&game, index) },
+                    capacity: 48
+                )
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    visible: ${ figure_c(&game, index).is_some() },
+                    text: ${
+                        format_args!(
+                            "{} {}",
+                            figure_c(&game, index).map_or(BEST, |figure| figure.0).get(),
+                            figure_c(&game, index).map_or(0, |figure| figure.1)
+                        )
+                    },
+                    capacity: 24
+                )
+            }
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ entry_met(&game, index).is_some() },
+                visible: ${ entry_met(&game, index) },
                 text: ${
                     format_args!(
-                        "{} {}{}",
-                        entry_met(&game, index).map_or(ACQUIRED, |figure| figure.0).get(),
-                        entry_met(&game, index).map_or(0, |figure| figure.1),
+                        "{} {} · {} {}{}",
+                        figure_a(&game, index).map_or(ACQUIRED, |figure| figure.0).get(),
+                        figure_a(&game, index).map_or(0, |figure| figure.1),
+                        figure_b(&game, index).map_or(LEVEL, |figure| figure.0).get(),
+                        figure_b(&game, index).map_or(0, |figure| figure.1),
                         if entry_exclusive(&game, index) { " ★" } else { "" }
                     )
                 },
-                capacity: 32
+                capacity: 48
             )
         }
     }
@@ -860,8 +945,12 @@ fn page_arrow(game: model!(Game), forward: bool) -> Entity {
             audio::queue_ui(&game, audio::UI_MOVE);
             turn_page(
                 forward,
-                last_page(usize::from(meta_ui().get().tab), WIDE_PER_PAGE) as u8,
-                last_page(usize::from(meta_ui().get().tab), COMPACT_PER_PAGE) as u8,
+                last_page_of(visible_len(&game, usize::from(meta_ui().get().tab)), WIDE_PER_PAGE)
+                    as u8,
+                last_page_of(
+                    visible_len(&game, usize::from(meta_ui().get().tab)),
+                    COMPACT_PER_PAGE,
+                ) as u8,
             );
         } {
             Text (

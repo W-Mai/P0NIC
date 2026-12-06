@@ -9,10 +9,12 @@ use mirui::core::persistence::PersistenceStatus;
 use mirui::core::storage::{FileStorage, Storage, StorageHandle};
 use mirui::core::time::mock;
 use mirui::prelude::*;
-use potato_bro::data::{CharacterId, WAVE_COUNT};
+use potato_bro::data::{CharacterId, ItemId, WAVE_COUNT};
 use potato_bro::i18n::Lang;
 use potato_bro::install_with_storage;
+use potato_bro::model::Screen;
 use potato_bro::save;
+use potato_bro::sim::MetaState;
 
 /// A save file inside a fresh directory under the system temp directory.
 fn temp_save(name: &str) -> PathBuf {
@@ -99,6 +101,41 @@ fn an_explicit_save_restores_without_a_frame() {
         assert_eq!(save.victories(), 0);
         assert_eq!(save.volume(), 35);
         assert!(!save.shake());
+    }
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}
+
+/// The title's collection screens read the live meta, so a restart has to put
+/// the save's snapshot in place without a run being started.
+#[test]
+fn a_restart_shows_the_saved_collection_before_any_run() {
+    let path = temp_save("meta");
+    let mut meta = MetaState {
+        runs: 4,
+        wins: 1,
+        ..MetaState::default()
+    };
+    meta.record_item(ItemId::LifeStone, 3);
+    meta.ach[0] = 0b101;
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+        save.update(|s| s.meta_bytes = meta.encode());
+        app.persistence().save(&save).expect("explicit save");
+    }
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        assert!(matches!(game.read(|state| state.screen), Screen::Title));
+        game.read(|state| {
+            assert_eq!(state.sim.meta.ach, meta.ach);
+            assert_eq!(state.sim.meta.runs, 4);
+            assert!(
+                state.sim.meta.item_discovered(ItemId::LifeStone),
+                "a discovered item is in the live meta before any run"
+            );
+        });
     }
     let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
 }

@@ -71,7 +71,7 @@ pub fn title(game: model!(Game)) -> Entity {
                 height: Dimension::FULL
             ) [
                 Backdrop { glow: true, game: game.clone() },
-            ] on Key(move |key: &Key| title_key(key))
+            ]
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -202,7 +202,7 @@ fn hero(game: model!(Game)) -> Entity {
 
 /// The title's two collection shortcuts. Returns `true` so the press is
 /// consumed rather than reaching the game's own key handling.
-fn title_key(key: &Key) -> bool {
+pub fn title_key(key: &Key) -> bool {
     if !key.pressed || key.repeat == Some(true) {
         return false;
     }
