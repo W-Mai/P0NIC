@@ -28,6 +28,7 @@ mod foes;
 mod memes;
 mod palette;
 mod player;
+mod roster;
 mod sculpt;
 
 /// One voxel model plus the two palette banks the sampled renderer uses.
@@ -53,6 +54,8 @@ pub enum ModelKind {
 }
 
 /// The model for `kind`: O(1), no allocation, returns a reference to a compile-time static.
+pub use roster::roster_model;
+
 pub fn model(kind: ModelKind) -> &'static VoxelModel {
     match kind {
         ModelKind::Player(id) => match id {
