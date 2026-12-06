@@ -1,0 +1,668 @@
+//! Compile-time voxel props for the collection screens: weapons, items and
+//! achievement trophies.
+//!
+//! The data tables carry no model for these, so each entry gets a shape from
+//! what the data does say — a weapon's tag picks one of eight silhouettes, an
+//! item's English name picks one of nine — and a colour from its own palette:
+//! a weapon's `WeaponLook`, an item's rarity tier, a trophy's metal. Shapes
+//! are baked once into statics; the colour banks are built once on first use
+//! and then only read, so the repaint path never allocates.
+//!
+//! The stage contract is the one [`super`] documents: the pivot sits in the
+//! middle of the footprint with `z = 0` on the ground, and the models are
+//! painted in the shared sixteen-slot palette so one tint table can recolour
+//! any of them.
+
+use std::sync::OnceLock;
+
+use mirui::types::Fixed;
+use mirui_sprite_stack::raster::sprites::SpritePaint;
+use mirui_sprite_stack::{
+    Geometry, LayerEntrance, Pose, PreparedSpriteStack, SampledStyle, SampledVisual, SparseLevel,
+    StackVisual,
+};
+
+use super::palette::{
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, GLOW, GOLD, SLOTS, TRIM, dark_bank,
+    light_bank, outline_color, slots,
+};
+use super::sculpt::{
+    CX, CY, Cells, EMPTY, H, Scratch, blank, blob, block, footprint_radius, pack, put,
+    ring as annulus, roof, voxel_model, window,
+};
+use super::{ModelKind, VoxelModel, model};
+use crate::data::{CharacterId, EnemyId, ItemId, Palette, WeaponId, WeaponKind, WeaponTag};
+
+/// What a collection entry shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    Hero(CharacterId),
+    Enemy(EnemyId),
+    Item(ItemId),
+    Weapon(WeaponId),
+    /// A trophy, by tier: 0 bronze, 1 silver, 2 gold, 3 gem.
+    Trophy(u8),
+}
+
+/// One model with the palette and outline it is drawn in. The sampled
+/// renderer takes its colours from the visual's own palette, so a prop is
+/// recoloured by handing it a table; an actor keeps the one it was baked with.
+#[derive(Clone, Copy)]
+pub struct Prop {
+    pub model: &'static VoxelModel,
+    pub palette: Option<&'static [[u8; 4]]>,
+    pub outline: u32,
+}
+
+/// The shapes an entry can take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Shape {
+    Sword,
+    Hammer,
+    Spear,
+    Gun,
+    Bow,
+    Staff,
+    Orb,
+    Bomb,
+    Ring,
+    Stone,
+    Seed,
+    Magnet,
+    Heart,
+    Stamp,
+    Coin,
+    Feather,
+    Gem,
+}
+
+/// A weapon's silhouette, from its tag. Elemental tags float as orbs and
+/// explosives are bombs; a weapon with no shape tag falls back on its kind.
+fn weapon_shape(def: &crate::data::WeaponDef) -> Shape {
+    let mut shape = None;
+    for tag in def.tags {
+        shape = match tag {
+            WeaponTag::Blade => Some(Shape::Sword),
+            WeaponTag::Blunt => Some(Shape::Hammer),
+            WeaponTag::Pierce => Some(Shape::Spear),
+            WeaponTag::Gun => Some(Shape::Gun),
+            WeaponTag::Bow => Some(Shape::Bow),
+            WeaponTag::Arcane => Some(Shape::Staff),
+            WeaponTag::Fire | WeaponTag::Ice | WeaponTag::Lightning => Some(Shape::Orb),
+            WeaponTag::Explosive => Some(Shape::Bomb),
+        };
+        if shape.is_some() {
+            break;
+        }
+    }
+    shape.unwrap_or(match def.kind {
+        WeaponKind::Melee => Shape::Sword,
+        WeaponKind::Ranged => Shape::Orb,
+    })
+}
+
+/// An item's silhouette, from the word its English name carries. Items have no
+/// type or tag of their own, so the name is the only signal there is; a name
+/// that says nothing falls back to a cut gem.
+fn item_shape(name: &str) -> Shape {
+    const WORDS: [(&str, Shape); 12] = [
+        ("Ring", Shape::Ring),
+        ("Stone", Shape::Stone),
+        ("Seed", Shape::Seed),
+        ("Lodestone", Shape::Magnet),
+        ("Magnet", Shape::Magnet),
+        ("Revive", Shape::Heart),
+        ("Crying", Shape::Heart),
+        ("Card Check", Shape::Stamp),
+        ("Accept All", Shape::Stamp),
+        ("Interest", Shape::Coin),
+        ("Bounty", Shape::Coin),
+        ("Ledger", Shape::Coin),
+    ];
+    let mut index = 0;
+    while index < WORDS.len() {
+        if name.contains(WORDS[index].0) {
+            return WORDS[index].1;
+        }
+        index += 1;
+    }
+    if name.contains("Slacking")
+        || name.contains("Lie Flat")
+        || name.contains("Quiet Quitting")
+        || name.contains("Unhurried")
+        || name.contains("Graceful")
+    {
+        return Shape::Feather;
+    }
+    Shape::Gem
+}
+
+/// One entry's baked shape.
+fn shape_model(shape: Shape) -> &'static VoxelModel {
+    match shape {
+        Shape::Sword => &SWORD,
+        Shape::Hammer => &HAMMER,
+        Shape::Spear => &SPEAR,
+        Shape::Gun => &GUN,
+        Shape::Bow => &BOW,
+        Shape::Staff => &STAFF,
+        Shape::Orb => &ORB,
+        Shape::Bomb => &BOMB,
+        Shape::Ring => &RING,
+        Shape::Stone => &STONE,
+        Shape::Seed => &SEED,
+        Shape::Magnet => &MAGNET,
+        Shape::Heart => &HEART,
+        Shape::Stamp => &STAMP,
+        Shape::Coin => &COIN,
+        Shape::Feather => &FEATHER,
+        Shape::Gem => &GEM,
+    }
+}
+
+/// The trophy metals, the tier colours and the grey an unmet entry is drawn in.
+const BRONZE: Palette = Palette::new([196, 122, 62], [120, 70, 36], [255, 196, 120]);
+const SILVER: Palette = Palette::new([198, 204, 214], [120, 126, 140], [250, 250, 255]);
+const GOLDEN: Palette = Palette::new([246, 200, 88], [170, 120, 40], [255, 240, 170]);
+const JEWEL: Palette = Palette::new([120, 220, 200], [60, 130, 140], [220, 255, 250]);
+const UNKNOWN: Palette = Palette::new([74, 70, 86], [46, 42, 56], [100, 94, 112]);
+/// Rarity tiers 1..=4, the colours the card pips use.
+const TIER_TINT: [Palette; 4] = [
+    Palette::new([168, 160, 150], [96, 92, 88], [220, 214, 204]),
+    Palette::new([122, 162, 247], [64, 88, 150], [190, 214, 255]),
+    Palette::new([192, 132, 240], [110, 70, 150], [230, 190, 255]),
+    Palette::new([240, 140, 70], [150, 80, 36], [255, 200, 140]),
+];
+
+/// One entry's colours: the model, its palette table and its outline.
+struct Entry {
+    model: &'static VoxelModel,
+    palette: [[u8; 4]; SLOTS],
+    outline: u32,
+}
+
+impl Entry {
+    fn new(model: &'static VoxelModel, tint: Palette) -> Self {
+        let palette = slots(tint);
+        Self {
+            model,
+            palette,
+            outline: outline_color(palette),
+        }
+    }
+
+    fn prop(&'static self) -> Prop {
+        Prop {
+            model: self.model,
+            palette: Some(&self.palette),
+            outline: self.outline,
+        }
+    }
+}
+
+/// Where each kind sits in the table: weapons, then items, then four trophies
+/// and the unknown silhouette.
+const WEAPON_BASE: usize = 0;
+const ITEM_BASE: usize = WEAPON_BASE + WeaponId::COUNT;
+const TROPHY_BASE: usize = ITEM_BASE + ItemId::COUNT;
+const UNKNOWN_SLOT: usize = TROPHY_BASE + 4;
+const TABLE_LEN: usize = UNKNOWN_SLOT + 1;
+
+/// The whole tint table, built once and then only read.
+fn table() -> &'static [Entry] {
+    static TABLE: OnceLock<&'static [Entry]> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut entries: Vec<Entry> = Vec::with_capacity(TABLE_LEN);
+        for id in WeaponId::ALL {
+            let def = id.def();
+            entries.push(Entry::new(
+                shape_model(weapon_shape(def)),
+                def.look.palette(),
+            ));
+        }
+        for id in ItemId::ALL {
+            let def = id.def();
+            let tier = usize::from(def.rarity.clamp(1, 4)) - 1;
+            entries.push(Entry::new(
+                shape_model(item_shape(def.name.0)),
+                TIER_TINT[tier],
+            ));
+        }
+        for tint in [BRONZE, SILVER, GOLDEN, JEWEL] {
+            entries.push(Entry::new(&CUP, tint));
+        }
+        entries.push(Entry::new(&GEM, UNKNOWN));
+        Box::leak(entries.into_boxed_slice())
+    })
+}
+
+/// The prop an entry shows. Actors use the banks their own model was baked
+/// with; everything else is a table lookup.
+pub fn entry_prop(kind: EntryKind) -> Prop {
+    match kind {
+        EntryKind::Hero(id) => actor_prop(ModelKind::Player(id)),
+        EntryKind::Enemy(id) => actor_prop(ModelKind::Enemy(id)),
+        EntryKind::Weapon(id) => table()[WEAPON_BASE + id as usize].prop(),
+        EntryKind::Item(id) => table()[ITEM_BASE + id as usize].prop(),
+        EntryKind::Trophy(tier) => {
+            let tier = usize::from(tier.min(3));
+            let entry = &table()[TROPHY_BASE + tier];
+            if tier == 3 {
+                Prop {
+                    model: &CUP_GEM,
+                    palette: Some(&entry.palette),
+                    outline: entry.outline,
+                }
+            } else {
+                entry.prop()
+            }
+        }
+    }
+}
+
+/// The silhouette an unmet entry shows instead of its real colours.
+pub fn unknown_prop(kind: EntryKind) -> Prop {
+    let entry = &table()[UNKNOWN_SLOT];
+    Prop {
+        model: entry_prop(kind).model,
+        palette: Some(&entry.palette),
+        outline: entry.outline,
+    }
+}
+
+fn actor_prop(kind: ModelKind) -> Prop {
+    let model = model(kind);
+    Prop {
+        model,
+        palette: None,
+        outline: model.outline,
+    }
+}
+
+/// One member's visual: the prop at `pose`, `zoom` times its baked size, mixed
+/// toward white by `flash`.
+pub fn visual(prop: Prop, pose: Pose, zoom: Fixed, flash: Fixed) -> SampledVisual {
+    let spacing = Fixed::from_ratio(prop.model.stack.spacing_q8(), 256);
+    let style = SampledStyle {
+        axes: [
+            [Fixed::ONE, Fixed::ZERO, Fixed::ZERO],
+            [Fixed::ZERO, Fixed::ZERO, Fixed::ONE],
+            [Fixed::ZERO, Fixed::ONE, Fixed::ZERO],
+        ],
+        scale: spacing * zoom,
+        layer_spacing: spacing * zoom,
+        depth_radius: prop.model.radius
+            + Fixed::from_int(i32::from(prop.model.layers)) * spacing * zoom,
+        max_cell_pixels: Fixed::from_int(4),
+        cull_margin: Fixed::ZERO,
+        entrance: LayerEntrance {
+            elapsed: Fixed::ONE,
+            delay_per_layer: Fixed::ZERO,
+            duration: Fixed::ONE,
+            viewport_height_scale: Fixed::ZERO,
+            distance: Fixed::ZERO,
+        },
+        paint: SpritePaint {
+            depth_bias: Fixed::ZERO,
+            opacity: Fixed::ONE,
+            outline: Some(prop.outline),
+        },
+        palettes: [prop.model.light, prop.model.dark],
+    };
+    let mut visual = StackVisual::new(Geometry::Sampled(prop.model.stack)).at(pose);
+    if let Some(palette) = prop.palette {
+        visual = visual.with_palette(palette);
+    }
+    visual
+        .with_flash(flash.clamp(Fixed::ZERO, Fixed::ONE))
+        .with_sampled_style(style)
+}
+
+// --- Shapes ---------------------------------------------------------------
+//
+// Every shape is painted in cells around the grid centre, standing on layer 0.
+
+const fn sword() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 5], [3, 3, 3], 2, GOLD);
+    block(&mut g, [27, 27, 5], [28, 28, 10], TRIM);
+    block(&mut g, [22, 27, 11], [33, 28, 12], ACCENT);
+    block(&mut g, [26, 27, 13], [29, 28, 22], BODY);
+    block(&mut g, [26, 27, 13], [26, 28, 22], BODY_HI);
+    block(&mut g, [27, 27, 23], [28, 28, 25], BODY_HI);
+    g
+}
+
+const fn hammer() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [27, 27, 0], [28, 28, 14], TRIM);
+    block(&mut g, [20, 25, 15], [35, 30, 21], BODY);
+    block(&mut g, [20, 25, 21], [35, 30, 21], BODY_HI);
+    block(&mut g, [20, 25, 17], [35, 30, 17], ACCENT);
+    block(&mut g, [19, 25, 16], [19, 30, 20], BODY_LO);
+    block(&mut g, [36, 25, 16], [36, 30, 20], BODY_LO);
+    g
+}
+
+const fn spear() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [27, 27, 0], [28, 28, 17], TRIM);
+    block(&mut g, [24, 27, 18], [31, 28, 19], ACCENT);
+    block(&mut g, [26, 27, 18], [29, 28, 22], BODY);
+    block(&mut g, [27, 27, 23], [28, 28, 25], BODY_HI);
+    g
+}
+
+const fn gun() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [18, 26, 8], [35, 29, 11], BODY);
+    block(&mut g, [18, 26, 11], [35, 29, 11], BODY_HI);
+    block(&mut g, [20, 27, 2], [23, 28, 7], TRIM);
+    block(&mut g, [25, 27, 5], [26, 28, 7], ACCENT);
+    block(&mut g, [22, 27, 12], [24, 28, 13], ACCENT);
+    g
+}
+
+/// A bow: the right half of a hoop in the x-z plane, strung with bone.
+const fn bow() -> Scratch {
+    let mut g = blank();
+    let mut z = 0;
+    while z < H as i32 {
+        let mut x = 0;
+        while x < 56 {
+            let dx = 2 * x + 1 - CX;
+            let dz = 2 * z + 1 - 20;
+            let d2 = dx * dx + dz * dz;
+            if dx >= -2 && d2 <= 19 * 19 && d2 >= 15 * 15 {
+                put(&mut g, x, 27, z, BODY);
+                put(&mut g, x, 28, z, BODY);
+            }
+            x += 1;
+        }
+        z += 1;
+    }
+    block(&mut g, [28, 27, 2], [28, 28, 18], BONE);
+    block(&mut g, [36, 26, 9], [37, 29, 11], ACCENT);
+    g
+}
+
+const fn staff() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [27, 27, 0], [28, 28, 18], TRIM);
+    block(&mut g, [24, 27, 19], [31, 28, 20], ACCENT);
+    blob(&mut g, [CX, CY, 45], [5, 5, 5], 2, GLOW);
+    g
+}
+
+const fn orb() -> Scratch {
+    let mut g = blank();
+    annulus(&mut g, [CX, CY], [6, 6], [10, 10], 1, 2, TRIM);
+    blob(&mut g, [CX, CY, 19], [11, 11, 11], 2, BODY);
+    blob(&mut g, [CX, CY, 19], [6, 6, 6], 2, GLOW);
+    g
+}
+
+const fn bomb() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 17], [11, 11, 11], 2, BODY);
+    block(&mut g, [24, 24, 10], [31, 31, 10], ACCENT);
+    block(&mut g, [27, 27, 15], [28, 28, 18], TRIM);
+    blob(&mut g, [CX, CY, 39], [3, 3, 3], 2, GLOW);
+    g
+}
+
+/// A ring standing upright, with a stone set on top.
+const fn ring_shape() -> Scratch {
+    let mut g = blank();
+    let mut z = 0;
+    while z < H as i32 {
+        let mut x = 0;
+        while x < 56 {
+            let dx = 2 * x + 1 - CX;
+            let dz = 2 * z + 1 - 14;
+            let d2 = dx * dx + dz * dz;
+            if d2 <= 15 * 15 && d2 >= 9 * 9 {
+                put(&mut g, x, 27, z, BODY);
+                put(&mut g, x, 28, z, BODY);
+            }
+            x += 1;
+        }
+        z += 1;
+    }
+    blob(&mut g, [CX, CY, 31], [4, 4, 4], 2, ACCENT);
+    g
+}
+
+const fn stone() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 15], [12, 12, 13], 4, BODY);
+    blob(&mut g, [52, 52, 19], [5, 5, 5], 2, BODY_HI);
+    block(&mut g, [26, 26, 2], [29, 29, 3], BODY_LO);
+    g
+}
+
+const fn seed() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 13], [9, 9, 11], 2, BODY);
+    blob(&mut g, [CX, CY, 26], [5, 5, 6], 2, BODY_HI);
+    block(&mut g, [29, 27, 24], [32, 28, 26], ACCENT);
+    g
+}
+
+const fn magnet() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [20, 26, 8], [23, 29, 20], BODY);
+    block(&mut g, [32, 26, 8], [35, 29, 20], BODY);
+    block(&mut g, [20, 26, 4], [35, 29, 7], BODY);
+    block(&mut g, [20, 26, 20], [23, 29, 22], ACCENT);
+    block(&mut g, [32, 26, 20], [35, 29, 22], ACCENT);
+    g
+}
+
+const fn heart() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [50, CY, 32], [9, 7, 9], 2, BODY);
+    blob(&mut g, [62, CY, 32], [9, 7, 9], 2, BODY);
+    blob(&mut g, [CX, CY, 22], [11, 7, 11], 2, BODY);
+    blob(&mut g, [50, 53, 34], [4, 3, 4], 2, BODY_HI);
+    g
+}
+
+const fn stamp() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [20, 24, 4], [35, 31, 9], BODY);
+    block(&mut g, [20, 24, 9], [35, 31, 9], BODY_HI);
+    block(&mut g, [27, 27, 10], [28, 28, 18], TRIM);
+    blob(&mut g, [CX, CY, 39], [5, 5, 5], 2, ACCENT);
+    g
+}
+
+/// A coin standing on edge, rimmed in the accent colour.
+const fn coin() -> Scratch {
+    let mut g = blank();
+    let mut z = 0;
+    while z < H as i32 {
+        let mut x = 0;
+        while x < 56 {
+            let dx = 2 * x + 1 - CX;
+            let dz = 2 * z + 1 - 18;
+            let d2 = dx * dx + dz * dz;
+            if d2 <= 17 * 17 {
+                let col = if d2 > 13 * 13 { ACCENT } else { BODY };
+                put(&mut g, x, 26, z, col);
+                put(&mut g, x, 27, z, col);
+                put(&mut g, x, 28, z, col);
+                put(&mut g, x, 29, z, col);
+            }
+            x += 1;
+        }
+        z += 1;
+    }
+    g
+}
+
+const fn feather() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [50, CY, 12], [5, 4, 7], 2, BODY);
+    blob(&mut g, [54, CY, 20], [6, 4, 8], 2, BODY);
+    blob(&mut g, [58, CY, 28], [5, 4, 7], 2, BODY_HI);
+    block(&mut g, [26, 27, 2], [27, 28, 6], TRIM);
+    g
+}
+
+const fn gem() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 13], [10, 10, 11], 2, BODY);
+    blob(&mut g, [CX, CY, 27], [6, 6, 7], 2, BODY_HI);
+    blob(&mut g, [CX, CY, 13], [5, 5, 5], 2, ACCENT);
+    g
+}
+
+/// The trophy: a bowl on a stem, two handles and a star.
+const fn cup() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [22, 22, 0], [33, 33, 2], TRIM);
+    block(&mut g, [26, 26, 3], [29, 29, 8], TRIM);
+    blob(&mut g, [CX, CY, 27], [13, 13, 12], 4, BODY);
+    annulus(&mut g, [CX, CY], [10, 10], [14, 14], 19, 20, BODY_HI);
+    block(&mut g, [18, 27, 12], [21, 28, 17], ACCENT);
+    block(&mut g, [34, 27, 12], [37, 28, 17], ACCENT);
+    blob(&mut g, [CX, CY, 43], [4, 4, 4], 2, GLOW);
+    g
+}
+
+/// The top trophy: the same bowl crowned with a cut gem instead of a star.
+const fn cup_gem() -> Scratch {
+    let mut g = cup();
+    block(&mut g, [22, 22, 21], [33, 33, 24], EMPTY);
+    blob(&mut g, [CX, CY, 47], [8, 8, 8], 4, ACCENT);
+    blob(&mut g, [CX, CY, 47], [4, 4, 4], 2, ACCENT_HI);
+    g
+}
+
+voxel_model!(SWORD, sword(), 256, slots(UNKNOWN));
+voxel_model!(HAMMER, hammer(), 256, slots(UNKNOWN));
+voxel_model!(SPEAR, spear(), 256, slots(UNKNOWN));
+voxel_model!(GUN, gun(), 256, slots(UNKNOWN));
+voxel_model!(BOW, bow(), 256, slots(UNKNOWN));
+voxel_model!(STAFF, staff(), 256, slots(UNKNOWN));
+voxel_model!(ORB, orb(), 256, slots(UNKNOWN));
+voxel_model!(BOMB, bomb(), 256, slots(UNKNOWN));
+voxel_model!(RING, ring_shape(), 256, slots(UNKNOWN));
+voxel_model!(STONE, stone(), 256, slots(UNKNOWN));
+voxel_model!(SEED, seed(), 256, slots(UNKNOWN));
+voxel_model!(MAGNET, magnet(), 256, slots(UNKNOWN));
+voxel_model!(HEART, heart(), 256, slots(UNKNOWN));
+voxel_model!(STAMP, stamp(), 256, slots(UNKNOWN));
+voxel_model!(COIN, coin(), 256, slots(UNKNOWN));
+voxel_model!(FEATHER, feather(), 256, slots(UNKNOWN));
+voxel_model!(GEM, gem(), 256, slots(UNKNOWN));
+voxel_model!(CUP, cup(), 256, slots(UNKNOWN));
+voxel_model!(CUP_GEM, cup_gem(), 256, slots(UNKNOWN));
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds() -> impl Iterator<Item = EntryKind> {
+        CharacterId::ALL
+            .into_iter()
+            .map(EntryKind::Hero)
+            .chain(EnemyId::ALL.into_iter().map(EntryKind::Enemy))
+            .chain(ItemId::ALL.into_iter().map(EntryKind::Item))
+            .chain(WeaponId::ALL.into_iter().map(EntryKind::Weapon))
+            .chain((0..4).map(EntryKind::Trophy))
+    }
+
+    /// Every entry resolves to a model whose tint table fits its palette.
+    #[test]
+    fn every_entry_has_a_model_with_a_fitting_palette() {
+        for kind in kinds() {
+            let prop = entry_prop(kind);
+            if let Some(palette) = prop.palette {
+                assert_eq!(
+                    palette.len(),
+                    prop.model.stack.palette().len(),
+                    "{kind:?} tint table"
+                );
+            }
+            let [w, d, h] = prop.model.stack.extent();
+            assert!(w <= 64 && d <= 64 && h <= 32, "{kind:?} extent {w}x{d}x{h}");
+            assert!(h > 0, "{kind:?} has no voxels");
+        }
+    }
+
+    /// A trophy is painted in its own metal, not in the baked grey.
+    #[test]
+    fn a_trophy_wears_its_own_metal() {
+        let gold = entry_prop(EntryKind::Trophy(2));
+        assert_eq!(gold.palette.expect("tinted")[0], [246, 200, 88, 255]);
+        let bronze = entry_prop(EntryKind::Trophy(0));
+        assert_eq!(bronze.palette.expect("tinted")[0], [196, 122, 62, 255]);
+        let gem = entry_prop(EntryKind::Trophy(3));
+        assert_eq!(gem.palette.expect("tinted")[0], [120, 220, 200, 255]);
+        assert!(
+            core::ptr::eq(gem.model, &CUP_GEM),
+            "the top tier is the gem cup"
+        );
+    }
+
+    /// A weapon is painted in its own look.
+    #[test]
+    fn a_weapon_wears_its_own_look() {
+        let look = WeaponId::ALL[0].def().look.palette();
+        let prop = entry_prop(EntryKind::Weapon(WeaponId::ALL[0]));
+        let palette = prop.palette.expect("tinted");
+        assert_eq!(
+            palette[0],
+            [look.primary[0], look.primary[1], look.primary[2], 255]
+        );
+    }
+
+    /// The silhouettes an entry and its unknown form share are the same model,
+    /// so a locked entry never leaks a different shape.
+    #[test]
+    fn the_unknown_form_keeps_the_shape() {
+        for kind in kinds() {
+            let known = entry_prop(kind);
+            let unknown = unknown_prop(kind);
+            assert!(core::ptr::eq(known.model, unknown.model), "{kind:?}");
+            assert_ne!(known.palette, unknown.palette, "{kind:?} keeps its colours");
+        }
+    }
+
+    /// The weapon tags pick the silhouettes the codex promises.
+    #[test]
+    fn weapon_tags_pick_their_silhouette() {
+        for id in WeaponId::ALL {
+            let def = id.def();
+            let shape = weapon_shape(def);
+            let expected = match def.tags.first() {
+                Some(WeaponTag::Blade) => Shape::Sword,
+                Some(WeaponTag::Blunt) => Shape::Hammer,
+                Some(WeaponTag::Pierce) => Shape::Spear,
+                Some(WeaponTag::Gun) => Shape::Gun,
+                Some(WeaponTag::Bow) => Shape::Bow,
+                Some(WeaponTag::Arcane) => Shape::Staff,
+                Some(WeaponTag::Fire | WeaponTag::Ice | WeaponTag::Lightning) => Shape::Orb,
+                Some(WeaponTag::Explosive) => Shape::Bomb,
+                None => Shape::Sword,
+            };
+            assert_eq!(shape, expected, "{id:?}");
+        }
+    }
+
+    /// Items name their own shape; the catalogue must not fall back to one gem.
+    #[test]
+    fn item_names_pick_more_than_the_fallback() {
+        let shapes: std::collections::HashSet<Shape> = ItemId::ALL
+            .iter()
+            .map(|id| item_shape(id.def().name.0))
+            .collect();
+        assert!(shapes.len() >= 6, "only {} item shapes", shapes.len());
+        assert!(shapes.contains(&Shape::Ring));
+        assert!(shapes.contains(&Shape::Stone));
+        assert!(shapes.contains(&Shape::Seed));
+        assert!(shapes.contains(&Shape::Stamp));
+    }
+}

@@ -16,7 +16,7 @@ use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
-use crate::data::{ACH_COUNT, ACHIEVEMENTS, AchReward};
+use crate::data::{ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef};
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::MetaState;
@@ -26,6 +26,8 @@ use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad, pick,
 };
+use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
+use crate::view::models::EntryKind;
 
 /// Achievements per page: two columns of six on a desktop viewport, one column
 /// of four on the compact one.
@@ -41,6 +43,11 @@ const WIDE_CARD_H: i32 = 46;
 const COMPACT_CARD_H: i32 = 26;
 const WIDE_GAP: i32 = 6;
 const COMPACT_GAP: i32 = 3;
+/// The square a card gives its trophy or model, at each size.
+const WIDE_SLOT: i32 = 38;
+const COMPACT_SLOT: i32 = 20;
+/// What the detail strip shows while no card is focused.
+const NOTHING: Phrase = Phrase::new("", "");
 
 /// Height of a wrapping grid: its rows, their gaps and nothing else.
 const fn grid_h(rows: i32, card: i32, gap: i32) -> i32 {
@@ -259,6 +266,37 @@ fn page_number(per_page: usize) -> (u8, u8) {
     (index.min(last) + 1, last + 1)
 }
 
+/// What the card in `slot` shows: the item a combo condition names, else a
+/// trophy in the metal its reward earns. Achievements are never hidden, so a
+/// card always shows its real colours. `slot` counts from the page start.
+pub fn slot_entry(game: &GameHandle, slot: usize, compact: bool) -> (EntryKind, bool) {
+    let per_page = if compact {
+        COMPACT_PER_PAGE
+    } else {
+        WIDE_PER_PAGE
+    };
+    let range = slot_range(per_page);
+    let Some(id) = slot_achievement(game, range.start + slot) else {
+        return (EntryKind::Trophy(0), true);
+    };
+    (achievement_kind(&ACHIEVEMENTS[usize::from(id)]), true)
+}
+
+/// An achievement's model: the item its combo condition names, else a trophy —
+/// bronze for no reward, silver for an item, gold for a weapon and the gem cup
+/// for a character.
+fn achievement_kind(def: &AchievementDef) -> EntryKind {
+    if let AchCond::Combo(first, _) = def.cond {
+        return EntryKind::Item(first);
+    }
+    EntryKind::Trophy(match def.reward {
+        AchReward::None => 0,
+        AchReward::Item(_) => 1,
+        AchReward::Weapon(_) => 2,
+        AchReward::Character(_) => 3,
+    })
+}
+
 /// The unlock banner: a plate at the top of the screen, over whatever is up.
 #[compose]
 pub fn achievement_banner(game: model!(Game)) -> Entity {
@@ -348,6 +386,7 @@ pub fn achievements(game: model!(Game)) -> Entity {
                     View (width: Dimension::FULL, visible: @width { is_compact(width) }) {
                         achievements_body_compact (game.clone())
                     }
+                    achievements_detail (game.clone())
                     achievements_foot (game.clone())
                 }
             }
@@ -409,6 +448,61 @@ fn achievements_body_wide(game: model!(Game)) -> Entity {
     }
 }
 
+/// The achievement the pointer is over, or the one a tap pinned: its name and
+/// what it asks for. The strip keeps its height either way, so a description
+/// never moves the list or covers a card.
+#[compose]
+fn achievements_detail(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+            align: AlignItems::Center,
+            gap: theme::GAP_SM
+        ) {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::Primary,
+                text: ${ detail_name(&game) },
+                capacity: 48
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                text: ${ detail_desc(&game) },
+                capacity: 160
+            )
+        }
+    }
+}
+
+/// The sorted slot the focused card shows, when a card is focused.
+fn focused_slot(game: &GameHandle) -> Option<usize> {
+    let _ = game.revision();
+    let slot = usize::from(card_focus()?);
+    let per_page = if cards_compact() {
+        COMPACT_PER_PAGE
+    } else {
+        WIDE_PER_PAGE
+    };
+    let range = slot_range(per_page);
+    let slot = range.start + slot;
+    (slot < range.end).then_some(slot)
+}
+
+/// The focused achievement's name, or nothing while no card is focused.
+fn detail_name(game: &GameHandle) -> Phrase {
+    focused_slot(game).map_or(NOTHING, |slot| slot_name(game, slot))
+}
+
+/// The focused achievement's description.
+fn detail_desc(game: &GameHandle) -> Phrase {
+    focused_slot(game).map_or(NOTHING, |slot| slot_desc(game, slot))
+}
+
 /// The same page on the compact viewport, one to a row.
 #[compose]
 fn achievements_body_compact(game: model!(Game)) -> Entity {
@@ -434,16 +528,26 @@ fn achievements_body_compact(game: model!(Game)) -> Entity {
 /// the rest a plain one.
 #[compose]
 fn achievement_card_wide(game: model!(Game), slot: usize) -> Entity {
+    let page_slot = (slot - slot_range(WIDE_PER_PAGE).start) as u8;
     ui! {
         Column (
             width: @width { card_width(width, WIDE_COLUMNS) },
             height: Dimension::px(WIDE_CARD_H),
             align: AlignItems::Stretch
-        ) {
+        ) [
+            CardSlot { slot: page_slot },
+        ] on Tap {
+            pin_card(page_slot);
+        } {
             View (
                 visible: ${ slot_reached(&game, slot) },
                 width: Dimension::FULL,
-                padding: (Dimension::px(8), Dimension::px(4)),
+                padding: Padding {
+                    left: Dimension::px(8 + WIDE_SLOT + 6),
+                    right: Dimension::px(8),
+                    top: Dimension::px(4),
+                    bottom: Dimension::px(4)
+                },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
@@ -453,13 +557,19 @@ fn achievement_card_wide(game: model!(Game), slot: usize) -> Entity {
             View (
                 visible: ${ !slot_reached(&game, slot) },
                 width: Dimension::FULL,
-                padding: (Dimension::px(8), Dimension::px(4)),
+                padding: Padding {
+                    left: Dimension::px(8 + WIDE_SLOT + 6),
+                    right: Dimension::px(8),
+                    top: Dimension::px(4),
+                    bottom: Dimension::px(4)
+                },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
             ] {
                 card_lines (game.clone(), slot, false)
             }
+            card_model (game.clone(), page_slot, WIDE_SLOT, 8, (WIDE_CARD_H - WIDE_SLOT) / 2)
         }
     }
 }
@@ -467,16 +577,26 @@ fn achievement_card_wide(game: model!(Game), slot: usize) -> Entity {
 /// The same card on the compact viewport, one to a row.
 #[compose]
 fn achievement_card_compact(game: model!(Game), slot: usize) -> Entity {
+    let page_slot = (slot - slot_range(COMPACT_PER_PAGE).start) as u8;
     ui! {
         Column (
             width: @width { card_width(width, COMPACT_COLUMNS) },
             height: Dimension::px(COMPACT_CARD_H),
             align: AlignItems::Stretch
-        ) {
+        ) [
+            CardSlot { slot: page_slot },
+        ] on Tap {
+            pin_card(page_slot);
+        } {
             View (
                 visible: ${ slot_reached(&game, slot) },
                 width: Dimension::FULL,
-                padding: (Dimension::px(6), Dimension::px(3)),
+                padding: Padding {
+                    left: Dimension::px(6 + COMPACT_SLOT + 4),
+                    right: Dimension::px(6),
+                    top: Dimension::px(3),
+                    bottom: Dimension::px(3)
+                },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
@@ -486,13 +606,19 @@ fn achievement_card_compact(game: model!(Game), slot: usize) -> Entity {
             View (
                 visible: ${ !slot_reached(&game, slot) },
                 width: Dimension::FULL,
-                padding: (Dimension::px(6), Dimension::px(3)),
+                padding: Padding {
+                    left: Dimension::px(6 + COMPACT_SLOT + 4),
+                    right: Dimension::px(6),
+                    top: Dimension::px(3),
+                    bottom: Dimension::px(3)
+                },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
             ] {
                 card_lines (game.clone(), slot, false)
             }
+            card_model (game.clone(), page_slot, COMPACT_SLOT, 6, (COMPACT_CARD_H - COMPACT_SLOT) / 2)
         }
     }
 }

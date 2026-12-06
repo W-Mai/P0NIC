@@ -28,6 +28,7 @@ mod foes;
 mod memes;
 mod palette;
 mod player;
+mod props;
 mod roster;
 mod sculpt;
 
@@ -51,6 +52,8 @@ pub struct VoxelModel {
 /// radius the sim gives them. Anything that measures a boss footprint — the
 /// stage's depth radius, the footprint test — scales by this.
 pub const BOSS_SCALE: Fixed = Fixed::from_ratio(3, 2);
+
+pub use props::{EntryKind, Prop, entry_prop, unknown_prop, visual};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelKind {

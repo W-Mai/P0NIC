@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 40] = [
+const SCENES: [&str; 43] = [
     "title",
     "title_records",
     "title_hover",
@@ -37,6 +37,9 @@ const SCENES: [&str; 40] = [
     "codex_enemies",
     "codex_heroes",
     "achievements",
+    "codex_items_hover",
+    "codex_enemies_hover",
+    "achievements_hover",
     "charselect",
     "charselect_alt",
     "charselect_hover",
@@ -79,7 +82,14 @@ const META_FRAMES: u32 = 40;
 fn is_meta_scene(scene: &str) -> bool {
     matches!(
         scene,
-        "codex_items" | "codex_weapons" | "codex_enemies" | "codex_heroes" | "achievements"
+        "codex_items"
+            | "codex_weapons"
+            | "codex_enemies"
+            | "codex_heroes"
+            | "achievements"
+            | "codex_items_hover"
+            | "codex_enemies_hover"
+            | "achievements_hover"
     )
 }
 
@@ -210,7 +220,14 @@ fn drive<B: Surface, F: RendererFactory<B>>(
 ) {
     match scene {
         "title" => {}
-        "codex_items" | "codex_weapons" | "codex_enemies" | "codex_heroes" | "achievements" => {
+        "codex_items"
+        | "codex_weapons"
+        | "codex_enemies"
+        | "codex_heroes"
+        | "achievements"
+        | "codex_items_hover"
+        | "codex_enemies_hover"
+        | "achievements_hover" => {
             // A save with progress, so the screens show discovered entries,
             // figures and reached achievements rather than an empty list.
             let meta = progress_meta();
@@ -222,14 +239,38 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             // the title's two entries, so this is what a tap there does.
             let tab = match scene {
                 "codex_weapons" => 1,
-                "codex_enemies" => 2,
+                "codex_enemies" | "codex_enemies_hover" => 2,
                 "codex_heroes" => 3,
                 _ => 0,
             };
             meta_ui().update(|state| {
-                state.show(scene == "achievements");
+                state.show(scene.starts_with("achievements"));
                 state.tab = tab;
             });
+            if scene.ends_with("_hover") {
+                // Park the pointer on the first card of the first row and let
+                // the tilt, the zoom and the glow settle. Absolute points:
+                // percentage points do not resolve in a headless surface.
+                let (w, h) = (i32::from(width), i32::from(height));
+                let (fx, fy) = if width >= 560 { (205, 344) } else { (150, 420) };
+                app.add_system(sim_timeline_system::system());
+                app.add_resource(SimTimeline::new(vec![
+                    SimAction::move_to(
+                        Point::new(Fixed::from_int(w / 2), Fixed::from_int(h * 95 / 100)),
+                        Point::new(
+                            Fixed::from_int(w * fx / 1000),
+                            Fixed::from_int(h * fy / 1000),
+                        ),
+                        200,
+                        ease::ease_out_quad,
+                    ),
+                    SimAction::wait(5000),
+                ]));
+                for _ in 0..30 {
+                    mock::advance_ms(33);
+                    app.tick();
+                }
+            }
         }
         "title_records" => {
             // Seed a few finished runs so the records panel has something to show.

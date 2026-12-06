@@ -27,6 +27,8 @@ use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad,
 };
+use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
+use crate::view::models::EntryKind;
 
 /// Tabs the codex walks through, in order.
 pub const TABS: usize = 4;
@@ -43,6 +45,10 @@ const WIDE_CARD_H: i32 = 40;
 const COMPACT_CARD_H: i32 = 38;
 const WIDE_GAP: i32 = 6;
 const COMPACT_GAP: i32 = 3;
+/// The square a card gives its entry's model, at each size. The model is
+/// framed inside it, so hovering grows the model without leaving the card.
+const WIDE_SLOT: i32 = 32;
+const COMPACT_SLOT: i32 = 28;
 
 /// Height of a wrapping grid: its rows, their gaps and nothing else.
 const fn grid_h(rows: i32, card: i32, gap: i32) -> i32 {
@@ -72,6 +78,8 @@ const TIER_CHIP: [Phrase; 5] = [
     Phrase::new("4", "4"),
 ];
 const BACK: Phrase = Phrase::new("Back", "返回");
+/// What the detail strip shows while no card is focused.
+const NOTHING: Phrase = Phrase::new("", "");
 const EXCLUSIVE: Phrase = Phrase::new("Exclusive", "专属");
 
 /// Which meta screen is open and where it is looking. One signal drives both
@@ -412,6 +420,91 @@ fn page_label(game: &GameHandle, per_page: usize) -> (u8, u8) {
     (index.min(last) + 1, last + 1)
 }
 
+/// What the card in `slot` shows: the entry's model kind, and whether the
+/// save has met it. `slot` counts from the start of the current page.
+pub fn slot_entry(game: &GameHandle, slot: usize, compact: bool) -> (EntryKind, bool) {
+    let per_page = if compact {
+        COMPACT_PER_PAGE
+    } else {
+        WIDE_PER_PAGE
+    };
+    let range = page_range(game, per_page);
+    let index = range.start + slot;
+    let state = meta_ui().get();
+    let tab = usize::from(state.tab.min(TABS as u8 - 1));
+    let entry = visible_index(game, tab, index);
+    let met = entry_met(game, index);
+    let kind = match tab {
+        0 => EntryKind::Item(ItemId::ALL[entry.min(ItemId::COUNT - 1)]),
+        1 => EntryKind::Weapon(WeaponId::ALL[entry.min(WeaponId::COUNT - 1)]),
+        2 => EntryKind::Enemy(EnemyId::ALL[entry.min(EnemyId::COUNT - 1)]),
+        _ => EntryKind::Hero(CharacterId::ALL[entry.min(CharacterId::COUNT - 1)]),
+    };
+    (kind, met)
+}
+
+/// The page position the focused card shows, when a card is focused.
+fn focused_index(game: &GameHandle) -> Option<usize> {
+    let _ = game.revision();
+    let slot = usize::from(card_focus()?);
+    let per_page = if cards_compact() {
+        COMPACT_PER_PAGE
+    } else {
+        WIDE_PER_PAGE
+    };
+    let range = page_range(game, per_page);
+    let index = range.start + slot;
+    (index < range.end).then_some(index)
+}
+
+/// The focused entry's name, or nothing while no card is focused.
+fn detail_name(game: &GameHandle) -> Phrase {
+    focused_index(game).map_or(NOTHING, |index| entry_name(game, index))
+}
+
+/// The focused entry's description. An unmet entry keeps its text hidden.
+fn detail_desc(game: &GameHandle) -> Phrase {
+    let Some(index) = focused_index(game) else {
+        return NOTHING;
+    };
+    let state = meta_ui().get();
+    let tab = usize::from(state.tab.min(TABS as u8 - 1));
+    let entry = visible_index(game, tab, index);
+    if !entry_met(game, index) || entry >= tab_len(tab) {
+        return NOTHING;
+    }
+    match tab {
+        0 => i18n::phrase(ItemId::ALL[entry].def().desc),
+        1 => i18n::phrase(WeaponId::ALL[entry].def().desc),
+        // An enemy has no description in the data; its figures have their own
+        // line on the strip.
+        2 => NOTHING,
+        _ => i18n::phrase(CharacterId::ALL[entry].def().desc),
+    }
+}
+
+/// Whether the focused entry is an enemy, whose strip shows figures.
+fn detail_is_enemy(game: &GameHandle) -> bool {
+    let Some(index) = focused_index(game) else {
+        return false;
+    };
+    let state = meta_ui().get();
+    state.tab.min(TABS as u8 - 1) == 2 && entry_met(game, index)
+}
+
+/// The focused enemy's hit points, speed and damage.
+fn enemy_figures(game: &GameHandle) -> (i32, i32, i32) {
+    let Some(index) = focused_index(game) else {
+        return (0, 0, 0);
+    };
+    let entry = visible_index(game, 2, index);
+    if entry >= EnemyId::COUNT {
+        return (0, 0, 0);
+    }
+    let def = EnemyId::ALL[entry].def();
+    (def.hp.to_int(), def.speed.to_int(), def.damage.to_int())
+}
+
 /// The codex screen: a backdrop, a panel, and the tab's page of cards.
 #[compose]
 pub fn codex(game: model!(Game)) -> Entity {
@@ -457,6 +550,7 @@ pub fn codex(game: model!(Game)) -> Entity {
                     View (width: Dimension::FULL, visible: @width { is_compact(width) }) {
                         codex_body_compact (game.clone())
                     }
+                    codex_detail (game.clone())
                     codex_foot (game.clone())
                 }
             }
@@ -681,6 +775,56 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
     }
 }
 
+/// The entry the pointer is over, or the one a tap pinned: its name and what
+/// it does. The strip keeps its height either way, so a description never
+/// moves the grid or covers a card.
+#[compose]
+fn codex_detail(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+            align: AlignItems::Center,
+            gap: theme::GAP_SM
+        ) {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::Primary,
+                text: ${ detail_name(&game) },
+                capacity: 48
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                visible: ${ detail_is_enemy(&game) },
+                text: ${
+                    format_args!(
+                        "{} {} · {} {} · {} {}",
+                        i18n::ENEMY_HP.get(),
+                        enemy_figures(&game).0,
+                        i18n::ENEMY_SPD.get(),
+                        enemy_figures(&game).1,
+                        i18n::ENEMY_DMG.get(),
+                        enemy_figures(&game).2
+                    )
+                },
+                capacity: 96
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                visible: ${ !detail_is_enemy(&game) },
+                text: ${ detail_desc(&game) },
+                capacity: 160
+            )
+        }
+    }
+}
+
 /// The current page of entries as a wrapping grid, four to a row.
 #[compose]
 fn codex_body_wide(game: model!(Game)) -> Entity {
@@ -727,17 +871,27 @@ fn codex_body_compact(game: model!(Game)) -> Entity {
 /// when it has not been met.
 #[compose]
 fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
+    let slot = (index - page_range(&game, WIDE_PER_PAGE).start) as u8;
     ui! {
         Column (
             width: @width { card_width(width, WIDE_COLUMNS) },
             height: Dimension::px(WIDE_CARD_H),
-            padding: (Dimension::px(8), Dimension::px(4)),
+            padding: Padding {
+                left: Dimension::px(8 + WIDE_SLOT + 6),
+                right: Dimension::px(8),
+                top: Dimension::px(4),
+                bottom: Dimension::px(4)
+            },
             align: AlignItems::Stretch,
             row_gap: 0,
             column_gap: 0
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
-        ] {
+            CardSlot { slot },
+        ] on Tap {
+            pin_card(slot);
+        } {
+            card_model (game.clone(), slot, WIDE_SLOT, 8, (WIDE_CARD_H - WIDE_SLOT) / 2)
             Row (
                 width: Dimension::FULL,
                 align: AlignItems::Center,
@@ -796,17 +950,27 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
 /// The same card on the compact viewport, where a row holds two.
 #[compose]
 fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
+    let slot = (index - page_range(&game, COMPACT_PER_PAGE).start) as u8;
     ui! {
         Column (
             width: @width { card_width(width, COMPACT_COLUMNS) },
             height: Dimension::px(COMPACT_CARD_H),
-            padding: (Dimension::px(6), Dimension::px(3)),
+            padding: Padding {
+                left: Dimension::px(6 + COMPACT_SLOT + 4),
+                right: Dimension::px(6),
+                top: Dimension::px(3),
+                bottom: Dimension::px(3)
+            },
             align: AlignItems::Stretch,
             row_gap: 0,
             column_gap: 0
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
-        ] {
+            CardSlot { slot },
+        ] on Tap {
+            pin_card(slot);
+        } {
+            card_model (game.clone(), slot, COMPACT_SLOT, 6, (COMPACT_CARD_H - COMPACT_SLOT) / 2)
             Row (
                 width: Dimension::FULL,
                 align: AlignItems::Center,

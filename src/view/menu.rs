@@ -15,22 +15,24 @@
 use core::cell::RefCell;
 
 use mirui::core::model::ModelHandle;
+use mirui::input::event::PointerCursor;
 use mirui::input::event::input::Key;
 use mirui::prelude::*;
 use mirui::ui::{ComputedRect, IgnoreHitTest};
 use mirui_sprite_stack::{
-    Camera, Geometry, Pose, StackStage, StackStageCommands, StackStageHandle, StackViewport,
-    StackVisual,
+    Camera, Geometry, Pose, SampledVisual, StackStage, StackStageCommands, StackStageHandle,
+    StackViewport, StackVisual,
 };
 
 use crate::data::{CharacterId, EnemyId};
 use crate::model::{Game, GameHandle, Screen};
+use crate::ui::achievements;
 use crate::ui::codex::{self, meta_ui};
 use crate::ui::title;
 use crate::ui::widgets::is_compact;
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::arena::stage::facing_yaw;
-use crate::view::models::{self, ModelKind};
+use crate::view::models::{self, EntryKind, ModelKind, entry_prop, unknown_prop, visual};
 
 /// Stage members the title cast may hold at once.
 const STAGE_CAPACITY: usize = 24;
@@ -400,6 +402,15 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &Ga
     STAGE.with(|slot| *slot.borrow_mut() = Some(stage));
     app.with_widget(paint_shadows::view());
     app.add_system(reconcile::system(game.clone()));
+    // One one-member stage per card slot, made once: a card re-rasterises only
+    // its own model, and a page turn swaps members instead of rebuilding them.
+    let mut stages = Vec::with_capacity(CARD_SLOTS);
+    for _ in 0..CARD_SLOTS {
+        stages.push(Some(app.add_model(StackStage::bounded(1)).finish()));
+    }
+    CARD_STAGES.with(|slots| *slots.borrow_mut() = stages);
+    app.with_widget(paint_card_glow::view());
+    app.add_system(reconcile_cards::system(game.clone()));
     // A node-level `on Key` only fires while the node is focused, so the
     // collection screens' shortcuts hang off an App-level listener instead.
     app.on_event(Key::EVENT, meta_key::callback(game.clone()));
@@ -809,6 +820,378 @@ fn wrap_pi(mut angle: Fixed) -> Fixed {
         angle += turn;
     }
     angle
+}
+
+// --- Collection cards ------------------------------------------------------
+//
+// The codex and the achievements screen give every entry a model. Each card
+// owns a one-member stage and a viewport no bigger than its model slot, so a
+// card re-rasterises only its own model and the hovered one grows by moving
+// its own camera. The stages are made once in [`install`]; the members are
+// reconciled against the cards that are mounted, so a page turn swaps models
+// and never rebuilds a stage.
+
+/// Card slots a collection page can hold at once: the codex's widest page.
+const CARD_SLOTS: usize = 24;
+/// The collection screens repaint on this grid, so the models only move on it.
+const CARD_TICK_MS: u64 = 50;
+/// One turn of a model's idle spin, and the gap between neighbouring models
+/// so a row does not turn in step.
+const SPIN_MS: u64 = 6_400;
+const SPIN_STAGGER_MS: u64 = 263;
+/// How far from a card the pointer still tilts its model, in widget pixels,
+/// and the most it tilts.
+const TILT_REACH: i32 = 340;
+const TILT_MAX_DEG: i32 = 26;
+/// Easing time constants, in milliseconds.
+const TILT_TAU_MS: i32 = 130;
+const ZOOM_TAU_MS: i32 = 110;
+/// A model's share of its slot at rest and while hovered, in percent.
+const ZOOM_REST: i32 = 80;
+const ZOOM_HOVER: i32 = 100;
+/// How far a hovered model is mixed toward white, in percent.
+const FLASH_HOVER: i32 = 12;
+/// The halo a hovered card paints behind its model.
+const GLOW_COLOR: Color = Color::rgba(255, 208, 112, 64);
+/// The camera looks a little down on a model so it reads as solid.
+const CARD_PITCH_DEG: i32 = 14;
+/// No card.
+const NO_SLOT: u8 = u8::MAX;
+
+/// Marks a collection card and the slot it fills.
+#[component]
+pub struct CardSlot {
+    pub slot: u8,
+}
+
+/// Marks a card's stage member.
+#[component]
+struct CardMember {
+    slot: u8,
+}
+
+/// A card's model slot: the halo under the viewport its entry's model turns
+/// in. The viewport never takes input, so the card's own tap still pins.
+#[compose]
+pub fn card_model(game: model!(Game), slot: u8, size: i32, left: i32, top: i32) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            left: Dimension::px(left),
+            top: Dimension::px(top),
+            width: Dimension::px(size),
+            height: Dimension::px(size)
+        ) [
+            CardGlow { slot, game: game.clone() },
+        ] {
+            StackViewport (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                stage: ${ card_stage(slot) },
+                camera: ${ card_camera(&game, slot, size) },
+                resolution: mirui_sprite_stack::Resolution::Native
+            ) [IgnoreHitTest]
+        }
+    }
+}
+
+/// The halo behind a card's model, painted under its viewport.
+#[component]
+pub struct CardGlow {
+    pub slot: u8,
+    pub game: model!(Game),
+}
+
+/// The eased state every card model reads.
+struct Cards {
+    /// The card under the pointer, and the one a tap pinned.
+    hover: u8,
+    pinned: u8,
+    /// Whether the mounted cards are the compact layout's.
+    compact: bool,
+    /// Eased tilt per slot, in degrees: `[pitch, roll]`.
+    tilt: [[Fixed; 2]; CARD_SLOTS],
+    /// Eased zoom per slot, as a share of the slot.
+    zoom: [Fixed; CARD_SLOTS],
+    /// Eased hover per slot, 0..=1.
+    glow: [Fixed; CARD_SLOTS],
+    /// Slots that were mounted last tick, to notice a page turn.
+    mounted: u32,
+    last_ms: u64,
+}
+
+impl Cards {
+    const fn new() -> Self {
+        Self {
+            hover: NO_SLOT,
+            pinned: NO_SLOT,
+            compact: false,
+            tilt: [[Fixed::ZERO; 2]; CARD_SLOTS],
+            zoom: [Fixed::from_ratio(ZOOM_REST, 100); CARD_SLOTS],
+            glow: [Fixed::ZERO; CARD_SLOTS],
+            mounted: 0,
+            last_ms: 0,
+        }
+    }
+}
+
+thread_local! {
+    static CARDS: RefCell<Cards> = const { RefCell::new(Cards::new()) };
+    static CARD_STAGES: RefCell<Vec<Option<StackStageHandle>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Snap a clock reading to the collection screens' repaint grid.
+fn card_tick(clock_ms: u64) -> u64 {
+    clock_ms / CARD_TICK_MS * CARD_TICK_MS
+}
+
+/// The stage a card slot draws its model in.
+pub fn card_stage(slot: u8) -> StackStageHandle {
+    CARD_STAGES
+        .with(|stages| stages.borrow().get(usize::from(slot)).cloned().flatten())
+        .unwrap_or_else(fallback_stage)
+}
+
+thread_local! {
+    static FALLBACK: RefCell<Option<StackStageHandle>> = const { RefCell::new(None) };
+}
+
+/// A stage for a slot that was never installed, so a card still composes.
+fn fallback_stage() -> StackStageHandle {
+    FALLBACK.with(|slot| {
+        slot.borrow().clone().unwrap_or_else(|| {
+            // The title stage stands in: it is installed with the app and holds
+            // members nobody draws while a collection screen is open.
+            STAGE.with(|stage| stage.borrow().clone().expect("stage installed"))
+        })
+    })
+}
+
+/// A card slot's camera: framed on the model so it fills its `size`-pixel
+/// slot at full zoom, and zoomed by the eased hover. Framing on the model's own
+/// height keeps a tall spear and a squat coin both inside the card.
+pub fn card_camera(game: &GameHandle, slot: u8, size: i32) -> Camera {
+    let _ = game.revision();
+    let index = usize::from(slot);
+    let layers = i32::from(entry_prop(slot_entry(game, index).0).model.layers);
+    CARDS.with(|cards| {
+        let cards = cards.borrow();
+        let zoom = cards.zoom.get(index).copied().unwrap_or(Fixed::ONE);
+        Camera {
+            center: [Fixed::ZERO, Fixed::from_int(layers / 2), Fixed::ZERO],
+            yaw: Fixed::ZERO,
+            pitch: Fixed::from_int(CARD_PITCH_DEG),
+            scale: Fixed::from_int(size.max(1)) / Fixed::from_int(layers + 4) * zoom,
+            focal_distance: None,
+            range: Fixed::from_int(64),
+        }
+    })
+}
+
+/// The card a description belongs to: the pinned one, else the hovered one.
+pub fn card_focus() -> Option<u8> {
+    CARDS.with(|cards| {
+        let cards = cards.borrow();
+        let slot = if cards.pinned != NO_SLOT {
+            cards.pinned
+        } else {
+            cards.hover
+        };
+        (slot != NO_SLOT).then_some(slot)
+    })
+}
+
+/// Whether the mounted cards are the compact layout's.
+pub fn cards_compact() -> bool {
+    CARDS.with(|cards| cards.borrow().compact)
+}
+
+/// Pin a card's description, or let go of it when it is already pinned.
+pub fn pin_card(slot: u8) {
+    CARDS.with(|cards| {
+        let mut cards = cards.borrow_mut();
+        cards.pinned = if cards.pinned == slot { NO_SLOT } else { slot };
+    });
+}
+
+/// Keeps one model on every mounted card: eases the tilt, zoom and glow,
+/// and spawns or despawns members to match the cards. Nothing is allocated
+/// once the page has settled.
+#[system(order = Normal)]
+fn reconcile_cards(
+    game: model!(Game),
+    cursor: res!(PointerCursor),
+    cards: query!(Entity, CardSlot, ComputedRect),
+    members: query!(Entity, CardMember, StackVisual),
+    commands: commands!(),
+) {
+    let open = meta_ui().get().open;
+    // The app's own cursor, in widget pixels: the same space the card rects
+    // are measured in. The game's mirrored pointer only moves on a real
+    // device, so a headless run would never tilt a model.
+    let (present, pointer) = (cursor.present, [cursor.x, cursor.y]);
+    let clock_ms = card_tick(game.read(|state| state.clock_ms));
+
+    // Where each mounted card sits, and which one the pointer is over.
+    let mut mounted = 0u32;
+    let mut hover = NO_SLOT;
+    let mut compact = false;
+    let mut centres = [(Fixed::ZERO, Fixed::ZERO); CARD_SLOTS];
+    for (_, card, computed) in cards {
+        let slot = usize::from(card.slot);
+        if !open || slot >= CARD_SLOTS {
+            continue;
+        }
+        let rect = computed.0;
+        mounted |= 1 << slot;
+        compact = is_compact(rect.w);
+        centres[slot] = (rect.x + rect.w / 2, rect.y + rect.h / 2);
+        if present
+            && pointer[0] >= rect.x
+            && pointer[0] <= rect.x + rect.w
+            && pointer[1] >= rect.y
+            && pointer[1] <= rect.y + rect.h
+        {
+            hover = card.slot;
+        }
+    }
+
+    CARDS.with(|cards| {
+        let mut cards = cards.borrow_mut();
+        let dt = clock_ms.saturating_sub(cards.last_ms).min(200) as i32;
+        cards.last_ms = clock_ms;
+        // A page turn or a closed screen drops the pin: it named another entry.
+        if mounted != cards.mounted {
+            cards.pinned = NO_SLOT;
+        }
+        cards.mounted = mounted;
+        cards.hover = hover;
+        cards.compact = compact;
+        let tilt_ease = Fixed::from_ratio(dt, TILT_TAU_MS);
+        let zoom_ease = Fixed::from_ratio(dt, ZOOM_TAU_MS);
+        let reach = Fixed::from_int(TILT_REACH);
+        let top = Fixed::from_int(TILT_MAX_DEG);
+        for slot in 0..CARD_SLOTS {
+            let live = mounted & (1 << slot) != 0;
+            let focused = live && (hover == slot as u8 || cards.pinned == slot as u8);
+            // Lean toward the pointer, less the further away it is.
+            let mut goal = [Fixed::ZERO; 2];
+            if live && present {
+                let (dx, dy) = (pointer[0] - centres[slot].0, pointer[1] - centres[slot].1);
+                let distance = (dx * dx + dy * dy).sqrt();
+                if distance < reach && distance > Fixed::ONE {
+                    let fall = top * (Fixed::ONE - distance / reach);
+                    goal = [dy / distance * fall, -dx / distance * fall];
+                }
+            }
+            for axis in 0..2 {
+                let current = cards.tilt[slot][axis];
+                cards.tilt[slot][axis] = current + (goal[axis] - current) * tilt_ease;
+            }
+            let zoom_goal = Fixed::from_ratio(if focused { ZOOM_HOVER } else { ZOOM_REST }, 100);
+            let zoom = cards.zoom[slot];
+            cards.zoom[slot] = zoom + (zoom_goal - zoom) * zoom_ease;
+            let glow_goal = if focused { Fixed::ONE } else { Fixed::ZERO };
+            let eased = cards.glow[slot];
+            cards.glow[slot] = eased + (glow_goal - eased) * zoom_ease;
+        }
+    });
+
+    let mut present_mask = 0u32;
+    for (entity, member, _) in members {
+        let slot = usize::from(member.slot);
+        if slot < CARD_SLOTS && mounted & (1 << slot) != 0 {
+            present_mask |= 1 << slot;
+        } else {
+            commands.despawn(entity);
+        }
+    }
+    for slot in 0..CARD_SLOTS {
+        if mounted & (1 << slot) != 0 && present_mask & (1 << slot) == 0 {
+            let stage = card_stage(slot as u8);
+            commands.stage(&stage).spawn(
+                CardMember { slot: slot as u8 },
+                StackVisual::from_model(game, move |handle| {
+                    handle.revision();
+                    card_visual(handle, slot)
+                }),
+            );
+        }
+    }
+}
+
+/// One card's model: spinning on its own, leaning toward the pointer and
+/// brightening while it is hovered.
+fn card_visual(game: &GameHandle, slot: usize) -> SampledVisual {
+    let (kind, met) = slot_entry(game, slot);
+    let prop = if met {
+        entry_prop(kind)
+    } else {
+        unknown_prop(kind)
+    };
+    let (tilt, glow) = CARDS.with(|cards| {
+        let cards = cards.borrow();
+        (cards.tilt[slot], cards.glow[slot])
+    });
+    let clock_ms = card_tick(game.read(|state| state.clock_ms));
+    let phase = (clock_ms + slot as u64 * SPIN_STAGGER_MS) % SPIN_MS;
+    let yaw = Fixed::from_ratio(phase as i32 * 360, SPIN_MS as i32);
+    visual(
+        prop,
+        Pose {
+            position: [Fixed::ZERO; 3],
+            yaw,
+            pitch: tilt[0],
+            roll: tilt[1],
+        },
+        Fixed::ONE,
+        glow * Fixed::from_ratio(FLASH_HOVER, 100),
+    )
+}
+
+/// What a card slot shows: the entry's model kind, and whether it has been met.
+fn slot_entry(game: &GameHandle, slot: usize) -> (EntryKind, bool) {
+    let state = meta_ui().get();
+    let compact = CARDS.with(|cards| cards.borrow().compact);
+    if state.achievements {
+        achievements::slot_entry(game, slot, compact)
+    } else {
+        codex::slot_entry(game, slot, compact)
+    }
+}
+
+/// The halo behind a card's model: only while the card is hovered or pinned.
+#[view(component = CardGlow, invalidation = Visual)]
+pub fn paint_card_glow(
+    card: component!(),
+    game: model!(component.game, watch(revision)),
+    paint: paint!(),
+) {
+    let _ = game.clock_ms;
+    let slot = usize::from(card.slot);
+    let glow = CARDS.with(|cards| {
+        cards
+            .borrow()
+            .glow
+            .get(slot)
+            .copied()
+            .unwrap_or(Fixed::ZERO)
+    });
+    if glow < Fixed::from_ratio(2, 100) {
+        return;
+    }
+    let rect = paint.rect();
+    let mut painter = ArenaPainter::new(paint);
+    let radius = rect.w.min(rect.h) / 2 * glow;
+    painter.ellipse(
+        Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2),
+        radius,
+        radius,
+        GLOW_COLOR,
+    );
 }
 
 #[cfg(test)]

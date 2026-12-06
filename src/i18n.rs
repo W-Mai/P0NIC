@@ -324,3 +324,8 @@ pub const LOCK_BOSS_TAIL_ONE: Phrase = Phrase::new("boss", "个 Boss");
 pub const LOCK_DISCOVER_HEAD: Phrase = Phrase::new("Discover", "发现");
 pub const LOCK_DISCOVER_TAIL: Phrase = Phrase::new("items", "件道具");
 pub const LOCK_ACH: Phrase = Phrase::new("Earn an achievement", "达成一项成就");
+
+/// The three figures the codex shows for an enemy, which has no description.
+pub const ENEMY_HP: Phrase = Phrase::new("HP", "生命");
+pub const ENEMY_SPD: Phrase = Phrase::new("SPD", "速度");
+pub const ENEMY_DMG: Phrase = Phrase::new("DMG", "伤害");
