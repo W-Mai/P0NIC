@@ -11,6 +11,8 @@ use crate::sim::{PickupKind, SimEvent};
 use super::camera::CameraRig;
 
 const SPARKS: usize = 96;
+/// Boss spell-card circles (one per live phase announcement).
+const SPELLS: usize = 4;
 const RINGS: usize = 24;
 const NUMBERS: usize = 48;
 const CHAINS: usize = 16;
@@ -103,6 +105,21 @@ struct Spark {
     total: Fixed,
     color: Color,
 }
+
+#[derive(Clone, Copy)]
+struct Spell {
+    kind: crate::data::EnemyId,
+    phase: u8,
+    life: Fixed,
+    total: Fixed,
+}
+
+const SPELL: Spell = Spell {
+    kind: crate::data::EnemyId::Butcher,
+    phase: 0,
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+};
 
 #[derive(Clone, Copy)]
 struct Ring {
@@ -235,6 +252,8 @@ pub struct Fx {
     pub hurt: Fixed,
     pub level: Fixed,
     bsod_window: Fixed,
+    spells: [Spell; SPELLS],
+    spell_head: usize,
     sparks: [Spark; SPARKS],
     spark_head: usize,
     rings: [Ring; RINGS],
@@ -277,6 +296,8 @@ impl Default for Fx {
             hurt: Fixed::ZERO,
             level: Fixed::ZERO,
             bsod_window: Fixed::ZERO,
+            spells: [SPELL; SPELLS],
+            spell_head: 0,
             sparks: [SPARK; SPARKS],
             spark_head: 0,
             rings: [RING; RINGS],
@@ -313,6 +334,9 @@ impl Fx {
         // the wobble stays smooth however often this is called.
         self.shake = (self.shake - dt_ms as f32 / 60.0).max(0.0);
         self.bsod_window = (self.bsod_window - dt).max(Fixed::ZERO);
+        for s in self.spells.iter_mut() {
+            s.life = (s.life - dt).max(Fixed::ZERO);
+        }
         self.shake_ms = self.shake_ms.wrapping_add(dt_ms);
         self.hurt = (self.hurt - dt * 3).max(Fixed::ZERO);
         self.level = (self.level - dt * 2).max(Fixed::ZERO);
@@ -393,6 +417,29 @@ impl Fx {
         let ox = mag * Fixed::sin_rad(tau * t) * Fixed::from_ratio(3, 2);
         let oz = mag * Fixed::sin_rad(tau * t * 2 + Fixed::ONE);
         super::camera::rig_camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz], &self.rig)
+    }
+
+    /// Graze spark burst. Interface for the sim agent's future `Graze` event
+    /// (assumed fields `x`, `y`); call from ingest once the variant lands.
+    pub fn graze(&mut self, x: Fixed, y: Fixed) {
+        for _ in 0..4 {
+            self.spark(x, y, Color::rgb(255, 255, 220), fixed(90.0));
+        }
+        self.ring(
+            x,
+            y,
+            fixed(12.0),
+            Color::rgb(255, 250, 200),
+            Fixed::from_ratio(2, 10),
+        );
+    }
+
+    /// (boss kind, phase, life fraction) for active spell-card circles.
+    pub fn spells(&self) -> impl Iterator<Item = (crate::data::EnemyId, u8, Fixed)> + '_ {
+        self.spells
+            .iter()
+            .filter(|s| s.life > Fixed::ZERO)
+            .map(|s| (s.kind, s.phase, s.life / s.total))
     }
 
     pub fn add_shake(&mut self, amount: f32) {
@@ -781,6 +828,13 @@ impl Fx {
                 );
             }
             SimEvent::BossPhase { kind, phase } => {
+                self.spells[self.spell_head] = Spell {
+                    kind,
+                    phase,
+                    life: Fixed::from_ratio(5, 2),
+                    total: Fixed::from_ratio(5, 2),
+                };
+                self.spell_head = (self.spell_head + 1) % SPELLS;
                 self.add_shake(2.2);
                 let color = kill_color(kind, true);
                 self.ring(

@@ -1,13 +1,15 @@
 //! Frame-cost probe (ignored by default): prints the average tick time so
 //! floor and material changes can be judged against the frame budget.
 
+use mirui::core::model::ModelHandle;
 use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::WeaponId;
+use potato_bro::data::{EnemyId, WeaponId};
 use potato_bro::install;
 use potato_bro::model::Autoplay;
+use potato_bro::sim::{AiState, Enemy, ProjStyle, Projectile};
 
 fn measure(scale: u16, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();
@@ -64,4 +66,128 @@ fn frame_cost_third_person_1x() {
 #[ignore = "perf probe"]
 fn frame_cost_third_person_2x() {
     println!("third person, scale 2: {:?} per frame", measure(2, true));
+}
+
+/// 300 live danmaku bullets + 192 enemies: the density budget probe.
+fn measure_danmaku(scale: u16) -> std::time::Duration {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
+    let mut app = App::new(FramebufSurface::with_scale(
+        1280 * scale,
+        720 * scale,
+        Fixed::from_int(i32::from(scale)),
+        flush,
+    ));
+    let game = install(&mut app);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.set_autoplay(Autoplay::Off);
+    for _ in 0..10 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    game.update(|state| {
+        let (px, py) = (state.sim.player.x, state.sim.player.y);
+        for i in 0..192i32 {
+            let gx = (i % 16) * 40 - 320;
+            let gz = (i / 16) * 40 - 240;
+            state.sim.enemies.push(Enemy {
+                uid: 910_000 + i as u32,
+                kind: EnemyId::Hakimi,
+                x: px + Fixed::from_int(gx),
+                y: py + Fixed::from_int(gz),
+                vx: Fixed::ZERO,
+                vy: Fixed::ZERO,
+                hp: Fixed::from_int(500),
+                max_hp: Fixed::from_int(500),
+                radius: Fixed::from_int(10),
+                facing: Fixed::ZERO,
+                elite: false,
+                state: AiState::Idle,
+                state_time: Fixed::ZERO,
+                attack_cd: Fixed::from_int(99),
+                hit_flash: Fixed::ZERO,
+                burn: Fixed::ZERO,
+                burn_dps: Fixed::ZERO,
+                chill: Fixed::ZERO,
+                anim: Fixed::ZERO,
+                phase: 0,
+                dash_x: Fixed::ZERO,
+                dash_y: Fixed::ZERO,
+                alive: true,
+            });
+        }
+        let styles = [
+            ProjStyle::Rice,
+            ProjStyle::Kunai,
+            ProjStyle::Scale,
+            ProjStyle::Star,
+            ProjStyle::Heart,
+            ProjStyle::Butterfly,
+            ProjStyle::Ofuda,
+            ProjStyle::Magatama,
+            ProjStyle::Needle,
+            ProjStyle::Ring,
+            ProjStyle::BigOrb,
+            ProjStyle::Laser,
+            ProjStyle::CurveLaser,
+        ];
+        for i in 0..300i32 {
+            let a = Fixed::from_int(i * 137 % 360);
+            let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
+            let d = Fixed::from_int(40 + (i * 29) % 160);
+            let style = styles[(i as usize) % styles.len()];
+            state.sim.projectiles.push(Projectile {
+                x: px + cs * d,
+                y: py + sn * d,
+                vx: cs * Fixed::from_int(30),
+                vy: sn * Fixed::from_int(30),
+                radius: Fixed::from_int(if style == ProjStyle::BigOrb { 8 } else { 4 }),
+                damage: Fixed::from_int(5),
+                crit: false,
+                pierce_left: 0,
+                life: Fixed::from_int(10),
+                from_player: true,
+                weapon: None,
+                style,
+                explosion: Fixed::ZERO,
+                burn: Fixed::ZERO,
+                chill: Fixed::ZERO,
+                chain: 0,
+                last_hit: 0,
+                hit_count: 0,
+                len: Fixed::ZERO,
+                path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                path_n: 0,
+                accel: Fixed::ZERO,
+                sway: Fixed::ZERO,
+                delay: Fixed::ZERO,
+            });
+        }
+    });
+    let start = std::time::Instant::now();
+    for _ in 0..30 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    start.elapsed() / 30
+}
+
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_danmaku_300_1x() {
+    println!(
+        "danmaku 300 bullets + 192 foes, scale 1: {:?} per frame",
+        measure_danmaku(1)
+    );
+}
+
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_danmaku_300_2x() {
+    println!(
+        "danmaku 300 bullets + 192 foes, scale 2: {:?} per frame",
+        measure_danmaku(2)
+    );
 }

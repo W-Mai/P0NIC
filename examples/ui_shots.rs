@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 31] = [
+const SCENES: [&str; 32] = [
     "title",
     "title_records",
     "title_hover",
@@ -47,6 +47,7 @@ const SCENES: [&str; 31] = [
     "ranger_tp",
     "memes",
     "decals",
+    "danmaku",
     "meme_arsenal",
     "meme_arsenal_tp",
     "thirdperson",
@@ -375,6 +376,113 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                             y: lz,
                             boss: false,
                         });
+                    }
+                });
+            }
+        }
+        "danmaku" => {
+            // One frame with every danmaku bullet type, both lasers, a boss
+            // spell circle and a graze burst.
+            enter_arena(game);
+            game.set_autoplay(Autoplay::Off);
+            let (px, pz) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+            game.update(|state| {
+                state.sim.enemies.push(Enemy {
+                    uid: 900_500,
+                    kind: EnemyId::Butcher,
+                    x: px,
+                    y: pz - Fixed::from_int(150),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(5000),
+                    max_hp: Fixed::from_int(5000),
+                    radius: Fixed::from_int(30),
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: AiState::Idle,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(99),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                });
+            });
+            let styles = [
+                ProjStyle::Rice,
+                ProjStyle::Kunai,
+                ProjStyle::Scale,
+                ProjStyle::Star,
+                ProjStyle::Heart,
+                ProjStyle::Butterfly,
+                ProjStyle::Ofuda,
+                ProjStyle::Magatama,
+                ProjStyle::Needle,
+                ProjStyle::Ring,
+                ProjStyle::BigOrb,
+                ProjStyle::Laser,
+                ProjStyle::CurveLaser,
+            ];
+            for i in 0..100 {
+                mock::advance_ms(33);
+                app.tick();
+                game.update(|state| {
+                    state.sim.player.hp = Fixed::from_int(400);
+                    state.sim.player.max_hp = Fixed::from_int(400);
+                    if i == 90 {
+                        state.fx.ingest(&SimEvent::BossPhase {
+                            kind: EnemyId::Butcher,
+                            phase: 1,
+                        });
+                    }
+                    if i == 96 {
+                        let (px, py) = (state.sim.player.x, state.sim.player.y);
+                        for (k, style) in styles.into_iter().enumerate() {
+                            for n in 0..6i32 {
+                                let a = Fixed::from_int(k as i32 * 27 + n * 7);
+                                let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
+                                let d = Fixed::from_int(70 + n * 14);
+                                state.sim.projectiles.push(Projectile {
+                                    x: px + cs * d,
+                                    y: py + sn * d,
+                                    vx: -sn * Fixed::from_int(40),
+                                    vy: cs * Fixed::from_int(40),
+                                    radius: Fixed::from_int(if style == ProjStyle::BigOrb {
+                                        8
+                                    } else {
+                                        5
+                                    }),
+                                    damage: Fixed::from_int(5),
+                                    crit: false,
+                                    pierce_left: 0,
+                                    life: Fixed::from_int(4),
+                                    from_player: true,
+                                    weapon: None,
+                                    style,
+                                    explosion: Fixed::ZERO,
+                                    burn: Fixed::ZERO,
+                                    chill: Fixed::ZERO,
+                                    chain: 0,
+                                    last_hit: 0,
+                                    hit_count: 0,
+                                    len: Fixed::ZERO,
+                                    path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                                    path_n: 0,
+                                    accel: Fixed::ZERO,
+                                    sway: Fixed::ZERO,
+                                    delay: Fixed::ZERO,
+                                });
+                            }
+                        }
+                    }
+                    if i == 98 {
+                        let (px, py) = (state.sim.player.x, state.sim.player.y);
+                        state.fx.graze(px + Fixed::from_int(14), py);
                     }
                 });
             }

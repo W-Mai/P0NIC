@@ -38,6 +38,7 @@ pub fn paint_effects(
     projectiles(&mut p, cam, view, &game.sim);
     statuses(&mut p, cam, view, &game.sim, &game.fx);
     ctrl_f_lock(&mut p, cam, view, &game.sim, &game.fx);
+    spells(&mut p, cam, view, &game.sim, &game.fx);
     swings(&mut p, cam, view, &game.fx);
     bits(&mut p, cam, view, &game.fx);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
@@ -138,6 +139,19 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
         ProjStyle::Regex => Color::rgb(180, 240, 180),
         ProjStyle::Merge => Color::rgb(255, 140, 140),
         ProjStyle::CtrlF => Color::rgb(255, 220, 120),
+        ProjStyle::Rice => Color::rgb(240, 240, 250),
+        ProjStyle::Kunai => Color::rgb(180, 200, 220),
+        ProjStyle::Scale => Color::rgb(120, 220, 160),
+        ProjStyle::Star => Color::rgb(255, 220, 90),
+        ProjStyle::Heart => Color::rgb(255, 110, 150),
+        ProjStyle::Butterfly => Color::rgb(190, 140, 255),
+        ProjStyle::Ofuda => Color::rgb(240, 230, 200),
+        ProjStyle::Magatama => Color::rgb(110, 230, 210),
+        ProjStyle::Needle => Color::rgb(220, 230, 255),
+        ProjStyle::Ring => Color::rgb(255, 160, 90),
+        ProjStyle::BigOrb => Color::rgb(255, 90, 90),
+        ProjStyle::Laser => Color::rgb(120, 200, 255),
+        ProjStyle::CurveLaser => Color::rgb(255, 120, 220),
         _ => Color::rgb(255, 235, 170),
     }
 }
@@ -148,8 +162,9 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
 /// Capped so a screen full of shots cannot flood the command list.
 fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
     let mut drawn = 0;
+    let mut full = 0;
     for proj in &sim.projectiles {
-        if drawn >= 48 {
+        if drawn >= 320 {
             break;
         }
         let base = [fixed(proj.x), fixed(6.0), fixed(proj.y)];
@@ -187,6 +202,43 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
             None => world_dir,
         };
         let spin = fixed(proj.x + proj.y) + proj.life * 8;
+        // LOD: tiny or far shots (and anything past the full-detail budget)
+        // collapse to one rotated quad plus a bright core.
+        let lod_exempt = matches!(
+            proj.style,
+            ProjStyle::Laser | ProjStyle::CurveLaser | ProjStyle::BigOrb
+        );
+        if !lod_exempt && (r < Fixed::from_int(4) || full >= 96) {
+            let (sn, cs) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
+            p.quad(
+                [
+                    Point::new(center.x + (cs - sn) * r, center.y + (sn + cs) * r),
+                    Point::new(center.x - (cs + sn) * r, center.y + (cs - sn) * r),
+                    Point::new(center.x - (cs - sn) * r, center.y - (sn + cs) * r),
+                    Point::new(center.x + (cs + sn) * r, center.y - (cs - sn) * r),
+                ],
+                color,
+            );
+            p.disc(center, Fixed::ONE, Color::rgb(255, 255, 255));
+            continue;
+        }
+        full += 1;
+        // Shared faint halo + short trail so every bullet reads as glowing.
+        p.disc(
+            center,
+            r * Fixed::from_ratio(18, 10),
+            Color { a: 35, ..color },
+        );
+        p.line(
+            Point::new(
+                center.x - dir[0] * r * Fixed::from_ratio(22, 10),
+                center.y - dir[1] * r * Fixed::from_ratio(22, 10),
+            ),
+            center,
+            Color { a: 70, ..color },
+            r * Fixed::from_ratio(5, 10),
+        );
+        let perp = [-dir[1], dir[0]];
         match proj.style {
             ProjStyle::Fireball => {
                 // Tapering flame trail plus two embers.
@@ -673,6 +725,308 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                     Fixed::from_int(2),
                 );
             }
+            ProjStyle::Rice => {
+                // Rice grain: stretched along travel, white core.
+                let l = r * Fixed::from_ratio(26, 10);
+                let w = r * Fixed::from_ratio(8, 10);
+                p.quad(
+                    [
+                        Point::new(
+                            center.x + dir[0] * l + perp[0] * w,
+                            center.y + dir[1] * l + perp[1] * w,
+                        ),
+                        Point::new(
+                            center.x + dir[0] * l - perp[0] * w,
+                            center.y + dir[1] * l - perp[1] * w,
+                        ),
+                        Point::new(
+                            center.x - dir[0] * l - perp[0] * w,
+                            center.y - dir[1] * l - perp[1] * w,
+                        ),
+                        Point::new(
+                            center.x - dir[0] * l + perp[0] * w,
+                            center.y - dir[1] * l + perp[1] * w,
+                        ),
+                    ],
+                    color,
+                );
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(4, 10),
+                    Color::rgb(255, 255, 255),
+                );
+            }
+            ProjStyle::Kunai => {
+                // Kunai: diamond blade, grip and a ring tail.
+                let l = r * Fixed::from_ratio(18, 10);
+                p.quad(
+                    [
+                        Point::new(center.x + dir[0] * l, center.y + dir[1] * l),
+                        Point::new(
+                            center.x + perp[0] * r * Fixed::from_ratio(7, 10),
+                            center.y + perp[1] * r * Fixed::from_ratio(7, 10),
+                        ),
+                        Point::new(
+                            center.x - dir[0] * l * Fixed::from_ratio(4, 10),
+                            center.y - dir[1] * l * Fixed::from_ratio(4, 10),
+                        ),
+                        Point::new(
+                            center.x - perp[0] * r * Fixed::from_ratio(7, 10),
+                            center.y - perp[1] * r * Fixed::from_ratio(7, 10),
+                        ),
+                    ],
+                    color,
+                );
+                let back = Point::new(center.x - dir[0] * r * 2, center.y - dir[1] * r * 2);
+                p.line(center, back, color, Fixed::from_int(2));
+                p.ring(back, r * Fixed::from_ratio(5, 10), color, Fixed::ONE);
+            }
+            ProjStyle::Scale => {
+                // Scale: a crescent moon band, opening away from travel.
+                let a0 = Fixed::atan2(dir[1], dir[0]) * 180 / Fixed::PI + Fixed::from_int(35);
+                p.arc(
+                    center,
+                    r * Fixed::from_ratio(12, 10),
+                    a0,
+                    a0 + Fixed::from_int(252),
+                    color,
+                    r * Fixed::from_ratio(9, 10),
+                );
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(3, 10),
+                    Color::rgb(255, 255, 255),
+                );
+            }
+            ProjStyle::Star => {
+                // Star: four spinning spikes over a white core.
+                for i in 0..4i32 {
+                    let a = spin + Fixed::from_int(i * 90);
+                    let (sn, cs) = (Fixed::sin_rad(a), Fixed::cos_rad(a));
+                    p.line(
+                        Point::new(
+                            center.x - cs * r * Fixed::from_ratio(6, 10),
+                            center.y - sn * r * Fixed::from_ratio(6, 10),
+                        ),
+                        Point::new(
+                            center.x + cs * r * Fixed::from_ratio(22, 10),
+                            center.y + sn * r * Fixed::from_ratio(22, 10),
+                        ),
+                        color,
+                        Fixed::from_int(3),
+                    );
+                }
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(5, 10),
+                    Color::rgb(255, 255, 255),
+                );
+            }
+            ProjStyle::Heart => {
+                // Heart: two lobes over a point.
+                let o = r * Fixed::from_ratio(5, 10);
+                p.disc(
+                    Point::new(
+                        center.x + perp[0] * o - dir[0] * o,
+                        center.y + perp[1] * o - dir[1] * o,
+                    ),
+                    r * Fixed::from_ratio(7, 10),
+                    color,
+                );
+                p.disc(
+                    Point::new(
+                        center.x - perp[0] * o - dir[0] * o,
+                        center.y - perp[1] * o - dir[1] * o,
+                    ),
+                    r * Fixed::from_ratio(7, 10),
+                    color,
+                );
+                p.quad(
+                    [
+                        Point::new(center.x + perp[0] * r, center.y + perp[1] * r),
+                        Point::new(center.x - perp[0] * r, center.y - perp[1] * r),
+                        Point::new(
+                            center.x + dir[0] * r * Fixed::from_ratio(13, 10),
+                            center.y + dir[1] * r * Fixed::from_ratio(13, 10),
+                        ),
+                        Point::new(
+                            center.x + dir[0] * r * Fixed::from_ratio(13, 10),
+                            center.y + dir[1] * r * Fixed::from_ratio(13, 10),
+                        ),
+                    ],
+                    color,
+                );
+            }
+            ProjStyle::Butterfly => {
+                // Butterfly: two wings flapping on the life clock.
+                let flap = Fixed::from_ratio(4, 10)
+                    + Fixed::sin_rad(proj.life * 20).abs() * Fixed::from_ratio(8, 10);
+                for s in [-1i32, 1] {
+                    let wx = perp[0] * Fixed::from_int(s);
+                    let wy = perp[1] * Fixed::from_int(s);
+                    p.quad(
+                        [
+                            Point::new(center.x, center.y),
+                            Point::new(
+                                center.x + wx * r * Fixed::from_ratio(16, 10) + dir[0] * r * flap,
+                                center.y + wy * r * Fixed::from_ratio(16, 10) + dir[1] * r * flap,
+                            ),
+                            Point::new(
+                                center.x + wx * r * Fixed::from_ratio(12, 10) - dir[0] * r * flap,
+                                center.y + wy * r * Fixed::from_ratio(12, 10) - dir[1] * r * flap,
+                            ),
+                            Point::new(
+                                center.x + wx * r * Fixed::from_ratio(4, 10),
+                                center.y + wy * r * Fixed::from_ratio(4, 10),
+                            ),
+                        ],
+                        color,
+                    );
+                }
+                p.line(
+                    Point::new(center.x - dir[0] * r, center.y - dir[1] * r),
+                    Point::new(center.x + dir[0] * r, center.y + dir[1] * r),
+                    Color::rgb(255, 255, 255),
+                    Fixed::ONE,
+                );
+            }
+            ProjStyle::Ofuda => {
+                // Ofuda: a paper card with two character strokes.
+                let w = r * Fixed::from_ratio(9, 10);
+                let h = r * Fixed::from_ratio(16, 10);
+                let area = Rect::new(center.x - w, center.y - h, w * 2, h * 2);
+                p.fill(area, Color { a: 230, ..color }, Fixed::ONE);
+                p.border(area, Color::rgb(200, 60, 50), Fixed::ONE, Fixed::ONE);
+                p.line(
+                    Point::new(center.x, area.y + h * Fixed::from_ratio(4, 10)),
+                    Point::new(center.x, area.y + h * Fixed::from_ratio(16, 10)),
+                    Color::rgb(60, 40, 40),
+                    Fixed::ONE,
+                );
+                p.line(
+                    Point::new(center.x - w * Fixed::from_ratio(5, 10), center.y),
+                    Point::new(center.x + w * Fixed::from_ratio(5, 10), center.y),
+                    Color::rgb(60, 40, 40),
+                    Fixed::ONE,
+                );
+            }
+            ProjStyle::Magatama => {
+                // Magatama: comma head with a curved tapering tail.
+                p.disc(center, r, color);
+                p.quad(
+                    [
+                        Point::new(center.x + perp[0] * r, center.y + perp[1] * r),
+                        Point::new(
+                            center.x - dir[0] * r * Fixed::from_ratio(18, 10)
+                                + perp[0] * r * Fixed::from_ratio(6, 10),
+                            center.y - dir[1] * r * Fixed::from_ratio(18, 10)
+                                + perp[1] * r * Fixed::from_ratio(6, 10),
+                        ),
+                        Point::new(
+                            center.x - dir[0] * r * 2 - perp[0] * r * Fixed::from_ratio(2, 10),
+                            center.y - dir[1] * r * 2 - perp[1] * r * Fixed::from_ratio(2, 10),
+                        ),
+                        Point::new(
+                            center.x - perp[0] * r * Fixed::from_ratio(4, 10),
+                            center.y - perp[1] * r * Fixed::from_ratio(4, 10),
+                        ),
+                    ],
+                    color,
+                );
+                p.disc(
+                    Point::new(
+                        center.x + dir[0] * r * Fixed::from_ratio(3, 10),
+                        center.y + dir[1] * r * Fixed::from_ratio(3, 10),
+                    ),
+                    r * Fixed::from_ratio(3, 10),
+                    Color::rgb(255, 255, 255),
+                );
+            }
+            ProjStyle::Needle => {
+                // Needle: a thin long shaft with a bright eye.
+                let l = r * Fixed::from_ratio(35, 10);
+                p.line(
+                    Point::new(center.x - dir[0] * l, center.y - dir[1] * l),
+                    Point::new(center.x + dir[0] * l, center.y + dir[1] * l),
+                    color,
+                    Fixed::from_ratio(3, 2),
+                );
+                p.disc(center, Fixed::from_ratio(3, 2), Color::rgb(255, 255, 255));
+            }
+            ProjStyle::Ring => {
+                // Ring bullet: hollow band with an inner white lip.
+                p.ring(center, r, color, r * Fixed::from_ratio(5, 10));
+                p.ring(
+                    center,
+                    r * Fixed::from_ratio(6, 10),
+                    Color::rgba(255, 255, 255, 120),
+                    Fixed::ONE,
+                );
+            }
+            ProjStyle::BigOrb => {
+                // Big orb: pulsing sphere, white core, extra halo.
+                let pulse = Fixed::ONE + Fixed::sin_rad(proj.life * 8) * Fixed::from_ratio(12, 100);
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(24, 10),
+                    Color { a: 40, ..color },
+                );
+                p.disc(center, r * pulse, color);
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(45, 100),
+                    Color::rgb(255, 255, 255),
+                );
+            }
+            ProjStyle::Laser => {
+                // Straight laser: glowing strip with a bright core, width pulses.
+                // ASSUMED future field `proj.len`; until the sim lands, length
+                // derives from speed (12% of a second of travel).
+                let speed = (proj.vx * proj.vx + proj.vy * proj.vy).sqrt();
+                let l = speed * Fixed::from_ratio(12, 100);
+                let w =
+                    r * (Fixed::ONE + Fixed::sin_rad(proj.life * 30) * Fixed::from_ratio(3, 10));
+                let a = Point::new(center.x - dir[0] * l, center.y - dir[1] * l);
+                let b = Point::new(center.x + dir[0] * l, center.y + dir[1] * l);
+                p.line(a, b, Color { a: 60, ..color }, w * 2);
+                p.line(a, b, Color { a: 160, ..color }, w);
+                p.line(
+                    a,
+                    b,
+                    Color::rgba(255, 255, 255, 220),
+                    w * Fixed::from_ratio(4, 10),
+                );
+                p.disc(b, w, Color { a: 160, ..color });
+            }
+            ProjStyle::CurveLaser => {
+                // Curve laser: polyline band. ASSUMED future field
+                // `proj.path: [(Fixed, Fixed); 8]` + `path_n`; until then the
+                // curve is synthesised as a sine sweep across the travel axis.
+                let l = fixed(60.0);
+                let mut prev = center;
+                for i in 1..=6i32 {
+                    let f = Fixed::from_int(i) / 6;
+                    let side =
+                        Fixed::sin_rad(spin + f * Fixed::PI * 2) * r * Fixed::from_ratio(15, 10);
+                    let pt = Point::new(
+                        center.x + dir[0] * l * (f * 2 - Fixed::ONE) + perp[0] * side,
+                        center.y + dir[1] * l * (f * 2 - Fixed::ONE) + perp[1] * side,
+                    );
+                    p.line(
+                        prev,
+                        pt,
+                        Color { a: 60, ..color },
+                        r * Fixed::from_ratio(14, 10),
+                    );
+                    p.line(
+                        prev,
+                        pt,
+                        Color { a: 180, ..color },
+                        r * Fixed::from_ratio(6, 10),
+                    );
+                    prev = pt;
+                }
+            }
             ProjStyle::Arrow => {
                 // Shaft plus head, aligned with travel.
                 let len = r * 3;
@@ -1122,6 +1476,94 @@ fn statuses(
                 Point::new(center.x + f * r * Fixed::from_ratio(5, 10), center.y - r),
                 Fixed::from_int(2),
                 Color::rgba(255, 150, 60, 180),
+            );
+        }
+    }
+}
+
+/// Boss spell-card circle: concentric bands, radial ticks, a rotating polygon
+/// and radial light bars under the boss; fades out with the phase announcement.
+fn spells(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    fx: &crate::view::arena::Fx,
+) {
+    for (kind, phase, t) in fx.spells() {
+        let Some(boss) = sim.enemies.iter().find(|e| e.alive && e.kind == kind) else {
+            continue;
+        };
+        let base = [fixed(boss.x), Fixed::ZERO, fixed(boss.y)];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(60 + i32::from(phase) * 10));
+        let alpha = (t * 200).to_int().clamp(0, 255) as u8;
+        let color = Color::rgba(220, 120, 240, alpha);
+        let rot = (Fixed::ONE - t) * 6 + Fixed::from_int(i32::from(phase));
+        for f in [100i32, 72, 45] {
+            p.soft_ring(
+                center,
+                r * Fixed::from_int(f) / 100,
+                color,
+                Fixed::from_int(3) * t + Fixed::ONE,
+            );
+        }
+        for i in 0..12i32 {
+            let a = rot * Fixed::from_ratio(5, 10) + Fixed::from_int(i * 30);
+            let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
+            p.line(
+                Point::new(
+                    center.x + cs * r * Fixed::from_ratio(9, 10),
+                    center.y + sn * r * Fixed::from_ratio(9, 10),
+                ),
+                Point::new(center.x + cs * r, center.y + sn * r),
+                color,
+                Fixed::from_int(2),
+            );
+        }
+        let mut prev = Point::new(
+            center.x + Fixed::cos_rad(rot) * r * Fixed::from_ratio(6, 10),
+            center.y + Fixed::sin_rad(rot) * r * Fixed::from_ratio(6, 10),
+        );
+        for i in 1..=6i32 {
+            let a = rot + Fixed::from_int(i) * Fixed::PI / 3;
+            let pt = Point::new(
+                center.x + Fixed::cos_rad(a) * r * Fixed::from_ratio(6, 10),
+                center.y + Fixed::sin_rad(a) * r * Fixed::from_ratio(6, 10),
+            );
+            p.line(
+                prev,
+                pt,
+                Color {
+                    a: alpha,
+                    ..Color::rgb(255, 200, 255)
+                },
+                Fixed::from_int(2),
+            );
+            prev = pt;
+        }
+        for i in 0..8i32 {
+            let a = rot * Fixed::from_ratio(3, 10) + Fixed::from_int(i * 45);
+            let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
+            p.line(
+                Point::new(
+                    center.x + cs * r * Fixed::from_ratio(2, 10),
+                    center.y + sn * r * Fixed::from_ratio(2, 10),
+                ),
+                Point::new(
+                    center.x + cs * r * Fixed::from_ratio(13, 10),
+                    center.y + sn * r * Fixed::from_ratio(13, 10),
+                ),
+                Color {
+                    a: alpha / 2,
+                    ..Color::rgb(255, 170, 255)
+                },
+                Fixed::from_int(4) * t + Fixed::ONE,
             );
         }
     }
