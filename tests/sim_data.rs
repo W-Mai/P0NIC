@@ -259,3 +259,32 @@ fn meme_round2_gear() {
         assert!(!id.def().desc.0.is_empty() && !id.def().desc.1.is_empty());
     }
 }
+
+/// The pools that skip the unlock-weighted pick — a hero's starting weapons
+/// and the early-wave draw — must hold nothing a fresh save has locked, or a
+/// lock would leak straight into the first runs.
+#[test]
+fn early_pools_and_start_weapons_are_never_gated() {
+    use potato_bro::data::{UnlockRule, item_unlock, weapon_unlock};
+
+    for character in CharacterId::ALL {
+        for weapon in character.def().start_weapons {
+            assert!(
+                matches!(weapon_unlock(*weapon), UnlockRule::Always),
+                "{character:?} starts with gated weapon {weapon:?}"
+            );
+        }
+    }
+    for item in &ItemId::ALL[..36] {
+        assert!(
+            matches!(item_unlock(*item), UnlockRule::Always),
+            "early pool holds gated item {item:?}"
+        );
+    }
+    for weapon in &WeaponId::ALL[..24] {
+        assert!(
+            matches!(weapon_unlock(*weapon), UnlockRule::Always),
+            "early pool holds gated weapon {weapon:?}"
+        );
+    }
+}

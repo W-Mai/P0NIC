@@ -20,7 +20,9 @@ use crate::sim::{MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, Upgrad
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
 
-const RUN_SEED: u64 = 0x504F_5441_544F_4252;
+/// Seed a run falls back to when the caller pins none. A pinned seed replays
+/// exactly; an unpinned run takes a fresh one (see `Game::next_seed`).
+pub const DEFAULT_RUN_SEED: u64 = 0x504F_5441_544F_4252;
 const MAX_ITEMS: usize = 64;
 /// Fixed number of sprite-stack stage members the arena may show at once.
 pub const STAGE_CAPACITY: usize = 192;
@@ -232,9 +234,11 @@ pub struct Game {
     pub selected_weapon: WeaponId,
     #[observe]
     pub danger: u8,
-    /// RNG seed the next run starts from. Fixed by default so a replay is
-    /// reproducible; tests set it to play other seeds.
+    /// RNG seed the next run starts from. Fresh on every run until a caller
+    /// pins one with `set_run_seed`; a pinned seed replays exactly.
     pub run_seed: u64,
+    /// Whether `run_seed` was pinned and must not be replaced.
+    seed_pinned: bool,
     #[observe]
     pub hud: HudView,
     #[observe]
@@ -280,7 +284,7 @@ impl Game {
             character: selected_character,
             weapon: selected_weapon,
             danger: 0,
-            seed: RUN_SEED,
+            seed: DEFAULT_RUN_SEED,
         });
         // The collection screens read the live meta on the title screen, so the
         // save's snapshot has to be in place before the first paint — starting
@@ -306,7 +310,8 @@ impl Game {
             selected_character,
             selected_weapon,
             danger: 0,
-            run_seed: RUN_SEED,
+            run_seed: DEFAULT_RUN_SEED,
+            seed_pinned: false,
             hud: HudView::default(),
             choices: [ChoiceView::default(); 4],
             offers: [OfferView::default(); 4],
@@ -622,11 +627,12 @@ impl Game {
     }
 
     pub fn start_run(&mut self) {
+        let seed = self.next_seed();
         self.sim = Sim::new(RunConfig {
             character: self.selected_character,
             weapon: self.selected_weapon,
             danger: self.danger,
-            seed: self.run_seed,
+            seed,
         });
         let meta = self
             .save
@@ -723,7 +729,24 @@ impl Game {
         self.save.set_lang(lang as u8);
     }
 
+    /// Whether the save lets this hero be played.
+    pub fn character_unlocked(&self, character: CharacterId) -> bool {
+        self.sim.meta.char_unlocked(character)
+    }
+
+    /// Replace the progression snapshot: the live one the collection screens
+    /// read and the bytes the next run starts from.
+    pub fn set_meta(&mut self, meta: MetaState) {
+        self.save.update(|s| s.meta_bytes = meta.encode());
+        self.sim.set_meta(meta);
+    }
+
+    /// Take a hero. A locked one is refused, so every path that can land on a
+    /// card — tap, digit, arrow — ends on a hero the player may play.
     pub fn select_character(&mut self, character: CharacterId) {
+        if !self.character_unlocked(character) {
+            return;
+        }
         self.selected_character = character;
         let pool = character.def().start_weapons;
         if !pool.contains(&self.selected_weapon) {
@@ -739,9 +762,16 @@ impl Game {
         self.danger = danger.min(5);
     }
 
-    /// Seed the next run starts from; the run in progress keeps its own.
+    /// Pin the seed the next run starts from; the run in progress keeps its
+    /// own. Every run after it replays the same until the pin is lifted.
     pub fn set_run_seed(&mut self, seed: u64) {
         self.run_seed = seed;
+        self.seed_pinned = true;
+    }
+
+    /// Lift the pin: runs take a fresh seed again.
+    pub fn unpin_run_seed(&mut self) {
+        self.seed_pinned = false;
     }
 
     pub fn abandon(&mut self) {
@@ -786,7 +816,11 @@ impl Game {
     pub fn confirm(&mut self) {
         match self.screen {
             Screen::Title => self.screen = Screen::CharSelect,
-            Screen::CharSelect => self.screen = Screen::WeaponSelect,
+            Screen::CharSelect => {
+                if self.character_unlocked(self.selected_character) {
+                    self.screen = Screen::WeaponSelect;
+                }
+            }
             Screen::WeaponSelect => self.start_run(),
             Screen::Arena => {
                 if self.paused {
@@ -799,8 +833,11 @@ impl Game {
         }
     }
 
-    /// Move the character selection `step` cards through the roster, clamped
-    /// at both ends: the grid does not wrap.
+    /// Move the character selection `step` cards through the roster: one card
+    /// across, or one row up or down. Left and right run along the roster and
+    /// stop at its ends; up and down stay in their column and do nothing past
+    /// the first or last row. Locked heroes are skipped, so the arrows always
+    /// land somewhere playable.
     fn char_select_step(&mut self, step: isize) {
         let Some(index) = CharacterId::ALL
             .iter()
@@ -809,45 +846,32 @@ impl Game {
             return;
         };
         let last = CharacterId::ALL.len() as isize - 1;
-        let next = (index as isize + step).clamp(0, last) as usize;
-        if next == index {
-            return;
+        let target = index as isize + step;
+        let mut next = if step.abs() > 1 {
+            if target < 0 || target > last {
+                return;
+            }
+            target
+        } else {
+            target.clamp(0, last)
+        };
+        while !self.character_unlocked(CharacterId::ALL[next as usize]) {
+            next += step.signum();
+            if next < 0 || next > last {
+                return;
+            }
         }
-        if let Some(&character) = CharacterId::ALL.get(next) {
-            self.select_character(character);
-            self.cues.push(crate::audio::UI_MOVE);
-        }
+        self.select_character(CharacterId::ALL[next as usize]);
+        self.cues.push(crate::audio::UI_MOVE);
     }
 
-    /// Keyboard selection. The selection screens raise `UI_MOVE` here only: their
-    /// tap handlers drive `select_character` / `select_weapon` directly and the
-    /// title / results taps queue their own cues.
+    /// Keyboard selection. The selection screens raise `UI_MOVE` here only
+    /// when the choice actually moved: their tap handlers drive
+    /// `select_character` / `select_weapon` directly and the title / results
+    /// taps queue their own cues.
     fn key_select(&mut self, index: usize) {
-        let selecting = matches!(self.screen, Screen::CharSelect | Screen::WeaponSelect);
-        self.choose_index(index);
-        if selecting {
+        if self.choose_index(index) {
             self.cues.push(crate::audio::UI_MOVE);
-        }
-    }
-
-    fn choose_index(&mut self, index: usize) {
-        match self.screen {
-            Screen::CharSelect => {
-                if let Some(&character) = CharacterId::ALL.get(index) {
-                    self.select_character(character);
-                }
-            }
-            Screen::WeaponSelect => {
-                if let Some(&weapon) = self.selected_character.def().start_weapons.get(index) {
-                    self.select_weapon(weapon);
-                }
-            }
-            Screen::Arena => match self.sim.phase {
-                Phase::LevelUp => self.choose_upgrade(index),
-                Phase::Shop => self.buy(index),
-                _ => {}
-            },
-            _ => {}
         }
     }
 
@@ -965,6 +989,61 @@ impl Game {
                 def: inst.def,
                 tier: inst.tier,
             });
+        }
+    }
+}
+
+// Helpers that hand a value back. The `#[model]` block above wraps every
+// method on the handle and returns unit, so anything with a return value lives
+// here.
+impl Game {
+    /// The seed this run starts from. Unpinned, it is the clock mixed with the
+    /// last seed, so the shop and the drops differ from run to run; never
+    /// zero, which xorshift cannot leave.
+    fn next_seed(&mut self) -> u64 {
+        if self.seed_pinned {
+            return self.run_seed.max(1);
+        }
+        let seed = (clock_now_ns() ^ self.run_seed.rotate_left(23)).max(1);
+        self.run_seed = seed
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(0xD1B5_4A32_D192_ED03);
+        seed
+    }
+
+    /// Take the `index`-th choice on the current screen. `true` when a
+    /// selection screen's choice moved.
+    fn choose_index(&mut self, index: usize) -> bool {
+        match self.screen {
+            Screen::CharSelect => {
+                let Some(&character) = CharacterId::ALL.get(index) else {
+                    return false;
+                };
+                if character == self.selected_character || !self.character_unlocked(character) {
+                    return false;
+                }
+                self.select_character(character);
+                true
+            }
+            Screen::WeaponSelect => {
+                let Some(&weapon) = self.selected_character.def().start_weapons.get(index) else {
+                    return false;
+                };
+                if weapon == self.selected_weapon {
+                    return false;
+                }
+                self.select_weapon(weapon);
+                true
+            }
+            Screen::Arena => {
+                match self.sim.phase {
+                    Phase::LevelUp => self.choose_upgrade(index),
+                    Phase::Shop => self.buy(index),
+                    _ => {}
+                }
+                false
+            }
+            _ => false,
         }
     }
 }

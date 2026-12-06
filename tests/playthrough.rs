@@ -11,7 +11,7 @@ use mirui::surface::InputEvent;
 use mirui::types::Fixed;
 use potato_bro::data::{CharacterId, WeaponId};
 use potato_bro::install;
-use potato_bro::model::{Autoplay, GameHandle, Screen};
+use potato_bro::model::{Autoplay, DEFAULT_RUN_SEED, GameHandle, Screen};
 use potato_bro::sim::Phase;
 
 const STEP_MS: u64 = 33;
@@ -225,6 +225,7 @@ fn autoplay_run_reaches_the_results_screen() {
     let mut app = App::headless(64, 36);
     let game = install(&mut app);
     game.select_weapon(WeaponId::Missile);
+    game.set_run_seed(DEFAULT_RUN_SEED);
     game.start_run();
     game.set_autoplay(Autoplay::All);
 
@@ -249,6 +250,32 @@ fn autoplay_run_reaches_the_results_screen() {
     );
 }
 
+/// Left unpinned, every run takes a fresh seed, so two runs in a row do not
+/// replay the same shop and drops; a pinned seed does replay.
+#[test]
+fn each_unpinned_run_takes_a_fresh_seed() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(64, 36);
+    let game = install(&mut app);
+    game.start_run();
+    let first = game.read(|state| state.run_seed);
+    game.start_run();
+    let second = game.read(|state| state.run_seed);
+    assert_ne!(first, second, "two unpinned runs share a seed");
+    assert!(first != 0 && second != 0, "xorshift cannot leave zero");
+
+    game.set_run_seed(DEFAULT_RUN_SEED);
+    game.start_run();
+    assert_eq!(game.read(|state| state.run_seed), DEFAULT_RUN_SEED);
+    game.start_run();
+    assert_eq!(
+        game.read(|state| state.run_seed),
+        DEFAULT_RUN_SEED,
+        "a pinned seed must replay"
+    );
+}
+
 /// App-level full runs: every tick goes through the real frame pipeline, which
 /// costs minutes in a debug build. Run with
 /// `cargo test --release --test playthrough -- --ignored --nocapture`.
@@ -268,9 +295,7 @@ fn autoplay_completes_a_full_run() {
         press(&mut app, PhysicalKey::Enter);
         press(&mut app, PhysicalKey::Enter);
         press(&mut app, PhysicalKey::Digit3);
-        if let Some(seed) = seed {
-            game.set_run_seed(seed);
-        }
+        game.set_run_seed(seed.unwrap_or(DEFAULT_RUN_SEED));
         press(&mut app, PhysicalKey::Enter);
         assert_eq!(game.screen(), Screen::Arena);
         game.set_autoplay(Autoplay::All);
