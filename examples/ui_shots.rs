@@ -24,13 +24,19 @@ use potato_bro::sim::{
     AiState, Enemy, ItemInst, Phase, Pickup, PickupKind, ProjStyle, Projectile, SimEvent,
     WeaponInst,
 };
+use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 26] = [
+const SCENES: [&str; 31] = [
     "title",
     "title_records",
     "title_hover",
+    "codex_items",
+    "codex_weapons",
+    "codex_enemies",
+    "codex_heroes",
+    "achievements",
     "charselect",
     "charselect_alt",
     "charselect_hover",
@@ -133,6 +139,20 @@ fn drive<B: Surface, F: RendererFactory<B>>(
 ) {
     match scene {
         "title" => {}
+        "codex_items" | "codex_weapons" | "codex_enemies" | "codex_heroes" | "achievements" => {
+            // Open the collection screen on its tab. The signal is shared with
+            // the title's two entries, so this is what a tap there does.
+            let tab = match scene {
+                "codex_weapons" => 1,
+                "codex_enemies" => 2,
+                "codex_heroes" => 3,
+                _ => 0,
+            };
+            meta_ui().update(|state| {
+                state.show(scene == "achievements");
+                state.tab = tab;
+            });
+        }
         "title_records" => {
             // Seed a few finished runs so the records panel has something to show.
             game.update(|state| {

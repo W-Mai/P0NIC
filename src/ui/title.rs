@@ -10,6 +10,7 @@
 
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
+use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
 use mirui::ui::widgets::{ProgressBar, Text};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
@@ -20,11 +21,12 @@ use crate::i18n::{self, Lang};
 use crate::model::{Game, Screen};
 use crate::save::Save;
 use crate::theme;
+use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap_on_primary,
-    line_box, pad, pick, ratio,
+    CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap,
+    key_cap_on_primary, line_box, pad, pick, ratio,
 };
 use crate::view::menu::menu_stage;
 
@@ -35,6 +37,12 @@ const SEGMENT_W: i32 = 96;
 const SEGMENT_GAP: i32 = 3;
 /// Room above the logo's letters for their wave and hop, in pixels.
 const LOGO_HEADROOM: i32 = 8;
+
+/// The two collection screens the title opens, and the key that opens each.
+const CODEX_ENTRY: Phrase = Phrase::new("Codex", "图鉴");
+const ACHIEVEMENTS_ENTRY: Phrase = Phrase::new("Achievements", "成就");
+const CODEX_KEY: &str = "C";
+const ACHIEVEMENTS_KEY: &str = "A";
 
 const LOGO_ZH: [&str; 4] = ["土", "豆", "兄", "弟"];
 const LOGO_EN: [&str; 10] = ["P", "O", "T", "A", "T", "O", " ", "B", "R", "O"];
@@ -51,7 +59,7 @@ fn logo(lang: Lang) -> &'static [&'static str] {
 pub fn title(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Title },
+            visible: ${ game.screen() == Screen::Title && !meta_ui().get().open },
             width: Dimension::FULL,
             height: Dimension::FULL
         ) {
@@ -63,7 +71,7 @@ pub fn title(game: model!(Game)) -> Entity {
                 height: Dimension::FULL
             ) [
                 Backdrop { glow: true, game: game.clone() },
-            ]
+            ] on Key(move |key: &Key| title_key(key))
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -184,6 +192,55 @@ fn hero(game: model!(Game)) -> Entity {
                     }
                 }
             }
+            Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                meta_entry (game.clone(), false, CODEX_ENTRY, CODEX_KEY)
+                meta_entry (game.clone(), true, ACHIEVEMENTS_ENTRY, ACHIEVEMENTS_KEY)
+            }
+        }
+    }
+}
+
+/// The title's two collection shortcuts. Returns `true` so the press is
+/// consumed rather than reaching the game's own key handling.
+fn title_key(key: &Key) -> bool {
+    if !key.pressed || key.repeat == Some(true) {
+        return false;
+    }
+    let Some(physical) = key.physical else {
+        return false;
+    };
+    match physical {
+        PhysicalKey::KeyC => meta_ui().update(|state| state.show(false)),
+        PhysicalKey::KeyA => meta_ui().update(|state| state.show(true)),
+        _ => return false,
+    }
+    true
+}
+
+/// One collection entry: a quiet plate with the key that opens it.
+#[compose]
+fn meta_entry(game: model!(Game), achievements: bool, label: Phrase, key: &'static str) -> Entity {
+    ui! {
+        View (
+            height: Dimension::px(24),
+            padding: (Dimension::px(10), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            gap: theme::GAP_XS
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|state| state.show(achievements));
+        } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ label }
+            )
+            key_cap (key)
         }
     }
 }
