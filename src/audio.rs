@@ -64,6 +64,13 @@ pub const SHOP_LEAD: CueId = CueId::new(52);
 pub const SHOP_DRUMS: CueId = CueId::new(53);
 pub const RESULTS_WIN: CueId = CueId::new(60);
 pub const RESULTS_LOSE: CueId = CueId::new(61);
+/// The achievement phrase. Its score loops so the mixer protects its voice.
+pub const ACHIEVEMENT: CueId = CueId::new(62);
+pub const GRAZE_D: CueId = CueId::new(70);
+pub const GRAZE_E: CueId = CueId::new(71);
+pub const GRAZE_G: CueId = CueId::new(72);
+pub const GRAZE_A: CueId = CueId::new(73);
+pub const GRAZE_B: CueId = CueId::new(74);
 
 /// Ids 1 to 18: the effects and the single loop the original bank held.
 const LEGACY_IDS: [u16; 18] = [
@@ -122,6 +129,11 @@ pub fn synth_bank() -> &'static AudioBank {
 
 /// Maps a simulation event to the cue it should play, if any.
 pub fn cue_for(event: &SimEvent) -> Option<CueId> {
+    cue_at(event, now_ms())
+}
+
+/// `cue_for` at an explicit time, for the throttled cues.
+fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
     Some(match event {
         SimEvent::WaveStarted { .. } => WAVE_START,
         // Clearing the last wave is the only victory the simulation announces.
@@ -141,7 +153,96 @@ pub fn cue_for(event: &SimEvent) -> Option<CueId> {
         SimEvent::PlayerHit { .. } => PLAYER_HURT,
         SimEvent::PlayerDied => PLAYER_DEATH,
         SimEvent::BossSpawned { .. } => BOSS_SPAWN,
+        SimEvent::AchievementUnlocked { .. } => {
+            ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
+            ACHIEVEMENT
+        }
+        // A graze arrives several times a frame in a dense pattern, so it
+        // goes through the gate.
+        SimEvent::Graze { .. } => return graze_cue(now_ms),
         _ => return None,
+    })
+}
+
+fn now_ms() -> u64 {
+    mirui::core::time::clock_now_ns() / 1_000_000
+}
+
+/// The achievement phrase's loop length.
+pub const ACHIEVEMENT_MS: u64 = 1_300;
+/// The phrase ends 60 ms before the loop point and the director stops it in
+/// the middle of that gap, before the loop can restart.
+const ACHIEVEMENT_STOP_MS: u64 = ACHIEVEMENT_MS - 30;
+
+thread_local! {
+    static ACHIEVEMENT_STOP_AT: Cell<u64> = const { Cell::new(0) };
+}
+
+/// True once an achievement phrase has run its course and should be stopped.
+pub(super) fn achievement_due(now_ms: u64) -> bool {
+    ACHIEVEMENT_STOP_AT.with(|stop_at| {
+        let due = stop_at.get() != 0 && now_ms >= stop_at.get();
+        if due {
+            stop_at.set(0);
+        }
+        due
+    })
+}
+
+/// The graze cues, in the order the gate picks from.
+pub const GRAZE_CUES: [CueId; 5] = [GRAZE_D, GRAZE_E, GRAZE_G, GRAZE_A, GRAZE_B];
+/// Graze: no two cues closer together than this.
+pub const GRAZE_MIN_INTERVAL_MS: u64 = 80;
+/// Graze: never more than this many sounding at once.
+pub const GRAZE_MAX_VOICES: usize = 2;
+/// How long one graze cue sounds, which is what the voice cap counts.
+pub const GRAZE_LENGTH_MS: u64 = 76;
+
+/// Which grazes may sound: when the last one was raised, when each of the
+/// last ones ends, and the xorshift state that picks the pitch.
+#[derive(Clone, Copy)]
+struct GrazeGate {
+    last: Option<u64>,
+    ends: [u64; GRAZE_MAX_VOICES],
+    slot: usize,
+    rng: u32,
+}
+
+thread_local! {
+    static GRAZE: Cell<GrazeGate> = const {
+        Cell::new(GrazeGate {
+            last: None,
+            ends: [0; GRAZE_MAX_VOICES],
+            slot: 0,
+            rng: 0x9e37_79b9,
+        })
+    };
+}
+
+/// The graze cue to raise at `now_ms`, or `None` while the last one is too
+/// recent or both graze voices are still sounding.
+fn graze_cue(now_ms: u64) -> Option<CueId> {
+    GRAZE.with(|cell| {
+        let mut gate = cell.get();
+        if gate
+            .last
+            .is_some_and(|last| now_ms.saturating_sub(last) < GRAZE_MIN_INTERVAL_MS)
+        {
+            return None;
+        }
+        let slot = gate.slot % GRAZE_MAX_VOICES;
+        if gate.ends[slot] > now_ms {
+            return None;
+        }
+        gate.rng ^= gate.rng << 13;
+        gate.rng ^= gate.rng >> 17;
+        gate.rng ^= gate.rng << 5;
+        let pitch = (gate.rng >> 16) as usize % GRAZE_CUES.len();
+        gate.ends[slot] = now_ms + GRAZE_LENGTH_MS;
+        gate.slot = gate.slot.wrapping_add(1);
+        gate.last = Some(now_ms);
+        cell.set(gate);
+        Some(GRAZE_CUES[pitch])
     })
 }
 

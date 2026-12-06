@@ -11,9 +11,10 @@ use mirui::audio::{AudioCue, NoteEvent, Score, Waveform};
 
 use super::score::{MS, note};
 use super::{
-    BOSS_DEATH, BOSS_SPAWN, CRIT, ENEMY_DEATH, LEVEL_UP, LOW_HP, MELEE_HIT, PICKUP, PLAYER_DEATH,
-    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, SHOP_BUY, SHOP_REROLL, SHOP_SELL,
-    UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START,
+    ACHIEVEMENT, BOSS_DEATH, BOSS_SPAWN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E,
+    GRAZE_G, LEVEL_UP, LOW_HP, MELEE_HIT, PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT,
+    RESULTS_LOSE, RESULTS_WIN, SHOP_BUY, SHOP_REROLL, SHOP_SELL, UI_CONFIRM, UI_MOVE, VICTORY,
+    WAVE_START,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -207,6 +208,46 @@ static RESULTS_LOSE_NOTES: [NoteEvent; 10] = [
     note(3440, 260, 45, 20, Waveform::Sine),
 ];
 
+/// Achievement: an A major arpeggio up to the high E, a quick roll of the
+/// chord, a held top note, a square sparkle and a low echo. The key and the
+/// roll keep it apart from the level-up arpeggio and the two fanfares.
+///
+/// The score loops, with the phrase ending 60 ms before the loop point. The
+/// mixer never takes a looping voice for a hit or a graze, so the phrase is
+/// not cut short in a busy fight; the director stops it in the gap.
+static ACHIEVEMENT_NOTES: [NoteEvent; 12] = [
+    note(0, 75, 69, 44, Waveform::Triangle),
+    note(75, 75, 73, 44, Waveform::Triangle),
+    note(150, 75, 76, 46, Waveform::Triangle),
+    note(225, 75, 81, 48, Waveform::Triangle),
+    note(300, 75, 85, 50, Waveform::Triangle),
+    note(375, 75, 88, 52, Waveform::Triangle),
+    note(450, 50, 81, 40, Waveform::Triangle),
+    note(500, 50, 85, 42, Waveform::Triangle),
+    note(550, 50, 88, 44, Waveform::Triangle),
+    note(600, 400, 93, 52, Waveform::Triangle),
+    note(1000, 90, 100, 18, Waveform::Square),
+    note(1090, 150, 81, 14, Waveform::Sine),
+];
+
+/// One graze: a very short high sine and a softer tail on the same pitch.
+/// It sits above the music and under a hit.
+const fn graze(pitch: u8) -> [NoteEvent; 2] {
+    [
+        note(0, 36, pitch, 30, Waveform::Sine),
+        note(36, 40, pitch, 16, Waveform::Triangle),
+    ]
+}
+
+/// The graze pitches: the E minor pentatonic in the seventh octave. The gate
+/// steps through them at random, so a stream of grazes sparkles instead of
+/// repeating one note.
+static GRAZE_D_NOTES: [NoteEvent; 2] = graze(98);
+static GRAZE_E_NOTES: [NoteEvent; 2] = graze(100);
+static GRAZE_G_NOTES: [NoteEvent; 2] = graze(103);
+static GRAZE_A_NOTES: [NoteEvent; 2] = graze(105);
+static GRAZE_B_NOTES: [NoteEvent; 2] = graze(107);
+
 /// Every effect cue, in id order.
 pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(UI_MOVE, Score::new(MS, 42, false, &UI_MOVE_NOTES)),
@@ -235,4 +276,10 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
         RESULTS_LOSE,
         Score::new(MS, 3700, false, &RESULTS_LOSE_NOTES),
     ),
+    AudioCue::new(ACHIEVEMENT, Score::new(MS, 1300, true, &ACHIEVEMENT_NOTES)),
+    AudioCue::new(GRAZE_D, Score::new(MS, 76, false, &GRAZE_D_NOTES)),
+    AudioCue::new(GRAZE_E, Score::new(MS, 76, false, &GRAZE_E_NOTES)),
+    AudioCue::new(GRAZE_G, Score::new(MS, 76, false, &GRAZE_G_NOTES)),
+    AudioCue::new(GRAZE_A, Score::new(MS, 76, false, &GRAZE_A_NOTES)),
+    AudioCue::new(GRAZE_B, Score::new(MS, 76, false, &GRAZE_B_NOTES)),
 ];

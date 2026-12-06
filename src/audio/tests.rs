@@ -257,11 +257,11 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    assert_eq!(bank.cues().len(), 37);
+    assert_eq!(bank.cues().len(), 43);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 37, "two cues share an id");
+    assert_eq!(ids.len(), 43, "two cues share an id");
     for cue in bank.cues() {
         let score = &cue.score;
         assert!(score.ticks_per_second > 0 && score.length_ticks > 0);
@@ -342,7 +342,7 @@ fn effects_keep_headroom_and_layer_their_timbres() {
             cue.id
         );
     }
-    assert_eq!(count, 20);
+    assert_eq!(count, 25);
 }
 
 #[test]
@@ -376,6 +376,20 @@ fn the_loudness_order_follows_the_mix() {
             level(quiet)
         );
     }
+    // A graze is a light sparkle under a hit.
+    for cue in GRAZE_CUES {
+        assert!(
+            hit > level(cue) + 2.0,
+            "{cue:?} at {:.1} dBA is too close to a hit at {hit:.1}",
+            level(cue)
+        );
+    }
+    // The achievement phrase stands with the rewards, above the frequent cues.
+    let achievement = level(ACHIEVEMENT);
+    assert!(
+        achievement > level(PICKUP) + 2.0 && achievement > level(SHOP_BUY) + 1.5,
+        "the achievement at {achievement:.1} dBA does not stand out"
+    );
     // The cursor tick is the quietest thing in the game.
     for cue in effects() {
         if cue.id != UI_MOVE {
@@ -433,9 +447,14 @@ fn a_scene_is_the_sum_of_its_parts() {
 
 #[test]
 fn loops_are_whole_beats_and_end_before_they_wrap() {
+    let mut checked = 0;
     for cue in loops() {
         let score = &cue.score;
-        let (length, beat) = loop_of(cue.id.get()).expect("a looping cue belongs to a scene");
+        // The achievement phrase loops too, but it is no scene's music and
+        // has its own test.
+        let Some((length, beat)) = loop_of(cue.id.get()) else {
+            continue;
+        };
         assert_eq!(score.length_ticks, length);
         assert_eq!(length % beat, 0, "{:?} is not whole beats", cue.id);
         for rate in [22_050_u32, 44_100, 48_000] {
@@ -453,7 +472,9 @@ fn loops_are_whole_beats_and_end_before_they_wrap() {
                 cue.id
             );
         }
+        checked += 1;
     }
+    assert_eq!(checked, 17);
 }
 
 #[test]
@@ -488,7 +509,7 @@ fn loops_repeat_without_a_seam() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 17);
+    assert_eq!(checked, 18);
 }
 
 #[test]
@@ -793,6 +814,7 @@ fn events_map_to_the_cues_they_should() {
             },
             None,
         ),
+        (SimEvent::AchievementUnlocked { id: 3 }, Some(ACHIEVEMENT)),
     ];
     for (event, expected) in &cases {
         assert_eq!(cue_for(event), *expected, "{event:?}");
@@ -800,6 +822,9 @@ fn events_map_to_the_cues_they_should() {
             assert!(synth_bank().cue(*cue).is_some(), "{cue:?}");
         }
     }
+    // A graze goes through the gate: the first one of a fresh gate passes.
+    let graze = SimEvent::Graze { x: zero, y: zero };
+    assert!(cue_at(&graze, 1_000).is_some_and(|cue| GRAZE_CUES.contains(&cue)));
 }
 
 #[test]
@@ -991,6 +1016,186 @@ fn the_director_swaps_the_layers_when_the_scene_changes() {
                 .collect::<Vec<_>>()
         );
     }
+}
+
+#[test]
+fn the_achievement_phrase_rises_rolls_and_holds() {
+    let score = score_of(ACHIEVEMENT);
+    assert!(score.looping, "the mixer protects a looping voice");
+    let length_ms = u64::from(score.length_ticks) * 1_000 / u64::from(score.ticks_per_second);
+    assert!((1_000..=1_500).contains(&length_ms), "{length_ms} ms");
+    let pitches: Vec<u8> = score.notes.iter().map(|note| note.pitch).collect();
+    assert!(
+        pitches[..6].windows(2).all(|pair| pair[1] > pair[0]),
+        "the arpeggio does not rise: {pitches:?}"
+    );
+    assert!(
+        pitches[6..10].windows(2).all(|pair| pair[1] > pair[0]),
+        "the chord does not roll up: {pitches:?}"
+    );
+    assert!(
+        score.notes[9].duration_ticks >= 300,
+        "the top note does not hold"
+    );
+    // Three timbres: the triangle line, a square sparkle and a sine echo.
+    let mut waveforms: Vec<Waveform> = score.notes.iter().map(|note| note.waveform).collect();
+    waveforms.sort_by_key(|waveform| format!("{waveform:?}"));
+    waveforms.dedup();
+    assert_eq!(waveforms.len(), 3);
+    // The phrase ends inside the loop, with room for the director to stop it.
+    let last = score.notes.last().expect("notes");
+    assert!(
+        u32::from(last.start_ticks + last.duration_ticks) + 40 <= u32::from(score.length_ticks)
+    );
+    // It is not the level-up arpeggio or a fanfare: longer, and another key.
+    for other in [LEVEL_UP, VICTORY] {
+        assert!(score.length_ticks > score_of(other).length_ticks + 400);
+        assert_ne!(score.notes, score_of(other).notes);
+    }
+    // It renders inside the effect budget, and brighter than the level up.
+    let pcm = first_pass(ACHIEVEMENT);
+    let top = peak(&pcm);
+    assert!((1_500..12_000).contains(&top), "peaks at {top}");
+    assert!(centroid(&pcm) > centroid(&first_pass(LEVEL_UP)));
+}
+
+#[test]
+fn the_graze_ding_is_short_high_and_light() {
+    let mut pitches = Vec::new();
+    for cue in GRAZE_CUES {
+        let score = score_of(cue);
+        let length_ms = u64::from(score.length_ticks) * 1_000 / u64::from(score.ticks_per_second);
+        assert!(length_ms <= 100, "{cue:?} is {length_ms} ms");
+        assert!(
+            score.notes.iter().all(|note| note.pitch >= 96),
+            "{cue:?} is not high"
+        );
+        let pcm = first_pass(cue);
+        let top = peak(&pcm);
+        assert!((1_500..4_000).contains(&top), "{cue:?} peaks at {top}");
+        assert!(centroid(&pcm) > 2_000.0, "{cue:?} is not a ding");
+        assert!(energy_below(&pcm, 250.0) < 0.01, "{cue:?} has a low end");
+        pitches.push(score.notes[0].pitch);
+    }
+    pitches.sort_unstable();
+    pitches.dedup();
+    assert_eq!(pitches.len(), GRAZE_CUES.len(), "two grazes share a pitch");
+}
+
+#[test]
+fn the_graze_gate_throttles_a_bullet_storm() {
+    // Six hundred grazes in 2.4 seconds.
+    let mut raised: Vec<(u64, CueId)> = Vec::new();
+    for step in 0..600_u64 {
+        let now = step * 4;
+        if let Some(cue) = graze_cue(now) {
+            assert!(GRAZE_CUES.contains(&cue));
+            raised.push((now, cue));
+        }
+        let sounding = raised
+            .iter()
+            .filter(|(start, _)| now.saturating_sub(*start) < GRAZE_LENGTH_MS)
+            .count();
+        assert!(
+            sounding <= GRAZE_MAX_VOICES,
+            "{sounding} grazes sounding at {now} ms"
+        );
+    }
+    assert!(
+        raised
+            .windows(2)
+            .all(|pair| pair[1].0 - pair[0].0 >= GRAZE_MIN_INTERVAL_MS),
+        "two grazes closer than {} ms",
+        GRAZE_MIN_INTERVAL_MS
+    );
+    let most = 2_400 / GRAZE_MIN_INTERVAL_MS + 1;
+    assert!(
+        !raised.is_empty() && raised.len() as u64 <= most,
+        "{} grazes raised",
+        raised.len()
+    );
+    // The gate steps through the pitches rather than repeating one.
+    let mut cues: Vec<CueId> = raised.iter().map(|(_, cue)| *cue).collect();
+    cues.sort_by_key(|cue| cue.get());
+    cues.dedup();
+    assert!(cues.len() >= 3, "only {} pitches used", cues.len());
+}
+
+#[test]
+fn graze_events_go_through_the_gate_and_achievements_do_not() {
+    let zero: Fixed = fixed(0.0_f32);
+    let graze = SimEvent::Graze { x: zero, y: zero };
+    let first = cue_at(&graze, 10_000).expect("the first graze passes");
+    assert!(GRAZE_CUES.contains(&first));
+    assert_eq!(cue_at(&graze, 10_000), None);
+    assert_eq!(cue_at(&graze, 10_000 + GRAZE_MIN_INTERVAL_MS - 1), None);
+    assert!(cue_at(&graze, 10_000 + GRAZE_MIN_INTERVAL_MS).is_some());
+    // Achievements are rare and never gated, and each one sets its stop time.
+    let achievement = SimEvent::AchievementUnlocked { id: 7 };
+    assert_eq!(cue_at(&achievement, 10_000), Some(ACHIEVEMENT));
+    assert_eq!(cue_at(&achievement, 10_000), Some(ACHIEVEMENT));
+    assert!(!achievement_due(10_000 + ACHIEVEMENT_STOP_MS - 1));
+    assert!(achievement_due(10_000 + ACHIEVEMENT_STOP_MS));
+    assert!(
+        !achievement_due(10_000 + ACHIEVEMENT_MS),
+        "the stop fires once"
+    );
+}
+
+#[test]
+fn the_achievement_survives_a_storm_of_hits() {
+    let parts = layers(Scene::Battle);
+    let length = samples(score_of(parts[0].cue)) * 2;
+    let mut mixer = mixer();
+    for part in parts {
+        play(&mut mixer, part.cue, part.gain);
+    }
+    play(&mut mixer, ACHIEVEMENT, u8::MAX);
+    // Twenty hits, kills and grazes land in the same frame.
+    for _ in 0..4 {
+        for cue in [MELEE_HIT, RANGED_SHOT, ENEMY_DEATH, CRIT, GRAZE_E] {
+            play(&mut mixer, cue, u8::MAX);
+        }
+    }
+    assert_eq!(mixer.active_voice_count(), 8, "the mixer caps its voices");
+    let mut pcm = vec![0_i16; length];
+    mixer.render_mono(&mut pcm);
+    assert!(peak(&pcm) < 32_767, "the pile-up clips at {}", peak(&pcm));
+    // Once the short effects are over, the mix is the music plus the whole
+    // phrase: the looping voice was never taken.
+    let music = render_scene(Scene::Battle);
+    let phrase = render(ACHIEVEMENT, u8::MAX);
+    let settled = RATE as usize * 3 / 10;
+    for index in settled..samples(score_of(ACHIEVEMENT)) {
+        let expected = i32::from(music[index]) + i32::from(phrase[index]);
+        assert!(
+            (i32::from(pcm[index]) - expected).abs() < 500,
+            "the achievement was cut at sample {index}"
+        );
+    }
+}
+
+#[test]
+fn the_director_stops_the_achievement_when_it_is_over() {
+    let trace = Trace::default();
+    let mut app = App::headless(400, 225);
+    let game = crate::install(&mut app);
+    director::attach(&game);
+    app.add_plugin(AudioPlugin::new(trace.clone(), synth_bank()));
+    let audio = app.audio().expect("the plugin installs a handle");
+    let achievement = SimEvent::AchievementUnlocked { id: 1 };
+    assert_eq!(cue_at(&achievement, 5_000), Some(ACHIEVEMENT));
+    // Half way through the phrase there is nothing to stop.
+    director::follow_at(&game, &audio, 5_000 + ACHIEVEMENT_MS / 2);
+    // At the end of the phrase, in the gap before the loop point, there is.
+    director::follow_at(&game, &audio, 5_000 + ACHIEVEMENT_STOP_MS);
+    app.tick();
+    assert_eq!(cue_ids(&trace.0.borrow(), false), [ACHIEVEMENT]);
+    // And only once.
+    trace.0.borrow_mut().clear();
+    director::follow_at(&game, &audio, 9_000);
+    app.tick();
+    assert!(trace.0.borrow().is_empty());
 }
 
 #[test]

@@ -13,9 +13,9 @@ use mirui::audio::AudioHandle;
 use mirui::prelude::*;
 
 use super::{
-    BATTLE_ARP, BATTLE_BASS, BATTLE_DRUMS, BATTLE_LEAD, BOSS_ARP, BOSS_BASS, BOSS_DRUMS, BOSS_LEAD,
-    CueId, MENU_BASS, MENU_LEAD, MENU_PAD, MENU_SHAKER, MUSIC, RESULTS_LOSE, RESULTS_WIN, SHOP_ARP,
-    SHOP_BASS, SHOP_DRUMS, SHOP_LEAD,
+    ACHIEVEMENT, BATTLE_ARP, BATTLE_BASS, BATTLE_DRUMS, BATTLE_LEAD, BOSS_ARP, BOSS_BASS,
+    BOSS_DRUMS, BOSS_LEAD, CueId, MENU_BASS, MENU_LEAD, MENU_PAD, MENU_SHAKER, MUSIC, RESULTS_LOSE,
+    RESULTS_WIN, SHOP_ARP, SHOP_BASS, SHOP_DRUMS, SHOP_LEAD,
 };
 use crate::model::{GameHandle, Screen};
 use crate::sim::Phase;
@@ -171,8 +171,14 @@ pub fn direct_music(audio: res!(optional AudioHandle)) {
 
 /// The director's step: reads the game's scene and, when it has changed since
 /// the last call, stops the old layers, starts the new ones and plays the
-/// results phrase if the run has ended.
+/// results phrase if the run has ended. It also stops an achievement phrase
+/// that has run its course.
 pub(super) fn follow(game: &GameHandle, audio: &AudioHandle) {
+    follow_at(game, audio, super::now_ms());
+}
+
+/// `follow` at an explicit time.
+pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
     let hud = game.hud();
     let boss = hud.boss_name.is_some() || hud.boss_hp_pct > 0;
     let scene = scene_of(game.screen(), hud.phase, boss);
@@ -188,4 +194,7 @@ pub(super) fn follow(game: &GameHandle, audio: &AudioHandle) {
         }
         director.scene = scene;
     });
+    if super::achievement_due(now_ms) {
+        audio.stop(ACHIEVEMENT);
+    }
 }
