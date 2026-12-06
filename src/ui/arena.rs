@@ -10,9 +10,11 @@ use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::InteractionFeedback;
-use mirui::ui::widgets::{ProgressBar, Text};
+use mirui::ui::widgets::{
+    ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
+};
 
-use crate::data::Stat;
+use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat};
 use crate::i18n;
 use crate::model::{Game, Screen};
 use crate::sim::Phase;
@@ -324,44 +326,182 @@ fn boss_meter(game: model!(Game)) -> Entity {
     }
 }
 
-/// The boss plate itself: name plus meter on a translucent surface.
+/// The boss plate itself: the boss and its current spell card on the top line,
+/// and under them a health bar cut into one segment per spell card, so the
+/// fight reads as phases instead of one draining line.
 #[compose]
 fn boss_plate(game: model!(Game)) -> Entity {
     ui! {
         View (
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-            gap: theme::GAP_SM,
-            width: @width { pick(width, 180, 520) },
-            align: AlignItems::Center
+            width: @width { pick(width, 220, 520) }
         ) [
             Surface { skin: Skin::Plate, accent: ColorToken::Primary },
             Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 900 },
             IgnoreHitTest,
         ] {
-            Text (
-                style: CAPTION_START,
-                shrink: 0,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::BOSS }
-            )
-            Text (
-                style: LABEL,
-                shrink: 0,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ boss_name(&game) },
-                capacity: 32
-            )
-            ProgressBar (
-                style: METER_BAR,
-                grow: 1,
-                width: Dimension::Auto,
-                track_color: theme::TRACK,
-                fill_color: theme::METER_BOSS,
-                value: ${ (game.hud().boss_hp_pct as f32 / 100.0).clamp(0.0, 1.0) }
-            )
+            Column (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Stretch) {
+                Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
+                    Text (
+                        style: CAPTION_START,
+                        shrink: 0,
+                        visible: @width { !is_compact(width) },
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::BOSS }
+                    )
+                    Text (
+                        style: LABEL,
+                        shrink: 0,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ boss_name(&game) },
+                        capacity: 32
+                    )
+                    Text (
+                        style: CARD_NAME,
+                        grow: 1,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ active_card_name(&game) },
+                        capacity: 32
+                    )
+                    Text (
+                        style: CAPTION,
+                        shrink: 0,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ format_args!("{}/{}", active_segment(&game) + 1, boss_segments(&game)) },
+                        capacity: 8
+                    )
+                }
+                Row (width: Dimension::FULL, gap: 2, align: AlignItems::Center) {
+                    walk ${ 0..boss_segments(&game) } with slot by slot {
+                        boss_segment (game.clone(), slot)
+                    }
+                }
+            }
         }
     }
+}
+
+/// One phase of the boss's health: the band its spell card is up in. A phase
+/// behind the fight is empty, the one being fought is partly drained, and the
+/// ones ahead are full.
+#[compose]
+fn boss_segment(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        ProgressBar (
+            style: METER_BAR,
+            grow: 1,
+            width: Dimension::Auto,
+            track_color: theme::TRACK,
+            fill_color: theme::METER_BOSS,
+            value: ${ segment_fill(&game, slot) }
+        )
+    }
+}
+
+/// A single-line caption for the spell card's name, end aligned: the plate is
+/// narrow and the name must never wrap.
+const CARD_NAME: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::Primary,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::End)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// Most spell cards one boss has.
+const MAX_BOSS_CARDS: usize = 4;
+
+/// The spell cards of `kind`, strongest phase first, and how many there are.
+fn boss_cards(kind: EnemyId) -> ([Option<&'static SpellCard>; MAX_BOSS_CARDS], usize) {
+    let id = kind.roster_id().unwrap_or(kind as u16);
+    let mut out: [Option<&'static SpellCard>; MAX_BOSS_CARDS] = [None; MAX_BOSS_CARDS];
+    let mut count = 0;
+    for card in SPELL_CARDS.iter() {
+        if card.boss != id || count == MAX_BOSS_CARDS {
+            continue;
+        }
+        let mut at = count;
+        while at > 0 && out[at - 1].is_some_and(|prev| prev.threshold < card.threshold) {
+            out[at] = out[at - 1];
+            at -= 1;
+        }
+        out[at] = Some(card);
+        count += 1;
+    }
+    (out, count)
+}
+
+/// A card's threshold as a percentage of the boss's health.
+fn threshold_pct(card: &SpellCard) -> u8 {
+    (card.threshold * Fixed::from_int(100))
+        .to_int()
+        .clamp(0, 100) as u8
+}
+
+/// The boss on the field, if any.
+fn boss_kind(game: &crate::model::GameHandle) -> Option<EnemyId> {
+    game.hud().boss_name
+}
+
+/// How many segments the bar has: one per spell card, or one for a boss that
+/// has none.
+fn boss_segments(game: &crate::model::GameHandle) -> usize {
+    boss_kind(game).map_or(1, |kind| boss_cards(kind).1.max(1))
+}
+
+/// The health band segment `slot` covers, as percentages: `(top, bottom)`.
+fn segment_band(kind: Option<EnemyId>, slot: usize) -> (u8, u8) {
+    let Some(kind) = kind else {
+        return (100, 0);
+    };
+    let (cards, count) = boss_cards(kind);
+    if count == 0 {
+        return (100, 0);
+    }
+    let top = cards[slot].map_or(100, threshold_pct);
+    let bottom = if slot + 1 < count {
+        cards[slot + 1].map_or(0, threshold_pct)
+    } else {
+        0
+    };
+    (top, bottom)
+}
+
+/// How full segment `slot` is.
+fn segment_fill(game: &crate::model::GameHandle, slot: usize) -> f32 {
+    let (top, bottom) = segment_band(boss_kind(game), slot);
+    let span = f32::from(top.saturating_sub(bottom)).max(1.0);
+    (game.hud().boss_hp_pct as f32 - f32::from(bottom)).clamp(0.0, span) / span
+}
+
+/// The phase the fight is in: the last card whose threshold the boss has
+/// dropped to.
+fn active_segment(game: &crate::model::GameHandle) -> usize {
+    let Some(kind) = boss_kind(game) else {
+        return 0;
+    };
+    let (cards, count) = boss_cards(kind);
+    let hp = game.hud().boss_hp_pct;
+    let mut active = 0;
+    for (slot, card) in cards.iter().enumerate().take(count) {
+        if card.is_some_and(|card| hp <= i32::from(threshold_pct(card))) {
+            active = slot;
+        }
+    }
+    active
+}
+
+/// The name of the spell card the fight is in, or nothing for a boss without
+/// cards.
+fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
+    let Some(kind) = boss_kind(game) else {
+        return Phrase::new("", "");
+    };
+    let (cards, _) = boss_cards(kind);
+    cards[active_segment(game)].map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
 }
 
 /// Bottom strip: one slot per carried weapon, with its tier and cooldown, and

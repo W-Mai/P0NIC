@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 37] = [
+const SCENES: [&str; 38] = [
     "title",
     "title_records",
     "title_hover",
@@ -66,6 +66,7 @@ const SCENES: [&str; 37] = [
     "pause",
     "results",
     "results_unlocks",
+    "bossbar",
 ];
 const FRAMES: u32 = 8;
 /// The collection scenes read a save injected after install; the menu's 50 ms
@@ -820,6 +821,40 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             game.update(|state| {
                 state.sim.settle_meta();
                 state.unlocks = state.sim.unlocks;
+            });
+        }
+        "bossbar" => {
+            // A boss in its second phase, so the segmented meter shows one
+            // phase spent, one being fought and one still to come.
+            enter_arena(game);
+            game.set_autoplay(Autoplay::Off);
+            game.update(|state| {
+                state.sim.enemies.push(Enemy {
+                    uid: 900_002,
+                    kind: EnemyId::MergeHell,
+                    x: Fixed::from_int(200),
+                    y: Fixed::from_int(120),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(198),
+                    max_hp: Fixed::from_int(440),
+                    radius: Fixed::from_int(35),
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: AiState::Idle,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::ZERO,
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                });
+                state.sim.boss_uid = Some(900_002);
             });
         }
         other => panic!("unknown scene {other:?}"),
