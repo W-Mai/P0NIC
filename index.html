@@ -11,8 +11,9 @@
         target/wasm32-unknown-unknown/release/potato_bro.wasm
     # then copy this file next to potato_bro.js / potato_bro_bg.wasm
 
-    # option B — trunk (uses this index.html as-is)
-    trunk serve --open
+  Trunk needs a page that links the crate (`<link data-trunk rel="rust" />`)
+  instead of the module script below: it injects its own loader, so this file
+  as written would load the module twice.
 
   Without a bundler the module below will 404; that is expected.
 -->
