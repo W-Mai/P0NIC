@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 33] = [
+const SCENES: [&str; 35] = [
     "title",
     "title_records",
     "title_hover",
@@ -40,6 +40,8 @@ const SCENES: [&str; 33] = [
     "charselect",
     "charselect_alt",
     "charselect_hover",
+    "charselect_roster",
+    "charselect_last",
     "weaponselect",
     "weaponselect_alt",
     "arena",
@@ -252,11 +254,23 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             game.select_character(CharacterId::Tank);
             game.set_danger(3);
         }
+        "charselect_roster" => {
+            // A roster addition: a character the old ten did not have.
+            game.confirm();
+            game.select_character(CharacterId::RubberDuck);
+        }
+        "charselect_last" => {
+            // The last card of the last row, where the arrows have to reach.
+            game.confirm();
+            game.select_character(CharacterId::GarbageCollector);
+        }
         "charselect_hover" => {
-            // Park the pointer on the second character card, which is not selected.
+            // Park the pointer on the second character card, which is not
+            // selected. The coordinates follow the six-column grid: the second
+            // card of the first row at each size.
             game.confirm();
             let (w, h) = (i32::from(width), i32::from(height));
-            let (fx, fy) = if width >= 560 { (306, 360) } else { (300, 260) };
+            let (fx, fy) = if width >= 560 { (257, 272) } else { (275, 271) };
             app.add_system(sim_timeline_system::system());
             app.add_resource(SimTimeline::new(vec![
                 SimAction::move_to(

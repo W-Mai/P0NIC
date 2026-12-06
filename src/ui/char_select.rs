@@ -17,16 +17,18 @@ use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, TITLE, card_width, character_mod,
-    digit_cap, gap, grid_height, is_compact, key_cap, key_cap_on_primary, line_box, pad, pick, rgb,
-    swatch, title_size,
+    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, TITLE, card_width, character_mod, gap,
+    grid_height, is_compact, key_cap, key_cap_on_primary, line_box, pad, pick, rgb, swatch,
+    title_size,
 };
 
-/// Cards per grid row; ten characters fill two rows at either size.
-const PER_ROW: i32 = 5;
-const ROWS: i32 = 2;
-/// Card height at each size; the grid declares the matching total.
-const CARD_H_COMPACT: i32 = 46;
+/// Cards per grid row; eighteen characters fill three rows at either size.
+const PER_ROW: i32 = crate::model::CHAR_SELECT_PER_ROW as i32;
+const ROWS: i32 = 3;
+/// Card height at each size; the grid declares the matching total. A compact
+/// card carries the name alone, so it is short enough for three rows to fit
+/// the headless height.
+const CARD_H_COMPACT: i32 = 30;
 const CARD_H_WIDE: i32 = 104;
 /// Danger segment width.
 const SEGMENT_W: i32 = 34;
@@ -50,6 +52,37 @@ const PARALLAX_GRID: i32 = 2;
 const PARALLAX_DETAIL: i32 = 3;
 /// Compact inset that keeps a selected card's halo inside the page margin.
 const HALO_INSET: i32 = 10;
+
+/// The cap's label.
+const SLOT_CAP_TEXT: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center),
+};
+
+/// The key that selects a card: digits 1-9 then 0 for the first ten, and
+/// nothing for the rest, which only the arrows reach.
+#[compose]
+fn slot_cap(slot: u8) -> Entity {
+    let digit = if slot < 9 { slot + 1 } else { 0 };
+    ui! {
+        View (
+            visible: ${ slot < 10 },
+            height: Dimension::px(20),
+            min_width: Dimension::px(20),
+            padding: (Dimension::px(5), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
+            Text (style: SLOT_CAP_TEXT, text: ${ format_args!("{digit}") }, capacity: 4)
+        }
+    }
+}
 
 /// Card positioning line: a caption that may wrap to a second line.
 const CARD_LINE: StylePreset<Text> = style! {
@@ -97,9 +130,20 @@ pub fn char_select(game: model!(Game)) -> Entity {
             ) {
                 Text (
                     style: TITLE,
+                    visible: @width { !is_compact(width) },
                     font_size: @width { title_size(width) },
                     height: @width { Dimension::px(line_box(title_size(width))) },
                     text: ${ i18n::CHOOSE_CHARACTER }
+                )
+                // The compact cards clip a long name, and the detail panel is
+                // hidden at that size, so the heading carries the full name of
+                // the hero under the cursor there.
+                Text (
+                    style: TITLE,
+                    visible: @width { is_compact(width) },
+                    font_size: @width { title_size(width) },
+                    height: @width { Dimension::px(line_box(title_size(width))) },
+                    text: ${ i18n::phrase(game.selected_character().def().name) }
                 )
                 Text (
                     style: CAPTION,
@@ -187,13 +231,14 @@ fn character_card_body(game: model!(Game), character: CharacterId, slot: u8) -> 
             column_gap: @width { gap(width, 2, 4) }
         ) [IgnoreHitTest] {
             Row (
+                visible: @width { !is_compact(width) },
                 width: Dimension::FULL,
                 height: Dimension::px(20),
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
                 swatch (def.look.palette())
-                digit_cap (slot + 1)
+                slot_cap (slot)
             }
             Text (
                 style: CARD_NAME,

@@ -25,6 +25,10 @@ const MAX_ITEMS: usize = 64;
 /// Fixed number of sprite-stack stage members the arena may show at once.
 pub const STAGE_CAPACITY: usize = 192;
 
+/// Cards per row in the character-select grid. The arrow keys move by one row
+/// at a time, so the model and the screen share this.
+pub const CHAR_SELECT_PER_ROW: usize = 6;
+
 /// Longest step one frame may advance the simulation, in milliseconds.
 const MAX_STEP_MS: u64 = 33;
 /// How often a menu screen repaints. `revision` invalidates every watching
@@ -514,6 +518,22 @@ impl Game {
 
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
+        // The roster outgrew the digit keys, so the arrows walk its grid: one
+        // card across, one row up or down. This runs ahead of the movement
+        // mapping below, which would otherwise take the arrows for the stick.
+        if self.screen == Screen::CharSelect && pressed && !repeat {
+            let step = match key {
+                PhysicalKey::ArrowLeft => Some(-1),
+                PhysicalKey::ArrowRight => Some(1),
+                PhysicalKey::ArrowUp => Some(-(CHAR_SELECT_PER_ROW as isize)),
+                PhysicalKey::ArrowDown => Some(CHAR_SELECT_PER_ROW as isize),
+                _ => None,
+            };
+            if let Some(step) = step {
+                self.char_select_step(step);
+                return true;
+            }
+        }
         if let Some(control) = input::move_control(key) {
             self.input.set_move(control, pressed);
             return true;
@@ -571,6 +591,30 @@ impl Game {
             }
             PhysicalKey::Digit4 | PhysicalKey::Numpad4 => {
                 self.key_select(3);
+                true
+            }
+            PhysicalKey::Digit5 | PhysicalKey::Numpad5 => {
+                self.key_select(4);
+                true
+            }
+            PhysicalKey::Digit6 | PhysicalKey::Numpad6 => {
+                self.key_select(5);
+                true
+            }
+            PhysicalKey::Digit7 | PhysicalKey::Numpad7 => {
+                self.key_select(6);
+                true
+            }
+            PhysicalKey::Digit8 | PhysicalKey::Numpad8 => {
+                self.key_select(7);
+                true
+            }
+            PhysicalKey::Digit9 | PhysicalKey::Numpad9 => {
+                self.key_select(8);
+                true
+            }
+            PhysicalKey::Digit0 | PhysicalKey::Numpad0 => {
+                self.key_select(9);
                 true
             }
             _ => false,
@@ -752,6 +796,26 @@ impl Game {
                 }
             }
             Screen::Results => self.start_run(),
+        }
+    }
+
+    /// Move the character selection `step` cards through the roster, clamped
+    /// at both ends: the grid does not wrap.
+    fn char_select_step(&mut self, step: isize) {
+        let Some(index) = CharacterId::ALL
+            .iter()
+            .position(|character| *character == self.selected_character)
+        else {
+            return;
+        };
+        let last = CharacterId::ALL.len() as isize - 1;
+        let next = (index as isize + step).clamp(0, last) as usize;
+        if next == index {
+            return;
+        }
+        if let Some(&character) = CharacterId::ALL.get(next) {
+            self.select_character(character);
+            self.cues.push(crate::audio::UI_MOVE);
         }
     }
 
