@@ -16,7 +16,7 @@ use crate::data::{CharacterId, EnemyId, ItemId, STAT_COUNT, WeaponId};
 use crate::i18n::Lang;
 use crate::input::{self, InputState};
 use crate::save::SaveHandle;
-use crate::sim::{MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, UpgradeKind};
+use crate::sim::{MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, Unlocks, UpgradeKind};
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
 
@@ -256,6 +256,9 @@ pub struct Game {
     pub reroll_cost: i32,
     #[observe]
     pub summary: Option<RunSummary>,
+    /// What the run that just ended opened up; shown on the results screen.
+    #[observe]
+    pub unlocks: Unlocks,
     #[observe]
     pub autoplay: Autoplay,
     pub sim: Sim,
@@ -321,6 +324,7 @@ impl Game {
             stats: sim.stats.values,
             reroll_cost: sim.reroll_cost(),
             summary: None,
+            unlocks: Unlocks::default(),
             autoplay: Autoplay::Off,
             sim,
             input: InputState::default(),
@@ -640,6 +644,7 @@ impl Game {
         self.sim.set_meta(meta);
         self.items.clear();
         self.summary = None;
+        self.unlocks = Unlocks::default();
         self.paused = false;
         self.screen = Screen::Arena;
         self.input.clear();
@@ -880,6 +885,7 @@ impl Game {
         {
             let summary = self.sim.summary();
             self.sim.settle_meta();
+            self.unlocks = self.sim.unlocks;
             let meta_bytes = self.sim.meta.encode();
             self.save.update(|s| s.meta_bytes = meta_bytes);
             self.save.record_run(

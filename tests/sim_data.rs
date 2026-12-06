@@ -288,3 +288,32 @@ fn early_pools_and_start_weapons_are_never_gated() {
         );
     }
 }
+
+/// A finished run reports what it opened: the first run opens the one-run
+/// hero, and the second adds every gated weapon on top.
+#[test]
+fn a_finished_run_reports_what_it_opened() {
+    use potato_bro::data::{UnlockRule, weapon_unlock};
+    use potato_bro::sim::{MetaState, Unlock, Unlocks};
+
+    let start = MetaState::default();
+    assert_eq!(start.unlocks_since(&start), Unlocks::default());
+
+    let mut one = start;
+    one.runs = 1;
+    let opened = one.unlocks_since(&start);
+    assert_eq!(opened.total, 1);
+    assert_eq!(opened.shown[0], Some(Unlock::Hero(CharacterId::Intern)));
+
+    let gated = WeaponId::ALL
+        .iter()
+        .filter(|weapon| !matches!(weapon_unlock(**weapon), UnlockRule::Always))
+        .count() as u16;
+    assert!(gated > 3, "the sweep needs more than the named slots");
+    let mut two = start;
+    two.runs = 2;
+    let opened = two.unlocks_since(&start);
+    assert_eq!(opened.total, 1 + gated);
+    assert_eq!(opened.shown[0], Some(Unlock::Hero(CharacterId::Intern)));
+    assert!(matches!(opened.shown[1], Some(Unlock::Weapon(_))));
+}

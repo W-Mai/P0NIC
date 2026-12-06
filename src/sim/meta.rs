@@ -76,6 +76,34 @@ impl Default for MetaState {
 fn bit(words: &[u64], i: usize) -> bool {
     words[i / 64] & (1u64 << (i % 64)) != 0
 }
+
+/// One thing a finished run opened up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlock {
+    Hero(CharacterId),
+    Weapon(WeaponId),
+    Item(ItemId),
+}
+
+/// How many unlocks a results screen names one by one.
+pub const UNLOCKS_SHOWN: usize = 3;
+const _: () = assert!(UNLOCKS_SHOWN == 3);
+
+/// What a finished run opened up: the first few by name, and how many in all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Unlocks {
+    pub shown: [Option<Unlock>; UNLOCKS_SHOWN],
+    pub total: u16,
+}
+
+impl Unlocks {
+    fn push(&mut self, unlock: Unlock) {
+        if let Some(slot) = self.shown.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(unlock);
+        }
+        self.total = self.total.saturating_add(1);
+    }
+}
 fn set_bit(words: &mut [u64], i: usize) {
     words[i / 64] |= 1u64 << (i % 64);
 }
@@ -229,6 +257,28 @@ impl MetaState {
             UnlockRule::Boss(n) => self.boss_kills >= n,
             UnlockRule::Discover(n) => self.discovered_items() >= n,
         }
+    }
+
+    /// What `before` had locked and `self` has open: heroes first, then
+    /// weapons, then items.
+    pub fn unlocks_since(&self, before: &Self) -> Unlocks {
+        let mut out = Unlocks::default();
+        for c in CharacterId::ALL {
+            if !before.char_unlocked(c) && self.char_unlocked(c) {
+                out.push(Unlock::Hero(c));
+            }
+        }
+        for w in WeaponId::ALL {
+            if !before.weapon_unlocked(w) && self.weapon_unlocked(w) {
+                out.push(Unlock::Weapon(w));
+            }
+        }
+        for i in ItemId::ALL {
+            if !before.item_unlocked(i) && self.item_unlocked(i) {
+                out.push(Unlock::Item(i));
+            }
+        }
+        out
     }
 
     /// Isaac-style weight (x10): unseen unlocked x2.5, recent x2, else x1.
@@ -498,6 +548,7 @@ impl Sim {
     /// Install the out-of-run snapshot and reseed the independent selection RNG.
     pub fn set_meta(&mut self, meta: MetaState) {
         self.meta = meta;
+        self.meta_start = meta;
         self.meta_rng = Rng::new(self.config.seed ^ meta.hash());
     }
 
@@ -579,7 +630,8 @@ impl Sim {
         WeaponId::ShortClub
     }
 
-    /// Fold the run into meta, settle achievements, emit unlock events.
+    /// Fold the run into meta, settle achievements, emit unlock events, and
+    /// note what the run opened up.
     pub fn settle_meta(&mut self) {
         let mut items = [(ItemId::LifeStone, 0u8); 64];
         let n = self.items.len().min(64);
@@ -606,5 +658,8 @@ impl Sim {
                 self.emit(SimEvent::AchievementUnlocked { id: a as u16 });
             }
         }
+        // After the run counts and the achievements' grants: both can open
+        // something that was locked when the run began.
+        self.unlocks = self.meta.unlocks_since(&self.meta_start);
     }
 }

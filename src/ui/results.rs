@@ -11,6 +11,7 @@ use mirui::ui::widgets::Text;
 use crate::audio;
 use crate::i18n;
 use crate::model::{Game, Screen, fixed};
+use crate::sim::{UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
@@ -115,6 +116,29 @@ pub fn results(game: model!(Game)) -> Entity {
                     capacity: 64
                 )
                 Row (
+                    visible: ${ game.unlocks().total > 0 },
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Primary,
+                        text: ${ i18n::UNLOCKED }
+                    )
+                    walk ${ 0..3usize } with slot by slot {
+                        unlock_name (game.clone(), slot)
+                    }
+                    Text (
+                        visible: ${ game.unlocks().total > UNLOCKS_SHOWN as u16 },
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ format_args!("+{}", game.unlocks().total.saturating_sub(UNLOCKS_SHOWN as u16)) },
+                        capacity: 8
+                    )
+                }
+                Row (
                     width: Dimension::FULL,
                     gap: theme::GAP_SM,
                     align: AlignItems::Center,
@@ -184,6 +208,37 @@ pub fn results(game: model!(Game)) -> Entity {
                 }
             }
         }
+    }
+}
+
+/// The name of one unlock a run opened, with the separator before it. An
+/// empty slot draws nothing.
+#[compose]
+fn unlock_name(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        Row (visible: ${ game.unlocks().shown[slot].is_some() }, align: AlignItems::Center) {
+            Text (
+                visible: ${ slot > 0 },
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::LIST_SEP }
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ unlock_phrase(game.unlocks().shown[slot]) }
+            )
+        }
+    }
+}
+
+/// The name of one unlock, or an empty phrase for an unused slot.
+fn unlock_phrase(unlock: Option<Unlock>) -> mirui::core::i18n::Phrase {
+    match unlock {
+        Some(Unlock::Hero(hero)) => i18n::phrase(hero.def().name),
+        Some(Unlock::Weapon(weapon)) => i18n::phrase(weapon.def().name),
+        Some(Unlock::Item(item)) => i18n::phrase(item.def().name),
+        None => mirui::core::i18n::Phrase::new("", ""),
     }
 }
 

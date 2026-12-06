@@ -30,7 +30,7 @@ pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
 pub use events::SimEvent;
-pub use meta::{MetaState, RunCtx};
+pub use meta::{MetaState, RunCtx, UNLOCKS_SHOWN, Unlock, Unlocks};
 pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;
 pub use projectiles::{ProjStyle, Projectile};
@@ -160,6 +160,11 @@ pub struct Sim {
     pub(crate) vuln_n: usize,
     /// Out-of-run progression snapshot for this run (fixed-size, copyable).
     pub meta: MetaState,
+    /// The snapshot as it stood when the run began: what the run opened up is
+    /// the difference to `meta` at the end.
+    pub(crate) meta_start: MetaState,
+    /// What this run opened up, filled in by `settle_meta`.
+    pub unlocks: Unlocks,
     pub(crate) meta_rng: Rng,
     pub(crate) wave_damage_taken: Fixed,
     pub(crate) spell_cd: [Fixed; MAX_ENEMIES],
@@ -237,6 +242,8 @@ impl Sim {
             vulnerable_uids: [0; 8],
             vuln_n: 0,
             meta: MetaState::default(),
+            meta_start: MetaState::default(),
+            unlocks: Unlocks::default(),
             meta_rng: Rng::new(config.seed),
             wave_damage_taken: Fixed::ZERO,
             spell_cd: [Fixed::ZERO; MAX_ENEMIES],
