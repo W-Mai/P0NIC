@@ -44,6 +44,13 @@ impl Rng {
     }
 
     /// Uniform fixed-point value in `[lo, hi)`.
+    pub fn range_i32(&mut self, lo: i32, hi: i32) -> i32 {
+        if hi <= lo {
+            return lo;
+        }
+        lo + self.below((hi - lo) as u32) as i32
+    }
+
     pub fn range(&mut self, lo: Fixed, hi: Fixed) -> Fixed {
         lo + (hi - lo) * self.next_fixed()
     }

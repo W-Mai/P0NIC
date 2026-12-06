@@ -543,3 +543,99 @@ fn milkfrog_belly_laugh_shockwave() {
     assert!(sim.damage_taken > Fixed::ZERO);
     assert!(sim.player.x < x0, "laugh should knock the player away");
 }
+
+#[test]
+fn every_spell_card_spawns_hazards() {
+    let bosses = [
+        EnemyId::Butcher,
+        EnemyId::Brood,
+        EnemyId::Golem,
+        EnemyId::Tyrant,
+        EnemyId::TheDeadline,
+        EnemyId::ScopeCreep,
+        EnemyId::TheBurnout,
+        EnemyId::MergeHell,
+        EnemyId::ProdOutage,
+    ];
+    for kind in bosses {
+        for phase in 0u8..3 {
+            let mut sim = Sim::new(cfg(WeaponId::Missile));
+            push_enemy(
+                &mut sim,
+                kind,
+                Fixed::from_int(900),
+                Fixed::from_int(500),
+                Fixed::from_int(1000),
+            );
+            let i = sim.enemies.len() - 1;
+            sim.enemies[i].phase = phase;
+            sim.spell_cd[i] = Fixed::ZERO;
+            sim.hazards.clear();
+            sim.boss_spell(i);
+            assert!(
+                !sim.hazards.is_empty(),
+                "{kind:?} phase {phase} cast no hazards"
+            );
+        }
+    }
+}
+
+#[test]
+fn phase_switch_clears_barrage_and_emits() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    push_enemy(
+        &mut sim,
+        EnemyId::Butcher,
+        Fixed::from_int(900),
+        Fixed::from_int(500),
+        Fixed::from_int(1000),
+    );
+    let i = sim.enemies.len() - 1;
+    sim.spell_cd[i] = Fixed::ZERO;
+    sim.boss_spell(i);
+    let buf = sim.pattern_buf(2, Fixed::ZERO, sim.enemies[i].x, sim.enemies[i].y);
+    sim.emit_danmaku(
+        &buf,
+        sim.enemies[i].x,
+        sim.enemies[i].y,
+        false,
+        Fixed::ONE,
+        None,
+    );
+    assert!(sim.projectiles.iter().any(|p| !p.from_player));
+    sim.enemies[i].hp = Fixed::from_int(200); // 20% -> phase 2
+    sim.update_enemies(FIXED_DT);
+    assert_eq!(sim.enemies[i].phase, 2);
+    assert!(sim.projectiles.iter().all(|p| p.from_player));
+    assert!(
+        sim.drain_events()
+            .any(|e| matches!(e, SimEvent::BossPhase { phase: 2, .. }))
+    );
+}
+
+#[test]
+fn merge_hell_three_phases_distinct() {
+    let a = crate::data::boss_card(EnemyId::MergeHell, 0).unwrap().mv;
+    let b = crate::data::boss_card(EnemyId::MergeHell, 1).unwrap().mv;
+    let c = crate::data::boss_card(EnemyId::MergeHell, 2).unwrap().mv;
+    assert_ne!(a, b);
+    assert_ne!(b, c);
+    assert_ne!(a, c);
+    assert_eq!(a, crate::data::MoveKind::CodeRain);
+    assert_eq!(b, crate::data::MoveKind::MergeConflict);
+}
+
+#[test]
+fn boss_card_covers_every_boss_phase() {
+    for kind in EnemyId::ALL {
+        if !kind.def().boss {
+            continue;
+        }
+        for phase in 0u8..3 {
+            assert!(
+                crate::data::boss_card(kind, phase).is_some(),
+                "{kind:?} p{phase}"
+            );
+        }
+    }
+}

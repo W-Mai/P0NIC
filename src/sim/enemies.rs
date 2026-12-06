@@ -247,6 +247,8 @@ impl Sim {
                                     total: Fixed::ZERO,
                                     damage: dmg * Fixed::from_ratio(3, 2),
                                     kind: HazardKind::Explosion,
+                                    sky: None,
+                                    palm: false,
                                 });
                                 self.enemies[i].hp = Fixed::ZERO;
                             }
@@ -385,6 +387,8 @@ impl Sim {
                                         total: Fixed::ZERO,
                                         damage: dmg,
                                         kind: HazardKind::Slam,
+                                        sky: None,
+                                        palm: false,
                                     });
                                     self.enemies[i].state = AiState::Recover;
                                     self.enemies[i].state_time = Fixed::ZERO;
@@ -453,6 +457,8 @@ impl Sim {
                                         total: Fixed::from_ratio(3, 5),
                                         damage: dmg / 2,
                                         kind: HazardKind::Laugh,
+                                        sky: None,
+                                        palm: false,
                                     });
                                     self.enemies[i].attack_cd = Fixed::from_int(4);
                                 }
@@ -485,13 +491,15 @@ impl Sim {
                                 total: Fixed::from_ratio(1, 2),
                                 damage: dmg,
                                 kind: HazardKind::Slam,
+                                sky: None,
+                                palm: false,
                             });
                             self.enemies[i].attack_cd = Fixed::from_int(4);
                         }
                     }
                     EnemyBehavior::BossButcher => {
                         contact = true;
-                        self.boss_phase(i);
+                        self.advance_boss_phase(i);
                         if self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
@@ -503,7 +511,7 @@ impl Sim {
                     }
                     EnemyBehavior::BossBrood => {
                         contact = true;
-                        self.boss_phase(i);
+                        self.advance_boss_phase(i);
                         if self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
@@ -523,7 +531,7 @@ impl Sim {
                     }
                     EnemyBehavior::BossGolem => {
                         contact = true;
-                        self.boss_phase(i);
+                        self.advance_boss_phase(i);
                         if self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
@@ -539,13 +547,15 @@ impl Sim {
                                 total: Fixed::from_ratio(4, 5),
                                 damage: dmg,
                                 kind: HazardKind::Slam,
+                                sky: None,
+                                palm: false,
                             });
                             self.enemies[i].attack_cd = Fixed::from_ratio(7, 2);
                         }
                     }
                     EnemyBehavior::BossTyrant => {
                         contact = true;
-                        self.boss_phase(i);
+                        self.advance_boss_phase(i);
                         if self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
@@ -574,6 +584,8 @@ impl Sim {
                                     total: Fixed::ONE,
                                     damage: dmg,
                                     kind: HazardKind::BossRing,
+                                    sky: None,
+                                    palm: false,
                                 });
                             }
                             self.enemies[i].attack_cd = Fixed::from_int(2);
@@ -640,7 +652,7 @@ impl Sim {
         }
     }
 
-    fn boss_phase(&mut self, i: usize) {
+    fn advance_boss_phase(&mut self, i: usize) {
         let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
         let p = if frac > Fixed::from_ratio(33, 50) {
             0
@@ -651,6 +663,8 @@ impl Sim {
         };
         if p != self.enemies[i].phase {
             self.enemies[i].phase = p;
+            // Phase switch: fade out the old barrage so the new card reads clean.
+            self.projectiles.retain(|pr| pr.from_player);
             let kind = self.enemies[i].kind;
             self.emit(SimEvent::BossPhase { kind, phase: p });
         }

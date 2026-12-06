@@ -35,7 +35,15 @@ pub fn paint_effects(
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
     deaths(&mut p, cam, view, &game.fx);
-    projectiles(&mut p, cam, view, &game.sim);
+    if game.fx.bullet_hold.is_zero() {
+        projectiles(&mut p, cam, view, &game.sim);
+    }
+    if game.fx.cap_live > 0 {
+        cap_hits(&mut p, cam, view, &game.fx);
+    }
+    if game.fx.enter_live > 0 {
+        enters(&mut p, cam, view, &game.fx);
+    }
     statuses(&mut p, cam, view, &game.sim, &game.fx);
     ctrl_f_lock(&mut p, cam, view, &game.sim, &game.fx);
     spells(&mut p, cam, view, &game.sim, &game.fx);
@@ -68,7 +76,11 @@ fn on_screen(view: Rect, pt: Point) -> bool {
 }
 
 fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    let mut drawn = 0;
     for hazard in &sim.hazards {
+        if drawn >= 24 {
+            break;
+        }
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
         let Some(center) = project(cam, view, base) else {
             continue;
@@ -76,28 +88,484 @@ fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
         if !on_screen(view, center) {
             continue;
         }
+        drawn += 1;
         let r = radius_px(cam, view, base, fixed(hazard.radius));
-        let progress = if hazard.total > Fixed::ZERO {
-            (Fixed::ONE - hazard.delay / hazard.total).clamp(Fixed::ZERO, Fixed::ONE)
+        let left = if hazard.total > Fixed::ZERO {
+            (hazard.delay / hazard.total).clamp(Fixed::ZERO, Fixed::ONE)
         } else {
-            Fixed::ONE
+            Fixed::ZERO
         };
-        let color = match hazard.kind {
-            HazardKind::Spawn(_, elite) => {
-                if elite {
-                    Color::rgba(220, 120, 240, 150)
-                } else {
-                    Color::rgba(230, 90, 80, 140)
+        let progress = Fixed::ONE - left;
+        if let Some(kind) = hazard.sky {
+            sky_fall(p, cam, view, hazard, center, r, left, progress, kind);
+        } else if hazard.palm {
+            palm(p, center, r, left, progress, fixed(hazard.x + hazard.y));
+        } else {
+            let color = match hazard.kind {
+                HazardKind::Spawn(_, elite) => {
+                    if elite {
+                        Color::rgba(220, 120, 240, 150)
+                    } else {
+                        Color::rgba(230, 90, 80, 140)
+                    }
                 }
+                HazardKind::Explosion => Color::rgba(255, 160, 70, 160),
+                HazardKind::Slam => Color::rgba(200, 160, 90, 150),
+                HazardKind::Spore => Color::rgba(150, 220, 120, 140),
+                HazardKind::BossRing => Color::rgba(220, 120, 240, 170),
+                HazardKind::Laugh => Color::rgba(255, 214, 110, 165),
+            };
+            p.soft_ring(
+                center,
+                r * (Fixed::from_ratio(3, 4) + left / 4),
+                color,
+                Fixed::from_int(3),
+            );
+            p.disc(center, r * progress, Color { a: 50, ..color });
+        }
+    }
+}
+
+/// Sky fall: tightening warning ring, a growing ground shadow and the payload
+/// dropping from above; height interpolates with the remaining delay.
+#[allow(clippy::too_many_arguments)]
+fn sky_fall(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    hazard: &crate::sim::Hazard,
+    center: Point,
+    r: Fixed,
+    left: Fixed,
+    progress: Fixed,
+    kind: crate::sim::SkyKind,
+) {
+    let color = sky_color(kind);
+    p.soft_ring(
+        center,
+        r * (Fixed::from_ratio(3, 4) + left / 4),
+        Color { a: 150, ..color },
+        Fixed::from_int(3),
+    );
+    p.disc(center, r * progress, Color { a: 40, ..color });
+    // Ground shadow tightens and darkens as the payload nears.
+    let sh = r * (Fixed::from_ratio(3, 10) + progress * Fixed::from_ratio(6, 10));
+    p.stain(
+        center,
+        sh,
+        sh * Fixed::from_ratio(1, 2),
+        Color::rgb(12, 10, 14),
+        progress,
+        77,
+    );
+    let height = left * fixed(220.0);
+    let Some(obj) = project(cam, view, [fixed(hazard.x), height, fixed(hazard.y)]) else {
+        return;
+    };
+    let size = r * Fixed::from_ratio(8, 10);
+    let spin = fixed(hazard.x + hazard.y) + hazard.delay * 3;
+    sky_shape(p, obj, size, kind, spin);
+}
+
+/// Nine payloads, one silhouette each.
+fn sky_shape(
+    p: &mut ArenaPainter<'_, '_>,
+    c: Point,
+    s: Fixed,
+    kind: crate::sim::SkyKind,
+    spin: Fixed,
+) {
+    use crate::sim::SkyKind as K;
+    let (sn, cs) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
+    match kind {
+        K::Cleaver => {
+            p.quad(
+                [
+                    Point::new(c.x - s, c.y - s),
+                    Point::new(c.x + s, c.y - s * Fixed::from_ratio(6, 10)),
+                    Point::new(
+                        c.x + s * Fixed::from_ratio(8, 10),
+                        c.y + s * Fixed::from_ratio(6, 10),
+                    ),
+                    Point::new(c.x - s, c.y + s * Fixed::from_ratio(6, 10)),
+                ],
+                Color::rgb(210, 215, 225),
+            );
+            p.line(
+                Point::new(c.x + s, c.y - s * Fixed::from_ratio(2, 10)),
+                Point::new(c.x + s * 2, c.y - s * Fixed::from_ratio(4, 10)),
+                Color::rgb(120, 80, 50),
+                Fixed::from_int(3),
+            );
+        }
+        K::Egg => {
+            p.disc(c, s, Color::rgb(240, 235, 210));
+            p.disc(
+                Point::new(
+                    c.x - s * Fixed::from_ratio(3, 10),
+                    c.y - s * Fixed::from_ratio(3, 10),
+                ),
+                s * Fixed::from_ratio(3, 10),
+                Color::rgb(255, 255, 250),
+            );
+            for i in 0..3i32 {
+                p.disc(
+                    Point::new(
+                        c.x + Fixed::from_int(i - 1) * s * Fixed::from_ratio(4, 10),
+                        c.y + s * Fixed::from_ratio(3, 10),
+                    ),
+                    Fixed::from_int(2),
+                    Color::rgb(180, 160, 120),
+                );
             }
-            HazardKind::Explosion => Color::rgba(255, 160, 70, 160),
-            HazardKind::Slam => Color::rgba(200, 160, 90, 150),
-            HazardKind::Spore => Color::rgba(150, 220, 120, 140),
-            HazardKind::BossRing => Color::rgba(220, 120, 240, 170),
-            HazardKind::Laugh => Color::rgba(255, 214, 110, 165),
-        };
-        p.ring(center, r, color, Fixed::from_int(2));
-        p.disc(center, r * progress, Color { a: 50, ..color });
+        }
+        K::Boulder => {
+            p.quad(
+                [
+                    Point::new(c.x - s, c.y - s * Fixed::from_ratio(4, 10)),
+                    Point::new(c.x - s * Fixed::from_ratio(3, 10), c.y - s),
+                    Point::new(
+                        c.x + s * Fixed::from_ratio(8, 10),
+                        c.y - s * Fixed::from_ratio(6, 10),
+                    ),
+                    Point::new(c.x + s, c.y + s * Fixed::from_ratio(5, 10)),
+                ],
+                Color::rgb(140, 130, 120),
+            );
+            p.quad(
+                [
+                    Point::new(c.x + s, c.y + s * Fixed::from_ratio(5, 10)),
+                    Point::new(c.x - s * Fixed::from_ratio(2, 10), c.y + s),
+                    Point::new(c.x - s, c.y - s * Fixed::from_ratio(4, 10)),
+                    Point::new(c.x - s * Fixed::from_ratio(3, 10), c.y - s),
+                ],
+                Color::rgb(110, 100, 92),
+            );
+            p.line(
+                Point::new(
+                    c.x - s * Fixed::from_ratio(4, 10),
+                    c.y - s * Fixed::from_ratio(6, 10),
+                ),
+                Point::new(
+                    c.x + s * Fixed::from_ratio(3, 10),
+                    c.y + s * Fixed::from_ratio(4, 10),
+                ),
+                Color::rgb(70, 62, 56),
+                Fixed::ONE,
+            );
+        }
+        K::Sword => {
+            p.line(
+                Point::new(c.x - cs * s * 2, c.y - sn * s * 2),
+                Point::new(c.x + cs * s * 2, c.y + sn * s * 2),
+                Color::rgb(220, 225, 235),
+                Fixed::from_int(3),
+            );
+            p.line(
+                Point::new(c.x - sn * s, c.y + cs * s),
+                Point::new(c.x + sn * s, c.y - cs * s),
+                Color::rgb(200, 170, 90),
+                Fixed::from_int(3),
+            );
+            p.disc(
+                Point::new(c.x - cs * s * 2, c.y - sn * s * 2),
+                s * Fixed::from_ratio(3, 10),
+                Color::rgb(200, 170, 90),
+            );
+        }
+        K::Calendar => {
+            let area = Rect::new(c.x - s, c.y - s, s * 2, s * 2);
+            p.fill(area, Color::rgb(245, 245, 240), Fixed::ONE);
+            p.fill(
+                Rect::new(area.x, area.y, area.w, s * Fixed::from_ratio(5, 10)),
+                Color::rgb(200, 60, 50),
+                Fixed::ONE,
+            );
+            for i in 0..3i32 {
+                p.line(
+                    Point::new(
+                        area.x + s * Fixed::from_ratio(3, 10),
+                        area.y + s + Fixed::from_int(i) * s * Fixed::from_ratio(4, 10),
+                    ),
+                    Point::new(
+                        area.x + area.w - s * Fixed::from_ratio(3, 10),
+                        area.y + s + Fixed::from_int(i) * s * Fixed::from_ratio(4, 10),
+                    ),
+                    Color::rgb(120, 120, 130),
+                    Fixed::ONE,
+                );
+            }
+        }
+        K::StickyNote => {
+            let area = Rect::new(c.x - s, c.y - s, s * 2, s * 2);
+            p.fill(area, Color::rgb(255, 230, 120), Fixed::ONE);
+            p.quad(
+                [
+                    Point::new(
+                        area.x + area.w - s * Fixed::from_ratio(6, 10),
+                        area.y + area.h,
+                    ),
+                    Point::new(
+                        area.x + area.w,
+                        area.y + area.h - s * Fixed::from_ratio(6, 10),
+                    ),
+                    Point::new(area.x + area.w, area.y + area.h),
+                    Point::new(
+                        area.x + area.w - s * Fixed::from_ratio(6, 10),
+                        area.y + area.h,
+                    ),
+                ],
+                Color::rgb(220, 190, 80),
+            );
+            p.line(
+                Point::new(c.x - s * Fixed::from_ratio(6, 10), c.y),
+                Point::new(c.x + s * Fixed::from_ratio(6, 10), c.y),
+                Color::rgb(150, 120, 40),
+                Fixed::ONE,
+            );
+        }
+        K::Ember => {
+            p.disc(c, s * Fixed::from_ratio(8, 10), Color::rgb(255, 140, 60));
+            p.disc(c, s * Fixed::from_ratio(4, 10), Color::rgb(255, 230, 160));
+            for i in 0..4i32 {
+                let a = spin + Fixed::from_int(i * 90);
+                let (s2, c2) = (Fixed::sin_rad(a), Fixed::cos_rad(a));
+                p.line(
+                    Point::new(
+                        c.x + c2 * s * Fixed::from_ratio(6, 10),
+                        c.y + s2 * s * Fixed::from_ratio(6, 10),
+                    ),
+                    Point::new(
+                        c.x + c2 * s * Fixed::from_ratio(14, 10),
+                        c.y + s2 * s * Fixed::from_ratio(14, 10),
+                    ),
+                    Color::rgba(255, 170, 80, 180),
+                    Fixed::from_int(2),
+                );
+            }
+        }
+        K::CodeBlock => {
+            let area = Rect::new(
+                c.x - s,
+                c.y - s * Fixed::from_ratio(8, 10),
+                s * 2,
+                s * Fixed::from_ratio(16, 10),
+            );
+            p.fill(area, Color::rgb(40, 44, 52), Fixed::ONE);
+            p.border(area, Color::rgb(120, 200, 255), Fixed::ONE, Fixed::ONE);
+            for i in 0..3i32 {
+                let w = s * Fixed::from_int(14 - (i * 5) % 9) / 10;
+                p.line(
+                    Point::new(
+                        area.x + s * Fixed::from_ratio(3, 10),
+                        area.y
+                            + s * Fixed::from_ratio(4, 10)
+                            + Fixed::from_int(i) * s * Fixed::from_ratio(4, 10),
+                    ),
+                    Point::new(
+                        area.x + s * Fixed::from_ratio(3, 10) + w,
+                        area.y
+                            + s * Fixed::from_ratio(4, 10)
+                            + Fixed::from_int(i) * s * Fixed::from_ratio(4, 10),
+                    ),
+                    Color::rgb(140, 220, 160),
+                    Fixed::ONE,
+                );
+            }
+        }
+        K::Pager => {
+            let area = Rect::new(
+                c.x - s,
+                c.y - s * Fixed::from_ratio(6, 10),
+                s * 2,
+                s * Fixed::from_ratio(12, 10),
+            );
+            p.fill(area, Color::rgb(60, 60, 66), Fixed::ONE);
+            p.fill(
+                Rect::new(
+                    area.x + s * Fixed::from_ratio(3, 10),
+                    area.y + s * Fixed::from_ratio(3, 10),
+                    s * Fixed::from_ratio(14, 10),
+                    s * Fixed::from_ratio(5, 10),
+                ),
+                Color::rgb(150, 220, 140),
+                Fixed::ZERO,
+            );
+            for i in 0..3i32 {
+                p.disc(
+                    Point::new(
+                        area.x
+                            + s * Fixed::from_ratio(5, 10)
+                            + Fixed::from_int(i) * s * Fixed::from_ratio(5, 10),
+                        area.y + area.h - s * Fixed::from_ratio(3, 10),
+                    ),
+                    Fixed::from_int(2),
+                    Color::rgb(200, 200, 210),
+                );
+            }
+        }
+    }
+}
+
+fn sky_color(kind: crate::sim::SkyKind) -> Color {
+    use crate::sim::SkyKind as K;
+    match kind {
+        K::Cleaver | K::Sword => Color::rgb(210, 215, 225),
+        K::Egg | K::Calendar => Color::rgb(245, 240, 220),
+        K::Boulder => Color::rgb(150, 140, 130),
+        K::StickyNote => Color::rgb(255, 230, 120),
+        K::Ember => Color::rgb(255, 140, 60),
+        K::CodeBlock => Color::rgb(120, 200, 255),
+        K::Pager => Color::rgb(150, 220, 140),
+    }
+}
+
+/// Two giant palms slide in along a diameter and clap at the centre; the
+/// warning is a pair of opposed edge lines plus palm shadows. The clap closes
+/// with merge-conflict marker bars.
+fn palm(
+    p: &mut ArenaPainter<'_, '_>,
+    center: Point,
+    r: Fixed,
+    left: Fixed,
+    progress: Fixed,
+    seed: Fixed,
+) {
+    let a = seed * Fixed::from_ratio(7, 10);
+    let (sn, cs) = (Fixed::sin_rad(a), Fixed::cos_rad(a));
+    let perp = [-sn, cs];
+    let warn = Color::rgba(255, 120, 160, 160);
+    for s in [-1i32, 1] {
+        let off = Fixed::from_int(s) * r * Fixed::from_ratio(9, 10);
+        let a1 = Point::new(
+            center.x + perp[0] * off - cs * r,
+            center.y + perp[1] * off - sn * r,
+        );
+        let b1 = Point::new(
+            center.x + perp[0] * off + cs * r,
+            center.y + perp[1] * off + sn * r,
+        );
+        p.line(a1, b1, warn, Fixed::from_int(3));
+    }
+    let slide = r * Fixed::from_ratio(12, 10) + left * r * Fixed::from_ratio(15, 10);
+    for s in [-1i32, 1] {
+        let cx = center.x + cs * slide * Fixed::from_int(s);
+        let cy = center.y + sn * slide * Fixed::from_int(s);
+        let hand = Point::new(cx, cy);
+        // palm shadow on the floor under the hand
+        p.stain(
+            Point::new(cx, cy + r * Fixed::from_ratio(4, 10)),
+            r * Fixed::from_ratio(7, 10),
+            r * Fixed::from_ratio(3, 10),
+            Color::rgb(12, 10, 14),
+            progress,
+            31,
+        );
+        let ps = r * Fixed::from_ratio(7, 10);
+        p.fill(
+            Rect::new(
+                hand.x - ps,
+                hand.y - ps * Fixed::from_ratio(8, 10),
+                ps * 2,
+                ps * Fixed::from_ratio(16, 10),
+            ),
+            Color::rgb(235, 190, 160),
+            ps * Fixed::from_ratio(3, 10),
+        );
+        for f in 0..4i32 {
+            let fx = hand.x - ps
+                + Fixed::from_int(f) * ps * Fixed::from_ratio(6, 10)
+                + ps * Fixed::from_ratio(2, 10);
+            p.line(
+                Point::new(fx, hand.y - ps * Fixed::from_ratio(8, 10)),
+                Point::new(fx, hand.y - ps * Fixed::from_ratio(15, 10)),
+                Color::rgb(235, 190, 160),
+                ps * Fixed::from_ratio(3, 10),
+            );
+        }
+    }
+    if progress > Fixed::from_ratio(85, 100) {
+        let t = (progress - Fixed::from_ratio(85, 100)) * Fixed::from_int(7);
+        let alpha = (t * 220).to_int().clamp(0, 255) as u8;
+        p.soft_ring(
+            center,
+            r * (Fixed::ONE + t),
+            Color::rgba(255, 140, 180, alpha),
+            Fixed::from_int(5),
+        );
+        conflict_bars(p, center, r, alpha);
+    }
+}
+
+/// <<<<<<< / ======= / >>>>>>> as pure vector bars, no font involved.
+fn conflict_bars(p: &mut ArenaPainter<'_, '_>, c: Point, r: Fixed, alpha: u8) {
+    let col = Color {
+        a: alpha,
+        ..Color::rgb(255, 120, 120)
+    };
+    let grn = Color {
+        a: alpha,
+        ..Color::rgb(140, 240, 160)
+    };
+    let wht = Color {
+        a: alpha,
+        ..Color::rgb(240, 240, 240)
+    };
+    let w = r * Fixed::from_ratio(8, 10);
+    for i in 0..3i32 {
+        let y =
+            c.y - r * Fixed::from_ratio(4, 10) + Fixed::from_int(i) * r * Fixed::from_ratio(4, 10);
+        // left chevrons
+        p.line(
+            Point::new(c.x - w, y - r * Fixed::from_ratio(2, 10)),
+            Point::new(c.x - w * Fixed::from_ratio(6, 10), y),
+            col,
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(c.x - w * Fixed::from_ratio(6, 10), y),
+            Point::new(c.x - w, y + r * Fixed::from_ratio(2, 10)),
+            col,
+            Fixed::from_int(2),
+        );
+        // middle equals
+        p.line(
+            Point::new(
+                c.x - w * Fixed::from_ratio(3, 10),
+                y - r * Fixed::from_ratio(1, 10),
+            ),
+            Point::new(
+                c.x + w * Fixed::from_ratio(3, 10),
+                y - r * Fixed::from_ratio(1, 10),
+            ),
+            wht,
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(
+                c.x - w * Fixed::from_ratio(3, 10),
+                y + r * Fixed::from_ratio(1, 10),
+            ),
+            Point::new(
+                c.x + w * Fixed::from_ratio(3, 10),
+                y + r * Fixed::from_ratio(1, 10),
+            ),
+            wht,
+            Fixed::from_int(2),
+        );
+        // right chevrons
+        p.line(
+            Point::new(c.x + w, y - r * Fixed::from_ratio(2, 10)),
+            Point::new(c.x + w * Fixed::from_ratio(6, 10), y),
+            grn,
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(c.x + w * Fixed::from_ratio(6, 10), y),
+            Point::new(c.x + w, y + r * Fixed::from_ratio(2, 10)),
+            grn,
+            Fixed::from_int(2),
+        );
     }
 }
 
@@ -368,51 +836,108 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                 p.disc(fuse, Fixed::from_int(2), Color::rgb(255, 220, 120));
             }
             ProjStyle::Keycap => {
-                // Tumbling keycap: dark skirt, light top face, legend strokes,
-                // and two flip ghosts trailing against the travel direction.
+                // Spectacle keycap: cycling RGB underglow, bevel skirt, lit top
+                // face with a highlight, letter strokes, trail and flight spark.
+                let hue = (spin * 40).to_int().rem_euclid(360);
+                let glow = hue_rgb(hue);
+                let k = r * Fixed::from_ratio(13, 10);
+                p.disc(
+                    center,
+                    k * Fixed::from_ratio(16, 10),
+                    Color { a: 45, ..glow },
+                );
                 let (sn, cs) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
-                let k = r * Fixed::from_ratio(12, 10);
-                for g in 1..=2i32 {
-                    let off = Fixed::from_int(g) * k;
-                    let gc = Point::new(center.x - dir[0] * off, center.y - dir[1] * off);
-                    p.fill(
-                        Rect::new(gc.x - k, gc.y - k, k * 2, k * 2),
-                        Color {
-                            a: (90 / g as u8).max(20),
-                            ..color
-                        },
-                        Fixed::ZERO,
-                    );
-                }
                 let q = [
                     Point::new(center.x + (cs - sn) * k, center.y + (sn + cs) * k),
                     Point::new(center.x - (cs + sn) * k, center.y + (cs - sn) * k),
                     Point::new(center.x - (cs - sn) * k, center.y - (sn + cs) * k),
                     Point::new(center.x + (cs + sn) * k, center.y - (cs - sn) * k),
                 ];
-                p.quad(q, Color::rgb(70, 72, 80));
+                p.quad(q, Color::rgb(50, 52, 60));
                 let mut top = q;
                 for pt in top.iter_mut() {
-                    pt.x = center.x + (pt.x - center.x) * Fixed::from_ratio(62, 100)
-                        - k * Fixed::from_ratio(15, 100);
-                    pt.y = center.y + (pt.y - center.y) * Fixed::from_ratio(62, 100)
-                        - k * Fixed::from_ratio(25, 100);
+                    pt.x = center.x + (pt.x - center.x) * Fixed::from_ratio(66, 100)
+                        - k * Fixed::from_ratio(12, 100);
+                    pt.y = center.y + (pt.y - center.y) * Fixed::from_ratio(66, 100)
+                        - k * Fixed::from_ratio(20, 100);
                 }
-                p.quad(top, color);
+                p.quad(top, Color::rgb(238, 238, 244));
+                p.line(top[0], top[1], Color::rgb(255, 255, 255), Fixed::ONE);
                 let mid = Point::new((top[0].x + top[2].x) / 2, (top[0].y + top[2].y) / 2);
                 let lx = (top[1].x - top[0].x) * Fixed::from_ratio(3, 10);
                 let ly = (top[3].y - top[0].y) * Fixed::from_ratio(3, 10);
+                let ink = Color::rgb(60, 62, 70);
+                match (fixed(proj.x + proj.y).to_int().rem_euclid(4)) as u8 {
+                    0 => {
+                        p.line(
+                            Point::new(mid.x - lx, mid.y),
+                            Point::new(mid.x + lx, mid.y),
+                            ink,
+                            Fixed::ONE,
+                        );
+                        p.line(
+                            Point::new(mid.x, mid.y - ly),
+                            Point::new(mid.x, mid.y + ly),
+                            ink,
+                            Fixed::ONE,
+                        );
+                    }
+                    1 => {
+                        p.line(
+                            Point::new(mid.x - lx, mid.y - ly),
+                            Point::new(mid.x - lx, mid.y + ly),
+                            ink,
+                            Fixed::ONE,
+                        );
+                        p.line(
+                            Point::new(mid.x - lx, mid.y + ly),
+                            Point::new(mid.x + lx, mid.y + ly),
+                            ink,
+                            Fixed::ONE,
+                        );
+                    }
+                    2 => {
+                        p.line(
+                            Point::new(mid.x - lx, mid.y - ly),
+                            Point::new(mid.x + lx, mid.y - ly),
+                            ink,
+                            Fixed::ONE,
+                        );
+                        p.line(
+                            Point::new(mid.x, mid.y - ly),
+                            Point::new(mid.x, mid.y + ly),
+                            ink,
+                            Fixed::ONE,
+                        );
+                    }
+                    _ => {
+                        p.line(
+                            Point::new(mid.x - lx, mid.y + ly),
+                            Point::new(mid.x + lx, mid.y - ly),
+                            ink,
+                            Fixed::ONE,
+                        );
+                    }
+                }
                 p.line(
-                    Point::new(mid.x - lx, mid.y),
-                    Point::new(mid.x + lx, mid.y),
-                    Color::rgb(70, 72, 80),
-                    Fixed::ONE,
+                    Point::new(
+                        center.x - dir[0] * k * Fixed::from_ratio(24, 10),
+                        center.y - dir[1] * k * Fixed::from_ratio(24, 10),
+                    ),
+                    Point::new(
+                        center.x - dir[0] * k * Fixed::from_ratio(12, 10),
+                        center.y - dir[1] * k * Fixed::from_ratio(12, 10),
+                    ),
+                    Color { a: 90, ..glow },
+                    k * Fixed::from_ratio(5, 10),
                 );
-                p.line(
-                    Point::new(mid.x, mid.y - ly),
-                    Point::new(mid.x, mid.y + ly),
-                    Color::rgb(70, 72, 80),
-                    Fixed::ONE,
+                p.disc(
+                    Point::new(
+                        center.x - dir[0] * k * Fixed::from_ratio(28, 10),
+                        center.y - dir[1] * k * Fixed::from_ratio(28, 10),
+                    ),
+                    Fixed::from_int(2),
+                    Color { a: 140, ..glow },
                 );
             }
             ProjStyle::Copy => {
@@ -2102,7 +2627,132 @@ fn numbers(
     }
 }
 
+/// Keycap press-down rebound: the cap squashes, springs back and sheds chips.
+fn cap_hits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    for (pos, t) in fx.cap_hits() {
+        let base = [pos.x, Fixed::ZERO, pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        let k = radius_px(cam, view, base, fixed(6.0));
+        let squash = Fixed::from_ratio(4, 10) + t * Fixed::from_ratio(6, 10);
+        let alpha = (t * 220).to_int().clamp(0, 255) as u8;
+        p.fill(
+            Rect::new(center.x - k, center.y - k * squash, k * 2, k * squash * 2),
+            Color {
+                a: alpha,
+                ..Color::rgb(238, 238, 244)
+            },
+            k * Fixed::from_ratio(3, 10),
+        );
+        p.line(
+            Point::new(center.x - k, center.y - k * squash),
+            Point::new(center.x + k, center.y - k * squash),
+            Color {
+                a: alpha,
+                ..Color::rgb(255, 255, 255)
+            },
+            Fixed::ONE,
+        );
+    }
+}
+
+/// The occasional big Enter key: falls, slams, rings. Pure presentation.
+fn enters(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    for (pos, t) in fx.enters() {
+        let base = [pos.x, Fixed::ZERO, pos.y];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        let k = radius_px(cam, view, base, fixed(16.0));
+        let progress = Fixed::ONE - t;
+        p.stain(
+            center,
+            k * (Fixed::from_ratio(3, 10) + progress * Fixed::from_ratio(7, 10)),
+            k * Fixed::from_ratio(1, 2),
+            Color::rgb(12, 10, 14),
+            progress,
+            55,
+        );
+        if t < Fixed::from_ratio(2, 10) {
+            let a = (t * 5 * 255).to_int().clamp(0, 255) as u8;
+            p.soft_ring(
+                center,
+                k * (Fixed::from_int(2) - t * 5),
+                Color::rgba(255, 220, 120, a),
+                Fixed::from_int(4),
+            );
+            continue;
+        }
+        let Some(obj) = project(cam, view, [pos.x, t * fixed(180.0), pos.y]) else {
+            continue;
+        };
+        let glow = hue_rgb((t * 360).to_int().rem_euclid(360));
+        p.disc(obj, k * Fixed::from_ratio(14, 10), Color { a: 50, ..glow });
+        let area = Rect::new(
+            obj.x - k * Fixed::from_ratio(12, 10),
+            obj.y - k * Fixed::from_ratio(7, 10),
+            k * Fixed::from_ratio(24, 10),
+            k * Fixed::from_ratio(14, 10),
+        );
+        p.fill(area, Color::rgb(50, 52, 60), k * Fixed::from_ratio(2, 10));
+        let top = Rect::new(
+            area.x + k * Fixed::from_ratio(2, 10),
+            area.y + k * Fixed::from_ratio(2, 10),
+            area.w - k * Fixed::from_ratio(4, 10),
+            area.h - k * Fixed::from_ratio(5, 10),
+        );
+        p.fill(top, Color::rgb(238, 238, 244), k * Fixed::from_ratio(2, 10));
+        // enter arrow: down then left
+        let cx = top.x + top.w * Fixed::from_ratio(6, 10);
+        let cy = top.y + top.h * Fixed::from_ratio(4, 10);
+        p.line(
+            Point::new(cx, cy - top.h * Fixed::from_ratio(3, 10)),
+            Point::new(cx, cy),
+            Color::rgb(60, 62, 70),
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(cx, cy),
+            Point::new(cx - top.w * Fixed::from_ratio(4, 10), cy),
+            Color::rgb(60, 62, 70),
+            Fixed::from_int(2),
+        );
+        p.line(
+            Point::new(cx - top.w * Fixed::from_ratio(4, 10), cy),
+            Point::new(
+                cx - top.w * Fixed::from_ratio(2, 10),
+                cy - top.h * Fixed::from_ratio(2, 10),
+            ),
+            Color::rgb(60, 62, 70),
+            Fixed::from_int(2),
+        );
+    }
+}
+
+/// Pastel RGB from a hue in degrees, Fixed-only.
+fn hue_rgb(deg: i32) -> Color {
+    let a = Fixed::from_int(deg);
+    let ch = |off: i32| {
+        let v = Fixed::cos_deg(a + Fixed::from_int(off));
+        ((v + Fixed::ONE) * Fixed::from_int(110))
+            .to_int()
+            .clamp(40, 255) as u8
+    };
+    Color::rgb(ch(0), ch(120), ch(240))
+}
+
 fn flashes(p: &mut ArenaPainter<'_, '_>, view: Rect, fx: &crate::view::arena::Fx) {
+    if fx.phase_flash > Fixed::ZERO {
+        let a = (fx.phase_flash * 140).to_int().clamp(0, 255) as u8;
+        p.fill(view, Color::rgba(255, 240, 255, a), Fixed::ZERO);
+    }
     if fx.boom > Fixed::ZERO {
         let a = (fx.boom * 70).to_int().clamp(0, 255) as u8;
         p.fill(view, Color::rgba(255, 236, 190, a), Fixed::ZERO);

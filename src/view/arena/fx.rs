@@ -13,6 +13,10 @@ use super::camera::CameraRig;
 const SPARKS: usize = 96;
 /// Boss spell-card circles (one per live phase announcement).
 const SPELLS: usize = 4;
+/// Keycap press-down rebounds on hit.
+const CAP_HITS: usize = 24;
+/// Occasional big Enter-key slams (pure presentation).
+const ENTERS: usize = 4;
 const RINGS: usize = 24;
 const NUMBERS: usize = 48;
 const CHAINS: usize = 16;
@@ -105,6 +109,36 @@ struct Spark {
     total: Fixed,
     color: Color,
 }
+
+#[derive(Clone, Copy)]
+struct CapHit {
+    x: Fixed,
+    y: Fixed,
+    life: Fixed,
+    total: Fixed,
+}
+
+const CAP_HIT: CapHit = CapHit {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+};
+
+#[derive(Clone, Copy)]
+struct Enter {
+    x: Fixed,
+    y: Fixed,
+    life: Fixed,
+    total: Fixed,
+}
+
+const ENTER: Enter = Enter {
+    x: Fixed::ZERO,
+    y: Fixed::ZERO,
+    life: Fixed::ZERO,
+    total: Fixed::ONE,
+};
 
 #[derive(Clone, Copy)]
 struct Spell {
@@ -254,6 +288,18 @@ pub struct Fx {
     bsod_window: Fixed,
     spells: [Spell; SPELLS],
     spell_head: usize,
+    cap_hits: [CapHit; CAP_HITS],
+    cap_head: usize,
+    enters: [Enter; ENTERS],
+    enter_head: usize,
+    volleys: u32,
+    /// White flash at a boss phase switch.
+    pub phase_flash: Fixed,
+    /// Presentation-only bullet hold right after a phase switch.
+    pub bullet_hold: Fixed,
+    /// Live pool counts so the paint pass can skip empty pools entirely.
+    pub cap_live: usize,
+    pub enter_live: usize,
     sparks: [Spark; SPARKS],
     spark_head: usize,
     rings: [Ring; RINGS],
@@ -298,6 +344,15 @@ impl Default for Fx {
             bsod_window: Fixed::ZERO,
             spells: [SPELL; SPELLS],
             spell_head: 0,
+            cap_hits: [CAP_HIT; CAP_HITS],
+            cap_head: 0,
+            enters: [ENTER; ENTERS],
+            enter_head: 0,
+            volleys: 0,
+            phase_flash: Fixed::ZERO,
+            bullet_hold: Fixed::ZERO,
+            cap_live: 0,
+            enter_live: 0,
             sparks: [SPARK; SPARKS],
             spark_head: 0,
             rings: [RING; RINGS],
@@ -337,6 +392,22 @@ impl Fx {
         for s in self.spells.iter_mut() {
             s.life = (s.life - dt).max(Fixed::ZERO);
         }
+        self.cap_live = 0;
+        for c in self.cap_hits.iter_mut() {
+            c.life = (c.life - dt).max(Fixed::ZERO);
+            if c.life > Fixed::ZERO {
+                self.cap_live += 1;
+            }
+        }
+        self.enter_live = 0;
+        for e in self.enters.iter_mut() {
+            e.life = (e.life - dt).max(Fixed::ZERO);
+            if e.life > Fixed::ZERO {
+                self.enter_live += 1;
+            }
+        }
+        self.phase_flash = (self.phase_flash - dt * 4).max(Fixed::ZERO);
+        self.bullet_hold = (self.bullet_hold - dt).max(Fixed::ZERO);
         self.shake_ms = self.shake_ms.wrapping_add(dt_ms);
         self.hurt = (self.hurt - dt * 3).max(Fixed::ZERO);
         self.level = (self.level - dt * 2).max(Fixed::ZERO);
@@ -417,6 +488,22 @@ impl Fx {
         let ox = mag * Fixed::sin_rad(tau * t) * Fixed::from_ratio(3, 2);
         let oz = mag * Fixed::sin_rad(tau * t * 2 + Fixed::ONE);
         super::camera::rig_camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz], &self.rig)
+    }
+
+    /// (centre, life fraction) for keycap press rebounds.
+    pub fn cap_hits(&self) -> impl Iterator<Item = (Point, Fixed)> + '_ {
+        self.cap_hits
+            .iter()
+            .filter(|c| c.life > Fixed::ZERO)
+            .map(|c| (Point::new(c.x, c.y), c.life / c.total))
+    }
+
+    /// (centre, life fraction) for the big Enter slams.
+    pub fn enters(&self) -> impl Iterator<Item = (Point, Fixed)> + '_ {
+        self.enters
+            .iter()
+            .filter(|e| e.life > Fixed::ZERO)
+            .map(|e| (Point::new(e.x, e.y), e.life / e.total))
     }
 
     /// Graze spark burst. Interface for the sim agent's future `Graze` event
@@ -544,6 +631,18 @@ impl Fx {
                 if element == 2 {
                     // Ice hits leave a frost patch on the floor.
                     self.decal(x, y, fixed(14.0), 1, 700u32.wrapping_add(x.to_int() as u32));
+                }
+                if weapon == Some(crate::data::WeaponId::KeyboardWarrior) {
+                    self.cap_hits[self.cap_head] = CapHit {
+                        x,
+                        y,
+                        life: Fixed::from_ratio(3, 10),
+                        total: Fixed::from_ratio(3, 10),
+                    };
+                    self.cap_head = (self.cap_head + 1) % CAP_HITS;
+                    for _ in 0..3 {
+                        self.bit(x, y, Color::rgb(235, 235, 240), 6, fixed(120.0));
+                    }
                 }
                 if weapon == Some(crate::data::WeaponId::MergeConflict) {
                     // 合并冲突: the hit forks; conflict markers flash at the seam.
@@ -808,8 +907,23 @@ impl Fx {
                     _ => {}
                 }
             }
-            SimEvent::ShotFired { x, y, weapon, .. } => {
+            SimEvent::ShotFired {
+                x, y, weapon, aim, ..
+            } => {
                 self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                if weapon == crate::data::WeaponId::KeyboardWarrior {
+                    self.volleys = self.volleys.wrapping_add(1);
+                    if self.volleys.is_multiple_of(4) {
+                        let (sn, cs) = (Fixed::sin_rad(aim), Fixed::cos_rad(aim));
+                        self.enters[self.enter_head] = Enter {
+                            x: fixed(x) + cs * fixed(70.0),
+                            y: fixed(y) + sn * fixed(70.0),
+                            life: Fixed::from_ratio(6, 10),
+                            total: Fixed::from_ratio(6, 10),
+                        };
+                        self.enter_head = (self.enter_head + 1) % ENTERS;
+                    }
+                }
                 if weapon == crate::data::WeaponId::Bsod {
                     self.bsod_window = Fixed::from_ratio(12, 10);
                 }
@@ -828,6 +942,9 @@ impl Fx {
                 );
             }
             SimEvent::BossPhase { kind, phase } => {
+                self.phase_flash = Fixed::ONE;
+                self.bullet_hold = Fixed::from_ratio(1, 4);
+                self.add_shake(3.0);
                 self.spells[self.spell_head] = Spell {
                     kind,
                     phase,

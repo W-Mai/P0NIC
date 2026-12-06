@@ -63,18 +63,19 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
         ax += (Fixed64::from_fixed(bx) - px64) / d64 * Fixed64::from_int(12);
         ay += (Fixed64::from_fixed(by) - py64) / d64 * Fixed64::from_int(12);
     }
-    let m = Fixed64::from_int(100);
-    if px < Fixed::from_int(100) {
-        ax += (m - px64) / m * Fixed64::from_int(40);
+    let m = Fixed64::from_int(180);
+    let push = Fixed64::from_int(110);
+    if px < Fixed::from_int(180) {
+        ax += (m - px64) / m * push;
     }
-    if px > ARENA_W - Fixed::from_int(100) {
-        ax -= (px64 - (Fixed64::from_fixed(ARENA_W) - m)) / m * Fixed64::from_int(40);
+    if px > ARENA_W - Fixed::from_int(180) {
+        ax -= (px64 - (Fixed64::from_fixed(ARENA_W) - m)) / m * push;
     }
-    if py < Fixed::from_int(100) {
-        ay += (m - py64) / m * Fixed64::from_int(40);
+    if py < Fixed::from_int(180) {
+        ay += (m - py64) / m * push;
     }
-    if py > ARENA_H - Fixed::from_int(100) {
-        ay -= (py64 - (Fixed64::from_fixed(ARENA_H) - m)) / m * Fixed64::from_int(40);
+    if py > ARENA_H - Fixed::from_int(180) {
+        ay -= (py64 - (Fixed64::from_fixed(ARENA_H) - m)) / m * push;
     }
     if nearest > reach {
         ax += (Fixed64::from_fixed(ARENA_W * Fixed::HALF) - px64) / Fixed64::from_int(500);

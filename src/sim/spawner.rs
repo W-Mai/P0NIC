@@ -28,6 +28,8 @@ impl Sim {
                     total: Fixed::ONE,
                     damage: Fixed::ZERO,
                     kind: HazardKind::Spawn(boss, false),
+                    sky: None,
+                    palm: false,
                 });
             }
             self.boss_pending = false;
@@ -81,6 +83,8 @@ impl Sim {
                 total: Fixed::from_ratio(4, 5),
                 damage: Fixed::ZERO,
                 kind: HazardKind::Spawn(kind, elite),
+                sky: None,
+                palm: false,
             });
             pending += 1;
         }
@@ -141,6 +145,16 @@ impl Sim {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
                     if d <= h.radius + self.player.radius {
                         self.hurt_player(h.damage, h.x, h.y);
+                        if h.palm {
+                            let dd = d.max(Fixed::from_ratio(1, 4));
+                            let pull = Fixed::from_int(6);
+                            let kx = (h.x - self.player.x) / dd * pull;
+                            let ky = (h.y - self.player.y) / dd * pull;
+                            self.player.x = (self.player.x + kx)
+                                .clamp(self.player.radius, ARENA_W - self.player.radius);
+                            self.player.y = (self.player.y + ky)
+                                .clamp(self.player.radius, ARENA_H - self.player.radius);
+                        }
                     }
                     self.emit(SimEvent::Explosion {
                         x: h.x,

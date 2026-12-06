@@ -6,8 +6,9 @@
 
 use mirui::types::Fixed;
 
-use super::{MAX_PROJECTILES, ProjStyle, Projectile, Sim};
-use crate::data::WeaponId;
+use super::pickups::{Hazard, HazardKind};
+use super::{ARENA_H, ARENA_W, MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim};
+use crate::data::{MoveKind, SkyKind, WeaponId};
 
 pub const DANMAKU_CAP: usize = 64;
 
@@ -249,7 +250,7 @@ impl Sim {
     }
 
     /// Build a generator buffer for a pattern id (pure w.r.t. the pool).
-    fn pattern_buf(&self, pattern: u8, aim: Fixed, x: Fixed, y: Fixed) -> DanmakuBuf {
+    pub(crate) fn pattern_buf(&self, pattern: u8, aim: Fixed, x: Fixed, y: Fixed) -> DanmakuBuf {
         let mut buf = DanmakuBuf::default();
         let t = self.time;
         match pattern {
@@ -328,29 +329,212 @@ impl Sim {
 
     /// Boss spell card: pick the card whose HP threshold is crossed, fire it.
     pub(crate) fn boss_spell(&mut self, i: usize) {
-        if self.wave < 9 || self.spell_cd[i] > Fixed::ZERO {
+        if self.spell_cd[i] > Fixed::ZERO {
             return;
         }
-        self.spell_cd[i] = Fixed::from_int(4);
-        let boss = self.enemies[i]
-            .kind
-            .roster_id()
-            .unwrap_or(self.enemies[i].kind as u16);
-        let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
-        let mut pat = 2u8;
-        for c in crate::data::SPELL_CARDS.iter() {
-            if c.boss == boss && frac <= c.threshold {
-                pat = c.pattern;
+        let kind = self.enemies[i].kind;
+        let Some(card) = crate::data::boss_card(kind, self.enemies[i].phase) else {
+            return;
+        };
+        self.spell_cd[i] = Fixed::from_int(6);
+        let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
+        let dmg = self.enemy_damage(&self.enemies[i]);
+        self.cast_move(card.mv, ex, ey, dmg);
+        let _ = card.pattern; // legacy generator retained on the card, not cast
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn push_hazard(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        radius: Fixed,
+        delay: Fixed,
+        damage: Fixed,
+        kind: HazardKind,
+        sky: Option<SkyKind>,
+        palm: bool,
+    ) {
+        if self.hazards.len() >= MAX_HAZARDS {
+            return;
+        }
+        self.hazards.push(Hazard {
+            x: x.clamp(Fixed::ZERO, ARENA_W),
+            y: y.clamp(Fixed::ZERO, ARENA_H),
+            radius,
+            delay,
+            total: delay,
+            damage,
+            kind,
+            sky,
+            palm,
+        });
+    }
+
+    /// Resolve a spell card's main move into circular telegraphed hazards.
+    fn cast_move(&mut self, mv: MoveKind, ex: Fixed, ey: Fixed, dmg: Fixed) {
+        let (px, py) = (self.player.x, self.player.y);
+        let f = Fixed::from_int;
+        match mv {
+            MoveKind::SkyFall(k) => {
+                for _ in 0..3 {
+                    let ox = f(self.rng.range_i32(-120, 120));
+                    let oy = f(self.rng.range_i32(-120, 120));
+                    self.push_hazard(
+                        px + ox,
+                        py + oy,
+                        f(44),
+                        f(9) / 10,
+                        dmg / 2,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                }
+            }
+            MoveKind::Palm => {
+                self.push_hazard(
+                    px,
+                    py,
+                    f(140),
+                    f(14) / 10,
+                    dmg / 6,
+                    HazardKind::Slam,
+                    None,
+                    true,
+                );
+            }
+            MoveKind::CodeRain => {
+                for row in 0..3i32 {
+                    let gap = row % 6;
+                    for col in 0..6i32 {
+                        if col == gap {
+                            continue;
+                        }
+                        self.push_hazard(
+                            f(100 + col * 220),
+                            f(150 + row * 260),
+                            f(32),
+                            f(5) / 10 + f(row) * 35 / 100,
+                            dmg / 3,
+                            HazardKind::Slam,
+                            Some(SkyKind::CodeBlock),
+                            false,
+                        );
+                    }
+                }
+            }
+            MoveKind::MergeConflict => {
+                for j in 0..4i32 {
+                    let y = py - f(150) + f(j) * 100;
+                    let d = f(4) / 10 + f(j) * 15 / 100;
+                    self.push_hazard(
+                        px - f(200),
+                        y,
+                        f(30),
+                        d,
+                        dmg / 3,
+                        HazardKind::Slam,
+                        Some(SkyKind::CodeBlock),
+                        false,
+                    );
+                    self.push_hazard(
+                        px + f(200),
+                        y,
+                        f(30),
+                        d,
+                        dmg / 3,
+                        HazardKind::Slam,
+                        Some(SkyKind::CodeBlock),
+                        false,
+                    );
+                }
+                self.push_hazard(
+                    px,
+                    py,
+                    f(120),
+                    f(15) / 10,
+                    dmg / 6,
+                    HazardKind::Slam,
+                    None,
+                    true,
+                );
+            }
+            MoveKind::LaserSweep(k) => {
+                let aim = Fixed::atan2(py - ey, px - ex);
+                for j in 0..8i32 {
+                    let a = aim + f(j) * 12 / 100;
+                    let r = f(60 + j * 50);
+                    self.push_hazard(
+                        ex + Fixed::cos_rad(a) * r,
+                        ey + Fixed::sin_rad(a) * r,
+                        f(34),
+                        f(j) * 12 / 100,
+                        dmg / 3,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                }
+            }
+            MoveKind::ExpandRings => {
+                for j in 0..3i32 {
+                    self.push_hazard(
+                        ex,
+                        ey,
+                        f(60 + j * 40),
+                        f(j + 1) * 3 / 10,
+                        dmg / 2,
+                        HazardKind::BossRing,
+                        None,
+                        false,
+                    );
+                }
+            }
+            MoveKind::SpawnRing => {
+                for j in 0..8i32 {
+                    let a = f(j) * 628 / 100 / 8;
+                    self.push_hazard(
+                        ex + Fixed::cos_rad(a) * f(120),
+                        ey + Fixed::sin_rad(a) * f(120),
+                        f(12),
+                        f(8) / 10,
+                        Fixed::ZERO,
+                        HazardKind::Spawn(crate::data::EnemyId::Swarm, false),
+                        None,
+                        false,
+                    );
+                }
+            }
+            MoveKind::MultiRing => {
+                for j in 0..4i32 {
+                    self.push_hazard(
+                        ex,
+                        ey,
+                        f(50 + j * 40),
+                        f(j + 1) * 25 / 100,
+                        dmg / 2,
+                        HazardKind::BossRing,
+                        None,
+                        false,
+                    );
+                }
+            }
+            MoveKind::SweepLine(k) => {
+                for j in 0..8i32 {
+                    self.push_hazard(
+                        f(100 + j * 180),
+                        py,
+                        f(36),
+                        f(j) * 10 / 100,
+                        dmg / 2,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                }
             }
         }
-        let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
-        let aim = Fixed::atan2(self.player.y - ey, self.player.x - ex);
-        let dmg = self.enemy_damage(&self.enemies[i]);
-        let buf = self.pattern_buf(pat, aim, ex, ey);
-        // A mid-boss's cards are a taste of danmaku, not a real boss fight:
-        // they hit half as hard as a major's.
-        let scale = if boss >= 300 { 8 } else { 4 };
-        self.emit_danmaku(&buf, ex, ey, false, dmg / scale, None);
     }
 
     /// Shooter mobs swap patterns by wave (single shot early, danmaku later).

@@ -47,6 +47,11 @@ pub struct VoxelModel {
     pub radius: Fixed,
 }
 
+/// Bosses are posed at 1.5× their sculpted size, to match the collision
+/// radius the sim gives them. Anything that measures a boss footprint — the
+/// stage's depth radius, the footprint test — scales by this.
+pub const BOSS_SCALE: Fixed = Fixed::from_ratio(3, 2);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelKind {
     Player(CharacterId),
@@ -384,7 +389,12 @@ mod tests {
                 ModelKind::Player(_) => crate::sim::stats::PLAYER_RADIUS.to_f32(),
                 ModelKind::Enemy(id) => id.def().radius.to_f32(),
             };
-            let radius = m.radius.to_f32();
+            let posed = match kind {
+                ModelKind::Player(_) => Fixed::ONE,
+                ModelKind::Enemy(id) if id.def().boss => BOSS_SCALE,
+                ModelKind::Enemy(_) => Fixed::ONE,
+            };
+            let radius = (m.radius * posed).to_f32();
             let ratio = radius / sim;
             println!(
                 "{kind:?}: footprint {radius:.1} vs collision {sim:.1} ({ratio:.2}), {} layers, spacing {}",

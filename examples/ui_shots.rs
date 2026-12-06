@@ -21,14 +21,14 @@ use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
 use potato_bro::sim::{
-    AiState, Enemy, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup, PickupKind, ProjStyle,
-    Projectile, SimEvent, WeaponInst,
+    AiState, Enemy, Hazard, HazardKind, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup,
+    PickupKind, ProjStyle, Projectile, SimEvent, SkyKind, WeaponInst,
 };
 use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 38] = [
+const SCENES: [&str; 40] = [
     "title",
     "title_records",
     "title_hover",
@@ -51,6 +51,8 @@ const SCENES: [&str; 38] = [
     "memes",
     "decals",
     "danmaku",
+    "bosses",
+    "bosses_tp",
     "meme_arsenal",
     "meme_arsenal_tp",
     "thirdperson",
@@ -582,6 +584,141 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 });
             }
         }
+        "bosses" | "bosses_tp" => {
+            // Nine bosses at their grown scale, all nine sky-fall payloads,
+            // two palm claps and the keyboard warrior's spectacle.
+            enter_arena(game);
+            game.set_autoplay(Autoplay::Off);
+            for _ in 0..30 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            let (px, pz) = game.read(|g| (g.sim.player.x, g.sim.player.y));
+            game.update(|state| {
+                state.sim.player.hp = Fixed::from_int(4000);
+                state.sim.player.max_hp = Fixed::from_int(4000);
+                state.sim.weapons.clear();
+                state.sim.weapons.push(WeaponInst {
+                    def: WeaponId::KeyboardWarrior,
+                    tier: 3,
+                    cooldown: Fixed::ZERO,
+                    cooldown_total: Fixed::ONE,
+                    aim: Fixed::ZERO,
+                    swing: Fixed::ZERO,
+                    swing_dir: Fixed::ZERO,
+                    idle_angle: Fixed::ZERO,
+                });
+                let bosses = [
+                    EnemyId::Butcher,
+                    EnemyId::Brood,
+                    EnemyId::Golem,
+                    EnemyId::Tyrant,
+                    EnemyId::TheDeadline,
+                    EnemyId::ScopeCreep,
+                    EnemyId::TheBurnout,
+                    EnemyId::MergeHell,
+                    EnemyId::ProdOutage,
+                ];
+                for (i, kind) in bosses.into_iter().enumerate() {
+                    let gx = (i as i32 % 3) * 150 - 150;
+                    let gz = (i as i32 / 3) * 110 - 190;
+                    state.sim.enemies.push(Enemy {
+                        uid: 900_600 + i as u32,
+                        kind,
+                        x: px + Fixed::from_int(gx),
+                        y: pz + Fixed::from_int(gz),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: Fixed::from_int(9000),
+                        max_hp: Fixed::from_int(9000),
+                        radius: kind.def().radius,
+                        facing: Fixed::ZERO,
+                        elite: false,
+                        state: AiState::Idle,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::from_int(99),
+                        hit_flash: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        anim: Fixed::ZERO,
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                    });
+                }
+                let skies = [
+                    SkyKind::Cleaver,
+                    SkyKind::Egg,
+                    SkyKind::Boulder,
+                    SkyKind::Sword,
+                    SkyKind::Calendar,
+                    SkyKind::StickyNote,
+                    SkyKind::Ember,
+                    SkyKind::CodeBlock,
+                    SkyKind::Pager,
+                ];
+                for (i, kind) in skies.into_iter().enumerate() {
+                    let gx = (i as i32 % 3) * 110 - 110;
+                    let gz = (i as i32 / 3) * 90 + 130;
+                    state.sim.hazards.push(Hazard {
+                        x: px + Fixed::from_int(gx),
+                        y: pz + Fixed::from_int(gz),
+                        radius: Fixed::from_int(26),
+                        delay: Fixed::from_ratio(6, 10) + Fixed::from_int(i as i32) / 20,
+                        total: Fixed::from_int(2),
+                        damage: Fixed::ZERO,
+                        kind: HazardKind::Slam,
+                        sky: Some(kind),
+                        palm: false,
+                    });
+                }
+                for s in [-1i32, 1] {
+                    state.sim.hazards.push(Hazard {
+                        x: px + Fixed::from_int(s * 260),
+                        y: pz + Fixed::from_int(150),
+                        radius: Fixed::from_int(40),
+                        delay: Fixed::from_ratio(8, 10),
+                        total: Fixed::from_int(2),
+                        damage: Fixed::ZERO,
+                        kind: HazardKind::Slam,
+                        sky: None,
+                        palm: true,
+                    });
+                }
+            });
+            game.update(|state| {
+                eprintln!(
+                    "post-push enemies {} hazards {}",
+                    state.sim.enemies.len(),
+                    state.sim.hazards.len()
+                )
+            });
+            if scene == "bosses_tp" {
+                game.toggle_camera();
+            }
+            for i in 0..70 {
+                mock::advance_ms(33);
+                app.tick();
+                game.update(|state| {
+                    state.sim.player.hp = Fixed::from_int(4000);
+                    for h in state.sim.hazards.iter_mut() {
+                        // keep the payloads hanging for the capture frame
+                        h.delay = h.delay.max(Fixed::from_ratio(3, 10));
+                    }
+                    if i == 69 {
+                        eprintln!("late enemies {}", state.sim.enemies.len());
+                    }
+                    if i == 60 {
+                        state.fx.ingest(&SimEvent::BossPhase {
+                            kind: EnemyId::Butcher,
+                            phase: 1,
+                        });
+                    }
+                });
+            }
+        }
         "meme_arsenal" => {
             let pins = stage_meme_arsenal(game);
             for i in 0..100 {
@@ -813,16 +950,6 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             enter_arena(game);
             game.abandon();
         }
-        "results_unlocks" => {
-            // A first run on a fresh save: settling it opens the one-run hero.
-            game.set_meta(MetaState::default());
-            enter_arena(game);
-            game.abandon();
-            game.update(|state| {
-                state.sim.settle_meta();
-                state.unlocks = state.sim.unlocks;
-            });
-        }
         "bossbar" => {
             // A boss in its second phase, so the segmented meter shows one
             // phase spent, one being fought and one still to come.
@@ -832,13 +959,13 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 state.sim.enemies.push(Enemy {
                     uid: 900_002,
                     kind: EnemyId::MergeHell,
-                    x: Fixed::from_int(200),
-                    y: Fixed::from_int(120),
+                    x: Fixed::from_int(610),
+                    y: Fixed::from_int(360),
                     vx: Fixed::ZERO,
                     vy: Fixed::ZERO,
                     hp: Fixed::from_int(198),
                     max_hp: Fixed::from_int(440),
-                    radius: Fixed::from_int(35),
+                    radius: Fixed::from_int(52),
                     facing: Fixed::ZERO,
                     elite: false,
                     state: AiState::Idle,
@@ -855,6 +982,16 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     alive: true,
                 });
                 state.sim.boss_uid = Some(900_002);
+            });
+        }
+        "results_unlocks" => {
+            // A first run on a fresh save: settling it opens the one-run hero.
+            game.set_meta(MetaState::default());
+            enter_arena(game);
+            game.abandon();
+            game.update(|state| {
+                state.sim.settle_meta();
+                state.unlocks = state.sim.unlocks;
             });
         }
         other => panic!("unknown scene {other:?}"),

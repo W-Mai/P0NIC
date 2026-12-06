@@ -45,6 +45,10 @@ pub struct Hazard {
     pub total: Fixed,
     pub damage: Fixed,
     pub kind: HazardKind,
+    /// Themed sky-fall object; None for non-sky hazards.
+    pub sky: Option<crate::data::SkyKind>,
+    /// True for a palm slam: pulls the player toward the centre on hit.
+    pub palm: bool,
 }
 
 impl Sim {

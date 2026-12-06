@@ -197,6 +197,15 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
     };
     let model = models::model(kind);
     let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
+    // The sim grows boss collision radius ~1.5x; the voxel pose follows so the
+    // body, its shadow and the hazard rings agree. Boss sculpts are the coarse
+    // (2-world-unit) grids, normal foes the 1-unit ones.
+    let boss = matches!(kind, ModelKind::Enemy(k) if k.def().boss);
+    let (sx, sy) = if boss {
+        (sx * models::BOSS_SCALE, sy * models::BOSS_SCALE)
+    } else {
+        (sx, sy)
+    };
     let pose = Pose {
         position: [fixed(x), bob, fixed(y)],
         yaw: facing_yaw(facing),
@@ -212,8 +221,16 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
         ],
         scale: spacing * sx,
         layer_spacing: spacing * sy,
-        depth_radius: model.radius + Fixed::from_int(i32::from(model.layers)) * spacing,
-        max_cell_pixels: Fixed::from_int(4),
+        depth_radius: (model.radius + Fixed::from_int(i32::from(model.layers)) * spacing)
+            * if boss { models::BOSS_SCALE } else { Fixed::ONE },
+        // Boss cells are coarse (2 world units) and project past 4 px; the
+        // default budget would switch them to an empty coarse LOD level and
+        // the boss would vanish. Keep the fine level for bosses.
+        max_cell_pixels: if boss {
+            Fixed::from_int(16)
+        } else {
+            Fixed::from_int(4)
+        },
         cull_margin: Fixed::ZERO,
         entrance: LayerEntrance {
             elapsed: Fixed::ONE,

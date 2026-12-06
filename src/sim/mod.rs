@@ -26,6 +26,7 @@ pub mod meta;
 #[cfg(test)]
 mod tests;
 
+pub use crate::data::SkyKind;
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
@@ -52,7 +53,7 @@ pub const MAX_WEAPONS: usize = 6;
 pub const MAX_ENEMIES: usize = 192;
 pub const MAX_PROJECTILES: usize = 384;
 pub const MAX_PICKUPS: usize = 256;
-pub const MAX_HAZARDS: usize = 96;
+pub const MAX_HAZARDS: usize = 256;
 pub const MAX_EVENTS: usize = 192;
 pub use crate::data::WAVE_COUNT;
 pub const FIXED_DT: Fixed = Fixed::from_ratio(1, 60);
@@ -171,6 +172,24 @@ pub struct Sim {
 }
 
 impl Sim {
+    /// Current phase (0-based) of the live boss, for the HUD.
+    pub fn boss_phase(&self) -> u8 {
+        self.enemies
+            .iter()
+            .find(|e| e.kind.def().boss)
+            .map(|e| e.phase)
+            .unwrap_or(0)
+    }
+
+    /// Number of phases the live boss has (0 when no boss).
+    pub fn boss_phases(&self) -> u8 {
+        if self.enemies.iter().any(|e| e.kind.def().boss) {
+            3
+        } else {
+            0
+        }
+    }
+
     pub fn new(config: RunConfig) -> Self {
         let mut sim = Sim {
             config,
