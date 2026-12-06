@@ -24,7 +24,7 @@ use crate::theme;
 use crate::ui::codex::{last_page_of, meta_ui, turn_page};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad,
+    CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad, pick,
 };
 
 /// Achievements per page: two columns of six on a desktop viewport, one column
@@ -266,14 +266,14 @@ pub fn achievement_banner(game: model!(Game)) -> Entity {
         View (
             visible: ${ banner_id(&game).is_some() },
             position: Position::Absolute,
-            top: 12,
+            top: @width { pick(width, 14, 12) },
             left: 0,
             width: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [IgnoreHitTest] {
             Row (
-                padding: (Dimension::px(14), Dimension::px(8)),
+                padding: @width { banner_pad(width) },
                 gap: theme::GAP_SM,
                 align: AlignItems::Center
             ) [
@@ -295,6 +295,13 @@ pub fn achievement_banner(game: model!(Game)) -> Entity {
             }
         }
     }
+}
+
+/// The banner's padding. A compact screen puts the results panel's headline
+/// right under the banner, so there the plate sits flush with the top edge
+/// and is thinner.
+fn banner_pad(width: Fixed) -> Padding {
+    Padding::hv_px(14, pick(width, 2, 8))
 }
 
 /// The achievements screen: a backdrop, a panel, and a page of the sorted list.

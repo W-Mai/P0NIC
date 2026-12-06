@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 35] = [
+const SCENES: [&str; 36] = [
     "title",
     "title_records",
     "title_hover",
@@ -64,6 +64,7 @@ const SCENES: [&str; 35] = [
     "shop_worst",
     "pause",
     "results",
+    "results_unlocks",
 ];
 const FRAMES: u32 = 8;
 /// The collection scenes read a save injected after install; the menu's 50 ms
@@ -787,6 +788,16 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "results" => {
             enter_arena(game);
             game.abandon();
+        }
+        "results_unlocks" => {
+            // A first run on a fresh save: settling it opens the one-run hero.
+            game.set_meta(MetaState::default());
+            enter_arena(game);
+            game.abandon();
+            game.update(|state| {
+                state.sim.settle_meta();
+                state.unlocks = state.sim.unlocks;
+            });
         }
         other => panic!("unknown scene {other:?}"),
     }
