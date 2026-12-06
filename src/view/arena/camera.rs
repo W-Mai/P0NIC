@@ -430,6 +430,24 @@ pub fn visible_half(camera: Camera, viewport: Rect) -> [Fixed; 2] {
     ]
 }
 
+/// Where the live boss is on screen, for the HUD's edge marker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossIndicator {
+    /// Widget logical pixels.
+    pub x: Fixed,
+    pub y: Fixed,
+    /// Whether that point is inside the viewport.
+    pub on_screen: bool,
+    /// Direction from the viewport centre to the boss, in radians.
+    pub angle: Fixed,
+}
+
+/// The last arena frame's boss marker; `None` when no boss is alive, or the
+/// arena is not painting. A stub until the arena view publishes it.
+pub fn boss_indicator() -> Option<BossIndicator> {
+    None
+}
+
 /// Clamp a follow-camera centre so the view stays inside the arena.
 pub fn clamp_center(center: [Fixed; 3], half: [Fixed; 2]) -> [Fixed; 3] {
     let (aw, ah) = (fixed(ARENA_W), fixed(ARENA_H));

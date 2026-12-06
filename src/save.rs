@@ -59,6 +59,10 @@ pub struct Save {
     #[observe]
     #[persist]
     pub shake: bool,
+    /// Whether damage numbers are drawn in the arena.
+    #[observe]
+    #[persist]
+    pub dmg_numbers: bool,
     /// Compact versioned `MetaState` blob (empty = pre-meta save).
     #[observe]
     #[persist]
@@ -76,6 +80,7 @@ impl Default for Save {
             lang: 0,
             volume: 80,
             shake: true,
+            dmg_numbers: true,
             meta_bytes: Vec::new(),
         }
     }

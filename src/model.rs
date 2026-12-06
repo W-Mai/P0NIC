@@ -194,6 +194,21 @@ pub struct ItemView {
 #[model]
 impl ItemView {}
 
+/// A story beat the camera plays over the fight: a boss arriving, a boss
+/// changing phase, or a boss dying. `None` is the ordinary follow camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cine {
+    #[default]
+    None,
+    /// A boss has landed: the world slows, the camera visits it and a name
+    /// card shows. `major` is a wave 5/10/15/20 boss rather than a mid-boss.
+    BossIntro { boss: EnemyId, major: bool },
+    /// A boss changed phase: a short punch toward it.
+    PhaseBeat { boss: EnemyId, phase: u8 },
+    /// A boss died: slow motion on the kill.
+    BossDeath { boss: EnemyId },
+}
+
 #[model]
 pub struct Game {
     #[observe]
@@ -234,6 +249,13 @@ pub struct Game {
     pub selected_weapon: WeaponId,
     #[observe]
     pub danger: u8,
+    /// The camera's story beat, if one is playing.
+    #[observe]
+    pub cine: Cine,
+    /// How long the beat has run, and how long it lasts, in milliseconds.
+    #[observe]
+    pub cine_ms: u32,
+    pub cine_len_ms: u32,
     /// RNG seed the next run starts from. Fresh on every run until a caller
     /// pins one with `set_run_seed`; a pinned seed replays exactly.
     pub run_seed: u64,
@@ -313,6 +335,9 @@ impl Game {
             selected_character,
             selected_weapon,
             danger: 0,
+            cine: Cine::None,
+            cine_ms: 0,
+            cine_len_ms: 0,
             run_seed: DEFAULT_RUN_SEED,
             seed_pinned: false,
             hud: HudView::default(),
@@ -737,6 +762,36 @@ impl Game {
     /// Whether the save lets this hero be played.
     pub fn character_unlocked(&self, character: CharacterId) -> bool {
         self.sim.meta.char_unlocked(character)
+    }
+
+    /// How far the beat has run: elapsed and total milliseconds.
+    pub fn cine_progress(&self) -> (u32, u32) {
+        (self.cine_ms, self.cine_len_ms)
+    }
+
+    /// Where the beat looks: the live boss's world position.
+    pub fn cine_focus(&self) -> Option<[Fixed; 2]> {
+        let uid = self.sim.boss_uid?;
+        self.sim
+            .enemies
+            .iter()
+            .find(|enemy| enemy.uid == uid)
+            .map(|enemy| [enemy.x, enemy.y])
+    }
+
+    /// How fast the world runs: one unless a beat slows it.
+    pub fn time_scale(&self) -> Fixed {
+        Fixed::ONE
+    }
+
+    /// Where the player stands, in world units.
+    pub fn player_pos(&self) -> [Fixed; 2] {
+        [self.sim.player.x, self.sim.player.y]
+    }
+
+    /// Whether damage numbers are drawn.
+    pub fn damage_numbers(&self) -> bool {
+        self.save.read(|s| s.dmg_numbers)
     }
 
     /// Replace the progression snapshot: the live one the collection screens

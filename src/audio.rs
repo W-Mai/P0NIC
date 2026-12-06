@@ -17,7 +17,7 @@ use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 
 use crate::data::WAVE_COUNT;
-use crate::model::{GameHandle, fixed};
+use crate::model::{Cine, GameHandle, fixed};
 use crate::sim::SimEvent;
 
 use music::BASE_CUES;
@@ -305,6 +305,19 @@ pub const LOW_HP_PERIOD: u32 = 45;
 pub fn low_hp_warning(hp: i32, max_hp: i32, frame: u32) -> Option<CueId> {
     let low = hp > 0 && hp.saturating_mul(LOW_HP_QUARTER) <= max_hp;
     (low && frame.is_multiple_of(LOW_HP_PERIOD)).then_some(LOW_HP)
+}
+
+/// The cue a camera beat raises when it starts, if any. A stub until the
+/// cinematic pass wires the stinger cues.
+pub fn cine_cue(cine: Cine) -> Option<CueId> {
+    let _ = cine;
+    None
+}
+
+/// Set the music and sound-effect levels, each 0..=100. Hosts call it whenever
+/// the settings change. A stub until the mixer pass wires it.
+pub fn set_volumes(music: u8, sfx: u8) {
+    let _ = (music, sfx);
 }
 
 /// Installs the audio plugin for the current target and the music director.
