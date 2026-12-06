@@ -12,7 +12,9 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::ui::widgets::{ProgressBar, Text};
+use mirui::ui::widgets::{
+    ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
+};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
@@ -32,6 +34,28 @@ use crate::view::menu::menu_stage;
 
 /// Waves a run can reach: a record tile's bar is full at this wave.
 const FINAL_WAVE: i32 = 20;
+/// Record tiles per row. Three rows hold the whole roster.
+const RECORDS_PER_ROW: usize = 6;
+/// The caption and label presets held to one line: a second line would draw
+/// over the first in a tile this narrow.
+const TILE_CAPTION: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+const TILE_LABEL: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
 /// Width of the language switch's segments, and the gap between them.
 const SEGMENT_W: i32 = 96;
 const SEGMENT_GAP: i32 = 3;
@@ -387,14 +411,15 @@ fn records(save: model!(Save)) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::RECORDS }
             )
-            Row (width: Dimension::FULL, gap: theme::GAP_SM, visible: @width { !is_compact(width) }) {
-                walk ${ CharacterId::ALL[..5].iter().enumerate() } with entry by entry.0 {
-                    best_wave_tile (save.clone(), *entry.1)
-                }
-            }
-            Row (width: Dimension::FULL, gap: theme::GAP_SM, visible: @width { !is_compact(width) }) {
-                walk ${ CharacterId::ALL[5..].iter().enumerate() } with entry by entry.0 {
-                    best_wave_tile (save.clone(), *entry.1)
+            walk ${ CharacterId::ALL.chunks(RECORDS_PER_ROW).enumerate() } with row by row.0 {
+                Row (
+                    width: Dimension::FULL,
+                    gap: theme::GAP_SM,
+                    visible: @width { !is_compact(width) }
+                ) {
+                    walk ${ row.1.iter() } with character by character {
+                        best_wave_tile (save.clone(), *character)
+                    }
                 }
             }
             Row (width: Dimension::FULL, gap: theme::GAP_SM) {
@@ -422,12 +447,12 @@ fn best_wave_tile(save: model!(Save), character: CharacterId) -> Entity {
             Surface { skin: Skin::Stat, accent: ColorToken::Primary },
         ] {
             Text (
-                style: CAPTION,
+                style: TILE_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::phrase(character.def().name) }
             )
             Text (
-                style: LABEL,
+                style: TILE_LABEL,
                 height: Dimension::px(line_box(theme::TEXT_BODY)),
                 text: ${ format_args!("{} {}", i18n::WAVE.get(), save.best_waves()[index]) },
                 capacity: 16
