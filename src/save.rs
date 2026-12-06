@@ -63,6 +63,22 @@ pub struct Save {
     #[observe]
     #[persist]
     pub dmg_numbers: bool,
+    /// Music level, 0..=100.
+    #[observe]
+    #[persist]
+    pub music: u8,
+    /// Sound-effect level, 0..=100.
+    #[observe]
+    #[persist]
+    pub sfx: u8,
+    /// Frame-rate cap in frames per second; 0 leaves the loop uncapped.
+    #[observe]
+    #[persist]
+    pub fps_cap: u8,
+    /// Index into `settings::RENDER_HEIGHTS`; 0 follows the window.
+    #[observe]
+    #[persist]
+    pub render_res: u8,
     /// Compact versioned `MetaState` blob (empty = pre-meta save).
     #[observe]
     #[persist]
@@ -81,6 +97,10 @@ impl Default for Save {
             volume: 80,
             shake: true,
             dmg_numbers: true,
+            music: 100,
+            sfx: 100,
+            fps_cap: 0,
+            render_res: 0,
             meta_bytes: Vec::new(),
         }
     }
@@ -119,6 +139,26 @@ impl Save {
 
     pub fn set_shake(&mut self, shake: bool) {
         self.shake = shake;
+    }
+
+    pub fn set_dmg_numbers(&mut self, on: bool) {
+        self.dmg_numbers = on;
+    }
+
+    pub fn set_music(&mut self, music: u8) {
+        self.music = music.min(100);
+    }
+
+    pub fn set_sfx(&mut self, sfx: u8) {
+        self.sfx = sfx.min(100);
+    }
+
+    pub fn set_fps_cap(&mut self, fps_cap: u8) {
+        self.fps_cap = fps_cap;
+    }
+
+    pub fn set_render_res(&mut self, render_res: u8) {
+        self.render_res = render_res.min(crate::settings::RENDER_HEIGHTS.len() as u8 - 1);
     }
 }
 
@@ -262,5 +302,12 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     if restored && let Some(i18n) = app.world.resource::<I18n>() {
         i18n.set_locale(lang_of(save.lang()).locale());
     }
+    crate::settings::apply_values(
+        save.music(),
+        save.sfx(),
+        save.shake(),
+        save.fps_cap(),
+        save.render_res(),
+    );
     save
 }

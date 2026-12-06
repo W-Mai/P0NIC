@@ -383,13 +383,12 @@ pub fn low_hp_warning(hp: i32, max_hp: i32, frame: u32) -> Option<CueId> {
 /// effect level. A beat that ducks the music hands back the louder copy of
 /// its cue, which sounds at its normal level under the duck.
 ///
-/// `Cine` has no warning variant yet. When it gains `BossWarn { boss }`, add
-/// `Cine::BossWarn { .. } => (BOSS_WARN, BOSS_WARN, Beat::Warn)` to the match.
 pub fn cine_cue(cine: Cine) -> Option<CueId> {
     // The last arm keeps the match compiling when `Cine` gains a variant.
     #[allow(unreachable_patterns)]
     let (cue, loud, beat) = match cine {
         Cine::None => return None,
+        Cine::BossWarn { .. } => (BOSS_WARN, BOSS_WARN, Beat::Warn),
         Cine::BossIntro { .. } => (BOSS_INTRO, BOSS_INTRO_LOUD, Beat::Intro),
         Cine::PhaseBeat { phase: 2, .. } => (PHASE_BEAT_2, PHASE_BEAT_2, Beat::Phase(2)),
         Cine::PhaseBeat { phase: 3, .. } => (PHASE_BEAT_3, PHASE_BEAT_3, Beat::Phase(3)),

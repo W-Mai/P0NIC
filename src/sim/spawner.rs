@@ -14,8 +14,16 @@ pub fn spawn_cost(kind: EnemyId) -> Fixed {
 }
 
 impl Sim {
+    /// Queue the current wave's boss telegraph (used by tests and shot scenes).
+    pub fn summon_boss(&mut self) {
+        self.boss_pending = true;
+    }
+
     pub(crate) fn update_spawner(&mut self, dt: Fixed) {
         let wdef = self.wave_def();
+        if self.cinematic {
+            return;
+        }
         if self.boss_pending {
             if let Some(boss) = wdef.boss {
                 let (x, y) = self.edge_point();

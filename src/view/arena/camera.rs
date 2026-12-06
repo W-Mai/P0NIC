@@ -133,6 +133,9 @@ pub struct CameraRig {
     aim_hold_ms: u32,
     /// Direction the drift is easing toward: the last accepted threat heading.
     aim_heading: Fixed64,
+    /// Smoothed cinematic zoom multiplier (1 = normal).
+    zoom: Fixed,
+    zoom_target: Fixed,
 }
 
 impl Default for CameraRig {
@@ -152,6 +155,8 @@ impl CameraRig {
             aim_sector: u8::MAX,
             aim_hold_ms: 0,
             aim_heading: Fixed64::ZERO,
+            zoom: Fixed::ONE,
+            zoom_target: Fixed::ONE,
         }
     }
 
@@ -221,6 +226,8 @@ impl CameraRig {
 
     /// Advance both springs by `dt_ms`.
     pub fn step(&mut self, dt_ms: u32) {
+        let zt = (Fixed::from_ratio(dt_ms.min(1000) as i32, 1000) * 6).min(Fixed::ONE);
+        self.zoom += (self.zoom_target - self.zoom) * zt;
         let dt = Fixed64::from_int(i64::from(dt_ms.min(1000))) / Fixed64::from_int(1000);
         self.blend.step(
             if self.third_person {
@@ -242,6 +249,29 @@ impl CameraRig {
 
     /// 0 at the top-down pose, 1 at the third-person pose, a little past either
     /// while the spring overshoots.
+    /// Cinematic zoom target; the rig eases toward it each step.
+    pub fn set_zoom_target(&mut self, z: Fixed) {
+        self.zoom_target = z;
+    }
+
+    pub fn zoom(&self) -> Fixed {
+        self.zoom
+    }
+
+    /// Ease the heading toward a world direction (degrees) during a beat.
+    pub fn cine_look(&mut self, deg: Fixed, dt_ms: u32) {
+        let cur = self.heading();
+        let mut d = deg - cur;
+        while d > Fixed::from_int(180) {
+            d -= Fixed::from_int(360);
+        }
+        while d < Fixed::from_int(-180) {
+            d += Fixed::from_int(360);
+        }
+        let t = (Fixed::from_ratio(dt_ms.min(1000) as i32, 1000) * 5).min(Fixed::ONE);
+        self.turn(d * t);
+    }
+
     pub fn blend(&self) -> Fixed {
         self.blend
             .value
@@ -293,7 +323,7 @@ pub fn rig_camera(center: [Fixed; 3], rig: &CameraRig) -> Camera {
             Fixed::from_int(THIRD_PITCH_DEG),
             blend,
         ),
-        scale: lerp(ZOOM, THIRD_ZOOM, blend),
+        scale: lerp(ZOOM, THIRD_ZOOM, blend) * rig.zoom(),
         focal_distance,
         range: Fixed::from_int(460),
     }
@@ -442,10 +472,19 @@ pub struct BossIndicator {
     pub angle: Fixed,
 }
 
+thread_local! {
+    static INDICATOR: std::cell::Cell<Option<BossIndicator>> = const { std::cell::Cell::new(None) };
+}
+
+/// Publish the arena frame's boss marker (called by the arena view system).
+pub fn publish_boss_indicator(ind: Option<BossIndicator>) {
+    INDICATOR.with(|c| c.set(ind));
+}
+
 /// The last arena frame's boss marker; `None` when no boss is alive, or the
-/// arena is not painting. A stub until the arena view publishes it.
+/// arena is not painting.
 pub fn boss_indicator() -> Option<BossIndicator> {
-    None
+    INDICATOR.with(|c| c.get())
 }
 
 /// Clamp a follow-camera centre so the view stays inside the arena.

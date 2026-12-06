@@ -329,3 +329,31 @@ pub const LOCK_ACH: Phrase = Phrase::new("Earn an achievement", "达成一项成
 pub const ENEMY_HP: Phrase = Phrase::new("HP", "生命");
 pub const ENEMY_SPD: Phrase = Phrase::new("SPD", "速度");
 pub const ENEMY_DMG: Phrase = Phrase::new("DMG", "伤害");
+
+// Settings screen and combat-feedback copy.
+pub const SETTINGS: Phrase = Phrase::new("Settings", "设置");
+pub const MUSIC: Phrase = Phrase::new("Music", "音乐");
+pub const SFX: Phrase = Phrase::new("Sound", "音效");
+pub const SCREEN_SHAKE: Phrase = Phrase::new("Screen shake", "屏幕震动");
+pub const DAMAGE_NUMBERS: Phrase = Phrase::new("Damage numbers", "伤害数字");
+pub const FPS_CAP: Phrase = Phrase::new("FPS cap", "帧率上限");
+pub const RENDER_RES: Phrase = Phrase::new("Render", "渲染");
+pub const LANGUAGE: Phrase = Phrase::new("Language", "语言");
+pub const ON: Phrase = Phrase::new("On", "开");
+pub const OFF: Phrase = Phrase::new("Off", "关");
+pub const AUTO: Phrase = Phrase::new("Auto", "自动");
+/// Heading of the build recap on the pause and results panels.
+pub const BUILD: Phrase = Phrase::new("Build", "配置");
+
+// Cinematic beats (运镜 A). Taglines reuse glyphs already in the play atlas.
+pub const CINE_WARNING: Phrase = Phrase::new("WARNING", "警告");
+pub const CINE_SKIP: Phrase = Phrase::new("press any key to skip", "按任意键跳过");
+pub const CINE_TAG_BUTCHER: Phrase = Phrase::new("The cleaver never rests.", "血案横流。");
+pub const CINE_TAG_BROOD: Phrase = Phrase::new("The nest is always hungry.", "虫潮环涌。");
+pub const CINE_TAG_GOLEM: Phrase = Phrase::new("Stone remembers every blow.", "落石阵起。");
+pub const CINE_TAG_TYRANT: Phrase = Phrase::new("A crown of falling swords.", "剑雨灭世。");
+pub const CINE_TAG_DEADLINE: Phrase = Phrase::new("The date is always today.", "日历天降。");
+pub const CINE_TAG_SCOPE: Phrase = Phrase::new("One more small change.", "便利贴雨。");
+pub const CINE_TAG_BURNOUT: Phrase = Phrase::new("Everything left is ash.", "余烬天降。");
+pub const CINE_TAG_MERGE: Phrase = Phrase::new("Resolve this if you can.", "代码雨落。");
+pub const CINE_TAG_OUTAGE: Phrase = Phrase::new("Somebody is getting paged.", "呼机雨响。");

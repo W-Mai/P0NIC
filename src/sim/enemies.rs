@@ -128,6 +128,9 @@ impl Sim {
                 continue;
             }
             self.spell_cd[i] = (self.spell_cd[i] - dt).max(Fixed::ZERO);
+            if self.cinematic && self.enemies[i].kind.def().boss {
+                self.enemies[i].attack_cd = self.enemies[i].attack_cd.max(dt);
+            }
             self.enemies[i].state_time += dt;
             self.enemies[i].attack_cd -= dt;
             self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);

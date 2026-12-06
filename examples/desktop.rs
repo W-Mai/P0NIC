@@ -5,14 +5,16 @@
 //! same thing as a divisor of the window size, and `--logical` only changes
 //! how compact the UI is.
 
-use mirui::app::plugins::FrameRateCapPlugin;
-use mirui::prelude::App;
+use std::time::{Duration, Instant};
+
+use mirui::prelude::{App, RendererFactory};
 use mirui::surface::Surface;
 use mirui::surface::sdl::SdlSurface;
 use potato_bro::data::WeaponId;
 use potato_bro::install_with_storage;
 use potato_bro::model::Autoplay;
 use potato_bro::save;
+use potato_bro::settings;
 use potato_bro::surface::ScaledSurface;
 
 const USAGE: &str = "\
@@ -29,7 +31,8 @@ usage: desktop [options]
                         (default: the display's HiDPI factor)
   --logical <W>x<H>     lay the UI out against this logical size
   --no-vsync            do not block on the display refresh
-  --fps <N>             cap the tick rate at N frames per second
+  --fps <N>             cap the tick rate at N frames per second, overriding
+                        the saved setting for this run
 
 --res and --res-preset are mutually exclusive; both override --scale.";
 
@@ -174,10 +177,13 @@ fn main() {
         u16::try_from(window_height).unwrap_or(u16::MAX),
     );
     let surface = ScaledSurface::new(sdl, options.scale, options.logical);
+    // An explicit --res / --res-preset wins over the saved render resolution.
+    let explicit = internal_size(&options, window).is_some();
     let surface = match internal_size(&options, window) {
         Some((width, height)) => surface.with_internal_size(width, height),
         None => surface,
     };
+    let resolution = surface.resolution_handle();
     let ((in_w, in_h), (out_w, out_h)) = surface.sizes();
     let (upscale_x, upscale_y) = surface.upscale();
     println!(
@@ -193,15 +199,40 @@ fn main() {
         options.fps
     );
     let mut app = App::new(surface);
-    let game = install_with_storage(&mut app, save::open_storage());
-    if let Some(fps) = options.fps {
-        app.add_plugin(FrameRateCapPlugin::new(fps));
+    if !explicit {
+        // Registered before install, so the restored save reaches the surface.
+        settings::set_resolution_sink(resolution);
     }
+    let game = install_with_storage(&mut app, save::open_storage());
     if options.auto {
         // The default starter cannot carry the bot past wave 3.
         game.select_weapon(WeaponId::Missile);
         game.start_run();
         game.set_autoplay(Autoplay::All);
     }
-    app.run();
+    run_loop(&mut app, options.fps);
+}
+
+/// The frame loop. `FrameRateCapPlugin` cannot change its target at runtime, so
+/// the host paces itself from the live cap; vsync still blocks inside the
+/// surface, so the cap only ever lowers the rate.
+fn run_loop<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, cli_fps: Option<u32>) {
+    let mut next = Instant::now();
+    loop {
+        let cap = cli_fps.unwrap_or_else(|| u32::from(settings::fps_cap()));
+        if app.step() {
+            return;
+        }
+        if cap == 0 {
+            next = Instant::now();
+            continue;
+        }
+        next += Duration::from_nanos(1_000_000_000 / u64::from(cap));
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now;
+        }
+    }
 }

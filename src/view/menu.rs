@@ -410,6 +410,9 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &Ga
     }
     CARD_STAGES.with(|slots| *slots.borrow_mut() = stages);
     app.with_widget(paint_card_glow::view());
+    // The arena's off-screen boss arrow lives with the plate it serves; its
+    // view registers here because this is the one install the app calls.
+    app.with_widget(crate::ui::arena::paint_boss_arrow::view());
     app.add_system(reconcile_cards::system(game.clone()));
     // A node-level `on Key` only fires while the node is focused, so the
     // collection screens' shortcuts hang off an App-level listener instead.
@@ -853,15 +856,22 @@ const ZOOM_HOVER: i32 = 100;
 const FLASH_HOVER: i32 = 12;
 /// The halo a hovered card paints behind its model.
 const GLOW_COLOR: Color = Color::rgba(255, 208, 112, 64);
+/// How much of the full halo a rarity-coloured one shows at rest, in percent.
+const RARITY_GLOW_REST: i32 = 62;
 /// The camera looks a little down on a model so it reads as solid.
 const CARD_PITCH_DEG: i32 = 14;
 /// No card.
 const NO_SLOT: u8 = u8::MAX;
 
 /// Marks a collection card and the slot it fills.
+/// Whether a card's screen is up. A card on a screen that is down keeps its
+/// last rect, so the card system asks the screen instead of measuring it.
+pub type CardLive = fn(&Game) -> bool;
+
 #[component]
 pub struct CardSlot {
     pub slot: u8,
+    pub live: CardLive,
 }
 
 /// Marks a card's stage member.
@@ -870,10 +880,54 @@ struct CardMember {
     slot: u8,
 }
 
+/// What one card slot shows, read from the model every tick so a rerolled
+/// offer, a new choice or a changed pick swaps the model without recomposing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotEntryData {
+    pub kind: EntryKind,
+    /// Rarity tier `1..=4` for the halo behind the model; `0` for none.
+    pub tier: u8,
+    /// Whether the entry draws in its own colours; `false` is the grey
+    /// silhouette a locked hero or a sold offer gets.
+    pub met: bool,
+    /// Whether this is the screen's current pick: the halo and the zoom stay
+    /// on while it is.
+    pub picked: bool,
+}
+
+/// How a screen names the entry in one of its card slots. `None` is a slot
+/// with nothing to show this tick, such as a stat upgrade.
+pub type SlotEntry = fn(&Game, u8) -> Option<SlotEntryData>;
+
+/// Marks a card that names its own entry rather than the open codex page. The
+/// resolver travels beside [`CardSlot`] so the codex's own cards, which name
+/// their entry by page position, keep their shape.
+#[component]
+pub struct CardEntry {
+    pub slot: u8,
+    pub resolve: SlotEntry,
+}
+
 /// A card's model slot: the halo under the viewport its entry's model turns
 /// in. The viewport never takes input, so the card's own tap still pins.
 #[compose]
 pub fn card_model(game: model!(Game), slot: u8, size: i32, left: i32, top: i32) -> Entity {
+    ui! {
+        card_model_entry (game.clone(), slot, None, size, left, top)
+    }
+}
+
+/// The same slot for a card that names its own entry. `resolve` is `None` for
+/// the codex, which names its entry by page position.
+#[compose]
+pub fn card_model_entry(
+    game: model!(Game),
+    slot: u8,
+    resolve: Option<SlotEntry>,
+    size: i32,
+    left: i32,
+    top: i32,
+) -> Entity {
     ui! {
         View (
             position: Position::Absolute,
@@ -882,7 +936,7 @@ pub fn card_model(game: model!(Game), slot: u8, size: i32, left: i32, top: i32) 
             width: Dimension::px(size),
             height: Dimension::px(size)
         ) [
-            CardGlow { slot, game: game.clone() },
+            CardGlow { slot, game: game.clone(), resolve },
         ] {
             StackViewport (
                 position: Position::Absolute,
@@ -891,7 +945,78 @@ pub fn card_model(game: model!(Game), slot: u8, size: i32, left: i32, top: i32) 
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 stage: ${ card_stage(slot) },
-                camera: ${ card_camera(&game, slot, size) },
+                camera: ${ card_camera_entry(&game, slot, resolve, size) },
+                resolution: mirui_sprite_stack::Resolution::Native
+            ) [IgnoreHitTest]
+        }
+    }
+}
+
+/// The desktop half of a card whose layout switches by width. A `@width`
+/// binding cannot capture a parameter, so each size is its own slot.
+#[compose]
+pub fn card_model_wide(
+    game: model!(Game),
+    slot: u8,
+    resolve: Option<SlotEntry>,
+    size: i32,
+    left: i32,
+    top: i32,
+) -> Entity {
+    ui! {
+        View (
+            visible: @width { !is_compact(width) },
+            position: Position::Absolute,
+            left: Dimension::px(left),
+            top: Dimension::px(top),
+            width: Dimension::px(size),
+            height: Dimension::px(size)
+        ) [
+            CardGlow { slot, game: game.clone(), resolve },
+        ] {
+            StackViewport (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                stage: ${ card_stage(slot) },
+                camera: ${ card_camera_entry(&game, slot, resolve, size) },
+                resolution: mirui_sprite_stack::Resolution::Native
+            ) [IgnoreHitTest]
+        }
+    }
+}
+
+/// The compact half of a card whose layout switches by width.
+#[compose]
+pub fn card_model_compact(
+    game: model!(Game),
+    slot: u8,
+    resolve: Option<SlotEntry>,
+    size: i32,
+    left: i32,
+    top: i32,
+) -> Entity {
+    ui! {
+        View (
+            visible: @width { is_compact(width) },
+            position: Position::Absolute,
+            left: Dimension::px(left),
+            top: Dimension::px(top),
+            width: Dimension::px(size),
+            height: Dimension::px(size)
+        ) [
+            CardGlow { slot, game: game.clone(), resolve },
+        ] {
+            StackViewport (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                stage: ${ card_stage(slot) },
+                camera: ${ card_camera_entry(&game, slot, resolve, size) },
                 resolution: mirui_sprite_stack::Resolution::Native
             ) [IgnoreHitTest]
         }
@@ -903,6 +1028,8 @@ pub fn card_model(game: model!(Game), slot: u8, size: i32, left: i32, top: i32) 
 pub struct CardGlow {
     pub slot: u8,
     pub game: model!(Game),
+    /// How the card names its entry; `None` is the codex's page slot.
+    pub resolve: Option<SlotEntry>,
 }
 
 /// The eased state every card model reads.
@@ -974,9 +1101,20 @@ fn fallback_stage() -> StackStageHandle {
 /// slot at full zoom, and zoomed by the eased hover. Framing on the model's own
 /// height keeps a tall spear and a squat coin both inside the card.
 pub fn card_camera(game: &GameHandle, slot: u8, size: i32) -> Camera {
+    card_camera_entry(game, slot, None, size)
+}
+
+/// The same camera for a card that names its own entry.
+pub fn card_camera_entry(
+    game: &GameHandle,
+    slot: u8,
+    resolve: Option<SlotEntry>,
+    size: i32,
+) -> Camera {
     let _ = game.revision();
     let index = usize::from(slot);
-    let layers = i32::from(entry_prop(slot_entry(game, index).0).model.layers);
+    let kind = slot_kind(game, index, resolve).unwrap_or(EntryKind::Trophy(0));
+    let layers = i32::from(entry_prop(kind).model.layers);
     CARDS.with(|cards| {
         let cards = cards.borrow();
         let zoom = cards.zoom.get(index).copied().unwrap_or(Fixed::ONE);
@@ -1025,10 +1163,21 @@ fn reconcile_cards(
     game: model!(Game),
     cursor: res!(PointerCursor),
     cards: query!(Entity, CardSlot, ComputedRect),
+    fixed: query!(Entity, CardEntry, CardSlot),
     members: query!(Entity, CardMember, StackVisual),
     commands: commands!(),
 ) {
-    let open = meta_ui().get().open;
+    // A card that names its own entry resolves it every tick; the codex's
+    // page-positioned cards name theirs by page position instead. Only a card
+    // on a screen that is up may claim a slot: two screens share slot numbers,
+    // and the codex's last card would otherwise borrow the boss portrait's.
+    let mut resolvers: [Option<SlotEntry>; CARD_SLOTS] = [None; CARD_SLOTS];
+    for (_, entry, card) in fixed {
+        let slot = usize::from(entry.slot);
+        if slot < CARD_SLOTS && game.read(|state| (card.live)(state)) {
+            resolvers[slot] = Some(entry.resolve);
+        }
+    }
     // The app's own cursor, in widget pixels: the same space the card rects
     // are measured in. The game's mirrored pointer only moves on a real
     // device, so a headless run would never tilt a model.
@@ -1040,12 +1189,21 @@ fn reconcile_cards(
     let mut hover = NO_SLOT;
     let mut compact = false;
     let mut centres = [(Fixed::ZERO, Fixed::ZERO); CARD_SLOTS];
+    let mut entries: [Option<SlotEntryData>; CARD_SLOTS] = [None; CARD_SLOTS];
     for (_, card, computed) in cards {
         let slot = usize::from(card.slot);
-        if !open || slot >= CARD_SLOTS {
+        if slot >= CARD_SLOTS || !game.read(|state| (card.live)(state)) {
             continue;
         }
+        // A card that is up but not laid out yet has no rect to frame.
         let rect = computed.0;
+        if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+            continue;
+        }
+        let Some(data) = slot_data(game, slot, resolvers[slot]) else {
+            continue;
+        };
+        entries[slot] = Some(data);
         mounted |= 1 << slot;
         compact = is_compact(rect.w);
         centres[slot] = (rect.x + rect.w / 2, rect.y + rect.h / 2);
@@ -1076,7 +1234,10 @@ fn reconcile_cards(
         let top = Fixed::from_int(TILT_MAX_DEG);
         for slot in 0..CARD_SLOTS {
             let live = mounted & (1 << slot) != 0;
-            let focused = live && (hover == slot as u8 || cards.pinned == slot as u8);
+            let focused = live
+                && (hover == slot as u8
+                    || cards.pinned == slot as u8
+                    || entries[slot].is_some_and(|data| data.picked));
             // Lean toward the pointer, less the further away it is.
             let mut goal = [Fixed::ZERO; 2];
             if live && present {
@@ -1109,28 +1270,39 @@ fn reconcile_cards(
             commands.despawn(entity);
         }
     }
-    for slot in 0..CARD_SLOTS {
+    for (slot, resolve) in resolvers.iter().enumerate() {
         if mounted & (1 << slot) != 0 && present_mask & (1 << slot) == 0 {
             let stage = card_stage(slot as u8);
+            let resolve = *resolve;
             commands.stage(&stage).spawn(
                 CardMember { slot: slot as u8 },
                 StackVisual::from_model(game, move |handle| {
                     handle.revision();
-                    card_visual(handle, slot)
+                    card_visual(handle, slot, resolve)
                 }),
             );
         }
     }
 }
 
+/// How many card slots mount a model this tick.
+pub fn mounted_cards() -> u32 {
+    CARDS.with(|cards| cards.borrow().mounted.count_ones())
+}
+
 /// One card's model: spinning on its own, leaning toward the pointer and
 /// brightening while it is hovered.
-fn card_visual(game: &GameHandle, slot: usize) -> SampledVisual {
-    let (kind, met) = slot_entry(game, slot);
-    let prop = if met {
-        entry_prop(kind)
+fn card_visual(game: &GameHandle, slot: usize, resolve: Option<SlotEntry>) -> SampledVisual {
+    let data = slot_data(game, slot, resolve).unwrap_or(SlotEntryData {
+        kind: EntryKind::Trophy(0),
+        tier: 0,
+        met: true,
+        picked: false,
+    });
+    let prop = if data.met {
+        entry_prop(data.kind)
     } else {
-        unknown_prop(kind)
+        unknown_prop(data.kind)
     };
     let (tilt, glow) = CARDS.with(|cards| {
         let cards = cards.borrow();
@@ -1152,6 +1324,27 @@ fn card_visual(game: &GameHandle, slot: usize) -> SampledVisual {
     )
 }
 
+/// What a slot shows this tick: the screen's own entry, or the codex page's.
+fn slot_data(game: &GameHandle, slot: usize, resolve: Option<SlotEntry>) -> Option<SlotEntryData> {
+    match resolve {
+        Some(resolve) => game.read(|state| resolve(state, slot as u8)),
+        None => {
+            let (kind, met) = slot_entry(game, slot);
+            Some(SlotEntryData {
+                kind,
+                tier: 0,
+                met,
+                picked: false,
+            })
+        }
+    }
+}
+
+/// The entry a slot's camera frames, when it has one.
+fn slot_kind(game: &GameHandle, slot: usize, resolve: Option<SlotEntry>) -> Option<EntryKind> {
+    slot_data(game, slot, resolve).map(|data| data.kind)
+}
+
 /// What a card slot shows: the entry's model kind, and whether it has been met.
 fn slot_entry(game: &GameHandle, slot: usize) -> (EntryKind, bool) {
     let state = meta_ui().get();
@@ -1163,7 +1356,8 @@ fn slot_entry(game: &GameHandle, slot: usize) -> (EntryKind, bool) {
     }
 }
 
-/// The halo behind a card's model: only while the card is hovered or pinned.
+/// The halo behind a card's model: always on in the entry's rarity colour,
+/// brighter while the card is hovered, pinned or the screen's pick.
 #[view(component = CardGlow, invalidation = Visual)]
 pub fn paint_card_glow(
     card: component!(),
@@ -1180,17 +1374,32 @@ pub fn paint_card_glow(
             .copied()
             .unwrap_or(Fixed::ZERO)
     });
-    if glow < Fixed::from_ratio(2, 100) {
+    let data = card.resolve.and_then(|resolve| resolve(game, card.slot));
+    let (tier, picked) = data.map_or((0, false), |data| (data.tier, data.picked));
+    let base = if picked {
+        Fixed::ONE
+    } else if tier > 0 {
+        Fixed::from_ratio(RARITY_GLOW_REST, 100)
+    } else {
+        Fixed::ZERO
+    };
+    let level = base + (Fixed::ONE - base) * glow;
+    if level < Fixed::from_ratio(2, 100) {
         return;
     }
+    let color = if tier > 0 {
+        crate::theme::RARITY_GLOW[usize::from(tier.min(4)) - 1]
+    } else {
+        GLOW_COLOR
+    };
     let rect = paint.rect();
     let mut painter = ArenaPainter::new(paint);
-    let radius = rect.w.min(rect.h) / 2 * glow;
+    let radius = rect.w.min(rect.h) / 2 * level;
     painter.ellipse(
         Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2),
         radius,
         radius,
-        GLOW_COLOR,
+        color,
     );
 }
 

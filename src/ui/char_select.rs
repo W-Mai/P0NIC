@@ -22,6 +22,8 @@ use crate::ui::widgets::{
     grid_height, is_compact, key_cap, key_cap_on_primary, line_box, pad, pick, rgb, swatch,
     title_size,
 };
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::models::EntryKind;
 
 /// Cards per grid row; eighteen characters fill three rows at either size.
 const PER_ROW: i32 = crate::model::CHAR_SELECT_PER_ROW as i32;
@@ -53,6 +55,46 @@ const PARALLAX_GRID: i32 = 2;
 const PARALLAX_DETAIL: i32 = 3;
 /// Compact inset that keeps a selected card's halo inside the page margin.
 const HALO_INSET: i32 = 10;
+/// The hero's model slot on a card at each size, and where it sits.
+const SLOT_WIDE: i32 = 54;
+const SLOT_COMPACT: i32 = 12;
+const SLOT_LEFT_WIDE: i32 = 6;
+const SLOT_LEFT_COMPACT: i32 = 2;
+const SLOT_TOP_COMPACT: i32 = 0;
+/// Where the text column starts: clear of the slot and a gap.
+const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
+/// At the compact size the card is ~59px wide, so the model sits above the
+/// name instead of beside it and the name keeps the card's whole width.
+const TEXT_TOP_COMPACT: i32 = SLOT_TOP_COMPACT + SLOT_COMPACT;
+
+/// A card's padding: beside the model on a desktop viewport, under it at the
+/// compact size.
+fn card_padding(width: Fixed) -> Padding {
+    let inset = pick(width, 4, 10);
+    Padding {
+        top: Dimension::px(pick(width, TEXT_TOP_COMPACT, inset)),
+        right: Dimension::px(pick(width, 2, inset)),
+        bottom: Dimension::px(pick(width, 2, inset)),
+        left: Dimension::px(pick(width, 2, TEXT_LEFT_WIDE)),
+    }
+}
+
+/// Whether the hero cards are on screen.
+fn char_select_live(game: &Game) -> bool {
+    game.screen == Screen::CharSelect
+}
+
+/// The hero a card slot shows: grey while it is locked, lit while it is the
+/// screen's pick.
+fn hero_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
+    let character = *CharacterId::ALL.get(usize::from(slot))?;
+    Some(SlotEntryData {
+        kind: EntryKind::Hero(character),
+        tier: 0,
+        met: game.character_unlocked(character),
+        picked: game.selected_character == character,
+    })
+}
 
 /// The cap's label.
 const SLOT_CAP_TEXT: StylePreset<Text> = style! {
@@ -234,12 +276,15 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
             translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot)) },
             scale_x: ${ deal_scale(&game, slot) },
             scale_y: ${ deal_scale(&game, slot) }
-        ) {
+        ) [
+            CardSlot { slot, live: char_select_live },
+            CardEntry { slot, resolve: hero_slot },
+        ] {
             View (
                 visible: ${ game.selected_character() == character },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                padding: @width { pad(width, 4, 10) },
+                padding: @width { card_padding(width) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
@@ -252,7 +297,7 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 visible: ${ game.selected_character() != character && unlocked(&game, character) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                padding: @width { pad(width, 4, 10) },
+                padding: @width { card_padding(width) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
@@ -265,13 +310,23 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 visible: ${ !unlocked(&game, character) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                padding: @width { pad(width, 4, 10) },
+                padding: @width { card_padding(width) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
             ] {
                 locked_card_body (game.clone(), character)
             }
+            // The skins above paint over earlier children, so the model slots
+            // come last and sit on top of whichever variant is showing.
+            card_model_wide (
+                game.clone(), slot, Some(hero_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
+                (CARD_H_WIDE - SLOT_WIDE) / 2
+            )
+            card_model_compact (
+                game.clone(), slot, Some(hero_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
+                SLOT_TOP_COMPACT
+            )
         }
     }
 }

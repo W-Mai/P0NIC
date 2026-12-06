@@ -5,11 +5,13 @@
 pub mod achievements;
 pub mod arena;
 pub mod char_select;
+pub mod cine;
 pub mod codex;
 pub mod levelup;
 pub mod live;
 pub mod pause;
 pub mod results;
+pub mod settings;
 pub mod shop;
 pub mod surface;
 pub mod title;
@@ -22,8 +24,10 @@ use crate::model::Game;
 use crate::ui::achievements::{achievement_banner, achievements};
 use crate::ui::arena::arena;
 use crate::ui::char_select::char_select;
+use crate::ui::cine::cine;
 use crate::ui::codex::codex;
 use crate::ui::results::results;
+use crate::ui::settings::settings;
 use crate::ui::title::title;
 use crate::ui::weapon_select::weapon_select;
 
@@ -40,6 +44,7 @@ pub fn root(game: model!(Game)) -> Entity {
             container: true
         ) {
             title (game.clone())
+            settings (game.clone())
             char_select (game.clone())
             weapon_select (game.clone())
             arena (game.clone())
@@ -47,6 +52,7 @@ pub fn root(game: model!(Game)) -> Entity {
             codex (game.clone())
             achievements (game.clone())
             achievement_banner (game.clone())
+            cine (game.clone())
         }
     }
 }

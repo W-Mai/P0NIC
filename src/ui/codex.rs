@@ -869,6 +869,14 @@ fn codex_body_compact(game: model!(Game)) -> Entity {
 
 /// One entry card on a desktop viewport: its name over its figure, or `???`
 /// when it has not been met.
+/// Whether the codex's own cards are on screen: the meta screen is open and
+/// showing a collection tab rather than the achievement list.
+fn codex_live(game: &Game) -> bool {
+    let _ = game;
+    let state = meta_ui().get();
+    state.open && !state.achievements
+}
+
 #[compose]
 fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
     let slot = (index - page_range(&game, WIDE_PER_PAGE).start) as u8;
@@ -887,7 +895,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
             column_gap: 0
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
-            CardSlot { slot },
+            CardSlot { slot, live: codex_live },
         ] on Tap {
             pin_card(slot);
         } {
@@ -966,7 +974,7 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
             column_gap: 0
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
-            CardSlot { slot },
+            CardSlot { slot, live: codex_live },
         ] on Tap {
             pin_card(slot);
         } {

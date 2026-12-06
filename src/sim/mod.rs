@@ -169,6 +169,8 @@ pub struct Sim {
     pub(crate) meta_rng: Rng,
     pub(crate) wave_damage_taken: Fixed,
     pub(crate) spell_cd: [Fixed; MAX_ENEMIES],
+    /// Set by the model while a camera beat plays: no damage, no spawns, no new boss attacks.
+    pub cinematic: bool,
 }
 
 impl Sim {
@@ -266,6 +268,7 @@ impl Sim {
             meta_rng: Rng::new(config.seed),
             wave_damage_taken: Fixed::ZERO,
             spell_cd: [Fixed::ZERO; MAX_ENEMIES],
+            cinematic: false,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -480,6 +483,9 @@ impl Sim {
 
     /// Apply a hit to the player: dodge, armor, invulnerability, thorns.
     pub(crate) fn hurt_player(&mut self, amount: Fixed, x: Fixed, y: Fixed) {
+        if self.cinematic {
+            return;
+        }
         if !self.player.alive || self.player.invuln > Fixed::ZERO || amount <= Fixed::ZERO {
             return;
         }

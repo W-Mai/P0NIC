@@ -4,5 +4,6 @@
 pub mod arena;
 pub mod menu;
 pub mod models;
+pub mod mutations;
 
 pub use arena::Fx;

@@ -26,6 +26,7 @@ use mirui_sprite_stack::PreparedSpriteStack;
 
 mod foes;
 mod memes;
+mod mutations;
 mod palette;
 mod player;
 mod props;
@@ -62,6 +63,7 @@ pub enum ModelKind {
 }
 
 /// The model for `kind`: O(1), no allocation, returns a reference to a compile-time static.
+pub use mutations::{accessory_model, aura_model, shadow_model, sparkle_model};
 pub use roster::roster_model;
 
 pub fn model(kind: ModelKind) -> &'static VoxelModel {

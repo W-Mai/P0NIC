@@ -5,6 +5,8 @@
 //! plate along the top edge, the weapon strip along the bottom edge, and the
 //! boss meter hangs under the top plate only while a boss is alive.
 
+use std::cell::RefCell;
+
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
@@ -16,7 +18,7 @@ use mirui::ui::widgets::{
 
 use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat};
 use crate::i18n;
-use crate::model::{Game, Screen};
+use crate::model::{Cine, Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::levelup::levelup;
@@ -29,6 +31,9 @@ use crate::ui::widgets::{
     pad, pick, ratio, tier_pips,
 };
 use crate::view::arena::layers;
+use crate::view::arena::paint::ArenaPainter;
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry};
+use crate::view::models::EntryKind;
 
 /// Vitals and run state share the top edge; the weapon strip takes the bottom.
 const HUD_EDGE: i32 = theme::GAP_MD;
@@ -36,6 +41,18 @@ const HUD_EDGE: i32 = theme::GAP_MD;
 const BANNER_MS: u64 = 1400;
 const BANNER_FADE_IN: u64 = 200;
 const BANNER_FADE_OUT: u64 = 300;
+/// The boss portrait's edge, and the card slot whose stage it borrows: the
+/// last one, which no card screen uses while a fight is on.
+const PORTRAIT: i32 = 32;
+const BOSS_SLOT: u8 = 23;
+/// One phase diamond's edge.
+const DIAMOND: i32 = 9;
+/// The off-screen boss arrow: how far in from the edge it sits, and its shape.
+const ARROW_INSET: i32 = 14;
+const ARROW_TIP: i32 = 7;
+const ARROW_BACK: i32 = 6;
+const ARROW_NOTCH: i32 = 2;
+const ARROW_HALF: i32 = 6;
 
 /// Banner opacity: ramp in, hold, ramp out across [`BANNER_MS`].
 fn banner_alpha(elapsed: u64) -> u8 {
@@ -98,6 +115,8 @@ pub fn arena(game: model!(Game)) -> Entity {
             container: true
         ) {
             layers (game.clone())
+            low_health_vignette (game.clone())
+            hit_indicator (game.clone())
             Column (
                 position: Position::Absolute,
                 top: 0,
@@ -114,7 +133,9 @@ pub fn arena(game: model!(Game)) -> Entity {
                 View (grow: 1)
                 hud_bottom (game.clone())
             }
+            boss_arrow (game.clone())
             wave_banner (game.clone())
+            wave_feedback (game.clone())
             stats_panel (game.clone())
             levelup (game.clone())
             shop (game.clone())
@@ -326,13 +347,15 @@ fn boss_meter(game: model!(Game)) -> Entity {
     }
 }
 
-/// The boss plate itself: the boss and its current spell card on the top line,
-/// and under them a health bar cut into one segment per spell card, so the
-/// fight reads as phases instead of one draining line.
+/// The boss plate itself: the boss's portrait at the left, its name and
+/// current spell card on the top line, and under them a health bar cut into one
+/// segment per spell card, so the fight reads as phases instead of one draining
+/// line. The plate steps aside while the boss's entrance plays.
 #[compose]
 fn boss_plate(game: model!(Game)) -> Entity {
     ui! {
         View (
+            visible: ${ plate_visible(&game) },
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
             width: @width { pick(width, 220, 520) }
         ) [
@@ -340,45 +363,208 @@ fn boss_plate(game: model!(Game)) -> Entity {
             Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 900 },
             IgnoreHitTest,
         ] {
-            Column (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Stretch) {
-                Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
-                    Text (
-                        style: CAPTION_START,
-                        shrink: 0,
-                        visible: @width { !is_compact(width) },
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::BOSS }
-                    )
-                    Text (
-                        style: LABEL,
-                        shrink: 0,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ boss_name(&game) },
-                        capacity: 32
-                    )
-                    Text (
-                        style: CARD_NAME,
-                        grow: 1,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ active_card_name(&game) },
-                        capacity: 32
-                    )
-                    Text (
-                        style: CAPTION,
-                        shrink: 0,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ format_args!("{}/{}", active_segment(&game) + 1, boss_segments(&game)) },
-                        capacity: 8
-                    )
-                }
-                Row (width: Dimension::FULL, gap: 2, align: AlignItems::Center) {
-                    walk ${ 0..boss_segments(&game) } with slot by slot {
-                        boss_segment (game.clone(), slot)
+            Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
+                boss_portrait (game.clone())
+                Column (
+                    grow: 1,
+                    min_width: 0,
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Stretch
+                ) {
+                    Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
+                        Text (
+                            style: CAPTION_START,
+                            shrink: 0,
+                            visible: @width { !is_compact(width) },
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::BOSS }
+                        )
+                        Text (
+                            style: LABEL,
+                            shrink: 0,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ boss_name(&game) },
+                            capacity: 32
+                        )
+                        Text (
+                            style: CARD_NAME,
+                            grow: 1,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ active_card_name(&game) },
+                            capacity: 32
+                        )
+                        Row (gap: 4, shrink: 0, align: AlignItems::Center) {
+                            walk ${ 0..boss_segments(&game) } with slot by slot {
+                                phase_diamond (game.clone(), slot)
+                            }
+                        }
+                        Text (
+                            style: CAPTION,
+                            shrink: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ format_args!("{}/{}", active_segment(&game) + 1, boss_segments(&game)) },
+                            capacity: 8
+                        )
+                    }
+                    Row (width: Dimension::FULL, gap: 2, align: AlignItems::Center) {
+                        walk ${ 0..boss_segments(&game) } with slot by slot {
+                            boss_segment (game.clone(), slot)
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+/// Whether the plate shows: a boss is alive and its entrance has played out.
+fn plate_live(game: &Game) -> bool {
+    match game.cine {
+        Cine::BossIntro { .. } => false,
+        _ => game.screen == Screen::Arena && game.hud.boss_name.is_some(),
+    }
+}
+
+/// The same question, asked from a binding: a binding tracks the handle's own
+/// accessors, so it reads them rather than the state behind them.
+fn plate_visible(game: &crate::model::GameHandle) -> bool {
+    match game.cine() {
+        Cine::BossIntro { .. } => false,
+        _ => game.screen() == Screen::Arena && game.hud().boss_name.is_some(),
+    }
+}
+
+/// The boss's voxel portrait at the plate's left edge, on the card system's
+/// stage so it turns and leans like every other model.
+#[compose]
+fn boss_portrait(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            width: Dimension::px(PORTRAIT),
+            height: Dimension::px(PORTRAIT),
+            shrink: 0
+        ) [
+            CardSlot { slot: BOSS_SLOT, live: plate_live },
+            CardEntry { slot: BOSS_SLOT, resolve: boss_slot },
+            IgnoreHitTest,
+        ] {
+            card_model_entry (game.clone(), BOSS_SLOT, Some(boss_slot), PORTRAIT, 0, 0)
+        }
+    }
+}
+
+/// The boss a portrait slot shows, in its own colours.
+fn boss_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
+    let _ = slot;
+    let boss = game.hud.boss_name?;
+    Some(SlotEntryData {
+        kind: EntryKind::Enemy(boss),
+        tier: 0,
+        met: true,
+        picked: false,
+    })
+}
+
+/// One phase of the fight as a diamond: filled once the fight has reached it.
+#[compose]
+fn phase_diamond(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        View (width: Dimension::px(DIAMOND), height: Dimension::px(DIAMOND), shrink: 0) [
+            IgnoreHitTest,
+        ] {
+            View (
+                visible: ${ slot <= active_segment(&game) },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                rotate: 45,
+                bg_color: theme::METER_BOSS
+            ) {}
+            View (
+                visible: ${ slot > active_segment(&game) },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                rotate: 45,
+                bg_color: theme::TRACK
+            ) {}
+        }
+    }
+}
+
+/// An arrowhead on the screen edge, pointing at the boss while it is off-screen.
+#[component]
+pub struct BossArrow {
+    pub game: model!(Game),
+}
+
+#[view(component = BossArrow, invalidation = Visual)]
+pub fn paint_boss_arrow(
+    arrow: component!(),
+    game: model!(component.game, watch(revision)),
+    paint: paint!(),
+) {
+    let _ = (arrow, game.clock_ms);
+    let Some(indicator) = crate::view::arena::camera::boss_indicator() else {
+        return;
+    };
+    if indicator.on_screen {
+        return;
+    }
+    let rect = paint.rect();
+    let inset = Fixed::from_int(ARROW_INSET);
+    let x = indicator.x.clamp(rect.x + inset, rect.x + rect.w - inset);
+    let y = indicator.y.clamp(rect.y + inset, rect.y + rect.h - inset);
+    // Point from the middle of the screen toward the boss: the direction the
+    // marker already carries, without a trigonometry call.
+    let (dx, dy) = (x - rect.x - rect.w / 2, y - rect.y - rect.h / 2);
+    let distance = (dx * dx + dy * dy).sqrt();
+    if distance <= Fixed::ZERO {
+        return;
+    }
+    let (ux, uy) = (dx / distance, dy / distance);
+    let (side_x, side_y) = (
+        uy * Fixed::from_int(ARROW_HALF),
+        ux * Fixed::from_int(ARROW_HALF),
+    );
+    let tip = Point::new(
+        x + ux * Fixed::from_int(ARROW_TIP),
+        y + uy * Fixed::from_int(ARROW_TIP),
+    );
+    let back = Point::new(
+        x - ux * Fixed::from_int(ARROW_BACK),
+        y - uy * Fixed::from_int(ARROW_BACK),
+    );
+    let notch = Point::new(
+        x - ux * Fixed::from_int(ARROW_NOTCH),
+        y - uy * Fixed::from_int(ARROW_NOTCH),
+    );
+    let mut painter = ArenaPainter::new(paint);
+    painter.quad(
+        [
+            tip,
+            Point::new(back.x + side_x, back.y - side_y),
+            notch,
+            Point::new(back.x - side_x, back.y + side_y),
+        ],
+        theme::BOSS_ARROW,
+    );
+}
+
+/// The arrow's layer: as large as the arena, so the arrow can sit on the screen
+/// edge whatever the viewport size.
+#[compose]
+fn boss_arrow(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL
+        ) [
+            BossArrow { game: game.clone() },
+            IgnoreHitTest,
+        ] {}
     }
 }
 
@@ -672,4 +858,279 @@ fn boss_name(game: &crate::model::GameHandle) -> Phrase {
     game.hud()
         .boss_name
         .map_or(i18n::BOSS, |kind| i18n::phrase(kind.def().name))
+}
+
+// --- combat feedback overlays -------------------------------------------------
+//
+// Four layers above the fight and under the menus: a red vignette while the
+// player is nearly dead, a marker on the screen edge toward the last hit, a
+// kill-chain popup beside the kill counter, and the wave's progress bar.
+//
+// `Game::tick` drains the simulation's events into audio and effects before
+// any binding here runs, so the overlays fold the same facts out of the
+// simulation's own counters: `damage_taken` rising is a hit, and the nearest
+// living enemy at that moment is where it came from.
+
+/// How long a hit marker stays up, and how long a kill chain survives without
+/// another kill.
+const HIT_SHOW_MS: u64 = 900;
+const COMBO_WINDOW_MS: u64 = 1_500;
+/// Vignette breath: one period, and the alpha range it sweeps.
+const VIGNETTE_PERIOD_MS: u64 = 900;
+const VIGNETTE_LO: i32 = 110;
+const VIGNETTE_SPAN: i32 = 120;
+/// How far out along the hit direction the marker sits, as a percentage of the
+/// screen from the centre.
+const HIT_REACH: i32 = 46;
+
+/// What the overlays remember between frames.
+#[derive(Clone, Copy, Debug, Default)]
+struct Feedback {
+    /// Whether the counters have been seeded from a first read.
+    ready: bool,
+    last_damage: i32,
+    last_kills: u32,
+    /// Direction the last hit came from, in degrees, and when it landed.
+    hit_deg: i32,
+    hit_ms: Option<u64>,
+    /// Kills in the current chain, and when the last one landed.
+    combo: u32,
+    combo_ms: Option<u64>,
+}
+
+thread_local! {
+    static FEEDBACK: RefCell<Feedback> = RefCell::new(Feedback::default());
+}
+
+/// Folds the simulation's counters into [`Feedback`]. Idempotent within a
+/// frame, so every overlay may call it from its own binding.
+fn sync_feedback(game: &crate::model::GameHandle) {
+    let (damage, kills, source) = game.read(|g| {
+        let player = &g.sim.player;
+        let mut nearest: Option<(Fixed, Fixed, Fixed)> = None;
+        for enemy in g.sim.enemies.iter().filter(|enemy| enemy.alive) {
+            let (dx, dy) = (enemy.x - player.x, enemy.y - player.y);
+            let distance = dx * dx + dy * dy;
+            if nearest.is_none_or(|(best, _, _)| distance < best) {
+                nearest = Some((distance, dx, dy));
+            }
+        }
+        (
+            g.sim.damage_taken.to_int(),
+            g.sim.kills,
+            nearest.map(|(_, dx, dy)| (dx, dy)),
+        )
+    });
+    let now = game.clock_ms();
+    FEEDBACK.with(|cell| {
+        let mut state = cell.borrow_mut();
+        // A new run starts its counters again, so a chain or a marker from the
+        // previous one must not survive into it.
+        if !state.ready || damage < state.last_damage || kills < state.last_kills {
+            *state = Feedback {
+                ready: true,
+                last_damage: damage,
+                last_kills: kills,
+                ..Feedback::default()
+            };
+            return;
+        }
+        if damage > state.last_damage {
+            state.last_damage = damage;
+            state.hit_ms = Some(now);
+            if let Some((dx, dy)) = source {
+                state.hit_deg = (Fixed::atan2(dy, dx) * Fixed::from_int(180) / Fixed::PI).to_int();
+            }
+        }
+        let fresh = kills.saturating_sub(state.last_kills);
+        if fresh > 0 {
+            let chained = state
+                .combo_ms
+                .is_some_and(|at| now.saturating_sub(at) <= COMBO_WINDOW_MS);
+            state.combo = if chained {
+                state.combo.saturating_add(fresh)
+            } else {
+                fresh
+            };
+            state.combo_ms = Some(now);
+            state.last_kills = kills;
+        } else if state
+            .combo_ms
+            .is_some_and(|at| now.saturating_sub(at) > COMBO_WINDOW_MS)
+        {
+            state.combo = 0;
+            state.combo_ms = None;
+        }
+    });
+}
+
+fn feedback() -> Feedback {
+    FEEDBACK.with(|cell| *cell.borrow())
+}
+
+/// Whether the player is alive and under 30% health.
+fn low_health(game: &crate::model::GameHandle) -> bool {
+    let hud = game.hud();
+    hud.hp > 0 && hud.max_hp > 0 && hud.hp * 10 < hud.max_hp * 3
+}
+
+/// Vignette alpha: a slow breath between [`VIGNETTE_LO`] and full.
+fn vignette_alpha(clock_ms: u64) -> u8 {
+    let phase = Fixed::from_ratio(
+        (clock_ms % VIGNETTE_PERIOD_MS) as i32,
+        VIGNETTE_PERIOD_MS as i32,
+    );
+    let breath = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
+    (Fixed::from_int(VIGNETTE_LO) + Fixed::from_int(VIGNETTE_SPAN) * breath)
+        .to_int()
+        .clamp(0, 255) as u8
+}
+
+/// The marker's place on the screen, as percentages of the width and height:
+/// the centre, pushed out along the direction the hit came from.
+fn hit_percent(deg: i32) -> (i32, i32) {
+    let angle = Fixed::from_int(deg) * Fixed::PI / Fixed::from_int(180);
+    let reach = Fixed::from_int(HIT_REACH);
+    (
+        (Fixed::from_int(50) + Fixed::cos_rad(angle) * reach).to_int(),
+        (Fixed::from_int(50) + Fixed::sin_rad(angle) * reach).to_int(),
+    )
+}
+
+/// The marker's box: a bar lying along the screen edge it sits on, so a hit
+/// from the side reads as a vertical bar and one from above as a horizontal.
+fn hit_box(deg: i32) -> (i32, i32) {
+    let angle = Fixed::from_int(deg) * Fixed::PI / Fixed::from_int(180);
+    let (cos, sin) = (Fixed::cos_rad(angle), Fixed::sin_rad(angle));
+    if cos.abs() > sin.abs() {
+        (9, 34)
+    } else {
+        (34, 9)
+    }
+}
+
+/// Whether the hit marker is on, and how far through its fade it is.
+fn hit_fade(clock_ms: u64) -> u8 {
+    let Some(at) = feedback().hit_ms else {
+        return 0;
+    };
+    let age = clock_ms.saturating_sub(at);
+    if age >= HIT_SHOW_MS {
+        return 0;
+    }
+    ((HIT_SHOW_MS - age) * 255 / HIT_SHOW_MS) as u8
+}
+
+/// The kill chain worth showing: at least two kills, still inside the window.
+fn combo_now(clock_ms: u64) -> u32 {
+    let state = feedback();
+    let live = state
+        .combo_ms
+        .is_some_and(|at| clock_ms.saturating_sub(at) <= COMBO_WINDOW_MS);
+    if state.combo >= 2 && live {
+        state.combo
+    } else {
+        0
+    }
+}
+
+fn kill_popup_text(lang: crate::i18n::Lang, combo: u32) -> String {
+    match lang {
+        crate::i18n::Lang::Zh => format!("{combo} 击杀!"),
+        crate::i18n::Lang::En => format!("{combo} kills!"),
+    }
+}
+
+/// How far through the wave the fight is, 0.0..=1.0.
+fn wave_fraction(game: &crate::model::GameHandle) -> f32 {
+    let (elapsed, length) = game.read(|g| (g.sim.wave_time, g.sim.wave_len));
+    if length <= Fixed::ZERO {
+        return 0.0;
+    }
+    (elapsed / length).to_f32().clamp(0.0, 1.0)
+}
+
+/// Red bands along the four screen edges while the player is nearly dead.
+#[compose]
+fn low_health_vignette(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            visible: ${ { sync_feedback(&game); low_health(&game) } },
+            opacity: ${ vignette_alpha(game.clock_ms()) }
+        ) [IgnoreHitTest] {
+            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::percent(8), bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: Dimension::percent(92), left: 0, width: Dimension::FULL, height: Dimension::percent(8), bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::percent(5), height: Dimension::FULL, bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: 0, left: Dimension::percent(91), width: Dimension::percent(9), height: Dimension::FULL, bg_color: theme::VIGNETTE)
+        }
+    }
+}
+
+/// A short marker on the screen edge, on the side the last hit came from.
+#[compose]
+fn hit_indicator(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            visible: ${ { sync_feedback(&game); hit_fade(game.clock_ms()) > 0 } },
+            opacity: ${ hit_fade(game.clock_ms()) }
+        ) [IgnoreHitTest] {
+            View (
+                position: Position::Absolute,
+                left: ${ Dimension::percent(hit_percent(feedback().hit_deg).0) },
+                top: ${ Dimension::percent(hit_percent(feedback().hit_deg).1) },
+                width: ${ Dimension::px(hit_box(feedback().hit_deg).0) },
+                height: ${ Dimension::px(hit_box(feedback().hit_deg).1) },
+                border_radius: 3,
+                bg_color: theme::HIT_MARK
+            )
+        }
+    }
+}
+
+/// The wave's progress and the kill chain, stacked under the top-right plate
+/// so the popup always sits below the bar whatever the plate's height.
+#[compose]
+fn wave_feedback(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: @width { pick(width, 70, 92) },
+            left: 0,
+            width: Dimension::FULL,
+            padding: (Dimension::px(HUD_EDGE), Dimension::px(0)),
+            align: AlignItems::FlexEnd,
+            row_gap: 2,
+            column_gap: 2,
+            visible: ${ game.hud().phase == Phase::Arena }
+        ) [IgnoreHitTest] {
+            View (width: @width { pick(width, 96, 132) }) {
+                ProgressBar (
+                    style: METER_BAR,
+                    height: Dimension::px(theme::METER_H_THIN),
+                    track_color: theme::TRACK,
+                    fill_color: theme::METER_XP,
+                    value: ${ wave_fraction(&game) }
+                )
+            }
+            Text (
+                visible: ${ { sync_feedback(&game); combo_now(game.clock_ms()) > 0 } },
+                style: TITLE,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_CAPTION)), Dimension::px(line_box(theme::TEXT_BODY))) },
+                text_color: ColorToken::Primary,
+                text: ${ kill_popup_text(game.lang(), combo_now(game.clock_ms())) },
+                capacity: 24
+            )
+        }
+    }
 }

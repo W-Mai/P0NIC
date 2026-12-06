@@ -25,6 +25,7 @@ use crate::save::Save;
 use crate::theme;
 use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
+use crate::ui::settings::{settings_entry, settings_key, settings_ui};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap,
@@ -219,6 +220,7 @@ fn hero(game: model!(Game)) -> Entity {
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                 meta_entry (game.clone(), false, CODEX_ENTRY, CODEX_KEY)
                 meta_entry (game.clone(), true, ACHIEVEMENTS_ENTRY, ACHIEVEMENTS_KEY)
+                settings_entry (game.clone())
             }
         }
     }
@@ -233,9 +235,15 @@ pub fn title_key(key: &Key) -> bool {
     let Some(physical) = key.physical else {
         return false;
     };
+    // The settings overlay owns every press while it is up, so `Enter` cannot
+    // start a run behind it.
+    if settings_key(key) {
+        return true;
+    }
     match physical {
         PhysicalKey::KeyC => meta_ui().update(|state| state.show(false)),
         PhysicalKey::KeyA => meta_ui().update(|state| state.show(true)),
+        PhysicalKey::KeyS => settings_ui().update(|state| state.open = true),
         _ => return false,
     }
     true

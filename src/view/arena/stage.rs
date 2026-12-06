@@ -1,13 +1,30 @@
 //! Sprite-stack stage: one `StackVisual` member per visible actor, reconciled
 //! against the simulation each frame with a presence-bitmask diff, capped to the
 //! nearest actors and culled off-screen. Also drives the smoothed follow camera.
+//!
+//! The hero is dressed from the run's inventory: [`crate::view::mutations`]
+//! folds the items into a [`Look`] and the hero gets stage members of its own
+//! for what that look carries — a ground shadow that follows its scale and
+//! hover, a head and a back piece, three orbiters, the aura ring and the morph
+//! pop's sparkles. While the hero is unmutated the ground view keeps drawing
+//! its shadow at the sim's collision radius; once a mutation changes the hero's
+//! size or lift the hero leaves the shared visible list and the stage draws
+//! that shadow itself.
+//!
+//! The arena's viewport is stage-only, and that path draws a member from its
+//! own stack: a `SampledStyle` is only read when a viewport carries content. So
+//! a mutated member is drawn from a rescaled, retinted copy of its stack,
+//! built once per model, tint and scale bucket and kept for the rest of the run.
+
+use core::cell::Cell;
+use std::sync::OnceLock;
 
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::ComputedRect;
-use mirui_sprite_stack::raster::sprites::SpritePaint;
 use mirui_sprite_stack::{
-    Camera, Geometry, LayerEntrance, Pose, SampledStyle, StackStageCommands, StackVisual,
+    Camera, Geometry, Pose, PreparedSpriteStack, SparseLevel, StackSample, StackStageCommands,
+    StackVisual,
 };
 
 use crate::data::CharacterId;
@@ -16,15 +33,80 @@ use crate::sim::MAX_ENEMIES;
 use crate::view::arena::camera::{self, project, visible_half};
 use crate::view::arena::ground::ArenaGround;
 use crate::view::models::{self, ModelKind};
+use crate::view::mutations::{self, Gait, Look, TINTS};
 
 /// Sentinel uid for the player (enemy uids start at 1).
 pub const PLAYER_UID: u32 = u32::MAX;
-/// Maximum simultaneous stage members (player + nearest enemies).
+/// The uid a mutated hero carries in the shared visible list. The list still
+/// counts the hero's member, but the ground view and the effects do not know
+/// this uid, so the stage keeps the hero's shadow to itself.
+pub const MUTATED_UID: u32 = u32::MAX - 1;
+/// The hero's parts ride the same list under uids nothing else answers to.
+const PART_UID_BASE: u32 = MUTATED_UID - PART_SLOTS as u32;
+/// Maximum simultaneous stage members (player + nearest enemies + the hero's parts).
 pub const CAP: usize = 128;
+/// The hero's own stage members: shadow, head, back, three orbiters, six aura
+/// cubes and four sparkles.
+pub const HERO_PARTS: usize = 16;
+/// Actors the stage shows at once, leaving room for the hero's parts inside `CAP`.
+const ACTOR_CAP: usize = CAP - HERO_PARTS;
+
+const PART_SHADOW: u8 = 0;
+const PART_HEAD: u8 = 1;
+const PART_BACK: u8 = 2;
+const PART_ORBIT: u8 = 3;
+const ORBIT_SLOTS: u8 = 3;
+const PART_AURA: u8 = PART_ORBIT + ORBIT_SLOTS;
+const AURA_CUBES: u8 = 6;
+const PART_SPARK: u8 = PART_AURA + AURA_CUBES;
+const SPARKS: u8 = 4;
+
+const PART_SLOTS: u8 = PART_SPARK + SPARKS;
+
+/// How long the morph pop lasts, in milliseconds.
+const POP_MS: u64 = 260;
+
+/// Model slots the variant pool keeps: the heroes first, then the hero's parts,
+/// then the enemies.
+const HERO_SLOTS: usize = 18;
+const PART_MODEL_SLOTS: usize = 22;
+const ENEMY_SLOTS: usize = crate::data::EnemyId::COUNT;
+const TINT_SLOTS: usize = TINTS.len() + 1;
+/// The enemies only ever take two palettes: their own and the hit flash.
+const ENEMY_TINTS: usize = 2;
+/// Scale buckets, in Q8 steps of `SCALE_STEP` between `SCALE_MIN_Q` and
+/// `SCALE_MAX_Q`.
+const SCALE_MIN_Q: i32 = 128;
+const SCALE_MAX_Q: i32 = 384;
+const SCALE_STEP: i32 = 8;
+const SCALE_BUCKETS: usize = ((SCALE_MAX_Q - SCALE_MIN_Q) / SCALE_STEP) as usize;
+/// The scales an enemy member is drawn at, in Q8: its own size, the hit squash,
+/// the bounces, the boss enlargement and the products of the two.
+const ENEMY_SCALES: [i32; 6] = [256, 218, 320, 327, 384, 480];
+const ENEMY_BUCKETS: usize = ENEMY_SCALES.len();
+/// The white a flashing enemy is repainted toward, and how hard.
+const FLASH_TINT: [u8; 3] = [255, 255, 255];
+const FLASH_STRENGTH: i32 = 180;
+/// How far a tint pulls a palette, in 256ths.
+const TINT_STRENGTH: i32 = 116;
+
+const HERO_REGION: usize = HERO_SLOTS * TINT_SLOTS * SCALE_BUCKETS;
+const PART_REGION: usize = PART_MODEL_SLOTS * SCALE_BUCKETS;
+const ENEMY_REGION: usize = ENEMY_SLOTS * ENEMY_TINTS * ENEMY_BUCKETS;
+const POOL: usize = HERO_REGION + PART_REGION + ENEMY_REGION;
+
+/// The shadow disc's own radius, in world units.
+const SHADOW_RADIUS: Fixed = Fixed::from_int(20);
 
 #[component]
 struct ArenaMember {
     uid: u32,
+}
+
+/// One of the hero's own parts.
+#[component]
+struct HeroPart {
+    slot: u8,
 }
 
 /// Smooth the follow camera toward the player and record the viewport rect.
@@ -56,16 +138,44 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
     });
 }
 
-/// Keep one stage member per visible actor; spawn missing, despawn gone.
+/// Keep one stage member per visible actor and one per hero part; spawn
+/// missing, despawn gone.
 #[system(order = Normal)]
 pub fn reconcile(
     game: model!(Game),
     members: query!(Entity, ArenaMember, StackVisual),
+    parts: query!(Entity, HeroPart),
     commands: commands!(),
 ) {
     let (desired, count) = game.read(|g| (g.fx.visible, g.fx.visible_count));
+    let (alive, hero_uid, wanted) = game.read(|g| {
+        (
+            g.sim.player.alive,
+            if ground_shadows_hero(g) {
+                PLAYER_UID
+            } else {
+                MUTATED_UID
+            },
+            wanted_parts(g),
+        )
+    });
     let mut present = [0u64; 2];
+    let mut hero = false;
     for (entity, member, _) in members {
+        // The hero and its parts are tracked on their own, outside the enemy
+        // diff, because their uids are sentinels rather than sim uids.
+        if member.uid == PLAYER_UID || member.uid == MUTATED_UID {
+            if alive && member.uid == hero_uid {
+                hero = true;
+            } else {
+                commands.despawn(entity);
+            }
+            continue;
+        }
+        if member.uid >= PART_UID_BASE {
+            commands.despawn(entity);
+            continue;
+        }
         if let Some(pos) = desired[..count].iter().position(|&uid| uid == member.uid) {
             present[pos / 64] |= 1u64 << (pos % 64);
         } else {
@@ -74,8 +184,11 @@ pub fn reconcile(
     }
     let stage = game.stage();
     for pos in 0..count {
+        let uid = desired[pos];
+        if uid == PLAYER_UID || uid == MUTATED_UID || uid >= PART_UID_BASE {
+            continue;
+        }
         if present[pos / 64] & (1u64 << (pos % 64)) == 0 {
-            let uid = desired[pos];
             commands.stage(&stage).spawn(
                 ArenaMember { uid },
                 StackVisual::from_model(game, move |handle| {
@@ -85,14 +198,83 @@ pub fn reconcile(
             );
         }
     }
+    if alive && !hero {
+        commands.stage(&stage).spawn(
+            ArenaMember { uid: hero_uid },
+            StackVisual::from_model(game, move |handle| {
+                handle.revision();
+                handle.read(hero_visual)
+            }),
+        );
+    }
+    let mut mounted = 0u32;
+    for (entity, part) in parts {
+        if wanted & (1 << part.slot) != 0 {
+            mounted |= 1 << part.slot;
+        } else {
+            commands.despawn(entity);
+        }
+    }
+    for slot in 0..PART_SLOTS {
+        if wanted & (1 << slot) != 0 && mounted & (1 << slot) == 0 {
+            commands.stage(&stage).spawn(
+                HeroPart { slot },
+                StackVisual::from_model(game, move |handle| {
+                    handle.revision();
+                    handle.read(|data| part_visual(data, slot))
+                }),
+            );
+        }
+    }
 }
 
-/// Player + the nearest on-screen enemies, capped at `CAP`.
+/// The hero's parts this frame, as a bitmask over the part slots.
+fn wanted_parts(game: &Game) -> u32 {
+    if !game.sim.player.alive {
+        return 0;
+    }
+    let look = hero_look(game);
+    // The stage only draws the shadow the ground view has let go of.
+    let mut wanted = if ground_shadows_hero(game) {
+        0
+    } else {
+        1u32 << PART_SHADOW
+    };
+    if look.head.is_some() {
+        wanted |= 1 << PART_HEAD;
+    }
+    if look.back.is_some() {
+        wanted |= 1 << PART_BACK;
+    }
+    for index in 0..ORBIT_SLOTS {
+        if look.orbit[usize::from(index)].is_some() {
+            wanted |= 1 << (PART_ORBIT + index);
+        }
+    }
+    if look.aura.is_some() {
+        for index in 0..AURA_CUBES {
+            wanted |= 1 << (PART_AURA + index);
+        }
+    }
+    if pop(game.clock_ms, game.sim.items.len() as u32) > Fixed::ZERO {
+        for index in 0..SPARKS {
+            wanted |= 1 << (PART_SPARK + index);
+        }
+    }
+    wanted
+}
+
+/// The nearest on-screen enemies, capped at `ACTOR_CAP`, plus the hero while the
+/// ground view is the one drawing its shadow.
 pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut out = [0u32; CAP];
     let mut count = 0;
     if game.sim.player.alive {
-        out[0] = PLAYER_UID;
+        out[0] = if ground_shadows_hero(game) {
+            PLAYER_UID
+        } else {
+            MUTATED_UID
+        };
         count = 1;
     }
     let cam = game.fx.camera();
@@ -138,13 +320,31 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         candidates[j] = key;
     }
     for &(uid, _) in &candidates[..n] {
-        if count >= CAP {
+        if count >= ACTOR_CAP {
             break;
         }
         out[count] = uid;
         count += 1;
     }
+    // The hero's parts are members too, and every member has a uid in the list
+    // the ground and the effects read.
+    if count > 0 {
+        let wanted = wanted_parts(game);
+        for slot in 0..PART_SLOTS {
+            if wanted & (1 << slot) != 0 && count < CAP {
+                out[count] = PART_UID_BASE + u32::from(slot);
+                count += 1;
+            }
+        }
+    }
     (out, count)
+}
+
+/// Whether the ground view still draws the hero's shadow: it does while the
+/// hero is the size and gait it started the run with.
+fn ground_shadows_hero(game: &Game) -> bool {
+    let look = hero_look(game);
+    look.scale == Fixed::ONE && look.gait == Gait::Walk
 }
 
 /// Whether an actor of the given height reaches into the view: its feet or its
@@ -161,19 +361,8 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
         || project(cam, view, [x, head, z]).is_some_and(inside)
 }
 
-fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
-    let (kind, x, y, facing, flash, cycle, laughing) = if uid == PLAYER_UID {
-        let p = &game.sim.player;
-        (
-            ModelKind::Player(game.sim.config.character),
-            p.x,
-            p.y,
-            p.facing,
-            p.hurt_flash,
-            p.walk_cycle,
-            false,
-        )
-    } else {
+fn actor_visual(game: &Game, uid: u32) -> StackVisual {
+    let (kind, x, y, facing, flash, cycle, laughing) =
         match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
             Some(e) => (
                 ModelKind::Enemy(e.kind),
@@ -193,63 +382,489 @@ fn actor_visual(game: &Game, uid: u32) -> mirui_sprite_stack::SampledVisual {
                 Fixed::ZERO,
                 false,
             ),
-        }
-    };
+        };
     let model = models::model(kind);
     let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
     // The sim grows boss collision radius ~1.5x; the voxel pose follows so the
-    // body, its shadow and the hazard rings agree. Boss sculpts are the coarse
-    // (2-world-unit) grids, normal foes the 1-unit ones.
+    // body, its shadow and the hazard rings agree. The hit squash rides on the
+    // same scale, which is all a stage-only viewport can do: it draws one world
+    // unit per cell, so a smaller member is the same sculpt on a smaller grid.
     let boss = matches!(kind, ModelKind::Enemy(k) if k.def().boss);
-    let (sx, sy) = if boss {
-        (sx * models::BOSS_SCALE, sy * models::BOSS_SCALE)
-    } else {
-        (sx, sy)
+    let scale = if boss { models::BOSS_SCALE } else { Fixed::ONE } * sy;
+    let flashing = fixed(flash) > Fixed::from_ratio(1, 2);
+    let stack = match kind {
+        ModelKind::Enemy(k) => enemy_stack(k, scale, flashing),
+        ModelKind::Player(_) => model.stack,
     };
-    let pose = Pose {
-        position: [fixed(x), bob, fixed(y)],
-        yaw: facing_yaw(facing),
-        pitch: Fixed::ZERO,
-        roll,
-    };
-    let spacing = Fixed::from_ratio(model.stack.spacing_q8(), 256);
-    let style = SampledStyle {
-        axes: [
-            [Fixed::ONE, Fixed::ZERO, Fixed::ZERO],
-            [Fixed::ZERO, Fixed::ZERO, Fixed::ONE],
-            [Fixed::ZERO, Fixed::ONE, Fixed::ZERO],
-        ],
-        scale: spacing * sx,
-        layer_spacing: spacing * sy,
-        depth_radius: (model.radius + Fixed::from_int(i32::from(model.layers)) * spacing)
-            * if boss { models::BOSS_SCALE } else { Fixed::ONE },
-        // Boss cells are coarse (2 world units) and project past 4 px; the
-        // default budget would switch them to an empty coarse LOD level and
-        // the boss would vanish. Keep the fine level for bosses.
-        max_cell_pixels: if boss {
-            Fixed::from_int(16)
-        } else {
-            Fixed::from_int(4)
-        },
-        cull_margin: Fixed::ZERO,
-        entrance: LayerEntrance {
-            elapsed: Fixed::ONE,
-            delay_per_layer: Fixed::ZERO,
-            duration: Fixed::ONE,
-            viewport_height_scale: Fixed::ZERO,
-            distance: Fixed::ZERO,
-        },
-        paint: SpritePaint {
-            depth_bias: Fixed::ZERO,
-            opacity: Fixed::ONE,
-            outline: Some(model.outline),
-        },
-        palettes: [model.light, model.dark],
-    };
-    StackVisual::new(Geometry::Sampled(model.stack))
-        .at(pose)
+    let _ = sx;
+    StackVisual::new(Geometry::Sampled(stack))
+        .at(Pose {
+            position: [fixed(x), bob, fixed(y)],
+            yaw: facing_yaw(facing),
+            pitch: Fixed::ZERO,
+            roll,
+        })
         .with_flash(fixed(flash).clamp(Fixed::ZERO, Fixed::ONE))
-        .with_sampled_style(style)
+}
+
+/// The hero itself: its model at the look's scale, in the look's tint, moving
+/// the look's gait.
+fn hero_visual(game: &Game) -> StackVisual {
+    let look = hero_look(game);
+    let player = &game.sim.player;
+    let character = game.sim.config.character;
+    let model = models::model(ModelKind::Player(character));
+    let motion = hero_motion(
+        look.gait,
+        player.walk_cycle,
+        pop(game.clock_ms, game.sim.items.len() as u32),
+        fixed(player.hurt_flash),
+    );
+    let stack = variant(
+        model,
+        hero_slot(character),
+        look.scale * motion.squash,
+        look.tint,
+    );
+    StackVisual::new(Geometry::Sampled(stack))
+        .at(Pose {
+            position: [fixed(player.x), motion.bob, fixed(player.y)],
+            yaw: facing_yaw(player.facing),
+            pitch: Fixed::ZERO,
+            roll: motion.roll,
+        })
+        .with_flash(fixed(player.hurt_flash).clamp(Fixed::ZERO, Fixed::ONE))
+}
+
+/// One of the hero's parts, placed relative to the hero's pose.
+fn part_visual(game: &Game, slot: u8) -> StackVisual {
+    let look = hero_look(game);
+    let player = &game.sim.player;
+    let hero = models::model(ModelKind::Player(game.sim.config.character));
+    let spacing = Fixed::from_ratio(hero.stack.spacing_q8(), 256);
+    let height = Fixed::from_int(i32::from(hero.layers)) * spacing * look.scale;
+    let radius = hero.radius * look.scale;
+    let motion = hero_motion(
+        look.gait,
+        player.walk_cycle,
+        pop(game.clock_ms, game.sim.items.len() as u32),
+        fixed(player.hurt_flash),
+    );
+    let [x, z] = [fixed(player.x), fixed(player.y)];
+    let (fwd_x, fwd_z) = (Fixed::cos_rad(player.facing), Fixed::sin_rad(player.facing));
+    let yaw = facing_yaw(player.facing);
+    let spin = Fixed::from_int((game.clock_ms / 6) as i32 % 360);
+
+    let (model, model_slot, pose, scale) = if slot == PART_SHADOW {
+        // The shadow shrinks as the hero leaves the ground.
+        let lift = (motion.hover / Fixed::from_int(16)).clamp(Fixed::ZERO, Fixed::from_ratio(1, 2));
+        (
+            models::shadow_model(),
+            HERO_SLOTS + SHADOW_SLOT,
+            Pose {
+                position: [x, Fixed::ZERO, z],
+                yaw: Fixed::ZERO,
+                pitch: Fixed::ZERO,
+                roll: Fixed::ZERO,
+            },
+            look.scale * hero.radius / SHADOW_RADIUS * (Fixed::ONE - lift),
+        )
+    } else if slot == PART_HEAD || slot == PART_BACK {
+        let part = if slot == PART_HEAD {
+            look.head.expect("head part is wanted")
+        } else {
+            look.back.expect("back part is wanted")
+        };
+        let (up, out) = part.mount();
+        (
+            models::accessory_model(part),
+            HERO_SLOTS + usize::from(part as u8),
+            Pose {
+                position: [
+                    x + fwd_x * out * look.scale,
+                    motion.bob + height * up,
+                    z + fwd_z * out * look.scale,
+                ],
+                yaw,
+                pitch: Fixed::ZERO,
+                roll: motion.roll,
+            },
+            look.scale,
+        )
+    } else if slot < PART_AURA {
+        let index = slot - PART_ORBIT;
+        let part = look.orbit[usize::from(index)].expect("orbit part is wanted");
+        let phase = Fixed::from_int(i32::from(index) * 120) + spin;
+        let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
+        let ring = radius + Fixed::from_int(14);
+        (
+            models::accessory_model(part),
+            HERO_SLOTS + usize::from(part as u8),
+            Pose {
+                position: [
+                    x + c * ring,
+                    motion.bob + height * Fixed::from_ratio(45, 100),
+                    z + s * ring,
+                ],
+                yaw: phase,
+                pitch: Fixed::ZERO,
+                roll: Fixed::ZERO,
+            },
+            look.scale,
+        )
+    } else if slot < PART_SPARK {
+        let index = slot - PART_AURA;
+        let aura = look.aura.expect("aura is wanted");
+        let phase = Fixed::from_int(i32::from(index) * 60) - spin;
+        let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
+        let ring = radius + Fixed::from_int(8);
+        (
+            models::aura_model(aura),
+            HERO_SLOTS + ACCESSORY_COUNT + usize::from(aura as u8),
+            Pose {
+                position: [x + c * ring, Fixed::from_int(3), z + s * ring],
+                yaw: phase,
+                pitch: Fixed::ZERO,
+                roll: Fixed::ZERO,
+            },
+            look.scale,
+        )
+    } else {
+        // The morph pop's sparkles fly outward and shrink as the pop runs out.
+        let index = slot - PART_SPARK;
+        let left = pop(game.clock_ms, game.sim.items.len() as u32);
+        let phase = Fixed::from_int(i32::from(index) * 90 + 45);
+        let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
+        let out = radius + Fixed::from_int(4) + (Fixed::ONE - left) * Fixed::from_int(18);
+        (
+            models::sparkle_model(),
+            HERO_SLOTS + SHADOW_SLOT + 1,
+            Pose {
+                position: [
+                    x + c * out,
+                    motion.bob + height * Fixed::from_ratio(60, 100),
+                    z + s * out,
+                ],
+                yaw: phase,
+                pitch: Fixed::ZERO,
+                roll: Fixed::ZERO,
+            },
+            Fixed::ONE + left * Fixed::from_ratio(40, 100),
+        )
+    };
+    StackVisual::new(Geometry::Sampled(variant(model, model_slot, scale, None))).at(pose)
+}
+
+/// How many accessory and aura models the part slots cover.
+const ACCESSORY_COUNT: usize = 14;
+const AURA_COUNT: usize = 4;
+/// Part-slot offset of the shadow and the sparkle inside the part models.
+const SHADOW_SLOT: usize = ACCESSORY_COUNT + AURA_COUNT;
+
+/// Rescaled, retinted copies of the stage's stacks, one per model, tint and
+/// scale bucket, built on first use and kept for the rest of the run.
+static VARIANTS: OnceLock<Box<[OnceLock<&'static PreparedSpriteStack<'static>>]>> = OnceLock::new();
+
+/// The stack a mutated member is drawn from: `model` at `scale`, in `tint`.
+fn variant(
+    model: &'static models::VoxelModel,
+    slot: usize,
+    scale: Fixed,
+    tint: Option<[u8; 3]>,
+) -> &'static PreparedSpriteStack<'static> {
+    let bucket =
+        ((scale.to_bits() - SCALE_MIN_Q) / SCALE_STEP).clamp(0, SCALE_BUCKETS as i32 - 1) as usize;
+    let scale_q = SCALE_MIN_Q + bucket as i32 * SCALE_STEP;
+    let tint_slot = tint
+        .and_then(|tint| TINTS.iter().position(|known| *known == tint))
+        .map_or(0, |index| index + 1);
+    let index = if slot < HERO_SLOTS {
+        (slot * TINT_SLOTS + tint_slot) * SCALE_BUCKETS + bucket
+    } else {
+        HERO_REGION + (slot - HERO_SLOTS) * SCALE_BUCKETS + bucket
+    };
+    pooled(index, model, scale_q, tint, TINT_STRENGTH)
+}
+
+/// The stack an enemy member is drawn from: its own at its own size with no
+/// flash, a resampled copy at any other scale, and a white-tinted copy while it
+/// flashes.
+pub fn enemy_stack(
+    kind: crate::data::EnemyId,
+    scale: Fixed,
+    flash: bool,
+) -> &'static PreparedSpriteStack<'static> {
+    let model = models::model(ModelKind::Enemy(kind));
+    let wanted = scale.to_bits();
+    let bucket = ENEMY_SCALES
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, scale_q)| (*scale_q - wanted).abs())
+        .map_or(0, |(bucket, _)| bucket);
+    let scale_q = ENEMY_SCALES[bucket];
+    let tint = if flash { Some(FLASH_TINT) } else { None };
+    let slot = crate::data::EnemyId::ALL
+        .iter()
+        .position(|id| *id == kind)
+        .unwrap_or(0);
+    let index = HERO_REGION
+        + PART_REGION
+        + (slot * ENEMY_TINTS + usize::from(flash)) * ENEMY_BUCKETS
+        + bucket;
+    let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
+    pooled(index, model, scale_q, tint, strength)
+}
+
+/// The pool behind both: a model's own stack when nothing about it changed, a
+/// cached copy otherwise.
+fn pooled(
+    index: usize,
+    model: &'static models::VoxelModel,
+    scale_q: i32,
+    tint: Option<[u8; 3]>,
+    strength: i32,
+) -> &'static PreparedSpriteStack<'static> {
+    if scale_q == 256 && tint.is_none() {
+        return model.stack;
+    }
+    let pool = VARIANTS.get_or_init(|| {
+        (0..POOL)
+            .map(|_| OnceLock::new())
+            .collect::<Vec<_>>()
+            .into_boxed_slice()
+    });
+    pool[index].get_or_init(|| build_variant(model, scale_q, tint, strength))
+}
+
+/// One rescaled stack. The stage-only viewport draws a member one world unit
+/// per cell, so a bigger member is the same sculpt spread over a bigger grid:
+/// every destination cell takes the colour of the source cell it sits on.
+fn build_variant(
+    model: &'static models::VoxelModel,
+    scale_q: i32,
+    tint: Option<[u8; 3]>,
+    strength: i32,
+) -> &'static PreparedSpriteStack<'static> {
+    let src = model.stack;
+    let [w, d, h] = src.extent();
+    let grow = |v: u16| ((i32::from(v) * scale_q + 128) / 256).max(1) as u16;
+    let [w2, d2, h2] = [grow(w), grow(d), grow(h)];
+    let level = src.levels()[0];
+    let mut scratch = vec![EMPTY; usize::from(w) * usize::from(d)];
+    let mut offsets: Vec<usize> = Vec::with_capacity(usize::from(h2) + 1);
+    let mut samples: Vec<StackSample> = Vec::new();
+    offsets.push(0);
+    for z in 0..h2 {
+        let sz = usize::from(z) * usize::from(h) / usize::from(h2);
+        scratch.fill(EMPTY);
+        if let Some(layer) = level.layer(sz) {
+            for sample in layer {
+                scratch[usize::from(sample.y) * usize::from(w) + usize::from(sample.x)] =
+                    sample.color;
+            }
+        }
+        for y in 0..d2 {
+            let sy = usize::from(y) * usize::from(d) / usize::from(d2);
+            for x in 0..w2 {
+                let sx = usize::from(x) * usize::from(w) / usize::from(w2);
+                let color = scratch[sy * usize::from(w) + sx];
+                if color != EMPTY {
+                    samples.push(StackSample {
+                        x: x as u8,
+                        y: y as u8,
+                        color,
+                    });
+                }
+            }
+        }
+        offsets.push(samples.len());
+    }
+    let palette: &'static [[u8; 4]] = match tint {
+        Some(tint) => {
+            let keep = 256 - strength;
+            let tinted: Vec<[u8; 4]> = src
+                .palette()
+                .iter()
+                .map(|rgba| {
+                    let mix = |a: u8, b: u8| {
+                        ((u32::from(a) * keep as u32 + u32::from(b) * strength as u32) / 256) as u8
+                    };
+                    [
+                        mix(rgba[0], tint[0]),
+                        mix(rgba[1], tint[1]),
+                        mix(rgba[2], tint[2]),
+                        255,
+                    ]
+                })
+                .collect();
+            Box::leak(tinted.into_boxed_slice())
+        }
+        None => src.palette(),
+    };
+    let offsets: &'static [usize] = Box::leak(offsets.into_boxed_slice());
+    let samples: &'static [StackSample] = Box::leak(samples.into_boxed_slice());
+    let level = SparseLevel::new(1, offsets, samples).expect("a resampled level is still valid");
+    let levels: &'static [SparseLevel<'static>] = Box::leak(vec![level].into_boxed_slice());
+    let stack = PreparedSpriteStack::new(
+        [w2, d2, h2],
+        [i32::from(w2) * 128, i32::from(d2) * 128, 0],
+        src.spacing_q8(),
+        palette,
+        levels,
+    )
+    .expect("a rescaled copy of a baked stack is still valid");
+    Box::leak(Box::new(stack))
+}
+
+/// Marks an empty cell in the resample scratch.
+const EMPTY: u8 = 0xff;
+
+/// The pool slot a hero's model takes.
+fn hero_slot(character: CharacterId) -> usize {
+    CharacterId::ALL
+        .iter()
+        .position(|id| *id == character)
+        .unwrap_or(0)
+}
+
+/// The hero's look, folded once per frame and shared by every part that reads it.
+fn hero_look(game: &Game) -> Look {
+    const IDLE: (u64, u32, u32, Look) = (
+        u64::MAX,
+        0,
+        0,
+        Look {
+            scale: Fixed::ONE,
+            tint: None,
+            gait: Gait::Walk,
+            head: None,
+            back: None,
+            orbit: [None; 3],
+            aura: None,
+        },
+    );
+    thread_local! {
+        static CACHED: Cell<(u64, u32, u32, Look)> = const { Cell::new(IDLE) };
+    }
+    CACHED.with(|slot| {
+        let (clock, items, weapons, look) = slot.get();
+        let (now_items, now_weapons) = (game.sim.items.len() as u32, game.sim.weapons.len() as u32);
+        if clock == game.clock_ms && items == now_items && weapons == now_weapons {
+            return look;
+        }
+        let look = mutations::look(&game.sim.items, &game.sim.weapons);
+        slot.set((game.clock_ms, now_items, now_weapons, look));
+        look
+    })
+}
+
+/// The morph pop: 1 at the moment the item count changes, easing to 0 over
+/// `POP_MS`. The first count the stage sees arms it without popping.
+fn pop(clock_ms: u64, items: u32) -> Fixed {
+    #[derive(Clone, Copy)]
+    struct Morph {
+        items: u32,
+        at_ms: u64,
+        armed: bool,
+    }
+    const IDLE: Morph = Morph {
+        items: 0,
+        at_ms: 0,
+        armed: false,
+    };
+    thread_local! {
+        static MORPH: Cell<Morph> = const { Cell::new(IDLE) };
+    }
+    MORPH.with(|slot| {
+        let mut morph = slot.get();
+        if morph.items != items {
+            let armed = morph.armed;
+            morph = Morph {
+                items,
+                at_ms: if armed { clock_ms } else { 0 },
+                armed: true,
+            };
+            slot.set(morph);
+        }
+        if !morph.armed || morph.at_ms == 0 {
+            return Fixed::ZERO;
+        }
+        let elapsed = clock_ms.saturating_sub(morph.at_ms);
+        if elapsed >= POP_MS {
+            Fixed::ZERO
+        } else {
+            Fixed::from_ratio((POP_MS - elapsed) as i32, POP_MS as i32)
+        }
+    })
+}
+
+/// How the hero stands in the air this frame.
+struct Motion {
+    bob: Fixed,
+    roll: Fixed,
+    /// One scale for the whole body: a stack's cell size is the only scale the
+    /// stage-only viewport reads, so a squash and a stretch meet in the middle.
+    squash: Fixed,
+    /// Height above the ground, which is what shrinks the shadow.
+    hover: Fixed,
+}
+
+/// The gait the look asks for, plus the hurt squash and the morph pop.
+fn hero_motion(gait: Gait, cycle: Fixed, pop: Fixed, flash: Fixed) -> Motion {
+    let (bob, roll, sx, sy) = match gait {
+        Gait::Walk => (
+            Fixed::sin_rad(cycle).abs() * Fixed::from_ratio(3, 2),
+            Fixed::ZERO,
+            Fixed::ONE,
+            Fixed::ONE,
+        ),
+        Gait::Hop => {
+            let step = Fixed::sin_rad(cycle * 2).abs();
+            (
+                step * Fixed::from_int(4),
+                Fixed::ZERO,
+                Fixed::ONE,
+                Fixed::ONE + step * Fixed::from_ratio(8, 100),
+            )
+        }
+        Gait::Float => {
+            let drift = Fixed::sin_rad(cycle * Fixed::from_ratio(1, 2));
+            (
+                Fixed::from_int(7) + drift * Fixed::from_ratio(3, 2),
+                drift * 3,
+                Fixed::ONE,
+                Fixed::ONE,
+            )
+        }
+        Gait::Stomp => {
+            let step = Fixed::sin_rad(cycle * Fixed::from_ratio(1, 2)).abs();
+            let land = Fixed::ONE - step;
+            (
+                step * Fixed::from_ratio(5, 2),
+                Fixed::ZERO,
+                Fixed::ONE + land * Fixed::from_ratio(10, 100),
+                Fixed::ONE - land * Fixed::from_ratio(12, 100),
+            )
+        }
+        Gait::Skitter => (
+            Fixed::sin_rad(cycle * 3).abs() * Fixed::from_ratio(8, 10),
+            Fixed::sin_rad(cycle * 2) * 4,
+            Fixed::ONE,
+            Fixed::ONE,
+        ),
+    };
+    let punch = Fixed::ONE + pop * Fixed::from_ratio(22, 100);
+    let (mut sx, mut sy) = (sx * punch, sy * punch);
+    if flash > Fixed::ZERO {
+        sx += flash * Fixed::from_ratio(25, 100);
+        sy -= flash * Fixed::from_ratio(30, 100);
+    }
+    Motion {
+        bob,
+        roll,
+        squash: ((sx + sy) / 2).max(Fixed::from_ratio(5, 10)),
+        hover: bob,
+    }
 }
 
 /// Per-family gait: hop, float, crawl, pre-explode inflate; plus a hit squash.

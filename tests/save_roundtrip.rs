@@ -270,3 +270,48 @@ fn pre_roster_save_opens_without_quarantine() {
     });
     assert!(!corrupt, "old save was quarantined");
 }
+
+#[test]
+fn a_pre_settings_save_loads_with_the_new_fields() {
+    // The same real pre-roster fixture, which predates every settings field.
+    let path = temp_save("pre-settings");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pre_roster_save.bin");
+    fs::copy(&fixture, &path).expect("copy fixture");
+    let mut app = App::headless(400, 225);
+    let game = install_with_storage(&mut app, potato_bro::save::open_file(&path).ok());
+    let save = game.read(|state| state.save.clone());
+    // The fixture predates every settings field. Its legacy `volume` never
+    // reached the mix, so both levels start at full and the two new knobs
+    // stay at their defaults.
+    assert_eq!(save.music(), 100);
+    assert_eq!(save.sfx(), 100);
+    assert_eq!(save.fps_cap(), 0);
+    assert_eq!(save.render_res(), 0);
+    // The restored record reached the runtime sinks at startup.
+    assert_eq!(potato_bro::settings::levels(), (100, 100));
+    assert_eq!(potato_bro::settings::fps_cap(), 0);
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}
+
+#[test]
+fn a_legacy_volume_no_longer_moves_the_new_levels() {
+    // A save written before the split: the `volume` byte is kept so the
+    // record still loads, but nothing has ever read it into the mix.
+    let path = temp_save("legacy-volume");
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+        save.update(|s| s.volume = 35);
+        app.persistence().save(&save).expect("explicit save");
+    }
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        let save = game.read(|state| state.save.clone());
+        assert_eq!(save.volume(), 35);
+        assert_eq!(save.music(), 100);
+        assert_eq!(save.sfx(), 100);
+    }
+    let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
+}

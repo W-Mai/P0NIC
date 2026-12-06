@@ -16,7 +16,9 @@ use crate::data::{CharacterId, EnemyId, ItemId, STAT_COUNT, WeaponId};
 use crate::i18n::Lang;
 use crate::input::{self, InputState};
 use crate::save::SaveHandle;
-use crate::sim::{MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, Unlocks, UpgradeKind};
+use crate::sim::{
+    MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
+};
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
 
@@ -43,6 +45,63 @@ const TURN_RATE: i32 = 140;
 /// Presentation boundary: the arena view converts simulation numbers to mirui's
 /// `Fixed` here. The simulation already speaks `Fixed`, so this is an identity
 /// for sim values and stays generic for the `f32` a caller may still hold.
+/// Presentation tint for a boss's landing ring / shatter bits.
+fn boss_color(boss: EnemyId) -> mirui::prelude::Color {
+    boss_palette(boss)[0]
+}
+
+/// Three palette colours for a boss's death shatter.
+fn boss_palette(boss: EnemyId) -> [mirui::prelude::Color; 3] {
+    use mirui::prelude::Color;
+    match boss {
+        EnemyId::Butcher => [
+            Color::rgba(214, 84, 66, 255),
+            Color::rgba(150, 46, 40, 255),
+            Color::rgba(240, 150, 120, 255),
+        ],
+        EnemyId::Brood => [
+            Color::rgba(156, 190, 89, 255),
+            Color::rgba(96, 128, 52, 255),
+            Color::rgba(210, 230, 150, 255),
+        ],
+        EnemyId::Golem => [
+            Color::rgba(150, 150, 160, 255),
+            Color::rgba(96, 96, 108, 255),
+            Color::rgba(200, 200, 210, 255),
+        ],
+        EnemyId::Tyrant => [
+            Color::rgba(190, 90, 200, 255),
+            Color::rgba(120, 50, 140, 255),
+            Color::rgba(230, 160, 240, 255),
+        ],
+        EnemyId::TheDeadline => [
+            Color::rgba(230, 180, 70, 255),
+            Color::rgba(150, 110, 40, 255),
+            Color::rgba(250, 220, 140, 255),
+        ],
+        EnemyId::ScopeCreep => [
+            Color::rgba(240, 210, 90, 255),
+            Color::rgba(160, 140, 50, 255),
+            Color::rgba(255, 240, 160, 255),
+        ],
+        EnemyId::TheBurnout => [
+            Color::rgba(240, 120, 60, 255),
+            Color::rgba(150, 70, 35, 255),
+            Color::rgba(255, 180, 120, 255),
+        ],
+        EnemyId::MergeHell => [
+            Color::rgba(110, 160, 230, 255),
+            Color::rgba(60, 100, 160, 255),
+            Color::rgba(170, 210, 250, 255),
+        ],
+        _ => [
+            Color::rgba(230, 90, 90, 255),
+            Color::rgba(150, 50, 50, 255),
+            Color::rgba(250, 160, 160, 255),
+        ],
+    }
+}
+
 pub fn fixed<T: Into<Fixed>>(value: T) -> Fixed {
     value.into()
 }
@@ -207,6 +266,8 @@ pub enum Cine {
     PhaseBeat { boss: EnemyId, phase: u8 },
     /// A boss died: slow motion on the kill.
     BossDeath { boss: EnemyId },
+    /// The telegraph second before a boss lands: WARNING stripe + edge arrow.
+    BossWarn { boss: EnemyId },
 }
 
 #[model]
@@ -255,6 +316,7 @@ pub struct Game {
     /// How long the beat has run, and how long it lasts, in milliseconds.
     #[observe]
     pub cine_ms: u32,
+    #[observe]
     pub cine_len_ms: u32,
     /// RNG seed the next run starts from. Fresh on every run until a caller
     /// pins one with `set_run_seed`; a pinned seed replays exactly.
@@ -383,6 +445,11 @@ impl Game {
         if screen_changed {
             self.last_screen = Some(self.screen);
             self.screen_ms = now_ms;
+            if self.screen != Screen::Arena {
+                self.cine = Cine::None;
+                self.cine_ms = 0;
+                self.cine_len_ms = 0;
+            }
         }
         if self.last_phase != Some(self.hud.phase) {
             self.last_phase = Some(self.hud.phase);
@@ -409,6 +476,27 @@ impl Game {
             self.revision = self.revision.wrapping_add(1);
         }
         self.fx.tick(elapsed_ms);
+        if self.cine != Cine::None {
+            self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
+            if self.cine_ms >= self.cine_len_ms {
+                self.cine = Cine::None;
+                self.cine_ms = 0;
+                self.cine_len_ms = 0;
+            }
+        }
+        if self.cine == Cine::None
+            && self.screen == Screen::Arena
+            && self.sim.phase == Phase::Arena
+            && self.sim.hazards.iter().any(|h| {
+                matches!(h.kind, crate::sim::HazardKind::Spawn(k, _) if k.def().boss)
+                    && h.delay >= Fixed::from_ratio(4, 5)
+            })
+        {
+            let boss = self.sim.wave_def().boss.unwrap_or(EnemyId::Butcher);
+            self.start_cine(Cine::BossWarn { boss }, 1000);
+        }
+        self.sim.cinematic = self.cine != Cine::None;
+        self.sync_cine_camera();
         if self.screen == Screen::Arena {
             let turn = self.input.turn_input();
             if turn != 0 {
@@ -434,18 +522,48 @@ impl Game {
                 } else {
                     move_input
                 };
-                self.sim.step(dt, move_input);
+                self.sim.step(dt * self.time_scale(), move_input);
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
             }
             // Left alone, the camera turns toward wherever the fight is.
-            let threat = self.threat();
-            self.fx.rig.drift(elapsed_ms, threat);
+            if self.cine == Cine::None {
+                let threat = self.threat();
+                self.fx.rig.drift(elapsed_ms, threat);
+            } else if let Some([bx, by]) = self.cine_focus() {
+                let [px, py] = self.player_pos();
+                let deg = Fixed::atan2(by - py, bx - px) * Fixed::from_ratio(180, 314) * 100;
+                self.fx.rig.cine_look(deg, elapsed_ms);
+            }
+            let mut trig_intro = None;
+            let mut trig_phase = None;
+            let mut trig_death = None;
             for event in self.sim.drain_events() {
                 if let Some(cue) = crate::audio::cue_for(&event) {
                     self.cues.push(cue);
                 }
                 self.fx.ingest(&event);
+                match event {
+                    SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
+                    SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
+                    SimEvent::EnemyKilled {
+                        boss: true, kind, ..
+                    } => trig_death = Some(kind),
+                    _ => {}
+                }
+            }
+            if let Some(kind) = trig_intro {
+                let major = matches!(self.sim.wave, 5 | 10 | 15 | 20);
+                self.start_cine(
+                    Cine::BossIntro { boss: kind, major },
+                    if major { 2400 } else { 1400 },
+                );
+            }
+            if let Some((kind, phase)) = trig_phase {
+                self.start_cine(Cine::PhaseBeat { boss: kind, phase }, 500);
+            }
+            if let Some(kind) = trig_death {
+                self.start_cine(Cine::BossDeath { boss: kind }, 800);
             }
             if !self.save.read(|s| s.shake) {
                 self.fx.shake = 0.0;
@@ -656,6 +774,9 @@ impl Game {
     }
 
     pub fn start_run(&mut self) {
+        self.cine = Cine::None;
+        self.cine_ms = 0;
+        self.cine_len_ms = 0;
         let seed = self.next_seed();
         self.sim = Sim::new(RunConfig {
             character: self.selected_character,
@@ -781,7 +902,103 @@ impl Game {
 
     /// How fast the world runs: one unless a beat slows it.
     pub fn time_scale(&self) -> Fixed {
-        Fixed::ONE
+        let (ms, len) = self.cine_progress();
+        if len == 0 {
+            return Fixed::ONE;
+        }
+        let p = Fixed::from_ratio(ms.min(len) as i32, len as i32);
+        match self.cine {
+            Cine::BossIntro { .. } => {
+                let hold = Fixed::from_ratio(78, 100);
+                if p <= hold {
+                    Fixed::from_ratio(1, 10)
+                } else {
+                    let t = (p - hold) / (Fixed::ONE - hold);
+                    Fixed::from_ratio(1, 10) + Fixed::from_ratio(9, 10) * t
+                }
+            }
+            Cine::BossDeath { .. } => Fixed::from_ratio(3, 10) + Fixed::from_ratio(7, 10) * p,
+            _ => Fixed::ONE,
+        }
+    }
+
+    /// Any key during the intro jumps to the return segment (the last ~22%).
+    pub fn skip_cine(&mut self) {
+        if matches!(self.cine, Cine::BossIntro { .. }) && self.cine_len_ms > 0 {
+            self.cine_ms = self.cine_len_ms * 78 / 100;
+        }
+    }
+
+    /// Begin a beat with the contract's precedence rules.
+    fn start_cine(&mut self, next: Cine, len_ms: u32) {
+        let allowed = match next {
+            Cine::BossIntro { .. } => true,
+            Cine::BossDeath { .. } => match self.cine {
+                Cine::BossDeath { .. } => self.cine_len_ms.saturating_sub(self.cine_ms) >= 300,
+                _ => true,
+            },
+            Cine::PhaseBeat { .. } | Cine::BossWarn { .. } => self.cine == Cine::None,
+            Cine::None => false,
+        };
+        if !allowed {
+            return;
+        }
+        self.cine = next;
+        self.cine_ms = 0;
+        self.cine_len_ms = len_ms;
+        if let Some(cue) = crate::audio::cine_cue(next) {
+            self.cues.push(cue);
+        }
+        if let Some([x, y]) = self.cine_focus() {
+            let (fx, fy) = (fixed(x), fixed(y));
+            match next {
+                Cine::BossIntro { boss, .. } => {
+                    let c = boss_color(boss);
+                    self.fx.cine_intro(fx, fy, c);
+                }
+                Cine::BossDeath { boss } => {
+                    let pal = boss_palette(boss);
+                    self.fx.cine_death(fx, fy, pal);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Drive the follow weight / zoom / focus for the current beat.
+    fn sync_cine_camera(&mut self) {
+        let (ms, len) = self.cine_progress();
+        let p = if len == 0 {
+            Fixed::ZERO
+        } else {
+            Fixed::from_ratio(ms.min(len) as i32, len as i32)
+        };
+        let (w, zoom) = match self.cine {
+            Cine::BossIntro { .. } => {
+                let a = Fixed::from_ratio(30, 100);
+                let b = Fixed::from_ratio(78, 100);
+                let w = if p < a {
+                    p / a
+                } else if p <= b {
+                    Fixed::ONE
+                } else {
+                    (Fixed::ONE - p) / (Fixed::ONE - b)
+                };
+                (w, Fixed::ONE + Fixed::from_ratio(3, 10) * w)
+            }
+            Cine::PhaseBeat { .. } => {
+                let w =
+                    Fixed::from_ratio(25, 100) * Fixed::sin_rad(p * Fixed::from_ratio(314, 100));
+                (w, Fixed::from_ratio(112, 100))
+            }
+            Cine::BossDeath { .. } => (Fixed::from_ratio(6, 10) * p, Fixed::from_ratio(125, 100)),
+            _ => (Fixed::ZERO, Fixed::ONE),
+        };
+        self.fx.cine_w = w.clamp(Fixed::ZERO, Fixed::ONE);
+        self.fx.cine_zoom = zoom;
+        self.fx.cine_focus = self
+            .cine_focus()
+            .map(|[x, y]| [fixed(x), Fixed::ZERO, fixed(y)]);
     }
 
     /// Where the player stands, in world units.

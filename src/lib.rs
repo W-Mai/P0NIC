@@ -7,6 +7,7 @@ pub mod i18n;
 pub mod input;
 pub mod model;
 pub mod save;
+pub mod settings;
 pub mod sim;
 pub mod surface;
 pub mod systems;

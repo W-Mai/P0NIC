@@ -524,6 +524,13 @@ fn achievements_body_compact(game: model!(Game)) -> Entity {
     }
 }
 
+/// Whether the achievement cards are on screen: the meta screen is open on
+/// the achievement list rather than a collection tab.
+fn achievements_live(game: &Game) -> bool {
+    let state = meta_ui().get();
+    game.screen == Screen::Title && state.open && state.achievements
+}
+
 /// One achievement on a desktop viewport: reached ones wear the selected card,
 /// the rest a plain one.
 #[compose]
@@ -535,7 +542,7 @@ fn achievement_card_wide(game: model!(Game), slot: usize) -> Entity {
             height: Dimension::px(WIDE_CARD_H),
             align: AlignItems::Stretch
         ) [
-            CardSlot { slot: page_slot },
+            CardSlot { slot: page_slot, live: achievements_live },
         ] on Tap {
             pin_card(page_slot);
         } {
@@ -584,7 +591,7 @@ fn achievement_card_compact(game: model!(Game), slot: usize) -> Entity {
             height: Dimension::px(COMPACT_CARD_H),
             align: AlignItems::Stretch
         ) [
-            CardSlot { slot: page_slot },
+            CardSlot { slot: page_slot, live: achievements_live },
         ] on Tap {
             pin_card(page_slot);
         } {

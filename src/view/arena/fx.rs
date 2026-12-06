@@ -320,6 +320,10 @@ pub struct Fx {
     decal_head: usize,
     /// White-gold screen flash for crits, bosses and blasts.
     pub boom: Fixed,
+    /// Cinematic follow: world centre of the beat's subject and its weight.
+    pub cine_focus: Option<[Fixed; 3]>,
+    pub cine_w: Fixed,
+    pub cine_zoom: Fixed,
 }
 
 impl Default for Fx {
@@ -372,6 +376,9 @@ impl Default for Fx {
             decals: [DECAL; DECALS],
             decal_head: 0,
             boom: Fixed::ZERO,
+            cine_focus: None,
+            cine_w: Fixed::ZERO,
+            cine_zoom: Fixed::ONE,
         }
     }
 }
@@ -461,6 +468,15 @@ impl Fx {
     /// Smooth the follow camera toward the player, clamped to the arena.
     pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], dt_ms: u32) {
         self.player = target;
+        self.rig.set_zoom_target(self.cine_zoom);
+        let target = match self.cine_focus {
+            Some(f) if self.cine_w > Fixed::ZERO => [
+                target[0] + (f[0] - target[0]) * self.cine_w,
+                target[1] + (f[1] - target[1]) * self.cine_w,
+                target[2] + (f[2] - target[2]) * self.cine_w,
+            ],
+            _ => target,
+        };
         let goal = super::camera::clamp_center(target, half);
         if !self.cam_ready {
             self.cam = goal;
@@ -548,6 +564,37 @@ impl Fx {
             color,
         };
         self.spark_head = (self.spark_head + 1) % SPARKS;
+    }
+
+    /// Boss landing: a big shock ring and a flash at the boss.
+    pub fn cine_intro(&mut self, x: Fixed, y: Fixed, color: Color) {
+        self.ring(x, y, Fixed::from_int(150), color, Fixed::from_ratio(7, 10));
+        self.ring(x, y, Fixed::from_int(70), color, Fixed::from_ratio(4, 10));
+        self.boom = self.boom.max(Fixed::from_ratio(6, 10));
+        self.add_shake(1.5);
+    }
+
+    /// Boss death: white flash, palette-coloured shatter bits, two shock rings.
+    pub fn cine_death(&mut self, x: Fixed, y: Fixed, colors: [Color; 3]) {
+        self.boom = Fixed::ONE;
+        for (i, c) in colors.iter().enumerate() {
+            self.burst(x, y, *c, 18, Fixed::from_int(150 + i as i32 * 50));
+        }
+        self.ring(
+            x,
+            y,
+            Fixed::from_int(190),
+            Color::rgba(255, 255, 255, 200),
+            Fixed::from_ratio(8, 10),
+        );
+        self.ring(
+            x,
+            y,
+            Fixed::from_int(110),
+            colors[0],
+            Fixed::from_ratio(6, 10),
+        );
+        self.add_shake(2.0);
     }
 
     fn burst(&mut self, x: Fixed, y: Fixed, color: Color, count: usize, speed: Fixed) {

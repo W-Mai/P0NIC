@@ -591,49 +591,52 @@ fn pickups(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
         else {
             continue;
         };
-        // Contact shadow, then a faceted cut: dark base, mid body, lit facet.
+        // Soft contact shadow, then a crisp two-facet cut: lighter upper-left
+        // half, darker lower-right half, a ridge between them and a glint.
         p.fill(
             Rect::new(
-                ground.x - rp,
+                ground.x - rp * Fixed::from_ratio(11, 10),
                 ground.y - rp * Fixed::from_ratio(4, 10),
-                rp * 2,
+                rp * Fixed::from_ratio(22, 10),
                 rp * Fixed::from_ratio(8, 10),
             ),
-            Color::rgba(10, 8, 12, 90),
+            Color::rgba(8, 6, 10, 70),
             rp * Fixed::from_ratio(4, 10),
         );
-        let dark = Color::rgb(color.r / 2, color.g / 2, color.b / 2);
+        let dark = Color::rgb(color.r / 3, color.g / 3, color.b / 3);
+        let light = Color::rgb(color.r / 2 + 128, color.g / 2 + 128, color.b / 2 + 128);
+        let top = Point::new(center.x, center.y - rp);
+        let left = Point::new(center.x - rp, center.y);
+        let right = Point::new(center.x + rp, center.y);
+        let bottom = Point::new(center.x, center.y + rp);
+        p.quad([top, right, bottom, left], dark);
         p.quad(
             [
-                Point::new(center.x, center.y - rp),
-                Point::new(center.x + rp, center.y),
-                Point::new(center.x, center.y + rp),
-                Point::new(center.x - rp, center.y),
+                top,
+                left,
+                center,
+                Point::new(center.x, center.y - rp * Fixed::from_ratio(2, 10)),
             ],
-            dark,
+            light,
         );
         p.quad(
             [
-                Point::new(center.x, center.y - rp),
-                Point::new(center.x + rp, center.y),
-                Point::new(center.x, center.y + rp * Fixed::from_ratio(4, 10)),
-                Point::new(center.x - rp * Fixed::from_ratio(4, 10), center.y),
+                top,
+                right,
+                center,
+                Point::new(center.x, center.y - rp * Fixed::from_ratio(2, 10)),
             ],
             color,
         );
-        p.line(
-            Point::new(center.x - rp * Fixed::from_ratio(4, 10), center.y),
-            Point::new(center.x, center.y - rp),
-            Color::rgb(255, 255, 255),
-            Fixed::ONE,
-        );
+        p.line(left, right, Color::rgba(255, 255, 255, 160), Fixed::ONE);
+        p.line(top, bottom, Color::rgba(0, 0, 0, 90), Fixed::ONE);
         p.disc(
             Point::new(
-                center.x - rp * Fixed::from_ratio(3, 10),
-                center.y - rp * Fixed::from_ratio(4, 10),
+                center.x - rp * Fixed::from_ratio(35, 100),
+                center.y - rp * Fixed::from_ratio(45, 100),
             ),
-            Fixed::from_int(2),
-            Color::rgba(255, 255, 255, 200),
+            (rp * Fixed::from_ratio(2, 10)).max(Fixed::ONE),
+            Color::rgba(255, 255, 255, 235),
         );
     }
 }
@@ -1688,18 +1691,24 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                 rim,
                 (r * Fixed::from_ratio(2, 10)).max(Fixed::ONE),
             );
+            // Lit ball: filled lighter core offset toward the light, plus a
+            // small specular pip at its upper-left. Not a concentric ring.
+            let lit = Color::rgb(color.r / 2 + 128, color.g / 2 + 128, color.b / 2 + 128);
             p.disc(
-                center,
-                r * Fixed::from_ratio(4, 10),
-                Color::rgba(255, 250, 240, 190),
+                Point::new(
+                    center.x - r * Fixed::from_ratio(22, 100),
+                    center.y - r * Fixed::from_ratio(26, 100),
+                ),
+                r * Fixed::from_ratio(5, 10),
+                Color { a: 210, ..lit },
             );
             p.disc(
                 Point::new(
-                    center.x - r * Fixed::from_ratio(3, 10),
-                    center.y - r * Fixed::from_ratio(35, 100),
+                    center.x - r * Fixed::from_ratio(42, 100),
+                    center.y - r * Fixed::from_ratio(46, 100),
                 ),
-                (r * Fixed::from_ratio(18, 100)).max(Fixed::ONE),
-                Color::rgba(255, 255, 255, 220),
+                (r * Fixed::from_ratio(16, 100)).max(Fixed::ONE),
+                Color::rgba(255, 255, 255, 230),
             );
         }
     }

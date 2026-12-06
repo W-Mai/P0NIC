@@ -19,12 +19,37 @@
 //! * `logical` — the layout size the UI is authored against. Overriding it
 //!   makes the UI more compact without touching the framebuffer.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui::surface::{
     BackbufferPersistence, DisplayInfo, FramebufferAccess, InputEvent, RedrawStrategy, Surface,
     SurfaceSizeControl,
 };
 use mirui::types::{Fixed, PhysicalRect};
+
+/// A cheap handle a host keeps to change the internal resolution while the
+/// surface itself lives inside the app. The request lands on the next `sync`.
+#[derive(Clone, Default)]
+pub struct ResolutionHandle(Rc<Cell<Option<u16>>>);
+
+impl ResolutionHandle {
+    /// Asks for `height` internal pixels, or 0 to follow the window again. The
+    /// width follows the window's aspect.
+    pub fn request_height(&self, height: u16) {
+        self.0.set(Some(height));
+    }
+
+    /// The height a host asked for and the surface has not applied yet.
+    pub fn requested(&self) -> Option<u16> {
+        self.0.get()
+    }
+
+    fn take(&self) -> Option<u16> {
+        self.0.take()
+    }
+}
 
 /// Wraps a CPU-framebuffer surface, optionally rendering at a lower resolution.
 pub struct ScaledSurface<S> {
@@ -33,6 +58,8 @@ pub struct ScaledSurface<S> {
     logical: Option<(u16, u16)>,
     /// Internal framebuffer size that does not follow the window.
     fixed: Option<(u16, u16)>,
+    /// Height a host asked for while the app owns this surface.
+    pending: ResolutionHandle,
     /// Whether the inner framebuffer is handed to the framework unchanged.
     passthrough: bool,
     /// Internal framebuffer; empty while `passthrough`.
@@ -69,6 +96,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             divisor,
             logical,
             fixed: None,
+            pending: ResolutionHandle::default(),
             passthrough: false,
             buf: Vec::new(),
             row: Vec::new(),
@@ -99,6 +127,25 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         ((self.width, self.height), (self.out_width, self.out_height))
     }
 
+    /// A handle that changes the internal size while the app owns this
+    /// surface. The width follows the window's aspect.
+    pub fn resolution_handle(&self) -> ResolutionHandle {
+        self.pending.clone()
+    }
+
+    /// Render into exactly `width` x `height` physical pixels from the next
+    /// frame on; `(0, 0)` goes back to following the window. Works while the
+    /// surface is passthrough: the internal framebuffer is allocated, or
+    /// released, here.
+    pub fn set_internal_size(&mut self, width: u16, height: u16) {
+        self.fixed = if width == 0 || height == 0 {
+            None
+        } else {
+            Some((width.max(1), height.max(1)))
+        };
+        self.resync();
+    }
+
     /// Whether the inner framebuffer is used directly, without a copy.
     pub fn is_passthrough(&self) -> bool {
         self.passthrough
@@ -123,6 +170,20 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
     /// Re-derive the internal geometry after the inner surface resized. A
     /// fixed internal size survives the resize; only the sampling maps change.
     fn sync(&mut self) {
+        if let Some(height) = self.pending.take() {
+            self.fixed = match height {
+                0 => None,
+                h => {
+                    let (ow, oh) = self.inner.physical_size();
+                    let width =
+                        (u32::from(h) * ow.max(1) / oh.max(1)).clamp(1, u32::from(u16::MAX)) as u16;
+                    Some((width, h))
+                }
+            };
+            self.out_width = 0;
+            self.out_height = 0;
+            self.inner_logical = (0, 0);
+        }
         let (ow, oh) = self.inner.physical_size();
         let (ow, oh) = (
             ow.clamp(1, u32::from(u16::MAX)) as u16,

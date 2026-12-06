@@ -112,6 +112,9 @@ impl InputState {
 
 #[event]
 pub fn key(event: event!(Key), game: model!(Game)) -> bool {
+    if event.pressed && event.repeat != Some(true) {
+        game.update(|g| g.skip_cine());
+    }
     let Some(key) = event.physical else {
         return false;
     };

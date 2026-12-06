@@ -22,6 +22,8 @@ use crate::ui::widgets::{
     choice_grant, choice_is_stat, choice_note, choice_phrase, digit_cap, digit_hint, gap,
     grid_height, is_compact, line_box, pad, pick, tier_pips, title_size, weapon_damage,
 };
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::models::EntryKind;
 
 /// Cards per row: four abreast on a desktop viewport, two rows of two at the
 /// headless size.
@@ -45,6 +47,45 @@ const DEAL_RISE: i32 = 4;
 const PANEL_GLINT_MS: u32 = 2600;
 const CARD_GLINT_MS: u32 = 2400;
 const CARD_GLINT_STEP_MS: u32 = 150;
+/// The entry's model slot on a choice card at each size, and where it sits.
+const SLOT_WIDE: i32 = 54;
+const SLOT_COMPACT: i32 = 24;
+const SLOT_LEFT_WIDE: i32 = 8;
+const SLOT_LEFT_COMPACT: i32 = 3;
+/// Where the text column starts: clear of the slot and a gap.
+const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
+const TEXT_LEFT_COMPACT: i32 = SLOT_LEFT_COMPACT + SLOT_COMPACT + 3;
+
+/// A card's padding: the text column starts to the right of the model slot.
+fn card_padding(width: Fixed) -> Padding {
+    let inset = pick(width, theme::GAP_XS, theme::GAP_SM);
+    Padding {
+        top: Dimension::px(inset),
+        right: Dimension::px(inset),
+        bottom: Dimension::px(inset),
+        left: Dimension::px(pick(width, TEXT_LEFT_COMPACT, TEXT_LEFT_WIDE)),
+    }
+}
+
+/// Whether the choice cards are on screen.
+fn levelup_live(game: &Game) -> bool {
+    game.screen == Screen::Arena && game.hud.phase == crate::sim::Phase::LevelUp
+}
+
+/// The entry a choice card shows: the weapon it grants, in the choice's tier.
+/// A stat upgrade has nothing to model, so its slot stays empty.
+fn choice_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
+    let choice = game.choices.get(usize::from(slot))?;
+    let crate::sim::UpgradeKind::Weapon(weapon, _) = choice.kind else {
+        return None;
+    };
+    Some(SlotEntryData {
+        kind: EntryKind::Weapon(weapon),
+        tier: choice.tier,
+        met: true,
+        picked: false,
+    })
+}
 
 #[compose]
 pub fn levelup(game: model!(Game)) -> Entity {
@@ -130,7 +171,10 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
             translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, index)) },
             scale_x: ${ deal_scale(&game, index) },
             scale_y: ${ deal_scale(&game, index) }
-        ) {
+        ) [
+            CardSlot { slot: index as u8, live: levelup_live },
+            CardEntry { slot: index as u8, resolve: choice_slot },
+        ] {
             View (
                 visible: ${ game.choices()[index].tier <= 1 },
                 width: Dimension::FULL,
@@ -173,6 +217,16 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
+            // The skins above paint over earlier children, so the model slots
+            // come last and sit on top of whichever variant is showing.
+            card_model_wide (
+                game.clone(), index as u8, Some(choice_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
+                (CARD_H_WIDE - SLOT_WIDE) / 2
+            )
+            card_model_compact (
+                game.clone(), index as u8, Some(choice_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
+                (CARD_H_COMPACT - SLOT_COMPACT) / 2
+            )
         }
     }
 }
@@ -186,7 +240,7 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
+            padding: @width { card_padding(width) },
             row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
             column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
             align: AlignItems::Stretch

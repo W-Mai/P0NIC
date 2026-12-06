@@ -23,6 +23,8 @@ use crate::ui::widgets::{
     offer_grant_stat, offer_grant_value, offer_note, offer_phrase, offer_tier, pad, pick,
     tier_pips, title_size,
 };
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::models::EntryKind;
 
 /// Panel width on a desktop viewport, padding included; the compact layout
 /// takes the full width.
@@ -60,6 +62,46 @@ const FOOT_W_WIDE: i32 = 220;
 const FOOT_H_COMPACT: i32 = 24;
 /// Width of the key-cap column inside the primary button.
 const CAP_SLOT_W: i32 = 46;
+/// The offer's model slot on a card at each size, and where it sits.
+const SLOT_WIDE: i32 = 54;
+const SLOT_COMPACT: i32 = 24;
+const SLOT_LEFT_WIDE: i32 = 8;
+const SLOT_LEFT_COMPACT: i32 = 3;
+/// Where the text column starts: clear of the slot and a gap.
+const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
+const TEXT_LEFT_COMPACT: i32 = SLOT_LEFT_COMPACT + SLOT_COMPACT + 3;
+
+/// A card's padding: the text column starts to the right of the model slot.
+fn card_padding(width: Fixed) -> Padding {
+    let inset = pick(width, theme::GAP_XS, theme::GAP_SM);
+    Padding {
+        top: Dimension::px(inset),
+        right: Dimension::px(inset),
+        bottom: Dimension::px(inset),
+        left: Dimension::px(pick(width, TEXT_LEFT_COMPACT, TEXT_LEFT_WIDE)),
+    }
+}
+
+/// Whether the offer cards are on screen.
+fn shop_live(game: &Game) -> bool {
+    game.screen == Screen::Arena && game.hud.phase == crate::sim::Phase::Shop
+}
+
+/// The entry an offer card shows: in its own colours until it is sold, when it
+/// drops to the grey silhouette and loses its halo.
+fn offer_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
+    let offer = *game.offers.get(usize::from(slot))?;
+    let kind = match offer.kind {
+        crate::sim::OfferKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
+        crate::sim::OfferKind::Item(item, _) => EntryKind::Item(item),
+    };
+    Some(SlotEntryData {
+        kind,
+        tier: if offer.sold { 0 } else { offer_tier(offer) },
+        met: !offer.sold,
+        picked: false,
+    })
+}
 /// Entrance deal, as on character select: milliseconds between two cards, how
 /// long one card takes to settle, and how far it rises into place. The rise
 /// stays within the tightest gap, so a card on its way in never touches the
@@ -250,7 +292,10 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
             translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, index)) },
             scale_x: ${ deal_scale(&game, index) },
             scale_y: ${ deal_scale(&game, index) }
-        ) {
+        ) [
+            CardSlot { slot: index as u8, live: shop_live },
+            CardEntry { slot: index as u8, resolve: offer_slot },
+        ] {
             View (
                 visible: ${ game.offers()[index].sold },
                 width: Dimension::FULL,
@@ -305,6 +350,16 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
             ] {
                 offer_body (game.clone(), index)
             }
+            // The skins above paint over earlier children, so the model slots
+            // come last and sit on top of whichever variant is showing.
+            card_model_wide (
+                game.clone(), index as u8, Some(offer_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
+                (CARD_H_WIDE - SLOT_WIDE) / 2
+            )
+            card_model_compact (
+                game.clone(), index as u8, Some(offer_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
+                (CARD_H_COMPACT - SLOT_COMPACT) / 2
+            )
         }
     }
 }
@@ -318,7 +373,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
-            padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
+            padding: @width { card_padding(width) },
             row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
             column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
             align: AlignItems::Stretch

@@ -21,6 +21,8 @@ use crate::ui::widgets::{
     grid_height_when_compact, is_compact, line_box, pad, pick, swatch, tier_pips, title_size,
     weapon_damage, weapon_range,
 };
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::models::EntryKind;
 
 /// Every run starts its first weapon at tier I.
 const STARTER_TIER: u8 = 1;
@@ -40,6 +42,42 @@ const DEAL_RISE: i32 = 8;
 const PARALLAX_GRID: i32 = 2;
 /// Compact inset that keeps a selected card's halo inside the page margin.
 const HALO_INSET: i32 = 10;
+/// The weapon's model slot on a card at each size, and where it sits.
+const SLOT_WIDE: i32 = 54;
+const SLOT_COMPACT: i32 = 24;
+const SLOT_LEFT_WIDE: i32 = 8;
+const SLOT_LEFT_COMPACT: i32 = 3;
+/// Where the text column starts: clear of the slot and a gap.
+const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
+const TEXT_LEFT_COMPACT: i32 = SLOT_LEFT_COMPACT + SLOT_COMPACT + 3;
+
+/// A card's padding: the text column starts to the right of the model slot.
+fn card_padding(width: Fixed) -> Padding {
+    let inset = pick(width, 4, 10);
+    Padding {
+        top: Dimension::px(inset),
+        right: Dimension::px(inset),
+        bottom: Dimension::px(inset),
+        left: Dimension::px(pick(width, TEXT_LEFT_COMPACT, TEXT_LEFT_WIDE)),
+    }
+}
+
+/// Whether the starter weapon cards are on screen.
+fn weapon_select_live(game: &Game) -> bool {
+    game.screen == Screen::WeaponSelect
+}
+
+/// The starter weapon a card slot shows, lit while it is the screen's pick.
+fn starter_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
+    let pool = game.selected_character.def().start_weapons;
+    let weapon = pool.get(usize::from(slot)).copied()?;
+    Some(SlotEntryData {
+        kind: EntryKind::Weapon(weapon),
+        tier: STARTER_TIER,
+        met: true,
+        picked: game.selected_weapon == weapon,
+    })
+}
 
 #[compose]
 pub fn weapon_select(game: model!(Game)) -> Entity {
@@ -123,12 +161,15 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
             },
             scale_x: ${ deal_scale(&game, slot as u8) },
             scale_y: ${ deal_scale(&game, slot as u8) }
-        ) {
+        ) [
+            CardSlot { slot: slot as u8, live: weapon_select_live },
+            CardEntry { slot: slot as u8, resolve: starter_slot },
+        ] {
             View (
                 visible: ${ game.selected_weapon() == slot_weapon(&game, slot) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                padding: @width { pad(width, 4, 10) },
+                padding: @width { card_padding(width) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::CardSelected, accent: ColorToken::Primary },
@@ -141,7 +182,7 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
                 visible: ${ game.selected_weapon() != slot_weapon(&game, slot) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                padding: @width { pad(width, 4, 10) },
+                padding: @width { card_padding(width) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
@@ -149,6 +190,16 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
             ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
                 weapon_card_body (game.clone(), slot)
             }
+            // The skins above paint over earlier children, so the model slots
+            // come last and sit on top of whichever variant is showing.
+            card_model_wide (
+                game.clone(), slot as u8, Some(starter_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
+                (CARD_H_WIDE - SLOT_WIDE) / 2
+            )
+            card_model_compact (
+                game.clone(), slot as u8, Some(starter_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
+                (CARD_H_COMPACT - SLOT_COMPACT) / 2
+            )
         }
     }
 }

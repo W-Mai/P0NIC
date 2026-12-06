@@ -277,8 +277,12 @@ fn every_on_screen_actor_has_a_stage_member() {
         "diag: visible={visible} onscreen_enemies={onscreen} sampled={sampled} livefield={livefield} other={other}"
     );
     // Real-world membership: every drawable stage member is a sampled visual,
-    // and the member count equals the shared shadow/bar list length.
-    assert_eq!(sampled + livefield + other, visible);
+    // and the member count equals the shared shadow/bar list length plus the
+    // decorative card models the HUD mounts (the boss portrait).
+    assert_eq!(
+        sampled + livefield + other,
+        visible + usize::try_from(potato_bro::view::menu::mounted_cards()).unwrap()
+    );
     assert_eq!(livefield, 0, "no unresolved placeholder members");
     // Every actor inside the camera's visible rect must be in the member list.
     let missing = game.read(|g| {
