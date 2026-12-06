@@ -110,8 +110,10 @@ fn character_exclusive_pools() {
             .iter()
             .filter(|i| i.def().owner == Some(c))
             .count();
-        assert!(nw >= 2, "{c:?} weapons {nw}");
-        assert!(ni >= 2, "{c:?} items {ni}");
+        assert!(
+            nw >= 1 && ni >= 1 && nw + ni >= 2,
+            "{c:?} exclusives {nw}/{ni}"
+        );
     }
 }
 

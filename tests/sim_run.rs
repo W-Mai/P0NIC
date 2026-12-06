@@ -57,11 +57,19 @@ fn bot_runs_terminate() {
 
 #[test]
 fn default_bot_reaches_wave_eight() {
-    // Balance target: default character + moving bot clears wave 8+ on danger 0.
+    // Balance target: default character + moving bot clears wave 8+ on danger 0,
+    // and wins the whole game on at least 14 of the 20 seeds. One seed's result
+    // is luck; the share is the balance.
+    let mut wins = 0;
     for seed in 1u64..=20 {
-        let (max_wave, _, _) = run_bot(CharacterId::Allrounder, WeaponId::Missile, 0, seed, false);
+        let (max_wave, phase, _) =
+            run_bot(CharacterId::Allrounder, WeaponId::Missile, 0, seed, false);
         assert!(max_wave >= 8, "seed {seed} only reached wave {max_wave}");
+        if phase == Phase::Victory {
+            wins += 1;
+        }
     }
+    assert!(wins >= 14, "the moving bot won only {wins} of 20 seeds");
 }
 
 #[test]

@@ -33,9 +33,14 @@ const QUARANTINE_LIMIT: u32 = 1_000;
 
 #[model(persistence(key = "potato_bro_save"))]
 pub struct Save {
+    /// Pre-roster per-character best waves (fixed 10 so old archives match).
     #[observe]
     #[persist]
-    pub best_wave: [u16; CharacterId::COUNT],
+    best_wave: [u16; 10],
+    /// Best waves for characters added from index 10 onward (variable length).
+    #[observe]
+    #[persist]
+    best_wave_ext: Vec<u16>,
     #[observe]
     #[persist]
     pub total_kills: u32,
@@ -63,7 +68,8 @@ pub struct Save {
 impl Default for Save {
     fn default() -> Self {
         Self {
-            best_wave: [0; CharacterId::COUNT],
+            best_wave: [0; 10],
+            best_wave_ext: Vec::new(),
             total_kills: 0,
             runs: 0,
             victories: 0,
@@ -80,8 +86,17 @@ impl Save {
     /// Folds one finished run into the records. `wave` is the wave the run
     /// ended on, so a victory records the last wave.
     pub fn record_run(&mut self, character: CharacterId, wave: u32, kills: u32, victory: bool) {
-        let best = &mut self.best_wave[character as usize];
-        *best = (*best).max(wave.min(u32::from(u16::MAX)) as u16);
+        let idx = character as usize;
+        let w = wave.min(u32::from(u16::MAX)) as u16;
+        if idx < 10 {
+            self.best_wave[idx] = self.best_wave[idx].max(w);
+        } else {
+            if self.best_wave_ext.len() <= idx - 10 {
+                self.best_wave_ext.resize(idx - 9, 0);
+            }
+            let e = &mut self.best_wave_ext[idx - 10];
+            *e = (*e).max(w);
+        }
         self.total_kills = self.total_kills.saturating_add(kills);
         self.runs = self.runs.saturating_add(1);
         if victory {
@@ -99,6 +114,28 @@ impl Save {
 
     pub fn set_shake(&mut self, shake: bool) {
         self.shake = shake;
+    }
+}
+
+/// The combined table from the two stored fields: the legacy ten and the
+/// variable tail.
+fn combined_best_waves(legacy: &[u16; 10], ext: &[u16]) -> [u16; CharacterId::COUNT] {
+    let mut out = [0u16; CharacterId::COUNT];
+    out[..10].copy_from_slice(legacy);
+    for (i, v) in ext.iter().enumerate() {
+        if 10 + i < CharacterId::COUNT {
+            out[10 + i] = *v;
+        }
+    }
+    out
+}
+
+impl SaveHandle {
+    /// Per-character best waves across the legacy ten and the roster tail. It
+    /// reads through the observed accessors, so a binding that calls it re-runs
+    /// when either field changes.
+    pub fn best_waves(&self) -> [u16; CharacterId::COUNT] {
+        combined_best_waves(&self.best_wave(), &self.best_wave_ext())
     }
 }
 
@@ -209,7 +246,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
             let m = MetaState {
                 runs: s.runs,
                 wins: s.victories,
-                char_best: s.best_wave,
+                char_best: combined_best_waves(&s.best_wave, &s.best_wave_ext),
                 ..MetaState::default()
             };
             s.meta_bytes = m.encode();

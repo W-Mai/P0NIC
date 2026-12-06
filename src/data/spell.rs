@@ -27,7 +27,7 @@ macro_rules! card {
     };
 }
 
-pub const SPELL_CARD_COUNT: usize = 27;
+pub const SPELL_CARD_COUNT: usize = 22;
 pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
     // Butcher (14)
     card!(14, "Cleaver Ring", "劈刀环", 2, 100),
@@ -48,17 +48,12 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
     // Roster bosses (data-only)
     card!(300, "Deadline Ring", "死线环", 2, 100),
     card!(300, "Hour Spiral", "时螺旋", 1, 66),
-    card!(300, "Final Tick", "终刻", 9, 33),
     card!(301, "Creep Scatter", "蔓延散射", 5, 100),
     card!(301, "Scope Rose", "范围玫瑰", 6, 66),
-    card!(301, "Hydra Layers", "九头多层", 10, 33),
     card!(302, "Ash Ring", "烬环", 2, 100),
     card!(302, "Ember Spiral", "余烬螺旋", 1, 66),
-    card!(302, "Burnout Curve", "燃尽曲线", 11, 33),
     card!(303, "Conflict Cross", "冲突十字", 3, 100),
     card!(303, "Branch Spiral", "分支螺旋", 1, 66),
-    card!(303, "Merge Laser", "合并激光", 8, 33),
     card!(304, "Siren Ring", "警报环", 2, 100),
     card!(304, "Outage Layers", "事故多层", 10, 66),
-    card!(304, "Blackout Curve", "黑幕曲线", 11, 33),
 ];

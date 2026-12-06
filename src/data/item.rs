@@ -807,14 +807,22 @@ pub enum ItemId {
     CatVitalSpark,
     CatVitalWind2,
     CatVitalAir,
+    InternLedger,
+    MonkTea,
+    BurnoutCore,
+    OwlLens,
+    DuckSqueak,
+    FrameLoop,
+    NullSlip,
+    ScrapBin,
 }
 
 /// Legacy alias kept for existing call sites.
 pub type ItemEffect = EffectSpec;
 
 impl ItemId {
-    pub const COUNT: usize = 800;
-    pub const ALL: [Self; 800] = [
+    pub const COUNT: usize = 808;
+    pub const ALL: [Self; 808] = [
         ItemId::LifeStone,
         ItemId::RegenRing,
         ItemId::HitRing,
@@ -1615,6 +1623,14 @@ impl ItemId {
         ItemId::CatVitalSpark,
         ItemId::CatVitalWind2,
         ItemId::CatVitalAir,
+        ItemId::InternLedger,
+        ItemId::MonkTea,
+        ItemId::BurnoutCore,
+        ItemId::OwlLens,
+        ItemId::DuckSqueak,
+        ItemId::FrameLoop,
+        ItemId::NullSlip,
+        ItemId::ScrapBin,
     ];
 
     pub fn def(self) -> &'static ItemDef {
@@ -9148,6 +9164,78 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         "生命气",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
         None
+    ),
+    exclusive_item!(
+        InternLedger,
+        "Intern Ledger",
+        "实习账本",
+        "Earn interest on saved materials each wave.",
+        "每波对存下的材料吃利息。",
+        EffectSpec::Interest,
+        Some(CharacterId::Intern)
+    ),
+    exclusive_item!(
+        MonkTea,
+        "Monk Tea",
+        "僧茶",
+        "Regenerate HP while standing still.",
+        "站着不动回血。",
+        EffectSpec::SlackRegen,
+        Some(CharacterId::OvertimeMonk)
+    ),
+    exclusive_item!(
+        BurnoutCore,
+        "Burnout Core",
+        "燃尽核",
+        "Your hits ignite enemies.",
+        "命中点燃敌人。",
+        EffectSpec::BurnOnHit,
+        Some(CharacterId::Burnout)
+    ),
+    exclusive_item!(
+        OwlLens,
+        "Owl Lens",
+        "夜枭镜",
+        "Raises crit chance.",
+        "提升暴击率。",
+        EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
+        Some(CharacterId::NightOwl)
+    ),
+    exclusive_item!(
+        DuckSqueak,
+        "Duck Squeak",
+        "鸭鸣",
+        "A successful dodge emits a blast.",
+        "闪避成功发出冲击。",
+        EffectSpec::DodgeBlast,
+        Some(CharacterId::RubberDuck)
+    ),
+    exclusive_item!(
+        FrameLoop,
+        "Frame Loop",
+        "栈帧环",
+        "Shots pierce two extra foes.",
+        "弹道多穿透两个敌人。",
+        EffectSpec::LoopPierce,
+        Some(CharacterId::StackFrame)
+    ),
+    exclusive_item!(
+        NullSlip,
+        "Null Slip",
+        "空指针滑",
+        "Raises dodge chance.",
+        "提升闪避率。",
+        EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
+        Some(CharacterId::NullPointer)
+    ),
+    exclusive_item!(
+        ScrapBin,
+        "Scrap Bin",
+        "废料箱",
+        "Bonus materials at each wave end.",
+        "每波结束额外材料。",
+        EffectSpec::HarvestBonus,
+        Some(CharacterId::GarbageCollector)
     ),
 ];
 

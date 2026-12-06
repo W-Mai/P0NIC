@@ -32,6 +32,14 @@ pub(super) const fn look(id: CharacterId) -> CharacterLook {
         CharacterId::Healer => CharacterLook::Medic,
         CharacterId::Engineer => CharacterLook::Tinker,
         CharacterId::Hunter => CharacterLook::Stalker,
+        CharacterId::Intern => CharacterLook::Squire,
+        CharacterId::OvertimeMonk => CharacterLook::Warden,
+        CharacterId::Burnout => CharacterLook::Brute,
+        CharacterId::NightOwl => CharacterLook::Ranger,
+        CharacterId::RubberDuck => CharacterLook::Tinker,
+        CharacterId::StackFrame => CharacterLook::Mage,
+        CharacterId::NullPointer => CharacterLook::Shadow,
+        CharacterId::GarbageCollector => CharacterLook::Stalker,
     }
 }
 

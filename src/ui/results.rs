@@ -105,7 +105,7 @@ pub fn results(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{} · {} {}", game.summary().map(|s| i18n::phrase(s.character.def().name)).unwrap_or(i18n::CHARACTER), i18n::WAVE.get(), game.summary().and_then(|s| game.read(|g| g.save.best_wave().get(s.character as usize).copied())).unwrap_or(0)) },
+                    text: ${ format_args!("{} · {} {}", game.summary().map(|s| i18n::phrase(s.character.def().name)).unwrap_or(i18n::CHARACTER), i18n::WAVE.get(), game.summary().and_then(|s| game.read(|g| g.save.best_waves().get(s.character as usize).copied())).unwrap_or(0)) },
                     capacity: 48
                 )
                 Text (

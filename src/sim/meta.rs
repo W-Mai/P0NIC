@@ -370,7 +370,7 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(1u8); // version
+        v.push(2u8); // version (2 = 18-character arrays)
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -426,9 +426,14 @@ impl MetaState {
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
-        if b.first() != Some(&1) {
+        let ver = *b.first()?;
+        if ver != 1 && ver != 2 {
             return None;
         }
+        let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
+        let inn = if ver == 1 { 800 } else { ItemId::COUNT };
+        let wn = if ver == 1 { 300 } else { WeaponId::COUNT };
+        let enn = if ver == 1 { 24 } else { EnemyId::COUNT };
         let mut cur = Cur { b, c: 1 };
         let mut m = Self::default();
         m.runs = cur.u32()?;
@@ -440,37 +445,37 @@ impl MetaState {
         m.graze = cur.u32()?;
         m.total_damage = cur.u32()?;
         m.total_taken = cur.u32()?;
-        for x in m.item_count.iter_mut() {
+        for x in m.item_count.iter_mut().take(inn) {
             *x = cur.u16()?;
         }
-        for x in m.item_max_level.iter_mut() {
+        for x in m.item_max_level.iter_mut().take(inn) {
             *x = cur.u8()?;
         }
-        for x in m.item_last_run.iter_mut() {
+        for x in m.item_last_run.iter_mut().take(inn) {
             *x = cur.u32()?;
         }
-        for x in m.weapon_count.iter_mut() {
+        for x in m.weapon_count.iter_mut().take(wn) {
             *x = cur.u16()?;
         }
-        for x in m.weapon_max_level.iter_mut() {
+        for x in m.weapon_max_level.iter_mut().take(wn) {
             *x = cur.u8()?;
         }
-        for x in m.weapon_last_run.iter_mut() {
+        for x in m.weapon_last_run.iter_mut().take(wn) {
             *x = cur.u32()?;
         }
-        for x in m.enemy_seen.iter_mut() {
+        for x in m.enemy_seen.iter_mut().take(enn) {
             *x = cur.u16()?;
         }
-        for x in m.enemy_kills.iter_mut() {
+        for x in m.enemy_kills.iter_mut().take(enn) {
             *x = cur.u32()?;
         }
-        for x in m.char_runs.iter_mut() {
+        for x in m.char_runs.iter_mut().take(cn) {
             *x = cur.u16()?;
         }
-        for x in m.char_wins.iter_mut() {
+        for x in m.char_wins.iter_mut().take(cn) {
             *x = cur.u16()?;
         }
-        for x in m.char_best.iter_mut() {
+        for x in m.char_best.iter_mut().take(cn) {
             *x = cur.u16()?;
         }
         for x in m.ach.iter_mut() {

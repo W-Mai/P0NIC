@@ -34,7 +34,7 @@ fn open(path: &Path) -> Option<StorageHandle> {
 }
 
 fn best_wave_of(save: &potato_bro::save::SaveHandle, character: CharacterId) -> u16 {
-    save.best_wave()[character as usize]
+    save.best_waves()[character as usize]
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn records_and_language_survive_a_restart() {
         let mut expected = [0_u16; CharacterId::COUNT];
         expected[CharacterId::Mage as usize] = 7;
         expected[CharacterId::Tank as usize] = WAVE_COUNT as u16;
-        assert_eq!(save.best_wave(), expected);
+        assert_eq!(save.best_waves(), expected);
         assert_eq!(save.total_kills(), 1060);
         assert_eq!(save.runs(), 3);
         assert_eq!(save.victories(), 1);
@@ -146,7 +146,7 @@ fn a_missing_file_starts_from_defaults() {
     let mut app = App::headless(400, 225);
     let game = install_with_storage(&mut app, open(&path));
     let save = game.read(|state| state.save.clone());
-    assert_eq!(save.best_wave(), [0; CharacterId::COUNT]);
+    assert_eq!(save.best_waves(), [0; CharacterId::COUNT]);
     assert_eq!(save.runs(), 0);
     assert_eq!(game.lang(), Lang::Zh);
     let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
@@ -168,7 +168,7 @@ fn an_unreadable_save_is_set_aside_and_saving_works_again() {
         );
         let save = game.read(|state| state.save.clone());
         assert_eq!(save.runs(), 0);
-        assert_eq!(save.best_wave(), [0; CharacterId::COUNT]);
+        assert_eq!(save.best_waves(), [0; CharacterId::COUNT]);
         save.record_run(CharacterId::Mage, 4, 9, false);
         app.persistence().save(&save).expect("explicit save");
     }
@@ -228,4 +228,45 @@ fn the_desktop_save_lives_in_the_user_data_directory() {
     let path = save::data_path().expect("HOME or APPDATA is set");
     assert!(path.is_absolute());
     assert!(path.ends_with("potato-bro/save.bin"), "{}", path.display());
+}
+
+#[test]
+fn pre_roster_save_opens_without_quarantine() {
+    // Real pre-roster fixture (10 characters, meta codec v1) written by main
+    // 4c94547. Copy it to a temp dir; never modify the fixture itself.
+    let path = temp_save("pre-roster");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pre_roster_save.bin");
+    fs::copy(&fixture, &path).expect("copy fixture");
+    let mut app = App::headless(400, 225);
+    let game = install_with_storage(&mut app, potato_bro::save::open_file(&path).ok());
+    let save = game.read(|state| state.save.clone());
+    assert_eq!(save.best_waves()[CharacterId::Mage as usize], 7);
+    assert_eq!(
+        save.best_waves()[CharacterId::Tank as usize],
+        WAVE_COUNT as u16
+    );
+    for c in CharacterId::ALL.iter().take(10) {
+        if *c != CharacterId::Mage && *c != CharacterId::Tank {
+            assert_eq!(save.best_waves()[*c as usize], 0);
+        }
+    }
+    assert_eq!(save.total_kills(), 1060);
+    assert_eq!(save.runs(), 3);
+    assert_eq!(save.victories(), 1);
+    assert_eq!(save.lang(), potato_bro::i18n::Lang::En as u8);
+    assert_eq!(save.volume(), 35);
+    assert!(!save.shake());
+    app.tick();
+    let meta = game.read(|state| state.sim.meta);
+    assert_eq!(meta.runs, 4);
+    assert_eq!(meta.ach[0], 0b101);
+    assert!(meta.item_discovered(ItemId::LifeStone));
+    // No quarantine sidecar may appear next to the migrated save.
+    let dir = path.parent().unwrap();
+    let corrupt = fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).any(|e| {
+        e.file_name()
+            .to_string_lossy()
+            .contains("save.bin.corrupt-")
+    });
+    assert!(!corrupt, "old save was quarantined");
 }

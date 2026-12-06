@@ -328,10 +328,14 @@ impl Sim {
 
     /// Boss spell card: pick the card whose HP threshold is crossed, fire it.
     pub(crate) fn boss_spell(&mut self, i: usize) {
-        if self.wave < 9 {
+        if self.wave < 9 || self.spell_cd[i] > Fixed::ZERO {
             return;
         }
-        let boss = self.enemies[i].kind as u16;
+        self.spell_cd[i] = Fixed::from_int(4);
+        let boss = self.enemies[i]
+            .kind
+            .roster_id()
+            .unwrap_or(self.enemies[i].kind as u16);
         let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
         let mut pat = 2u8;
         for c in crate::data::SPELL_CARDS.iter() {
@@ -343,7 +347,10 @@ impl Sim {
         let aim = Fixed::atan2(self.player.y - ey, self.player.x - ex);
         let dmg = self.enemy_damage(&self.enemies[i]);
         let buf = self.pattern_buf(pat, aim, ex, ey);
-        self.emit_danmaku(&buf, ex, ey, false, dmg / 2, None);
+        // A mid-boss's cards are a taste of danmaku, not a real boss fight:
+        // they hit half as hard as a major's.
+        let scale = if boss >= 300 { 8 } else { 4 };
+        self.emit_danmaku(&buf, ex, ey, false, dmg / scale, None);
     }
 
     /// Shooter mobs swap patterns by wave (single shot early, danmaku later).
@@ -356,6 +363,6 @@ impl Sim {
         }
         let pat = 4 + (self.wave % 4) as u8; // 4..7 aimed/ring/spiral/rose variety
         let buf = self.pattern_buf(pat, aim, ex, ey);
-        self.emit_danmaku(&buf, ex, ey, false, dmg / 2, None);
+        self.emit_danmaku(&buf, ex, ey, false, dmg / 4, None);
     }
 }

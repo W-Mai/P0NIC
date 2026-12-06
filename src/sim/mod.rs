@@ -162,6 +162,7 @@ pub struct Sim {
     pub meta: MetaState,
     pub(crate) meta_rng: Rng,
     pub(crate) wave_damage_taken: Fixed,
+    pub(crate) spell_cd: [Fixed; MAX_ENEMIES],
 }
 
 impl Sim {
@@ -238,6 +239,7 @@ impl Sim {
             meta: MetaState::default(),
             meta_rng: Rng::new(config.seed),
             wave_damage_taken: Fixed::ZERO,
+            spell_cd: [Fixed::ZERO; MAX_ENEMIES],
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;

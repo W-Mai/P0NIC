@@ -1185,6 +1185,14 @@ pub const fn char_unlock(c: CharacterId) -> UnlockRule {
         CharacterId::Healer => UnlockRule::Runs(5),
         CharacterId::Engineer => UnlockRule::Runs(8),
         CharacterId::Hunter => UnlockRule::Runs(8),
+        CharacterId::Intern => UnlockRule::Runs(1),
+        CharacterId::OvertimeMonk => UnlockRule::Runs(3),
+        CharacterId::Burnout => UnlockRule::Boss(1),
+        CharacterId::NightOwl => UnlockRule::Runs(5),
+        CharacterId::RubberDuck => UnlockRule::Discover(20),
+        CharacterId::StackFrame => UnlockRule::Runs(8),
+        CharacterId::NullPointer => UnlockRule::Boss(3),
+        CharacterId::GarbageCollector => UnlockRule::Runs(12),
         _ => UnlockRule::Always,
     }
 }

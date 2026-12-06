@@ -228,6 +228,9 @@ pub struct Game {
     pub selected_weapon: WeaponId,
     #[observe]
     pub danger: u8,
+    /// RNG seed the next run starts from. Fixed by default so a replay is
+    /// reproducible; tests set it to play other seeds.
+    pub run_seed: u64,
     #[observe]
     pub hud: HudView,
     #[observe]
@@ -299,6 +302,7 @@ impl Game {
             selected_character,
             selected_weapon,
             danger: 0,
+            run_seed: RUN_SEED,
             hud: HudView::default(),
             choices: [ChoiceView::default(); 4],
             offers: [OfferView::default(); 4],
@@ -578,7 +582,7 @@ impl Game {
             character: self.selected_character,
             weapon: self.selected_weapon,
             danger: self.danger,
-            seed: RUN_SEED,
+            seed: self.run_seed,
         });
         let meta = self
             .save
@@ -691,6 +695,11 @@ impl Game {
         self.danger = danger.min(5);
     }
 
+    /// Seed the next run starts from; the run in progress keeps its own.
+    pub fn set_run_seed(&mut self, seed: u64) {
+        self.run_seed = seed;
+    }
+
     pub fn abandon(&mut self) {
         if self.screen == Screen::Arena {
             self.summary = Some(self.sim.summary());
@@ -799,6 +808,15 @@ impl Game {
     }
 
     fn refresh(&mut self) {
+        // Title/collection screens read the live meta; refresh it from the save
+        // so a restored archive is reflected without starting a run.
+        if self.screen == Screen::Title
+            && let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes))
+            && (meta.runs != self.sim.meta.runs || meta.ach != self.sim.meta.ach)
+        {
+            self.sim.set_meta(meta);
+        }
+
         self.sync_hud();
         self.sync_menus();
         self.revision = self.revision.wrapping_add(1);

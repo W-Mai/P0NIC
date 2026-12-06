@@ -78,6 +78,11 @@ static P9: &[(EnemyId, u16)] = &[
     (EnemyId::Healer, 1),
     (EnemyId::Malou, 1),
     (EnemyId::Capybara, 1),
+    (EnemyId::Deadline, 1),
+    (EnemyId::Lag, 1),
+    (EnemyId::ZombieProc, 1),
+    (EnemyId::Overflow, 1),
+    (EnemyId::Todo, 1),
 ];
 static P10: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 4),
@@ -92,6 +97,11 @@ static P10: &[(EnemyId, u16)] = &[
     (EnemyId::Burrower, 2),
     (EnemyId::MaoDie, 1),
     (EnemyId::Hakimi, 1),
+    (EnemyId::Meeting, 1),
+    (EnemyId::Cache, 1),
+    (EnemyId::OrphanProc, 1),
+    (EnemyId::Underflow, 1),
+    (EnemyId::Fixme, 1),
 ];
 static P11: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 3),
@@ -107,6 +117,11 @@ static P11: &[(EnemyId, u16)] = &[
     (EnemyId::Wraith, 2),
     (EnemyId::MilkFrog, 1),
     (EnemyId::Mambo, 1),
+    (EnemyId::Inbox, 1),
+    (EnemyId::Leak, 1),
+    (EnemyId::Semaphore, 1),
+    (EnemyId::Segfault, 1),
+    (EnemyId::Deprecated, 1),
 ];
 static P12: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 3),
@@ -123,6 +138,11 @@ static P12: &[(EnemyId, u16)] = &[
     (EnemyId::Turret, 2),
     (EnemyId::MaoDie, 1),
     (EnemyId::Malou, 1),
+    (EnemyId::Ticket, 1),
+    (EnemyId::Fragment, 1),
+    (EnemyId::Mutex, 1),
+    (EnemyId::Panic, 1),
+    (EnemyId::Legacy, 1),
 ];
 static P13: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 3),
@@ -142,6 +162,10 @@ static P13: &[(EnemyId, u16)] = &[
     (EnemyId::Mambo, 1),
     (EnemyId::Capybara, 1),
     (EnemyId::MaoDie, 1),
+    (EnemyId::Ping, 1),
+    (EnemyId::Daemon, 1),
+    (EnemyId::RaceCondition, 1),
+    (EnemyId::Assert, 1),
 ];
 
 pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
@@ -222,7 +246,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
         budget: Fixed::from_ratio(47, 10),
         pool: P9,
         elite_chance: Fixed::from_ratio(7, 100),
-        boss: None,
+        boss: Some(EnemyId::TheDeadline),
         hp_mult: Fixed::from_ratio(41, 25),
         dmg_mult: Fixed::from_ratio(7, 5),
     },
@@ -249,7 +273,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
         budget: Fixed::from_ratio(59, 10),
         pool: P12,
         elite_chance: Fixed::from_ratio(1, 10),
-        boss: None,
+        boss: Some(EnemyId::ScopeCreep),
         hp_mult: Fixed::from_ratio(47, 25),
         dmg_mult: Fixed::from_ratio(31, 20),
     },
@@ -258,7 +282,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
         budget: Fixed::from_ratio(63, 10),
         pool: P13,
         elite_chance: Fixed::from_ratio(11, 100),
-        boss: None,
+        boss: Some(EnemyId::TheBurnout),
         hp_mult: Fixed::from_ratio(49, 25),
         dmg_mult: Fixed::from_ratio(8, 5),
     },
@@ -294,7 +318,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
         budget: Fixed::from_ratio(79, 10),
         pool: P13,
         elite_chance: Fixed::from_ratio(7, 50),
-        boss: None,
+        boss: Some(EnemyId::MergeHell),
         hp_mult: Fixed::from_ratio(57, 25),
         dmg_mult: Fixed::from_ratio(9, 5),
     },
@@ -303,7 +327,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
         budget: Fixed::from_ratio(83, 10),
         pool: P13,
         elite_chance: Fixed::from_ratio(3, 20),
-        boss: None,
+        boss: Some(EnemyId::ProdOutage),
         hp_mult: Fixed::from_ratio(59, 25),
         dmg_mult: Fixed::from_ratio(37, 20),
     },

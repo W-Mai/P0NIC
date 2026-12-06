@@ -69,6 +69,15 @@ pub fn model(kind: ModelKind) -> &'static VoxelModel {
             CharacterId::Healer => &player::HEALER,
             CharacterId::Engineer => &player::ENGINEER,
             CharacterId::Hunter => &player::HUNTER,
+            // The roster heroes ship as prebuilt stacks.
+            CharacterId::Intern => roster_stack(100),
+            CharacterId::OvertimeMonk => roster_stack(101),
+            CharacterId::Burnout => roster_stack(102),
+            CharacterId::NightOwl => roster_stack(103),
+            CharacterId::RubberDuck => roster_stack(104),
+            CharacterId::StackFrame => roster_stack(105),
+            CharacterId::NullPointer => roster_stack(106),
+            CharacterId::GarbageCollector => roster_stack(107),
         },
         ModelKind::Enemy(id) => match id {
             EnemyId::Chaser => &foes::CHASER,
@@ -95,7 +104,46 @@ pub fn model(kind: ModelKind) -> &'static VoxelModel {
             EnemyId::Capybara => &memes::CAPYBARA,
             EnemyId::Malou => &memes::MALOU,
             EnemyId::Mambo => &memes::MAMBO,
+            // The roster mobs and bosses ship as prebuilt stacks.
+            EnemyId::Deadline => roster_stack(200),
+            EnemyId::Meeting => roster_stack(201),
+            EnemyId::Inbox => roster_stack(202),
+            EnemyId::Ticket => roster_stack(203),
+            EnemyId::Ping => roster_stack(204),
+            EnemyId::Lag => roster_stack(205),
+            EnemyId::Cache => roster_stack(206),
+            EnemyId::Leak => roster_stack(207),
+            EnemyId::Fragment => roster_stack(208),
+            EnemyId::Daemon => roster_stack(209),
+            EnemyId::ZombieProc => roster_stack(210),
+            EnemyId::OrphanProc => roster_stack(211),
+            EnemyId::Semaphore => roster_stack(212),
+            EnemyId::Mutex => roster_stack(213),
+            EnemyId::RaceCondition => roster_stack(214),
+            EnemyId::Overflow => roster_stack(215),
+            EnemyId::Underflow => roster_stack(216),
+            EnemyId::Segfault => roster_stack(217),
+            EnemyId::Panic => roster_stack(218),
+            EnemyId::Assert => roster_stack(219),
+            EnemyId::Todo => roster_stack(220),
+            EnemyId::Fixme => roster_stack(221),
+            EnemyId::Deprecated => roster_stack(222),
+            EnemyId::Legacy => roster_stack(223),
+            EnemyId::TheDeadline => roster_stack(300),
+            EnemyId::ScopeCreep => roster_stack(301),
+            EnemyId::TheBurnout => roster_stack(302),
+            EnemyId::MergeHell => roster_stack(303),
+            EnemyId::ProdOutage => roster_stack(304),
         },
+    }
+}
+
+/// A roster model's static by its roster id. Every call passes a literal that
+/// `roster_model` is built for, so the lookup cannot miss.
+fn roster_stack(id: u16) -> &'static VoxelModel {
+    match roster_model(id) {
+        Some(model) => model,
+        None => panic!("no roster model for id {id}"),
     }
 }
 

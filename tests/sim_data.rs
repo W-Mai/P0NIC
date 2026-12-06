@@ -2,14 +2,14 @@
 
 use mirui::types::Fixed;
 use potato_bro::data::{
-    CharacterId, EnemyId, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META, Stat, WAVE_COUNT, WAVES,
-    WeaponId, WeaponKind,
+    CharacterId, EnemyBehavior, EnemyId, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META, Stat,
+    WAVE_COUNT, WAVES, WeaponId, WeaponKind,
 };
 
 #[test]
 fn characters_consistent() {
-    assert_eq!(CharacterId::COUNT, 10);
-    assert_eq!(CharacterId::ALL.len(), 10);
+    assert_eq!(CharacterId::COUNT, 18);
+    assert_eq!(CharacterId::ALL.len(), 18);
     for (i, id) in CharacterId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();
@@ -22,8 +22,8 @@ fn characters_consistent() {
 
 #[test]
 fn weapons_consistent_and_split() {
-    assert_eq!(WeaponId::COUNT, 300);
-    assert_eq!(WeaponId::ALL.len(), 300);
+    assert_eq!(WeaponId::COUNT, 308);
+    assert_eq!(WeaponId::ALL.len(), 308);
     let mut melee = 0;
     let mut ranged = 0;
     for (i, id) in WeaponId::ALL.iter().enumerate() {
@@ -43,13 +43,13 @@ fn weapons_consistent_and_split() {
         }
     }
     assert_eq!(melee, 24);
-    assert_eq!(ranged, 276);
+    assert_eq!(ranged, 284);
 }
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 800);
-    assert_eq!(ItemId::ALL.len(), 800);
+    assert_eq!(ItemId::COUNT, 808);
+    assert_eq!(ItemId::ALL.len(), 808);
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();
@@ -63,8 +63,8 @@ fn items_consistent() {
 
 #[test]
 fn enemies_consistent_with_bosses() {
-    assert_eq!(EnemyId::COUNT, 24);
-    assert_eq!(EnemyId::ALL.len(), 24);
+    assert_eq!(EnemyId::COUNT, 53);
+    assert_eq!(EnemyId::ALL.len(), 53);
     let mut bosses = 0;
     for (i, id) in EnemyId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
@@ -76,7 +76,47 @@ fn enemies_consistent_with_bosses() {
             bosses += 1;
         }
     }
-    assert_eq!(bosses, 4);
+    assert_eq!(bosses, 9);
+    // 4 main bosses at waves 5/10/15/20; 5 mid bosses at 9/12/13/17/18.
+    let main = [
+        EnemyId::Butcher,
+        EnemyId::Brood,
+        EnemyId::Golem,
+        EnemyId::Tyrant,
+    ];
+    let mid = [
+        EnemyId::TheDeadline,
+        EnemyId::ScopeCreep,
+        EnemyId::TheBurnout,
+        EnemyId::MergeHell,
+        EnemyId::ProdOutage,
+    ];
+    for (w, id) in [(5, main[0]), (10, main[1]), (15, main[2]), (20, main[3])] {
+        assert_eq!(WAVES[w - 1].boss, Some(id));
+        assert!(
+            id.def().boss
+                && matches!(
+                    id.def().behavior,
+                    EnemyBehavior::BossButcher
+                        | EnemyBehavior::BossBrood
+                        | EnemyBehavior::BossGolem
+                        | EnemyBehavior::BossTyrant
+                )
+        );
+    }
+    for (w, id) in [
+        (9, mid[0]),
+        (12, mid[1]),
+        (13, mid[2]),
+        (17, mid[3]),
+        (18, mid[4]),
+    ] {
+        assert_eq!(WAVES[w - 1].boss, Some(id));
+        assert!(id.def().boss);
+    }
+    // mid bosses clearly weaker than same-stage main bosses
+    assert!(mid[0].def().hp < main[1].def().hp);
+    assert!(mid[4].def().hp < main[3].def().hp);
 }
 
 #[test]
