@@ -307,3 +307,58 @@ fn the_rarity_chips_match_the_item_data() {
     }
     assert!(exclusive > 0, "the exclusive filter has something to show");
 }
+
+/// A tap pins a card's description: it stays after the pointer leaves, and a
+/// second tap on the same card lets go of it.
+#[test]
+fn a_tap_pins_a_card_until_it_is_tapped_again() {
+    use mirui::anim::ease;
+    use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
+    use potato_bro::view::menu::card_focus;
+
+    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let _game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+    press(&mut app, PhysicalKey::KeyC);
+    assert_eq!(
+        card_focus(),
+        None,
+        "nothing is focused before the pointer arrives"
+    );
+
+    app.add_system(sim_timeline_system::system());
+    // The first card of the wide layout in a 1280x720 surface, and the empty
+    // strip under the panel. Absolute points: percentage points resolve to
+    // (0,0) on a headless surface.
+    let card = Point::new(Fixed::from_int(262), Fixed::from_int(248));
+    let away = Point::new(Fixed::from_int(640), Fixed::from_int(690));
+    let visit = vec![
+        SimAction::move_to(away, card, 200, ease::ease_out_quad),
+        SimAction::wait(400),
+        SimAction::tap(card),
+        SimAction::wait(200),
+        SimAction::move_to(card, away, 200, ease::ease_out_quad),
+        SimAction::wait(600),
+    ];
+    app.add_resource(SimTimeline::new(visit.clone()));
+    for _ in 0..60 {
+        tick(&mut app);
+    }
+    assert!(
+        card_focus().is_some(),
+        "the tapped card stays pinned after the pointer leaves"
+    );
+
+    app.add_resource(SimTimeline::new(visit));
+    for _ in 0..60 {
+        tick(&mut app);
+    }
+    assert_eq!(
+        card_focus(),
+        None,
+        "a second tap on the same card lets go of it"
+    );
+}
