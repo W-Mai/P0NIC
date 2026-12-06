@@ -73,6 +73,31 @@ pub const RESUME: CueId = CueId::new(64);
 pub const SHOP_ENTER: CueId = CueId::new(65);
 /// A Boss enters its next phase: a noise swell up to a tritone.
 pub const BOSS_PHASE: CueId = CueId::new(66);
+/// A boss is coming: a rising alarm.
+pub const BOSS_WARN: CueId = CueId::new(75);
+/// A boss lands: a deep impact and the name-card chord.
+pub const BOSS_INTRO: CueId = CueId::new(76);
+/// The same beat with every note louder, for playing under the music duck.
+pub const BOSS_INTRO_LOUD: CueId = CueId::new(80);
+/// A boss enters its second phase.
+pub const PHASE_BEAT_2: CueId = CueId::new(77);
+/// A boss enters its third phase.
+pub const PHASE_BEAT_3: CueId = CueId::new(78);
+/// A boss dies: a big boom and a descending shatter.
+pub const BOSS_DEATH_CINE: CueId = CueId::new(79);
+/// The same beat with every note louder, for playing under the music duck.
+pub const BOSS_DEATH_CINE_LOUD: CueId = CueId::new(81);
+
+/// What a camera beat asks the music to do.
+// `Warn` is for the warning beat `Cine` does not have yet.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Beat {
+    Warn,
+    Intro,
+    Phase(u8),
+    Death,
+}
 
 /// Ids 1 to 18: the effects and the single loop the original bank held.
 const LEGACY_IDS: [u16; 18] = [
@@ -108,6 +133,7 @@ const fn pick<const N: usize>(cues: &[AudioCue], ids: &[u16]) -> [AudioCue; N] {
 /// layers of the menu, battle and shop, and the layers of the nine Boss
 /// theme variants.
 const ALL_COUNT: usize = SFX_CUES.len()
+    + sfx::SFX_VARIANT_CUES.len()
     + BASE_CUES.len()
     + music::m0::CUES.len()
     + music::m1::CUES.len()
@@ -118,10 +144,11 @@ const ALL_COUNT: usize = SFX_CUES.len()
     + music::a2::CUES.len()
     + music::a3::CUES.len()
     + music::a4::CUES.len();
-const ALL: [AudioCue; ALL_COUNT] = {
+static ALL: [AudioCue; ALL_COUNT] = {
     let mut all = [SFX_CUES[0]; ALL_COUNT];
     let mut at = 0;
     at = append(&mut all, at, SFX_CUES);
+    at = append(&mut all, at, &sfx::SFX_VARIANT_CUES);
     at = append(&mut all, at, BASE_CUES);
     at = append(&mut all, at, music::m0::CUES);
     at = append(&mut all, at, music::m1::CUES);
@@ -153,7 +180,7 @@ pub fn synth_bank() -> &'static AudioBank {
 
 /// Maps a simulation event to the cue it should play, if any.
 pub fn cue_for(event: &SimEvent) -> Option<CueId> {
-    cue_at(event, now_ms())
+    cue_at(event, now_ms()).map(scaled)
 }
 
 /// `cue_for` at an explicit time, for the throttled cues.
@@ -168,7 +195,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         // one rings once.
         SimEvent::EnemyHit { crit: true, .. } => CRIT,
         SimEvent::EnemyKilled { boss: false, .. } => ENEMY_DEATH,
-        SimEvent::EnemyKilled { boss: true, .. } => BOSS_DEATH,
+        SimEvent::EnemyKilled { boss: true, .. } if !cine_recent(1, now_ms) => BOSS_DEATH,
         SimEvent::Pickup { .. } => PICKUP,
         SimEvent::LevelUp { .. } => LEVEL_UP,
         SimEvent::ShopBought { .. } => SHOP_BUY,
@@ -176,7 +203,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::ShopRerolled => SHOP_REROLL,
         SimEvent::PlayerHit { .. } => PLAYER_HURT,
         SimEvent::PlayerDied => PLAYER_DEATH,
-        SimEvent::BossSpawned { .. } => BOSS_SPAWN,
+        SimEvent::BossSpawned { .. } if !cine_recent(0, now_ms) => BOSS_SPAWN,
         SimEvent::AchievementUnlocked { .. } => {
             ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
             ACHIEVEMENT
@@ -190,6 +217,51 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
 
 fn now_ms() -> u64 {
     mirui::core::time::clock_now_ns() / 1_000_000
+}
+
+// The music and effect levels, each 0..=100.
+thread_local! {
+    static VOLUMES: Cell<(u8, u8)> = const { Cell::new((100, 100)) };
+}
+
+/// The current levels: music, effects.
+pub(super) fn volumes() -> (u8, u8) {
+    VOLUMES.get()
+}
+
+/// How far below full the effect level is, in steps: 0 is full, 20 is silent.
+fn sfx_step() -> u16 {
+    (100 - u16::from(volumes().1) + 2) / 5
+}
+
+/// `cue` at the current effect level. The host has one gain for everything,
+/// so every effect carries a quieter copy of itself per step in the bank and
+/// the level picks the copy. Cues that are not effects pass through.
+pub(super) fn scaled(cue: CueId) -> CueId {
+    if !matches!(cue.get(), 1..=17 | 19 | 60..=81) {
+        return cue;
+    }
+    match sfx_step() {
+        0 => cue,
+        step => sfx::volume_variant(cue, step),
+    }
+}
+
+// When a camera beat last raised its own sound for the boss landing (0) or
+// dying (1), as a clock reading; 0 when it never did.
+thread_local! {
+    static CINE_SEEN: Cell<(u64, u64)> = const { Cell::new((0, 0)) };
+}
+
+/// How long a camera beat's sound replaces the plain boss cue.
+const CINE_REPLACE_MS: u64 = 2_000;
+
+fn cine_recent(which: usize, now_ms: u64) -> bool {
+    CINE_SEEN.with(|seen| {
+        let (intro, death) = seen.get();
+        let at = if which == 0 { intro } else { death };
+        at != 0 && now_ms.saturating_sub(at) < CINE_REPLACE_MS
+    })
 }
 
 /// The achievement phrase's loop length.
@@ -290,7 +362,7 @@ pub fn queue_ui(game: &GameHandle, cue: CueId) {
         id == cue.get() && now.saturating_sub(at) < UI_REPEAT_MS
     });
     if !repeated {
-        game.update(|state| state.cues.push(cue));
+        game.update(|state| state.cues.push(scaled(cue)));
     }
 }
 
@@ -304,20 +376,46 @@ pub const LOW_HP_PERIOD: u32 = 45;
 /// counter; the caller pushes the cue onto the game's queue.
 pub fn low_hp_warning(hp: i32, max_hp: i32, frame: u32) -> Option<CueId> {
     let low = hp > 0 && hp.saturating_mul(LOW_HP_QUARTER) <= max_hp;
-    (low && frame.is_multiple_of(LOW_HP_PERIOD)).then_some(LOW_HP)
+    (low && frame.is_multiple_of(LOW_HP_PERIOD)).then(|| scaled(LOW_HP))
 }
 
-/// The cue a camera beat raises when it starts, if any. A stub until the
-/// cinematic pass wires the stinger cues.
+/// The cue a camera beat raises when it starts, if any, at the current
+/// effect level. A beat that ducks the music hands back the louder copy of
+/// its cue, which sounds at its normal level under the duck.
+///
+/// `Cine` has no warning variant yet. When it gains `BossWarn { boss }`, add
+/// `Cine::BossWarn { .. } => (BOSS_WARN, BOSS_WARN, Beat::Warn)` to the match.
 pub fn cine_cue(cine: Cine) -> Option<CueId> {
-    let _ = cine;
-    None
+    // The last arm keeps the match compiling when `Cine` gains a variant.
+    #[allow(unreachable_patterns)]
+    let (cue, loud, beat) = match cine {
+        Cine::None => return None,
+        Cine::BossIntro { .. } => (BOSS_INTRO, BOSS_INTRO_LOUD, Beat::Intro),
+        Cine::PhaseBeat { phase: 2, .. } => (PHASE_BEAT_2, PHASE_BEAT_2, Beat::Phase(2)),
+        Cine::PhaseBeat { phase: 3, .. } => (PHASE_BEAT_3, PHASE_BEAT_3, Beat::Phase(3)),
+        Cine::PhaseBeat { .. } => return None,
+        Cine::BossDeath { .. } => (BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, Beat::Death),
+        _ => return None,
+    };
+    let now = now_ms().max(1);
+    CINE_SEEN.with(|seen| {
+        let (intro, death) = seen.get();
+        seen.set(match beat {
+            Beat::Intro => (now, death),
+            Beat::Death => (intro, now),
+            _ => (intro, death),
+        });
+    });
+    let ducked = director::beat(beat, now);
+    Some(scaled(if ducked { loud } else { cue }))
 }
 
 /// Set the music and sound-effect levels, each 0..=100. Hosts call it whenever
-/// the settings change. A stub until the mixer pass wires it.
+/// the settings change. Effects change with the next cue. The music's
+/// sequenced layers change with their next note and its looping layers on
+/// their next bar line, because a playing loop cannot change gain.
 pub fn set_volumes(music: u8, sfx: u8) {
-    let _ = (music, sfx);
+    VOLUMES.set((music.min(100), sfx.min(100)));
 }
 
 /// Installs the audio plugin for the current target and the music director.

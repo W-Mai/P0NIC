@@ -7,14 +7,15 @@
 //! the frequent pickups, shop cues and menu ticks lowest, so that the music,
 //! which plays at about a fifth of full gain, stays underneath all of them.
 
-use mirui::audio::{AudioCue, NoteEvent, Score, Waveform};
+use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
 
 use super::score::{MS, note};
 use super::{
-    ACHIEVEMENT, BOSS_DEATH, BOSS_PHASE, BOSS_SPAWN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D,
-    GRAZE_E, GRAZE_G, LEVEL_UP, LOW_HP, MELEE_HIT, PAUSE, PICKUP, PLAYER_DEATH, PLAYER_HURT,
-    RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL,
-    UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START,
+    ACHIEVEMENT, BOSS_DEATH, BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD,
+    BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E,
+    GRAZE_G, LEVEL_UP, LOW_HP, MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH,
+    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHOP_BUY, SHOP_ENTER, SHOP_REROLL,
+    SHOP_SELL, UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -278,6 +279,90 @@ static BOSS_PHASE_NOTES: [NoteEvent; 6] = [
     note(530, 190, 55, 44, Waveform::Triangle),
 ];
 
+/// BossWarn: a rising alarm in square, six steps up, with a noise tail.
+static BOSS_WARN_NOTES: [NoteEvent; 7] = [
+    note(0, 90, 55, 30, Waveform::Square),
+    note(90, 90, 58, 36, Waveform::Square),
+    note(180, 90, 61, 44, Waveform::Square),
+    note(270, 90, 64, 52, Waveform::Square),
+    note(360, 110, 67, 60, Waveform::Square),
+    note(470, 130, 70, 66, Waveform::Square),
+    note(600, 300, 60, 44, Waveform::Noise),
+];
+
+/// BossIntro: a deep impact as the boss lands, then a rolled chord for the
+/// name card.
+static BOSS_INTRO_NOTES: [NoteEvent; 6] = [
+    note(0, 230, 36, 76, Waveform::Sine),
+    note(230, 150, 60, 66, Waveform::Noise),
+    note(380, 110, 48, 50, Waveform::Square),
+    note(490, 110, 55, 48, Waveform::Square),
+    note(600, 110, 60, 46, Waveform::Square),
+    note(710, 460, 64, 44, Waveform::Triangle),
+];
+
+/// PhaseBeat, second phase: a noise swell up to a tritone in square.
+static PHASE_BEAT_2_NOTES: [NoteEvent; 6] = [
+    note(0, 110, 60, 26, Waveform::Noise),
+    note(110, 110, 60, 40, Waveform::Noise),
+    note(220, 130, 60, 58, Waveform::Noise),
+    note(350, 90, 43, 58, Waveform::Square),
+    note(440, 90, 49, 60, Waveform::Square),
+    note(530, 190, 55, 44, Waveform::Triangle),
+];
+
+/// PhaseBeat, third phase: three hard noise bursts, a diminished climb in
+/// square and a high sine, so it cannot be mistaken for the second phase.
+static PHASE_BEAT_3_NOTES: [NoteEvent; 8] = [
+    note(0, 70, 60, 50, Waveform::Noise),
+    note(70, 70, 60, 58, Waveform::Noise),
+    note(140, 70, 60, 66, Waveform::Noise),
+    note(210, 80, 48, 58, Waveform::Square),
+    note(290, 80, 51, 58, Waveform::Square),
+    note(370, 80, 54, 60, Waveform::Square),
+    note(450, 110, 57, 62, Waveform::Square),
+    note(560, 300, 81, 40, Waveform::Sine),
+];
+
+/// BossDeath: a big boom, then a shatter that falls step by step.
+static BOSS_DEATH_CINE_NOTES: [NoteEvent; 11] = [
+    note(0, 260, 30, 80, Waveform::Sine),
+    note(260, 200, 60, 74, Waveform::Noise),
+    note(460, 110, 72, 52, Waveform::Triangle),
+    note(570, 110, 67, 48, Waveform::Triangle),
+    note(680, 110, 63, 44, Waveform::Triangle),
+    note(790, 110, 58, 40, Waveform::Triangle),
+    note(900, 110, 53, 36, Waveform::Triangle),
+    note(1010, 110, 48, 32, Waveform::Triangle),
+    note(1120, 110, 43, 28, Waveform::Triangle),
+    note(1230, 110, 38, 24, Waveform::Triangle),
+    note(1340, 420, 60, 38, Waveform::Noise),
+];
+
+/// The same line with every velocity raised by the inverse of the duck, so
+/// it sounds at its normal level while the host is ducked to 35%.
+const fn louder<const N: usize>(notes: &[NoteEvent; N]) -> [NoteEvent; N] {
+    let mut out = [note(0, 1, 60, 1, Waveform::Sine); N];
+    let mut i = 0;
+    while i < N {
+        let n = notes[i];
+        let velocity = n.velocity as u16 * 20 / 7;
+        let velocity = if velocity > 255 { 255 } else { velocity as u8 };
+        out[i] = note(
+            n.start_ticks,
+            n.duration_ticks,
+            n.pitch,
+            velocity,
+            n.waveform,
+        );
+        i += 1;
+    }
+    out
+}
+
+static BOSS_INTRO_LOUD_NOTES: [NoteEvent; 6] = louder(&BOSS_INTRO_NOTES);
+static BOSS_DEATH_CINE_LOUD_NOTES: [NoteEvent; 11] = louder(&BOSS_DEATH_CINE_NOTES);
+
 /// Every effect cue, in id order.
 pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(UI_MOVE, Score::new(MS, 42, false, &UI_MOVE_NOTES)),
@@ -316,4 +401,181 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(RESUME, Score::new(MS, 170, false, &RESUME_NOTES)),
     AudioCue::new(SHOP_ENTER, Score::new(MS, 320, false, &SHOP_ENTER_NOTES)),
     AudioCue::new(BOSS_PHASE, Score::new(MS, 720, false, &BOSS_PHASE_NOTES)),
+    AudioCue::new(BOSS_WARN, Score::new(MS, 900, false, &BOSS_WARN_NOTES)),
+    AudioCue::new(BOSS_INTRO, Score::new(MS, 1170, false, &BOSS_INTRO_NOTES)),
+    AudioCue::new(
+        BOSS_INTRO_LOUD,
+        Score::new(MS, 1170, false, &BOSS_INTRO_LOUD_NOTES),
+    ),
+    AudioCue::new(
+        PHASE_BEAT_2,
+        Score::new(MS, 720, false, &PHASE_BEAT_2_NOTES),
+    ),
+    AudioCue::new(
+        PHASE_BEAT_3,
+        Score::new(MS, 860, false, &PHASE_BEAT_3_NOTES),
+    ),
+    AudioCue::new(
+        BOSS_DEATH_CINE,
+        Score::new(MS, 1760, false, &BOSS_DEATH_CINE_NOTES),
+    ),
+    AudioCue::new(
+        BOSS_DEATH_CINE_LOUD,
+        Score::new(MS, 1760, false, &BOSS_DEATH_CINE_LOUD_NOTES),
+    ),
 ];
+/// The effect volume is cut into this many steps below full.
+pub(super) const VOLUME_STEPS: u16 = 20;
+
+/// The cue id of `cue` at effect volume step `step`; step 0 is `cue` itself.
+pub(super) const fn volume_variant(cue: CueId, step: u16) -> CueId {
+    CueId::new(cue.get() + 256 * step)
+}
+
+const fn find_cue(id: CueId) -> AudioCue {
+    let mut i = 0;
+    while i < SFX_CUES.len() {
+        if SFX_CUES[i].id.get() == id.get() {
+            return SFX_CUES[i];
+        }
+        i += 1;
+    }
+    panic!("find_cue: no such effect");
+}
+
+/// `notes` with every velocity cut to the level of volume step `step`.
+const fn quieter_line<const N: usize>(notes: &[NoteEvent; N], step: u16) -> [NoteEvent; N] {
+    let mut out = [note(0, 1, 60, 1, Waveform::Sine); N];
+    let mut i = 0;
+    while i < N {
+        let n = notes[i];
+        let velocity = (n.velocity as u16 * (VOLUME_STEPS - step) / VOLUME_STEPS) as u8;
+        out[i] = note(
+            n.start_ticks,
+            n.duration_ticks,
+            n.pitch,
+            velocity,
+            n.waveform,
+        );
+        i += 1;
+    }
+    out
+}
+
+/// One effect's line at each of the twenty quieter steps, and the cues that
+/// play them. The cue keeps the base line's length and looping.
+macro_rules! variant_steps {
+    ($cue:ident, $notes:ident) => {
+        const BASE: AudioCue = find_cue($cue);
+        const fn score(notes: &'static [NoteEvent]) -> Score {
+            Score::new(
+                BASE.score.ticks_per_second,
+                BASE.score.length_ticks,
+                BASE.score.looping,
+                notes,
+            )
+        }
+        pub(super) static V1: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 1);
+        pub(super) static V2: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 2);
+        pub(super) static V3: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 3);
+        pub(super) static V4: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 4);
+        pub(super) static V5: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 5);
+        pub(super) static V6: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 6);
+        pub(super) static V7: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 7);
+        pub(super) static V8: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 8);
+        pub(super) static V9: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 9);
+        pub(super) static V10: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 10);
+        pub(super) static V11: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 11);
+        pub(super) static V12: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 12);
+        pub(super) static V13: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 13);
+        pub(super) static V14: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 14);
+        pub(super) static V15: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 15);
+        pub(super) static V16: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 16);
+        pub(super) static V17: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 17);
+        pub(super) static V18: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 18);
+        pub(super) static V19: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 19);
+        pub(super) static V20: [NoteEvent; BASE.score.notes.len()] = quieter_line(&$notes, 20);
+        pub(super) static CUES: [AudioCue; VOLUME_STEPS as usize] = [
+            AudioCue::new(volume_variant($cue, 1), score(&V1)),
+            AudioCue::new(volume_variant($cue, 2), score(&V2)),
+            AudioCue::new(volume_variant($cue, 3), score(&V3)),
+            AudioCue::new(volume_variant($cue, 4), score(&V4)),
+            AudioCue::new(volume_variant($cue, 5), score(&V5)),
+            AudioCue::new(volume_variant($cue, 6), score(&V6)),
+            AudioCue::new(volume_variant($cue, 7), score(&V7)),
+            AudioCue::new(volume_variant($cue, 8), score(&V8)),
+            AudioCue::new(volume_variant($cue, 9), score(&V9)),
+            AudioCue::new(volume_variant($cue, 10), score(&V10)),
+            AudioCue::new(volume_variant($cue, 11), score(&V11)),
+            AudioCue::new(volume_variant($cue, 12), score(&V12)),
+            AudioCue::new(volume_variant($cue, 13), score(&V13)),
+            AudioCue::new(volume_variant($cue, 14), score(&V14)),
+            AudioCue::new(volume_variant($cue, 15), score(&V15)),
+            AudioCue::new(volume_variant($cue, 16), score(&V16)),
+            AudioCue::new(volume_variant($cue, 17), score(&V17)),
+            AudioCue::new(volume_variant($cue, 18), score(&V18)),
+            AudioCue::new(volume_variant($cue, 19), score(&V19)),
+            AudioCue::new(volume_variant($cue, 20), score(&V20)),
+        ];
+    };
+}
+
+/// A module per effect and the whole table of quieter copies. The host has a
+/// single gain for everything, so an effect's level is baked into the notes
+/// it is made of and the volume picks the copy.
+macro_rules! variant_bank {
+    ($($module:ident: $cue:ident, $notes:ident;)*) => {
+        $(
+            mod $module {
+                use super::*;
+                variant_steps!($cue, $notes);
+            }
+        )*
+        pub(super) static SFX_VARIANT_CUES: [AudioCue; SFX_CUES.len() * VOLUME_STEPS as usize] = {
+            let mut all = [SFX_CUES[0]; SFX_CUES.len() * VOLUME_STEPS as usize];
+            let mut at = 0;
+            $( at = super::append(&mut all, at, &$module::CUES); )*
+            all
+        };
+    };
+}
+
+variant_bank! {
+    ui_move: UI_MOVE, UI_MOVE_NOTES;
+    ui_confirm: UI_CONFIRM, UI_CONFIRM_NOTES;
+    wave_start: WAVE_START, WAVE_START_NOTES;
+    melee_hit: MELEE_HIT, MELEE_HIT_NOTES;
+    ranged_shot: RANGED_SHOT, RANGED_SHOT_NOTES;
+    enemy_death: ENEMY_DEATH, ENEMY_DEATH_NOTES;
+    pickup: PICKUP, PICKUP_NOTES;
+    level_up: LEVEL_UP, LEVEL_UP_NOTES;
+    shop_buy: SHOP_BUY, SHOP_BUY_NOTES;
+    shop_sell: SHOP_SELL, SHOP_SELL_NOTES;
+    shop_reroll: SHOP_REROLL, SHOP_REROLL_NOTES;
+    player_hurt: PLAYER_HURT, PLAYER_HURT_NOTES;
+    player_death: PLAYER_DEATH, PLAYER_DEATH_NOTES;
+    boss_spawn: BOSS_SPAWN, BOSS_SPAWN_NOTES;
+    boss_death: BOSS_DEATH, BOSS_DEATH_NOTES;
+    victory: VICTORY, VICTORY_NOTES;
+    low_hp: LOW_HP, LOW_HP_NOTES;
+    crit: CRIT, CRIT_NOTES;
+    results_win: RESULTS_WIN, RESULTS_WIN_NOTES;
+    results_lose: RESULTS_LOSE, RESULTS_LOSE_NOTES;
+    achievement: ACHIEVEMENT, ACHIEVEMENT_NOTES;
+    graze_d: GRAZE_D, GRAZE_D_NOTES;
+    graze_e: GRAZE_E, GRAZE_E_NOTES;
+    graze_g: GRAZE_G, GRAZE_G_NOTES;
+    graze_a: GRAZE_A, GRAZE_A_NOTES;
+    graze_b: GRAZE_B, GRAZE_B_NOTES;
+    pause: PAUSE, PAUSE_NOTES;
+    resume: RESUME, RESUME_NOTES;
+    shop_enter: SHOP_ENTER, SHOP_ENTER_NOTES;
+    boss_phase: BOSS_PHASE, BOSS_PHASE_NOTES;
+    boss_warn: BOSS_WARN, BOSS_WARN_NOTES;
+    boss_intro: BOSS_INTRO, BOSS_INTRO_NOTES;
+    boss_intro_loud: BOSS_INTRO_LOUD, BOSS_INTRO_LOUD_NOTES;
+    phase_beat_2: PHASE_BEAT_2, PHASE_BEAT_2_NOTES;
+    phase_beat_3: PHASE_BEAT_3, PHASE_BEAT_3_NOTES;
+    boss_death_cine: BOSS_DEATH_CINE, BOSS_DEATH_CINE_NOTES;
+    boss_death_cine_loud: BOSS_DEATH_CINE_LOUD, BOSS_DEATH_CINE_LOUD_NOTES;
+}

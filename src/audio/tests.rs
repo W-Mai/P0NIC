@@ -22,7 +22,7 @@ use super::music::{
 use super::score::{BAR_REST_END, BAR_REST_START, Chord, TPS};
 use super::*;
 use crate::data::{EnemyId, ItemId, WAVE_COUNT, WeaponId};
-use crate::model::{CUE_SLOTS, HudView, Screen, fixed};
+use crate::model::{CUE_SLOTS, Cine, HudView, Screen, fixed};
 use crate::sim::{Phase, PickupKind, SimEvent};
 use mirui::audio::AudioTone;
 use mirui::core::time::mock;
@@ -221,11 +221,17 @@ fn level(cue: CueId) -> f64 {
 }
 
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
-    synth_bank().cues().iter().filter(|cue| !cue.score.looping)
+    synth_bank()
+        .cues()
+        .iter()
+        .filter(|cue| !cue.score.looping && cue.id.get() <= 81)
 }
 
 fn loops() -> impl Iterator<Item = &'static AudioCue> {
-    synth_bank().cues().iter().filter(|cue| cue.score.looping)
+    synth_bank()
+        .cues()
+        .iter()
+        .filter(|cue| cue.score.looping && cue.id.get() < 256)
 }
 
 fn notes_of(cue: CueId) -> &'static [mirui::audio::NoteEvent] {
@@ -252,11 +258,11 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    assert_eq!(bank.cues().len(), 131);
+    assert_eq!(bank.cues().len(), 878);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 131, "two cues share an id");
+    assert_eq!(ids.len(), 878, "two cues share an id");
     for cue in bank.cues() {
         let score = &cue.score;
         assert!(score.ticks_per_second > 0 && score.length_ticks > 0);
@@ -274,7 +280,9 @@ fn the_full_bank_holds_playable_monophonic_scores() {
                 "{:?} plays past its end",
                 cue.id
             );
-            assert!(note.pitch <= 127 && note.velocity > 0 && note.velocity <= 127);
+            // A quieter copy may round a quiet note to nothing.
+            let silent = cue.id.get() >= 256;
+            assert!(note.pitch <= 127 && (note.velocity > 0 || silent));
             end = note.start_ticks + note.duration_ticks;
         }
     }
@@ -288,12 +296,17 @@ fn every_cue_renders_and_then_stops_or_loops() {
         play(&mut mixer, cue.id, u8::MAX);
         let mut pcm = vec![0_i16; samples(score)];
         mixer.render_mono(&mut pcm);
-        assert!(
-            peak(&pcm) > 500,
-            "{:?} renders (near) silence: {}",
-            cue.id,
-            peak(&pcm)
-        );
+        // The last two steps of the volume copies are nearly silent.
+        if cue.id.get() < 256 {
+            assert!(
+                peak(&pcm) > 500,
+                "{:?} renders (near) silence: {}",
+                cue.id,
+                peak(&pcm)
+            );
+        } else if cue.id.get() / 256 != sfx::VOLUME_STEPS {
+            assert!(peak(&pcm) > 0, "{:?} is silent", cue.id);
+        }
         // A loop holds its voice; some parts start with a rest, so the tail
         // has to be long enough to reach the first note of the next pass.
         let mut tail = vec![0_i16; RATE as usize];
@@ -321,7 +334,13 @@ fn effects_keep_headroom_and_layer_their_timbres() {
     let mut count = 0;
     for cue in effects() {
         count += 1;
-        let level = peak(&first_pass(cue.id));
+        // The two louder copies are meant to play under the duck, so that
+        // is where their level is measured.
+        let level = if [BOSS_INTRO_LOUD, BOSS_DEATH_CINE_LOUD].contains(&cue.id) {
+            ducked_peak(cue.id)
+        } else {
+            peak(&first_pass(cue.id))
+        };
         assert!(
             (1_500..12_000).contains(&level),
             "{:?} peaks at {level}",
@@ -337,7 +356,7 @@ fn effects_keep_headroom_and_layer_their_timbres() {
             cue.id
         );
     }
-    assert_eq!(count, 29);
+    assert_eq!(count, 36);
 }
 
 #[test]
@@ -1875,4 +1894,328 @@ fn the_target_sets_follow_the_screen() {
     assert_eq!(results_cue(Screen::Results, true), Some(RESULTS_WIN));
     assert_eq!(results_cue(Screen::Results, false), Some(RESULTS_LOSE));
     assert_eq!(results_cue(Screen::Arena, true), None);
+}
+
+// ---- volumes and camera beats ----
+
+/// One pass of a cue with the host ducked the way a camera beat ducks it.
+fn ducked_peak(cue: CueId) -> i32 {
+    let mut mixer = mixer();
+    mixer
+        .apply(AudioCommand::SetMasterGain(director::DUCK_MASTER))
+        .expect("master gain");
+    play(&mut mixer, cue, u8::MAX);
+    let mut pcm = vec![0_i16; samples(score_of(cue))];
+    mixer.render_mono(&mut pcm);
+    peak(&pcm)
+}
+
+fn masters(commands: &[AudioCommand]) -> Vec<u8> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            AudioCommand::SetMasterGain(gain) => Some(*gain),
+            _ => None,
+        })
+        .collect()
+}
+
+fn gains_of(commands: &[AudioCommand]) -> Vec<(CueId, u8)> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            AudioCommand::Play { cue, gain } => Some((*cue, *gain)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn every_effect_has_a_quieter_copy_at_each_volume_step() {
+    let mut checked = 0;
+    for cue in effects() {
+        let full = peak(&first_pass(cue.id));
+        for step in 1..=sfx::VOLUME_STEPS {
+            let copy = synth_bank()
+                .cue(sfx::volume_variant(cue.id, step))
+                .expect("a copy per step");
+            assert_eq!(copy.score.length_ticks, cue.score.length_ticks);
+            assert_eq!(copy.score.looping, cue.score.looping);
+            assert_eq!(copy.score.notes.len(), cue.score.notes.len());
+            assert!(
+                peak(&first_pass(copy.id)) < full,
+                "{:?} at step {step} is not quieter",
+                cue.id
+            );
+            checked += 1;
+        }
+        // The last step is silence.
+        assert_eq!(
+            peak(&first_pass(sfx::volume_variant(cue.id, sfx::VOLUME_STEPS))),
+            0
+        );
+    }
+    assert_eq!(checked, 36 * 20);
+    // The achievement phrase, which loops, has its copies too.
+    for step in 1..=sfx::VOLUME_STEPS {
+        assert!(
+            synth_bank()
+                .cue(sfx::volume_variant(ACHIEVEMENT, step))
+                .is_some()
+        );
+    }
+}
+
+#[test]
+fn the_effect_volume_picks_the_copy() {
+    let died = SimEvent::PlayerDied;
+    assert_eq!(cue_for(&died), Some(PLAYER_DEATH));
+    assert_eq!(low_hp_warning(5, 100, 0), Some(LOW_HP));
+    set_volumes(100, 50);
+    let half = sfx::volume_variant(PLAYER_DEATH, 10);
+    assert_eq!(cue_for(&died), Some(half));
+    assert_eq!(
+        low_hp_warning(5, 100, 0),
+        Some(sfx::volume_variant(LOW_HP, 10))
+    );
+    // Half the level is about six decibels down.
+    assert!(level(half) < level(PLAYER_DEATH) - 4.0);
+    set_volumes(100, 0);
+    assert_eq!(cue_for(&died), Some(sfx::volume_variant(PLAYER_DEATH, 20)));
+    assert_eq!(peak(&first_pass(sfx::volume_variant(PLAYER_DEATH, 20))), 0);
+    // Out-of-range levels clamp to full.
+    set_volumes(200, 200);
+    assert_eq!(cue_for(&died), Some(PLAYER_DEATH));
+    // Music cues are not effects and pass through.
+    assert_eq!(scaled(MUSIC), MUSIC);
+    set_volumes(100, 100);
+}
+
+#[test]
+fn a_queued_menu_cue_is_queued_at_the_effect_volume() {
+    let (_app, game, _audio, _trace, _clock) = traced!();
+    set_volumes(100, 50);
+    queue_ui(&game, UI_CONFIRM);
+    let mut queued = [None; CUE_SLOTS];
+    game.update(|state| queued = state.take_cues());
+    assert_eq!(queued[0], Some(sfx::volume_variant(UI_CONFIRM, 10)));
+    set_volumes(100, 100);
+}
+
+#[test]
+fn the_music_volume_scales_the_layers_and_is_remembered() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    set_fight(&game, arena(), false);
+    mock::set_ms(1_000);
+    app.tick();
+    let bar = u64::from(set_timing(Set::BATTLE).bar_ms);
+    set_volumes(40, 100);
+    // Mid-bar: a playing loop cannot change gain, so nothing happens yet.
+    trace.0.borrow_mut().clear();
+    mock::set_ms(1_000 + bar / 2);
+    app.tick();
+    assert!(loop_ids(&trace.0.borrow(), true).is_empty());
+    // On the bar line the set restarts at the new level.
+    mock::set_ms(bar * 2 - 20);
+    app.tick();
+    let plays = gains_of(&trace.0.borrow());
+    let scaled: Vec<(CueId, u8)> = layers_of(Set::BATTLE)
+        .iter()
+        .map(|layer| (layer.cue, u16::from(layer.gain) * 40 / 100))
+        .map(|(cue, gain)| (cue, gain as u8))
+        .collect();
+    for (cue, gain) in &scaled {
+        assert!(
+            plays.contains(&(*cue, *gain)),
+            "{cue:?} at {gain}: {plays:?}"
+        );
+    }
+    // The level is remembered: the shop set starts at 40% too.
+    trace.0.borrow_mut().clear();
+    let shop = HudView {
+        phase: Phase::Shop,
+        ..arena()
+    };
+    set_fight(&game, shop, false);
+    mock::set_ms(bar * 3 - 20);
+    app.tick();
+    let plays = gains_of(&trace.0.borrow());
+    for layer in layers_of(Set::SHOP) {
+        let gain = u16::from(layer.gain) * 40 / 100;
+        assert!(plays.contains(&(layer.cue, gain as u8)), "{:?}", layer.cue);
+    }
+    // At zero the loops are not started at all.
+    trace.0.borrow_mut().clear();
+    set_volumes(0, 100);
+    set_fight(&game, arena(), false);
+    mock::set_ms(bar * 3 - 40 + u64::from(set_timing(Set::SHOP).bar_ms));
+    app.tick();
+    assert!(loop_ids(&trace.0.borrow(), true).is_empty());
+    assert!(
+        !loop_ids(&trace.0.borrow(), false).is_empty(),
+        "the old set stops"
+    );
+    set_volumes(100, 100);
+}
+
+#[test]
+fn the_camera_beats_map_to_their_cues() {
+    let boss = EnemyId::Butcher;
+    // No director is running here, so the plain cues come back.
+    assert_eq!(cine_cue(Cine::None), None);
+    assert_eq!(
+        cine_cue(Cine::BossIntro { boss, major: true }),
+        Some(BOSS_INTRO)
+    );
+    assert_eq!(
+        cine_cue(Cine::PhaseBeat { boss, phase: 2 }),
+        Some(PHASE_BEAT_2)
+    );
+    assert_eq!(
+        cine_cue(Cine::PhaseBeat { boss, phase: 3 }),
+        Some(PHASE_BEAT_3)
+    );
+    assert_eq!(cine_cue(Cine::PhaseBeat { boss, phase: 1 }), None);
+    assert_eq!(cine_cue(Cine::BossDeath { boss }), Some(BOSS_DEATH_CINE));
+    // Lengths.
+    assert_eq!(score_of(BOSS_WARN).length_ticks, 900);
+    assert_eq!(score_of(BOSS_INTRO).length_ticks, 1170);
+    assert_eq!(score_of(BOSS_DEATH_CINE).length_ticks, 1760);
+    // The two phase stingers are different lines, not one cue twice.
+    assert_ne!(notes_of(PHASE_BEAT_2), notes_of(PHASE_BEAT_3));
+    // No clipping at full level, ducked or not.
+    for cue in [
+        BOSS_WARN,
+        BOSS_INTRO,
+        BOSS_INTRO_LOUD,
+        PHASE_BEAT_2,
+        PHASE_BEAT_3,
+        BOSS_DEATH_CINE,
+        BOSS_DEATH_CINE_LOUD,
+    ] {
+        assert!(peak(&first_pass(cue)) < 32_767, "{cue:?}");
+        assert!(ducked_peak(cue) < 32_767, "{cue:?}");
+    }
+}
+
+#[test]
+fn a_camera_beat_replaces_the_plain_boss_cue() {
+    let boss = EnemyId::Butcher;
+    let spawned = SimEvent::BossSpawned { kind: boss };
+    let killed = SimEvent::EnemyKilled {
+        uid: 1,
+        kind: boss,
+        x: fixed(0.0_f32),
+        y: fixed(0.0_f32),
+        boss: true,
+    };
+    assert_eq!(cue_for(&spawned), Some(BOSS_SPAWN));
+    assert_eq!(cue_for(&killed), Some(BOSS_DEATH));
+    let _ = cine_cue(Cine::BossIntro { boss, major: false });
+    let _ = cine_cue(Cine::BossDeath { boss });
+    assert_eq!(cue_for(&spawned), None);
+    assert_eq!(cue_for(&killed), None);
+    // Two seconds later the plain cues are back.
+    assert_eq!(cue_at(&spawned, now_ms() + 2_100), Some(BOSS_SPAWN));
+    assert_eq!(cue_at(&killed, now_ms() + 2_100), Some(BOSS_DEATH));
+}
+
+#[test]
+fn a_boss_intro_ducks_the_host_and_swells_back() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    set_fight(&game, arena(), false);
+    mock::set_ms(1_000);
+    app.tick();
+    trace.0.borrow_mut().clear();
+    // The beat hands back the louder copy and ducks the host at once.
+    assert_eq!(
+        cine_cue(Cine::BossIntro {
+            boss: EnemyId::Butcher,
+            major: true
+        }),
+        Some(BOSS_INTRO_LOUD)
+    );
+    app.tick();
+    assert_eq!(masters(&trace.0.borrow()), [director::DUCK_MASTER]);
+    // It holds through the name card, then swells back to full.
+    for frame in 1..140_u64 {
+        set_fight(&game, arena(), false);
+        mock::set_ms(1_000 + frame * 16);
+        app.tick();
+    }
+    let gains = masters(&trace.0.borrow());
+    assert_eq!(gains.last(), Some(&220), "{gains:?}");
+    let rise = &gains[gains.len() - director::INTRO_SWELL_MS as usize / 16..];
+    assert!(rise.windows(2).all(|pair| pair[1] >= pair[0]), "{rise:?}");
+}
+
+#[test]
+fn a_boss_death_silences_the_music_and_brings_it_back() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    set_fight(&game, arena(), false);
+    mock::set_ms(1_000);
+    app.tick();
+    trace.0.borrow_mut().clear();
+    assert_eq!(
+        cine_cue(Cine::BossDeath {
+            boss: EnemyId::Butcher
+        }),
+        Some(BOSS_DEATH_CINE_LOUD)
+    );
+    app.tick();
+    assert_eq!(masters(&trace.0.borrow()), [director::DUCK_MASTER]);
+    // On the next bar line the loops stop, and no sequenced note is struck.
+    let bar = u64::from(set_timing(Set::BATTLE).bar_ms);
+    set_fight(&game, arena(), false);
+    mock::set_ms(bar * 2 - 20);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::BATTLE));
+    for frame in 0..6_u64 {
+        set_fight(&game, arena(), false);
+        mock::set_ms(bar * 2 - 4 + frame * 16);
+        app.tick();
+        assert!(
+            trace
+                .0
+                .borrow()
+                .iter()
+                .all(|command| !matches!(command, AudioCommand::Tone(_))),
+            "the sequenced layers should be silent"
+        );
+    }
+    // When the beat is over the music returns at full level.
+    set_fight(&game, arena(), false);
+    mock::set_ms(1_000 + director::DEATH_BEAT_MS + 32);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::BATTLE));
+    assert_eq!(masters(&trace.0.borrow()).last(), Some(&220));
+}
+
+#[test]
+fn a_camera_phase_beat_stands_in_for_the_directors_stinger() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    let boss = HudView {
+        boss_name: Some(EnemyId::Butcher),
+        boss_hp_pct: 60,
+        ..arena()
+    };
+    set_fight(&game, boss, false);
+    mock::set_ms(1_000);
+    app.tick();
+    // Without a camera beat the director raises its own stinger.
+    assert!(cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE));
+    // With one, it does not.
+    let _ = cine_cue(Cine::PhaseBeat {
+        boss: EnemyId::Butcher,
+        phase: 2,
+    });
+    trace.0.borrow_mut().clear();
+    set_fight(&game, boss, false);
+    mock::set_ms(1_000 + 16);
+    app.tick();
+    assert!(!cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE));
 }
