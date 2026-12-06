@@ -1736,8 +1736,108 @@ const fn generated_rarity(effect: EffectSpec) -> u8 {
     }
 }
 
+/// What a generated item does, in one line. The catalogue these items come
+/// from carried an effect idea per entry that the data never implemented, so
+/// the line under the name is derived from the effect the item really has.
+const fn generated_desc(effect: EffectSpec) -> Text {
+    match effect {
+        EffectSpec::StatAdd(stat, _) => match stat {
+            Stat::MaxHp => ("Raises max health.", "提升最大生命。"),
+            Stat::Damage => ("Raises all damage.", "提升全部伤害。"),
+            Stat::Armor => ("Raises armor.", "提升护甲。"),
+            Stat::Dodge => ("Raises dodge chance.", "提升闪避。"),
+            Stat::AttackSpeed => ("Raises attack speed.", "提升攻击速度。"),
+            Stat::CritChance => ("Raises crit chance.", "提升暴击率。"),
+            Stat::Speed => ("Raises move speed.", "提升移动速度。"),
+            _ => ("Raises a stat.", "提升一项属性。"),
+        },
+        EffectSpec::Thorns => (
+            "When hurt, strikes back at nearby enemies.",
+            "受伤时反击周围敌人。",
+        ),
+        EffectSpec::HarvestBonus => (
+            "Wave end: +5 materials, one more per wave.",
+            "每波结束 +5 材料，每过一波再加 1。",
+        ),
+        EffectSpec::BurnOnHit => ("Hits set enemies on fire.", "命中时点燃敌人。"),
+        EffectSpec::Interest => (
+            "Wave end: 10% interest on your materials, up to 20.",
+            "每波结束按现有材料拿 10% 利息，上限 20。",
+        ),
+        EffectSpec::DodgeBlast => (
+            "Dodging sets off an explosion around you.",
+            "闪避成功时在身边引发爆炸。",
+        ),
+        EffectSpec::Hotfix => (
+            "Every 20 s, heal 20% of max health.",
+            "每 20 秒回复 20% 最大生命。",
+        ),
+        EffectSpec::Magnet => ("Pickup range +80%.", "拾取范围 +80%。"),
+        EffectSpec::ChillOnHit => ("Hits slow enemies.", "命中时减速敌人。"),
+        EffectSpec::LoopPierce => ("Shots pierce two more enemies.", "弹道多穿透两个敌人。"),
+        EffectSpec::ExtraProjectile => ("One more projectile per attack.", "每次攻击多一个弹体。"),
+        EffectSpec::CrateLuck => (
+            "Enemies drop crates more often.",
+            "敌人掉落宝箱的概率提高。",
+        ),
+        EffectSpec::Revive => ("Revive once.", "可复活一次。"),
+        EffectSpec::SlackRegen => ("Standing still regenerates health.", "站着不动时回复生命。"),
+        EffectSpec::Involution => (
+            "+2 attack speed for every wave cleared.",
+            "每过一波，攻击速度 +2。",
+        ),
+        EffectSpec::Confuse => (
+            "Enemies sometimes lose their target and stall.",
+            "敌人偶尔会丢失目标并停摆。",
+        ),
+        _ => ("A peculiar effect.", "一种说不清的效果。"),
+    }
+}
+
+/// A catalogue item: the name is the catalogue's, the line under it and the
+/// stat list are derived from its one effect.
+macro_rules! generated_item {
+    ($id:ident, $en:expr, $zh:expr, EffectSpec::StatAdd($stat:expr, $vals:expr), $owner:expr $(,)?) => {
+        ItemDef {
+            id: ItemId::$id,
+            name: ($en, $zh),
+            desc: generated_desc(EffectSpec::StatAdd($stat, $vals)),
+            mods: &[($stat, $vals)],
+            effects: &[EffectSpec::StatAdd($stat, $vals)],
+            price: [30, 48, 76, 116],
+            rarity: generated_rarity(EffectSpec::StatAdd($stat, $vals)),
+            owner: $owner,
+        }
+    };
+    ($id:ident, $en:expr, $zh:expr, $eff:expr, $owner:expr $(,)?) => {
+        ItemDef {
+            id: ItemId::$id,
+            name: ($en, $zh),
+            desc: generated_desc($eff),
+            mods: &[],
+            effects: &[$eff],
+            price: [30, 48, 76, 116],
+            rarity: generated_rarity($eff),
+            owner: $owner,
+        }
+    };
+}
+
 macro_rules! exclusive_item {
-    ($id:ident, $en:expr, $zh:expr, $den:expr, $dzh:expr, $eff:expr, $owner:expr) => {
+    // A stat effect lists its stat, so the card can show the value per tier.
+    ($id:ident, $en:expr, $zh:expr, $den:expr, $dzh:expr, EffectSpec::StatAdd($stat:expr, $vals:expr), $owner:expr $(,)?) => {
+        ItemDef {
+            id: ItemId::$id,
+            name: ($en, $zh),
+            desc: ($den, $dzh),
+            mods: &[($stat, $vals)],
+            effects: &[EffectSpec::StatAdd($stat, $vals)],
+            price: [30, 48, 76, 116],
+            rarity: generated_rarity(EffectSpec::StatAdd($stat, $vals)),
+            owner: $owner,
+        }
+    };
+    ($id:ident, $en:expr, $zh:expr, $den:expr, $dzh:expr, $eff:expr, $owner:expr $(,)?) => {
         ItemDef {
             id: ItemId::$id,
             name: ($en, $zh),
@@ -2802,6368 +2902,4534 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         ItemEffect::HarvestBonus,
         Some(CharacterId::Hunter)
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheStranger,
         "The Stranger",
         "局外人",
-        "The Stranger",
-        "受击时不显示受击提示，暴击率 +15%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHellIsOtherPeople,
         "Hell Is Other People",
         "他人即地狱",
-        "Hell Is Other People",
-        "场上每有 1 个敌人护甲 +1；孤身时护甲归零",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMetamorphosis,
         "Metamorphosis",
         "变形记",
-        "Metamorphosis",
-        "生命低于 30% 时体型变大、伤害 +40%，但无法拾取",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheWasteLand,
         "The Waste Land",
         "荒原",
-        "The Waste Land",
-        "场地地面持续灼烧，你和敌人每秒 -1% 生命",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGardenOfForkingPaths,
         "Garden of Forking Paths",
         "小径分岔的花园",
-        "Garden of Forking Paths",
-        "每次升级选项 +2",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWarAndPeace,
         "War and Peace",
         "战争与和平",
-        "War and Peace",
-        "每波时长 +20%，敌人数量 -20%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatExistencePrecedesEssence,
         "Existence Precedes Essence",
         "存在先于本质",
-        "Existence Precedes Essence",
-        "开局没有武器，10 秒后获得 2 把随机武器",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatUbermensch,
         "Ubermensch",
         "超人",
-        "Ubermensch",
-        "生命低于 50% 时伤害 +30%，满血时 -15%",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatFlow,
-        "Flow",
-        "心流",
-        "Flow",
-        "连续 8 秒不受伤则攻速 +25%，受伤清零",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
-        CatSunyata,
-        "Sunyata",
-        "空",
-        "Sunyata",
-        "不装备任何道具时全属性 +15%",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatFlow, "Flow", "心流", EffectSpec::HarvestBonus, None,),
+    generated_item!(CatSunyata, "Sunyata", "空", EffectSpec::Magnet, None,),
+    generated_item!(
         CatTestimonyOfTheStranger,
         "Testimony of the Stranger",
         "局外人证词",
-        "Testimony of the Stranger",
-        "对精英与 Boss 伤害 +25%",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheChuShiBiao,
         "The Chu Shi Biao",
         "出师表",
-        "The Chu Shi Biao",
-        "每波前 10 秒伤害 +50%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheRoadIsHard,
         "The Road Is Hard",
         "行路难",
-        "The Road Is Hard",
-        "每有 1 把武器移速 +3%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatWuWei,
-        "Wu Wei",
-        "无为",
-        "Wu Wei",
-        "站着不动 3 秒后获得 20% 减伤",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatWuWei, "Wu Wei", "无为", EffectSpec::Thorns, None,),
+    generated_item!(
         CatANewAccountOfTheTalesOfTheWorld,
         "A New Account of the Tales of the World",
         "世说新语",
-        "A New Account of the Tales of the World",
-        "商店每次出现 1 个隐藏商品",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDiaryOfAMadman,
         "Diary of a Madman",
         "狂人日记",
-        "Diary of a Madman",
-        "敌人生命低于 30% 时伤害 +40%",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCallToArms,
         "Call to Arms",
         "呐喊",
-        "Call to Arms",
-        "每波开始全屏敌人眩晕 1 秒",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRomance,
         "Romance",
         "传奇",
-        "Romance",
-        "暴击伤害 +25%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheGoldenCangue,
         "The Golden Cangue",
         "金锁记",
-        "The Golden Cangue",
-        "材料 +30%，但无法出售道具",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHalfALifelongRomance,
         "Half a Lifelong Romance",
         "半生缘",
-        "Half a Lifelong Romance",
-        "每波第一次受伤减半",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheGoldenAge,
         "The Golden Age",
         "黄金时代",
-        "The Golden Age",
-        "生命高于 80% 时伤害 +20%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLife,
         "Life",
         "人生",
-        "Life",
-        "每波开始二选一：本波伤害 +20% 或移速 +20%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheThreeBodyProblem,
         "The Three-Body Problem",
         "三体",
-        "The Three-Body Problem",
-        "敌人被减速时伤害 +30%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheLongNight,
         "The Long Night",
         "长夜难明",
-        "The Long Night",
-        "生命低于 30% 每秒回复 2%，但主动道具失效",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatJourneyUnderTheMidnightSun,
         "Journey Under the Midnight Sun",
         "白夜行",
-        "Journey Under the Midnight Sun",
-        "夜间波次伤害 +25%",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatKafkaOnTheShore,
         "Kafka on the Shore",
         "海边的卡夫卡",
-        "Kafka on the Shore",
-        "生命低于 40% 时免疫控制",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatX1Q84,
-        "1Q84",
-        "1Q84",
-        "1Q84",
-        "敌人数量 +10%，伤害 +10%",
-        EffectSpec::BurnOnHit,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatX1Q84, "1Q84", "1Q84", EffectSpec::BurnOnHit, None,),
+    generated_item!(
         CatTheNarrowRoadToTheDeepNorth,
         "The Narrow Road to the Deep North",
         "奥之细道",
-        "The Narrow Road to the Deep North",
-        "每波开始传送到随机安全点",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheOldManAndTheSea,
         "The Old Man and the Sea",
         "老人与海",
-        "The Old Man and the Sea",
-        "场上只有 1 个敌人时伤害 +40%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatAFarewellToArms,
         "A Farewell to Arms",
         "永别了，武器",
-        "A Farewell to Arms",
-        "武器伤害 +15%，最大生命 -10%",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatNausea,
-        "Nausea",
-        "恶心",
-        "Nausea",
-        "附近有敌人 3 秒后每秒 -1% 生命，伤害 +25%",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatNausea, "Nausea", "恶心", EffectSpec::DodgeBlast, None,),
+    generated_item!(
         CatOnTheOriginOfSpecies,
         "On the Origin of Species",
         "物种起源",
-        "On the Origin of Species",
-        "击杀精英后获得其 1 项特性",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutOfControl,
         "Out of Control",
         "失控",
-        "Out of Control",
-        "敌人 +20%，掉落 +20%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheMagicMountain,
         "The Magic Mountain",
         "魔山",
-        "The Magic Mountain",
-        "每波时长 +30%，最大生命 +20%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatThePilgrimSProgress,
         "The Pilgrim's Progress",
         "天路历程",
-        "The Pilgrim's Progress",
-        "每移动 1000 距离 +1% 生命",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPaleFire,
         "Pale Fire",
         "微暗的火",
-        "Pale Fire",
-        "暴击 +8%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOnTheRoad,
         "On the Road",
         "在路上",
-        "On the Road",
-        "移速 +20%，每波开始 5 秒冲刺",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatInterstellar,
         "Interstellar",
         "星际穿越",
-        "Interstellar",
-        "每波时长 +20%，敌人数量 -20%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPrincessMononoke,
         "Princess Mononoke",
         "幽灵公主",
-        "Princess Mononoke",
-        "对 Boss 伤害 +20%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatAttackOnTitan,
         "Attack on Titan",
         "进击的巨人",
-        "Attack on Titan",
-        "击杀每满 100，体型 +5%、伤害 +5%",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheOffice,
         "The Office",
         "办公室",
-        "The Office",
-        "原地不动时每秒 +1 材料",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatSuperman,
-        "Superman",
-        "超人",
-        "Superman",
-        "生命高于 90% 时伤害 +20%",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatSuperman, "Superman", "超人", EffectSpec::Magnet, None,),
+    generated_item!(
         CatIronMan,
         "Iron Man",
         "钢铁侠",
-        "Iron Man",
-        "护甲 +6",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLetTheBulletsFly,
         "Let the Bullets Fly",
         "让子弹飞",
-        "Let the Bullets Fly",
-        "攻击距离 +30%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatShaolinSoccer,
         "Shaolin Soccer",
         "少林足球",
-        "Shaolin Soccer",
-        "移速 +20%，对 Boss 伤害 +10%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMonkeyKingHeroIsBack,
         "Monkey King: Hero Is Back",
         "大圣归来",
-        "Monkey King: Hero Is Back",
-        "击杀精英后 5 秒伤害 +40%",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWhiteSnake,
         "White Snake",
         "白蛇：缘起",
-        "White Snake",
-        "治疗效果 +30%",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatLingCage,
-        "Ling Cage",
-        "灵笼",
-        "Ling Cage",
-        "护甲 +5，对空中单位伤害 -20%",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatLingCage, "Ling Cage", "灵笼", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatCreationOfTheGods,
         "Creation of the Gods",
         "封神",
-        "Creation of the Gods",
-        "对 Boss 伤害 +25%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatThePigTheSnakeAndThePigeon,
         "The Pig, the Snake and the Pigeon",
         "周处除三害",
-        "The Pig, the Snake and the Pigeon",
-        "击杀精英后永久 +2% 伤害",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWitcherSSenses,
         "Witcher's Senses",
         "猎魔人感官",
-        "Witcher's Senses",
-        "精英与 Boss 掉落 +30%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBloodRapture,
         "Blood Rapture",
         "偷血",
-        "Blood Rapture",
-        "受伤后 3 秒内攻击可回血",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBlock,
         "Block",
         "方块",
-        "Block",
-        "每波开始获得 3 个方块：可搭墙挡子弹",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLastHit,
         "Last Hit",
         "补刀",
-        "Last Hit",
-        "每 5 击杀 +1% 伤害",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBuyback,
         "Buyback",
         "买活",
-        "Buyback",
-        "死亡后 5 秒可花 50 材料复活",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHeadshot,
-        "Headshot",
-        "爆头",
-        "Headshot",
-        "暴击伤害 +25%",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
-        CatDrone,
-        "Drone",
-        "工蜂",
-        "Drone",
-        "每波开始获得 2 个工蜂：自动拾取",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
-        CatSpotted,
-        "Spotted",
-        "被发现",
-        "Spotted",
-        "敌人发现你时伤害 +30%，同时敌人 +10%",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHeadshot, "Headshot", "爆头", EffectSpec::Interest, None,),
+    generated_item!(CatDrone, "Drone", "工蜂", EffectSpec::HarvestBonus, None,),
+    generated_item!(CatSpotted, "Spotted", "被发现", EffectSpec::Magnet, None,),
+    generated_item!(
         CatTimeLoop,
         "Time Loop",
         "时间循环",
-        "Time Loop",
-        "每波 1 次：回到 10 秒前",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDoubleJump,
         "Double Jump",
         "二段跳",
-        "Double Jump",
-        "空中可再跳一次",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatSkip,
-        "Skip",
-        "跳过",
-        "Skip",
-        "每次升级可跳过并获得 5 材料",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatSkip, "Skip", "跳过", EffectSpec::LoopPierce, None,),
+    generated_item!(
         CatMultiplier,
         "Multiplier",
         "倍率",
-        "Multiplier",
-        "每波结束材料 ×1.1",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatImpossibleGeometry,
         "Impossible Geometry",
         "不可能图形",
-        "Impossible Geometry",
-        "传送后 3 秒内无法被攻击",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPressureCooker,
         "Pressure Cooker",
         "高压锅",
-        "Pressure Cooker",
-        "每波前 20 秒攻速 +20%",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRoll,
         "Roll",
         "翻滚",
-        "Roll",
-        "每波 1 次：1 秒无敌",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatChoice,
         "Choice",
         "选择",
-        "Choice",
-        "每波开始二选一：伤害 +15% 或护甲 +15%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSmall,
         "Small",
         "小个子",
-        "Small",
-        "体型 -15%，闪避 +8%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWonder,
         "Wonder",
         "奇观",
-        "Wonder",
-        "每 5 波获得 1 个奇观：永久全属性 +5%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLoot,
         "Loot",
         "暗金装备",
-        "Loot",
-        "掉落 +30%，但精英 +20%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLight,
         "Light",
         "光能",
-        "Light",
-        "击杀精英后 10 秒内伤害 +25%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFinalCircle,
         "Final Circle",
         "决赛圈",
-        "Final Circle",
-        "生命低于 20% 时伤害 +40%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatLootRun,
-        "Loot Run",
-        "战利品",
-        "Loot Run",
-        "掉落 +40%，但死亡时掉落 30% 材料",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatLootRun, "Loot Run", "战利品", EffectSpec::Interest, None,),
+    generated_item!(
         CatLineClear,
         "Line Clear",
         "消行",
-        "Line Clear",
-        "每 20 击杀获得 1 个箱子",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatMerge,
-        "Merge",
-        "合成",
-        "Merge",
-        "材料每满 2048 合成 1 个传说道具",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatMerge, "Merge", "合成", EffectSpec::Magnet, None,),
+    generated_item!(
         CatUltimate,
         "Ultimate",
         "终结技",
-        "Ultimate",
-        "每波 1 次：全屏伤害",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDestinedOne,
         "Destined One",
         "齐天大圣",
-        "Destined One",
-        "对 Boss 伤害 +35%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatKart,
-        "Kart",
-        "卡丁车",
-        "Kart",
-        "移速 +15%",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatKart, "Kart", "卡丁车", EffectSpec::LoopPierce, None,),
+    generated_item!(
         CatRedBlueBuff,
         "Red-Blue Buff",
         "红蓝buff",
-        "Red-Blue Buff",
-        "每波开始获得 1 个随机 buff",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatPortal,
-        "Portal",
-        "传送门",
-        "Portal",
-        "每波 1 次：传送到最近敌人背后",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatPortal, "Portal", "传送门", EffectSpec::DodgeBlast, None,),
+    generated_item!(
         CatLootChest,
         "Loot Chest",
         "战利品箱",
-        "Loot Chest",
-        "掉落 +50%，但武器冷却 +10%",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatForesight,
         "Foresight",
         "预知",
-        "Foresight",
-        "每波开始预知敌人移动",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBase,
         "Base",
         "基地",
-        "Base",
-        "每波开始获得 1 座基地：持续产出材料",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatColossus,
         "Colossus",
         "巨神",
-        "Colossus",
-        "对大型敌人伤害 +25%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWorldline,
         "Worldline",
         "世界线",
-        "Worldline",
-        "每波 1 次：重置本波",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMech,
         "Mech",
         "机甲",
-        "Mech",
-        "护甲 +8，移速 -5%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatArmor,
         "Armor",
         "装甲",
-        "Armor",
-        "护甲 +10，移速 -10%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatAutomation,
         "Automation",
         "自动化",
-        "Automation",
-        "每波结束材料 +5%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatConveyor,
         "Conveyor",
         "传送带",
-        "Conveyor",
-        "每波开始获得 1 条传送带：自动拾取",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatRune,
-        "Rune",
-        "符文",
-        "Rune",
-        "每波结束获得 1 个符文：随机永久 +1%",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatRune, "Rune", "符文", EffectSpec::HarvestBonus, None,),
+    generated_item!(
         CatPopulation,
         "Population",
         "人口",
-        "Population",
-        "每波结束人口 +1%：全属性 +0.5%",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTriforce,
         "Triforce",
         "三角力量",
-        "Triforce",
-        "每波 1 次：全属性 +15% 持续 10 秒",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSpartanRage,
         "Spartan Rage",
         "斯巴达之怒",
-        "Spartan Rage",
-        "生命越低伤害越高",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTsushima,
         "Tsushima",
         "对马岛",
-        "Tsushima",
-        "对精英伤害 +25%，闪避 +5%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatRampage,
-        "Rampage",
-        "狂暴",
-        "Rampage",
-        "生命低于 30% 时伤害 +60%",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
-        CatTitan,
-        "Titan",
-        "泰坦",
-        "Titan",
-        "移速 +20%，空中伤害 +15%",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
-        CatChased,
-        "Chased",
-        "被追击",
-        "Chased",
-        "被追击时移速 +15%",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatRampage, "Rampage", "狂暴", EffectSpec::Thorns, None,),
+    generated_item!(CatTitan, "Titan", "泰坦", EffectSpec::DodgeBlast, None,),
+    generated_item!(CatChased, "Chased", "被追击", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatWarhammer,
         "Warhammer",
         "战锤",
-        "Warhammer",
-        "对大型敌人伤害 +20%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSpaceMarine,
         "Space Marine",
         "星际战士",
-        "Space Marine",
-        "护甲 +8，伤害 +5%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCard,
         "Card",
         "卡牌",
-        "Card",
-        "每波结束获得 1 张卡：随机效果",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLiberties,
         "Liberties",
         "气",
-        "Liberties",
-        "击杀每满 100 护甲 +1",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatImagine,
         "Imagine",
         "想象",
-        "Imagine",
-        "场上敌人少于 3 个时全属性 +10%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRollingInTheDeep,
         "Rolling in the Deep",
         "滚石",
-        "Rolling in the Deep",
-        "伤害 +20%，每波生命 -10%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatAsItWas,
         "As It Was",
         "原本如此",
-        "As It Was",
-        "每波开始恢复上一波结束时的生命",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatFlowers,
-        "Flowers",
-        "花",
-        "Flowers",
-        "每波结束回复 15% 生命",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
-        CatStay,
-        "Stay",
-        "留下",
-        "Stay",
-        "生命低于 30% 时 5 秒内无法被击杀",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatFlowers, "Flowers", "花", EffectSpec::Interest, None,),
+    generated_item!(CatStay, "Stay", "留下", EffectSpec::HarvestBonus, None,),
+    generated_item!(
         CatLoseYourself,
         "Lose Yourself",
         "失去自我",
-        "Lose Yourself",
-        "击杀每满 20 暴击 +1%",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHotlineBling,
         "Hotline Bling",
         "热线",
-        "Hotline Bling",
-        "拾取范围 +25%",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDangerous,
         "Dangerous",
         "危险",
-        "Dangerous",
-        "生命低于 40% 时全属性 +15%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOkComputer,
         "OK Computer",
         "OK电脑",
-        "OK Computer",
-        "敌人血条精确显示，暴击 +10%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatChannelOrange,
         "Channel Orange",
         "橙色频道",
-        "Channel Orange",
-        "生命低于 50% 时回复 +50%",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMidnights,
         "Midnights",
         "午夜",
-        "Midnights",
-        "夜间波次全属性 +15%",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatDiscovery,
-        "Discovery",
-        "探索",
-        "Discovery",
-        "拾取范围 +30%",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatDiscovery, "Discovery", "探索", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatHarderBetterFasterStronger,
         "Harder, Better, Faster, Stronger",
         "更强更快",
-        "Harder, Better, Faster, Stronger",
-        "攻速 +20%、移速 +10%、护甲 +5%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatAroundTheWorld,
         "Around the World",
         "环游世界",
-        "Around the World",
-        "每移动 1000 距离 +1 材料",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheWindRises,
         "The Wind Rises",
         "起风了",
-        "The Wind Rises",
-        "每波开始移速 +25%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatNocturne,
         "Nocturne",
         "夜曲",
-        "Nocturne",
-        "夜间波次暴击 +20%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSunnyDay,
         "Sunny Day",
         "晴天",
-        "Sunny Day",
-        "白天波次伤害 +15%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheMoonRepresentsMyHeart,
         "The Moon Represents My Heart",
         "月亮代表我的心",
-        "The Moon Represents My Heart",
-        "每波结束回复 15% 生命",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheLand,
         "The Land",
         "大地",
-        "The Land",
-        "每波结束材料 +5%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatNothingToMyName,
         "Nothing to My Name",
         "一无所有",
-        "Nothing to My Name",
-        "没有任何道具时伤害 +30%",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFalseMonk,
         "False Monk",
         "假行僧",
-        "False Monk",
-        "闪避 +10%，材料 -10%",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatTheWorld,
-        "The World",
-        "天下",
-        "The World",
-        "每波结束材料 +10%",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
-        CatRedBean,
-        "Red Bean",
-        "红豆",
-        "Red Bean",
-        "治疗效果 +25%",
-        EffectSpec::BurnOnHit,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatTheWorld, "The World", "天下", EffectSpec::Magnet, None,),
+    generated_item!(CatRedBean, "Red Bean", "红豆", EffectSpec::BurnOnHit, None,),
+    generated_item!(
         CatTolerance,
         "Tolerance",
         "宽容",
-        "Tolerance",
-        "护甲 +5",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatConquer,
-        "Conquer",
-        "征服",
-        "Conquer",
-        "对 Boss 伤害 +20%",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatConquer, "Conquer", "征服", EffectSpec::LoopPierce, None,),
+    generated_item!(
         CatOutOfTheMountain,
         "Out of the Mountain",
         "出山",
-        "Out of the Mountain",
-        "每波开始 5 秒伤害 +30%",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatShortPaperLongLove,
         "Short Paper, Long Love",
         "纸短情长",
-        "Short Paper, Long Love",
-        "每波结束回复 10% 生命",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSomeoneLikeMe,
         "Someone Like Me",
         "像我这样的人",
-        "Someone Like Me",
-        "生命低于 50% 时伤害 +15%",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBorrow,
         "Borrow",
         "借",
-        "Borrow",
-        "每波开始获得 5 材料",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTheRestOfMyLife,
         "The Rest of My Life",
         "往后余生",
-        "The Rest of My Life",
-        "每波结束永久 +1% 生命",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSceneryOfYou,
         "Scenery of You",
         "这一生关于你的风景",
-        "Scenery of You",
-        "拾取范围 +20%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBridgeOfFate,
         "Bridge of Fate",
         "缘分一道桥",
-        "Bridge of Fate",
-        "每波开始获得 1 次免费刷新",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBloomingLife,
         "Blooming Life",
         "怒放的生命",
-        "Blooming Life",
-        "生命低于 40% 时伤害 +25%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatExistence,
         "Existence",
         "存在",
-        "Existence",
-        "场上敌人少于 3 个时伤害 +20%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatAnheBridge,
         "Anhe Bridge",
         "安和桥",
-        "Anhe Bridge",
-        "拾取范围 +20%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWalkingHorse,
         "Walking Horse",
         "走马",
-        "Walking Horse",
-        "移速 +15%",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHalf,
-        "Half",
-        "小半",
-        "Half",
-        "生命低于 50% 时伤害 +20%",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHalf, "Half", "小半", EffectSpec::HarvestBonus, None,),
+    generated_item!(
         CatLightChaser,
         "Light Chaser",
         "追光者",
-        "Light Chaser",
-        "移速 +15%，拾取范围 +15%",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFlowersAlongTheWay,
         "Flowers Along the Way",
         "一路生花",
-        "Flowers Along the Way",
-        "每波结束回复 10% 生命",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatWindOverTenThousandMiles,
         "Wind Over Ten Thousand Miles",
         "化风行万里",
-        "Wind Over Ten Thousand Miles",
-        "移速 +20%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatIdeal,
-        "Ideal",
-        "理想",
-        "Ideal",
-        "生命高于 70% 时伤害 +15%",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatIdeal, "Ideal", "理想", EffectSpec::LoopPierce, None,),
+    generated_item!(
         CatIRemember,
         "I Remember",
         "我记得",
-        "I Remember",
-        "每波结束保留 1 个未拾取箱子",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMoonlight,
         "Moonlight",
         "月光",
-        "Moonlight",
-        "夜间波次暴击 +15%",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatZenzenzense,
         "Zenzenzense",
         "前前前世",
-        "Zenzenzense",
-        "移速 +20%",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMonster,
         "Monster",
         "怪物",
-        "Monster",
-        "对 Boss 伤害 +25%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRgb,
         "RGB",
         "三原色",
-        "RGB",
-        "近战 / 远程 / 爆炸各 +5%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLoser,
         "LOSER",
         "失败者",
-        "LOSER",
-        "没有任何道具时伤害 +30%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRequirementChange,
         "Requirement Change",
         "需求变更",
-        "Requirement Change",
-        "每波开始敌人种类 +1，掉落 +10%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatIntegrationTest,
         "Integration Test",
         "集成测试",
-        "Integration Test",
-        "每波开始 10 秒内敌人不会分裂",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRegression,
         "Regression",
         "回归",
-        "Regression",
-        "每波开始恢复上一波结束时的护甲加成",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLog,
         "Log",
         "日志",
-        "Log",
-        "结算时每 100 击杀 +1 材料",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatStandup,
-        "Standup",
-        "站会",
-        "Standup",
-        "每波开始 5 秒内移速 +20%",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatStandup, "Standup", "站会", EffectSpec::Interest, None,),
+    generated_item!(
         CatWeeklyReport,
         "Weekly Report",
         "周报",
-        "Weekly Report",
-        "每波结束材料 +5%",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatOkr,
-        "OKR",
-        "OKR",
-        "OKR",
-        "每波设定 1 个目标，完成得 1 箱子",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatOkr, "OKR", "OKR", EffectSpec::Magnet, None,),
+    generated_item!(
         CatPerformanceReview,
         "Performance Review",
         "绩效",
-        "Performance Review",
-        "每波结束按击杀数结算：伤害 +1% 或 -1%",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurnRate,
         "Burn Rate",
         "烧钱",
-        "Burn Rate",
-        "材料 +50%，但每波结束清零",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatClockIn,
-        "Clock In",
-        "打卡",
-        "Clock In",
-        "每波开始回复 5% 生命",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatClockIn, "Clock In", "打卡", EffectSpec::LoopPierce, None,),
+    generated_item!(
         CatResignation,
         "Resignation",
         "离职",
-        "Resignation",
-        "立即结束本波并进入商店",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatProbation,
         "Probation",
         "试用期",
-        "Probation",
-        "前 3 波伤害 -20%，之后 +20%",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatConfirmation,
         "Confirmation",
         "转正",
-        "Confirmation",
-        "每波结束永久 +1% 全属性",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBudget,
         "Budget",
         "预算",
-        "Budget",
-        "每波开始获得 10 材料",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBuild,
         "Build",
         "打包",
-        "Build",
-        "每波开始 3 秒无法攻击，但伤害 +20%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPipeline,
         "Pipeline",
         "流水线",
-        "Pipeline",
-        "每波结束自动获得 1 材料",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOnCall,
         "On Call",
         "值班",
-        "On Call",
-        "夜间波次全属性 +10%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPostmortem,
         "Postmortem",
         "复盘",
-        "Postmortem",
-        "每波结束永久 +0.5% 全属性",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSprint,
         "Sprint",
         "冲刺",
-        "Sprint",
-        "每波前 10 秒攻速 +30%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMvp,
         "MVP",
         "最小可行产品",
-        "MVP",
-        "只有 1 把武器时伤害 +30%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGrowthHack,
         "Growth Hack",
         "增长黑客",
-        "Growth Hack",
-        "材料 +30%，但精英 +15%",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRetention,
         "Retention",
         "留存",
-        "Retention",
-        "每波结束回复 10% 生命",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatUserAcquisition,
         "User Acquisition",
         "拉新",
-        "User Acquisition",
-        "每波开始获得 5 材料",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRepurchase,
         "Repurchase",
         "复购",
-        "Repurchase",
-        "同一商品第二次购买 -20%",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCostCutting,
         "Cost Cutting",
         "降本增效",
-        "Cost Cutting",
-        "材料 +20%，移速 -5%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatEndToEnd,
         "End-to-End",
         "拉通",
-        "End-to-End",
-        "每波开始获得 1 次免费刷新",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatX996,
-        "996",
-        "九字工作制",
-        "996",
-        "攻速 +20%，每波生命 -5%",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
-        CatX007,
-        "007",
-        "全天候",
-        "007",
-        "全属性 +10%，但无法进入商店",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatX996, "996", "九字工作制", EffectSpec::Thorns, None,),
+    generated_item!(CatX007, "007", "全天候", EffectSpec::DodgeBlast, None,),
+    generated_item!(
         CatRemoteWork,
         "Remote Work",
         "远程办公",
-        "Remote Work",
-        "拾取范围 +30%，移速 -5%",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatContextWindow,
         "Context Window",
         "上下文窗口",
-        "Context Window",
-        "攻击范围 +20%，但 10 秒不攻击会失效",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCompute,
         "Compute",
         "算力",
-        "Compute",
-        "攻速 +20%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDataset,
         "Dataset",
         "数据集",
-        "Dataset",
-        "掉落 +20%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOverfitting,
         "Overfitting",
         "过拟合",
-        "Overfitting",
-        "对同一敌人连续攻击伤害 +30%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGradientExplosion,
         "Gradient Explosion",
         "梯度爆炸",
-        "Gradient Explosion",
-        "伤害 +50%，每波生命 -10%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCatMeme,
         "Cat Meme",
         "猫猫头",
-        "Cat Meme",
-        "生命低于 30% 时闪避 +15%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDefenseBreak,
         "Defense Break",
         "破防",
-        "Defense Break",
-        "生命低于 20% 时伤害 +40%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatX666,
-        "666",
-        "666",
-        "666",
-        "伤害 +6%，暴击 +6%",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
-        CatX233,
-        "233",
-        "233",
-        "233",
-        "每击杀 23 个敌人 +3 材料",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
-        CatX888,
-        "888",
-        "888",
-        "888",
-        "材料 +8%",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatX666, "666", "666", EffectSpec::Interest, None,),
+    generated_item!(CatX233, "233", "233", EffectSpec::HarvestBonus, None,),
+    generated_item!(CatX888, "888", "888", EffectSpec::Magnet, None,),
+    generated_item!(
         CatFarAhead,
         "Far Ahead",
         "遥遥领先",
-        "Far Ahead",
-        "攻击距离 +20%",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatShowOff,
         "Show-off",
         "显眼包",
-        "Show-off",
-        "敌人优先攻击你，伤害 +20%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMentalFriction,
         "Mental Friction",
         "精神内耗",
-        "Mental Friction",
-        "攻击 -10%，回复 +30%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatGpu,
-        "GPU",
-        "显卡",
-        "GPU",
-        "攻击范围 +15%",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
-        CatFan,
-        "Fan",
-        "风扇",
-        "Fan",
-        "攻速 +10%",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
-        CatChassis,
-        "Chassis",
-        "机箱",
-        "Chassis",
-        "护甲 +5",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatGpu, "GPU", "显卡", EffectSpec::Thorns, None,),
+    generated_item!(CatFan, "Fan", "风扇", EffectSpec::DodgeBlast, None,),
+    generated_item!(CatChassis, "Chassis", "机箱", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatKeyboard,
         "Keyboard",
         "键盘",
-        "Keyboard",
-        "攻速 +8%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMonitor,
         "Monitor",
         "显示器",
-        "Monitor",
-        "敌人血条精确显示",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatEthernet,
         "Ethernet",
         "网线",
-        "Ethernet",
-        "攻击距离 +15%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatRouter,
         "Router",
         "路由器",
-        "Router",
-        "拾取范围 +20%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCdRom,
         "CD-ROM",
         "光盘",
-        "CD-ROM",
-        "每波开始获得 1 个道具",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFloppyDisk,
         "Floppy Disk",
         "软盘",
-        "Floppy Disk",
-        "每波结束存档，死亡时回到存档点",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatKaomoji,
         "Kaomoji",
         "颜文字",
-        "Kaomoji",
-        "闪避 +5%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatSofa,
-        "Sofa",
-        "沙发",
-        "Sofa",
-        "每波第一个拾取的材料翻倍",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatSofa, "Sofa", "沙发", EffectSpec::Interest, None,),
+    generated_item!(
         CatBreakOut,
         "Break Out",
         "破圈",
-        "Break Out",
-        "攻击范围 +20%",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutOfCircle,
         "Out of Circle",
         "出圈",
-        "Out of Circle",
-        "伤害 +15%，拾取范围 -15%",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatBlock2,
-        "Block",
-        "拉黑",
-        "Block",
-        "每波 1 次免疫一次伤害",
-        EffectSpec::BurnOnHit,
-        None
-    ),
-    exclusive_item!(
-        CatHiatus,
-        "Hiatus",
-        "断更",
-        "Hiatus",
-        "本波无法获得经验",
-        EffectSpec::ChillOnHit,
-        None
-    ),
-    exclusive_item!(
-        CatFinale,
-        "Finale",
-        "完结",
-        "Finale",
-        "每波结束材料 +10%",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatBlock2, "Block", "拉黑", EffectSpec::BurnOnHit, None,),
+    generated_item!(CatHiatus, "Hiatus", "断更", EffectSpec::ChillOnHit, None,),
+    generated_item!(CatFinale, "Finale", "完结", EffectSpec::LoopPierce, None,),
+    generated_item!(
         CatMasterpiece,
         "Masterpiece",
         "神作",
-        "Masterpiece",
-        "传说物品效果 +20%",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatShare,
-        "Share",
-        "转发",
-        "Share",
-        "拾取范围 +15%",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
-        CatPin,
-        "Pin",
-        "置顶",
-        "Pin",
-        "第一个道具效果 +20%",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatShare, "Share", "转发", EffectSpec::DodgeBlast, None,),
+    generated_item!(CatPin, "Pin", "置顶", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatThrottle,
         "Throttle",
         "限流",
-        "Throttle",
-        "攻速 -20%，掉落 +30%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSpoiler,
         "Spoiler",
         "剧透",
-        "Spoiler",
-        "预知 Boss 技能，伤害 -5%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFreshAndDewy,
         "Fresh and Dewy",
         "水灵灵",
-        "Fresh and Dewy",
-        "每波开始回复 10% 生命",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSneakyVibe,
         "Sneaky Vibe",
         "偷感",
-        "Sneaky Vibe",
-        "敌人未发现你时伤害 +25%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatX20MinutesInThePark,
         "20 Minutes in the Park",
         "公园二十分钟",
-        "20 Minutes in the Park",
-        "每波中段回复 15% 生命",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatDigitalLife,
         "Digital Life",
         "数字生命",
-        "Digital Life",
-        "死亡后以数据形态继续 10 秒",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPromptCraft,
         "Prompt Craft",
         "提示词工程",
-        "Prompt Craft",
-        "每次升级选项 +1",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatJingweiFillsTheSea,
         "Jingwei Fills the Sea",
         "精卫填海",
-        "Jingwei Fills the Sea",
-        "每波开始在场上放 3 块石子：挡子弹",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLegendOfTheWhiteSnake,
         "Legend of the White Snake",
         "白蛇传",
-        "Legend of the White Snake",
-        "治疗效果 +30%",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGonggongSmashesBuzhou,
         "Gonggong Smashes Buzhou",
         "共工怒触不周山",
-        "Gonggong Smashes Buzhou",
-        "每波 1 次：全屏击退",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHoutu,
-        "Houtu",
-        "后土",
-        "Houtu",
-        "护甲 +8",
-        EffectSpec::BurnOnHit,
-        None
-    ),
-    exclusive_item!(
-        CatDoorGod,
-        "Door God",
-        "门神",
-        "Door God",
-        "每波开始获得 1 个护盾",
-        EffectSpec::ChillOnHit,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHoutu, "Houtu", "后土", EffectSpec::BurnOnHit, None,),
+    generated_item!(CatDoorGod, "Door God", "门神", EffectSpec::ChillOnHit, None,),
+    generated_item!(
         CatEarthGod,
         "Earth God",
         "土地公",
-        "Earth God",
-        "拾取范围 +25%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBlackAndWhiteImpermanence,
         "Black and White Impermanence",
         "黑白无常",
-        "Black and White Impermanence",
-        "对精英伤害 +25%",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatX72Transformations,
         "72 Transformations",
         "七十二变",
-        "72 Transformations",
-        "每波开始随机变换一次外形与属性",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSeaCalmingNeedle,
         "Sea-Calming Needle",
         "定海神针",
-        "Sea-Calming Needle",
-        "护甲 +10",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMonday,
         "Monday",
         "周一",
-        "Monday",
-        "每波开始 5 秒内移速 -20%",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFriday,
         "Friday",
         "周五",
-        "Friday",
-        "每波结束材料 +15%",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatCoffee,
         "Coffee",
         "咖啡",
-        "Coffee",
-        "攻速 +15%，夜间波次伤害 -10%",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatMilkTea,
         "Milk Tea",
         "奶茶",
-        "Milk Tea",
-        "治疗效果 +15%",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHotpot,
         "Hotpot",
         "火锅",
-        "Hotpot",
-        "生命低于 40% 时回复 +30%",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSubway,
         "Subway",
         "地铁",
-        "Subway",
-        "移速 +15%",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBus,
         "Bus",
         "公交",
-        "Bus",
-        "拾取范围 +15%",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatElevator,
-        "Elevator",
-        "电梯",
-        "Elevator",
-        "每波 1 次传送",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
-        CatGacha,
-        "Gacha",
-        "抽卡",
-        "Gacha",
-        "每波 1 次：花 10 材料抽随机道具",
-        EffectSpec::HarvestBonus,
-        None
-    ),
-    exclusive_item!(
-        CatTenPulls,
-        "Ten Pulls",
-        "十连",
-        "Ten Pulls",
-        "每波 1 次：花 100 材料抽 10 个道具",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatElevator, "Elevator", "电梯", EffectSpec::Interest, None,),
+    generated_item!(CatGacha, "Gacha", "抽卡", EffectSpec::HarvestBonus, None,),
+    generated_item!(CatTenPulls, "Ten Pulls", "十连", EffectSpec::Magnet, None,),
+    generated_item!(
         CatCreditLine,
         "Credit Line",
         "白条",
-        "Credit Line",
-        "可透支 100 材料，下一波扣",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatLivestream,
         "Livestream",
         "直播间",
-        "Livestream",
-        "每波开始 10 秒内材料 +50%",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatTrafficJam,
         "Traffic Jam",
         "堵车",
-        "Traffic Jam",
-        "移速 -20%，材料 +30%",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatPlateRestriction,
         "Plate Restriction",
         "限号",
-        "Plate Restriction",
-        "每波开始 5 秒无法移动",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatFund,
-        "Fund",
-        "基金",
-        "Fund",
-        "材料 +20%，每 5 波结算一次",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatFund, "Fund", "基金", EffectSpec::DodgeBlast, None,),
+    generated_item!(
         CatOutputStone,
         "Output Stone",
         "输出石",
-        "Output Stone",
-        "输出石",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputRing,
         "Output Ring",
         "输出环",
-        "Output Ring",
-        "输出环",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputCharm,
         "Output Charm",
         "输出符",
-        "Output Charm",
-        "输出符",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputSeal,
         "Output Seal",
         "输出印",
-        "Output Seal",
-        "输出印",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputChain,
         "Output Chain",
         "输出链",
-        "Output Chain",
-        "输出链",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBead,
         "Output Bead",
         "输出珠",
-        "Output Bead",
-        "输出珠",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputShard,
         "Output Shard",
         "输出片",
-        "Output Shard",
-        "输出片",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputCore,
         "Output Core",
         "输出核",
-        "Output Core",
-        "输出核",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputHeart,
         "Output Heart",
         "输出心",
-        "Output Heart",
-        "输出心",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputEye,
         "Output Eye",
         "输出眼",
-        "Output Eye",
-        "输出眼",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputHand,
         "Output Hand",
         "输出手",
-        "Output Hand",
-        "输出手",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputFoot,
         "Output Foot",
         "输出足",
-        "Output Foot",
-        "输出足",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputHorn,
         "Output Horn",
         "输出角",
-        "Output Horn",
-        "输出角",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputFang,
         "Output Fang",
         "输出牙",
-        "Output Fang",
-        "输出牙",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputShell,
         "Output Shell",
         "输出壳",
-        "Output Shell",
-        "输出壳",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputShield,
         "Output Shield",
         "输出盾",
-        "Output Shield",
-        "输出盾",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputEdge,
         "Output Edge",
         "输出刀",
-        "Output Edge",
-        "输出刀",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputLance,
         "Output Lance",
         "输出枪",
-        "Output Lance",
-        "输出枪",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBow,
         "Output Bow",
         "输出弓",
-        "Output Bow",
-        "输出弓",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputArrow,
         "Output Arrow",
         "输出箭",
-        "Output Arrow",
-        "输出箭",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputAxe,
         "Output Axe",
         "输出斧",
-        "Output Axe",
-        "输出斧",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputHammer,
         "Output Hammer",
         "输出锤",
-        "Output Hammer",
-        "输出锤",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputStaff,
         "Output Staff",
         "输出杖",
-        "Output Staff",
-        "输出杖",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputFork,
         "Output Fork",
         "输出叉",
-        "Output Fork",
-        "输出叉",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputWheel,
         "Output Wheel",
         "输出轮",
-        "Output Wheel",
-        "输出轮",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputDisc,
         "Output Disc",
         "输出盘",
-        "Output Disc",
-        "输出盘",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputVial,
         "Output Vial",
         "输出瓶",
-        "Output Vial",
-        "输出瓶",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBox,
         "Output Box",
         "输出箱",
-        "Output Box",
-        "输出箱",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputCase,
         "Output Case",
         "输出盒",
-        "Output Case",
-        "输出盒",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputStand,
         "Output Stand",
         "输出台",
-        "Output Stand",
-        "输出台",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBase,
         "Output Base",
         "输出座",
-        "Output Base",
-        "输出座",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputVeil,
         "Output Veil",
         "输出幕",
-        "Output Veil",
-        "输出幕",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputSpire,
         "Output Spire",
         "输出塔",
-        "Output Spire",
-        "输出塔",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputRoom,
         "Output Room",
         "输出室",
-        "Output Room",
-        "输出室",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputGarden,
         "Output Garden",
         "输出园",
-        "Output Garden",
-        "输出园",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputField,
         "Output Field",
         "输出田",
-        "Output Field",
-        "输出田",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputGround,
         "Output Ground",
         "输出地",
-        "Output Ground",
-        "输出地",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputEarth,
         "Output Earth",
         "输出土",
-        "Output Earth",
-        "输出土",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputSand,
         "Output Sand",
         "输出沙",
-        "Output Sand",
-        "输出沙",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputIce,
         "Output Ice",
         "输出冰",
-        "Output Ice",
-        "输出冰",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputThunder2,
         "Output Thunder2",
         "输出雷",
-        "Output Thunder2",
-        "输出雷",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputSpark,
         "Output Spark",
         "输出电",
-        "Output Spark",
-        "输出电",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputWind2,
         "Output Wind2",
         "输出风",
-        "Output Wind2",
-        "输出风",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputAir,
         "Output Air",
         "输出气",
-        "Output Air",
-        "输出气",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBreath,
         "Output Breath",
         "输出息",
-        "Output Breath",
-        "输出息",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputVoice,
         "Output Voice",
         "输出声",
-        "Output Voice",
-        "输出声",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputEcho,
         "Output Echo",
         "输出响",
-        "Output Echo",
-        "输出响",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputTune,
         "Output Tune",
         "输出曲",
-        "Output Tune",
-        "输出曲",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputMelody,
         "Output Melody",
         "输出调",
-        "Output Melody",
-        "输出调",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBeat,
         "Output Beat",
         "输出节",
-        "Output Beat",
-        "输出节",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputPulse,
         "Output Pulse",
         "输出拍",
-        "Output Pulse",
-        "输出拍",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBoard,
         "Output Board",
         "输出板",
-        "Output Board",
-        "输出板",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatOutputBell2,
         "Output Bell2",
         "输出钟",
-        "Output Bell2",
-        "输出钟",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardStone,
         "Guard Stone",
         "护体石",
-        "Guard Stone",
-        "护体石",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardRing,
         "Guard Ring",
         "护体环",
-        "Guard Ring",
-        "护体环",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardCharm,
         "Guard Charm",
         "护体符",
-        "Guard Charm",
-        "护体符",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardSeal,
         "Guard Seal",
         "护体印",
-        "Guard Seal",
-        "护体印",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardChain,
         "Guard Chain",
         "护体链",
-        "Guard Chain",
-        "护体链",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardBead,
         "Guard Bead",
         "护体珠",
-        "Guard Bead",
-        "护体珠",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardShard,
         "Guard Shard",
         "护体片",
-        "Guard Shard",
-        "护体片",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardCore,
         "Guard Core",
         "护体核",
-        "Guard Core",
-        "护体核",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardHeart,
         "Guard Heart",
         "护体心",
-        "Guard Heart",
-        "护体心",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatGuardEye,
-        "Guard Eye",
-        "护体眼",
-        "Guard Eye",
-        "护体眼",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatGuardEye, "Guard Eye", "护体眼", EffectSpec::Thorns, None,),
+    generated_item!(
         CatGuardHand,
         "Guard Hand",
         "护体手",
-        "Guard Hand",
-        "护体手",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardFoot,
         "Guard Foot",
         "护体足",
-        "Guard Foot",
-        "护体足",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardHorn,
         "Guard Horn",
         "护体角",
-        "Guard Horn",
-        "护体角",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardFang,
         "Guard Fang",
         "护体牙",
-        "Guard Fang",
-        "护体牙",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardShell,
         "Guard Shell",
         "护体壳",
-        "Guard Shell",
-        "护体壳",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardShield,
         "Guard Shield",
         "护体盾",
-        "Guard Shield",
-        "护体盾",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardEdge,
         "Guard Edge",
         "护体刀",
-        "Guard Edge",
-        "护体刀",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardLance,
         "Guard Lance",
         "护体枪",
-        "Guard Lance",
-        "护体枪",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardBow,
         "Guard Bow",
         "护体弓",
-        "Guard Bow",
-        "护体弓",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardArrow,
         "Guard Arrow",
         "护体箭",
-        "Guard Arrow",
-        "护体箭",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardAxe,
         "Guard Axe",
         "护体斧",
-        "Guard Axe",
-        "护体斧",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardHammer,
         "Guard Hammer",
         "护体锤",
-        "Guard Hammer",
-        "护体锤",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardStaff,
         "Guard Staff",
         "护体杖",
-        "Guard Staff",
-        "护体杖",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardFork,
         "Guard Fork",
         "护体叉",
-        "Guard Fork",
-        "护体叉",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardWheel,
         "Guard Wheel",
         "护体轮",
-        "Guard Wheel",
-        "护体轮",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardDisc,
         "Guard Disc",
         "护体盘",
-        "Guard Disc",
-        "护体盘",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardVial,
         "Guard Vial",
         "护体瓶",
-        "Guard Vial",
-        "护体瓶",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatGuardBox,
-        "Guard Box",
-        "护体箱",
-        "Guard Box",
-        "护体箱",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatGuardBox, "Guard Box", "护体箱", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatGuardCase,
         "Guard Case",
         "护体盒",
-        "Guard Case",
-        "护体盒",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardStand,
         "Guard Stand",
         "护体台",
-        "Guard Stand",
-        "护体台",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardBase,
         "Guard Base",
         "护体座",
-        "Guard Base",
-        "护体座",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardVeil,
         "Guard Veil",
         "护体幕",
-        "Guard Veil",
-        "护体幕",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardSpire,
         "Guard Spire",
         "护体塔",
-        "Guard Spire",
-        "护体塔",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardRoom,
         "Guard Room",
         "护体室",
-        "Guard Room",
-        "护体室",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardGarden,
         "Guard Garden",
         "护体园",
-        "Guard Garden",
-        "护体园",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardField,
         "Guard Field",
         "护体田",
-        "Guard Field",
-        "护体田",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardGround,
         "Guard Ground",
         "护体地",
-        "Guard Ground",
-        "护体地",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardEarth,
         "Guard Earth",
         "护体土",
-        "Guard Earth",
-        "护体土",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardSand,
         "Guard Sand",
         "护体沙",
-        "Guard Sand",
-        "护体沙",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardIce,
         "Guard Ice",
         "护体冰",
-        "Guard Ice",
-        "护体冰",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardThunder2,
         "Guard Thunder2",
         "护体雷",
-        "Guard Thunder2",
-        "护体雷",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardSpark,
         "Guard Spark",
         "护体电",
-        "Guard Spark",
-        "护体电",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardWind2,
         "Guard Wind2",
         "护体风",
-        "Guard Wind2",
-        "护体风",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatGuardAir,
-        "Guard Air",
-        "护体气",
-        "Guard Air",
-        "护体气",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatGuardAir, "Guard Air", "护体气", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatGuardBreath,
         "Guard Breath",
         "护体息",
-        "Guard Breath",
-        "护体息",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardVoice,
         "Guard Voice",
         "护体声",
-        "Guard Voice",
-        "护体声",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardEcho,
         "Guard Echo",
         "护体响",
-        "Guard Echo",
-        "护体响",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardTune,
         "Guard Tune",
         "护体曲",
-        "Guard Tune",
-        "护体曲",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardMelody,
         "Guard Melody",
         "护体调",
-        "Guard Melody",
-        "护体调",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardBeat,
         "Guard Beat",
         "护体节",
-        "Guard Beat",
-        "护体节",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardPulse,
         "Guard Pulse",
         "护体拍",
-        "Guard Pulse",
-        "护体拍",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardBoard,
         "Guard Board",
         "护体板",
-        "Guard Board",
-        "护体板",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatGuardBell2,
         "Guard Bell2",
         "护体钟",
-        "Guard Bell2",
-        "护体钟",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftStone,
         "Swift Stone",
         "灵动石",
-        "Swift Stone",
-        "灵动石",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftRing,
         "Swift Ring",
         "灵动环",
-        "Swift Ring",
-        "灵动环",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftCharm,
         "Swift Charm",
         "灵动符",
-        "Swift Charm",
-        "灵动符",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftSeal,
         "Swift Seal",
         "灵动印",
-        "Swift Seal",
-        "灵动印",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftChain,
         "Swift Chain",
         "灵动链",
-        "Swift Chain",
-        "灵动链",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBead,
         "Swift Bead",
         "灵动珠",
-        "Swift Bead",
-        "灵动珠",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftShard,
         "Swift Shard",
         "灵动片",
-        "Swift Shard",
-        "灵动片",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftCore,
         "Swift Core",
         "灵动核",
-        "Swift Core",
-        "灵动核",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftHeart,
         "Swift Heart",
         "灵动心",
-        "Swift Heart",
-        "灵动心",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftEye,
         "Swift Eye",
         "灵动眼",
-        "Swift Eye",
-        "灵动眼",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftHand,
         "Swift Hand",
         "灵动手",
-        "Swift Hand",
-        "灵动手",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftFoot,
         "Swift Foot",
         "灵动足",
-        "Swift Foot",
-        "灵动足",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftHorn,
         "Swift Horn",
         "灵动角",
-        "Swift Horn",
-        "灵动角",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftFang,
         "Swift Fang",
         "灵动牙",
-        "Swift Fang",
-        "灵动牙",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftShell,
         "Swift Shell",
         "灵动壳",
-        "Swift Shell",
-        "灵动壳",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftShield,
         "Swift Shield",
         "灵动盾",
-        "Swift Shield",
-        "灵动盾",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftEdge,
         "Swift Edge",
         "灵动刀",
-        "Swift Edge",
-        "灵动刀",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftLance,
         "Swift Lance",
         "灵动枪",
-        "Swift Lance",
-        "灵动枪",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBow,
         "Swift Bow",
         "灵动弓",
-        "Swift Bow",
-        "灵动弓",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftArrow,
         "Swift Arrow",
         "灵动箭",
-        "Swift Arrow",
-        "灵动箭",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatSwiftAxe,
-        "Swift Axe",
-        "灵动斧",
-        "Swift Axe",
-        "灵动斧",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatSwiftAxe, "Swift Axe", "灵动斧", EffectSpec::Thorns, None,),
+    generated_item!(
         CatSwiftHammer,
         "Swift Hammer",
         "灵动锤",
-        "Swift Hammer",
-        "灵动锤",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftStaff,
         "Swift Staff",
         "灵动杖",
-        "Swift Staff",
-        "灵动杖",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftFork,
         "Swift Fork",
         "灵动叉",
-        "Swift Fork",
-        "灵动叉",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftWheel,
         "Swift Wheel",
         "灵动轮",
-        "Swift Wheel",
-        "灵动轮",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftDisc,
         "Swift Disc",
         "灵动盘",
-        "Swift Disc",
-        "灵动盘",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftVial,
         "Swift Vial",
         "灵动瓶",
-        "Swift Vial",
-        "灵动瓶",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBox,
         "Swift Box",
         "灵动箱",
-        "Swift Box",
-        "灵动箱",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftCase,
         "Swift Case",
         "灵动盒",
-        "Swift Case",
-        "灵动盒",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftStand,
         "Swift Stand",
         "灵动台",
-        "Swift Stand",
-        "灵动台",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBase,
         "Swift Base",
         "灵动座",
-        "Swift Base",
-        "灵动座",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftVeil,
         "Swift Veil",
         "灵动幕",
-        "Swift Veil",
-        "灵动幕",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftSpire,
         "Swift Spire",
         "灵动塔",
-        "Swift Spire",
-        "灵动塔",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftRoom,
         "Swift Room",
         "灵动室",
-        "Swift Room",
-        "灵动室",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftGarden,
         "Swift Garden",
         "灵动园",
-        "Swift Garden",
-        "灵动园",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftField,
         "Swift Field",
         "灵动田",
-        "Swift Field",
-        "灵动田",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftGround,
         "Swift Ground",
         "灵动地",
-        "Swift Ground",
-        "灵动地",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftEarth,
         "Swift Earth",
         "灵动土",
-        "Swift Earth",
-        "灵动土",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftSand,
         "Swift Sand",
         "灵动沙",
-        "Swift Sand",
-        "灵动沙",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftIce,
         "Swift Ice",
         "灵动冰",
-        "Swift Ice",
-        "灵动冰",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftThunder2,
         "Swift Thunder2",
         "灵动雷",
-        "Swift Thunder2",
-        "灵动雷",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftSpark,
         "Swift Spark",
         "灵动电",
-        "Swift Spark",
-        "灵动电",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftWind2,
         "Swift Wind2",
         "灵动风",
-        "Swift Wind2",
-        "灵动风",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftAir,
         "Swift Air",
         "灵动气",
-        "Swift Air",
-        "灵动气",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBreath,
         "Swift Breath",
         "灵动息",
-        "Swift Breath",
-        "灵动息",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftVoice,
         "Swift Voice",
         "灵动声",
-        "Swift Voice",
-        "灵动声",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftEcho,
         "Swift Echo",
         "灵动响",
-        "Swift Echo",
-        "灵动响",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftTune,
         "Swift Tune",
         "灵动曲",
-        "Swift Tune",
-        "灵动曲",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftMelody,
         "Swift Melody",
         "灵动调",
-        "Swift Melody",
-        "灵动调",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBeat,
         "Swift Beat",
         "灵动节",
-        "Swift Beat",
-        "灵动节",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftPulse,
         "Swift Pulse",
         "灵动拍",
-        "Swift Pulse",
-        "灵动拍",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBoard,
         "Swift Board",
         "灵动板",
-        "Swift Board",
-        "灵动板",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatSwiftBell2,
         "Swift Bell2",
         "灵动钟",
-        "Swift Bell2",
-        "灵动钟",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstStone,
         "Burst Stone",
         "暴裂石",
-        "Burst Stone",
-        "暴裂石",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstRing,
         "Burst Ring",
         "暴裂环",
-        "Burst Ring",
-        "暴裂环",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstCharm,
         "Burst Charm",
         "暴裂符",
-        "Burst Charm",
-        "暴裂符",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstSeal,
         "Burst Seal",
         "暴裂印",
-        "Burst Seal",
-        "暴裂印",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstChain,
         "Burst Chain",
         "暴裂链",
-        "Burst Chain",
-        "暴裂链",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstBead,
         "Burst Bead",
         "暴裂珠",
-        "Burst Bead",
-        "暴裂珠",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstShard,
         "Burst Shard",
         "暴裂片",
-        "Burst Shard",
-        "暴裂片",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstCore,
         "Burst Core",
         "暴裂核",
-        "Burst Core",
-        "暴裂核",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstHeart,
         "Burst Heart",
         "暴裂心",
-        "Burst Heart",
-        "暴裂心",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstEye,
         "Burst Eye",
         "暴裂眼",
-        "Burst Eye",
-        "暴裂眼",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstHand,
         "Burst Hand",
         "暴裂手",
-        "Burst Hand",
-        "暴裂手",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstFoot,
         "Burst Foot",
         "暴裂足",
-        "Burst Foot",
-        "暴裂足",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstHorn,
         "Burst Horn",
         "暴裂角",
-        "Burst Horn",
-        "暴裂角",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstFang,
         "Burst Fang",
         "暴裂牙",
-        "Burst Fang",
-        "暴裂牙",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstShell,
         "Burst Shell",
         "暴裂壳",
-        "Burst Shell",
-        "暴裂壳",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstShield,
         "Burst Shield",
         "暴裂盾",
-        "Burst Shield",
-        "暴裂盾",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstEdge,
         "Burst Edge",
         "暴裂刀",
-        "Burst Edge",
-        "暴裂刀",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstLance,
         "Burst Lance",
         "暴裂枪",
-        "Burst Lance",
-        "暴裂枪",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstBow,
         "Burst Bow",
         "暴裂弓",
-        "Burst Bow",
-        "暴裂弓",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstArrow,
         "Burst Arrow",
         "暴裂箭",
-        "Burst Arrow",
-        "暴裂箭",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstAxe,
         "Burst Axe",
         "暴裂斧",
-        "Burst Axe",
-        "暴裂斧",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstHammer,
         "Burst Hammer",
         "暴裂锤",
-        "Burst Hammer",
-        "暴裂锤",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstStaff,
         "Burst Staff",
         "暴裂杖",
-        "Burst Staff",
-        "暴裂杖",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstFork,
         "Burst Fork",
         "暴裂叉",
-        "Burst Fork",
-        "暴裂叉",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstWheel,
         "Burst Wheel",
         "暴裂轮",
-        "Burst Wheel",
-        "暴裂轮",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstDisc,
         "Burst Disc",
         "暴裂盘",
-        "Burst Disc",
-        "暴裂盘",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstVial,
         "Burst Vial",
         "暴裂瓶",
-        "Burst Vial",
-        "暴裂瓶",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatBurstBox,
-        "Burst Box",
-        "暴裂箱",
-        "Burst Box",
-        "暴裂箱",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatBurstBox, "Burst Box", "暴裂箱", EffectSpec::Magnet, None,),
+    generated_item!(
         CatBurstCase,
         "Burst Case",
         "暴裂盒",
-        "Burst Case",
-        "暴裂盒",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstStand,
         "Burst Stand",
         "暴裂台",
-        "Burst Stand",
-        "暴裂台",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstBase,
         "Burst Base",
         "暴裂座",
-        "Burst Base",
-        "暴裂座",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstVeil,
         "Burst Veil",
         "暴裂幕",
-        "Burst Veil",
-        "暴裂幕",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstSpire,
         "Burst Spire",
         "暴裂塔",
-        "Burst Spire",
-        "暴裂塔",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstRoom,
         "Burst Room",
         "暴裂室",
-        "Burst Room",
-        "暴裂室",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstGarden,
         "Burst Garden",
         "暴裂园",
-        "Burst Garden",
-        "暴裂园",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstField,
         "Burst Field",
         "暴裂田",
-        "Burst Field",
-        "暴裂田",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstGround,
         "Burst Ground",
         "暴裂地",
-        "Burst Ground",
-        "暴裂地",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstEarth,
         "Burst Earth",
         "暴裂土",
-        "Burst Earth",
-        "暴裂土",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstSand,
         "Burst Sand",
         "暴裂沙",
-        "Burst Sand",
-        "暴裂沙",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstIce,
         "Burst Ice",
         "暴裂冰",
-        "Burst Ice",
-        "暴裂冰",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstThunder2,
         "Burst Thunder2",
         "暴裂雷",
-        "Burst Thunder2",
-        "暴裂雷",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstSpark,
         "Burst Spark",
         "暴裂电",
-        "Burst Spark",
-        "暴裂电",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstWind2,
         "Burst Wind2",
         "暴裂风",
-        "Burst Wind2",
-        "暴裂风",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatBurstAir,
-        "Burst Air",
-        "暴裂气",
-        "Burst Air",
-        "暴裂气",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatBurstAir, "Burst Air", "暴裂气", EffectSpec::Magnet, None,),
+    generated_item!(
         CatBurstBreath,
         "Burst Breath",
         "暴裂息",
-        "Burst Breath",
-        "暴裂息",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstVoice,
         "Burst Voice",
         "暴裂声",
-        "Burst Voice",
-        "暴裂声",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstEcho,
         "Burst Echo",
         "暴裂响",
-        "Burst Echo",
-        "暴裂响",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstTune,
         "Burst Tune",
         "暴裂曲",
-        "Burst Tune",
-        "暴裂曲",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstMelody,
         "Burst Melody",
         "暴裂调",
-        "Burst Melody",
-        "暴裂调",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstBeat,
         "Burst Beat",
         "暴裂节",
-        "Burst Beat",
-        "暴裂节",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstPulse,
         "Burst Pulse",
         "暴裂拍",
-        "Burst Pulse",
-        "暴裂拍",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstBoard,
         "Burst Board",
         "暴裂板",
-        "Burst Board",
-        "暴裂板",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatBurstBell2,
         "Burst Bell2",
         "暴裂钟",
-        "Burst Bell2",
-        "暴裂钟",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitStone,
         "Hit Stone",
         "命中石",
-        "Hit Stone",
-        "命中石",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitRing,
         "Hit Ring",
         "命中环",
-        "Hit Ring",
-        "命中环",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitCharm,
         "Hit Charm",
         "命中符",
-        "Hit Charm",
-        "命中符",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitSeal,
         "Hit Seal",
         "命中印",
-        "Hit Seal",
-        "命中印",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitChain,
         "Hit Chain",
         "命中链",
-        "Hit Chain",
-        "命中链",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitBead,
         "Hit Bead",
         "命中珠",
-        "Hit Bead",
-        "命中珠",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitShard,
-        "Hit Shard",
-        "命中片",
-        "Hit Shard",
-        "命中片",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitShard, "Hit Shard", "命中片", EffectSpec::Magnet, None,),
+    generated_item!(
         CatHitCore,
         "Hit Core",
         "命中核",
-        "Hit Core",
-        "命中核",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitHeart,
         "Hit Heart",
         "命中心",
-        "Hit Heart",
-        "命中心",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitEye,
-        "Hit Eye",
-        "命中眼",
-        "Hit Eye",
-        "命中眼",
-        EffectSpec::LoopPierce,
-        None
-    ),
-    exclusive_item!(
-        CatHitHand,
-        "Hit Hand",
-        "命中手",
-        "Hit Hand",
-        "命中手",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitEye, "Hit Eye", "命中眼", EffectSpec::LoopPierce, None,),
+    generated_item!(CatHitHand, "Hit Hand", "命中手", EffectSpec::Thorns, None,),
+    generated_item!(
         CatHitFoot,
         "Hit Foot",
         "命中足",
-        "Hit Foot",
-        "命中足",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitHorn,
-        "Hit Horn",
-        "命中角",
-        "Hit Horn",
-        "命中角",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitHorn, "Hit Horn", "命中角", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatHitFang,
         "Hit Fang",
         "命中牙",
-        "Hit Fang",
-        "命中牙",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitShell,
         "Hit Shell",
         "命中壳",
-        "Hit Shell",
-        "命中壳",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitShield,
         "Hit Shield",
         "命中盾",
-        "Hit Shield",
-        "命中盾",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitEdge,
         "Hit Edge",
         "命中刀",
-        "Hit Edge",
-        "命中刀",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitLance,
         "Hit Lance",
         "命中枪",
-        "Hit Lance",
-        "命中枪",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitBow,
         "Hit Bow",
         "命中弓",
-        "Hit Bow",
-        "命中弓",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitArrow,
         "Hit Arrow",
         "命中箭",
-        "Hit Arrow",
-        "命中箭",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitAxe,
-        "Hit Axe",
-        "命中斧",
-        "Hit Axe",
-        "命中斧",
-        EffectSpec::Interest,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitAxe, "Hit Axe", "命中斧", EffectSpec::Interest, None,),
+    generated_item!(
         CatHitHammer,
         "Hit Hammer",
         "命中锤",
-        "Hit Hammer",
-        "命中锤",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitStaff,
-        "Hit Staff",
-        "命中杖",
-        "Hit Staff",
-        "命中杖",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitStaff, "Hit Staff", "命中杖", EffectSpec::Magnet, None,),
+    generated_item!(
         CatHitFork,
         "Hit Fork",
         "命中叉",
-        "Hit Fork",
-        "命中叉",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitWheel,
         "Hit Wheel",
         "命中轮",
-        "Hit Wheel",
-        "命中轮",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitDisc,
         "Hit Disc",
         "命中盘",
-        "Hit Disc",
-        "命中盘",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitVial,
-        "Hit Vial",
-        "命中瓶",
-        "Hit Vial",
-        "命中瓶",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
-        CatHitBox,
-        "Hit Box",
-        "命中箱",
-        "Hit Box",
-        "命中箱",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
-        CatHitCase,
-        "Hit Case",
-        "命中盒",
-        "Hit Case",
-        "命中盒",
-        EffectSpec::Hotfix,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitVial, "Hit Vial", "命中瓶", EffectSpec::Thorns, None,),
+    generated_item!(CatHitBox, "Hit Box", "命中箱", EffectSpec::DodgeBlast, None,),
+    generated_item!(CatHitCase, "Hit Case", "命中盒", EffectSpec::Hotfix, None,),
+    generated_item!(
         CatHitStand,
         "Hit Stand",
         "命中台",
-        "Hit Stand",
-        "命中台",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitBase,
         "Hit Base",
         "命中座",
-        "Hit Base",
-        "命中座",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitVeil,
         "Hit Veil",
         "命中幕",
-        "Hit Veil",
-        "命中幕",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitSpire,
         "Hit Spire",
         "命中塔",
-        "Hit Spire",
-        "命中塔",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitRoom,
         "Hit Room",
         "命中室",
-        "Hit Room",
-        "命中室",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitGarden,
         "Hit Garden",
         "命中园",
-        "Hit Garden",
-        "命中园",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitField,
         "Hit Field",
         "命中田",
-        "Hit Field",
-        "命中田",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitGround,
         "Hit Ground",
         "命中地",
-        "Hit Ground",
-        "命中地",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitEarth,
         "Hit Earth",
         "命中土",
-        "Hit Earth",
-        "命中土",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitSand,
-        "Hit Sand",
-        "命中沙",
-        "Hit Sand",
-        "命中沙",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
-        CatHitIce,
-        "Hit Ice",
-        "命中冰",
-        "Hit Ice",
-        "命中冰",
-        EffectSpec::BurnOnHit,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitSand, "Hit Sand", "命中沙", EffectSpec::Magnet, None,),
+    generated_item!(CatHitIce, "Hit Ice", "命中冰", EffectSpec::BurnOnHit, None,),
+    generated_item!(
         CatHitThunder2,
         "Hit Thunder2",
         "命中雷",
-        "Hit Thunder2",
-        "命中雷",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitSpark,
         "Hit Spark",
         "命中电",
-        "Hit Spark",
-        "命中电",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatHitWind2,
-        "Hit Wind2",
-        "命中风",
-        "Hit Wind2",
-        "命中风",
-        EffectSpec::Thorns,
-        None
-    ),
-    exclusive_item!(
-        CatHitAir,
-        "Hit Air",
-        "命中气",
-        "Hit Air",
-        "命中气",
-        EffectSpec::DodgeBlast,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatHitWind2, "Hit Wind2", "命中风", EffectSpec::Thorns, None,),
+    generated_item!(CatHitAir, "Hit Air", "命中气", EffectSpec::DodgeBlast, None,),
+    generated_item!(
         CatHitBreath,
         "Hit Breath",
         "命中息",
-        "Hit Breath",
-        "命中息",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitVoice,
         "Hit Voice",
         "命中声",
-        "Hit Voice",
-        "命中声",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitEcho,
         "Hit Echo",
         "命中响",
-        "Hit Echo",
-        "命中响",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitTune,
         "Hit Tune",
         "命中曲",
-        "Hit Tune",
-        "命中曲",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitMelody,
         "Hit Melody",
         "命中调",
-        "Hit Melody",
-        "命中调",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitBeat,
         "Hit Beat",
         "命中节",
-        "Hit Beat",
-        "命中节",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitPulse,
         "Hit Pulse",
         "命中拍",
-        "Hit Pulse",
-        "命中拍",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitBoard,
         "Hit Board",
         "命中板",
-        "Hit Board",
-        "命中板",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHitBell2,
         "Hit Bell2",
         "命中钟",
-        "Hit Bell2",
-        "命中钟",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeStone,
         "Strike Stone",
         "出手石",
-        "Strike Stone",
-        "出手石",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeRing,
         "Strike Ring",
         "出手环",
-        "Strike Ring",
-        "出手环",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeCharm,
         "Strike Charm",
         "出手符",
-        "Strike Charm",
-        "出手符",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeSeal,
         "Strike Seal",
         "出手印",
-        "Strike Seal",
-        "出手印",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeChain,
         "Strike Chain",
         "出手链",
-        "Strike Chain",
-        "出手链",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBead,
         "Strike Bead",
         "出手珠",
-        "Strike Bead",
-        "出手珠",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeShard,
         "Strike Shard",
         "出手片",
-        "Strike Shard",
-        "出手片",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeCore,
         "Strike Core",
         "出手核",
-        "Strike Core",
-        "出手核",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeHeart,
         "Strike Heart",
         "出手心",
-        "Strike Heart",
-        "出手心",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeEye,
         "Strike Eye",
         "出手眼",
-        "Strike Eye",
-        "出手眼",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeHand,
         "Strike Hand",
         "出手手",
-        "Strike Hand",
-        "出手手",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeFoot,
         "Strike Foot",
         "出手足",
-        "Strike Foot",
-        "出手足",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeHorn,
         "Strike Horn",
         "出手角",
-        "Strike Horn",
-        "出手角",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeFang,
         "Strike Fang",
         "出手牙",
-        "Strike Fang",
-        "出手牙",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeShell,
         "Strike Shell",
         "出手壳",
-        "Strike Shell",
-        "出手壳",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeShield,
         "Strike Shield",
         "出手盾",
-        "Strike Shield",
-        "出手盾",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeEdge,
         "Strike Edge",
         "出手刀",
-        "Strike Edge",
-        "出手刀",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeLance,
         "Strike Lance",
         "出手枪",
-        "Strike Lance",
-        "出手枪",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBow,
         "Strike Bow",
         "出手弓",
-        "Strike Bow",
-        "出手弓",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeArrow,
         "Strike Arrow",
         "出手箭",
-        "Strike Arrow",
-        "出手箭",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeAxe,
         "Strike Axe",
         "出手斧",
-        "Strike Axe",
-        "出手斧",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeHammer,
         "Strike Hammer",
         "出手锤",
-        "Strike Hammer",
-        "出手锤",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeStaff,
         "Strike Staff",
         "出手杖",
-        "Strike Staff",
-        "出手杖",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeFork,
         "Strike Fork",
         "出手叉",
-        "Strike Fork",
-        "出手叉",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeWheel,
         "Strike Wheel",
         "出手轮",
-        "Strike Wheel",
-        "出手轮",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeDisc,
         "Strike Disc",
         "出手盘",
-        "Strike Disc",
-        "出手盘",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeVial,
         "Strike Vial",
         "出手瓶",
-        "Strike Vial",
-        "出手瓶",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBox,
         "Strike Box",
         "出手箱",
-        "Strike Box",
-        "出手箱",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeCase,
         "Strike Case",
         "出手盒",
-        "Strike Case",
-        "出手盒",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeStand,
         "Strike Stand",
         "出手台",
-        "Strike Stand",
-        "出手台",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBase,
         "Strike Base",
         "出手座",
-        "Strike Base",
-        "出手座",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeVeil,
         "Strike Veil",
         "出手幕",
-        "Strike Veil",
-        "出手幕",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeSpire,
         "Strike Spire",
         "出手塔",
-        "Strike Spire",
-        "出手塔",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeRoom,
         "Strike Room",
         "出手室",
-        "Strike Room",
-        "出手室",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeGarden,
         "Strike Garden",
         "出手园",
-        "Strike Garden",
-        "出手园",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeField,
         "Strike Field",
         "出手田",
-        "Strike Field",
-        "出手田",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeGround,
         "Strike Ground",
         "出手地",
-        "Strike Ground",
-        "出手地",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeEarth,
         "Strike Earth",
         "出手土",
-        "Strike Earth",
-        "出手土",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeSand,
         "Strike Sand",
         "出手沙",
-        "Strike Sand",
-        "出手沙",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeIce,
         "Strike Ice",
         "出手冰",
-        "Strike Ice",
-        "出手冰",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeThunder2,
         "Strike Thunder2",
         "出手雷",
-        "Strike Thunder2",
-        "出手雷",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeSpark,
         "Strike Spark",
         "出手电",
-        "Strike Spark",
-        "出手电",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeWind2,
         "Strike Wind2",
         "出手风",
-        "Strike Wind2",
-        "出手风",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeAir,
         "Strike Air",
         "出手气",
-        "Strike Air",
-        "出手气",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBreath,
         "Strike Breath",
         "出手息",
-        "Strike Breath",
-        "出手息",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeVoice,
         "Strike Voice",
         "出手声",
-        "Strike Voice",
-        "出手声",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeEcho,
         "Strike Echo",
         "出手响",
-        "Strike Echo",
-        "出手响",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeTune,
         "Strike Tune",
         "出手曲",
-        "Strike Tune",
-        "出手曲",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeMelody,
         "Strike Melody",
         "出手调",
-        "Strike Melody",
-        "出手调",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBeat,
         "Strike Beat",
         "出手节",
-        "Strike Beat",
-        "出手节",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikePulse,
         "Strike Pulse",
         "出手拍",
-        "Strike Pulse",
-        "出手拍",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBoard,
         "Strike Board",
         "出手板",
-        "Strike Board",
-        "出手板",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatStrikeBell2,
         "Strike Bell2",
         "出手钟",
-        "Strike Bell2",
-        "出手钟",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneStone,
         "Fortune Stone",
         "运道石",
-        "Fortune Stone",
-        "运道石",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneRing,
         "Fortune Ring",
         "运道环",
-        "Fortune Ring",
-        "运道环",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneCharm,
         "Fortune Charm",
         "运道符",
-        "Fortune Charm",
-        "运道符",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneSeal,
         "Fortune Seal",
         "运道印",
-        "Fortune Seal",
-        "运道印",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneChain,
         "Fortune Chain",
         "运道链",
-        "Fortune Chain",
-        "运道链",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBead,
         "Fortune Bead",
         "运道珠",
-        "Fortune Bead",
-        "运道珠",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneShard,
         "Fortune Shard",
         "运道片",
-        "Fortune Shard",
-        "运道片",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneCore,
         "Fortune Core",
         "运道核",
-        "Fortune Core",
-        "运道核",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneHeart,
         "Fortune Heart",
         "运道心",
-        "Fortune Heart",
-        "运道心",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneEye,
         "Fortune Eye",
         "运道眼",
-        "Fortune Eye",
-        "运道眼",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneHand,
         "Fortune Hand",
         "运道手",
-        "Fortune Hand",
-        "运道手",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneFoot,
         "Fortune Foot",
         "运道足",
-        "Fortune Foot",
-        "运道足",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneHorn,
         "Fortune Horn",
         "运道角",
-        "Fortune Horn",
-        "运道角",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneFang,
         "Fortune Fang",
         "运道牙",
-        "Fortune Fang",
-        "运道牙",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneShell,
         "Fortune Shell",
         "运道壳",
-        "Fortune Shell",
-        "运道壳",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneShield,
         "Fortune Shield",
         "运道盾",
-        "Fortune Shield",
-        "运道盾",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneEdge,
         "Fortune Edge",
         "运道刀",
-        "Fortune Edge",
-        "运道刀",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneLance,
         "Fortune Lance",
         "运道枪",
-        "Fortune Lance",
-        "运道枪",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBow,
         "Fortune Bow",
         "运道弓",
-        "Fortune Bow",
-        "运道弓",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneArrow,
         "Fortune Arrow",
         "运道箭",
-        "Fortune Arrow",
-        "运道箭",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneAxe,
         "Fortune Axe",
         "运道斧",
-        "Fortune Axe",
-        "运道斧",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneHammer,
         "Fortune Hammer",
         "运道锤",
-        "Fortune Hammer",
-        "运道锤",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneStaff,
         "Fortune Staff",
         "运道杖",
-        "Fortune Staff",
-        "运道杖",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneFork,
         "Fortune Fork",
         "运道叉",
-        "Fortune Fork",
-        "运道叉",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneWheel,
         "Fortune Wheel",
         "运道轮",
-        "Fortune Wheel",
-        "运道轮",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneDisc,
         "Fortune Disc",
         "运道盘",
-        "Fortune Disc",
-        "运道盘",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneVial,
         "Fortune Vial",
         "运道瓶",
-        "Fortune Vial",
-        "运道瓶",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBox,
         "Fortune Box",
         "运道箱",
-        "Fortune Box",
-        "运道箱",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneCase,
         "Fortune Case",
         "运道盒",
-        "Fortune Case",
-        "运道盒",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneStand,
         "Fortune Stand",
         "运道台",
-        "Fortune Stand",
-        "运道台",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBase,
         "Fortune Base",
         "运道座",
-        "Fortune Base",
-        "运道座",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneVeil,
         "Fortune Veil",
         "运道幕",
-        "Fortune Veil",
-        "运道幕",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneSpire,
         "Fortune Spire",
         "运道塔",
-        "Fortune Spire",
-        "运道塔",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneRoom,
         "Fortune Room",
         "运道室",
-        "Fortune Room",
-        "运道室",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneGarden,
         "Fortune Garden",
         "运道园",
-        "Fortune Garden",
-        "运道园",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneField,
         "Fortune Field",
         "运道田",
-        "Fortune Field",
-        "运道田",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneGround,
         "Fortune Ground",
         "运道地",
-        "Fortune Ground",
-        "运道地",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneEarth,
         "Fortune Earth",
         "运道土",
-        "Fortune Earth",
-        "运道土",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneSand,
         "Fortune Sand",
         "运道沙",
-        "Fortune Sand",
-        "运道沙",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneIce,
         "Fortune Ice",
         "运道冰",
-        "Fortune Ice",
-        "运道冰",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneThunder2,
         "Fortune Thunder2",
         "运道雷",
-        "Fortune Thunder2",
-        "运道雷",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneSpark,
         "Fortune Spark",
         "运道电",
-        "Fortune Spark",
-        "运道电",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneWind2,
         "Fortune Wind2",
         "运道风",
-        "Fortune Wind2",
-        "运道风",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneAir,
         "Fortune Air",
         "运道气",
-        "Fortune Air",
-        "运道气",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBreath,
         "Fortune Breath",
         "运道息",
-        "Fortune Breath",
-        "运道息",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneVoice,
         "Fortune Voice",
         "运道声",
-        "Fortune Voice",
-        "运道声",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneEcho,
         "Fortune Echo",
         "运道响",
-        "Fortune Echo",
-        "运道响",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneTune,
         "Fortune Tune",
         "运道曲",
-        "Fortune Tune",
-        "运道曲",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneMelody,
         "Fortune Melody",
         "运道调",
-        "Fortune Melody",
-        "运道调",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBeat,
         "Fortune Beat",
         "运道节",
-        "Fortune Beat",
-        "运道节",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortunePulse,
         "Fortune Pulse",
         "运道拍",
-        "Fortune Pulse",
-        "运道拍",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBoard,
         "Fortune Board",
         "运道板",
-        "Fortune Board",
-        "运道板",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatFortuneBell2,
         "Fortune Bell2",
         "运道钟",
-        "Fortune Bell2",
-        "运道钟",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestStone,
         "Harvest Stone",
         "收成石",
-        "Harvest Stone",
-        "收成石",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestRing,
         "Harvest Ring",
         "收成环",
-        "Harvest Ring",
-        "收成环",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestCharm,
         "Harvest Charm",
         "收成符",
-        "Harvest Charm",
-        "收成符",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestSeal,
         "Harvest Seal",
         "收成印",
-        "Harvest Seal",
-        "收成印",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestChain,
         "Harvest Chain",
         "收成链",
-        "Harvest Chain",
-        "收成链",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBead,
         "Harvest Bead",
         "收成珠",
-        "Harvest Bead",
-        "收成珠",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestShard,
         "Harvest Shard",
         "收成片",
-        "Harvest Shard",
-        "收成片",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestCore,
         "Harvest Core",
         "收成核",
-        "Harvest Core",
-        "收成核",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestHeart,
         "Harvest Heart",
         "收成心",
-        "Harvest Heart",
-        "收成心",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestEye,
         "Harvest Eye",
         "收成眼",
-        "Harvest Eye",
-        "收成眼",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestHand,
         "Harvest Hand",
         "收成手",
-        "Harvest Hand",
-        "收成手",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestFoot,
         "Harvest Foot",
         "收成足",
-        "Harvest Foot",
-        "收成足",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestHorn,
         "Harvest Horn",
         "收成角",
-        "Harvest Horn",
-        "收成角",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestFang,
         "Harvest Fang",
         "收成牙",
-        "Harvest Fang",
-        "收成牙",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestShell,
         "Harvest Shell",
         "收成壳",
-        "Harvest Shell",
-        "收成壳",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestShield,
         "Harvest Shield",
         "收成盾",
-        "Harvest Shield",
-        "收成盾",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestEdge,
         "Harvest Edge",
         "收成刀",
-        "Harvest Edge",
-        "收成刀",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestLance,
         "Harvest Lance",
         "收成枪",
-        "Harvest Lance",
-        "收成枪",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBow,
         "Harvest Bow",
         "收成弓",
-        "Harvest Bow",
-        "收成弓",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestArrow,
         "Harvest Arrow",
         "收成箭",
-        "Harvest Arrow",
-        "收成箭",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestAxe,
         "Harvest Axe",
         "收成斧",
-        "Harvest Axe",
-        "收成斧",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestHammer,
         "Harvest Hammer",
         "收成锤",
-        "Harvest Hammer",
-        "收成锤",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestStaff,
         "Harvest Staff",
         "收成杖",
-        "Harvest Staff",
-        "收成杖",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestFork,
         "Harvest Fork",
         "收成叉",
-        "Harvest Fork",
-        "收成叉",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestWheel,
         "Harvest Wheel",
         "收成轮",
-        "Harvest Wheel",
-        "收成轮",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestDisc,
         "Harvest Disc",
         "收成盘",
-        "Harvest Disc",
-        "收成盘",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestVial,
         "Harvest Vial",
         "收成瓶",
-        "Harvest Vial",
-        "收成瓶",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBox,
         "Harvest Box",
         "收成箱",
-        "Harvest Box",
-        "收成箱",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestCase,
         "Harvest Case",
         "收成盒",
-        "Harvest Case",
-        "收成盒",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestStand,
         "Harvest Stand",
         "收成台",
-        "Harvest Stand",
-        "收成台",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBase,
         "Harvest Base",
         "收成座",
-        "Harvest Base",
-        "收成座",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestVeil,
         "Harvest Veil",
         "收成幕",
-        "Harvest Veil",
-        "收成幕",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestSpire,
         "Harvest Spire",
         "收成塔",
-        "Harvest Spire",
-        "收成塔",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestRoom,
         "Harvest Room",
         "收成室",
-        "Harvest Room",
-        "收成室",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestGarden,
         "Harvest Garden",
         "收成园",
-        "Harvest Garden",
-        "收成园",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestField,
         "Harvest Field",
         "收成田",
-        "Harvest Field",
-        "收成田",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestGround,
         "Harvest Ground",
         "收成地",
-        "Harvest Ground",
-        "收成地",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestEarth,
         "Harvest Earth",
         "收成土",
-        "Harvest Earth",
-        "收成土",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestSand,
         "Harvest Sand",
         "收成沙",
-        "Harvest Sand",
-        "收成沙",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestIce,
         "Harvest Ice",
         "收成冰",
-        "Harvest Ice",
-        "收成冰",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestThunder2,
         "Harvest Thunder2",
         "收成雷",
-        "Harvest Thunder2",
-        "收成雷",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestSpark,
         "Harvest Spark",
         "收成电",
-        "Harvest Spark",
-        "收成电",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestWind2,
         "Harvest Wind2",
         "收成风",
-        "Harvest Wind2",
-        "收成风",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestAir,
         "Harvest Air",
         "收成气",
-        "Harvest Air",
-        "收成气",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBreath,
         "Harvest Breath",
         "收成息",
-        "Harvest Breath",
-        "收成息",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestVoice,
         "Harvest Voice",
         "收成声",
-        "Harvest Voice",
-        "收成声",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestEcho,
         "Harvest Echo",
         "收成响",
-        "Harvest Echo",
-        "收成响",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestTune,
         "Harvest Tune",
         "收成曲",
-        "Harvest Tune",
-        "收成曲",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestMelody,
         "Harvest Melody",
         "收成调",
-        "Harvest Melody",
-        "收成调",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBeat,
         "Harvest Beat",
         "收成节",
-        "Harvest Beat",
-        "收成节",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestPulse,
         "Harvest Pulse",
         "收成拍",
-        "Harvest Pulse",
-        "收成拍",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBoard,
         "Harvest Board",
         "收成板",
-        "Harvest Board",
-        "收成板",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatHarvestBell2,
         "Harvest Bell2",
         "收成钟",
-        "Harvest Bell2",
-        "收成钟",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalStone,
         "Vital Stone",
         "生命石",
-        "Vital Stone",
-        "生命石",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalRing,
         "Vital Ring",
         "生命环",
-        "Vital Ring",
-        "生命环",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalCharm,
         "Vital Charm",
         "生命符",
-        "Vital Charm",
-        "生命符",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalSeal,
         "Vital Seal",
         "生命印",
-        "Vital Seal",
-        "生命印",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalChain,
         "Vital Chain",
         "生命链",
-        "Vital Chain",
-        "生命链",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalBead,
         "Vital Bead",
         "生命珠",
-        "Vital Bead",
-        "生命珠",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalShard,
         "Vital Shard",
         "生命片",
-        "Vital Shard",
-        "生命片",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalCore,
         "Vital Core",
         "生命核",
-        "Vital Core",
-        "生命核",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalHeart,
         "Vital Heart",
         "生命心",
-        "Vital Heart",
-        "生命心",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalEye,
         "Vital Eye",
         "生命眼",
-        "Vital Eye",
-        "生命眼",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalHand,
         "Vital Hand",
         "生命手",
-        "Vital Hand",
-        "生命手",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalFoot,
         "Vital Foot",
         "生命足",
-        "Vital Foot",
-        "生命足",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalHorn,
         "Vital Horn",
         "生命角",
-        "Vital Horn",
-        "生命角",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalFang,
         "Vital Fang",
         "生命牙",
-        "Vital Fang",
-        "生命牙",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalShell,
         "Vital Shell",
         "生命壳",
-        "Vital Shell",
-        "生命壳",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalShield,
         "Vital Shield",
         "生命盾",
-        "Vital Shield",
-        "生命盾",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalEdge,
         "Vital Edge",
         "生命刀",
-        "Vital Edge",
-        "生命刀",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalLance,
         "Vital Lance",
         "生命枪",
-        "Vital Lance",
-        "生命枪",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
-        CatVitalBow,
-        "Vital Bow",
-        "生命弓",
-        "Vital Bow",
-        "生命弓",
-        EffectSpec::Magnet,
-        None
-    ),
-    exclusive_item!(
+    generated_item!(CatVitalBow, "Vital Bow", "生命弓", EffectSpec::Magnet, None,),
+    generated_item!(
         CatVitalArrow,
         "Vital Arrow",
         "生命箭",
-        "Vital Arrow",
-        "生命箭",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalAxe,
         "Vital Axe",
         "生命斧",
-        "Vital Axe",
-        "生命斧",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalHammer,
         "Vital Hammer",
         "生命锤",
-        "Vital Hammer",
-        "生命锤",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalStaff,
         "Vital Staff",
         "生命杖",
-        "Vital Staff",
-        "生命杖",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalFork,
         "Vital Fork",
         "生命叉",
-        "Vital Fork",
-        "生命叉",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalWheel,
         "Vital Wheel",
         "生命轮",
-        "Vital Wheel",
-        "生命轮",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalDisc,
         "Vital Disc",
         "生命盘",
-        "Vital Disc",
-        "生命盘",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalVial,
         "Vital Vial",
         "生命瓶",
-        "Vital Vial",
-        "生命瓶",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalBox,
         "Vital Box",
         "生命箱",
-        "Vital Box",
-        "生命箱",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalCase,
         "Vital Case",
         "生命盒",
-        "Vital Case",
-        "生命盒",
         EffectSpec::StatAdd(Stat::Dodge, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalStand,
         "Vital Stand",
         "生命台",
-        "Vital Stand",
-        "生命台",
         EffectSpec::StatAdd(Stat::AttackSpeed, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalBase,
         "Vital Base",
         "生命座",
-        "Vital Base",
-        "生命座",
         EffectSpec::StatAdd(Stat::CritChance, [3, 5, 8, 12]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalVeil,
         "Vital Veil",
         "生命幕",
-        "Vital Veil",
-        "生命幕",
         EffectSpec::StatAdd(Stat::Speed, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalSpire,
         "Vital Spire",
         "生命塔",
-        "Vital Spire",
-        "生命塔",
         EffectSpec::Interest,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalRoom,
         "Vital Room",
         "生命室",
-        "Vital Room",
-        "生命室",
         EffectSpec::HarvestBonus,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalGarden,
         "Vital Garden",
         "生命园",
-        "Vital Garden",
-        "生命园",
         EffectSpec::Magnet,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalField,
         "Vital Field",
         "生命田",
-        "Vital Field",
-        "生命田",
         EffectSpec::BurnOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalGround,
         "Vital Ground",
         "生命地",
-        "Vital Ground",
-        "生命地",
         EffectSpec::ChillOnHit,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalEarth,
         "Vital Earth",
         "生命土",
-        "Vital Earth",
-        "生命土",
         EffectSpec::LoopPierce,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalSand,
         "Vital Sand",
         "生命沙",
-        "Vital Sand",
-        "生命沙",
         EffectSpec::Thorns,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalIce,
         "Vital Ice",
         "生命冰",
-        "Vital Ice",
-        "生命冰",
         EffectSpec::DodgeBlast,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalThunder2,
         "Vital Thunder2",
         "生命雷",
-        "Vital Thunder2",
-        "生命雷",
         EffectSpec::Hotfix,
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalSpark,
         "Vital Spark",
         "生命电",
-        "Vital Spark",
-        "生命电",
         EffectSpec::StatAdd(Stat::Damage, [3, 5, 7, 10]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalWind2,
         "Vital Wind2",
         "生命风",
-        "Vital Wind2",
-        "生命风",
         EffectSpec::StatAdd(Stat::MaxHp, [4, 6, 9, 13]),
-        None
+        None,
     ),
-    exclusive_item!(
+    generated_item!(
         CatVitalAir,
         "Vital Air",
         "生命气",
-        "Vital Air",
-        "生命气",
         EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 8]),
-        None
+        None,
     ),
     exclusive_item!(
         InternLedger,

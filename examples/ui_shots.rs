@@ -21,14 +21,14 @@ use potato_bro::input::TurnControl;
 use potato_bro::install;
 use potato_bro::model::{Autoplay, GameHandle};
 use potato_bro::sim::{
-    AiState, Enemy, ItemInst, MetaState, Phase, Pickup, PickupKind, ProjStyle, Projectile,
-    SimEvent, WeaponInst,
+    AiState, Enemy, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup, PickupKind, ProjStyle,
+    Projectile, SimEvent, WeaponInst,
 };
 use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 32] = [
+const SCENES: [&str; 33] = [
     "title",
     "title_records",
     "title_hover",
@@ -57,6 +57,7 @@ const SCENES: [&str; 32] = [
     "transition",
     "levelup",
     "shop",
+    "shop_catalogue",
     "shop_broke",
     "shop_worst",
     "pause",
@@ -669,6 +670,30 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             game.buy(0);
             game.toggle_lock(1);
             game.update(|state| state.sim.player.materials = 17);
+        }
+        "shop_catalogue" => {
+            // Four catalogue items, so a card's line and stat rows can be
+            // checked against what the item really does.
+            enter_arena(game);
+            advance_to_phase(app, game, Phase::Shop);
+            game.update(|state| {
+                state.sim.player.materials = 200;
+                state.sim.offers.clear();
+                for (id, tier) in [
+                    (ItemId::CatVitalSpark, 2),
+                    (ItemId::CatX1Q84, 1),
+                    (ItemId::CatKafkaOnTheShore, 3),
+                    (ItemId::CatVitalThunder2, 4),
+                ] {
+                    state.sim.offers.push(Offer {
+                        kind: OfferKind::Item(id, tier),
+                        price: id.def().price[usize::from(tier - 1)],
+                        locked: false,
+                        sold: false,
+                    });
+                }
+            });
+            game.toggle_lock(3);
         }
         "shop_worst" => {
             enter_arena(game);

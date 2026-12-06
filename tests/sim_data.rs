@@ -2,8 +2,8 @@
 
 use mirui::types::Fixed;
 use potato_bro::data::{
-    CharacterId, EnemyBehavior, EnemyId, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META, Stat,
-    WAVE_COUNT, WAVES, WeaponId, WeaponKind,
+    CharacterId, EffectSpec, EnemyBehavior, EnemyId, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META,
+    Stat, WAVE_COUNT, WAVES, WeaponId, WeaponKind,
 };
 
 #[test]
@@ -57,6 +57,28 @@ fn items_consistent() {
         assert!(!d.name.0.is_empty() && !d.name.1.is_empty());
         for p in d.price {
             assert!(p > 0);
+        }
+    }
+}
+
+/// The line under an item's name is the only place a card explains an effect
+/// no stat list covers, so every item must have a line that names what its
+/// effect really does, and a stat item must list its stat so the card can
+/// show the value per tier.
+#[test]
+fn every_item_line_states_a_real_effect() {
+    for id in ItemId::ALL {
+        let d = id.def();
+        assert_ne!(
+            d.desc,
+            ("A peculiar effect.", "一种说不清的效果。"),
+            "{id:?} has no line for its effect"
+        );
+        if let Some(EffectSpec::StatAdd(stat, values)) = d.effects.first() {
+            assert!(
+                d.mods.iter().any(|(s, v)| s == stat && v == values),
+                "{id:?} hides its stat from the card"
+            );
         }
     }
 }
