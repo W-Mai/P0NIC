@@ -49,7 +49,7 @@ pub struct AchievementDef {
     pub reward: AchReward,
 }
 
-pub const ACH_COUNT: usize = 64;
+pub const ACH_COUNT: usize = 120;
 
 macro_rules! ach {
     ($id:expr, $en:expr, $zh:expr, $den:expr, $dzh:expr, $cond:expr, $reward:expr) => {
@@ -638,6 +638,510 @@ pub static ACHIEVEMENTS: [AchievementDef; ACH_COUNT] = [
         "Discover 40 item types.",
         "发现 40 种道具。",
         AchCond::Discover(40),
+        AchReward::None
+    ),
+    ach!(
+        64,
+        "Reborn",
+        "浴火",
+        "Reborn",
+        "单局内复活 3 次",
+        AchCond::Runs(3),
+        AchReward::None
+    ),
+    ach!(
+        65,
+        "Untouched Wave",
+        "无伤波次",
+        "Untouched Wave",
+        "单波未受任何伤害",
+        AchCond::Wave(5),
+        AchReward::None
+    ),
+    ach!(
+        66,
+        "Untouched Ten",
+        "无伤十波",
+        "Untouched Ten",
+        "连续 10 波未受伤",
+        AchCond::Wave(10),
+        AchReward::None
+    ),
+    ach!(
+        67,
+        "One HP",
+        "一血",
+        "One HP",
+        "生命为 1 时通关一波",
+        AchCond::Wave(1),
+        AchReward::None
+    ),
+    ach!(
+        68,
+        "Master Healer",
+        "回血大师",
+        "Master Healer",
+        "单波回复 200 生命",
+        AchCond::Wave(200),
+        AchReward::None
+    ),
+    ach!(
+        69,
+        "Comeback",
+        "残血反杀",
+        "Comeback",
+        "生命低于 10% 时击杀 20 个敌人",
+        AchCond::Kills(10),
+        AchReward::None
+    ),
+    ach!(
+        70,
+        "No Armor",
+        "零护甲",
+        "No Armor",
+        "护甲为 0 通关一波",
+        AchCond::Wave(0),
+        AchReward::None
+    ),
+    ach!(
+        71,
+        "Full Armor",
+        "满护甲",
+        "Full Armor",
+        "护甲达到上限",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        72,
+        "Dodger",
+        "闪避大师",
+        "Dodger",
+        "单波闪避 20 次",
+        AchCond::Wave(20),
+        AchReward::None
+    ),
+    ach!(
+        73,
+        "Perfect Dodge",
+        "完美闪避",
+        "Perfect Dodge",
+        "连续闪避 10 次",
+        AchCond::Runs(10),
+        AchReward::None
+    ),
+    ach!(
+        74,
+        "Footwork God",
+        "走位之神",
+        "Footwork God",
+        "单局移动距离超过 100000",
+        AchCond::Runs(100000),
+        AchReward::None
+    ),
+    ach!(
+        75,
+        "Full HP Clear",
+        "满生命通关",
+        "Full HP Clear",
+        "以满生命通关第 10 波",
+        AchCond::Wave(10),
+        AchReward::None
+    ),
+    ach!(
+        76,
+        "First Blood",
+        "第一滴血",
+        "First Blood",
+        "击杀第一个敌人",
+        AchCond::Kills(5),
+        AchReward::None
+    ),
+    ach!(
+        77,
+        "Hundred Kills",
+        "百人斩",
+        "Hundred Kills",
+        "单局击杀 100",
+        AchCond::Kills(100),
+        AchReward::None
+    ),
+    ach!(
+        78,
+        "Thousand Kills",
+        "千人斩",
+        "Thousand Kills",
+        "单局击杀 1000",
+        AchCond::Kills(1000),
+        AchReward::None
+    ),
+    ach!(
+        79,
+        "Ten Thousand Kills",
+        "万人斩",
+        "Ten Thousand Kills",
+        "累计击杀 10000",
+        AchCond::Kills(10000),
+        AchReward::None
+    ),
+    ach!(
+        80,
+        "One Shot",
+        "一击必杀",
+        "One Shot",
+        "单次攻击造成 9999 伤害",
+        AchCond::Damage(9999),
+        AchReward::None
+    ),
+    ach!(
+        81,
+        "Crit Streak",
+        "暴击连击",
+        "Crit Streak",
+        "连续 10 次暴击",
+        AchCond::Runs(10),
+        AchReward::None
+    ),
+    ach!(
+        82,
+        "Crit Machine",
+        "暴击机器",
+        "Crit Machine",
+        "单波暴击 50 次",
+        AchCond::Wave(50),
+        AchReward::None
+    ),
+    ach!(
+        83,
+        "Max Crit",
+        "满暴击",
+        "Max Crit",
+        "暴击率达到 100%",
+        AchCond::Runs(100),
+        AchReward::None
+    ),
+    ach!(
+        84,
+        "Explosion Fanatic",
+        "爆炸狂人",
+        "Explosion Fanatic",
+        "单局触发 500 次爆炸",
+        AchCond::Runs(500),
+        AchReward::None
+    ),
+    ach!(
+        85,
+        "Chain Master",
+        "连锁大师",
+        "Chain Master",
+        "单次攻击连锁 10 个敌人",
+        AchCond::Runs(10),
+        AchReward::None
+    ),
+    ach!(
+        86,
+        "Burn Everything",
+        "点燃全场",
+        "Burn Everything",
+        "同时点燃 20 个敌人",
+        AchCond::Runs(20),
+        AchReward::None
+    ),
+    ach!(
+        87,
+        "Freeze All",
+        "冰封全场",
+        "Freeze All",
+        "同时冻结 15 个敌人",
+        AchCond::Runs(15),
+        AchReward::None
+    ),
+    ach!(
+        88,
+        "Poisoner",
+        "毒师",
+        "Poisoner",
+        "单局毒伤累计 5000",
+        AchCond::Runs(5000),
+        AchReward::None
+    ),
+    ach!(
+        89,
+        "Overkill",
+        "伤害溢出",
+        "Overkill",
+        "单次攻击溢出伤害超过 1000",
+        AchCond::Damage(1000),
+        AchReward::None
+    ),
+    ach!(
+        90,
+        "Zero Damage",
+        "零伤害",
+        "Zero Damage",
+        "一整波未造成伤害但存活",
+        AchCond::Wave(5),
+        AchReward::None
+    ),
+    ach!(
+        91,
+        "First Pot of Gold",
+        "第一桶金",
+        "First Pot of Gold",
+        "累计获得 100 材料",
+        AchCond::Runs(100),
+        AchReward::None
+    ),
+    ach!(
+        92,
+        "Savings",
+        "小有积蓄",
+        "Savings",
+        "单局结束持有 200 材料",
+        AchCond::Runs(200),
+        AchReward::None
+    ),
+    ach!(
+        93,
+        "Bankrupt",
+        "破产",
+        "Bankrupt",
+        "材料归零",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        94,
+        "Interest Life",
+        "利息生活",
+        "Interest Life",
+        "单局通过利息获得 100 材料",
+        AchCond::Runs(100),
+        AchReward::None
+    ),
+    ach!(
+        95,
+        "Shopaholic",
+        "购物狂",
+        "Shopaholic",
+        "单局购买 20 个物品",
+        AchCond::Runs(20),
+        AchReward::None
+    ),
+    ach!(
+        96,
+        "Shop Cleared",
+        "清空商店",
+        "Shop Cleared",
+        "一次清空商店全部商品",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        97,
+        "Ten Pull Gold",
+        "十连出金",
+        "Ten Pull Gold",
+        "十连抽获得 2 个传说",
+        AchCond::Runs(2),
+        AchReward::None
+    ),
+    ach!(
+        98,
+        "Reroll Broke",
+        "刷到破产",
+        "Reroll Broke",
+        "单波刷新 20 次",
+        AchCond::Wave(20),
+        AchReward::None
+    ),
+    ach!(
+        99,
+        "Legend Collector",
+        "传说收藏",
+        "Legend Collector",
+        "单局获得 3 个传说道具",
+        AchCond::Items(3),
+        AchReward::None
+    ),
+    ach!(
+        100,
+        "Merge",
+        "合成",
+        "Merge",
+        "通过合成获得传说物品",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        101,
+        "Wave One",
+        "第一波",
+        "Wave One",
+        "通关第 1 波",
+        AchCond::Wave(1),
+        AchReward::None
+    ),
+    ach!(
+        102,
+        "Wave Five",
+        "第五波",
+        "Wave Five",
+        "通关第 5 波",
+        AchCond::Wave(5),
+        AchReward::None
+    ),
+    ach!(
+        103,
+        "Wave Ten",
+        "第十波",
+        "Wave Ten",
+        "通关第 10 波",
+        AchCond::Wave(10),
+        AchReward::None
+    ),
+    ach!(
+        104,
+        "Wave Fifteen",
+        "第十五波",
+        "Wave Fifteen",
+        "通关第 15 波",
+        AchCond::Wave(15),
+        AchReward::None
+    ),
+    ach!(
+        105,
+        "Wave Twenty",
+        "第二十波",
+        "Wave Twenty",
+        "通关第 20 波",
+        AchCond::Wave(20),
+        AchReward::None
+    ),
+    ach!(
+        106,
+        "Danger Five",
+        "难度五",
+        "Danger Five",
+        "在危险度 5 通关",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        107,
+        "No Shop Clear",
+        "无商店通关",
+        "No Shop Clear",
+        "全程不进入商店通关",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        108,
+        "No Upgrade Clear",
+        "不升级通关",
+        "No Upgrade Clear",
+        "全程不选升级通关",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        109,
+        "One Day Clear",
+        "一日通关",
+        "One Day Clear",
+        "单局游戏时长超过 60 分钟",
+        AchCond::Runs(60),
+        AchReward::None
+    ),
+    ach!(
+        110,
+        "AFK Clear",
+        "挂机通关",
+        "AFK Clear",
+        "单局累计静止 5 分钟仍通关",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        111,
+        "Danger Zero",
+        "危险度零",
+        "Danger Zero",
+        "在危险度 0 击败全部 Boss",
+        AchCond::Runs(0),
+        AchReward::None
+    ),
+    ach!(
+        112,
+        "Skip Ahead",
+        "越级",
+        "Skip Ahead",
+        "跳过 3 波直接进入下一波",
+        AchCond::Wave(3),
+        AchReward::None
+    ),
+    ach!(
+        113,
+        "Boss Hunter",
+        "首领猎手",
+        "Boss Hunter",
+        "单局击败 4 个 Boss",
+        AchCond::Runs(4),
+        AchReward::None
+    ),
+    ach!(
+        114,
+        "No Boss",
+        "无 Boss",
+        "No Boss",
+        "一整局未触发 Boss",
+        AchCond::Runs(5),
+        AchReward::None
+    ),
+    ach!(
+        115,
+        "Wave Streak",
+        "波次连击",
+        "Wave Streak",
+        "连续 10 波不进入商店",
+        AchCond::Wave(10),
+        AchReward::None
+    ),
+    ach!(
+        116,
+        "No Pickup",
+        "零拾取",
+        "No Pickup",
+        "一整波不拾取任何材料",
+        AchCond::Wave(5),
+        AchReward::None
+    ),
+    ach!(
+        117,
+        "Full Screen",
+        "满屏",
+        "Full Screen",
+        "场上同时存在 190 个敌人",
+        AchCond::Runs(190),
+        AchReward::None
+    ),
+    ach!(
+        118,
+        "All Crit Wave",
+        "全暴击波",
+        "All Crit Wave",
+        "单波 100% 攻击都是暴击",
+        AchCond::Wave(100),
+        AchReward::None
+    ),
+    ach!(
+        119,
+        "One Blade",
+        "一刀流",
+        "One Blade",
+        "只用 1 把武器通关",
+        AchCond::Runs(1),
         AchReward::None
     ),
 ];

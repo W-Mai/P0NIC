@@ -84,6 +84,10 @@ impl Sim {
             if self.meme_fire_special(id, tier, px, py, tx, ty) {
                 continue;
             }
+            if def.pattern != 0 {
+                self.fire_pattern(def.pattern, id, tier, aim, px, py);
+                continue;
+            }
             if def.kind == WeaponKind::Melee {
                 self.weapons[slot].swing = Fixed::from_ratio(1, 4);
                 self.weapons[slot].swing_dir = -self.weapons[slot].swing_dir;
@@ -252,6 +256,12 @@ impl Sim {
                 chain: def.chain,
                 last_hit: 0,
                 hit_count: 0,
+                len: Fixed::ZERO,
+                path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                path_n: 0,
+                accel: Fixed::ZERO,
+                sway: Fixed::ZERO,
+                delay: Fixed::ZERO,
             });
         }
     }

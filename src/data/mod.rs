@@ -13,6 +13,7 @@ mod item;
 mod look;
 mod meta;
 mod roster;
+mod spell;
 mod wave;
 mod weapon;
 
@@ -28,6 +29,7 @@ pub use roster::{
     ROSTER_BOSS_COUNT, ROSTER_BOSSES, ROSTER_CHAR_COUNT, ROSTER_CHARS, ROSTER_MOB_COUNT,
     ROSTER_MOBS, RosterCharDef, RosterEnemyDef,
 };
+pub use spell::{SPELL_CARD_COUNT, SPELL_CARDS, SpellCard};
 pub use wave::{WAVES, WaveDef};
 pub use weapon::{WeaponDef, WeaponId, WeaponKind, WeaponTag};
 

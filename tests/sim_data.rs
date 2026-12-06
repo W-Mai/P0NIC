@@ -22,8 +22,8 @@ fn characters_consistent() {
 
 #[test]
 fn weapons_consistent_and_split() {
-    assert_eq!(WeaponId::COUNT, 52);
-    assert_eq!(WeaponId::ALL.len(), 52);
+    assert_eq!(WeaponId::COUNT, 300);
+    assert_eq!(WeaponId::ALL.len(), 300);
     let mut melee = 0;
     let mut ranged = 0;
     for (i, id) in WeaponId::ALL.iter().enumerate() {
@@ -43,13 +43,13 @@ fn weapons_consistent_and_split() {
         }
     }
     assert_eq!(melee, 24);
-    assert_eq!(ranged, 28);
+    assert_eq!(ranged, 276);
 }
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 93);
-    assert_eq!(ItemId::ALL.len(), 93);
+    assert_eq!(ItemId::COUNT, 800);
+    assert_eq!(ItemId::ALL.len(), 800);
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();

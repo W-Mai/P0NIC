@@ -58,7 +58,7 @@ fn achievements_settle_and_reward() {
     };
     m.record_run_end(&ctx);
     let newly = m.settle_achievements(&ctx);
-    assert!(newly != 0);
+    assert!(newly.iter().any(|&w| w != 0));
     assert!(m.ach_done(0)); // First Blood
     assert!(m.ach_done(4)); // Wave 5
     assert!(m.ach_done(33)); // Fire And Ice combo

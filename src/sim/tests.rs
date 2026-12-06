@@ -284,6 +284,12 @@ fn pierce_hits_multiple() {
         chain: 0,
         last_hit: 0,
         hit_count: 0,
+        len: Fixed::ZERO,
+        path: [(Fixed::ZERO, Fixed::ZERO); 8],
+        path_n: 0,
+        accel: Fixed::ZERO,
+        sway: Fixed::ZERO,
+        delay: Fixed::ZERO,
     });
     // Advance until the projectile passes both enemies.
     for _ in 0..20 {

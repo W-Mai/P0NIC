@@ -30,6 +30,20 @@ pub enum ProjStyle {
     Regex,
     Merge,
     CtrlF,
+    // --- danmaku (presentation-fixed names) ---
+    Rice,
+    Kunai,
+    Scale,
+    Star,
+    Heart,
+    Butterfly,
+    Ofuda,
+    Magatama,
+    Needle,
+    Ring,
+    BigOrb,
+    Laser,
+    CurveLaser,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -52,6 +66,17 @@ pub struct Projectile {
     pub chain: u8,
     pub last_hit: u32,
     pub hit_count: u8,
+    /// Laser length (world units); 0 for non-laser bullets.
+    pub len: Fixed,
+    /// Curve-laser polyline waypoints (world coords); valid up to `path_n`.
+    pub path: [(Fixed, Fixed); 8],
+    pub path_n: u8,
+    /// Speed change per second (accel/decel bullets).
+    pub accel: Fixed,
+    /// Lateral sine sway amplitude (sine-wave bullets).
+    pub sway: Fixed,
+    /// Hold time before the bullet starts moving (delayed burst).
+    pub delay: Fixed,
 }
 
 impl Sim {
@@ -59,9 +84,32 @@ impl Sim {
         let (px, py) = (self.player.x, self.player.y);
         let mut i = 0;
         while i < self.projectiles.len() {
+            // Delayed burst: hold in place until the fuse burns down.
+            if self.projectiles[i].delay > Fixed::ZERO {
+                self.projectiles[i].delay -= dt;
+                self.projectiles[i].life -= dt;
+                i += 1;
+                continue;
+            }
+            // Accel / decel bullets scale their speed along the travel dir.
+            if self.projectiles[i].accel != Fixed::ZERO {
+                let (vx0, vy0) = (self.projectiles[i].vx, self.projectiles[i].vy);
+                let sp = (vx0 * vx0 + vy0 * vy0).sqrt().max(Fixed::ONE);
+                let ns = (sp + self.projectiles[i].accel * dt).max(Fixed::ZERO);
+                self.projectiles[i].vx = vx0 / sp * ns;
+                self.projectiles[i].vy = vy0 / sp * ns;
+            }
             let (vx, vy) = (self.projectiles[i].vx, self.projectiles[i].vy);
             self.projectiles[i].x += vx * dt;
             self.projectiles[i].y += vy * dt;
+            // Sine-wave bullets sway perpendicular to travel.
+            if self.projectiles[i].sway != Fixed::ZERO {
+                let sp = (vx * vx + vy * vy).sqrt().max(Fixed::ONE);
+                let s =
+                    Fixed::sin_rad(self.projectiles[i].life * 6) * self.projectiles[i].sway * dt;
+                self.projectiles[i].x += -vy / sp * s;
+                self.projectiles[i].y += vx / sp * s;
+            }
             self.projectiles[i].life -= dt;
             let (x, y, radius, life) = (
                 self.projectiles[i].x,
@@ -193,6 +241,12 @@ impl Sim {
             chain: 0,
             last_hit: 0,
             hit_count: 0,
+            len: Fixed::ZERO,
+            path: [(Fixed::ZERO, Fixed::ZERO); 8],
+            path_n: 0,
+            accel: Fixed::ZERO,
+            sway: Fixed::ZERO,
+            delay: Fixed::ZERO,
         });
         self.emit(super::SimEvent::EnemyShot { x, y });
     }

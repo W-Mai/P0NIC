@@ -309,8 +309,8 @@ impl MetaState {
     }
 
     /// Settle achievements; returns a bitmap of newly achieved ids.
-    pub fn settle_achievements(&mut self, ctx: &RunCtx<'_>) -> u64 {
-        let mut newly = 0u64;
+    pub fn settle_achievements(&mut self, ctx: &RunCtx<'_>) -> [u64; ACH_WORDS] {
+        let mut newly = [0u64; ACH_WORDS];
         for (a, def) in ACHIEVEMENTS.iter().enumerate() {
             if self.ach_done(a as u16) {
                 continue;
@@ -335,7 +335,7 @@ impl MetaState {
             };
             if met {
                 set_bit(&mut self.ach, a);
-                newly |= 1u64 << a;
+                set_bit(&mut newly, a);
                 match def.reward {
                     AchReward::None => {}
                     AchReward::Item(i) => set_bit(&mut self.granted_items, i as usize),
@@ -497,6 +497,13 @@ impl Sim {
     }
 
     fn item_eligible(&self, i: ItemId) -> bool {
+        if (i as usize) >= 93 && self.wave < 9 {
+            return false;
+        }
+        // Bulk content enters only from wave 9, keeping waves 1-8 balance.
+        if (i as usize) >= 93 && self.wave < 9 {
+            return false;
+        }
         if crate::data::RETIRED_ITEMS.contains(&i) {
             return false;
         }
@@ -506,6 +513,12 @@ impl Sim {
         }
     }
     fn weapon_eligible(&self, w: WeaponId) -> bool {
+        if (w as usize) >= 60 && self.wave < 9 {
+            return false;
+        }
+        if (w as usize) >= 60 && self.wave < 9 {
+            return false;
+        }
         match w.def().owner {
             Some(o) => o == self.config.character,
             None => true,
@@ -584,7 +597,7 @@ impl Sim {
         self.meta.record_run_end(&ctx);
         let newly = self.meta.settle_achievements(&ctx);
         for a in 0..ACH_COUNT {
-            if newly & (1u64 << a) != 0 {
+            if newly[a / 64] & (1u64 << (a % 64)) != 0 {
                 self.emit(SimEvent::AchievementUnlocked { id: a as u16 });
             }
         }

@@ -212,15 +212,7 @@ impl Sim {
                         }
                         if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(420) {
                             let aim = Fixed::atan2(py - ey, px - ex);
-                            let dmg = self.enemy_damage(&self.enemies[i]);
-                            self.spawn_enemy_shot(
-                                ex,
-                                ey,
-                                aim,
-                                Fixed::from_int(320),
-                                dmg,
-                                ProjStyle::Bullet,
-                            );
+                            self.shooter_danmaku(i, aim);
                             self.enemies[i].attack_cd = Fixed::from_int(2);
                             self.enemies[i].state = AiState::Shoot;
                         } else {
@@ -231,15 +223,7 @@ impl Sim {
                         self.enemies[i].state = AiState::Idle;
                         if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(520) {
                             let aim = Fixed::atan2(py - ey, px - ex);
-                            let dmg = self.enemy_damage(&self.enemies[i]);
-                            self.spawn_enemy_shot(
-                                ex,
-                                ey,
-                                aim,
-                                Fixed::from_int(300),
-                                dmg,
-                                ProjStyle::Bullet,
-                            );
+                            self.shooter_danmaku(i, aim);
                             self.enemies[i].attack_cd = Fixed::from_ratio(3, 2);
                         }
                     }
@@ -507,6 +491,9 @@ impl Sim {
                     EnemyBehavior::BossButcher => {
                         contact = true;
                         self.boss_phase(i);
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            self.boss_spell(i);
+                        }
                         let sp = speed
                             * (Fixed::ONE + Fixed::from_int(self.enemies[i].phase as i32) * 3 / 20);
                         self.charger_ai(i, dirx, diry, sp, d);
@@ -516,6 +503,9 @@ impl Sim {
                     EnemyBehavior::BossBrood => {
                         contact = true;
                         self.boss_phase(i);
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            self.boss_spell(i);
+                        }
                         vx = dirx * speed;
                         vy = diry * speed;
                         if self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -533,6 +523,9 @@ impl Sim {
                     EnemyBehavior::BossGolem => {
                         contact = true;
                         self.boss_phase(i);
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            self.boss_spell(i);
+                        }
                         vx = dirx * speed;
                         vy = diry * speed;
                         if self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -552,6 +545,9 @@ impl Sim {
                     EnemyBehavior::BossTyrant => {
                         contact = true;
                         self.boss_phase(i);
+                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                            self.boss_spell(i);
+                        }
                         vx = dirx * speed;
                         vy = diry * speed;
                         if self.enemies[i].attack_cd <= Fixed::ZERO {

@@ -19,6 +19,7 @@ pub mod stats;
 pub mod upgrades;
 pub mod weapons;
 
+pub mod danmaku;
 mod meme;
 pub mod meta;
 
@@ -26,6 +27,7 @@ pub mod meta;
 mod tests;
 
 pub use bot::{bot_menu, bot_move};
+pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
 pub use events::SimEvent;
 pub use meta::{MetaState, RunCtx};
