@@ -20,7 +20,7 @@ use crate::data::WAVE_COUNT;
 use crate::model::{GameHandle, fixed};
 use crate::sim::SimEvent;
 
-use music::MUSIC_CUES;
+use music::BASE_CUES;
 use sfx::SFX_CUES;
 
 /// Sound cue identifier handed to the audio host.
@@ -51,13 +51,7 @@ pub const MENU_BASS: CueId = CueId::new(21);
 pub const MENU_LEAD: CueId = CueId::new(22);
 pub const MENU_SHAKER: CueId = CueId::new(23);
 pub const BATTLE_BASS: CueId = CueId::new(30);
-pub const BATTLE_ARP: CueId = CueId::new(31);
-pub const BATTLE_LEAD: CueId = CueId::new(32);
 pub const BATTLE_DRUMS: CueId = CueId::new(33);
-pub const BOSS_BASS: CueId = CueId::new(40);
-pub const BOSS_ARP: CueId = CueId::new(41);
-pub const BOSS_LEAD: CueId = CueId::new(42);
-pub const BOSS_DRUMS: CueId = CueId::new(43);
 pub const SHOP_BASS: CueId = CueId::new(50);
 pub const SHOP_ARP: CueId = CueId::new(51);
 pub const SHOP_LEAD: CueId = CueId::new(52);
@@ -71,26 +65,28 @@ pub const GRAZE_E: CueId = CueId::new(71);
 pub const GRAZE_G: CueId = CueId::new(72);
 pub const GRAZE_A: CueId = CueId::new(73);
 pub const GRAZE_B: CueId = CueId::new(74);
+/// Pause: two soft notes falling a fifth.
+pub const PAUSE: CueId = CueId::new(63);
+/// Resume: the same pair rising.
+pub const RESUME: CueId = CueId::new(64);
+/// Entering the shop: three quiet bell notes.
+pub const SHOP_ENTER: CueId = CueId::new(65);
+/// A Boss enters its next phase: a noise swell up to a tritone.
+pub const BOSS_PHASE: CueId = CueId::new(66);
 
 /// Ids 1 to 18: the effects and the single loop the original bank held.
 const LEGACY_IDS: [u16; 18] = [
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
 ];
 
-const fn join<const N: usize>(first: &[AudioCue], second: &[AudioCue]) -> [AudioCue; N] {
-    assert!(first.len() + second.len() == N, "join: cue count mismatch");
-    let mut out = [first[0]; N];
+/// Copies `from` into `all` at `at` and returns the new length.
+const fn append<const N: usize>(all: &mut [AudioCue; N], at: usize, from: &[AudioCue]) -> usize {
     let mut i = 0;
-    while i < first.len() {
-        out[i] = first[i];
+    while i < from.len() {
+        all[at + i] = from[i];
         i += 1;
     }
-    let mut j = 0;
-    while j < second.len() {
-        out[first.len() + j] = second[j];
-        j += 1;
-    }
-    out
+    at + from.len()
 }
 
 const fn pick<const N: usize>(cues: &[AudioCue], ids: &[u16]) -> [AudioCue; N] {
@@ -108,9 +104,37 @@ const fn pick<const N: usize>(cues: &[AudioCue], ids: &[u16]) -> [AudioCue; N] {
     out
 }
 
-/// Every cue the game plays: the effects, the result phrases and the looping
-/// parts of the four music scenes.
-const ALL: [AudioCue; SFX_CUES.len() + MUSIC_CUES.len()] = join(SFX_CUES, MUSIC_CUES);
+/// Every cue the game plays: the effects, the result phrases, the looping
+/// layers of the menu, battle and shop, and the layers of the nine Boss
+/// theme variants.
+const ALL_COUNT: usize = SFX_CUES.len()
+    + BASE_CUES.len()
+    + music::m0::CUES.len()
+    + music::m1::CUES.len()
+    + music::m2::CUES.len()
+    + music::m3::CUES.len()
+    + music::a0::CUES.len()
+    + music::a1::CUES.len()
+    + music::a2::CUES.len()
+    + music::a3::CUES.len()
+    + music::a4::CUES.len();
+const ALL: [AudioCue; ALL_COUNT] = {
+    let mut all = [SFX_CUES[0]; ALL_COUNT];
+    let mut at = 0;
+    at = append(&mut all, at, SFX_CUES);
+    at = append(&mut all, at, BASE_CUES);
+    at = append(&mut all, at, music::m0::CUES);
+    at = append(&mut all, at, music::m1::CUES);
+    at = append(&mut all, at, music::m2::CUES);
+    at = append(&mut all, at, music::m3::CUES);
+    at = append(&mut all, at, music::a0::CUES);
+    at = append(&mut all, at, music::a1::CUES);
+    at = append(&mut all, at, music::a2::CUES);
+    at = append(&mut all, at, music::a3::CUES);
+    at = append(&mut all, at, music::a4::CUES);
+    assert!(at == ALL_COUNT, "bank: cue count mismatch");
+    all
+};
 static ALL_CUES: &[AudioCue] = &ALL;
 static LEGACY_CUES: [AudioCue; 18] = pick(ALL_CUES, &LEGACY_IDS);
 static BANK: AudioBank = AudioBank::new(&LEGACY_CUES);
@@ -311,7 +335,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
             .state()
             .is_some_and(|state| state.output != mirui::audio::AudioOutputState::Failed)
     }) {
-        director::start(&audio, director::Scene::Menu);
+        director::start(&audio, music::Set::MENU, 0);
     }
 }
 

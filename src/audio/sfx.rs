@@ -11,10 +11,10 @@ use mirui::audio::{AudioCue, NoteEvent, Score, Waveform};
 
 use super::score::{MS, note};
 use super::{
-    ACHIEVEMENT, BOSS_DEATH, BOSS_SPAWN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E,
-    GRAZE_G, LEVEL_UP, LOW_HP, MELEE_HIT, PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT,
-    RESULTS_LOSE, RESULTS_WIN, SHOP_BUY, SHOP_REROLL, SHOP_SELL, UI_CONFIRM, UI_MOVE, VICTORY,
-    WAVE_START,
+    ACHIEVEMENT, BOSS_DEATH, BOSS_PHASE, BOSS_SPAWN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D,
+    GRAZE_E, GRAZE_G, LEVEL_UP, LOW_HP, MELEE_HIT, PAUSE, PICKUP, PLAYER_DEATH, PLAYER_HURT,
+    RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL,
+    UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -248,6 +248,36 @@ static GRAZE_G_NOTES: [NoteEvent; 2] = graze(103);
 static GRAZE_A_NOTES: [NoteEvent; 2] = graze(105);
 static GRAZE_B_NOTES: [NoteEvent; 2] = graze(107);
 
+/// Pause: two soft notes falling a fifth.
+static PAUSE_NOTES: [NoteEvent; 2] = [
+    note(0, 70, 79, 34, Waveform::Sine),
+    note(70, 100, 72, 32, Waveform::Triangle),
+];
+
+/// Resume: the same pair rising.
+static RESUME_NOTES: [NoteEvent; 2] = [
+    note(0, 70, 72, 32, Waveform::Sine),
+    note(70, 100, 79, 34, Waveform::Triangle),
+];
+
+/// Entering the shop: three quiet bell notes.
+static SHOP_ENTER_NOTES: [NoteEvent; 3] = [
+    note(0, 70, 76, 28, Waveform::Triangle),
+    note(70, 70, 81, 28, Waveform::Triangle),
+    note(140, 180, 88, 26, Waveform::Sine),
+];
+
+/// A Boss enters its next phase: a noise swell up to a tritone in square,
+/// held by a triangle tail.
+static BOSS_PHASE_NOTES: [NoteEvent; 6] = [
+    note(0, 110, 60, 26, Waveform::Noise),
+    note(110, 110, 60, 40, Waveform::Noise),
+    note(220, 130, 60, 58, Waveform::Noise),
+    note(350, 90, 43, 58, Waveform::Square),
+    note(440, 90, 49, 60, Waveform::Square),
+    note(530, 190, 55, 44, Waveform::Triangle),
+];
+
 /// Every effect cue, in id order.
 pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(UI_MOVE, Score::new(MS, 42, false, &UI_MOVE_NOTES)),
@@ -282,4 +312,8 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(GRAZE_G, Score::new(MS, 76, false, &GRAZE_G_NOTES)),
     AudioCue::new(GRAZE_A, Score::new(MS, 76, false, &GRAZE_A_NOTES)),
     AudioCue::new(GRAZE_B, Score::new(MS, 76, false, &GRAZE_B_NOTES)),
+    AudioCue::new(PAUSE, Score::new(MS, 170, false, &PAUSE_NOTES)),
+    AudioCue::new(RESUME, Score::new(MS, 170, false, &RESUME_NOTES)),
+    AudioCue::new(SHOP_ENTER, Score::new(MS, 320, false, &SHOP_ENTER_NOTES)),
+    AudioCue::new(BOSS_PHASE, Score::new(MS, 720, false, &BOSS_PHASE_NOTES)),
 ];

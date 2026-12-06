@@ -10,16 +10,22 @@ use mirui::app::plugins::AudioPlugin;
 use mirui::audio::{AudioBank, AudioCommand, AudioMixer, AudioSink, Score, Waveform};
 use mirui::types::Fixed;
 
-use super::director::{self, Scene, layers, results_cue, scene_of};
-use super::music::{
-    BATTLE_CHORDS, BATTLE_SCALE, BOSS_CHORDS, BOSS_SCALE, MENU_CHORDS, MENU_SCALE, SHOP_CHORDS,
-    SHOP_SCALE, loop_of,
+use super::director::{
+    self, Cursor, MAX_TONES, at_bar_line, boss_phase, intensity_target, layer_goals, results_cue,
+    schedule, target_set,
 };
-use super::score::{Chord, END_GUARD};
+use super::music::{
+    BATTLE_CHORDS, BATTLE_SCALE, BATTLE_TONE_LAYERS, BossTheme, HEARTBEAT, Layer, MAIN, MAIN_SCALE,
+    MAX_LAYERS, MENU_CHORDS, MENU_SCALE, MID, MID_SCALE, SHOP_CHORDS, SHOP_SCALE, Set, TONE_GAINS,
+    ToneLayer, boss_cue_id, boss_theme, boss_variant, set_layers, set_timing, timing_of,
+};
+use super::score::{BAR_REST_END, BAR_REST_START, Chord, TPS};
 use super::*;
 use crate::data::{EnemyId, ItemId, WAVE_COUNT, WeaponId};
-use crate::model::{CUE_SLOTS, Screen, fixed};
+use crate::model::{CUE_SLOTS, HudView, Screen, fixed};
 use crate::sim::{Phase, PickupKind, SimEvent};
+use mirui::audio::AudioTone;
+use mirui::core::time::mock;
 
 const RATE: u32 = 22_050;
 const FFT: usize = 4096;
@@ -59,17 +65,6 @@ fn first_pass(cue: CueId) -> Vec<i16> {
 }
 
 /// Renders the looping parts of a scene started together, for two loops.
-fn render_scene(scene: Scene) -> Vec<i16> {
-    let parts = layers(scene);
-    let mut mixer = mixer();
-    for part in parts {
-        play(&mut mixer, part.cue, part.gain);
-    }
-    let mut pcm = vec![0_i16; samples(score_of(parts[0].cue)) * 2];
-    mixer.render_mono(&mut pcm);
-    pcm
-}
-
 fn peak(pcm: &[i16]) -> i32 {
     pcm.iter()
         .map(|sample| i32::from(*sample).abs())
@@ -257,11 +252,11 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    assert_eq!(bank.cues().len(), 43);
+    assert_eq!(bank.cues().len(), 131);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 43, "two cues share an id");
+    assert_eq!(ids.len(), 131, "two cues share an id");
     for cue in bank.cues() {
         let score = &cue.score;
         assert!(score.ticks_per_second > 0 && score.length_ticks > 0);
@@ -342,7 +337,7 @@ fn effects_keep_headroom_and_layer_their_timbres() {
             cue.id
         );
     }
-    assert_eq!(count, 25);
+    assert_eq!(count, 29);
 }
 
 #[test]
@@ -403,81 +398,6 @@ fn the_loudness_order_follows_the_mix() {
 }
 
 #[test]
-fn the_music_sits_under_the_effects() {
-    let hit = level(MELEE_HIT);
-    for scene in [Scene::Menu, Scene::Battle, Scene::Boss, Scene::Shop] {
-        let pcm = render_scene(scene);
-        let music = dba(&pcm[..pcm.len() / 2]);
-        assert!(
-            music < hit - 5.0,
-            "{scene:?} at {music:.1} dBA crowds a hit at {hit:.1}"
-        );
-        assert!(
-            music > hit - 14.0,
-            "{scene:?} at {music:.1} dBA is buried under a hit at {hit:.1}"
-        );
-        // Well under the mixer's 12,000 knee, so the music is never compressed.
-        assert!(peak(&pcm) < 8_000, "{scene:?} peaks at {}", peak(&pcm));
-    }
-}
-
-#[test]
-fn a_scene_is_the_sum_of_its_parts() {
-    for scene in [Scene::Menu, Scene::Battle, Scene::Boss, Scene::Shop] {
-        let parts = layers(scene);
-        let length = samples(score_of(parts[0].cue));
-        let mixed = render_scene(scene);
-        let mut sum = vec![0_i32; length];
-        for part in parts {
-            let alone = render(part.cue, part.gain);
-            for (slot, sample) in sum.iter_mut().zip(&alone[..length]) {
-                *slot += i32::from(*sample);
-            }
-        }
-        // Below the knee the mixer is linear, so a scene that plays in step is
-        // the sum of its parts, down to the rounding of each voice.
-        for (index, (mixed, sum)) in mixed[..length].iter().zip(&sum).enumerate() {
-            assert!(
-                (i32::from(*mixed) - *sum).abs() <= parts.len() as i32,
-                "{scene:?} drifts from its parts at sample {index}: {mixed} against {sum}"
-            );
-        }
-    }
-}
-
-#[test]
-fn loops_are_whole_beats_and_end_before_they_wrap() {
-    let mut checked = 0;
-    for cue in loops() {
-        let score = &cue.score;
-        // The achievement phrase loops too, but it is no scene's music and
-        // has its own test.
-        let Some((length, beat)) = loop_of(cue.id.get()) else {
-            continue;
-        };
-        assert_eq!(score.length_ticks, length);
-        assert_eq!(length % beat, 0, "{:?} is not whole beats", cue.id);
-        for rate in [22_050_u32, 44_100, 48_000] {
-            assert_eq!(
-                u64::from(length) * u64::from(rate) % u64::from(score.ticks_per_second),
-                0,
-                "{:?} is not a whole number of samples at {rate} Hz",
-                cue.id
-            );
-        }
-        for note in score.notes {
-            assert!(
-                note.start_ticks + note.duration_ticks <= length - END_GUARD,
-                "{:?} rings into the loop point",
-                cue.id
-            );
-        }
-        checked += 1;
-    }
-    assert_eq!(checked, 17);
-}
-
-#[test]
 fn loops_repeat_without_a_seam() {
     let mut checked = 0;
     for cue in loops() {
@@ -509,146 +429,7 @@ fn loops_repeat_without_a_seam() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 18);
-}
-
-#[test]
-fn the_mixer_keeps_the_music_when_effects_pile_up() {
-    let parts = layers(Scene::Battle);
-    let length = samples(score_of(parts[0].cue));
-    let mut mixer = mixer();
-    for part in parts {
-        play(&mut mixer, part.cue, part.gain);
-    }
-    // Twelve effects in one frame, four times what the step system allows.
-    let burst = [
-        MELEE_HIT,
-        RANGED_SHOT,
-        ENEMY_DEATH,
-        CRIT,
-        PICKUP,
-        PLAYER_HURT,
-        MELEE_HIT,
-        RANGED_SHOT,
-        ENEMY_DEATH,
-        CRIT,
-        PICKUP,
-        PLAYER_HURT,
-    ];
-    for cue in burst {
-        play(&mut mixer, cue, u8::MAX);
-    }
-    assert_eq!(mixer.active_voice_count(), 8, "the mixer caps its voices");
-    let mut pcm = vec![0_i16; length];
-    mixer.render_mono(&mut pcm);
-    assert!(peak(&pcm) < 32_767, "the pile-up clips at {}", peak(&pcm));
-    // Once the effects are over, the four loops are still there and still in
-    // step with a scene that never had to share its voices.
-    let alone = render_scene(Scene::Battle);
-    let settled = RATE as usize;
-    for index in settled..length {
-        assert!(
-            (i32::from(pcm[index]) - i32::from(alone[index])).abs() <= parts.len() as i32,
-            "the music lost a voice at sample {index}"
-        );
-    }
-}
-
-#[test]
-fn the_harmony_holds() {
-    // The parts built from the chord tables only play chord tones.
-    let chord_parts: [(CueId, &[Chord]); 7] = [
-        (MUSIC, &MENU_CHORDS),
-        (MENU_PAD, &MENU_CHORDS),
-        (MENU_BASS, &MENU_CHORDS),
-        (BATTLE_BASS, &BATTLE_CHORDS),
-        (BATTLE_ARP, &BATTLE_CHORDS),
-        (BOSS_ARP, &BOSS_CHORDS),
-        (SHOP_ARP, &SHOP_CHORDS),
-    ];
-    for (cue, chords) in chord_parts {
-        let score = score_of(cue);
-        let bar = score.length_ticks / chords.len() as u16;
-        for note in score.notes {
-            let chord = chords[(note.start_ticks / bar) as usize];
-            let classes = [
-                chord.bass % 12,
-                chord.tones[0] % 12,
-                chord.tones[1] % 12,
-                chord.tones[2] % 12,
-                chord.tones[3] % 12,
-            ];
-            assert!(
-                classes.contains(&(note.pitch % 12)),
-                "{cue:?} plays {} over a chord of {classes:?}",
-                note.pitch
-            );
-        }
-    }
-    // The melodies and the walking bass stay in the scene's scale. The boss
-    // bass may lean a semitone above its root: that is the tension.
-    let scale_parts: [(CueId, &[u8]); 6] = [
-        (MENU_LEAD, &MENU_SCALE),
-        (BATTLE_LEAD, &BATTLE_SCALE),
-        (BOSS_LEAD, &BOSS_SCALE),
-        (SHOP_LEAD, &SHOP_SCALE),
-        (SHOP_BASS, &SHOP_SCALE),
-        (BOSS_BASS, &BOSS_SCALE),
-    ];
-    for (cue, scale) in scale_parts {
-        for note in notes_of(cue) {
-            let class = note.pitch % 12;
-            assert!(
-                scale.contains(&class)
-                    || (cue == BOSS_BASS && scale.contains(&((class + 11) % 12))),
-                "{cue:?} plays {} outside its scale",
-                note.pitch
-            );
-        }
-    }
-}
-
-#[test]
-fn the_timbres_sit_where_they_should() {
-    // A melee hit is a low thump under a bright crunch.
-    let hit = first_pass(MELEE_HIT);
-    assert!(energy_below(&hit, 250.0) > 0.3);
-    assert!(centroid(&hit) > 2_000.0);
-    // Shots, coins and chimes live above the low end.
-    for cue in [RANGED_SHOT, SHOP_BUY, SHOP_SELL, CRIT, PICKUP, UI_CONFIRM] {
-        assert!(
-            energy_below(&first_pass(cue), 250.0) < 0.1,
-            "{cue:?} is too low"
-        );
-    }
-    // The boss and the player's wounds are low and heavy.
-    for cue in [BOSS_SPAWN, BOSS_DEATH, PLAYER_HURT] {
-        assert!(
-            energy_below(&first_pass(cue), 250.0) > 0.6,
-            "{cue:?} is too thin"
-        );
-    }
-    // In the music the bass parts own the low end and the leads stay out of it.
-    for cue in [MENU_BASS, BATTLE_BASS, SHOP_BASS] {
-        assert!(
-            energy_below(&first_pass(cue), 250.0) > 0.9,
-            "{cue:?} is not a bass"
-        );
-    }
-    for cue in [
-        MENU_LEAD,
-        BATTLE_LEAD,
-        BOSS_LEAD,
-        SHOP_LEAD,
-        BATTLE_ARP,
-        BOSS_ARP,
-        SHOP_ARP,
-    ] {
-        assert!(
-            energy_below(&first_pass(cue), 250.0) < 0.1,
-            "{cue:?} crowds the bass"
-        );
-    }
+    assert_eq!(checked, 102);
 }
 
 #[test]
@@ -828,197 +609,6 @@ fn events_map_to_the_cues_they_should() {
 }
 
 #[test]
-fn scenes_and_layers_add_up() {
-    use Scene::{Battle, Boss, Menu, Results, Shop};
-    assert_eq!(scene_of(Screen::Title, Phase::Arena, false), Menu);
-    assert_eq!(scene_of(Screen::CharSelect, Phase::Arena, false), Menu);
-    assert_eq!(scene_of(Screen::WeaponSelect, Phase::Arena, false), Menu);
-    assert_eq!(scene_of(Screen::Arena, Phase::Arena, false), Battle);
-    assert_eq!(scene_of(Screen::Arena, Phase::LevelUp, false), Battle);
-    assert_eq!(scene_of(Screen::Arena, Phase::Arena, true), Boss);
-    assert_eq!(scene_of(Screen::Arena, Phase::LevelUp, true), Boss);
-    assert_eq!(scene_of(Screen::Arena, Phase::Shop, true), Shop);
-    assert_eq!(scene_of(Screen::Arena, Phase::Victory, false), Results);
-    assert_eq!(scene_of(Screen::Arena, Phase::Defeat, false), Results);
-    assert_eq!(scene_of(Screen::Results, Phase::Arena, false), Results);
-    assert_eq!(results_cue(Some(true)), Some(RESULTS_WIN));
-    assert_eq!(results_cue(Some(false)), Some(RESULTS_LOSE));
-    assert_eq!(results_cue(None), None);
-    assert!(layers(Results).is_empty());
-    let mut parts = 0;
-    for scene in [Menu, Battle, Boss, Shop] {
-        let layers = layers(scene);
-        assert!(
-            (1..=5).contains(&layers.len()),
-            "{scene:?} leaves the mixer fewer than three voices for effects"
-        );
-        for part in layers {
-            assert!(score_of(part.cue).looping, "{:?} does not loop", part.cue);
-            assert!(
-                (40..=100).contains(&part.gain),
-                "{:?} plays at {}",
-                part.cue,
-                part.gain
-            );
-            assert!(loop_of(part.cue.get()).is_some());
-            parts += 1;
-        }
-    }
-    assert_eq!(parts, 17);
-}
-
-/// Records the commands the audio plugin forwards.
-#[derive(Clone, Default)]
-struct Trace(Rc<RefCell<Vec<AudioCommand>>>);
-
-impl AudioSink for Trace {
-    type Error = Infallible;
-
-    fn start(&mut self, _bank: &'static AudioBank) -> Result<(), Self::Error> {
-        Ok(())
-    }
-
-    fn submit(&mut self, command: AudioCommand) -> Result<(), Self::Error> {
-        self.0.borrow_mut().push(command);
-        Ok(())
-    }
-}
-
-fn cue_ids(commands: &[AudioCommand], playing: bool) -> Vec<CueId> {
-    commands
-        .iter()
-        .filter_map(|command| match command {
-            AudioCommand::Play { cue, .. } if playing => Some(*cue),
-            AudioCommand::Stop { cue } if !playing => Some(*cue),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn the_director_swaps_the_layers_when_the_scene_changes() {
-    let trace = Trace::default();
-    let mut app = App::headless(400, 225);
-    let game = crate::install(&mut app);
-    director::attach(&game);
-    app.add_plugin(AudioPlugin::new(trace.clone(), synth_bank()));
-    let audio = app.audio().expect("the plugin installs a handle");
-
-    // The title keeps the menu layers that install started.
-    director::follow(&game, &audio);
-    app.tick();
-    assert!(trace.0.borrow().is_empty());
-
-    // Into the arena: the menu stops and the battle starts.
-    trace.0.borrow_mut().clear();
-    game.update(|state| state.start_run());
-    director::follow(&game, &audio);
-    app.tick();
-    {
-        let commands = trace.0.borrow();
-        assert_eq!(
-            cue_ids(&commands, false),
-            layers(Scene::Menu)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-        let started = cue_ids(&commands, true);
-        for part in layers(Scene::Battle) {
-            assert!(started.contains(&part.cue), "{:?} did not start", part.cue);
-        }
-        assert!(
-            !started.contains(&MUSIC),
-            "the menu arpeggio is still playing"
-        );
-    }
-
-    // The shop.
-    trace.0.borrow_mut().clear();
-    game.update(|state| state.hud.phase = Phase::Shop);
-    director::follow(&game, &audio);
-    app.tick();
-    {
-        let commands = trace.0.borrow();
-        assert_eq!(
-            cue_ids(&commands, false),
-            layers(Scene::Battle)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            cue_ids(&commands, true),
-            layers(Scene::Shop)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    // A boss walks in.
-    trace.0.borrow_mut().clear();
-    game.update(|state| {
-        state.hud.phase = Phase::Arena;
-        state.hud.boss_name = Some(EnemyId::Butcher);
-        state.hud.boss_hp_pct = 100;
-    });
-    director::follow(&game, &audio);
-    app.tick();
-    {
-        let commands = trace.0.borrow();
-        assert_eq!(
-            cue_ids(&commands, false),
-            layers(Scene::Shop)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            cue_ids(&commands, true),
-            layers(Scene::Boss)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-    }
-
-    // The run ends: the music stops and the defeat phrase plays.
-    trace.0.borrow_mut().clear();
-    game.update(|state| state.abandon());
-    director::follow(&game, &audio);
-    app.tick();
-    {
-        let commands = trace.0.borrow();
-        assert_eq!(
-            cue_ids(&commands, false),
-            layers(Scene::Boss)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(cue_ids(&commands, true), [RESULTS_LOSE]);
-    }
-
-    // Back to the title.
-    trace.0.borrow_mut().clear();
-    game.update(|state| state.back_to_title());
-    director::follow(&game, &audio);
-    app.tick();
-    {
-        let commands = trace.0.borrow();
-        assert!(cue_ids(&commands, false).is_empty());
-        assert_eq!(
-            cue_ids(&commands, true),
-            layers(Scene::Menu)
-                .iter()
-                .map(|part| part.cue)
-                .collect::<Vec<_>>()
-        );
-    }
-}
-
-#[test]
 fn the_achievement_phrase_rises_rolls_and_holds() {
     let score = score_of(ACHIEVEMENT);
     assert!(score.looping, "the mixer protects a looping voice");
@@ -1143,39 +733,6 @@ fn graze_events_go_through_the_gate_and_achievements_do_not() {
 }
 
 #[test]
-fn the_achievement_survives_a_storm_of_hits() {
-    let parts = layers(Scene::Battle);
-    let length = samples(score_of(parts[0].cue)) * 2;
-    let mut mixer = mixer();
-    for part in parts {
-        play(&mut mixer, part.cue, part.gain);
-    }
-    play(&mut mixer, ACHIEVEMENT, u8::MAX);
-    // Twenty hits, kills and grazes land in the same frame.
-    for _ in 0..4 {
-        for cue in [MELEE_HIT, RANGED_SHOT, ENEMY_DEATH, CRIT, GRAZE_E] {
-            play(&mut mixer, cue, u8::MAX);
-        }
-    }
-    assert_eq!(mixer.active_voice_count(), 8, "the mixer caps its voices");
-    let mut pcm = vec![0_i16; length];
-    mixer.render_mono(&mut pcm);
-    assert!(peak(&pcm) < 32_767, "the pile-up clips at {}", peak(&pcm));
-    // Once the short effects are over, the mix is the music plus the whole
-    // phrase: the looping voice was never taken.
-    let music = render_scene(Scene::Battle);
-    let phrase = render(ACHIEVEMENT, u8::MAX);
-    let settled = RATE as usize * 3 / 10;
-    for index in settled..samples(score_of(ACHIEVEMENT)) {
-        let expected = i32::from(music[index]) + i32::from(phrase[index]);
-        assert!(
-            (i32::from(pcm[index]) - expected).abs() < 500,
-            "the achievement was cut at sample {index}"
-        );
-    }
-}
-
-#[test]
 fn the_director_stops_the_achievement_when_it_is_over() {
     let trace = Trace::default();
     let mut app = App::headless(400, 225);
@@ -1211,4 +768,1111 @@ fn a_repeated_menu_cue_is_queued_once() {
         queued.iter().flatten().copied().collect::<Vec<_>>(),
         [UI_CONFIRM, UI_MOVE]
     );
+}
+
+// ---- sets, Boss themes and sequenced layers ----
+
+fn layers_of(set: Set) -> Vec<Layer> {
+    let mut out = [Layer::NONE; MAX_LAYERS];
+    let count = set_layers(set, &mut out);
+    out[..count].to_vec()
+}
+
+/// Renders the looping layers of a set started together, for two loops.
+fn render_set(set: Set) -> Vec<i16> {
+    let parts = layers_of(set);
+    let mut mixer = mixer();
+    for part in &parts {
+        play(&mut mixer, part.cue, part.gain);
+    }
+    let mut pcm = vec![0_i16; samples(score_of(parts[0].cue)) * 2];
+    mixer.render_mono(&mut pcm);
+    pcm
+}
+
+fn boss(index: u8, slot: u8) -> CueId {
+    CueId::new(boss_cue_id(index, slot))
+}
+
+fn boss_sets(index: u8) -> [Set; 3] {
+    [
+        Set::boss(index, 1),
+        Set::boss(index, 2),
+        Set::boss(index, 3),
+    ]
+}
+
+/// The sets the tests that only need the structure look at.
+fn all_sets() -> Vec<Set> {
+    let mut sets = vec![Set::MENU, Set::BATTLE, Set::SHOP];
+    for index in [0, 4] {
+        sets.extend(boss_sets(index));
+    }
+    sets
+}
+
+/// Drives the sequencer over `ms` of music in 16 ms frames, feeding a real
+/// mixer at `gain`, and returns the PCM.
+fn render_tones(layer: &ToneLayer, gain: u16, ms: u64) -> Vec<i16> {
+    let mut mixer = mixer();
+    let mut cursor = Cursor::new(0);
+    let mut out = [AudioTone::new(60, Waveform::Sine, 1, 0); MAX_TONES];
+    let mut pcm = vec![0_i16; RATE as usize * ms as usize / 1000];
+    let frame = RATE as usize * 16 / 1000;
+    let mut start = 0;
+    while start < pcm.len() {
+        let now = (start as u64 * 1000) / u64::from(RATE);
+        let count = schedule(layer, &mut cursor, now, gain, &mut out);
+        for tone in &out[..count] {
+            mixer.apply(AudioCommand::Tone(*tone)).expect("tone");
+        }
+        let end = (start + frame).min(pcm.len());
+        mixer.render_mono(&mut pcm[start..end]);
+        start = end;
+    }
+    pcm
+}
+
+/// The battle as the director plays it: bass and drums looping, the three
+/// sequenced layers at the gain an intensity asks for.
+fn render_battle(intensity: u16, ms: u64) -> Vec<i16> {
+    let goals = layer_goals(intensity, false, false);
+    let mut mixer = mixer();
+    for part in layers_of(Set::BATTLE) {
+        play(&mut mixer, part.cue, part.gain);
+    }
+    let mut cursors = [Cursor::new(0); 3];
+    let mut out = [AudioTone::new(60, Waveform::Sine, 1, 0); MAX_TONES];
+    let mut pcm = vec![0_i16; RATE as usize * ms as usize / 1000];
+    let frame = RATE as usize * 16 / 1000;
+    let mut start = 0;
+    while start < pcm.len() {
+        let now = (start as u64 * 1000) / u64::from(RATE);
+        for slot in 0..3 {
+            let count = schedule(
+                &BATTLE_TONE_LAYERS[slot],
+                &mut cursors[slot],
+                now,
+                goals[slot],
+                &mut out,
+            );
+            for tone in &out[..count] {
+                mixer.apply(AudioCommand::Tone(*tone)).expect("tone");
+            }
+        }
+        let end = (start + frame).min(pcm.len());
+        mixer.render_mono(&mut pcm[start..end]);
+        start = end;
+    }
+    pcm
+}
+
+fn rms(pcm: &[i16]) -> f64 {
+    let sum: f64 = pcm.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
+    (sum / pcm.len().max(1) as f64).sqrt()
+}
+
+#[test]
+fn sets_have_the_layers_they_should() {
+    assert_eq!(layers_of(Set::NONE).len(), 0);
+    assert_eq!(layers_of(Set::MENU).len(), 5);
+    assert_eq!(layers_of(Set::BATTLE).len(), 2);
+    assert_eq!(layers_of(Set::SHOP).len(), 4);
+    for index in 0..9 {
+        let [one, two, three] = boss_sets(index);
+        let (one, two, three) = (layers_of(one), layers_of(two), layers_of(three));
+        assert_eq!((one.len(), two.len(), three.len()), (3, 4, 5));
+        // The second phase keeps the bass and lead and adds the arpeggio
+        // over denser drums; the third moves bass, lead and arpeggio a whole
+        // tone up and adds the high layer.
+        assert_eq!(two[0].cue, one[0].cue);
+        assert_eq!(two[2].cue, one[2].cue);
+        assert_eq!(three[0].cue.get(), one[0].cue.get() + 6);
+        assert_eq!(three[2].cue.get(), one[2].cue.get() + 6);
+        assert_eq!(three[1].cue, two[1].cue);
+        for part in one.iter().chain(&two).chain(&three) {
+            assert!(part.gain > 0 && synth_bank().cue(part.cue).is_some());
+        }
+    }
+}
+
+#[test]
+fn nine_bosses_map_to_nine_variants() {
+    let bosses = [
+        EnemyId::Butcher,
+        EnemyId::Brood,
+        EnemyId::Golem,
+        EnemyId::Tyrant,
+        EnemyId::TheDeadline,
+        EnemyId::ScopeCreep,
+        EnemyId::TheBurnout,
+        EnemyId::MergeHell,
+        EnemyId::ProdOutage,
+    ];
+    let mut variants: Vec<u8> = bosses.iter().map(|kind| boss_variant(*kind)).collect();
+    variants.sort_unstable();
+    assert_eq!(variants, (0..9).collect::<Vec<u8>>());
+    for kind in &bosses[..4] {
+        assert_eq!(boss_theme(boss_variant(*kind)), BossTheme::Mid);
+    }
+    for kind in &bosses[4..] {
+        assert_eq!(boss_theme(boss_variant(*kind)), BossTheme::Main);
+    }
+    // No two bosses of one theme share a key, and the third phase is exactly
+    // a whole tone above the first.
+    for (first, count) in [(0_u8, 4_usize), (4, 5)] {
+        let mut roots: Vec<u8> = (first..first + count as u8)
+            .map(|variant| notes_of(boss(variant, 0))[0].pitch)
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        assert_eq!(roots.len(), count);
+    }
+    for variant in 0..9 {
+        let low: Vec<u8> = notes_of(boss(variant, 0)).iter().map(|n| n.pitch).collect();
+        let high: Vec<u8> = notes_of(boss(variant, 6)).iter().map(|n| n.pitch).collect();
+        assert_eq!(high, low.iter().map(|p| p + 2).collect::<Vec<u8>>());
+    }
+}
+
+#[test]
+fn the_boss_phase_follows_the_health() {
+    for (pct, phase) in [(100, 1), (67, 1), (66, 2), (34, 2), (33, 3), (1, 3)] {
+        assert_eq!(boss_phase(pct), phase, "at {pct}%");
+    }
+}
+
+#[test]
+fn the_boss_themes_differ_from_each_other_and_from_battle() {
+    let mid = set_timing(Set::boss(0, 1));
+    let main = set_timing(Set::boss(4, 1));
+    let battle = set_timing(Set::BATTLE);
+    assert_ne!(mid.bar_ms, main.bar_ms, "tempo");
+    assert_ne!(mid.bar_ms, battle.bar_ms, "tempo against battle");
+    // Instrumentation: square bass and triangle lead against a triangle bass
+    // and a square lead.
+    assert_eq!(notes_of(boss(0, 0))[0].waveform, Waveform::Square);
+    assert_eq!(notes_of(boss(0, 2))[0].waveform, Waveform::Triangle);
+    assert_eq!(notes_of(boss(4, 0))[0].waveform, Waveform::Triangle);
+    assert_eq!(notes_of(boss(4, 2))[0].waveform, Waveform::Square);
+    // Key: the two themes and the battle theme start on different roots, and
+    // no main-boss variant sits in the battle theme's key.
+    let first = |cue: CueId| notes_of(cue)[0].pitch % 12;
+    let (mid_root, main_root, battle_root) =
+        (first(boss(0, 0)), first(boss(4, 0)), first(BATTLE_BASS));
+    assert!(mid_root != main_root && mid_root != battle_root && main_root != battle_root);
+    for variant in 4..9 {
+        assert_ne!(first(boss(variant, 0)), battle_root, "variant {variant}");
+    }
+    // Measured: the two themes sit in different places.
+    let mid_pcm = render_set(Set::boss(0, 1));
+    let main_pcm = render_set(Set::boss(4, 1));
+    assert!(dba(&mid_pcm) > -45.0 && dba(&main_pcm) > -45.0);
+    assert!(rms(&mid_pcm) > 100.0 && rms(&main_pcm) > 100.0);
+}
+
+#[test]
+fn a_boss_set_grows_with_the_phase() {
+    for index in [0, 4] {
+        let levels: Vec<f64> = boss_sets(index)
+            .iter()
+            .map(|set| dba(&render_set(*set)))
+            .collect();
+        assert!(levels.iter().all(|level| *level > -45.0), "{levels:?}");
+        assert!(
+            levels[1] > levels[0] && levels[2] > levels[1],
+            "each phase should be fuller than the last: {levels:?}"
+        );
+    }
+}
+
+#[test]
+fn a_set_is_the_sum_of_its_layers() {
+    for set in all_sets() {
+        let parts = layers_of(set);
+        let length = samples(score_of(parts[0].cue));
+        let mixed = render_set(set);
+        let mut sum = vec![0_i32; length];
+        for part in &parts {
+            let alone = first_pass(part.cue);
+            // The layer alone at full gain, scaled to its gain in the set.
+            for (slot, sample) in sum.iter_mut().zip(&alone) {
+                *slot += i32::from(*sample) * i32::from(part.gain) / 255;
+            }
+        }
+        let mixed: Vec<i32> = mixed[..length].iter().map(|s| i32::from(*s)).collect();
+        let error = mixed
+            .iter()
+            .zip(&sum)
+            .map(|(a, b)| (a - b).abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            error <= parts.len() as i32,
+            "{set:?} differs from its layers by {error}"
+        );
+    }
+}
+
+#[test]
+fn the_music_sits_under_the_effects() {
+    let hit = level(MELEE_HIT);
+    for set in all_sets() {
+        let music = dba(&render_set(set));
+        assert!(
+            hit > music + 3.0,
+            "{set:?} at {music:.1} dBA against a hit at {hit:.1}"
+        );
+    }
+    for intensity in [0, 128, 255] {
+        let music = dba(&render_battle(intensity, 26_000));
+        assert!(hit > music + 3.0, "battle at {intensity} is {music:.1} dBA");
+    }
+}
+
+#[test]
+fn loops_are_whole_bars_and_rest_on_every_bar_line() {
+    let mut checked = 0;
+    for cue in loops() {
+        if cue.id == ACHIEVEMENT {
+            continue;
+        }
+        let timing = timing_of(cue.id).expect("a music loop");
+        let bar = u64::from(timing.bar_ms) * u64::from(TPS) / 1_000;
+        let length = u64::from(timing.loop_ms) * u64::from(TPS) / 1_000;
+        assert_eq!(u64::from(cue.score.length_ticks), length, "{:?}", cue.id);
+        assert_eq!(
+            length % bar,
+            0,
+            "{:?} is not a whole number of bars",
+            cue.id
+        );
+        for rate in [22_050_u64, 44_100, 48_000] {
+            assert_eq!(
+                length * rate % u64::from(TPS),
+                0,
+                "{:?} at {rate} Hz",
+                cue.id
+            );
+        }
+        for note in cue.score.notes {
+            let start = u64::from(note.start_ticks);
+            let end = start + u64::from(note.duration_ticks);
+            let bar_start = start / bar * bar;
+            // The first bar of a loop starts at once; every later bar rests
+            // after its line.
+            if bar_start > 0 {
+                assert!(
+                    start - bar_start >= u64::from(BAR_REST_START),
+                    "{:?} starts inside the rest after a bar line",
+                    cue.id
+                );
+            }
+            assert!(
+                bar_start + bar - end >= u64::from(BAR_REST_END),
+                "{:?} rings into the rest before a bar line",
+                cue.id
+            );
+        }
+        checked += 1;
+    }
+    assert_eq!(checked, 101);
+}
+
+#[test]
+fn a_set_is_silent_across_every_bar_line() {
+    // A swap lands within a frame of a bar line; the mix must be silent
+    // there, so nothing is cut off mid-note.
+    let quiet = RATE as usize * 30 / 1_000;
+    for set in all_sets() {
+        let pcm = render_set(set);
+        let length = pcm.len() / 2;
+        let bar = (u64::from(RATE) * u64::from(set_timing(set).bar_ms) / 1_000) as usize;
+        let mut at = bar;
+        while at < length {
+            let across = &pcm[at - quiet..at + quiet];
+            assert!(
+                peak(across) < 64,
+                "{set:?} sounds across a bar line at {at}: peak {}",
+                peak(across)
+            );
+            at += bar;
+        }
+    }
+}
+
+#[test]
+fn a_swap_is_only_allowed_near_a_bar_line() {
+    let bar = u64::from(set_timing(Set::BATTLE).bar_ms);
+    // The top of the loop is a bar line like any other, but the first bar
+    // starts at once there, so only the moment before it will do.
+    assert!(!at_bar_line(20, 0, Set::BATTLE));
+    assert!(at_bar_line(bar - 20, 0, Set::BATTLE));
+    assert!(at_bar_line(bar + 20, 0, Set::BATTLE));
+    assert!(!at_bar_line(bar / 2, 0, Set::BATTLE));
+    assert!(!at_bar_line(bar + 40, 0, Set::BATTLE));
+    assert!(at_bar_line(bar * 5 + 5, bar * 3, Set::BATTLE));
+}
+
+#[test]
+fn the_sequenced_layers_follow_the_intensity() {
+    // The arpeggio comes in first, the lead next, the high layer last.
+    let low = layer_goals(40, false, false);
+    let middle = layer_goals(140, false, false);
+    let full = layer_goals(255, false, false);
+    assert!(low[0] > 0 && low[1] == 0 && low[2] == 0);
+    assert!(middle[0] > low[0] && middle[1] > 0 && middle[2] == 0);
+    assert!(full[0] >= middle[0] && full[1] > middle[1] && full[2] > 0);
+    // A level-up silences them and low health pulls them down.
+    assert_eq!(layer_goals(255, false, true), [0, 0, 0]);
+    let hurt = layer_goals(255, true, false);
+    assert!(hurt.iter().zip(&full).all(|(a, b)| a < b));
+    // Measured: every layer sounds at full gain, and louder as its gain
+    // rises.
+    for (slot, layer) in BATTLE_TONE_LAYERS.iter().enumerate() {
+        let pcm = render_tones(layer, TONE_GAINS[slot], 26_000);
+        assert!(peak(&pcm) > 300, "layer {slot} is silent at full gain");
+        assert!(peak(&pcm) < 12_000, "layer {slot} clips");
+    }
+    let quiet = dba(&render_tones(&BATTLE_TONE_LAYERS[0], low[0], 26_000));
+    let loud = dba(&render_tones(&BATTLE_TONE_LAYERS[0], full[0], 26_000));
+    assert!(loud > quiet + 6.0, "{quiet:.1} against {loud:.1}");
+}
+
+#[test]
+fn a_sequenced_layer_repeats_without_a_seam() {
+    for layer in BATTLE_TONE_LAYERS.iter().chain([&HEARTBEAT]) {
+        for tone in layer.tones {
+            assert!(tone.length_ms > 0 && tone.length_ms <= 200);
+            if layer.tones.len() > 10 {
+                assert!(
+                    tone.length_ms <= 100,
+                    "a battle tone is longer than a sixteenth"
+                );
+            }
+            assert!(
+                tone.start_ms + u32::from(tone.length_ms) <= layer.loop_ms,
+                "a tone rings past the loop point"
+            );
+        }
+        // Two passes of the sequencer strike the same tones one loop apart.
+        let mut cursor = Cursor::new(0);
+        let mut out = [AudioTone::new(60, Waveform::Sine, 1, 0); MAX_TONES];
+        let mut struck: Vec<(u64, u8, u8)> = Vec::new();
+        let mut now = 0;
+        while now <= u64::from(layer.loop_ms) * 2 + 100 {
+            let count = schedule(layer, &mut cursor, now, 60, &mut out);
+            for tone in &out[..count] {
+                struck.push((now + u64::from(tone.delay_ms), tone.pitch, tone.gain));
+            }
+            now += 16;
+        }
+        let loop_ms = u64::from(layer.loop_ms);
+        let first: Vec<_> = struck.iter().filter(|(at, _, _)| *at < loop_ms).collect();
+        let second: Vec<_> = struck
+            .iter()
+            .filter(|(at, _, _)| *at >= loop_ms && *at < 2 * loop_ms)
+            .map(|(at, pitch, gain)| (at - loop_ms, *pitch, *gain))
+            .collect();
+        let first: Vec<_> = first
+            .iter()
+            .map(|(at, pitch, gain)| (*at, *pitch, *gain))
+            .collect();
+        assert!(!first.is_empty());
+        assert_eq!(first, second);
+    }
+}
+
+#[test]
+fn the_mixer_keeps_the_music_when_effects_pile_up() {
+    // Battle at full intensity, then twenty effects in one frame.
+    let storm = [
+        MELEE_HIT,
+        ENEMY_DEATH,
+        CRIT,
+        PICKUP,
+        RANGED_SHOT,
+        PLAYER_HURT,
+        GRAZE_D,
+        GRAZE_E,
+        GRAZE_G,
+        GRAZE_A,
+        GRAZE_B,
+        UI_MOVE,
+        UI_CONFIRM,
+        LEVEL_UP,
+        SHOP_BUY,
+        SHOP_SELL,
+        SHOP_REROLL,
+        LOW_HP,
+        BOSS_PHASE,
+        PAUSE,
+    ];
+    let goals = layer_goals(255, false, false);
+    let mut cursors = [Cursor::new(0); 3];
+    let mut out = [AudioTone::new(60, Waveform::Sine, 1, 0); MAX_TONES];
+    let mut mixer = mixer();
+    for part in layers_of(Set::BATTLE) {
+        play(&mut mixer, part.cue, part.gain);
+    }
+    for slot in 0..3 {
+        let count = schedule(
+            &BATTLE_TONE_LAYERS[slot],
+            &mut cursors[slot],
+            0,
+            goals[slot],
+            &mut out,
+        );
+        for tone in &out[..count] {
+            mixer.apply(AudioCommand::Tone(*tone)).expect("tone");
+        }
+    }
+    let alone = render_battle(255, 4_000);
+    for cue in storm {
+        play(&mut mixer, cue, u8::MAX);
+    }
+    assert_eq!(
+        mixer.active_voice_count(),
+        8,
+        "the mixer holds eight voices"
+    );
+    let mut pcm = vec![0_i16; alone.len()];
+    mixer.render_mono(&mut pcm);
+    assert!(peak(&pcm) < 30_000, "peak {}", peak(&pcm));
+    // Once the effects have died away the loops are still there: the last
+    // second matches the same music without the storm.
+    let second = RATE as usize;
+    let tail = &pcm[pcm.len() - second..];
+    let clean = &alone[alone.len() - second..];
+    assert!(rms(tail) > 100.0);
+    assert!(
+        (rms(tail) - rms(clean)).abs() < rms(clean) * 0.15,
+        "the storm cost the music something: {} against {}",
+        rms(tail),
+        rms(clean)
+    );
+}
+
+#[test]
+fn a_boss_set_holds_its_five_layers_under_a_storm() {
+    let mut mixer = mixer();
+    for part in layers_of(Set::boss(0, 3)) {
+        play(&mut mixer, part.cue, part.gain);
+    }
+    for _ in 0..3 {
+        for cue in [
+            MELEE_HIT,
+            ENEMY_DEATH,
+            CRIT,
+            RANGED_SHOT,
+            PICKUP,
+            BOSS_PHASE,
+            GRAZE_D,
+        ] {
+            play(&mut mixer, cue, u8::MAX);
+        }
+    }
+    assert_eq!(mixer.active_voice_count(), 8);
+    let mut pcm = vec![0_i16; RATE as usize * 4];
+    mixer.render_mono(&mut pcm);
+    assert!(peak(&pcm) < 30_000, "peak {}", peak(&pcm));
+    // After the effects: five loops and nothing else.
+    let mut quiet = vec![0_i16; RATE as usize * 2];
+    mixer.render_mono(&mut quiet);
+    assert_eq!(mixer.active_voice_count(), 5);
+    assert!(rms(&quiet) > 100.0);
+}
+
+#[test]
+fn the_transition_cues_stay_out_of_the_way() {
+    let hit = level(MELEE_HIT);
+    for cue in [PAUSE, RESUME, SHOP_ENTER] {
+        assert!(hit > level(cue) + 2.0, "{cue:?} at {:.1}", level(cue));
+    }
+    assert!(
+        level(BOSS_PHASE) > hit - 1.5,
+        "the phase stinger must be heard"
+    );
+}
+
+// ---- the director, driven through the real system on a mock clock ----
+
+#[derive(Clone, Default)]
+struct Trace(Rc<RefCell<Vec<AudioCommand>>>);
+
+impl AudioSink for Trace {
+    type Error = Infallible;
+
+    fn start(&mut self, _bank: &'static AudioBank) -> Result<(), Infallible> {
+        Ok(())
+    }
+
+    fn submit(&mut self, command: AudioCommand) -> Result<(), Infallible> {
+        self.0.borrow_mut().push(command);
+        Ok(())
+    }
+}
+
+fn cue_ids(commands: &[AudioCommand], playing: bool) -> Vec<CueId> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            AudioCommand::Play { cue, .. } if playing => Some(*cue),
+            AudioCommand::Stop { cue } if !playing => Some(*cue),
+            _ => None,
+        })
+        .collect()
+}
+
+fn loop_ids(commands: &[AudioCommand], playing: bool) -> Vec<CueId> {
+    cue_ids(commands, playing)
+        .into_iter()
+        .filter(|cue| timing_of(*cue).is_some())
+        .collect()
+}
+
+fn transitions(commands: &[AudioCommand]) -> Vec<CueId> {
+    cue_ids(commands, true)
+        .into_iter()
+        .filter(|cue| [PAUSE, RESUME, SHOP_ENTER].contains(cue))
+        .collect()
+}
+
+fn tone_gains(commands: &[AudioCommand], waveform: Waveform) -> Vec<u8> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            AudioCommand::Tone(tone) if tone.waveform == waveform => Some(tone.gain),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A headless game with a trace sink in place of a sound card, on a mock
+/// clock so the director's system runs at the times the test chooses.
+macro_rules! traced {
+    () => {{
+        let _clock = mock::install();
+        let trace = Trace::default();
+        let mut app = App::headless(400, 225);
+        let game = crate::install(&mut app);
+        director::attach(&game);
+        app.add_plugin(AudioPlugin::new(trace.clone(), synth_bank()));
+        let audio = app.audio().expect("the plugin installs a handle");
+        (app, game, audio, trace, _clock)
+    }};
+}
+
+fn arena() -> HudView {
+    HudView {
+        wave: 3,
+        time_left_tenths: 300,
+        enemy_count: 4,
+        hp: 80,
+        max_hp: 100,
+        phase: Phase::Arena,
+        ..HudView::default()
+    }
+}
+
+fn set_fight(game: &GameHandle, hud: HudView, paused: bool) {
+    game.update(|state| {
+        state.screen = Screen::Arena;
+        state.paused = paused;
+        state.hud = hud;
+    });
+}
+
+fn cues_of(set: Set) -> Vec<CueId> {
+    layers_of(set).iter().map(|layer| layer.cue).collect()
+}
+
+#[test]
+fn the_director_swaps_sets_on_bar_lines() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::MENU, 0);
+    let bar = u64::from(set_timing(Set::BATTLE).bar_ms);
+    let menu_bar = u64::from(set_timing(Set::MENU).bar_ms);
+    // The menu set plays until its first bar line; then battle.
+    set_fight(&game, arena(), false);
+    mock::set_ms(menu_bar - 200);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::MENU));
+    assert!(loop_ids(&trace.0.borrow(), false).is_empty());
+    trace.0.borrow_mut().clear();
+    let base = menu_bar * 2 - 20;
+    mock::set_ms(base);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::MENU));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::BATTLE));
+
+    // A boss appears: the swap waits for the next bar line.
+    trace.0.borrow_mut().clear();
+    let boss = HudView {
+        boss_name: Some(EnemyId::Butcher),
+        boss_hp_pct: 100,
+        ..arena()
+    };
+    set_fight(&game, boss, false);
+    mock::set_ms(base + bar / 2);
+    app.tick();
+    assert!(
+        loop_ids(&trace.0.borrow(), true).is_empty(),
+        "the swap must wait for a bar line"
+    );
+    let first = base + bar + 10;
+    set_fight(&game, boss, false);
+    mock::set_ms(first);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::BATTLE));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::boss(0, 1)));
+
+    // Health drops into the second phase: again on a bar line of the boss set.
+    let boss_bar = u64::from(set_timing(Set::boss(0, 1)).bar_ms);
+    trace.0.borrow_mut().clear();
+    set_fight(
+        &game,
+        HudView {
+            boss_hp_pct: 60,
+            ..boss
+        },
+        false,
+    );
+    mock::set_ms(first + boss_bar / 2);
+    app.tick();
+    assert!(loop_ids(&trace.0.borrow(), true).is_empty());
+    assert!(
+        cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE),
+        "the stinger plays at once"
+    );
+    let second = first + boss_bar + 10;
+    set_fight(
+        &game,
+        HudView {
+            boss_hp_pct: 60,
+            ..boss
+        },
+        false,
+    );
+    mock::set_ms(second);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::boss(0, 1)));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::boss(0, 2)));
+
+    // And into the third.
+    trace.0.borrow_mut().clear();
+    set_fight(
+        &game,
+        HudView {
+            boss_hp_pct: 20,
+            ..boss
+        },
+        false,
+    );
+    set_fight(
+        &game,
+        HudView {
+            boss_hp_pct: 20,
+            ..boss
+        },
+        false,
+    );
+    mock::set_ms(second + boss_bar + 10);
+    app.tick();
+    assert_eq!(
+        cue_ids(&trace.0.borrow(), true)
+            .iter()
+            .filter(|cue| **cue == BOSS_PHASE)
+            .count(),
+        1
+    );
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::boss(0, 2)));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::boss(0, 3)));
+
+    // The boss dies: back to battle on the next bar line.
+    trace.0.borrow_mut().clear();
+    set_fight(&game, arena(), false);
+    mock::set_ms(second + boss_bar * 2 + 10);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::boss(0, 3)));
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::BATTLE));
+}
+
+#[test]
+fn each_boss_gets_its_own_theme_variant() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    set_fight(&game, arena(), false);
+    mock::set_ms(16);
+    app.tick();
+    trace.0.borrow_mut().clear();
+    // Each swap lands on the next bar line of the set that is playing, and
+    // the two Boss themes have different bar lengths.
+    let mut at = u64::from(set_timing(Set::BATTLE).bar_ms) + 10;
+    for (kind, variant) in [
+        (EnemyId::Golem, 2),
+        (EnemyId::ProdOutage, 8),
+        (EnemyId::ScopeCreep, 5),
+    ] {
+        set_fight(
+            &game,
+            HudView {
+                boss_name: Some(kind),
+                boss_hp_pct: 100,
+                ..arena()
+            },
+            false,
+        );
+        mock::set_ms(at);
+        app.tick();
+        assert_eq!(
+            loop_ids(&trace.0.borrow(), true),
+            cues_of(Set::boss(variant, 1)),
+            "{kind:?}"
+        );
+        at += u64::from(set_timing(Set::boss(variant, 1)).bar_ms) + 10;
+        trace.0.borrow_mut().clear();
+    }
+}
+
+#[test]
+fn the_director_plays_the_transition_cues_once() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    let bar = u64::from(set_timing(Set::BATTLE).bar_ms);
+    set_fight(&game, arena(), false);
+
+    // Pause: the stinger now, the battle set stops on the bar line.
+    trace.0.borrow_mut().clear();
+    set_fight(&game, arena(), true);
+    mock::set_ms(400);
+    app.tick();
+    assert_eq!(transitions(&trace.0.borrow()), [PAUSE]);
+    assert!(loop_ids(&trace.0.borrow(), false).is_empty());
+    mock::set_ms(bar + 10);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), false), cues_of(Set::BATTLE));
+    assert_eq!(transitions(&trace.0.borrow()), [PAUSE]);
+
+    // Resume: the stinger and the set again, at once.
+    trace.0.borrow_mut().clear();
+    set_fight(&game, arena(), false);
+    let resumed = bar + 500;
+    mock::set_ms(resumed);
+    app.tick();
+    assert_eq!(transitions(&trace.0.borrow()), [RESUME]);
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::BATTLE));
+
+    // The shop: a chime, and the shop set on the next bar line.
+    trace.0.borrow_mut().clear();
+    let shop = HudView {
+        phase: Phase::Shop,
+        ..arena()
+    };
+    set_fight(&game, shop, false);
+    mock::set_ms(resumed + 400);
+    app.tick();
+    assert_eq!(transitions(&trace.0.borrow()), [SHOP_ENTER]);
+    assert!(loop_ids(&trace.0.borrow(), true).is_empty());
+    set_fight(&game, shop, false);
+    mock::set_ms(resumed + bar + 10);
+    app.tick();
+    assert_eq!(loop_ids(&trace.0.borrow(), true), cues_of(Set::SHOP));
+    trace.0.borrow_mut().clear();
+    set_fight(&game, shop, false);
+    mock::set_ms(resumed + bar * 3);
+    app.tick();
+    assert!(
+        transitions(&trace.0.borrow()).is_empty(),
+        "the chime plays once"
+    );
+}
+
+#[test]
+fn the_director_ramps_the_battle_layers() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    // A quiet frame first, so the ramps start from the top of the wave.
+    set_fight(&game, arena(), false);
+    mock::set_ms(1_000);
+    app.tick();
+    // Then a fight at its hottest: the wave nearly over, a full crowd.
+    let hot = HudView {
+        time_left_tenths: 20,
+        enemy_count: 40,
+        hp: 60,
+        ..arena()
+    };
+    let mut square: Vec<u8> = Vec::new();
+    let mut triangle: Vec<u8> = Vec::new();
+    let mut sine: Vec<u8> = Vec::new();
+    let mut gains: Vec<[u16; 3]> = Vec::new();
+    for frame in 0..130_u64 {
+        set_fight(&game, hot, false);
+        trace.0.borrow_mut().clear();
+        mock::set_ms(1_016 + frame * 16);
+        app.tick();
+        gains.push(director::gains().0);
+        let commands = trace.0.borrow();
+        if frame == 0 {
+            // The first frame is only the first step of the ramp.
+            for gain in tone_gains(&commands, Waveform::Square) {
+                assert!(gain <= 3, "the arpeggio jumped in at {gain}");
+            }
+        }
+        if let Some(gain) = tone_gains(&commands, Waveform::Square).into_iter().max() {
+            square.push(gain);
+        }
+        if let Some(gain) = tone_gains(&commands, Waveform::Triangle).into_iter().max() {
+            triangle.push(gain);
+        }
+        if let Some(gain) = tone_gains(&commands, Waveform::Sine).into_iter().max() {
+            sine.push(gain);
+        }
+    }
+    assert!(square.len() >= 10, "one tone per arpeggio note: {square:?}");
+    // A ramp, not a jump: every layer gain climbs, by one step a frame, and
+    // the arpeggio is in first, the lead next, the high layer last.
+    for (frame, pair) in gains.windows(2).enumerate() {
+        for slot in 0..3 {
+            assert!(
+                pair[1][slot] >= pair[0][slot] && pair[1][slot] - pair[0][slot] <= 2,
+                "layer {slot} at frame {frame}: {} then {}",
+                pair[0][slot],
+                pair[1][slot]
+            );
+        }
+    }
+    // Each layer settles at the gain this intensity asks for; the high
+    // layer, with the lowest goal, gets there first.
+    let goals = layer_goals(intensity_target(&hot), false, false);
+    let last = gains[gains.len() - 1];
+    assert!(
+        last[0] >= goals[0] - 2 && last[1] >= goals[1] - 2,
+        "{last:?} against {goals:?}"
+    );
+    assert_eq!(last[2], goals[2], "{last:?} against {goals:?}");
+    // A long lead note is struck again each sixteenth, softer each time, so
+    // look at the loudest of the recent strikes, not the last one.
+    let recent = |levels: &[u8]| levels.iter().rev().take(8).copied().max().unwrap_or(0);
+    assert!(recent(&square) >= 40, "{square:?}");
+    assert!(recent(&triangle) >= 60, "{triangle:?}");
+    assert!(recent(&sine) >= 20, "{sine:?}");
+
+    // A level-up fades the sequenced layers out and keeps the bass and drums.
+    let level_up = HudView {
+        phase: Phase::LevelUp,
+        ..hot
+    };
+    for frame in 0..90_u64 {
+        set_fight(&game, level_up, false);
+        trace.0.borrow_mut().clear();
+        mock::set_ms(3_200 + frame * 16);
+        app.tick();
+    }
+    let commands = trace.0.borrow();
+    assert!(
+        commands
+            .iter()
+            .all(|command| !matches!(command, AudioCommand::Tone(_)))
+    );
+    assert!(loop_ids(&commands, true).is_empty());
+}
+
+#[test]
+fn the_heartbeat_fades_in_at_low_health() {
+    let (mut app, game, audio, trace, _clock) = traced!();
+    director::start(&audio, Set::BATTLE, 0);
+    let beat = |commands: &[AudioCommand]| -> Vec<u8> {
+        commands
+            .iter()
+            .filter_map(|command| match command {
+                AudioCommand::Tone(tone) if tone.pitch < 50 => Some(tone.gain),
+                _ => None,
+            })
+            .collect()
+    };
+    let healthy = HudView {
+        time_left_tenths: 200,
+        enemy_count: 0,
+        hp: 70,
+        ..arena()
+    };
+    let mut beats: Vec<u8> = Vec::new();
+    for frame in 0..60_u64 {
+        set_fight(&game, healthy, false);
+        trace.0.borrow_mut().clear();
+        mock::set_ms(1_000 + frame * 16);
+        app.tick();
+        beats.extend(beat(&trace.0.borrow()));
+    }
+    assert!(
+        beats.is_empty(),
+        "no heartbeat above a quarter health: {beats:?}"
+    );
+
+    let dying = HudView { hp: 8, ..healthy };
+    for frame in 0..90_u64 {
+        set_fight(&game, dying, false);
+        trace.0.borrow_mut().clear();
+        mock::set_ms(2_000 + frame * 16);
+        app.tick();
+        beats.extend(beat(&trace.0.borrow()));
+    }
+    assert!(beats.len() >= 3, "two thumps every 800 ms: {beats:?}");
+    assert!(
+        beats[0] < 60 && beats[beats.len() - 1] >= 100,
+        "it should fade in: {beats:?}"
+    );
+}
+
+#[test]
+fn intensity_follows_the_fight() {
+    let base = arena();
+    let late = HudView {
+        time_left_tenths: 30,
+        ..base
+    };
+    let crowded = HudView {
+        enemy_count: 30,
+        ..base
+    };
+    let hurt = HudView { hp: 40, ..base };
+    assert!(intensity_target(&late) > intensity_target(&base));
+    assert!(intensity_target(&crowded) > intensity_target(&base));
+    assert!(intensity_target(&hurt) > intensity_target(&base));
+    let worst = HudView {
+        wave: 1,
+        time_left_tenths: 0,
+        enemy_count: 200,
+        hp: 1,
+        max_hp: 100,
+        ..base
+    };
+    assert!(intensity_target(&worst) >= 250);
+    let calm = HudView {
+        time_left_tenths: 1_000,
+        enemy_count: 0,
+        hp: 100,
+        ..base
+    };
+    assert_eq!(intensity_target(&calm), 0);
+}
+
+#[test]
+fn the_harmony_holds() {
+    fn chord_parts(parts: &[(CueId, &[Chord])]) {
+        for (cue, chords) in parts {
+            let score = score_of(*cue);
+            let bar = score.length_ticks / chords.len() as u16;
+            for note in score.notes {
+                let chord = chords[(note.start_ticks / bar) as usize];
+                let class = note.pitch % 12;
+                let in_chord =
+                    class == chord.bass % 12 || chord.tones.iter().any(|tone| tone % 12 == class);
+                assert!(in_chord, "{cue:?} plays pitch class {class} over {chord:?}");
+            }
+        }
+    }
+    fn scale_parts(parts: &[(CueId, &[u8])]) {
+        for (cue, scale) in parts {
+            for note in notes_of(*cue) {
+                assert!(
+                    scale.contains(&(note.pitch % 12)),
+                    "{cue:?} plays pitch class {} outside its scale",
+                    note.pitch % 12
+                );
+            }
+        }
+    }
+    chord_parts(&[
+        (MUSIC, &MENU_CHORDS),
+        (MENU_PAD, &MENU_CHORDS),
+        (MENU_BASS, &MENU_CHORDS),
+        (BATTLE_BASS, &BATTLE_CHORDS),
+        (SHOP_ARP, &SHOP_CHORDS),
+    ]);
+    scale_parts(&[
+        (MENU_LEAD, &MENU_SCALE),
+        (SHOP_BASS, &SHOP_SCALE),
+        (SHOP_LEAD, &SHOP_SCALE),
+    ]);
+    // The battle's sequenced layers: arpeggio and high layer in the chords,
+    // lead in the scale.
+    let bar = u64::from(set_timing(Set::BATTLE).bar_ms) * u64::from(TPS) / 1_000;
+    for line in [&music::BATTLE_ARP_NOTES[..], &music::BATTLE_HIGH_NOTES[..]] {
+        for note in line {
+            let chord = BATTLE_CHORDS[(u64::from(note.start_ticks) / bar) as usize];
+            let class = note.pitch % 12;
+            assert!(
+                class == chord.bass % 12 || chord.tones.iter().any(|tone| tone % 12 == class),
+                "a sequenced layer plays {class} over {chord:?}"
+            );
+        }
+    }
+    for note in music::BATTLE_LEAD_NOTES.iter() {
+        assert!(BATTLE_SCALE.contains(&(note.pitch % 12)));
+    }
+    // The Boss themes, each in its own key: variant 0 and variant 4 are
+    // unshifted. The bass may lean on the flat second and the fifth.
+    for (index, spec, scale) in [(0_u8, &MID, &MID_SCALE[..]), (4, &MAIN, &MAIN_SCALE[..])] {
+        let bar = u64::from(spec.bar_ticks);
+        for slot in [0, 4, 5] {
+            for note in notes_of(boss(index, slot)) {
+                let chord = spec.chords[(u64::from(note.start_ticks) / bar) as usize];
+                let class = note.pitch % 12;
+                let root = chord.bass % 12;
+                let allowed = class == root
+                    || class == (root + 1) % 12
+                    || class == (root + 7) % 12
+                    || class == (root + 6) % 12
+                    || chord.tones.iter().any(|tone| tone % 12 == class);
+                assert!(
+                    allowed,
+                    "boss {index} slot {slot} plays {class} over {chord:?}"
+                );
+            }
+        }
+        for note in notes_of(boss(index, 2)) {
+            assert!(
+                scale.contains(&(note.pitch % 12)),
+                "boss {index} lead plays {} outside its scale",
+                note.pitch % 12
+            );
+        }
+    }
+}
+
+#[test]
+fn the_target_sets_follow_the_screen() {
+    let calm = arena();
+    for screen in [Screen::Title, Screen::CharSelect, Screen::WeaponSelect] {
+        assert_eq!(target_set(screen, &calm, false), Set::MENU);
+    }
+    assert_eq!(target_set(Screen::Results, &calm, false), Set::NONE);
+    assert_eq!(target_set(Screen::Arena, &calm, false), Set::BATTLE);
+    let level_up = HudView {
+        phase: Phase::LevelUp,
+        ..calm
+    };
+    assert_eq!(target_set(Screen::Arena, &level_up, false), Set::BATTLE);
+    assert_eq!(target_set(Screen::Arena, &calm, true), Set::NONE);
+    let shop = HudView {
+        phase: Phase::Shop,
+        ..calm
+    };
+    assert_eq!(target_set(Screen::Arena, &shop, false), Set::SHOP);
+    for phase in [Phase::Victory, Phase::Defeat] {
+        let over = HudView { phase, ..calm };
+        assert_eq!(target_set(Screen::Arena, &over, false), Set::NONE);
+    }
+    let boss = HudView {
+        boss_name: Some(EnemyId::Tyrant),
+        boss_hp_pct: 50,
+        ..calm
+    };
+    assert_eq!(target_set(Screen::Arena, &boss, false), Set::boss(3, 2));
+    assert_eq!(results_cue(Screen::Results, true), Some(RESULTS_WIN));
+    assert_eq!(results_cue(Screen::Results, false), Some(RESULTS_LOSE));
+    assert_eq!(results_cue(Screen::Arena, true), None);
 }

@@ -13,9 +13,13 @@ pub(super) const MS: u16 = 1_000;
 /// ticks and every loop length below is a whole number of samples at 22.05,
 /// 44.1 and 48 kHz.
 pub(super) const TPS: u16 = 1_200;
-/// Ticks a looping part keeps free before the loop point, so the last release
-/// (25 ms) finishes instead of being cut by the wrap.
-pub(super) const END_GUARD: u16 = 40;
+/// Ticks every bar keeps free after its line before the first note, and
+/// before the next line after the last one. A set of layers can then be
+/// stopped and another started on a bar line without a click, however the
+/// frame timing falls, and no tail rings into the next bar. The first bar of
+/// a loop starts at once, so a loop sounds from its first sample.
+pub(super) const BAR_REST_START: u16 = 40;
+pub(super) const BAR_REST_END: u16 = 40;
 
 /// Shorthand for one note.
 pub(super) const fn note(
@@ -29,7 +33,7 @@ pub(super) const fn note(
 }
 
 /// One chord: the bass root and four voicing tones from low to high.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct Chord {
     pub bass: u8,
     pub tones: [u8; 4],
@@ -69,6 +73,37 @@ const fn pitch(chord: Chord, index: u16) -> u8 {
         chord.tones[slot as usize]
     };
     (base as i16 + (octave as i16 - 2) * 12 + semitones as i16 - 2) as u8
+}
+
+/// A chord table moved up by `offset` semitones.
+pub(super) const fn shifted(chords: &[Chord; 16], offset: u8) -> [Chord; 16] {
+    let mut out = *chords;
+    let mut bar = 0;
+    while bar < 16 {
+        out[bar].bass += offset;
+        let mut slot = 0;
+        while slot < 4 {
+            out[bar].tones[slot] += offset;
+            slot += 1;
+        }
+        bar += 1;
+    }
+    out
+}
+
+/// A melody moved up by `offset` semitones.
+pub(super) const fn shifted_melody<const N: usize>(
+    events: &[(u16, u16, u8)],
+    offset: u8,
+) -> [(u16, u16, u8); N] {
+    let mut out = [(0, 0, 0); N];
+    let mut i = 0;
+    while i < N {
+        let (start, length, pitch) = events[i];
+        out[i] = (start, length, pitch + offset);
+        i += 1;
+    }
+    out
 }
 
 /// Notes a step grid sounds over the whole loop.
@@ -117,8 +152,8 @@ pub(super) const fn chord_line<const N: usize>(
     let mut bar = 0;
     while bar < bars {
         let pattern = patterns[kinds[bar] as usize];
-        let bar_start = bar as u16 * bar_ticks;
-        let bar_end = bar_start + bar_ticks;
+        let bar_start = bar as u16 * bar_ticks + if bar == 0 { 0 } else { BAR_REST_START };
+        let bar_end = (bar as u16 + 1) * bar_ticks - BAR_REST_END;
         let mut step = 0;
         while step < pattern.len() {
             let index = pattern[step];
@@ -131,8 +166,6 @@ pub(super) const fn chord_line<const N: usize>(
                 }
                 let limit = if next < pattern.len() {
                     bar_start + next as u16 * step_ticks + if next % 2 == 1 { swing } else { 0 }
-                } else if bar + 1 == bars {
-                    bar_end - END_GUARD
                 } else {
                     bar_end
                 };
@@ -168,25 +201,37 @@ pub(super) const fn chord_line<const N: usize>(
 pub(super) const fn melody_line<const N: usize>(
     events: &[(u16, u16, u8)],
     step_ticks: u16,
-    loop_ticks: u16,
+    bar_ticks: u16,
     velocity: u8,
     accent: u8,
     waveform: Waveform,
 ) -> [NoteEvent; N] {
     assert!(events.len() == N, "melody_line: note count mismatch");
-    let limit = loop_ticks - END_GUARD;
+    let steps_per_bar = bar_ticks / step_ticks;
     let mut out = [note(0, 1, 60, 1, Waveform::Sine); N];
     let mut i = 0;
     while i < events.len() {
         let (start_step, length, pitch) = events[i];
-        let start = start_step * step_ticks;
-        let mut end = start + length * step_ticks;
-        if i + 1 < events.len() {
-            let next = events[i + 1].0 * step_ticks;
-            assert!(next >= end, "melody_line: overlapping events");
+        let start = start_step * step_ticks
+            + if start_step < steps_per_bar {
+                0
+            } else {
+                BAR_REST_START
+            };
+        let mut end = start_step * step_ticks + length * step_ticks;
+        let bar_end = (start_step / steps_per_bar + 1) * bar_ticks - BAR_REST_END;
+        if end > bar_end {
+            end = bar_end;
         }
-        if end > limit {
-            end = limit;
+        if i + 1 < events.len() {
+            let next_step = events[i + 1].0;
+            let next = next_step * step_ticks
+                + if next_step < steps_per_bar {
+                    0
+                } else {
+                    BAR_REST_START
+                };
+            assert!(next >= end, "melody_line: overlapping events");
         }
         let velocity = if start_step % 16 == 0 {
             velocity + accent
@@ -264,17 +309,16 @@ pub(super) const fn drum_line<const N: usize>(
     let mut bar = 0;
     while bar < bars {
         let pattern = patterns[kinds[bar] as usize];
-        let bar_start = bar as u16 * bar_ticks;
+        let bar_start = bar as u16 * bar_ticks + if bar == 0 { 0 } else { BAR_REST_START };
+        let bar_end = (bar as u16 + 1) * bar_ticks - BAR_REST_END;
         let mut i = 0;
         while i < pattern.len() {
             let current = pattern[i];
             let start = bar_start + current.step * step_ticks;
             let limit = if i + 1 < pattern.len() {
                 bar_start + pattern[i + 1].step * step_ticks
-            } else if bar + 1 == bars {
-                bar_start + bar_ticks - END_GUARD
             } else {
-                bar_start + bar_ticks
+                bar_end
             };
             let room = limit - start;
             let velocity = current.velocity - ((bar + current.step as usize) % 3) as u8;
@@ -325,5 +369,73 @@ pub(super) const fn drum_line<const N: usize>(
         bar += 1;
     }
     assert!(count == N, "drum_line: note count mismatch");
+    out
+}
+
+/// One note of a dynamic layer, played as a tone whose gain the director sets
+/// when it schedules it.
+#[derive(Clone, Copy)]
+pub(super) struct ToneEvent {
+    pub start_ms: u32,
+    pub length_ms: u16,
+    pub pitch: u8,
+    pub velocity: u8,
+    pub waveform: Waveform,
+}
+
+/// Tones a note line becomes when no tone may last longer than `max_ms`.
+pub(super) const fn tone_count(notes: &[NoteEvent], max_ms: u16) -> usize {
+    let mut count = 0;
+    let mut i = 0;
+    while i < notes.len() {
+        let total = notes[i].duration_ticks as u32 * 1_000 / TPS as u32;
+        count += total.div_ceil(max_ms as u32) as usize;
+        i += 1;
+    }
+    count
+}
+
+/// Splits a note line into tones of at most `max_ms`. A long note is struck
+/// again every `max_ms`, each strike a little softer than the last, so the
+/// line keeps its shape while every tone stays short enough to be dropped
+/// without a click when the mixer needs a voice.
+pub(super) const fn tone_line<const N: usize>(notes: &[NoteEvent], max_ms: u16) -> [ToneEvent; N] {
+    let quiet = ToneEvent {
+        start_ms: 0,
+        length_ms: 1,
+        pitch: 60,
+        velocity: 1,
+        waveform: Waveform::Sine,
+    };
+    let mut out = [quiet; N];
+    let mut count = 0;
+    let mut i = 0;
+    while i < notes.len() {
+        let note = notes[i];
+        let start = note.start_ticks as u32 * 1_000 / TPS as u32;
+        let total = note.duration_ticks as u32 * 1_000 / TPS as u32;
+        let pieces = total.div_ceil(max_ms as u32);
+        let mut piece = 0;
+        while piece < pieces {
+            let offset = piece * max_ms as u32;
+            let length = if total - offset < max_ms as u32 {
+                total - offset
+            } else {
+                max_ms as u32
+            };
+            out[count] = ToneEvent {
+                start_ms: start + offset,
+                length_ms: length as u16,
+                pitch: note.pitch,
+                velocity: (note.velocity as u16 * (pieces + 3 - piece) as u16 / (pieces + 3) as u16)
+                    as u8,
+                waveform: note.waveform,
+            };
+            count += 1;
+            piece += 1;
+        }
+        i += 1;
+    }
+    assert!(count == N, "tone_line: tone count mismatch");
     out
 }
