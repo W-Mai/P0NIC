@@ -111,6 +111,7 @@ pub fn projected_floor(
     };
     let aw = fixed(ARENA_W);
     let ah = fixed(ARENA_H);
+    apron(p, f, aw, ah);
     let tile = Fixed::from_int(TILE);
     let mut x = Fixed::ZERO;
     let mut ix = 0;
@@ -136,6 +137,46 @@ pub fn projected_floor(
         aw,
         ah,
     );
+}
+
+/// Ground apron beyond the arena footprint: three bands per side fading from
+/// the slab tone into the void, so the boundary reads as distance haze instead
+/// of a hard dark band when yaw or perspective reveals outside the arena.
+/// Projected path only; the top-down rect path stays pixel-identical.
+fn apron(p: &mut ArenaPainter<'_, '_>, f: Frame, aw: Fixed, ah: Fixed) {
+    let t = theme();
+    let mid = Color::rgb(
+        ((t.slab_a.0 + t.slab_b.0) / 2).clamp(0, 255) as u8,
+        ((t.slab_a.1 + t.slab_b.1) / 2).clamp(0, 255) as u8,
+        ((t.slab_a.2 + t.slab_b.2) / 2).clamp(0, 255) as u8,
+    );
+    let band = Fixed::from_int(48);
+    let reach = band * 4;
+    for side in 0..4i32 {
+        for k in 0..4i32 {
+            let d0 = band * k;
+            let d1 = band * (k + 1);
+            let fade = Fixed::from_int(k + 1) * Fixed::from_ratio(22, 100);
+            let color = mix(mid, t.void, fade);
+            let quad = match side {
+                0 => ground_quad(-d1, -d0, -reach, ah + reach),
+                1 => ground_quad(aw + d0, aw + d1, -reach, ah + reach),
+                2 => ground_quad(-reach, aw + reach, -d1, -d0),
+                _ => ground_quad(-reach, aw + reach, ah + d0, ah + d1),
+            };
+            emit(p, f, quad, color, 0);
+        }
+    }
+}
+
+/// Linear RGB mix; `t` 0 keeps `a`, 1 keeps `b`.
+fn mix(a: Color, b: Color, t: Fixed) -> Color {
+    let ch = |x: u8, y: u8| {
+        (Fixed::from_int(i32::from(x)) * (Fixed::ONE - t) + Fixed::from_int(i32::from(y)) * t)
+            .to_int()
+            .clamp(0, 255) as u8
+    };
+    Color::rgb(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b))
 }
 
 /// Void everywhere, then sky bands down to the horizon.
@@ -614,40 +655,6 @@ fn walls(p: &mut ArenaPainter<'_, '_>, f: Frame, height: Fixed, aw: Fixed, ah: F
     }
     if eye[0] < aw {
         wall(p, f, [aw, Fixed::ZERO], [aw, ah], height);
-    }
-    // Near edges: with the eye outside the arena the floor ends in a drop, so
-    // the platform's outer face shows below that edge. It hangs below floor
-    // level, where no actor reaches.
-    if eye[1] <= Fixed::ZERO {
-        skirt(p, f, [Fixed::ZERO, Fixed::ZERO], [aw, Fixed::ZERO], height);
-    }
-    if eye[1] >= ah {
-        skirt(p, f, [Fixed::ZERO, ah], [aw, ah], height);
-    }
-    if eye[0] <= Fixed::ZERO {
-        skirt(p, f, [Fixed::ZERO, Fixed::ZERO], [Fixed::ZERO, ah], height);
-    }
-    if eye[0] >= aw {
-        skirt(p, f, [aw, Fixed::ZERO], [aw, ah], height);
-    }
-}
-
-/// The platform's outer face under one edge, with a lit rim along the floor.
-fn skirt(p: &mut ArenaPainter<'_, '_>, f: Frame, a: [Fixed; 2], b: [Fixed; 2], height: Fixed) {
-    emit(
-        p,
-        f,
-        [
-            [a[0], Fixed::ZERO, a[1]],
-            [b[0], Fixed::ZERO, b[1]],
-            [b[0], -height, b[1]],
-            [a[0], -height, a[1]],
-        ],
-        theme().skirt,
-        0,
-    );
-    if let Some((p0, p1)) = world_segment(f, [a[0], Fixed::ZERO, a[1]], [b[0], Fixed::ZERO, b[1]]) {
-        p.line(p0, p1, theme().wall_cap, Fixed::from_int(2));
     }
 }
 
