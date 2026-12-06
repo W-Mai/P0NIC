@@ -11,13 +11,23 @@ mod character;
 mod enemy;
 mod item;
 mod look;
+mod meta;
+mod roster;
 mod wave;
 mod weapon;
 
 pub use character::{CharacterDef, CharacterId, Trait, Unlock};
 pub use enemy::{EnemyBehavior, EnemyDef, EnemyId};
-pub use item::{ItemDef, ItemEffect, ItemId, RETIRED_ITEMS};
+pub use item::{EffectSpec, ItemDef, ItemEffect, ItemId, RETIRED_ITEMS};
 pub use look::{Accessory, CharacterLook, EnemyLook, Hat, Palette, WeaponLook};
+pub use meta::{
+    ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef, UnlockRule, char_unlock,
+    item_unlock, weapon_unlock,
+};
+pub use roster::{
+    ROSTER_BOSS_COUNT, ROSTER_BOSSES, ROSTER_CHAR_COUNT, ROSTER_CHARS, ROSTER_MOB_COUNT,
+    ROSTER_MOBS, RosterCharDef, RosterEnemyDef,
+};
 pub use wave::{WAVES, WaveDef};
 pub use weapon::{WeaponDef, WeaponId, WeaponKind, WeaponTag};
 

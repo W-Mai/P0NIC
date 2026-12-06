@@ -2,6 +2,7 @@
 
 use mirui::types::Fixed;
 
+use super::CharacterId;
 use super::Text;
 use super::look::WeaponLook;
 
@@ -41,11 +42,32 @@ pub enum WeaponId {
     Regex,
     MergeConflict,
     CtrlF,
+    // --- character exclusives ---
+    BalanceBlade,
+    AdaptableOrb,
+    WarCleaver,
+    BloodAxe,
+    ArcaneBolt,
+    ManaNova,
+    HawkEye,
+    TwinFang,
+    BulwarkHammer,
+    IronWall,
+    ShadowDagger,
+    VenomKiss,
+    AegisMace,
+    SanctuaryBell,
+    MercyCaduceus,
+    LifeBloom,
+    GearLauncher,
+    TeslaCoil,
+    BeastSnare,
+    TrophyRifle,
 }
 
 impl WeaponId {
-    pub const COUNT: usize = 32;
-    pub const ALL: [Self; 32] = [
+    pub const COUNT: usize = 52;
+    pub const ALL: [Self; 52] = [
         WeaponId::ShortClub,
         WeaponId::StoneClub,
         WeaponId::HeavyClub,
@@ -78,6 +100,26 @@ impl WeaponId {
         WeaponId::Regex,
         WeaponId::MergeConflict,
         WeaponId::CtrlF,
+        WeaponId::BalanceBlade,
+        WeaponId::AdaptableOrb,
+        WeaponId::WarCleaver,
+        WeaponId::BloodAxe,
+        WeaponId::ArcaneBolt,
+        WeaponId::ManaNova,
+        WeaponId::HawkEye,
+        WeaponId::TwinFang,
+        WeaponId::BulwarkHammer,
+        WeaponId::IronWall,
+        WeaponId::ShadowDagger,
+        WeaponId::VenomKiss,
+        WeaponId::AegisMace,
+        WeaponId::SanctuaryBell,
+        WeaponId::MercyCaduceus,
+        WeaponId::LifeBloom,
+        WeaponId::GearLauncher,
+        WeaponId::TeslaCoil,
+        WeaponId::BeastSnare,
+        WeaponId::TrophyRifle,
     ];
 
     pub fn def(self) -> &'static WeaponDef {
@@ -129,6 +171,57 @@ pub struct WeaponDef {
     pub chain: u8,
     pub price: [i32; 4],
     pub look: WeaponLook,
+    /// Character-exclusive: only enters pools for this character.
+    pub owner: Option<CharacterId>,
+}
+
+/// Tier curve helpers for compact exclusive-weapon rows.
+const fn dmg4(base: i32) -> [Fixed; 4] {
+    [
+        Fixed::from_int(base),
+        Fixed::from_int(base * 3 / 2),
+        Fixed::from_int(base * 2),
+        Fixed::from_int(base * 3),
+    ]
+}
+const fn cd4(n: i32, d: i32) -> [Fixed; 4] {
+    [
+        Fixed::from_ratio(n, d),
+        Fixed::from_ratio(n * 9, d * 10),
+        Fixed::from_ratio(n * 4, d * 5),
+        Fixed::from_ratio(n * 7, d * 10),
+    ]
+}
+
+macro_rules! exclusive_weapon {
+    ($id:ident, $en:expr, $zh:expr, $den:expr, $dzh:expr, $kind:expr, $tag:expr, $dmg:expr, $cdn:expr, $cdd:expr, $range:expr, $look:expr, $owner:expr) => {
+        WeaponDef {
+            id: WeaponId::$id,
+            name: ($en, $zh),
+            desc: ($den, $dzh),
+            kind: $kind,
+            tags: &[$tag],
+            damage: dmg4($dmg),
+            cooldown: cd4($cdn, $cdd),
+            range: Fixed::from_int($range),
+            crit_mult: Fixed::from_ratio(3, 2),
+            arc_deg: Fixed::from_int(70),
+            thrust: false,
+            pellets: 1,
+            spread_deg: Fixed::ZERO,
+            pierce: 0,
+            projectile_speed: Fixed::from_int(620),
+            proj_radius: Fixed::from_int(4),
+            explosion_radius: Fixed::ZERO,
+            knockback: Fixed::from_int(70),
+            burn: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            chain: 0,
+            price: [32, 52, 82, 124],
+            look: $look,
+            owner: $owner,
+        }
+    };
 }
 
 pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
@@ -166,6 +259,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [10, 18, 30, 50],
         look: WeaponLook::SwiftClub,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::StoneClub,
@@ -201,6 +295,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [14, 24, 40, 65],
         look: WeaponLook::StoneClub,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::HeavyClub,
@@ -236,6 +331,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [20, 34, 55, 85],
         look: WeaponLook::HeavyClub,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::FastClub,
@@ -271,6 +367,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [12, 20, 34, 55],
         look: WeaponLook::FastClub,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Sweep,
@@ -306,6 +403,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [15, 25, 42, 68],
         look: WeaponLook::SweepBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Thrust,
@@ -341,6 +439,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [16, 27, 45, 72],
         look: WeaponLook::ThrustSpear,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Combo,
@@ -376,6 +475,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [14, 24, 40, 65],
         look: WeaponLook::ComboBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Swing,
@@ -411,6 +511,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [18, 30, 50, 80],
         look: WeaponLook::GreatBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::FireStrike,
@@ -446,6 +547,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [18, 30, 50, 80],
         look: WeaponLook::FireBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::IceStrike,
@@ -481,6 +583,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [18, 30, 50, 80],
         look: WeaponLook::IceBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Shock,
@@ -516,6 +619,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 2,
         price: [20, 33, 54, 88],
         look: WeaponLook::ShockBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Burst,
@@ -551,6 +655,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [24, 40, 65, 100],
         look: WeaponLook::BurstClub,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::ShortArrow,
@@ -586,6 +691,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [12, 20, 34, 55],
         look: WeaponLook::ShortBow,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::LongArrow,
@@ -621,6 +727,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [16, 27, 45, 72],
         look: WeaponLook::LongBow,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::FireArrow,
@@ -656,6 +763,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [18, 30, 50, 80],
         look: WeaponLook::FireBow,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::IceArrow,
@@ -691,6 +799,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [18, 30, 50, 80],
         look: WeaponLook::IceBow,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::ShockArrow,
@@ -726,6 +835,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 2,
         price: [20, 33, 54, 88],
         look: WeaponLook::ShockBow,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::MultiArrow,
@@ -761,6 +871,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [20, 33, 54, 88],
         look: WeaponLook::MultiBow,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Missile,
@@ -796,6 +907,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [15, 25, 42, 68],
         look: WeaponLook::Pistol,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Fireball,
@@ -831,6 +943,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [22, 37, 60, 95],
         look: WeaponLook::FireOrb,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::IceShard,
@@ -866,6 +979,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [20, 33, 54, 88],
         look: WeaponLook::IceOrb,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::SparkOrb,
@@ -901,6 +1015,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 3,
         price: [22, 37, 60, 95],
         look: WeaponLook::ShockOrb,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::LightOrb,
@@ -936,6 +1051,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [20, 33, 54, 88],
         look: WeaponLook::LightOrb,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::BurstShell,
@@ -971,6 +1087,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [26, 44, 70, 110],
         look: WeaponLook::BurstShell,
+        owner: None,
     },
     // --- meme round ---
     WeaponDef {
@@ -1010,6 +1127,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [40, 64, 96, 140],
         look: WeaponLook::Pistol,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::CopyPaste,
@@ -1048,6 +1166,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [42, 68, 102, 150],
         look: WeaponLook::LightOrb,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Bsod,
@@ -1086,6 +1205,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [44, 70, 106, 156],
         look: WeaponLook::ShockOrb,
+        owner: None,
     },
     // --- meme round 2 ---
     WeaponDef {
@@ -1125,6 +1245,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [40, 64, 96, 140],
         look: WeaponLook::SweepBlade,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::PoDing,
@@ -1163,6 +1284,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [44, 70, 106, 156],
         look: WeaponLook::BurstShell,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::Regex,
@@ -1201,6 +1323,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [40, 64, 96, 140],
         look: WeaponLook::LightOrb,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::MergeConflict,
@@ -1239,6 +1362,7 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [40, 64, 96, 140],
         look: WeaponLook::Pistol,
+        owner: None,
     },
     WeaponDef {
         id: WeaponId::CtrlF,
@@ -1277,5 +1401,307 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         chain: 0,
         price: [42, 68, 102, 150],
         look: WeaponLook::LongBow,
+        owner: None,
     },
+    // --- character exclusives (2 per character) ---
+    exclusive_weapon!(
+        BalanceBlade,
+        "Balance Blade",
+        "均衡刃",
+        "Even swings for every foe.",
+        "对任何敌人都均衡挥砍。",
+        WeaponKind::Melee,
+        WeaponTag::Blade,
+        8,
+        1,
+        2,
+        150,
+        WeaponLook::SweepBlade,
+        Some(CharacterId::Allrounder)
+    ),
+    exclusive_weapon!(
+        AdaptableOrb,
+        "Adaptable Orb",
+        "应变球",
+        "Shifts element to the target.",
+        "随目标切换属性。",
+        WeaponKind::Ranged,
+        WeaponTag::Arcane,
+        7,
+        3,
+        5,
+        300,
+        WeaponLook::LightOrb,
+        Some(CharacterId::Allrounder)
+    ),
+    exclusive_weapon!(
+        WarCleaver,
+        "War Cleaver",
+        "战争劈刀",
+        "Heavy cleave, heavy hits.",
+        "重劈重击。",
+        WeaponKind::Melee,
+        WeaponTag::Blade,
+        12,
+        3,
+        4,
+        160,
+        WeaponLook::GreatBlade,
+        Some(CharacterId::Warrior)
+    ),
+    exclusive_weapon!(
+        BloodAxe,
+        "Blood Axe",
+        "嗜血斧",
+        "Hits feed your rage.",
+        "命中喂养怒气。",
+        WeaponKind::Melee,
+        WeaponTag::Blade,
+        10,
+        2,
+        3,
+        150,
+        WeaponLook::HeavyClub,
+        Some(CharacterId::Warrior)
+    ),
+    exclusive_weapon!(
+        ArcaneBolt,
+        "Arcane Bolt",
+        "奥术弹",
+        "Pure mana, pure damage.",
+        "纯法力纯伤害。",
+        WeaponKind::Ranged,
+        WeaponTag::Arcane,
+        9,
+        3,
+        5,
+        340,
+        WeaponLook::ShockOrb,
+        Some(CharacterId::Mage)
+    ),
+    exclusive_weapon!(
+        ManaNova,
+        "Mana Nova",
+        "法力新星",
+        "Bursts mana in a ring.",
+        "环形爆发法力。",
+        WeaponKind::Ranged,
+        WeaponTag::Arcane,
+        8,
+        4,
+        5,
+        300,
+        WeaponLook::LightOrb,
+        Some(CharacterId::Mage)
+    ),
+    exclusive_weapon!(
+        HawkEye,
+        "Hawk Eye",
+        "鹰眼弓",
+        "Long reach, true aim.",
+        "射程远瞄得准。",
+        WeaponKind::Ranged,
+        WeaponTag::Bow,
+        9,
+        2,
+        3,
+        420,
+        WeaponLook::LongBow,
+        Some(CharacterId::Ranger)
+    ),
+    exclusive_weapon!(
+        TwinFang,
+        "Twin Fang",
+        "双牙箭",
+        "Two shots, one breath.",
+        "一口气两箭。",
+        WeaponKind::Ranged,
+        WeaponTag::Bow,
+        6,
+        2,
+        5,
+        360,
+        WeaponLook::MultiBow,
+        Some(CharacterId::Ranger)
+    ),
+    exclusive_weapon!(
+        BulwarkHammer,
+        "Bulwark Hammer",
+        "壁垒锤",
+        "Slow, unstoppable smash.",
+        "缓慢但不可挡的重砸。",
+        WeaponKind::Melee,
+        WeaponTag::Blunt,
+        14,
+        1,
+        1,
+        150,
+        WeaponLook::StoneClub,
+        Some(CharacterId::Tank)
+    ),
+    exclusive_weapon!(
+        IronWall,
+        "Iron Wall",
+        "铁壁盾",
+        "Bash and brace.",
+        "盾击并格挡。",
+        WeaponKind::Melee,
+        WeaponTag::Blunt,
+        9,
+        3,
+        4,
+        140,
+        WeaponLook::BurstClub,
+        Some(CharacterId::Tank)
+    ),
+    exclusive_weapon!(
+        ShadowDagger,
+        "Shadow Dagger",
+        "暗影匕",
+        "Fast strikes from behind.",
+        "背后快速突刺。",
+        WeaponKind::Melee,
+        WeaponTag::Pierce,
+        7,
+        1,
+        3,
+        130,
+        WeaponLook::ThrustSpear,
+        Some(CharacterId::Assassin)
+    ),
+    exclusive_weapon!(
+        VenomKiss,
+        "Venom Kiss",
+        "毒吻",
+        "Leaves lingering poison.",
+        "留下持续毒素。",
+        WeaponKind::Melee,
+        WeaponTag::Pierce,
+        6,
+        2,
+        5,
+        130,
+        WeaponLook::IceBlade,
+        Some(CharacterId::Assassin)
+    ),
+    exclusive_weapon!(
+        AegisMace,
+        "Aegis Mace",
+        "庇护锤",
+        "Protects as it strikes.",
+        "打击同时庇护。",
+        WeaponKind::Melee,
+        WeaponTag::Blunt,
+        9,
+        3,
+        4,
+        150,
+        WeaponLook::FastClub,
+        Some(CharacterId::Guardian)
+    ),
+    exclusive_weapon!(
+        SanctuaryBell,
+        "Sanctuary Bell",
+        "圣域钟",
+        "A ring that wards foes.",
+        "钟声驱退敌人。",
+        WeaponKind::Melee,
+        WeaponTag::Blunt,
+        7,
+        4,
+        5,
+        160,
+        WeaponLook::BurstClub,
+        Some(CharacterId::Guardian)
+    ),
+    exclusive_weapon!(
+        MercyCaduceus,
+        "Mercy Caduceus",
+        "仁慈杖",
+        "Strikes and mends.",
+        "打击并治疗。",
+        WeaponKind::Melee,
+        WeaponTag::Blunt,
+        6,
+        3,
+        5,
+        150,
+        WeaponLook::SwiftClub,
+        Some(CharacterId::Healer)
+    ),
+    exclusive_weapon!(
+        LifeBloom,
+        "Life Bloom",
+        "生命绽放",
+        "Blooms healing petals.",
+        "绽放治疗花瓣。",
+        WeaponKind::Ranged,
+        WeaponTag::Arcane,
+        6,
+        3,
+        5,
+        300,
+        WeaponLook::LightOrb,
+        Some(CharacterId::Healer)
+    ),
+    exclusive_weapon!(
+        GearLauncher,
+        "Gear Launcher",
+        "齿轮发射器",
+        "Spins up spinning gears.",
+        "发射旋转齿轮。",
+        WeaponKind::Ranged,
+        WeaponTag::Gun,
+        8,
+        3,
+        5,
+        320,
+        WeaponLook::Pistol,
+        Some(CharacterId::Engineer)
+    ),
+    exclusive_weapon!(
+        TeslaCoil,
+        "Tesla Coil",
+        "特斯拉线圈",
+        "Arcs to nearby foes.",
+        "电弧链向近敌。",
+        WeaponKind::Ranged,
+        WeaponTag::Lightning,
+        7,
+        2,
+        3,
+        300,
+        WeaponLook::ShockOrb,
+        Some(CharacterId::Engineer)
+    ),
+    exclusive_weapon!(
+        BeastSnare,
+        "Beast Snare",
+        "捕兽夹",
+        "Lays traps that snap.",
+        "布置咬合陷阱。",
+        WeaponKind::Melee,
+        WeaponTag::Pierce,
+        8,
+        3,
+        4,
+        140,
+        WeaponLook::ComboBlade,
+        Some(CharacterId::Hunter)
+    ),
+    exclusive_weapon!(
+        TrophyRifle,
+        "Trophy Rifle",
+        "战利品步枪",
+        "One shot, one trophy.",
+        "一枪一个战利品。",
+        WeaponKind::Ranged,
+        WeaponTag::Gun,
+        12,
+        1,
+        1,
+        440,
+        WeaponLook::LongBow,
+        Some(CharacterId::Hunter)
+    ),
 ];

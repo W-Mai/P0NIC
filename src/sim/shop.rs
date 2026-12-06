@@ -51,19 +51,20 @@ impl Sim {
         // meme gear and retirements enter from wave 6.
         let early = self.wave < 6;
         if self.rng.chance(Fixed::from_ratio(9, 20)) {
-            let count = if early { 24 } else { WeaponId::COUNT };
-            let id = WeaponId::ALL[self.rng.below(count as u32) as usize];
+            let id = if early {
+                WeaponId::ALL[self.rng.below(24) as usize]
+            } else {
+                self.meta_pick_weapon()
+            };
             let tier = self.roll_tier();
             let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
             (OfferKind::Weapon(id, tier), price)
         } else {
-            let count = if early { 36 } else { ItemId::COUNT };
-            let mut id = ItemId::ALL[self.rng.below(count as u32) as usize];
-            if !early {
-                while crate::data::RETIRED_ITEMS.contains(&id) {
-                    id = ItemId::ALL[self.rng.below(count as u32) as usize];
-                }
-            }
+            let id = if early {
+                ItemId::ALL[self.rng.below(36) as usize]
+            } else {
+                self.meta_pick_item()
+            };
             let tier = self.roll_tier();
             let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
             (OfferKind::Item(id, tier), price)

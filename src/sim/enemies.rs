@@ -55,6 +55,7 @@ impl Sim {
         if self.enemies.len() >= MAX_ENEMIES {
             return 0;
         }
+        self.meta.record_enemy_seen(kind);
         let def = kind.def();
         let wdef = self.wave_def();
         let danger = self.danger();
@@ -690,6 +691,7 @@ impl Sim {
                     self.drop_loot(kind, x, y, elite);
                 }
                 self.meme_on_kill(x, y);
+                self.meta.record_enemy_kill(kind, def.boss);
                 if def.behavior == EnemyBehavior::Splitter && radius > Fixed::from_int(10) {
                     for _ in 0..2 {
                         let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);

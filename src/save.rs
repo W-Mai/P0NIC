@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 
 use mirui::core::i18n::I18n;
+use mirui::core::model::ModelHandle;
 use mirui::core::persistence::PersistencePlugin;
 #[cfg(not(target_arch = "wasm32"))]
 use mirui::core::storage::{FileStorage, StorageError};
@@ -14,6 +15,7 @@ use mirui::prelude::*;
 
 use crate::data::CharacterId;
 use crate::i18n::Lang;
+use crate::sim::MetaState;
 
 /// Milliseconds between two automatic saves of a changed model.
 const AUTOSAVE_MS: u32 = 500;
@@ -52,6 +54,10 @@ pub struct Save {
     #[observe]
     #[persist]
     pub shake: bool,
+    /// Compact versioned `MetaState` blob (empty = pre-meta save).
+    #[observe]
+    #[persist]
+    pub meta_bytes: Vec<u8>,
 }
 
 impl Default for Save {
@@ -64,6 +70,7 @@ impl Default for Save {
             lang: 0,
             volume: 80,
             shake: true,
+            meta_bytes: Vec::new(),
         }
     }
 }
@@ -194,6 +201,20 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
         app.add_plugin(PersistencePlugin::new(storage).autosave(AUTOSAVE_MS));
     }
     let save = app.add_model(Save::default()).finish();
+    // Smooth migration: a pre-meta save (empty blob) seeds MetaState from the
+    // legacy counters. A non-empty but undecodable blob is left untouched so a
+    // corrupt record is never silently overwritten with defaults.
+    save.update(|s| {
+        if s.meta_bytes.is_empty() {
+            let m = MetaState {
+                runs: s.runs,
+                wins: s.victories,
+                char_best: s.best_wave,
+                ..MetaState::default()
+            };
+            s.meta_bytes = m.encode();
+        }
+    });
     // The game model reads its language from the installed `I18n`, so a
     // restored setting has to reach the resource before the model is added.
     if restored && let Some(i18n) = app.world.resource::<I18n>() {

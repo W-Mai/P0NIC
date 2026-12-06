@@ -1,0 +1,592 @@
+//! Out-of-run progression: fixed-size counters, unlock rules, Isaac-style
+//! discovery weighting, achievement settlement and the codex read interface.
+//! No dynamic allocation: every table is a fixed array sized by the data IDs.
+
+use crate::data::{
+    ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, CharacterId, EnemyId, ItemId, UnlockRule,
+    WeaponId, char_unlock, item_unlock, weapon_unlock,
+};
+use crate::sim::{Phase, Rng, Sim, SimEvent};
+
+const ITEM_WORDS: usize = ItemId::COUNT.div_ceil(64);
+const WEAPON_WORDS: usize = WeaponId::COUNT.div_ceil(64);
+const CHAR_WORDS: usize = CharacterId::COUNT.div_ceil(64);
+const ACH_WORDS: usize = ACH_COUNT.div_ceil(64);
+
+/// Persistent meta progression. Copyable, fixed-size, zero heap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MetaState {
+    pub runs: u32,
+    pub wins: u32,
+    pub playtime_ms: u64,
+    pub best_wave: u32,
+    pub boss_kills: u32,
+    pub no_dmg_waves: u32,
+    pub graze: u32,
+    pub total_damage: u32,
+    pub total_taken: u32,
+    pub item_count: [u16; ItemId::COUNT],
+    pub item_max_level: [u8; ItemId::COUNT],
+    pub item_last_run: [u32; ItemId::COUNT],
+    pub weapon_count: [u16; WeaponId::COUNT],
+    pub weapon_max_level: [u8; WeaponId::COUNT],
+    pub weapon_last_run: [u32; WeaponId::COUNT],
+    pub enemy_seen: [u16; EnemyId::COUNT],
+    pub enemy_kills: [u32; EnemyId::COUNT],
+    pub char_runs: [u16; CharacterId::COUNT],
+    pub char_wins: [u16; CharacterId::COUNT],
+    pub char_best: [u16; CharacterId::COUNT],
+    pub ach: [u64; ACH_WORDS],
+    pub granted_items: [u64; ITEM_WORDS],
+    pub granted_weapons: [u64; WEAPON_WORDS],
+    pub granted_chars: [u64; CHAR_WORDS],
+}
+
+impl Default for MetaState {
+    fn default() -> Self {
+        Self {
+            runs: 0,
+            wins: 0,
+            playtime_ms: 0,
+            best_wave: 0,
+            boss_kills: 0,
+            no_dmg_waves: 0,
+            graze: 0,
+            total_damage: 0,
+            total_taken: 0,
+            item_count: [0; ItemId::COUNT],
+            item_max_level: [0; ItemId::COUNT],
+            item_last_run: [0; ItemId::COUNT],
+            weapon_count: [0; WeaponId::COUNT],
+            weapon_max_level: [0; WeaponId::COUNT],
+            weapon_last_run: [0; WeaponId::COUNT],
+            enemy_seen: [0; EnemyId::COUNT],
+            enemy_kills: [0; EnemyId::COUNT],
+            char_runs: [0; CharacterId::COUNT],
+            char_wins: [0; CharacterId::COUNT],
+            char_best: [0; CharacterId::COUNT],
+            ach: [0; ACH_WORDS],
+            granted_items: [0; ITEM_WORDS],
+            granted_weapons: [0; WEAPON_WORDS],
+            granted_chars: [0; CHAR_WORDS],
+        }
+    }
+}
+
+fn bit(words: &[u64], i: usize) -> bool {
+    words[i / 64] & (1u64 << (i % 64)) != 0
+}
+fn set_bit(words: &mut [u64], i: usize) {
+    words[i / 64] |= 1u64 << (i % 64);
+}
+
+/// Little-endian read cursor for the compact codec.
+struct Cur<'a> {
+    b: &'a [u8],
+    c: usize,
+}
+impl Cur<'_> {
+    fn u8(&mut self) -> Option<u8> {
+        let v = *self.b.get(self.c)?;
+        self.c += 1;
+        Some(v)
+    }
+    fn u16(&mut self) -> Option<u16> {
+        let s = self.b.get(self.c..self.c + 2)?;
+        self.c += 2;
+        Some(u16::from_le_bytes(s.try_into().ok()?))
+    }
+    fn u32(&mut self) -> Option<u32> {
+        let s = self.b.get(self.c..self.c + 4)?;
+        self.c += 4;
+        Some(u32::from_le_bytes(s.try_into().ok()?))
+    }
+    fn u64(&mut self) -> Option<u64> {
+        let s = self.b.get(self.c..self.c + 8)?;
+        self.c += 8;
+        Some(u64::from_le_bytes(s.try_into().ok()?))
+    }
+}
+
+/// Per-run context handed to achievement settlement.
+pub struct RunCtx<'a> {
+    pub character: CharacterId,
+    pub wave: u32,
+    pub kills: u32,
+    pub victory: bool,
+    pub time_ms: u64,
+    pub damage: u32,
+    pub taken: u32,
+    pub items: &'a [(ItemId, u8)],
+    pub max_item_level: u8,
+    pub no_dmg: bool,
+}
+
+impl MetaState {
+    // ---- codex read interface (for UI) ----
+    pub fn item_discovered(&self, i: ItemId) -> bool {
+        self.item_count[i as usize] > 0
+    }
+    pub fn item_acquires(&self, i: ItemId) -> u16 {
+        self.item_count[i as usize]
+    }
+    pub fn item_max_level(&self, i: ItemId) -> u8 {
+        self.item_max_level[i as usize]
+    }
+    pub fn weapon_discovered(&self, w: WeaponId) -> bool {
+        self.weapon_count[w as usize] > 0
+    }
+    pub fn weapon_acquires(&self, w: WeaponId) -> u16 {
+        self.weapon_count[w as usize]
+    }
+    pub fn weapon_max_level(&self, w: WeaponId) -> u8 {
+        self.weapon_max_level[w as usize]
+    }
+    pub fn enemy_seen(&self, e: EnemyId) -> u16 {
+        self.enemy_seen[e as usize]
+    }
+    pub fn enemy_kills(&self, e: EnemyId) -> u32 {
+        self.enemy_kills[e as usize]
+    }
+    pub fn char_runs(&self, c: CharacterId) -> u16 {
+        self.char_runs[c as usize]
+    }
+    pub fn char_wins(&self, c: CharacterId) -> u16 {
+        self.char_wins[c as usize]
+    }
+    pub fn char_best(&self, c: CharacterId) -> u16 {
+        self.char_best[c as usize]
+    }
+    pub fn ach_done(&self, a: u16) -> bool {
+        bit(&self.ach, a as usize)
+    }
+    pub fn discovered_items(&self) -> u32 {
+        self.item_count.iter().filter(|&&c| c > 0).count() as u32
+    }
+
+    /// Current progress / target for an achievement condition.
+    pub fn ach_progress(&self, a: u16) -> (u32, u32) {
+        let cond = ACHIEVEMENTS[a as usize].cond;
+        let cur = match cond {
+            AchCond::Kills(_) => self.enemy_kills.iter().sum::<u32>(),
+            AchCond::Wave(_) => self.best_wave,
+            AchCond::Time(_) => (self.playtime_ms / 1000) as u32,
+            AchCond::Boss(_) => self.boss_kills,
+            AchCond::NoDmgWave(_) => self.no_dmg_waves,
+            AchCond::Items(_) => 0,
+            AchCond::ItemLevel(_) => self.item_max_level.iter().copied().max().unwrap_or(0) as u32,
+            AchCond::Discover(_) => self.discovered_items(),
+            AchCond::Runs(_) => self.runs,
+            AchCond::Wins(_) => self.wins,
+            AchCond::Damage(_) => self.total_damage,
+            AchCond::Taken(_) => self.total_taken,
+            AchCond::Graze(_) => self.graze,
+            AchCond::Combo(..) => 0,
+        };
+        let target = match cond {
+            AchCond::Kills(t)
+            | AchCond::Wave(t)
+            | AchCond::Time(t)
+            | AchCond::Boss(t)
+            | AchCond::NoDmgWave(t)
+            | AchCond::Items(t)
+            | AchCond::Discover(t)
+            | AchCond::Runs(t)
+            | AchCond::Wins(t)
+            | AchCond::Damage(t)
+            | AchCond::Taken(t)
+            | AchCond::Graze(t) => t,
+            AchCond::ItemLevel(t) => t as u32,
+            AchCond::Combo(..) => 1,
+        };
+        (cur, target)
+    }
+
+    // ---- unlocks + discovery weighting ----
+    pub fn item_unlocked(&self, i: ItemId) -> bool {
+        if bit(&self.granted_items, i as usize) {
+            return true;
+        }
+        self.rule_met(item_unlock(i))
+    }
+    pub fn weapon_unlocked(&self, w: WeaponId) -> bool {
+        if bit(&self.granted_weapons, w as usize) {
+            return true;
+        }
+        self.rule_met(weapon_unlock(w))
+    }
+    pub fn char_unlocked(&self, c: CharacterId) -> bool {
+        if bit(&self.granted_chars, c as usize) {
+            return true;
+        }
+        self.rule_met(char_unlock(c))
+    }
+    fn rule_met(&self, r: UnlockRule) -> bool {
+        match r {
+            UnlockRule::Always => true,
+            UnlockRule::Runs(n) => self.runs >= n,
+            UnlockRule::Ach(a) => self.ach_done(a),
+            UnlockRule::Boss(n) => self.boss_kills >= n,
+            UnlockRule::Discover(n) => self.discovered_items() >= n,
+        }
+    }
+
+    /// Isaac-style weight (x10): unseen unlocked x2.5, recent x2, else x1.
+    pub fn item_weight(&self, i: ItemId) -> u32 {
+        if !self.item_unlocked(i) {
+            return 0;
+        }
+        let c = self.item_count[i as usize];
+        if c == 0 {
+            25
+        } else if self.runs.saturating_sub(self.item_last_run[i as usize]) <= 3 {
+            20
+        } else {
+            10
+        }
+    }
+    pub fn weapon_weight(&self, w: WeaponId) -> u32 {
+        if !self.weapon_unlocked(w) {
+            return 0;
+        }
+        let c = self.weapon_count[w as usize];
+        if c == 0 {
+            25
+        } else if self.runs.saturating_sub(self.weapon_last_run[w as usize]) <= 3 {
+            20
+        } else {
+            10
+        }
+    }
+
+    // ---- recording ----
+    pub fn record_item(&mut self, i: ItemId, tier: u8) {
+        let k = i as usize;
+        self.item_count[k] = self.item_count[k].saturating_add(1);
+        self.item_max_level[k] = self.item_max_level[k].max(tier);
+        self.item_last_run[k] = self.runs;
+    }
+    pub fn record_weapon(&mut self, w: WeaponId, tier: u8) {
+        let k = w as usize;
+        self.weapon_count[k] = self.weapon_count[k].saturating_add(1);
+        self.weapon_max_level[k] = self.weapon_max_level[k].max(tier);
+        self.weapon_last_run[k] = self.runs;
+    }
+    pub fn record_enemy_seen(&mut self, e: EnemyId) {
+        let k = e as usize;
+        self.enemy_seen[k] = self.enemy_seen[k].saturating_add(1);
+    }
+    pub fn record_enemy_kill(&mut self, e: EnemyId, boss: bool) {
+        let k = e as usize;
+        self.enemy_kills[k] = self.enemy_kills[k].saturating_add(1);
+        if boss {
+            self.boss_kills = self.boss_kills.saturating_add(1);
+        }
+    }
+    pub fn record_graze(&mut self) {
+        self.graze = self.graze.saturating_add(1);
+    }
+
+    /// Fold a finished run into the counters.
+    pub fn record_run_end(&mut self, ctx: &RunCtx<'_>) {
+        self.runs = self.runs.saturating_add(1);
+        if ctx.victory {
+            self.wins = self.wins.saturating_add(1);
+        }
+        self.playtime_ms = self.playtime_ms.saturating_add(ctx.time_ms);
+        self.best_wave = self.best_wave.max(ctx.wave);
+        self.total_damage = self.total_damage.saturating_add(ctx.damage);
+        self.total_taken = self.total_taken.saturating_add(ctx.taken);
+        if ctx.no_dmg {
+            self.no_dmg_waves = self.no_dmg_waves.saturating_add(1);
+        }
+        let c = ctx.character as usize;
+        self.char_runs[c] = self.char_runs[c].saturating_add(1);
+        if ctx.victory {
+            self.char_wins[c] = self.char_wins[c].saturating_add(1);
+        }
+        self.char_best[c] = self.char_best[c].max(ctx.wave.min(u16::MAX as u32) as u16);
+    }
+
+    /// Settle achievements; returns a bitmap of newly achieved ids.
+    pub fn settle_achievements(&mut self, ctx: &RunCtx<'_>) -> u64 {
+        let mut newly = 0u64;
+        for (a, def) in ACHIEVEMENTS.iter().enumerate() {
+            if self.ach_done(a as u16) {
+                continue;
+            }
+            let met = match def.cond {
+                AchCond::Kills(t) => self.enemy_kills.iter().sum::<u32>() >= t,
+                AchCond::Wave(t) => ctx.wave >= t,
+                AchCond::Time(t) => (self.playtime_ms / 1000) as u32 >= t,
+                AchCond::Boss(t) => self.boss_kills >= t,
+                AchCond::NoDmgWave(t) => self.no_dmg_waves >= t,
+                AchCond::Items(t) => ctx.items.len() as u32 >= t,
+                AchCond::ItemLevel(t) => ctx.max_item_level >= t,
+                AchCond::Discover(t) => self.discovered_items() >= t,
+                AchCond::Runs(t) => self.runs >= t,
+                AchCond::Wins(t) => self.wins >= t,
+                AchCond::Damage(t) => self.total_damage >= t,
+                AchCond::Taken(t) => self.total_taken >= t,
+                AchCond::Graze(t) => self.graze >= t,
+                AchCond::Combo(x, y) => {
+                    ctx.items.iter().any(|&(i, _)| i == x) && ctx.items.iter().any(|&(i, _)| i == y)
+                }
+            };
+            if met {
+                set_bit(&mut self.ach, a);
+                newly |= 1u64 << a;
+                match def.reward {
+                    AchReward::None => {}
+                    AchReward::Item(i) => set_bit(&mut self.granted_items, i as usize),
+                    AchReward::Weapon(w) => set_bit(&mut self.granted_weapons, w as usize),
+                    AchReward::Character(c) => set_bit(&mut self.granted_chars, c as usize),
+                }
+            }
+        }
+        newly
+    }
+
+    /// A stable hash of the meta state, used to seed the independent run RNG.
+    pub fn hash(&self) -> u64 {
+        let mut h: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut mix = |v: u64| {
+            h ^= v.wrapping_mul(0x1000_0000_01b3);
+            h = h.rotate_left(27).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        };
+        mix(self.runs as u64);
+        mix(self.wins as u64);
+        mix(self.best_wave as u64);
+        mix(self.discovered_items() as u64);
+        for w in self.ach {
+            mix(w);
+        }
+        for w in self.granted_items {
+            mix(w);
+        }
+        h
+    }
+
+    // ---- compact versioned codec ----
+    pub fn encode(&self) -> Vec<u8> {
+        let mut v = Vec::new();
+        v.push(1u8); // version
+        v.extend_from_slice(&self.runs.to_le_bytes());
+        v.extend_from_slice(&self.wins.to_le_bytes());
+        v.extend_from_slice(&self.playtime_ms.to_le_bytes());
+        v.extend_from_slice(&self.best_wave.to_le_bytes());
+        v.extend_from_slice(&self.boss_kills.to_le_bytes());
+        v.extend_from_slice(&self.no_dmg_waves.to_le_bytes());
+        v.extend_from_slice(&self.graze.to_le_bytes());
+        v.extend_from_slice(&self.total_damage.to_le_bytes());
+        v.extend_from_slice(&self.total_taken.to_le_bytes());
+        for x in self.item_count {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v.extend_from_slice(&self.item_max_level);
+        for x in self.item_last_run {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.weapon_count {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v.extend_from_slice(&self.weapon_max_level);
+        for x in self.weapon_last_run {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.enemy_seen {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.enemy_kills {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.char_runs {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.char_wins {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.char_best {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.ach {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.granted_items {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.granted_weapons {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for x in self.granted_chars {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v
+    }
+
+    #[allow(clippy::field_reassign_with_default)]
+    pub fn decode(b: &[u8]) -> Option<Self> {
+        if b.first() != Some(&1) {
+            return None;
+        }
+        let mut cur = Cur { b, c: 1 };
+        let mut m = Self::default();
+        m.runs = cur.u32()?;
+        m.wins = cur.u32()?;
+        m.playtime_ms = cur.u64()?;
+        m.best_wave = cur.u32()?;
+        m.boss_kills = cur.u32()?;
+        m.no_dmg_waves = cur.u32()?;
+        m.graze = cur.u32()?;
+        m.total_damage = cur.u32()?;
+        m.total_taken = cur.u32()?;
+        for x in m.item_count.iter_mut() {
+            *x = cur.u16()?;
+        }
+        for x in m.item_max_level.iter_mut() {
+            *x = cur.u8()?;
+        }
+        for x in m.item_last_run.iter_mut() {
+            *x = cur.u32()?;
+        }
+        for x in m.weapon_count.iter_mut() {
+            *x = cur.u16()?;
+        }
+        for x in m.weapon_max_level.iter_mut() {
+            *x = cur.u8()?;
+        }
+        for x in m.weapon_last_run.iter_mut() {
+            *x = cur.u32()?;
+        }
+        for x in m.enemy_seen.iter_mut() {
+            *x = cur.u16()?;
+        }
+        for x in m.enemy_kills.iter_mut() {
+            *x = cur.u32()?;
+        }
+        for x in m.char_runs.iter_mut() {
+            *x = cur.u16()?;
+        }
+        for x in m.char_wins.iter_mut() {
+            *x = cur.u16()?;
+        }
+        for x in m.char_best.iter_mut() {
+            *x = cur.u16()?;
+        }
+        for x in m.ach.iter_mut() {
+            *x = cur.u64()?;
+        }
+        for x in m.granted_items.iter_mut() {
+            *x = cur.u64()?;
+        }
+        for x in m.granted_weapons.iter_mut() {
+            *x = cur.u64()?;
+        }
+        for x in m.granted_chars.iter_mut() {
+            *x = cur.u64()?;
+        }
+        Some(m)
+    }
+}
+
+impl Sim {
+    /// Install the out-of-run snapshot and reseed the independent selection RNG.
+    pub fn set_meta(&mut self, meta: MetaState) {
+        self.meta = meta;
+        self.meta_rng = Rng::new(self.config.seed ^ meta.hash());
+    }
+
+    fn item_eligible(&self, i: ItemId) -> bool {
+        if crate::data::RETIRED_ITEMS.contains(&i) {
+            return false;
+        }
+        match i.def().owner {
+            Some(o) => o == self.config.character,
+            None => true,
+        }
+    }
+    fn weapon_eligible(&self, w: WeaponId) -> bool {
+        match w.def().owner {
+            Some(o) => o == self.config.character,
+            None => true,
+        }
+    }
+
+    /// Discovery-weighted item pick from the independent meta RNG (late waves).
+    pub fn meta_pick_item(&mut self) -> ItemId {
+        let mut total = 0u32;
+        for i in ItemId::ALL {
+            if self.item_eligible(i) {
+                total += self.meta.item_weight(i);
+            }
+        }
+        if total == 0 {
+            return ItemId::LifeStone;
+        }
+        let mut roll = self.meta_rng.below(total);
+        for i in ItemId::ALL {
+            if !self.item_eligible(i) {
+                continue;
+            }
+            let w = self.meta.item_weight(i);
+            if roll < w {
+                return i;
+            }
+            roll -= w;
+        }
+        ItemId::LifeStone
+    }
+
+    pub fn meta_pick_weapon(&mut self) -> WeaponId {
+        let mut total = 0u32;
+        for w in WeaponId::ALL {
+            if self.weapon_eligible(w) {
+                total += self.meta.weapon_weight(w);
+            }
+        }
+        if total == 0 {
+            return WeaponId::ShortClub;
+        }
+        let mut roll = self.meta_rng.below(total);
+        for w in WeaponId::ALL {
+            if !self.weapon_eligible(w) {
+                continue;
+            }
+            let wt = self.meta.weapon_weight(w);
+            if roll < wt {
+                return w;
+            }
+            roll -= wt;
+        }
+        WeaponId::ShortClub
+    }
+
+    /// Fold the run into meta, settle achievements, emit unlock events.
+    pub fn settle_meta(&mut self) {
+        let mut items = [(ItemId::LifeStone, 0u8); 64];
+        let n = self.items.len().min(64);
+        for k in 0..n {
+            items[k] = (self.items[k].def, self.items[k].tier);
+        }
+        let max_item_level = self.items.iter().map(|i| i.tier).max().unwrap_or(0);
+        let ctx = RunCtx {
+            character: self.config.character,
+            wave: self.wave,
+            kills: self.kills,
+            victory: self.phase == Phase::Victory,
+            time_ms: (self.time.to_int().max(0) as u64) * 1000,
+            damage: self.damage_dealt.to_int().max(0) as u32,
+            taken: self.damage_taken.to_int().max(0) as u32,
+            items: &items[..n],
+            max_item_level,
+            no_dmg: false,
+        };
+        self.meta.record_run_end(&ctx);
+        let newly = self.meta.settle_achievements(&ctx);
+        for a in 0..ACH_COUNT {
+            if newly & (1u64 << a) != 0 {
+                self.emit(SimEvent::AchievementUnlocked { id: a as u16 });
+            }
+        }
+    }
+}

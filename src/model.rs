@@ -16,7 +16,7 @@ use crate::data::{CharacterId, EnemyId, ItemId, STAT_COUNT, WeaponId};
 use crate::i18n::Lang;
 use crate::input::{self, InputState};
 use crate::save::SaveHandle;
-use crate::sim::{OfferKind, Phase, RunConfig, RunSummary, Sim, UpgradeKind};
+use crate::sim::{MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, UpgradeKind};
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
 
@@ -574,6 +574,10 @@ impl Game {
             danger: self.danger,
             seed: RUN_SEED,
         });
+        let meta = self
+            .save
+            .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
+        self.sim.set_meta(meta);
         self.items.clear();
         self.summary = None;
         self.paused = false;
@@ -772,6 +776,9 @@ impl Game {
         if self.screen == Screen::Arena && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
         {
             let summary = self.sim.summary();
+            self.sim.settle_meta();
+            let meta_bytes = self.sim.meta.encode();
+            self.save.update(|s| s.meta_bytes = meta_bytes);
             self.save.record_run(
                 summary.character,
                 summary.wave,

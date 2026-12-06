@@ -52,9 +52,11 @@ impl Sim {
     fn roll_upgrade(&mut self) -> UpgradeChoice {
         let full = self.weapons.len() >= MAX_WEAPONS;
         if !full && self.rng.chance(Fixed::from_ratio(7, 20)) {
-            let count = if self.wave < 6 { 24 } else { WeaponId::COUNT };
-            let idx = self.rng.below(count as u32) as usize;
-            let id = WeaponId::ALL[idx];
+            let id = if self.wave < 6 {
+                WeaponId::ALL[self.rng.below(24) as usize]
+            } else {
+                self.meta_pick_weapon()
+            };
             let tier = self.roll_tier();
             UpgradeChoice {
                 kind: UpgradeKind::Weapon(id, tier),

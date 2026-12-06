@@ -113,4 +113,13 @@ pub enum SimEvent {
         x1: Fixed,
         y1: Fixed,
     },
+    /// An achievement was just completed (id indexes `data::ACHIEVEMENTS`).
+    AchievementUnlocked {
+        id: u16,
+    },
+    /// An enemy bullet grazed the player without hitting.
+    Graze {
+        x: Fixed,
+        y: Fixed,
+    },
 }

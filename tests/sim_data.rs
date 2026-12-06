@@ -2,8 +2,8 @@
 
 use mirui::types::Fixed;
 use potato_bro::data::{
-    CharacterId, EnemyId, ItemEffect, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META, Stat,
-    WAVE_COUNT, WAVES, WeaponId, WeaponKind,
+    CharacterId, EnemyId, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META, Stat, WAVE_COUNT, WAVES,
+    WeaponId, WeaponKind,
 };
 
 #[test]
@@ -22,8 +22,8 @@ fn characters_consistent() {
 
 #[test]
 fn weapons_consistent_and_split() {
-    assert_eq!(WeaponId::COUNT, 32);
-    assert_eq!(WeaponId::ALL.len(), 32);
+    assert_eq!(WeaponId::COUNT, 52);
+    assert_eq!(WeaponId::ALL.len(), 52);
     let mut melee = 0;
     let mut ranged = 0;
     for (i, id) in WeaponId::ALL.iter().enumerate() {
@@ -42,14 +42,14 @@ fn weapons_consistent_and_split() {
             assert!(d.price[t] > 0);
         }
     }
-    assert_eq!(melee, 13);
-    assert_eq!(ranged, 19);
+    assert_eq!(melee, 24);
+    assert_eq!(ranged, 28);
 }
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 73);
-    assert_eq!(ItemId::ALL.len(), 73);
+    assert_eq!(ItemId::COUNT, 93);
+    assert_eq!(ItemId::ALL.len(), 93);
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();
@@ -129,13 +129,16 @@ fn meme_round_gear() {
     ];
     assert!(meme_items.len() >= 10);
     for id in meme_items {
-        assert_ne!(id.def().effect, ItemEffect::None);
+        assert!(!id.def().effects.is_empty());
         assert!(!id.def().desc.0.is_empty() && !id.def().desc.1.is_empty());
     }
     // Six to eight old pure-stat items are retired from the pool.
     assert!((6..=8).contains(&RETIRED_ITEMS.len()));
     for id in RETIRED_ITEMS {
-        assert_eq!(id.def().effect, ItemEffect::None);
+        assert!(id.def().effects.iter().all(|s| matches!(
+            s,
+            potato_bro::data::EffectSpec::StatAdd(..) | potato_bro::data::EffectSpec::None
+        )));
     }
     // Three new meme attack styles.
     for id in [
@@ -190,7 +193,7 @@ fn meme_round2_gear() {
     ];
     assert!(batch2.len() >= 16);
     for id in batch2 {
-        assert_ne!(id.def().effect, ItemEffect::None);
+        assert!(!id.def().effects.is_empty());
         assert!(!id.def().desc.0.is_empty() && !id.def().desc.1.is_empty());
     }
 }

@@ -3,7 +3,7 @@
 use mirui::types::Fixed;
 
 use super::enemies::AiState;
-use super::{ARENA_H, ARENA_W, Sim, dist};
+use super::{ARENA_H, ARENA_W, Sim, SimEvent, dist};
 use crate::data::WeaponId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -140,6 +140,13 @@ impl Sim {
                 if dist(x, y, px, py) <= radius + self.player.radius {
                     self.hurt_player(damage, x, y);
                     removed = true;
+                } else if self.projectiles[i].last_hit != u32::MAX
+                    && dist(x, y, px, py) <= radius + self.player.radius + Fixed::from_int(14)
+                {
+                    // Sentinel: enemy bullet already counted as a graze.
+                    self.projectiles[i].last_hit = u32::MAX;
+                    self.meta.record_graze();
+                    self.emit(SimEvent::Graze { x, y });
                 }
             }
             if removed {

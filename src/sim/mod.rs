@@ -20,6 +20,7 @@ pub mod upgrades;
 pub mod weapons;
 
 mod meme;
+pub mod meta;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,7 @@ mod tests;
 pub use bot::{bot_menu, bot_move};
 pub use enemies::{AiState, Enemy};
 pub use events::SimEvent;
+pub use meta::{MetaState, RunCtx};
 pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;
 pub use projectiles::{ProjStyle, Projectile};
@@ -36,7 +38,7 @@ pub use stats::Stats;
 pub use upgrades::{UpgradeChoice, UpgradeKind};
 pub use weapons::WeaponInst;
 
-use crate::data::{CharacterId, ItemEffect, ItemId, STAT_COUNT, Stat, WAVES, WeaponId};
+use crate::data::{CharacterId, EffectSpec, ItemEffect, ItemId, STAT_COUNT, Stat, WAVES, WeaponId};
 use stats::{
     BASE_CRIT, BASE_PICKUP, BASE_SPEED, DODGE_CAP, HURT_INVULN, PLAYER_RADIUS, armor_multiplier,
     clamp_stat,
@@ -46,7 +48,7 @@ pub const ARENA_W: Fixed = Fixed::from_int(1600);
 pub const ARENA_H: Fixed = Fixed::from_int(1000);
 pub const MAX_WEAPONS: usize = 6;
 pub const MAX_ENEMIES: usize = 192;
-pub const MAX_PROJECTILES: usize = 256;
+pub const MAX_PROJECTILES: usize = 384;
 pub const MAX_PICKUPS: usize = 256;
 pub const MAX_HAZARDS: usize = 96;
 pub const MAX_EVENTS: usize = 192;
@@ -154,6 +156,10 @@ pub struct Sim {
     pub(crate) accept_done: bool,
     pub(crate) vulnerable_uids: [u32; 8],
     pub(crate) vuln_n: usize,
+    /// Out-of-run progression snapshot for this run (fixed-size, copyable).
+    pub meta: MetaState,
+    pub(crate) meta_rng: Rng,
+    pub(crate) wave_damage_taken: Fixed,
 }
 
 impl Sim {
@@ -227,6 +233,9 @@ impl Sim {
             accept_done: false,
             vulnerable_uids: [0; 8],
             vuln_n: 0,
+            meta: MetaState::default(),
+            meta_rng: Rng::new(config.seed),
+            wave_damage_taken: Fixed::ZERO,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -307,7 +316,7 @@ impl Sim {
     pub(crate) fn count_effect(&self, e: ItemEffect) -> usize {
         self.items
             .iter()
-            .filter(|it| it.def.def().effect == e)
+            .filter(|it| it.def.def().effects.contains(&e))
             .count()
     }
 
@@ -324,8 +333,10 @@ impl Sim {
             let mut v = stat.meta().base + cdef.stats[i] + trait_bonus[i] + self.upgrade_bonus[i];
             for it in &self.items {
                 let tier_idx = (it.tier.saturating_sub(1) as usize).min(3);
-                for (s, mods) in it.def.def().mods {
-                    if *s as usize == i {
+                for spec in it.def.def().effects {
+                    if let EffectSpec::StatAdd(s, mods) = spec
+                        && *s as usize == i
+                    {
                         v += mods[tier_idx];
                     }
                 }
@@ -392,11 +403,13 @@ impl Sim {
             swing_dir: Fixed::ONE,
             idle_angle: Fixed::from_int(slot as i32) * (Fixed::PI * 2 / MAX_WEAPONS as i32),
         });
+        self.meta.record_weapon(id, tier);
     }
 
     pub(crate) fn grant_item(&mut self, def: ItemId, tier: u8) {
         self.items.push(ItemInst { def, tier });
-        if def.def().effect == ItemEffect::Revive {
+        self.meta.record_item(def, tier);
+        if def.def().effects.contains(&ItemEffect::Revive) {
             self.player.revives = self.player.revives.saturating_add(1);
         }
         self.recompute_stats();
@@ -476,6 +489,7 @@ impl Sim {
         }
         self.player.hp -= dmg;
         self.damage_taken += dmg;
+        self.wave_damage_taken += dmg;
         self.player.invuln = HURT_INVULN;
         self.player.hurt_flash = Fixed::from_ratio(3, 10);
         self.emit(SimEvent::PlayerHit { amount: dmg, x, y });
@@ -615,6 +629,10 @@ impl Sim {
 
     fn end_wave(&mut self) {
         self.meme_on_wave_end();
+        if self.wave_damage_taken == Fixed::ZERO {
+            self.meta.no_dmg_waves = self.meta.no_dmg_waves.saturating_add(1);
+        }
+        self.wave_damage_taken = Fixed::ZERO;
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
         self.enemies.clear();
         self.boss_uid = None;
