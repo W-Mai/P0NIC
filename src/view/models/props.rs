@@ -31,7 +31,9 @@ use super::sculpt::{
     ring as annulus, roof, voxel_model, window,
 };
 use super::{ModelKind, VoxelModel, model};
-use crate::data::{CharacterId, EnemyId, ItemId, Palette, WeaponId, WeaponKind, WeaponTag};
+use crate::data::{
+    CharacterId, EnemyId, ItemDef, ItemId, Palette, Stat, WeaponId, WeaponKind, WeaponTag,
+};
 
 /// What a collection entry shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +76,12 @@ enum Shape {
     Coin,
     Feather,
     Gem,
+    Mushroom,
+    Potion,
+    Scroll,
+    Key,
+    Boot,
+    Clock,
 }
 
 /// A weapon's silhouette, from its tag. Elemental tags float as orbs and
@@ -101,40 +109,105 @@ fn weapon_shape(def: &crate::data::WeaponDef) -> Shape {
     })
 }
 
-/// An item's silhouette, from the word its English name carries. Items have no
-/// type or tag of their own, so the name is the only signal there is; a name
-/// that says nothing falls back to a cut gem.
-fn item_shape(name: &str) -> Shape {
-    const WORDS: [(&str, Shape); 12] = [
+/// An item's silhouette from everything the data actually says: its effect
+/// kind first, then keywords in either name language, then a stable hash over
+/// the whole shape set so no two unnamed items collapse onto one gem.
+fn item_shape(def: &ItemDef) -> Shape {
+    use crate::data::EffectSpec as E;
+    for spec in def.effects {
+        match spec {
+            E::Magnet => return Shape::Magnet,
+            E::LoopPierce | E::Thorns => return Shape::Spear,
+            E::ExtraProjectile => return Shape::Bow,
+            E::DodgeBlast | E::DropDb | E::P0Incident => return Shape::Bomb,
+            E::SlackRegen | E::Hotfix | E::Revive => return Shape::Potion,
+            E::Confuse | E::AcceptAll | E::CardCheck => return Shape::Scroll,
+            E::UndoShield | E::Overtime | E::Deadlock | E::Breakpoint => return Shape::Clock,
+            E::BlameShield | E::WorksOnMyMachine => return Shape::Stone,
+            E::LegacyBug | E::ShitMountain | E::MemLeak => return Shape::Mushroom,
+            E::LieFlat | E::HairLoss | E::Graceful | E::Leisurely | E::MentalResign => {
+                return Shape::Feather;
+            }
+            E::BuckPass | E::Interest | E::HarvestBonus | E::Goods => return Shape::Coin,
+            E::CrateLuck | E::FreeReroll => return Shape::Key,
+            E::BurnOnHit | E::ChillOnHit => return Shape::Seed,
+            E::Hurried | E::ExternalFriction => return Shape::Boot,
+            E::StatAdd(Stat::MaxHp, _) | E::StatMul(Stat::MaxHp, _) => return Shape::Heart,
+            _ => {}
+        }
+    }
+    const WORDS: [(&str, Shape); 26] = [
         ("Ring", Shape::Ring),
+        ("环", Shape::Ring),
         ("Stone", Shape::Stone),
+        ("石", Shape::Stone),
         ("Seed", Shape::Seed),
-        ("Lodestone", Shape::Magnet),
+        ("种", Shape::Seed),
         ("Magnet", Shape::Magnet),
+        ("磁", Shape::Magnet),
         ("Revive", Shape::Heart),
+        ("复活", Shape::Heart),
         ("Crying", Shape::Heart),
-        ("Card Check", Shape::Stamp),
-        ("Accept All", Shape::Stamp),
+        ("Card", Shape::Stamp),
+        ("卡", Shape::Stamp),
+        ("Accept", Shape::Stamp),
         ("Interest", Shape::Coin),
-        ("Bounty", Shape::Coin),
+        ("利息", Shape::Coin),
         ("Ledger", Shape::Coin),
+        ("Slacking", Shape::Feather),
+        ("摸鱼", Shape::Feather),
+        ("Lie Flat", Shape::Feather),
+        ("躺平", Shape::Feather),
+        ("Boot", Shape::Boot),
+        ("靴", Shape::Boot),
+        ("Key", Shape::Key),
+        ("钥", Shape::Key),
+        ("Clock", Shape::Clock),
     ];
     let mut index = 0;
     while index < WORDS.len() {
-        if name.contains(WORDS[index].0) {
+        if def.name.0.contains(WORDS[index].0) || def.name.1.contains(WORDS[index].0) {
             return WORDS[index].1;
         }
         index += 1;
     }
-    if name.contains("Slacking")
-        || name.contains("Lie Flat")
-        || name.contains("Quiet Quitting")
-        || name.contains("Unhurried")
-        || name.contains("Graceful")
-    {
-        return Shape::Feather;
+    // Stable FNV-1a over both names and the effect discriminant: spread the
+    // leftovers across every silhouette instead of one fallback gem.
+    const ALL: [Shape; 23] = [
+        Shape::Sword,
+        Shape::Hammer,
+        Shape::Spear,
+        Shape::Gun,
+        Shape::Bow,
+        Shape::Staff,
+        Shape::Orb,
+        Shape::Bomb,
+        Shape::Ring,
+        Shape::Stone,
+        Shape::Seed,
+        Shape::Magnet,
+        Shape::Heart,
+        Shape::Stamp,
+        Shape::Coin,
+        Shape::Feather,
+        Shape::Gem,
+        Shape::Mushroom,
+        Shape::Potion,
+        Shape::Scroll,
+        Shape::Key,
+        Shape::Boot,
+        Shape::Clock,
+    ];
+    let mut hash: u32 = 2_166_136_261;
+    for byte in def.name.0.bytes().chain(def.name.1.bytes()) {
+        hash ^= u32::from(byte);
+        hash = hash.wrapping_mul(16_777_619);
     }
-    Shape::Gem
+    hash ^= def.effects.len() as u32;
+    hash = hash.wrapping_mul(16_777_619);
+    hash ^= def.owner.map(|c| c as u32).unwrap_or(0);
+    hash = hash.wrapping_mul(16_777_619);
+    ALL[(hash as usize) % ALL.len()]
 }
 
 /// One entry's baked shape.
@@ -157,6 +230,12 @@ fn shape_model(shape: Shape) -> &'static VoxelModel {
         Shape::Coin => &COIN,
         Shape::Feather => &FEATHER,
         Shape::Gem => &GEM,
+        Shape::Mushroom => &MUSHROOM,
+        Shape::Potion => &POTION,
+        Shape::Scroll => &SCROLL,
+        Shape::Key => &KEY,
+        Shape::Boot => &BOOT,
+        Shape::Clock => &CLOCK,
     }
 }
 
@@ -223,10 +302,7 @@ fn table() -> &'static [Entry] {
         for id in ItemId::ALL {
             let def = id.def();
             let tier = usize::from(def.rarity.clamp(1, 4)) - 1;
-            entries.push(Entry::new(
-                shape_model(item_shape(def.name.0)),
-                TIER_TINT[tier],
-            ));
+            entries.push(Entry::new(shape_model(item_shape(def)), TIER_TINT[tier]));
         }
         for tint in [BRONZE, SILVER, GOLDEN, JEWEL] {
             entries.push(Entry::new(&CUP, tint));
@@ -540,7 +616,69 @@ const fn cup_gem() -> Scratch {
     g
 }
 
+const fn mushroom() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [26, 27, 0], [29, 28, 8], BONE);
+    blob(&mut g, [CX, CY, 12], [9, 9, 5], 2, ACCENT);
+    blob(&mut g, [CX, CY, 14], [7, 7, 3], 2, BODY_HI);
+    put(&mut g, 24, 26, 13, BODY);
+    put(&mut g, 31, 28, 12, BODY);
+    g
+}
+
+const fn potion() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 6], [6, 6, 6], 2, GLOW);
+    block(&mut g, [26, 27, 12], [29, 28, 16], BONE);
+    block(&mut g, [25, 26, 17], [30, 29, 18], TRIM);
+    blob(&mut g, [CX, CY, 5], [4, 4, 4], 2, ACCENT);
+    g
+}
+
+const fn scroll() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [20, 26, 4], [35, 29, 14], BONE);
+    block(&mut g, [18, 25, 3], [20, 30, 15], TRIM);
+    block(&mut g, [35, 25, 3], [37, 30, 15], TRIM);
+    block(&mut g, [23, 26, 8], [32, 26, 8], BODY_LO);
+    block(&mut g, [23, 26, 11], [30, 26, 11], BODY_LO);
+    g
+}
+
+const fn key() -> Scratch {
+    let mut g = blank();
+    annulus(&mut g, [CX, 20], [4, 4], [7, 7], 27, 28, GOLD);
+    block(&mut g, [27, 27, 0], [28, 28, 14], GOLD);
+    block(&mut g, [29, 27, 2], [32, 28, 3], GOLD);
+    block(&mut g, [29, 27, 6], [31, 28, 7], GOLD);
+    g
+}
+
+const fn boot() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [24, 26, 0], [33, 29, 3], BODY_LO);
+    block(&mut g, [24, 26, 4], [29, 29, 14], BODY);
+    block(&mut g, [24, 26, 14], [29, 29, 15], ACCENT);
+    block(&mut g, [30, 26, 0], [33, 29, 2], TRIM);
+    g
+}
+
+const fn clock() -> Scratch {
+    let mut g = blank();
+    annulus(&mut g, [CX, CY], [7, 7], [10, 10], 4, 10, GOLD);
+    blob(&mut g, [CX, CY, 7], [6, 6, 2], 2, BONE);
+    block(&mut g, [27, 27, 7], [28, 28, 12], BODY_LO);
+    block(&mut g, [28, 27, 7], [32, 28, 8], BODY_LO);
+    g
+}
+
 voxel_model!(SWORD, sword(), 256, slots(UNKNOWN));
+voxel_model!(MUSHROOM, mushroom(), 256, slots(UNKNOWN));
+voxel_model!(POTION, potion(), 256, slots(UNKNOWN));
+voxel_model!(SCROLL, scroll(), 256, slots(UNKNOWN));
+voxel_model!(KEY, key(), 256, slots(UNKNOWN));
+voxel_model!(BOOT, boot(), 256, slots(UNKNOWN));
+voxel_model!(CLOCK, clock(), 256, slots(UNKNOWN));
 voxel_model!(HAMMER, hammer(), 256, slots(UNKNOWN));
 voxel_model!(SPEAR, spear(), 256, slots(UNKNOWN));
 voxel_model!(GUN, gun(), 256, slots(UNKNOWN));
@@ -655,10 +793,8 @@ mod tests {
     /// Items name their own shape; the catalogue must not fall back to one gem.
     #[test]
     fn item_names_pick_more_than_the_fallback() {
-        let shapes: std::collections::HashSet<Shape> = ItemId::ALL
-            .iter()
-            .map(|id| item_shape(id.def().name.0))
-            .collect();
+        let shapes: std::collections::HashSet<Shape> =
+            ItemId::ALL.iter().map(|id| item_shape(id.def())).collect();
         assert!(shapes.len() >= 6, "only {} item shapes", shapes.len());
         assert!(shapes.contains(&Shape::Ring));
         assert!(shapes.contains(&Shape::Stone));

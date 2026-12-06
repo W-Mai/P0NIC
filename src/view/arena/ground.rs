@@ -535,7 +535,7 @@ pub(super) fn set_theme(wave: u32, boss: bool, t: &Theme) {
 fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
     let mut drawn = 0;
     for (pos, radius, kind, life, seed) in fx.decals() {
-        if drawn >= 12 {
+        if drawn >= 20 {
             break;
         }
         let base = [pos.x, Fixed::ZERO, pos.y];
@@ -550,94 +550,286 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             continue;
         }
         drawn += 1;
-        let rx = radius_px(cam, view, base, radius);
-        let ry = rx * Fixed::from_ratio(1, 2);
-        let t = theme();
-        // Stain colours stay in the floor's family; only the accents glow.
-        let (color, accent) = match kind {
-            1 => (Color::rgb(140, 190, 225), Color::rgb(230, 248, 255)),
-            2 => (Color::rgb(110, 100, 55), Color::rgb(255, 245, 180)),
-            _ => (
-                Color::rgb(
-                    (t.slab_a.0 / 3) as u8,
-                    (t.slab_a.1 / 3) as u8,
-                    (t.slab_a.2 / 3) as u8,
-                ),
-                Color::rgb(255, 150, 70),
+        crater(
+            p,
+            center,
+            radius_px(cam, view, base, radius),
+            kind,
+            life,
+            seed,
+        );
+    }
+}
+
+/// A blast crater that reads as a hole: dark pit with an inner shadow, a lit
+/// rim on the light side and a darker lip opposite, jagged radial cracks sized
+/// by the blast, settled debris with highlights, pulsing embers and a first-
+/// second smoke wisp. Element variants swap the dressing, not the hole.
+fn crater(p: &mut ArenaPainter<'_, '_>, c: Point, rx: Fixed, kind: u8, life: Fixed, seed: u32) {
+    let ry = rx * Fixed::from_ratio(1, 2);
+    let t = theme();
+    let fade = life.clamp(Fixed::ZERO, Fixed::ONE);
+    let a = |v: i32| (Fixed::from_int(v) * fade).to_int().clamp(0, 255) as u8;
+    let pit = match kind {
+        1 => Color::rgb(52, 68, 84),
+        2 => Color::rgb(24, 26, 34),
+        _ => Color::rgb(
+            (t.slab_a.0 / 4) as u8,
+            (t.slab_a.1 / 4) as u8,
+            (t.slab_a.2 / 4) as u8,
+        ),
+    };
+    // Pit + inner shadow offset toward the dark side give the hole depth.
+    p.fill(
+        Rect::new(
+            c.x - rx * Fixed::from_ratio(8, 10),
+            c.y - ry * Fixed::from_ratio(8, 10),
+            rx * Fixed::from_ratio(16, 10),
+            ry * Fixed::from_ratio(16, 10),
+        ),
+        Color { a: a(150), ..pit },
+        ry * Fixed::from_ratio(8, 10),
+    );
+    p.fill(
+        Rect::new(
+            c.x - rx * Fixed::from_ratio(4, 10),
+            c.y - ry * Fixed::from_ratio(2, 10),
+            rx * Fixed::from_ratio(11, 10),
+            ry * Fixed::from_ratio(11, 10),
+        ),
+        Color {
+            a: a(110),
+            ..Color::rgb(8, 6, 10)
+        },
+        ry * Fixed::from_ratio(5, 10),
+    );
+    // Lit rim top-left, darker lip bottom-right.
+    let rim = match kind {
+        1 => Color::rgb(210, 235, 250),
+        2 => Color::rgb(150, 170, 210),
+        _ => Color::rgb(
+            (t.slab_a.0 / 2 + 40).clamp(0, 255) as u8,
+            (t.slab_a.1 / 2 + 36).clamp(0, 255) as u8,
+            (t.slab_a.2 / 2 + 30).clamp(0, 255) as u8,
+        ),
+    };
+    p.arc(
+        c,
+        rx * Fixed::from_ratio(85, 100),
+        Fixed::from_int(60),
+        Fixed::from_int(200),
+        Color { a: a(170), ..rim },
+        Fixed::from_int(3),
+    );
+    p.arc(
+        c,
+        rx * Fixed::from_ratio(85, 100),
+        Fixed::from_int(240),
+        Fixed::from_int(380),
+        Color {
+            a: a(130),
+            ..Color::rgb(10, 8, 12)
+        },
+        Fixed::from_int(2),
+    );
+    // Jagged radial cracks, length scales with the blast radius.
+    let cracks = 3 + (seed % 4) as i32;
+    for k in 0..cracks {
+        let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k * 47);
+        let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+        let l = rx * (Fixed::from_int(12) + Fixed::from_int(((seed >> (k * 3)) % 7) as i32)) / 10;
+        let m = Point::new(
+            c.x + cs * l * Fixed::from_ratio(5, 10),
+            c.y + sn * l * Fixed::from_ratio(5, 10) * Fixed::from_ratio(1, 2),
+        );
+        let j = Fixed::from_int(((seed >> (k * 5)) % 21) as i32 - 10) / 100;
+        let e = Point::new(
+            c.x + (cs + j) * l,
+            c.y + (sn - j) * l * Fixed::from_ratio(1, 2),
+        );
+        p.line(
+            Point::new(
+                c.x + cs * rx * Fixed::from_ratio(6, 10),
+                c.y + sn * ry * Fixed::from_ratio(6, 10),
             ),
-        };
-        p.stain(center, rx, ry, color, life, seed);
-        let ga = (life * Fixed::from_int(90)).to_int().clamp(0, 255) as u8;
-        match kind {
-            1 => {
-                // Frost: two crystal facets catching the light.
-                for k in 0..2i32 {
-                    let ang = Fixed::from_int(((seed >> (k * 6)) % 360) as i32);
-                    let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-                    let c = Point::new(
-                        center.x + cs * rx * Fixed::from_ratio(4, 10),
-                        center.y + sn * ry * Fixed::from_ratio(4, 10),
-                    );
-                    let q = rx * Fixed::from_ratio(2, 10);
-                    p.quad(
-                        [
-                            Point::new(c.x + cs * q, c.y + sn * q),
-                            Point::new(
-                                c.x - sn * q * Fixed::from_ratio(6, 10),
-                                c.y + cs * q * Fixed::from_ratio(6, 10),
-                            ),
-                            Point::new(c.x - cs * q, c.y - sn * q),
-                            Point::new(
-                                c.x + sn * q * Fixed::from_ratio(6, 10),
-                                c.y - cs * q * Fixed::from_ratio(6, 10),
-                            ),
-                        ],
-                        Color { a: ga, ..accent },
-                    );
-                }
+            m,
+            Color {
+                a: a(120),
+                ..Color::rgb(14, 10, 14)
+            },
+            Fixed::ONE,
+        );
+        p.line(
+            m,
+            e,
+            Color {
+                a: a(90),
+                ..Color::rgb(14, 10, 14)
+            },
+            Fixed::ONE,
+        );
+    }
+    // Settled debris chunks with a highlight, parked around the rim.
+    for k in 0..4u32 {
+        let ang = Fixed::from_int(((seed >> (k * 6)) % 360) as i32 + k as i32 * 90);
+        let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+        let d = Point::new(
+            c.x + cs * rx * Fixed::from_ratio(105, 100),
+            c.y + sn * ry * Fixed::from_ratio(105, 100),
+        );
+        let q = rx * Fixed::from_ratio(12, 100) + Fixed::ONE;
+        p.quad(
+            [
+                Point::new(d.x - q, d.y),
+                Point::new(d.x, d.y - q * Fixed::from_ratio(6, 10)),
+                Point::new(d.x + q, d.y),
+                Point::new(d.x, d.y + q * Fixed::from_ratio(6, 10)),
+            ],
+            Color { a: a(160), ..pit },
+        );
+        p.line(
+            Point::new(d.x - q, d.y),
+            Point::new(d.x, d.y - q * Fixed::from_ratio(6, 10)),
+            Color { a: a(120), ..rim },
+            Fixed::ONE,
+        );
+    }
+    match kind {
+        1 => {
+            // Frost shard ring around the pale rim.
+            for k in 0..6i32 {
+                let ang = Fixed::from_int(k * 60 + (seed % 30) as i32);
+                let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                let d = Point::new(
+                    c.x + cs * rx * Fixed::from_ratio(9, 10),
+                    c.y + sn * ry * Fixed::from_ratio(9, 10),
+                );
+                let q = rx * Fixed::from_ratio(14, 100);
+                p.quad(
+                    [
+                        Point::new(d.x + cs * q, d.y + sn * q),
+                        Point::new(
+                            d.x - sn * q * Fixed::from_ratio(5, 10),
+                            d.y + cs * q * Fixed::from_ratio(5, 10),
+                        ),
+                        Point::new(d.x - cs * q, d.y - sn * q),
+                        Point::new(
+                            d.x + sn * q * Fixed::from_ratio(5, 10),
+                            d.y - cs * q * Fixed::from_ratio(5, 10),
+                        ),
+                    ],
+                    Color {
+                        a: a(150),
+                        ..Color::rgb(225, 245, 255)
+                    },
+                );
             }
-            2 => {
-                // Electric: forked scars, thicker than a hairline and fading.
-                for k in 0..2u32 {
-                    let ang = Fixed::from_int(((seed >> (k * 5)) % 360) as i32);
-                    let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-                    let m = Point::new(
-                        center.x + cs * rx * Fixed::from_ratio(5, 10),
-                        center.y + sn * ry * Fixed::from_ratio(5, 10),
-                    );
-                    let tip = Point::new(
-                        center.x + cs * rx * Fixed::from_ratio(9, 10),
-                        center.y + sn * ry * Fixed::from_ratio(9, 10),
-                    );
-                    let fork = Point::new(
-                        m.x - sn * rx * Fixed::from_ratio(3, 10),
-                        m.y + cs * ry * Fixed::from_ratio(3, 10),
-                    );
-                    p.line(center, m, Color { a: ga, ..accent }, Fixed::from_int(2));
-                    p.line(m, tip, Color { a: ga, ..accent }, Fixed::from_int(2));
-                    p.line(
-                        m,
-                        fork,
+        }
+        2 => {
+            // Vitrified glass: bright radial streaks that fade with the scar.
+            for k in 0..5i32 {
+                let ang = Fixed::from_int(k * 72 + (seed % 40) as i32);
+                let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
+                p.line(
+                    Point::new(
+                        c.x + cs * rx * Fixed::from_ratio(2, 10),
+                        c.y + sn * ry * Fixed::from_ratio(2, 10),
+                    ),
+                    Point::new(
+                        c.x + cs * rx * Fixed::from_ratio(9, 10),
+                        c.y + sn * ry * Fixed::from_ratio(9, 10),
+                    ),
+                    Color {
+                        a: a(170),
+                        ..Color::rgb(220, 235, 255)
+                    },
+                    Fixed::ONE,
+                );
+            }
+        }
+        _ => {
+            if seed.is_multiple_of(3) {
+                // Arcane rune-ring crack: dashed circle plus an inner glyph.
+                for k in 0..8i32 {
+                    let a0 = Fixed::from_int(k * 45 + 8);
+                    p.arc(
+                        c,
+                        rx * Fixed::from_ratio(6, 10),
+                        a0,
+                        a0 + Fixed::from_int(28),
                         Color {
-                            a: ga / 2,
-                            ..accent
+                            a: a(140),
+                            ..Color::rgb(200, 150, 255)
                         },
                         Fixed::ONE,
                     );
                 }
-            }
-            _ => {
-                // Scorch: a few embers still glowing at the ragged edge.
+                p.line(
+                    Point::new(c.x - rx * Fixed::from_ratio(3, 10), c.y),
+                    Point::new(c.x + rx * Fixed::from_ratio(3, 10), c.y),
+                    Color {
+                        a: a(140),
+                        ..Color::rgb(200, 150, 255)
+                    },
+                    Fixed::ONE,
+                );
+                p.line(
+                    Point::new(c.x, c.y - ry * Fixed::from_ratio(3, 10)),
+                    Point::new(c.x, c.y + ry * Fixed::from_ratio(3, 10)),
+                    Color {
+                        a: a(140),
+                        ..Color::rgb(200, 150, 255)
+                    },
+                    Fixed::ONE,
+                );
+            } else {
+                // Embers pulse and die with the scar's life.
                 for k in 0..3u32 {
                     let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k as i32 * 120);
-                    let c = Point::new(
-                        center.x + Fixed::cos_deg(ang) * rx * Fixed::from_ratio(6, 10),
-                        center.y + Fixed::sin_deg(ang) * ry * Fixed::from_ratio(6, 10),
+                    let pulse = Fixed::from_ratio(5, 10)
+                        + Fixed::sin_rad(fade * 20 + Fixed::from_int(k as i32 * 2))
+                            * Fixed::from_ratio(4, 10);
+                    let ea = (Fixed::from_int(160) * fade * pulse).to_int().clamp(0, 255) as u8;
+                    let d = Point::new(
+                        c.x + Fixed::cos_deg(ang) * rx * Fixed::from_ratio(5, 10),
+                        c.y + Fixed::sin_deg(ang) * ry * Fixed::from_ratio(5, 10),
                     );
-                    p.disc(c, Fixed::from_int(2), Color { a: ga, ..accent });
+                    p.disc(
+                        d,
+                        Fixed::from_int(2),
+                        Color {
+                            a: ea,
+                            ..Color::rgb(255, 150, 70)
+                        },
+                    );
                 }
             }
         }
+    }
+    // First-second smoke wisp rising out of the pit.
+    if life > Fixed::from_ratio(85, 100) {
+        let w = (life - Fixed::from_ratio(85, 100)) * Fixed::from_int(6);
+        let wa = (w * 50).to_int().clamp(0, 255) as u8;
+        let rise = (Fixed::ONE - life) * rx * 2;
+        p.disc(
+            Point::new(c.x - rx * Fixed::from_ratio(2, 10), c.y - rise),
+            rx * Fixed::from_ratio(3, 10),
+            Color {
+                a: wa,
+                ..Color::rgb(120, 116, 124)
+            },
+        );
+        p.disc(
+            Point::new(
+                c.x + rx * Fixed::from_ratio(2, 10),
+                c.y - rise - rx * Fixed::from_ratio(3, 10),
+            ),
+            rx * Fixed::from_ratio(2, 10),
+            Color {
+                a: wa / 2,
+                ..Color::rgb(140, 136, 144)
+            },
+        );
     }
 }
 

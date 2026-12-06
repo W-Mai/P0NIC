@@ -53,7 +53,9 @@ pub fn paint_effects(
     sparks(&mut p, cam, view, &game.fx);
     rings(&mut p, cam, view, &game.fx);
     chains(&mut p, cam, view, &game.fx);
-    numbers(&mut p, cam, view, &game.fx, &font);
+    if game.damage_numbers() {
+        numbers(&mut p, cam, view, &game.fx, &font);
+    }
     flashes(&mut p, view, &game.fx);
 }
 
@@ -585,8 +587,54 @@ fn pickups(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
             PickupKind::Crate => (Color::rgb(240, 200, 120), fixed(8.0)),
         };
         let rp = radius_px(cam, view, base, r);
-        p.disc(center, rp + Fixed::ONE, Color::rgba(10, 8, 12, 120));
-        p.disc(center, rp, color);
+        let Some(ground) = project(cam, view, [fixed(pickup.x), Fixed::ZERO, fixed(pickup.y)])
+        else {
+            continue;
+        };
+        // Contact shadow, then a faceted cut: dark base, mid body, lit facet.
+        p.fill(
+            Rect::new(
+                ground.x - rp,
+                ground.y - rp * Fixed::from_ratio(4, 10),
+                rp * 2,
+                rp * Fixed::from_ratio(8, 10),
+            ),
+            Color::rgba(10, 8, 12, 90),
+            rp * Fixed::from_ratio(4, 10),
+        );
+        let dark = Color::rgb(color.r / 2, color.g / 2, color.b / 2);
+        p.quad(
+            [
+                Point::new(center.x, center.y - rp),
+                Point::new(center.x + rp, center.y),
+                Point::new(center.x, center.y + rp),
+                Point::new(center.x - rp, center.y),
+            ],
+            dark,
+        );
+        p.quad(
+            [
+                Point::new(center.x, center.y - rp),
+                Point::new(center.x + rp, center.y),
+                Point::new(center.x, center.y + rp * Fixed::from_ratio(4, 10)),
+                Point::new(center.x - rp * Fixed::from_ratio(4, 10), center.y),
+            ],
+            color,
+        );
+        p.line(
+            Point::new(center.x - rp * Fixed::from_ratio(4, 10), center.y),
+            Point::new(center.x, center.y - rp),
+            Color::rgb(255, 255, 255),
+            Fixed::ONE,
+        );
+        p.disc(
+            Point::new(
+                center.x - rp * Fixed::from_ratio(3, 10),
+                center.y - rp * Fixed::from_ratio(4, 10),
+            ),
+            Fixed::from_int(2),
+            Color::rgba(255, 255, 255, 200),
+        );
     }
 }
 
@@ -691,21 +739,38 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
             continue;
         }
         full += 1;
-        // Shared faint halo + short trail so every bullet reads as glowing.
+        // Material depth: contact shadow on the floor, outer glow halo and a
+        // tapering three-segment trail instead of a flat line.
+        if let Some(ground) = project(cam, view, [fixed(proj.x), Fixed::ZERO, fixed(proj.y)]) {
+            p.fill(
+                Rect::new(
+                    ground.x - r * Fixed::from_ratio(9, 10),
+                    ground.y - r * Fixed::from_ratio(35, 100),
+                    r * Fixed::from_ratio(18, 10),
+                    r * Fixed::from_ratio(7, 10),
+                ),
+                Color::rgba(8, 6, 10, 90),
+                r * Fixed::from_ratio(35, 100),
+            );
+        }
         p.disc(
             center,
             r * Fixed::from_ratio(18, 10),
-            Color { a: 35, ..color },
+            Color { a: 30, ..color },
         );
-        p.line(
-            Point::new(
-                center.x - dir[0] * r * Fixed::from_ratio(22, 10),
-                center.y - dir[1] * r * Fixed::from_ratio(22, 10),
-            ),
-            center,
-            Color { a: 70, ..color },
-            r * Fixed::from_ratio(5, 10),
-        );
+        for seg in 0..3i32 {
+            let f0 = Fixed::from_int(seg) * Fixed::from_ratio(8, 10);
+            let f1 = f0 + Fixed::from_ratio(8, 10);
+            let w =
+                r * (Fixed::from_ratio(5, 10) - Fixed::from_int(seg) * Fixed::from_ratio(15, 100));
+            let al = (70 - seg * 22).clamp(0, 255) as u8;
+            p.line(
+                Point::new(center.x - dir[0] * r * f1, center.y - dir[1] * r * f1),
+                Point::new(center.x - dir[0] * r * f0, center.y - dir[1] * r * f0),
+                Color { a: al, ..color },
+                w.max(Fixed::ONE),
+            );
+        }
         let perp = [-dir[1], dir[0]];
         match proj.style {
             ProjStyle::Fireball => {
@@ -1595,6 +1660,48 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                 Fixed::ONE,
             );
         }
+        // Graded body: dark rim, hot core, specular pip. Danmaku keeps a white
+        // rim so it still reads as danger; lasers keep their own strip.
+        if !matches!(proj.style, ProjStyle::Laser | ProjStyle::CurveLaser) {
+            let danmaku = matches!(
+                proj.style,
+                ProjStyle::Rice
+                    | ProjStyle::Kunai
+                    | ProjStyle::Scale
+                    | ProjStyle::Star
+                    | ProjStyle::Heart
+                    | ProjStyle::Butterfly
+                    | ProjStyle::Ofuda
+                    | ProjStyle::Magatama
+                    | ProjStyle::Needle
+                    | ProjStyle::Ring
+                    | ProjStyle::BigOrb
+            );
+            let rim = if danmaku {
+                Color::rgba(255, 255, 255, 150)
+            } else {
+                Color::rgba(color.r / 3, color.g / 3, color.b / 3, 170)
+            };
+            p.ring(
+                center,
+                r * Fixed::from_ratio(9, 10),
+                rim,
+                (r * Fixed::from_ratio(2, 10)).max(Fixed::ONE),
+            );
+            p.disc(
+                center,
+                r * Fixed::from_ratio(4, 10),
+                Color::rgba(255, 250, 240, 190),
+            );
+            p.disc(
+                Point::new(
+                    center.x - r * Fixed::from_ratio(3, 10),
+                    center.y - r * Fixed::from_ratio(35, 100),
+                ),
+                (r * Fixed::from_ratio(18, 100)).max(Fixed::ONE),
+                Color::rgba(255, 255, 255, 220),
+            );
+        }
     }
 }
 
@@ -1691,6 +1798,27 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
         drawn += 1;
         let alpha = (t * 230).to_int().clamp(0, 255) as u8;
         let c = Color { a: alpha, ..color };
+        // Debris and embers get a contact shadow; embers a short spark trail.
+        if (shape == 0 || shape == 3)
+            && let Some(g) = project(cam, view, [pos.x, Fixed::ZERO, pos.y])
+        {
+            p.disc(g, Fixed::from_int(2), Color::rgba(8, 6, 10, alpha / 3));
+        }
+        if shape == 0 {
+            let (sn, cs) = (Fixed::sin_rad(rot), Fixed::cos_rad(rot));
+            p.line(
+                Point::new(
+                    center.x - cs * Fixed::from_int(5),
+                    center.y - sn * Fixed::from_int(5),
+                ),
+                center,
+                Color {
+                    a: alpha / 2,
+                    ..color
+                },
+                Fixed::ONE,
+            );
+        }
         match shape {
             1 => {
                 let r = Fixed::from_int(3) * t + Fixed::ONE;
@@ -2523,6 +2651,25 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
             Color { a: alpha, ..color },
             Fixed::from_int(4) * t + Fixed::ONE,
         );
+        if radius >= fixed(30.0) {
+            // Explosion depth: white-hot core collapsing in ~120 ms, then a
+            // dark smoke ring expanding as the shock fades.
+            if t > Fixed::from_ratio(7, 10) {
+                let k = (t - Fixed::from_ratio(7, 10)) * Fixed::from_ratio(10, 3);
+                p.disc(
+                    center,
+                    rp * Fixed::from_ratio(6, 10) * k,
+                    Color::rgba(255, 250, 235, (k * 230).to_int().clamp(0, 255) as u8),
+                );
+            }
+            let smoke = ((Fixed::ONE - t) * 120).to_int().clamp(0, 255) as u8;
+            p.soft_ring(
+                center,
+                rp * grow * Fixed::from_ratio(115, 100),
+                Color::rgba(60, 56, 62, smoke),
+                Fixed::from_int(5) * (Fixed::ONE - t) + Fixed::ONE,
+            );
+        }
         // A trailing echo and a soft ground splash give the shock two layers.
         p.soft_ring(
             center,
