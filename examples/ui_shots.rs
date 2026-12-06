@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 36] = [
+const SCENES: [&str; 37] = [
     "title",
     "title_records",
     "title_hover",
@@ -42,6 +42,7 @@ const SCENES: [&str; 36] = [
     "charselect_hover",
     "charselect_roster",
     "charselect_last",
+    "charselect_locked",
     "weaponselect",
     "weaponselect_alt",
     "arena",
@@ -152,6 +153,20 @@ fn render(width: u16, height: u16, lang: Lang, scene: &str) -> Vec<u8> {
 }
 
 /// A save with progress: discoveries, kills, runs and a few achievements.
+/// A meta that clears every roster unlock rule: enough runs, bosses and
+/// discoveries for the characters the scenes select.
+fn unlocked_meta() -> MetaState {
+    let mut meta = MetaState {
+        runs: 99,
+        boss_kills: 99,
+        ..MetaState::default()
+    };
+    for count in meta.item_count.iter_mut().take(20) {
+        *count = 1;
+    }
+    meta
+}
+
 fn progress_meta() -> MetaState {
     let mut meta = MetaState {
         runs: 9,
@@ -255,13 +270,20 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             game.select_character(CharacterId::Tank);
             game.set_danger(3);
         }
+        "charselect_locked" => {
+            // A fresh save: the first six are open, the rest are locked.
+            game.confirm();
+        }
         "charselect_roster" => {
-            // A roster addition: a character the old ten did not have.
+            // A roster addition: a character the old ten did not have, so the
+            // scene needs a meta that has unlocked it.
+            game.update(|state| state.set_meta(unlocked_meta()));
             game.confirm();
             game.select_character(CharacterId::RubberDuck);
         }
         "charselect_last" => {
             // The last card of the last row, where the arrows have to reach.
+            game.update(|state| state.set_meta(unlocked_meta()));
             game.confirm();
             game.select_character(CharacterId::GarbageCollector);
         }
@@ -295,6 +317,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             game.confirm();
         }
         "weaponselect_alt" => {
+            game.update(|state| state.set_meta(unlocked_meta()));
             game.confirm();
             game.select_character(CharacterId::Hunter);
             game.confirm();

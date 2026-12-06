@@ -5,12 +5,13 @@
 //! its bracket list, so what a thing is (card, panel, well, button) decides how
 //! it is lit and nothing here writes a colour or a shadow.
 
+use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
-use crate::data::{CharacterId, Palette, Stat};
+use crate::data::{CharacterId, Palette, Stat, UnlockRule, char_unlock};
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
@@ -82,6 +83,52 @@ fn slot_cap(slot: u8) -> Entity {
             Text (style: SLOT_CAP_TEXT, text: ${ format_args!("{digit}") }, capacity: 4)
         }
     }
+}
+
+/// The unlock condition on a locked card: one line, ellipsis.
+const LOCK_LINE: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurfaceVariant,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
+/// The condition's leading word: "Finish", "Beat" or "Discover".
+fn lock_head(character: CharacterId) -> Phrase {
+    match char_unlock(character) {
+        UnlockRule::Runs(_) => i18n::LOCK_RUNS_HEAD,
+        UnlockRule::Boss(_) => i18n::LOCK_BOSS_HEAD,
+        UnlockRule::Discover(_) => i18n::LOCK_DISCOVER_HEAD,
+        _ => i18n::LOCK_ACH,
+    }
+}
+
+/// The condition's unit, which follows the number in both languages.
+fn lock_tail(character: CharacterId) -> Phrase {
+    match char_unlock(character) {
+        UnlockRule::Runs(_) => i18n::LOCK_RUNS_TAIL,
+        UnlockRule::Boss(1) => i18n::LOCK_BOSS_TAIL_ONE,
+        UnlockRule::Boss(_) => i18n::LOCK_BOSS_TAIL,
+        UnlockRule::Discover(_) => i18n::LOCK_DISCOVER_TAIL,
+        _ => i18n::LOCK_ACH,
+    }
+}
+
+/// The number in the condition, or `None` for a rule that has none.
+fn lock_number(character: CharacterId) -> Option<u32> {
+    match char_unlock(character) {
+        UnlockRule::Runs(n) | UnlockRule::Boss(n) | UnlockRule::Discover(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// Whether the card is one the player may pick.
+fn unlocked(game: &GameHandle, character: CharacterId) -> bool {
+    let _ = game.revision();
+    game.read(|state| state.character_unlocked(character))
 }
 
 /// Card positioning line: a caption that may wrap to a second line.
@@ -202,7 +249,7 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 character_card_body (game.clone(), character, slot)
             }
             View (
-                visible: ${ game.selected_character() != character },
+                visible: ${ game.selected_character() != character && unlocked(&game, character) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 padding: @width { pad(width, 4, 10) },
@@ -212,6 +259,18 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
                 InteractionFeedback,
             ] on Tap { game.select_character(character); } {
                 character_card_body (game.clone(), character, slot)
+            }
+            // A locked card is inert: no tap, no hover feedback, no key cap.
+            View (
+                visible: ${ !unlocked(&game, character) },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { pad(width, 4, 10) },
+                align: AlignItems::Stretch
+            ) [
+                Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
+            ] {
+                locked_card_body (game.clone(), character)
             }
         }
     }
@@ -253,6 +312,108 @@ fn character_card_body(game: model!(Game), character: CharacterId, slot: u8) -> 
                 visible: @width { !is_compact(width) },
                 height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::phrase(def.trait_id.name()) }
+            )
+        }
+    }
+}
+
+/// A locked card: the name, the marker and the condition on a desktop
+/// viewport, the marker alone on the compact one, where the card is a single
+/// line. The split is by width because a `@width` binding cannot capture the
+/// character, so the rule checks have to live in a `${}` binding of their own.
+#[compose]
+fn locked_card_body(game: model!(Game), character: CharacterId) -> Entity {
+    ui! {
+        View (width: Dimension::FULL, height: Dimension::FULL) {
+            View (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) {
+                locked_wide (character)
+            }
+            View (
+                visible: @width { is_compact(width) },
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) {
+                locked_compact ()
+            }
+        }
+    }
+}
+
+/// The desktop locked card: palette, name, marker and the condition.
+#[compose]
+fn locked_wide(character: CharacterId) -> Entity {
+    let def = character.def();
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Stretch,
+            row_gap: 2,
+            column_gap: 2
+        ) [IgnoreHitTest] {
+            Row (
+                width: Dimension::FULL,
+                height: Dimension::px(20),
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                swatch (def.look.palette())
+            }
+            Text (
+                style: CARD_NAME,
+                font_size: theme::TEXT_BODY,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text_color: ColorToken::OnSurfaceVariant,
+                text: ${ i18n::phrase(def.name) }
+            )
+            Text (
+                style: LOCK_LINE,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::CHAR_LOCKED }
+            )
+            Text (
+                style: LOCK_LINE,
+                visible: ${ lock_number(character).is_some() },
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${
+                    format_args!(
+                        "{} {} {}",
+                        lock_head(character).get(),
+                        lock_number(character).unwrap_or(0),
+                        lock_tail(character).get()
+                    )
+                },
+                capacity: 48
+            )
+            Text (
+                style: LOCK_LINE,
+                visible: ${ lock_number(character).is_none() },
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::LOCK_ACH },
+                capacity: 48
+            )
+        }
+    }
+}
+
+/// The compact locked card: the marker alone, on the card's one line.
+#[compose]
+fn locked_compact() -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [IgnoreHitTest] {
+            Text (
+                style: LOCK_LINE,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::CHAR_LOCKED }
             )
         }
     }

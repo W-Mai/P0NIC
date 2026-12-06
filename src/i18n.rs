@@ -311,3 +311,16 @@ pub const GEAR_CYBER: Phrase = Phrase::new(
     "Cyber Ledger: unspent coins reconcile into damage.",
     "赛博对账：没花的钱对账成永久伤害。",
 );
+
+/// Character select: the marker on a card the player has not unlocked, and
+/// the one-line condition that unlocks it. The condition reads
+/// `<head> <n> <tail>`, which orders the same way in both languages.
+pub const CHAR_LOCKED: Phrase = Phrase::new("Locked", "未解锁");
+pub const LOCK_RUNS_HEAD: Phrase = Phrase::new("Finish", "完成");
+pub const LOCK_RUNS_TAIL: Phrase = Phrase::new("runs", "局");
+pub const LOCK_BOSS_HEAD: Phrase = Phrase::new("Beat", "击败");
+pub const LOCK_BOSS_TAIL: Phrase = Phrase::new("bosses", "个 Boss");
+pub const LOCK_BOSS_TAIL_ONE: Phrase = Phrase::new("boss", "个 Boss");
+pub const LOCK_DISCOVER_HEAD: Phrase = Phrase::new("Discover", "发现");
+pub const LOCK_DISCOVER_TAIL: Phrase = Phrase::new("items", "件道具");
+pub const LOCK_ACH: Phrase = Phrase::new("Earn an achievement", "达成一项成就");
