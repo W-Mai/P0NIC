@@ -26,9 +26,28 @@ use potato_bro::sim::{
 };
 use potato_bro::ui::codex::meta_ui;
 
+/// A late-run inventory: what the results scenes dress the hero in and lay
+/// out on its shelf.
+const RESULTS_ITEMS: [(ItemId, u8); 14] = [
+    (ItemId::AlreadyCrying, 0),
+    (ItemId::BigLifeStone, 3),
+    (ItemId::LifeStone, 0),
+    (ItemId::LieFlat, 0),
+    (ItemId::Revive, 0),
+    (ItemId::Magnet, 0),
+    (ItemId::FireSeed, 0),
+    (ItemId::ArmorRing, 0),
+    (ItemId::LuckRing, 0),
+    (ItemId::ShitMountain, 0),
+    (ItemId::DropDb, 0),
+    (ItemId::HairLoss, 0),
+    (ItemId::Thorns, 0),
+    (ItemId::DodgeRing, 0),
+];
+
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 43] = [
+const SCENES: [&str; 45] = [
     "title",
     "title_records",
     "title_hover",
@@ -71,6 +90,8 @@ const SCENES: [&str; 43] = [
     "pause",
     "results",
     "results_unlocks",
+    "results_full",
+    "results_win",
     "bossbar",
 ];
 const FRAMES: u32 = 8;
@@ -990,6 +1011,45 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "results" => {
             enter_arena(game);
             game.abandon();
+        }
+        "results_full" | "results_win" => {
+            // A late-run loadout, so the results screen shows the dressed hero
+            // and a full shelf of what the run collected.
+            enter_arena(game);
+            game.update(|state| {
+                state.sim.weapons.clear();
+                for (index, def) in [
+                    WeaponId::Missile,
+                    WeaponId::FireStrike,
+                    WeaponId::MultiArrow,
+                    WeaponId::ShockArrow,
+                    WeaponId::HeavyClub,
+                    WeaponId::KeyboardWarrior,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    state.sim.weapons.push(WeaponInst {
+                        def,
+                        tier: index as u8 % 4 + 1,
+                        cooldown: Fixed::ZERO,
+                        cooldown_total: Fixed::ONE,
+                        aim: Fixed::ZERO,
+                        swing: Fixed::ZERO,
+                        swing_dir: Fixed::ZERO,
+                        idle_angle: Fixed::ZERO,
+                    });
+                }
+                for (def, tier) in RESULTS_ITEMS {
+                    state.sim.items.push(ItemInst { def, tier });
+                }
+                if scene == "results_win" {
+                    state.sim.phase = Phase::Victory;
+                }
+            });
+            if scene != "results_win" {
+                game.abandon();
+            }
         }
         "bossbar" => {
             // A boss in its second phase, so the segmented meter shows one

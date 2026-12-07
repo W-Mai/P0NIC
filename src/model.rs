@@ -355,6 +355,8 @@ pub struct Game {
     pub locale: Signal<Locale>,
     /// Voxel stage for the arena `StackViewport` (empty in the shell).
     pub stage: model!(owned StackStage),
+    /// Voxel stage for the results portrait: the dressed hero and its parts.
+    pub portrait_stage: model!(owned StackStage),
     last_ms: u64,
     /// Sub-step remainder of the frame delta. `ms / 1000` is below one Q24.8
     /// step at high refresh rates, so carrying the remainder keeps game speed
@@ -420,6 +422,8 @@ impl Game {
             save,
             locale,
             stage: StackStage::bounded(STAGE_CAPACITY).into(),
+            portrait_stage: StackStage::bounded(crate::view::arena::stage::PORTRAIT_CAPACITY)
+                .into(),
             last_ms: 0,
             dt_frac: Fixed64::ZERO,
         };

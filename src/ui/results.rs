@@ -1,24 +1,56 @@
-//! Results overlay: a scrim plus one centred panel — the victory / defeat
-//! headline, four stat tiles, the character / best-wave and lifetime rows, and
-//! a centred footer with restart (primary, Enter cap inside) and back-to-title.
+//! Results overlay: a scrim, the hero as the run left it — every mutation its
+//! items gave it, on a plate of its own — and a panel with the victory /
+//! defeat headline, four stat tiles, the character / best-wave and lifetime
+//! rows, everything the run collected, and a centred footer with restart
+//! (primary, Enter cap inside) and back-to-title.
 
+use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
+use mirui_sprite_stack::{Resolution, StackViewport};
 
 use crate::audio;
 use crate::i18n;
-use crate::model::{Game, Screen, fixed};
+use crate::model::{Game, GameHandle, Screen, fixed};
 use crate::sim::{UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, DIM, FIGURE, LABEL, TITLE, control_height, gap, key_cap, key_cap_on_primary, line_box,
-    pad, pick,
+    CAPTION, DIM, FIGURE, LABEL, TITLE, control_height, gap, is_compact, key_cap,
+    key_cap_on_primary, line_box, pad, pick,
 };
+use crate::view::arena::stage::{portrait_camera, portrait_stage};
+use crate::view::menu::{
+    CardEntry, CardSlot, SlotEntryData, card_focus, card_model_entry, pin_card,
+};
+use crate::view::models::EntryKind;
+
+/// Card slots the results screen fills: the weapon slots, then the items.
+const WEAPON_SLOTS: usize = 6;
+const ITEM_SLOTS: usize = 18;
+/// Item cells per row on a desktop viewport, and the rows they fill.
+const ITEM_COLUMNS: i32 = 6;
+const ITEM_ROWS: i32 = 3;
+/// Item cells the headless size shows; the rest are counted in a `+N`.
+const COMPACT_ITEM_CELLS: usize = 6;
+/// Cells per row and the cell size at each viewport width.
+const WIDE_CELL: i32 = 52;
+const WIDE_CELL_GAP: i32 = 6;
+const COMPACT_CELL: i32 = 22;
+const COMPACT_CELL_GAP: i32 = 2;
+/// The portrait's square at each width, and the desktop panel's width.
+const WIDE_PORTRAIT: i32 = 300;
+const COMPACT_PORTRAIT: i32 = 104;
+const WIDE_PANEL: i32 = 520;
+
+/// Shown in place of a name while no collected cell is focused.
+const HOVER_HINT: Phrase = Phrase::new("Hover or tap a cell to read it", "悬停或点击格子查看");
+/// An empty caption.
+const NOTHING: Phrase = Phrase::new("", "");
 
 /// A summary field as a whole number, whatever numeric type the simulation uses.
 fn count<T: Into<Fixed>>(value: T) -> i32 {
@@ -46,18 +78,83 @@ pub fn results(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             bg_color: DIM,
-            padding: @width { pad(width, 12, 24) },
+            padding: @width { pad(width, 6, 24) },
             container: true
         ) {
-            Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(420)) },
-                padding: @width { pad(width, 8, 24) },
-                row_gap: @width { gap(width, 4, 12) },
-                column_gap: @width { gap(width, 4, 12) },
+            Row (
+                visible: @width { !is_compact(width) },
+                gap: theme::GAP_XL,
                 align: AlignItems::Center
-            ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-            ] {
+            ) {
+                Column (
+                    width: Dimension::px(WIDE_PORTRAIT),
+                    align: AlignItems::Center,
+                    row_gap: theme::GAP_SM,
+                    column_gap: theme::GAP_SM
+                ) {
+                    portrait (game.clone(), WIDE_PORTRAIT)
+                    Text (
+                        style: LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text: ${ hero_name(&game) }
+                    )
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ format_args!("{} {}", i18n::WAVE.get(), wave_reached(&game)) },
+                        capacity: 32
+                    )
+                }
+                panel (game.clone())
+            }
+            Row (
+                visible: @width { is_compact(width) },
+                width: Dimension::FULL,
+                gap: theme::GAP_SM,
+                align: AlignItems::Center
+            ) {
+                Column (align: AlignItems::Center, row_gap: 2, column_gap: 2) {
+                    portrait (game.clone(), COMPACT_PORTRAIT)
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ hero_name(&game) }
+                    )
+                }
+                panel (game.clone())
+            }
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.summary().map(|s| s.victory).unwrap_or(false) }
+            ) [IgnoreHitTest] {
+                walk ${ 0..24usize } with index by index {
+                    confetti_bit (game.clone(), index)
+                }
+            }
+        }
+    }
+}
+
+/// The results panel: the headline, the stat tiles, the lifetime rows and
+/// everything the run collected, over the footer.
+#[compose]
+fn panel(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            grow: 1,
+            min_width: 0,
+            width: @width { pick(width, Dimension::Auto, Dimension::px(WIDE_PANEL)) },
+            padding: @width { pad(width, 6, 20) },
+            row_gap: @width { gap(width, 3, 8) },
+            column_gap: @width { gap(width, 3, 8) },
+            align: AlignItems::Center
+        ) [
+            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+        ] {
                 Text (
                     style: TITLE,
                     font_size: theme::TEXT_HEADLINE,
@@ -138,6 +235,7 @@ pub fn results(game: model!(Game)) -> Entity {
                         capacity: 8
                     )
                 }
+                collected (game.clone())
                 Row (
                     width: Dimension::FULL,
                     gap: theme::GAP_SM,
@@ -145,7 +243,7 @@ pub fn results(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) {
                     View (
-                        width: @width { pick(width, 160, 200) },
+                        width: @width { pick(width, 116, 200) },
                         height: @width { control_height(width) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
@@ -155,7 +253,7 @@ pub fn results(game: model!(Game)) -> Entity {
                         InteractionFeedback,
                     ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
                         Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                            View (width: Dimension::px(46), height: Dimension::px(1))
+                            View (width: @width { pick(width, 0, 46) }, height: Dimension::px(1))
                             Text (
                                 grow: 1,
                                 style: LABEL,
@@ -165,7 +263,7 @@ pub fn results(game: model!(Game)) -> Entity {
                                 text: ${ i18n::RESTART }
                             )
                             View (
-                                width: Dimension::px(46),
+                                width: @width { pick(width, 42, 46) },
                                 height: Dimension::px(20),
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center
@@ -195,20 +293,228 @@ pub fn results(game: model!(Game)) -> Entity {
                     }
                 }
             }
-            View (
+    }
+}
+
+/// The hero as the run left it: the body and every part its items gave it, on
+/// a plate of its own.
+#[compose]
+fn portrait(game: model!(Game), size: i32) -> Entity {
+    ui! {
+        View (width: Dimension::px(size), height: Dimension::px(size), clip_children: true) [
+            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+        ] {
+            StackViewport (
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                visible: ${ game.summary().map(|s| s.victory).unwrap_or(false) }
-            ) [IgnoreHitTest] {
-                walk ${ 0..24usize } with index by index {
-                    confetti_bit (game.clone(), index)
-                }
-            }
+                stage: ${ portrait_stage(&game) },
+                camera: ${ portrait_camera(&game, size) },
+                resolution: Resolution::Native
+            ) [IgnoreHitTest]
         }
     }
+}
+
+/// Everything the run collected: the weapons it carried, then the items it
+/// picked up, one model per cell, in the order they were taken.
+#[compose]
+fn collected(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            row_gap: Dimension::px(theme::GAP_XS),
+            column_gap: Dimension::px(theme::GAP_XS),
+            align: AlignItems::Center
+        ) {
+            Text (
+                visible: @width { !is_compact(width) },
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ format_args!("{} {}/{}", i18n::WEAPON.get(), game.read(|g| g.sim.weapons.len()), WEAPON_SLOTS) },
+                capacity: 32
+            )
+            Row (
+                width: Dimension::FULL,
+                gap: Dimension::px(theme::GAP_XS),
+                justify: JustifyContent::Center
+            ) {
+                walk ${ cell_range(0, WEAPON_SLOTS) } with slot by slot {
+                    View (visible: @width { !is_compact(width) }) {
+                        cell_wide (game.clone(), slot)
+                    }
+                    View (visible: @width { is_compact(width) }) {
+                        cell_compact (game.clone(), slot)
+                    }
+                }
+            }
+            Text (
+                visible: @width { !is_compact(width) },
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(|g| g.sim.items.len())) },
+                capacity: 32
+            )
+            Row (
+                visible: @width { !is_compact(width) },
+                width: Dimension::px(ITEM_COLUMNS * WIDE_CELL + (ITEM_COLUMNS - 1) * WIDE_CELL_GAP),
+                wrap: FlexWrap::Wrap,
+                height: Dimension::px(ITEM_ROWS * WIDE_CELL + (ITEM_ROWS - 1) * WIDE_CELL_GAP),
+                row_gap: Dimension::px(WIDE_CELL_GAP),
+                column_gap: Dimension::px(WIDE_CELL_GAP),
+                justify: JustifyContent::Center
+            ) {
+                walk ${ cell_range(WEAPON_SLOTS, ITEM_SLOTS) } with slot by slot {
+                    cell_wide (game.clone(), slot)
+                }
+            }
+            Row (
+                visible: @width { is_compact(width) },
+                width: Dimension::FULL,
+                gap: Dimension::px(COMPACT_CELL_GAP),
+                justify: JustifyContent::Center,
+                align: AlignItems::Center
+            ) {
+                walk ${ cell_range(WEAPON_SLOTS, COMPACT_ITEM_CELLS) } with slot by slot {
+                    cell_compact (game.clone(), slot)
+                }
+                // No `visible` binding here: a binding only tracks the handle's
+                // own accessors, so `game.read` would leave it at its first
+                // value. An empty caption takes no room instead.
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ overflow_text(&game) },
+                    capacity: 8
+                )
+            }
+            Text (
+                visible: @width { !is_compact(width) },
+                style: LABEL,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text: ${ focused_name(&game) }
+            )
+            Text (
+                visible: @width { !is_compact(width) },
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ focused_desc(&game) },
+                capacity: 160
+            )
+        }
+    }
+}
+
+/// One collected cell at the desktop size.
+#[compose]
+fn cell_wide(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        cell_at (game.clone(), slot, WIDE_CELL)
+    }
+}
+
+/// The same cell at the headless size.
+#[compose]
+fn cell_compact(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        cell_at (game.clone(), slot, COMPACT_CELL)
+    }
+}
+
+/// A cell: an empty slot until the run holds something for it, then that
+/// weapon's or item's model. A tap pins its description.
+#[compose]
+fn cell_at(game: model!(Game), slot: usize, size: i32) -> Entity {
+    ui! {
+        View (width: Dimension::px(size), height: Dimension::px(size)) [
+            Surface { skin: Skin::Slot, accent: ColorToken::Primary },
+            CardSlot { slot: slot as u8, live: results_live },
+            CardEntry { slot: slot as u8, resolve: results_slot },
+        ] on Tap {
+            pin_card(slot as u8);
+        } {
+            card_model_entry (game.clone(), slot as u8, Some(results_slot), size, 0, 0)
+        }
+    }
+}
+
+/// The cells `count` slots from `first`.
+fn cell_range(first: usize, count: usize) -> core::ops::Range<usize> {
+    first..first + count
+}
+
+/// Whether the results screen's cells are up.
+fn results_live(game: &Game) -> bool {
+    game.screen == Screen::Results
+}
+
+/// The entry a results cell shows: the run's weapons first, then its items in
+/// the order they were picked up. An empty cell has no entry.
+fn results_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
+    let slot = usize::from(slot);
+    let (kind, tier) = if slot < WEAPON_SLOTS {
+        let weapon = game.sim.weapons.get(slot)?;
+        (EntryKind::Weapon(weapon.def), weapon.tier)
+    } else {
+        let item = game.sim.items.get(slot - WEAPON_SLOTS)?;
+        (EntryKind::Item(item.def), item.tier)
+    };
+    Some(SlotEntryData {
+        kind,
+        tier: tier.clamp(1, 4),
+        met: true,
+        picked: false,
+    })
+}
+
+/// The focused cell's entry: the one under the pointer, or the pinned one.
+fn focused_entry(game: &GameHandle) -> Option<SlotEntryData> {
+    let _ = game.revision();
+    let slot = card_focus()?;
+    game.read(|g| results_slot(g, slot))
+}
+
+fn focused_name(game: &GameHandle) -> Phrase {
+    focused_entry(game).map_or(HOVER_HINT, |data| entry_phrase(data.kind, false))
+}
+
+fn focused_desc(game: &GameHandle) -> Phrase {
+    focused_entry(game).map_or(NOTHING, |data| entry_phrase(data.kind, true))
+}
+
+/// An entry's name, or its description.
+fn entry_phrase(kind: EntryKind, desc: bool) -> Phrase {
+    match (kind, desc) {
+        (EntryKind::Weapon(id), false) => i18n::phrase(id.def().name),
+        (EntryKind::Weapon(id), true) => i18n::phrase(id.def().desc),
+        (EntryKind::Item(id), false) => i18n::phrase(id.def().name),
+        (EntryKind::Item(id), true) => i18n::phrase(id.def().desc),
+        _ => NOTHING,
+    }
+}
+
+/// How many collected items the headless size leaves out, as `+N`; empty
+/// while they all fit.
+fn overflow_text(game: &GameHandle) -> String {
+    let items = game.read(|g| g.sim.items.len());
+    if items > COMPACT_ITEM_CELLS {
+        format!("+{}", items - COMPACT_ITEM_CELLS)
+    } else {
+        String::new()
+    }
+}
+
+/// The hero the run was played with.
+fn hero_name(game: &GameHandle) -> Phrase {
+    let _ = game.revision();
+    game.read(|g| i18n::phrase(g.sim.config.character.def().name))
+}
+
+/// The wave the run ended on.
+fn wave_reached(game: &GameHandle) -> i32 {
+    game.summary().map(|s| count(s.wave)).unwrap_or(0)
 }
 
 /// The name of one unlock a run opened, with the separator before it. An

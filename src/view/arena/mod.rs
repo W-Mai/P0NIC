@@ -26,6 +26,7 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &Ga
     app.with_widget(effects::paint_effects::view());
     app.add_system(stage::camera_follow::system(game.clone()));
     app.add_system(stage::reconcile::system(game.clone()));
+    app.add_system(stage::reconcile_portrait::system(game.clone()));
     app.add_system(boss_marker::system(game.clone()));
 }
 

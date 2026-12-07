@@ -24,11 +24,11 @@ use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui_sprite_stack::{
     Camera, Geometry, Pose, PreparedSpriteStack, SparseLevel, StackSample, StackStageCommands,
-    StackVisual,
+    StackStageHandle, StackVisual,
 };
 
 use crate::data::CharacterId;
-use crate::model::{Game, fixed};
+use crate::model::{Game, GameHandle, fixed};
 use crate::sim::MAX_ENEMIES;
 use crate::view::arena::camera::{self, project, visible_half};
 use crate::view::arena::ground::ArenaGround;
@@ -407,53 +407,85 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
         .with_flash(fixed(flash).clamp(Fixed::ZERO, Fixed::ONE))
 }
 
+/// Where the hero stands this frame and what it wears: everything the body and
+/// its parts are placed from. The arena builds one from the sim; the results
+/// portrait builds its own at the origin.
+struct HeroFrame {
+    x: Fixed,
+    z: Fixed,
+    /// Sim facing in radians; the stage yaw follows from it.
+    facing: Fixed,
+    character: CharacterId,
+    look: Look,
+    motion: Motion,
+    /// Degrees the orbiters and the aura ring have turned.
+    spin: Fixed,
+    /// The morph pop, for the sparkles.
+    pop: Fixed,
+    flash: Fixed,
+}
+
+impl HeroFrame {
+    /// The hero in the arena: where the sim says it is, walking its gait.
+    fn of(game: &Game) -> Self {
+        let look = hero_look(game);
+        let player = &game.sim.player;
+        let pop = pop(game.clock_ms, game.sim.items.len() as u32);
+        let flash = fixed(player.hurt_flash);
+        Self {
+            x: fixed(player.x),
+            z: fixed(player.y),
+            facing: player.facing,
+            character: game.sim.config.character,
+            look,
+            motion: hero_motion(look.gait, player.walk_cycle, pop, flash),
+            spin: Fixed::from_int((game.clock_ms / 6) as i32 % 360),
+            pop,
+            flash: flash.clamp(Fixed::ZERO, Fixed::ONE),
+        }
+    }
+}
+
 /// The hero itself: its model at the look's scale, in the look's tint, moving
 /// the look's gait.
 fn hero_visual(game: &Game) -> StackVisual {
-    let look = hero_look(game);
-    let player = &game.sim.player;
-    let character = game.sim.config.character;
-    let model = models::model(ModelKind::Player(character));
-    let motion = hero_motion(
-        look.gait,
-        player.walk_cycle,
-        pop(game.clock_ms, game.sim.items.len() as u32),
-        fixed(player.hurt_flash),
-    );
+    body_stack(&HeroFrame::of(game))
+}
+
+fn body_stack(frame: &HeroFrame) -> StackVisual {
+    let model = models::model(ModelKind::Player(frame.character));
     let stack = variant(
         model,
-        hero_slot(character),
-        look.scale * motion.squash,
-        look.tint,
+        hero_slot(frame.character),
+        frame.look.scale * frame.motion.squash,
+        frame.look.tint,
     );
     StackVisual::new(Geometry::Sampled(stack))
         .at(Pose {
-            position: [fixed(player.x), motion.bob, fixed(player.y)],
-            yaw: facing_yaw(player.facing),
+            position: [frame.x, frame.motion.bob, frame.z],
+            yaw: facing_yaw(frame.facing),
             pitch: Fixed::ZERO,
-            roll: motion.roll,
+            roll: frame.motion.roll,
         })
-        .with_flash(fixed(player.hurt_flash).clamp(Fixed::ZERO, Fixed::ONE))
+        .with_flash(frame.flash)
 }
 
 /// One of the hero's parts, placed relative to the hero's pose.
 fn part_visual(game: &Game, slot: u8) -> StackVisual {
-    let look = hero_look(game);
-    let player = &game.sim.player;
-    let hero = models::model(ModelKind::Player(game.sim.config.character));
+    part_stack(&HeroFrame::of(game), slot)
+}
+
+fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
+    let look = &frame.look;
+    let hero = models::model(ModelKind::Player(frame.character));
     let spacing = Fixed::from_ratio(hero.stack.spacing_q8(), 256);
     let height = Fixed::from_int(i32::from(hero.layers)) * spacing * look.scale;
     let radius = hero.radius * look.scale;
-    let motion = hero_motion(
-        look.gait,
-        player.walk_cycle,
-        pop(game.clock_ms, game.sim.items.len() as u32),
-        fixed(player.hurt_flash),
-    );
-    let [x, z] = [fixed(player.x), fixed(player.y)];
-    let (fwd_x, fwd_z) = (Fixed::cos_rad(player.facing), Fixed::sin_rad(player.facing));
-    let yaw = facing_yaw(player.facing);
-    let spin = Fixed::from_int((game.clock_ms / 6) as i32 % 360);
+    let motion = &frame.motion;
+    let [x, z] = [frame.x, frame.z];
+    let (fwd_x, fwd_z) = (Fixed::cos_rad(frame.facing), Fixed::sin_rad(frame.facing));
+    let yaw = facing_yaw(frame.facing);
+    let spin = frame.spin;
 
     let (model, model_slot, pose, scale) = if slot == PART_SHADOW {
         // The shadow shrinks as the hero leaves the ground.
@@ -532,7 +564,7 @@ fn part_visual(game: &Game, slot: u8) -> StackVisual {
     } else {
         // The morph pop's sparkles fly outward and shrink as the pop runs out.
         let index = slot - PART_SPARK;
-        let left = pop(game.clock_ms, game.sim.items.len() as u32);
+        let left = frame.pop;
         let phase = Fixed::from_int(i32::from(index) * 90 + 45);
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
         let out = radius + Fixed::from_int(4) + (Fixed::ONE - left) * Fixed::from_int(18);
@@ -932,4 +964,170 @@ fn gait(
 /// (-sin yaw, 0, -cos yaw); matching (cos f, 0, sin f) needs yaw = -(f + 90°).
 pub fn facing_yaw(facing: Fixed) -> Fixed {
     -(facing * Fixed::from_int(180) / Fixed::PI + Fixed::from_int(90))
+}
+
+// --- Results portrait ------------------------------------------------------
+//
+// The results screen shows the hero as the run left it: the same body and the
+// same parts the arena draws, on a stage of its own, standing at the origin.
+
+/// Portrait slot of the body; the hero's parts follow at `1 + part slot`.
+const PORTRAIT_BODY: u8 = 0;
+/// Members the portrait stage holds: the body and every part.
+pub const PORTRAIT_CAPACITY: usize = 1 + HERO_PARTS;
+/// One turn of the victory turntable, and the breath of its idle gait.
+const PORTRAIT_SPIN_MS: u64 = 6_400;
+const PORTRAIT_BREATH_MS: u64 = 1_200;
+/// Defeat: three quarters to the camera, tipped over, standing still.
+const PORTRAIT_FACING_DEG: i32 = 62;
+const PORTRAIT_TIP_DEG: i32 = -14;
+/// How far down the camera looks on the hero.
+const PORTRAIT_PITCH_DEG: i32 = 16;
+
+#[component]
+struct PortraitMember {
+    slot: u8,
+}
+
+thread_local! {
+    static PORTRAIT_MOUNTED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// How many members the results portrait holds this tick.
+pub fn portrait_mounted() -> u32 {
+    PORTRAIT_MOUNTED.with(Cell::get)
+}
+
+/// The stage the portrait draws in.
+pub fn portrait_stage(game: &GameHandle) -> StackStageHandle {
+    game.portrait_stage()
+}
+
+/// The portrait's camera: framed on the dressed hero, parts included.
+pub fn portrait_camera(game: &GameHandle, size: i32) -> Camera {
+    let _ = game.revision();
+    game.read(|g| {
+        let look = hero_look(g);
+        let model = models::model(ModelKind::Player(g.sim.config.character));
+        let spacing = Fixed::from_ratio(model.stack.spacing_q8(), 256);
+        let height = Fixed::from_int(i32::from(model.layers)) * spacing * look.scale;
+        // The orbiters and the aura ring reach past the body, so the frame
+        // takes the wider of the two half-extents. The plate clips, so the
+        // ring may sit on its edge: the hero itself stays the subject.
+        let reach =
+            (model.radius * look.scale + Fixed::from_int(10)).max(height / 2 + Fixed::from_int(6));
+        Camera {
+            center: [Fixed::ZERO, height / 2, Fixed::ZERO],
+            yaw: Fixed::ZERO,
+            pitch: Fixed::from_int(PORTRAIT_PITCH_DEG),
+            scale: Fixed::from_int(size.max(1)) / (reach * 2),
+            focal_distance: None,
+            range: Fixed::from_int(128),
+        }
+    })
+}
+
+/// Dress the portrait while the results screen is up: the body and every part
+/// the look carries, spawned once and despawned when the screen goes down.
+#[system(order = Normal)]
+pub fn reconcile_portrait(
+    game: model!(Game),
+    members: query!(Entity, PortraitMember),
+    commands: commands!(),
+) {
+    let (up, wanted) =
+        game.read(|g| (g.screen == crate::model::Screen::Results, portrait_parts(g)));
+    let mut mounted = 0u32;
+    for (entity, member) in members {
+        if up && wanted & (1 << member.slot) != 0 {
+            mounted |= 1 << member.slot;
+        } else {
+            commands.despawn(entity);
+        }
+    }
+    if up {
+        let stage = game.portrait_stage();
+        for slot in 0..=PART_SLOTS {
+            if wanted & (1 << slot) != 0 && mounted & (1 << slot) == 0 {
+                commands.stage(&stage).spawn(
+                    PortraitMember { slot },
+                    StackVisual::from_model(game, move |handle| {
+                        handle.revision();
+                        handle.read(|data| portrait_visual(data, slot))
+                    }),
+                );
+            }
+        }
+    }
+    PORTRAIT_MOUNTED.with(|count| count.set(if up { mounted | wanted } else { 0 }));
+}
+
+/// The portrait's members as a bitmask: the body, the shadow and every part
+/// the look carries. No sparkles: the morph pop is over by then.
+fn portrait_parts(game: &Game) -> u32 {
+    let look = hero_look(game);
+    let mut wanted = 1u32 << PORTRAIT_BODY | 1 << (1 + PART_SHADOW);
+    if look.head.is_some() {
+        wanted |= 1 << (1 + PART_HEAD);
+    }
+    if look.back.is_some() {
+        wanted |= 1 << (1 + PART_BACK);
+    }
+    for index in 0..ORBIT_SLOTS {
+        if look.orbit[usize::from(index)].is_some() {
+            wanted |= 1 << (1 + PART_ORBIT + index);
+        }
+    }
+    if look.aura.is_some() {
+        for index in 0..AURA_CUBES {
+            wanted |= 1 << (1 + PART_AURA + index);
+        }
+    }
+    wanted
+}
+
+/// The hero as the run left it: a win turns it on a slow turntable in its own
+/// gait, a loss stands it still, three quarters to the camera and tipped over.
+fn portrait_frame(game: &Game) -> HeroFrame {
+    let look = hero_look(game);
+    let victory = game.summary.as_ref().is_some_and(|summary| summary.victory);
+    let clock = game.clock_ms;
+    let facing_deg = if victory {
+        (clock % PORTRAIT_SPIN_MS) as i32 * 360 / PORTRAIT_SPIN_MS as i32
+    } else {
+        PORTRAIT_FACING_DEG
+    };
+    let cycle = if victory {
+        Fixed::from_ratio(
+            (clock % PORTRAIT_BREATH_MS) as i32,
+            PORTRAIT_BREATH_MS as i32,
+        ) * Fixed::PI
+            * 2
+    } else {
+        Fixed::ZERO
+    };
+    let mut motion = hero_motion(look.gait, cycle, Fixed::ZERO, Fixed::ZERO);
+    if !victory {
+        motion.roll = Fixed::from_int(PORTRAIT_TIP_DEG);
+    }
+    HeroFrame {
+        x: Fixed::ZERO,
+        z: Fixed::ZERO,
+        facing: Fixed::from_int(facing_deg) * Fixed::PI / Fixed::from_int(180),
+        character: game.sim.config.character,
+        look,
+        motion,
+        spin: Fixed::from_int((clock / 6) as i32 % 360),
+        pop: Fixed::ZERO,
+        flash: Fixed::ZERO,
+    }
+}
+
+fn portrait_visual(game: &Game, slot: u8) -> StackVisual {
+    let frame = portrait_frame(game);
+    if slot == PORTRAIT_BODY {
+        body_stack(&frame)
+    } else {
+        part_stack(&frame, slot - 1)
+    }
 }
