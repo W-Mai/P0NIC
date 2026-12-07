@@ -35,4 +35,10 @@ fi
 "$bindgen" --target web --out-dir web-dist \
     target/wasm32-unknown-unknown/release/p0nic.wasm
 cp index.html web-dist/index.html
+cp docs/assets/favicon.svg web-dist/favicon.svg
+cp docs/assets/hero_zh.png web-dist/og-cover.png
+cp docs/assets/robots.txt web-dist/robots.txt
+cp docs/assets/sitemap.xml web-dist/sitemap.xml
+cp docs/assets/site.webmanifest web-dist/site.webmanifest
+: > web-dist/.nojekyll
 ls -l web-dist

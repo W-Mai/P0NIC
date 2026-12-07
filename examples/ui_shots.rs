@@ -53,7 +53,7 @@ const RESULTS_ITEMS: [(ItemId, u8); 20] = [
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 51] = [
+const SCENES: [&str; 52] = [
     "title",
     "settings",
     "title_records",
@@ -105,6 +105,7 @@ const SCENES: [&str; 51] = [
     "results_full",
     "results_win",
     "bossbar",
+    "readme_hero",
 ];
 const FRAMES: u32 = 8;
 /// The collection scenes read a save injected after install; the menu's 50 ms
@@ -1178,6 +1179,220 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 state.sim.settle_meta();
                 state.unlocks = state.sim.unlocks;
             });
+        }
+        "readme_hero" => {
+            // Showcase frame for README & OpenGraph: mutated hero, segmented
+            // MergeHell boss bar, multi-stage explosions with glowing craters,
+            // meme weapons + danmaku spiral + sky-fall hazards + kill streak.
+            let pins = stage_meme_arsenal(game);
+            let (px, pz) = pins[0];
+            game.update(|state| {
+                state.sim.wave = 15;
+                state.sim.wave_len = Fixed::from_int(60);
+                state.sim.wave_time = Fixed::from_ratio(165, 10);
+                state.sim.kills = 128;
+                state.sim.player.level = 14;
+                state.sim.player.xp = 38;
+                state.sim.player.materials = 404;
+                state.sim.player.hp = Fixed::from_int(156);
+                state.sim.player.max_hp = Fixed::from_int(180);
+                for &(def, tier) in RESULTS_ITEMS.iter().take(6) {
+                    state.sim.items.push(ItemInst { def, tier });
+                }
+                state.sim.weapons.clear();
+                for (def, tier) in [
+                    (WeaponId::KeyboardWarrior, 4),
+                    (WeaponId::MergeConflict, 4),
+                    (WeaponId::Bsod, 3),
+                    (WeaponId::TuiTuiTui, 3),
+                    (WeaponId::PoDing, 4),
+                    (WeaponId::Missile, 3),
+                ] {
+                    state.sim.weapons.push(WeaponInst {
+                        def,
+                        tier,
+                        cooldown: Fixed::from_ratio(2, 10),
+                        cooldown_total: Fixed::ONE,
+                        aim: Fixed::ZERO,
+                        swing: Fixed::ZERO,
+                        swing_dir: Fixed::ZERO,
+                        idle_angle: Fixed::ZERO,
+                    });
+                }
+                state.sim.enemies.push(Enemy {
+                    uid: 900_888,
+                    kind: EnemyId::MergeHell,
+                    x: px + Fixed::from_int(165),
+                    y: pz - Fixed::from_int(42),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(1860),
+                    max_hp: Fixed::from_int(4200),
+                    radius: EnemyId::MergeHell.def().radius,
+                    facing: Fixed::from_int(180),
+                    elite: true,
+                    state: AiState::Idle,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(99),
+                    hit_flash: Fixed::from_ratio(3, 10),
+                    burn: Fixed::ONE,
+                    burn_dps: Fixed::from_int(12),
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                });
+                state.sim.boss_uid = Some(900_888);
+
+                for (i, (dx, dz, sky, palm)) in [
+                    (-185, -95, Some(SkyKind::CodeBlock), false),
+                    (220, 95, Some(SkyKind::Cleaver), false),
+                    (-150, 115, Some(SkyKind::Pager), false),
+                    (165, -135, None, true),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    state.sim.hazards.push(Hazard {
+                        x: px + Fixed::from_int(dx),
+                        y: pz + Fixed::from_int(dz),
+                        radius: Fixed::from_int(if palm { 36 } else { 26 }),
+                        delay: Fixed::from_ratio(6 + i as i32, 10),
+                        total: Fixed::from_int(2),
+                        damage: Fixed::ZERO,
+                        kind: HazardKind::Slam,
+                        sky,
+                        palm,
+                    });
+                }
+            });
+
+            let blast_schedule: &[(u32, i32, i32, i32)] = &[
+                (10, -210, -80, 62),
+                (25, 95, 110, 56),
+                (42, -120, 95, 58),
+                (64, 210, -90, 68),
+                (86, -75, -105, 68),
+                (92, 115, 48, 76),
+                (96, -135, 18, 74),
+                (98, 165, -42, 92),
+            ];
+            for i in 0..100 {
+                mock::advance_ms(33);
+                app.tick();
+                game.update(|state| {
+                    state.sim.phase = Phase::Arena;
+                    state.sim.wave_time = Fixed::from_ratio(172, 10);
+                    state.sim.wave_len = Fixed::from_int(60);
+                    for &(tick, dx, dz, rad) in blast_schedule {
+                        if tick == i {
+                            state.fx.ingest(&SimEvent::Explosion {
+                                x: px + Fixed::from_int(dx),
+                                y: pz + Fixed::from_int(dz),
+                                radius: Fixed::from_int(rad),
+                            });
+                        }
+                    }
+                    if i == 93 {
+                        state.fx.ingest(&SimEvent::BossPhase {
+                            kind: EnemyId::MergeHell,
+                            phase: 1,
+                        });
+                    }
+                    if i == 96 {
+                        let styles = [
+                            ProjStyle::Star,
+                            ProjStyle::Kunai,
+                            ProjStyle::Ofuda,
+                            ProjStyle::Magatama,
+                            ProjStyle::BigOrb,
+                            ProjStyle::Ring,
+                        ];
+                        for (k, style) in styles.into_iter().enumerate() {
+                            for n in 0..4i32 {
+                                let a = Fixed::from_int(k as i32 * 60 + n * 12 + 15);
+                                let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
+                                let d = Fixed::from_int(78 + n * 22);
+                                state.sim.projectiles.push(Projectile {
+                                    x: px + cs * d,
+                                    y: pz + sn * d,
+                                    vx: -sn * Fixed::from_int(45),
+                                    vy: cs * Fixed::from_int(45),
+                                    radius: Fixed::from_int(if style == ProjStyle::BigOrb {
+                                        8
+                                    } else {
+                                        5
+                                    }),
+                                    damage: Fixed::from_int(18),
+                                    crit: n % 2 == 0,
+                                    pierce_left: 0,
+                                    life: Fixed::from_int(4),
+                                    from_player: true,
+                                    weapon: None,
+                                    style,
+                                    explosion: Fixed::ZERO,
+                                    burn: Fixed::ZERO,
+                                    chill: Fixed::ZERO,
+                                    chain: 0,
+                                    last_hit: 0,
+                                    hit_count: 0,
+                                    len: Fixed::ZERO,
+                                    path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                                    path_n: 0,
+                                    accel: Fixed::ZERO,
+                                    sway: Fixed::ZERO,
+                                    delay: Fixed::ZERO,
+                                });
+                            }
+                        }
+                        for (dx0, dz0, dx1, dz1) in
+                            [(0, 0, 165, -42), (165, -42, 70, 60), (-90, -40, -130, 30)]
+                        {
+                            state.fx.ingest(&SimEvent::Chain {
+                                x0: px + Fixed::from_int(dx0),
+                                y0: pz + Fixed::from_int(dz0),
+                                x1: px + Fixed::from_int(dx1),
+                                y1: pz + Fixed::from_int(dz1),
+                            });
+                        }
+                        for (uid, dx, dz, dmg, crit, wep) in [
+                            (900_888, 160, -48, 256, true, WeaponId::KeyboardWarrior),
+                            (900_301, 72, 56, 128, true, WeaponId::MergeConflict),
+                            (900_300, -88, -42, 94, false, WeaponId::Bsod),
+                            (900_303, 112, -22, 184, true, WeaponId::PoDing),
+                        ] {
+                            state.fx.ingest(&SimEvent::EnemyHit {
+                                uid,
+                                x: px + Fixed::from_int(dx),
+                                y: pz + Fixed::from_int(dz),
+                                amount: Fixed::from_int(dmg),
+                                crit,
+                                weapon: Some(wep),
+                            });
+                        }
+                    }
+                    for h in state.sim.hazards.iter_mut() {
+                        h.delay = h.delay.max(Fixed::from_ratio(4, 10));
+                    }
+                });
+                if i == 95 {
+                    spray_meme_styles(game, &pins);
+                }
+                pin_meme_arsenal(game, &pins);
+                game.update(|state| {
+                    state.sim.player.hp = Fixed::from_int(156);
+                    state.sim.player.max_hp = Fixed::from_int(180);
+                    if let Some(boss) = state.sim.enemies.iter_mut().find(|e| e.uid == 900_888) {
+                        boss.x = px + Fixed::from_int(165);
+                        boss.y = pz - Fixed::from_int(42);
+                        boss.hp = Fixed::from_int(1860);
+                        boss.max_hp = Fixed::from_int(4200);
+                        boss.phase = 1;
+                    }
+                });
+            }
         }
         other => panic!("unknown scene {other:?}"),
     }

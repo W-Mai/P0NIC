@@ -1,0 +1,73 @@
+<div align="center">
+
+<img src="docs/assets/logo.svg" alt="P0NIC Logo" width="420" />
+
+### Office Crucible Survivor · 公司修罗场生存
+
+<p>
+  <a href="https://w-mai.github.io/P0NIC/"><img src="https://img.shields.io/badge/Play_Online-WebAssembly-f6c453?style=flat-square&logo=webassembly&logoColor=181326" alt="Play in Browser" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://img.shields.io/github/actions/workflow/status/W-Mai/P0NIC/pages.yml?branch=main&style=flat-square&label=CI%20%26%20Pages" alt="CI & Pages" /></a>
+  <a href="https://github.com/W-Mai/mirui"><img src="https://img.shields.io/badge/Engine-mirui_v0.59-8a63d2?style=flat-square" alt="mirui v0.59" /></a>
+  <img src="https://img.shields.io/badge/Rust-2024_Edition-d96b43?style=flat-square&logo=rust" alt="Rust 2024" />
+  <img src="https://img.shields.io/badge/Target-SDL2_%2B_WASM-3fb984?style=flat-square" alt="SDL2 + WASM" />
+</p>
+
+<p>
+  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://w-mai.github.io/P0NIC/"><strong>Play in Browser ↗</strong></a>
+</p>
+
+<a href="https://w-mai.github.io/P0NIC/">
+  <img src="docs/assets/hero_en.png" alt="P0NIC Arena Combat Screenshot" width="100%" />
+</a>
+
+</div>
+
+---
+
+Friday, 5:30 PM. Somebody just force-pushed to `main`.
+
+**P0NIC** is a top-down arena survivor built in pure Rust on top of [`mirui`](https://github.com/W-Mai/mirui). There are no external sprite sheets or audio files in the repo: craters, shockwaves, and projectiles are drawn as live vectors, heroes and bosses are 32-layer voxel stacks (`mirui-sprite-stack`), and every synth riff and hit sound is generated in real time.
+
+Survive 20 waves of scope creep, internet critters, and P0 outages across an indigo slate floor. Stack up *Keyboard Warrior*, *Merge Conflict*, and *Blue Screen* until the whole room is craters.
+
+## What's Inside
+
+- **One Codebase, Two Targets**: A single `install()` function drives both native desktop `SDL2` and browser `WebAssembly + Canvas`.
+- **Vectors Meet Voxel Stacks**: Full-resolution vector ground and blast craters underneath, a transparent 3D sprite-stack stage in the middle, and layered danmaku + crit numbers on top. Flip between **Top-down** and **Third-person** camera mid-wave.
+- **Visible Item Mutations**: 18 playable characters, 300 weapons, and 800 items. Picking up items visibly mutates your character's voxel body, tint, accessories, and walk cycle—Isaac style.
+- **9 Bosses with 3-Phase Spell Cards**: From *The Butcher* to *Merge Hell* and *Prod Outage*, each boss gets a freeze-frame camera intro, segmented spell-card health bars, sky-fall hazards, and a dynamic synth soundtrack that shifts with the fight.
+
+## Controls
+
+| Key | Action |
+| :--- | :--- |
+| `W` `A` `S` `D` / `↑` `↓` `←` `→` | Move (weapons auto-aim and fire) |
+| `V` | Toggle **Top-down** / **Third-person** camera |
+| `Q` / `E` | Rotate camera in Third-person view |
+| `1` – `4` / `Enter` | Pick upgrade or shop card / Confirm |
+| `R` | Reroll shop offers |
+| `C` / `A` / `S` | Open **Codex** / **Achievements** / **Settings** on title |
+| `Esc` / `P` | Pause / Back |
+
+## Running Locally
+
+> **Note**: Software voxel rasterization needs compiler optimizations—always run desktop builds with `--release`.
+
+```bash
+# Desktop (requires SDL2 installed on your system)
+cargo run --release --features desktop --example desktop
+
+# WebAssembly bundle (outputs to web-dist/)
+sh tools/build_web.sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
+```
+
+Optional desktop flags for internal render resolution and frame pacing:
+
+```bash
+cargo run --release --features desktop --example desktop -- --res-preset 720p --fps 120
+```
+
+## License
+
+MIT License © [W-Mai](https://github.com/W-Mai)
