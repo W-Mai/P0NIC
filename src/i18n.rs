@@ -48,7 +48,7 @@ pub fn phrase(text: Text) -> Phrase {
 
 // Shared navigation copy. Screen-specific strings use `mirui::tr!` inline.
 pub const APP_TITLE: Phrase = Phrase::new("P0NIC", "P0NIC");
-pub const TAGLINE: Phrase = Phrase::new("Arena Survivor", "竞技场生存");
+pub const TAGLINE: Phrase = Phrase::new("Office Crucible Survivor", "公司修罗场生存");
 pub const START: Phrase = Phrase::new("Start", "开始");
 pub const CONFIRM: Phrase = Phrase::new("Confirm", "确认");
 pub const BACK: Phrase = Phrase::new("Back", "返回");

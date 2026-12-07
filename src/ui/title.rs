@@ -12,7 +12,6 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::render::command::DrawCommand;
 use mirui::ui::widgets::{
     ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
 };
@@ -27,7 +26,7 @@ use crate::theme;
 use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::settings::{settings_entry, settings_key, settings_ui};
-use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill, stroke};
+use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap,
     key_cap_on_primary, line_box, pad, pick, ratio,
@@ -74,11 +73,27 @@ const LOGO: [&str; 5] = ["P", "0", "N", "I", "C"];
 /// Index of the warning glyph that replaces the `A`/`0` in `PANIC`.
 const PANIC_MARK_INDEX: usize = 1;
 
-/// Red crossed-circle warning glyph standing in for the `A` / `0` of `PANIC`.
+/// Pixel-stepped crimson crossed-circle warning glyph standing in for the
+/// `A` / `0` of `PANIC`. Built on the same 8×8 grid as the Ark Pixel cap height
+/// (one cell = 4 px at 48 pt, 2 px on compact screens), with 1-cell chamfered
+/// corners so it reads as a pixel-art circle beside `P`, `N`, `I`, `C`.
 #[component]
 pub struct PanicMark {
     pub game: model!(Game),
 }
+
+/// 8×8 pixel glyph for the crossed warning circle (`1` = outer ring,
+/// `2` = diagonal cross, `3` = dark interior well, `0` = transparent corner).
+const PANIC_GLYPH: [[u8; 8]; 8] = [
+    [0, 1, 1, 1, 1, 1, 1, 0],
+    [1, 1, 3, 3, 3, 3, 1, 1],
+    [1, 3, 2, 3, 3, 2, 3, 1],
+    [1, 3, 3, 2, 2, 3, 3, 1],
+    [1, 3, 3, 2, 2, 3, 3, 1],
+    [1, 3, 2, 3, 3, 2, 3, 1],
+    [1, 1, 3, 3, 3, 3, 1, 1],
+    [0, 1, 1, 1, 1, 1, 1, 0],
+];
 
 #[view(component = PanicMark, name = "PanicMark", priority = 62)]
 pub fn paint_panic_mark(
@@ -90,78 +105,108 @@ pub fn paint_panic_mark(
     let rect = paint.rect();
     let transform = paint.transform();
     let clock = game.clock_ms;
-    let phase = Fixed::from_ratio((clock % 1_600) as i32, 1_600);
+    let phase = Fixed::from_ratio((clock % 1_400) as i32, 1_400);
     let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
 
-    let side = rect.w.min(rect.h);
-    let d = (side * Fixed::from_ratio(62, 100)).max(Fixed::from_int(13));
-    let r = d / 2;
-    let cx = rect.x + rect.w / 2;
-    let cy = rect.y + rect.h / 2;
-    let drop = (side / Fixed::from_int(18)).max(Fixed::from_int(2));
-    let ring = (d / Fixed::from_int(8)).max(Fixed::from_int(2));
-    let cross = (r * Fixed::from_ratio(48, 100)).max(Fixed::from_int(3));
+    // Match Ark Pixel's cap grid: 4 px per pixel block on wide screens (32×32
+    // cap height at 48 pt), 1.5 px per block on compact screens (12×12 cap
+    // height at 18 pt).
+    let wide = rect.h >= Fixed::from_int(40);
+    let cell = if wide {
+        Fixed::from_int(4)
+    } else {
+        Fixed::from_ratio(3, 2)
+    };
+    let span = cell * Fixed::from_int(8);
+    let x0 = rect.x + (rect.w - span) / 2;
+    // Align the 8-row glyph with the cap top of the neighbouring Ark letters.
+    let y0 = rect.y
+        + (rect.h - span) / 2
+        + if wide {
+            Fixed::from_int(2)
+        } else {
+            Fixed::ZERO
+        };
+    let drop = if wide {
+        Fixed::from_int(3)
+    } else {
+        Fixed::from_int(2)
+    };
 
-    let danger = Color::rgb(255, 62, 76);
-    let hot = Color::rgb(255, 196, 188);
-    let core = Color::rgba(46, 8, 16, 236);
+    let ring = Color::rgb(255, 58, 72);
+    let ring_hi = Color::rgb(255, 132, 140);
+    let cross = Color::rgb(255, 188, 180);
+    let well = Color::rgba(44, 8, 16, 238);
 
-    // Breathing danger halo behind the warning badge, kept inside the box.
-    for (spread, lo, hi) in [(5, 22, 64), (2, 48, 112)] {
-        let s = Fixed::from_int(spread);
-        let a = (Fixed::from_int(lo) + Fixed::from_int(hi - lo) * pulse)
-            .to_int()
-            .clamp(0, 255) as u8;
-        let box_d = d + s * 2;
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(cx - box_d / 2, cy - box_d / 2, box_d, box_d),
-            alpha(danger, a),
-            box_d / 2,
-        );
-    }
-
-    // Drop shadow matching the neighbouring letters' shadow offset.
+    // Stepped pixel halo around the chamfered silhouette.
+    let halo_a = (Fixed::from_int(28) + Fixed::from_int(56) * pulse)
+        .to_int()
+        .clamp(0, 255) as u8;
     fill(
         &mut *paint,
         transform,
-        Rect::new(cx - r, cy - r + drop, d, d),
-        theme::INK_SHADOW,
-        r,
+        Rect::new(x0 - cell, y0, span + cell * 2, span),
+        alpha(ring, halo_a / 2),
+        Fixed::ZERO,
     );
-
-    // Dark warning well and crimson ring.
-    let disc = Rect::new(cx - r, cy - r, d, d);
-    fill(&mut *paint, transform, disc, core, r);
-    stroke(&mut *paint, transform, disc, danger, ring, r);
-
-    let inner_d = (d - ring * 2).max(Fixed::from_int(6));
-    stroke(
+    fill(
         &mut *paint,
         transform,
-        Rect::new(cx - inner_d / 2, cy - inner_d / 2, inner_d, inner_d),
-        alpha(hot, 140),
-        Fixed::ONE,
-        inner_d / 2,
+        Rect::new(x0, y0 - cell, span, span + cell * 2),
+        alpha(ring, halo_a / 2),
+        Fixed::ZERO,
     );
 
-    // Crossed diagonal bars (shadow, crimson body, hot inner filament).
-    for (dy, color, w) in [
-        (drop, theme::INK_SHADOW, ring + Fixed::ONE),
-        (Fixed::ZERO, danger, ring),
-        (Fixed::ZERO, hot, Fixed::ONE),
-    ] {
-        for sign in [-1, 1] {
-            let sy = cross * Fixed::from_int(sign);
-            paint.draw(&DrawCommand::Line {
-                p1: Point::new(cx - cross, cy - sy + dy),
-                p2: Point::new(cx + cross, cy + sy + dy),
+    // Pass 1: pixel drop shadow matching the `top: 3` shadow of `P`, `N`, `I`, `C`.
+    for (row_idx, row) in PANIC_GLYPH.iter().enumerate() {
+        let py = y0 + cell * Fixed::from_int(row_idx as i32) + drop;
+        for (col_idx, &pixel) in row.iter().enumerate() {
+            if pixel == 0 {
+                continue;
+            }
+            let px = x0 + cell * Fixed::from_int(col_idx as i32);
+            fill(
+                &mut *paint,
                 transform,
+                Rect::new(px, py, cell, cell),
+                theme::INK_SHADOW,
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // Pass 2: crisp 8×8 pixel blocks (chamfered crimson ring, dark well, bold X).
+    for (row_idx, row) in PANIC_GLYPH.iter().enumerate() {
+        let py = y0 + cell * Fixed::from_int(row_idx as i32);
+        for (col_idx, &pixel) in row.iter().enumerate() {
+            if pixel == 0 {
+                continue;
+            }
+            let px = x0 + cell * Fixed::from_int(col_idx as i32);
+            let color = match pixel {
+                1 if row_idx == 0 || (row_idx == 1 && (col_idx == 1 || col_idx == 6)) => ring_hi,
+                1 => ring,
+                2 => cross,
+                _ => well,
+            };
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(px, py, cell, cell),
                 color,
-                width: w,
-                opa: color.a,
-            });
+                Fixed::ZERO,
+            );
+            // A 1-cell crimson shoulder around each X block so the cross has weight.
+            if pixel == 2 {
+                let inset = (cell / Fixed::from_int(4)).max(Fixed::ONE);
+                fill(
+                    &mut *paint,
+                    transform,
+                    Rect::new(px + inset, py + inset, cell - inset * 2, cell - inset * 2),
+                    Color::rgb(255, 232, 224),
+                    Fixed::ZERO,
+                );
+            }
         }
     }
 }
@@ -379,8 +424,8 @@ fn logo_letter(game: model!(Game), index: usize) -> Entity {
                 width: @width {
                     pick(
                         width,
-                        Dimension::px(line_box(theme::TEXT_TITLE) - 2),
-                        Dimension::px(line_box(theme::TEXT_DISPLAY) - 14)
+                        Dimension::px(14),
+                        Dimension::px(36)
                     )
                 },
                 height: @width {
