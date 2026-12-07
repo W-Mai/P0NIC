@@ -5,7 +5,7 @@
 ### Office Crucible Survivor · 公司修罗场生存
 
 <p>
-  <a href="https://w-mai.github.io/P0NIC/"><img src="https://img.shields.io/badge/Play_Online-WebAssembly-f6c453?style=flat-square&logo=webassembly&logoColor=181326" alt="Play in Browser" /></a>
+  <a href="https://benign.host/P0NIC/"><img src="https://img.shields.io/badge/Play_Online-WebAssembly-f6c453?style=flat-square&logo=webassembly&logoColor=181326" alt="Play in Browser" /></a>
   <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://img.shields.io/github/actions/workflow/status/W-Mai/P0NIC/pages.yml?branch=main&style=flat-square&label=CI%20%26%20Pages" alt="CI & Pages" /></a>
   <a href="https://github.com/W-Mai/mirui"><img src="https://img.shields.io/badge/Engine-mirui_v0.59-8a63d2?style=flat-square" alt="mirui v0.59" /></a>
   <img src="https://img.shields.io/badge/Rust-2024_Edition-d96b43?style=flat-square&logo=rust" alt="Rust 2024" />
@@ -13,10 +13,10 @@
 </p>
 
 <p>
-  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://w-mai.github.io/P0NIC/"><strong>Play in Browser ↗</strong></a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://benign.host/P0NIC/"><strong>Play in Browser ↗</strong></a>
 </p>
 
-<a href="https://w-mai.github.io/P0NIC/">
+<a href="https://benign.host/P0NIC/">
   <img src="docs/assets/hero_en.png" alt="P0NIC Arena Combat Screenshot" width="100%" />
 </a>
 
