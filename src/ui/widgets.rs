@@ -55,6 +55,35 @@ pub fn pick<T: Copy>(width: Fixed, compact: T, wide: T) -> T {
     if is_compact(width) { compact } else { wide }
 }
 
+/// The smallest window, in CSS pixels, the wide layout is used for. Below it
+/// the compact layout is scaled up instead.
+const WIDE_MIN: (i32, i32) = (960, 720);
+/// The compact layout, the one the headless tests drive.
+const COMPACT_SIZE: (u16, u16) = (400, 225);
+
+/// The size the game lays out at, in logical pixels, for a window of `width`
+/// by `height` CSS pixels at `dpr` device pixels per CSS pixel. The web entry
+/// hands the result to the framework and publishes it for the page, which
+/// fits the canvas to the window at the same shape.
+///
+/// Without it the framework lays out at one logical pixel per CSS pixel, so a
+/// maximised window shows the interface at the size it has on a small laptop.
+/// Here a window gets the largest whole number of device pixels per logical
+/// pixel that still leaves the wide layout at least [`WIDE_MIN`] — so the
+/// pixel font never lands between two strikes' sizes — and a window too small
+/// for that gets the compact layout.
+pub fn logical_size_for(width: i32, height: i32, dpr: f32) -> (u16, u16) {
+    let dpr = if dpr.is_finite() { dpr.max(1.0) } else { 1.0 };
+    if width < WIDE_MIN.0 || height < WIDE_MIN.1 {
+        return COMPACT_SIZE;
+    }
+    let room = (width as f32 / WIDE_MIN.0 as f32).min(height as f32 / WIDE_MIN.1 as f32);
+    let whole = (room * dpr).floor().max(dpr);
+    let scale = whole / dpr;
+    let logical = |css: i32| (css as f32 / scale).round().clamp(1.0, 65535.0) as u16;
+    (logical(width), logical(height))
+}
+
 /// Responsive uniform padding.
 pub fn pad(width: Fixed, compact: i32, wide: i32) -> Padding {
     Padding::px(pick(width, compact, wide))
@@ -440,6 +469,15 @@ pub const SECTION_LABEL: StylePreset<Text> = style! {
     paragraph: ParagraphStyle::label_start(),
 };
 
+/// A settings row's label: body size, start aligned, taking the space the
+/// row's control leaves.
+pub const ROW_LABEL: StylePreset<Text> = style! {
+    grow: 1,
+    font_size: FontSize::pixels(theme::TEXT_BODY),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label_start(),
+};
+
 /// Caption above a HUD meter.
 pub const METER_LABEL: StylePreset<Text> = style! {
     font_size: FontSize::pixels(theme::TEXT_CAPTION),
@@ -798,4 +836,30 @@ pub fn character_mod(character: crate::data::CharacterId, n: usize) -> Option<(S
             (value != 0).then_some((*stat, value))
         })
         .nth(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_gets_the_layout_its_size_calls_for() {
+        // One device pixel per logical pixel until the window is big enough
+        // for two, and so on: the pixel font stays on whole device pixels.
+        assert_eq!(logical_size_for(1280, 720, 1.0), (1280, 720));
+        assert_eq!(logical_size_for(1920, 1080, 1.0), (1920, 1080));
+        assert_eq!(logical_size_for(2560, 1440, 1.0), (1280, 720));
+        assert_eq!(logical_size_for(3840, 2160, 1.0), (1280, 720));
+        // Retina: the same rule counted in device pixels.
+        assert_eq!(logical_size_for(1280, 720, 2.0), (1280, 720));
+        assert_eq!(logical_size_for(1512, 982, 2.0), (1512, 982));
+        assert_eq!(logical_size_for(1920, 1080, 2.0), (1280, 720));
+        assert_eq!(logical_size_for(2560, 1440, 2.0), (1280, 720));
+        // A window's shape survives; an ultrawide one is 720 high.
+        assert_eq!(logical_size_for(1440, 900, 1.0), (1440, 900));
+        assert_eq!(logical_size_for(3440, 1440, 1.0), (1720, 720));
+        // Windows too small for the wide layout get the compact one.
+        assert_eq!(logical_size_for(800, 600, 2.0), (400, 225));
+        assert_eq!(logical_size_for(0, 0, 1.0), (400, 225));
+    }
 }

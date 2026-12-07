@@ -9,8 +9,11 @@ Build and serve the bundle first:
     tools/build_web.sh
     python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 
-usage: tools/web_smoke.py <url> <out-prefix> [step ...]
+usage: tools/web_smoke.py [--size WxH[@dpr]] <url> <out-prefix> [step ...]
   step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | shot:<name>
+
+--size sets the viewport (default 1280x720@1); a window size worth
+reproducing is the one a maximised Retina browser gives, 2560x1440@2.
 
 The default steps walk the title, character select, weapon select, arena and
 pause screens. Chrome runs on a throwaway profile under /tmp.
@@ -29,9 +32,17 @@ WIDTH, HEIGHT = 1280, 720
 
 
 def main() -> int:
-    url = sys.argv[1]
-    out_prefix = sys.argv[2]
-    steps = sys.argv[3:] or [
+    args = sys.argv[1:]
+    width, height, dpr = WIDTH, HEIGHT, 1.0
+    if args[:1] == ["--size"]:
+        spec = args[1]
+        args = args[2:]
+        dims, _, ratio = spec.partition("@")
+        width, height = (int(part) for part in dims.lower().split("x"))
+        dpr = float(ratio) if ratio else 1.0
+    url = args[0]
+    out_prefix = args[1]
+    steps = args[2:] or [
         "wait:6",
         "shot:title",
         "key:Enter:Enter:13",
@@ -72,7 +83,7 @@ def main() -> int:
             "--no-default-browser-check",
             "--user-data-dir=/tmp/chrome-potato",
             "--disable-gpu",
-            f"--window-size={WIDTH},{HEIGHT}",
+            f"--window-size={width},{height}",
             "--remote-debugging-pipe",
             "about:blank",
         ],
@@ -155,7 +166,9 @@ def main() -> int:
             )
 
     try:
-        target = send("Target.createTarget", {"url": url})["targetId"]
+        # The viewport has to be in place before the page loads: the game picks
+        # its logical size once, from the window it starts in.
+        target = send("Target.createTarget", {"url": "about:blank"})["targetId"]
         session = send("Target.attachToTarget", {"targetId": target, "flatten": True})[
             "sessionId"
         ]
@@ -165,14 +178,15 @@ def main() -> int:
         send(
             "Emulation.setDeviceMetricsOverride",
             {
-                "width": WIDTH,
-                "height": HEIGHT,
-                "deviceScaleFactor": 1,
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": dpr,
                 "mobile": False,
             },
             session,
         )
         send("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
+        send("Page.navigate", {"url": url}, session)
 
         for step in steps:
             kind, _, rest = step.partition(":")

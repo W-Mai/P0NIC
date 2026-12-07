@@ -30,9 +30,13 @@
       body {
         margin: 0;
         height: 100%;
+        overflow: hidden;
         background: #14110f;
       }
       #mirui {
+        position: absolute;
+        left: 0;
+        top: 0;
         display: block;
         width: 100vw;
         height: 100vh;
@@ -54,9 +58,34 @@
     <script type="module">
       import init from "./potato_bro.js";
       const canvas = document.getElementById("mirui");
+
+      // The game picks the logical size it lays out at from the window and
+      // publishes it as `data-potato-logical`; the canvas is fitted to the
+      // window at that shape, so the frame is scaled and never stretched.
+      // The backing store stays at the window's own resolution.
+      function fit() {
+        const spec = canvas.dataset.potatoLogical;
+        if (!spec) return;
+        const [logicalWidth, logicalHeight] = spec.split("x").map(Number);
+        const scale = Math.min(
+          window.innerWidth / logicalWidth,
+          window.innerHeight / logicalHeight,
+        );
+        const width = Math.max(1, Math.floor(logicalWidth * scale));
+        const height = Math.max(1, Math.floor(logicalHeight * scale));
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${height}px`;
+        canvas.style.left = `${Math.floor((window.innerWidth - width) / 2)}px`;
+        canvas.style.top = `${Math.floor((window.innerHeight - height) / 2)}px`;
+      }
+      window.addEventListener("resize", fit);
+
       canvas.addEventListener("pointerdown", () => canvas.focus());
       init()
-        .then(() => canvas.focus())
+        .then(() => {
+          fit();
+          canvas.focus();
+        })
         .catch((error) => {
           console.error(error);
           const note = document.createElement("pre");

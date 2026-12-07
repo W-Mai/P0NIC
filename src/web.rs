@@ -18,10 +18,20 @@ pub fn start() {
         .and_then(|document| document.get_element_by_id("mirui"))
         .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
         .expect("a <canvas id=\"mirui\"> element");
-    let mut app = App::with_factory(
-        WebCanvasSurface::new(canvas),
-        WebCanvasRendererFactory::new(),
+    let dpr = web_sys::window()
+        .map(|window| window.device_pixel_ratio() as f32)
+        .unwrap_or(1.0);
+    let logical =
+        crate::ui::widgets::logical_size_for(canvas.client_width(), canvas.client_height(), dpr);
+    // The page reads this back and fits the canvas to the window at the same
+    // shape, so the frame is scaled, not stretched.
+    let _ = canvas.set_attribute(
+        "data-potato-logical",
+        &format!("{}x{}", logical.0, logical.1),
     );
+    let surface = WebCanvasSurface::new(canvas);
+    surface.set_logical_size(Some(logical));
+    let mut app = App::with_factory(surface, WebCanvasRendererFactory::new());
     crate::install_with_storage(&mut app, crate::save::open_storage());
     app.prepare_text_layout()
         .expect("prepare text layout capacity");
