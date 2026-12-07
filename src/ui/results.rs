@@ -354,7 +354,7 @@ fn collected(game: model!(Game)) -> Entity {
                 visible: @width { !is_compact(width) },
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(|g| g.sim.items.len())) },
+                text: ${ items_label(&game) },
                 capacity: 32
             )
             Row (
@@ -492,6 +492,17 @@ fn entry_phrase(kind: EntryKind, desc: bool) -> Phrase {
         (EntryKind::Item(id), false) => i18n::phrase(id.def().name),
         (EntryKind::Item(id), true) => i18n::phrase(id.def().desc),
         _ => NOTHING,
+    }
+}
+
+/// The items label: how many the run collected, and how many the shelf has no
+/// cell for.
+fn items_label(game: &GameHandle) -> String {
+    let items = game.read(|g| g.sim.items.len());
+    if items > ITEM_SLOTS {
+        format!("{} {} (+{})", i18n::ITEM.get(), items, items - ITEM_SLOTS)
+    } else {
+        format!("{} {}", i18n::ITEM.get(), items)
     }
 }
 

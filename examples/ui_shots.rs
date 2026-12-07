@@ -28,7 +28,7 @@ use potato_bro::ui::codex::meta_ui;
 
 /// A late-run inventory: what the results scenes dress the hero in and lay
 /// out on its shelf.
-const RESULTS_ITEMS: [(ItemId, u8); 14] = [
+const RESULTS_ITEMS: [(ItemId, u8); 20] = [
     (ItemId::AlreadyCrying, 0),
     (ItemId::BigLifeStone, 3),
     (ItemId::LifeStone, 0),
@@ -43,6 +43,12 @@ const RESULTS_ITEMS: [(ItemId, u8); 14] = [
     (ItemId::HairLoss, 0),
     (ItemId::Thorns, 0),
     (ItemId::DodgeRing, 0),
+    (ItemId::RegenRing, 0),
+    (ItemId::SpeedRing, 0),
+    (ItemId::CritRing, 0),
+    (ItemId::MoveRing, 0),
+    (ItemId::BlastRing, 0),
+    (ItemId::VitalRing, 0),
 ];
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
