@@ -23,7 +23,7 @@ use crate::ui::widgets::{
     CAPTION, DIM, FIGURE, LABEL, TITLE, control_height, gap, is_compact, key_cap,
     key_cap_on_primary, line_box, pad, pick,
 };
-use crate::view::arena::stage::{portrait_camera, portrait_stage};
+use crate::view::arena::stage::{PortraitPlate, portrait_camera, portrait_stage};
 use crate::view::menu::{
     CardEntry, CardSlot, SlotEntryData, card_focus, card_model_entry, pin_card,
 };
@@ -92,7 +92,7 @@ pub fn results(game: model!(Game)) -> Entity {
                     row_gap: theme::GAP_SM,
                     column_gap: theme::GAP_SM
                 ) {
-                    portrait (game.clone(), WIDE_PORTRAIT)
+                    portrait (game.clone(), WIDE_PORTRAIT, true)
                     Text (
                         style: LABEL,
                         height: Dimension::px(line_box(theme::TEXT_BODY)),
@@ -114,7 +114,7 @@ pub fn results(game: model!(Game)) -> Entity {
                 align: AlignItems::Center
             ) {
                 Column (align: AlignItems::Center, row_gap: 2, column_gap: 2) {
-                    portrait (game.clone(), COMPACT_PORTRAIT)
+                    portrait (game.clone(), COMPACT_PORTRAIT, false)
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -299,10 +299,11 @@ fn panel(game: model!(Game)) -> Entity {
 /// The hero as the run left it: the body and every part its items gave it, on
 /// a plate of its own.
 #[compose]
-fn portrait(game: model!(Game), size: i32) -> Entity {
+fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
     ui! {
         View (width: Dimension::px(size), height: Dimension::px(size), clip_children: true) [
             Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            PortraitPlate { wide },
         ] {
             StackViewport (
                 position: Position::Absolute,

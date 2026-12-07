@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
+use mirui::surface::DisplayInfo;
 use mirui::ui::ComputedRect;
 use mirui_sprite_stack::{
     Camera, Geometry, Pose, PreparedSpriteStack, SparseLevel, StackSample, StackStageCommands,
@@ -978,24 +979,129 @@ pub const PORTRAIT_CAPACITY: usize = 1 + HERO_PARTS;
 /// One turn of the victory turntable, and the breath of its idle gait.
 const PORTRAIT_SPIN_MS: u64 = 6_400;
 const PORTRAIT_BREATH_MS: u64 = 1_200;
-/// Defeat: three quarters to the camera, tipped over, standing still.
-const PORTRAIT_FACING_DEG: i32 = 62;
-const PORTRAIT_TIP_DEG: i32 = -14;
-/// How far down the camera looks on the hero.
-const PORTRAIT_PITCH_DEG: i32 = 16;
+/// Where the hero faces when no pointer is there to look at: a win turns on
+/// the turntable, a loss stands three quarters to the camera. Facing is the
+/// sim's angle: zero is screen right and a negative quarter turn is toward the
+/// camera, which looks along world +z.
+const PORTRAIT_FACING_DEG: i32 = -62;
+/// How far down the camera looks on the hero. Low angles show the edge of
+/// every layer of the stack; this is the title stage's angle, where the slices
+/// overlap enough to read as one body.
+const PORTRAIT_PITCH_DEG: i32 = 34;
+/// The arc the hero may turn through while it watches the pointer, in degrees
+/// from screen right: from one profile to the other through the camera, never
+/// its back.
+const PORTRAIT_TURN_MIN_DEG: i32 = -168;
+const PORTRAIT_TURN_MAX_DEG: i32 = -12;
+/// Easing time constant of the turn, in milliseconds.
+const PORTRAIT_TURN_TAU_MS: i32 = 140;
 
 #[component]
 struct PortraitMember {
     slot: u8,
 }
 
+/// Marks the results portrait's plate, so the hero knows where it stands.
+/// `wide` is the layout the plate belongs to: both layouts mount one and the
+/// other is hidden.
+#[component]
+pub struct PortraitPlate {
+    pub wide: bool,
+}
+
 thread_local! {
     static PORTRAIT_MOUNTED: Cell<u32> = const { Cell::new(0) };
+    /// Where the hero has turned to, in radians, and the clock it eased on.
+    static PORTRAIT_TURN: Cell<Fixed> = const { Cell::new(Fixed::ZERO) };
+    static PORTRAIT_TICK: Cell<u64> = const { Cell::new(0) };
+}
+
+fn radians(degrees: i32) -> Fixed {
+    Fixed::from_int(degrees) * Fixed::PI / Fixed::from_int(180)
+}
+
+/// The direction from the plate's centre to the pointer, on the ground the
+/// hero stands on: screen right is world x, and the camera's pitch squashes
+/// world z into screen y. The camera looks along world +z, so a pointer below
+/// the hero is in front of it and the facing angle is negative.
+fn portrait_look_at(centre: [Fixed; 2], pointer: [Fixed; 2]) -> Fixed {
+    let (dx, dy) = (pointer[0] - centre[0], pointer[1] - centre[1]);
+    if dx * dx + dy * dy < Fixed::from_int(12 * 12) {
+        // The pointer is on the hero: hold the three-quarter pose.
+        return radians(PORTRAIT_FACING_DEG);
+    }
+    let squash = Fixed::sin_deg(Fixed::from_int(PORTRAIT_PITCH_DEG)).max(Fixed::from_ratio(1, 10));
+    let angle = Fixed::atan2(-dy / squash, dx);
+    if angle > Fixed::ZERO {
+        // Behind the hero: hold the profile on the pointer's side.
+        return radians(if dx >= Fixed::ZERO {
+            PORTRAIT_TURN_MAX_DEG
+        } else {
+            PORTRAIT_TURN_MIN_DEG
+        });
+    }
+    angle.clamp(
+        radians(PORTRAIT_TURN_MIN_DEG),
+        radians(PORTRAIT_TURN_MAX_DEG),
+    )
+}
+
+/// Where the hero faces with no pointer to watch.
+fn portrait_resting_facing(game: &Game) -> Fixed {
+    if game.summary.as_ref().is_some_and(|summary| summary.victory) {
+        radians((game.clock_ms % PORTRAIT_SPIN_MS) as i32 * 360 / PORTRAIT_SPIN_MS as i32)
+    } else {
+        radians(PORTRAIT_FACING_DEG)
+    }
+}
+
+/// Turns the results hero toward the pointer, eased, so its front follows the
+/// mouse. With no pointer it falls back to the turntable or the still pose.
+#[system(order = Normal)]
+pub fn track_portrait(
+    game: model!(Game),
+    display: res!(DisplayInfo),
+    plates: query!(Entity, PortraitPlate, ComputedRect),
+) {
+    // Only the layout the screen is using has a plate on screen; the other
+    // one keeps a stale rect.
+    let wide = !crate::ui::widgets::is_compact(Fixed::from_int(i32::from(display.width)));
+    let mut centre = None;
+    for (_, plate, rect) in plates {
+        let rect = rect.0;
+        if plate.wide == wide && rect.w > Fixed::ZERO {
+            centre = Some([rect.x + rect.w / 2, rect.y + rect.h / 2]);
+        }
+    }
+    let target = game.read(|g| match centre {
+        Some(centre) if g.input.pointer_present => portrait_look_at(centre, g.input.pointer),
+        _ => portrait_resting_facing(g),
+    });
+    let clock = game.clock_ms();
+    let dt = clock.saturating_sub(PORTRAIT_TICK.with(Cell::get)).min(100) as i32;
+    PORTRAIT_TICK.with(|tick| tick.set(clock));
+    PORTRAIT_TURN.with(|turn| {
+        let current = turn.get();
+        // Coming off the turntable the gap is most of a circle: jump rather
+        // than sweep the hero's back past the camera.
+        let next = if (target - current).abs() > radians(100) {
+            target
+        } else {
+            current + (target - current) * Fixed::from_ratio(dt, PORTRAIT_TURN_TAU_MS)
+        };
+        turn.set(next);
+    });
 }
 
 /// How many members the results portrait holds this tick.
 pub fn portrait_mounted() -> u32 {
     PORTRAIT_MOUNTED.with(Cell::get)
+}
+
+/// Where the results hero has turned to, in radians: zero faces screen right,
+/// a quarter turn faces the camera.
+pub fn portrait_facing() -> Fixed {
+    PORTRAIT_TURN.with(Cell::get)
 }
 
 /// The stage the portrait draws in.
@@ -1086,17 +1192,13 @@ fn portrait_parts(game: &Game) -> u32 {
     wanted
 }
 
-/// The hero as the run left it: a win turns it on a slow turntable in its own
-/// gait, a loss stands it still, three quarters to the camera and tipped over.
+/// The hero as the run left it: it turns to face the pointer, a win breathes
+/// in its own gait and a loss stands still. With no pointer a win turns on the
+/// slow turntable and a loss stands three quarters to the camera.
 fn portrait_frame(game: &Game) -> HeroFrame {
     let look = hero_look(game);
     let victory = game.summary.as_ref().is_some_and(|summary| summary.victory);
     let clock = game.clock_ms;
-    let facing_deg = if victory {
-        (clock % PORTRAIT_SPIN_MS) as i32 * 360 / PORTRAIT_SPIN_MS as i32
-    } else {
-        PORTRAIT_FACING_DEG
-    };
     let cycle = if victory {
         Fixed::from_ratio(
             (clock % PORTRAIT_BREATH_MS) as i32,
@@ -1106,14 +1208,13 @@ fn portrait_frame(game: &Game) -> HeroFrame {
     } else {
         Fixed::ZERO
     };
-    let mut motion = hero_motion(look.gait, cycle, Fixed::ZERO, Fixed::ZERO);
-    if !victory {
-        motion.roll = Fixed::from_int(PORTRAIT_TIP_DEG);
-    }
+    // No roll: a rolled stack shears its slices apart, and the hero reads as
+    // layers sliding rather than as a body that fell over.
+    let motion = hero_motion(look.gait, cycle, Fixed::ZERO, Fixed::ZERO);
     HeroFrame {
         x: Fixed::ZERO,
         z: Fixed::ZERO,
-        facing: Fixed::from_int(facing_deg) * Fixed::PI / Fixed::from_int(180),
+        facing: PORTRAIT_TURN.with(Cell::get),
         character: game.sim.config.character,
         look,
         motion,
@@ -1129,5 +1230,35 @@ fn portrait_visual(game: &Game, slot: u8) -> StackVisual {
         body_stack(&frame)
     } else {
         part_stack(&frame, slot - 1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn degrees(angle: Fixed) -> i32 {
+        (angle * Fixed::from_int(180) / Fixed::PI).to_int()
+    }
+
+    /// The hero's front follows the pointer around the plate and never turns
+    /// its back to the camera. Facing is negative in front of the hero: the
+    /// camera looks along world +z, so toward the camera is a negative quarter
+    /// turn.
+    #[test]
+    fn the_portrait_hero_turns_toward_the_pointer() {
+        let centre = [Fixed::from_int(100), Fixed::from_int(100)];
+        let at =
+            |x: i32, y: i32| portrait_look_at(centre, [Fixed::from_int(x), Fixed::from_int(y)]);
+        // Beside the plate: a profile, turned the right way.
+        assert_eq!(degrees(at(300, 100)), PORTRAIT_TURN_MAX_DEG);
+        assert_eq!(degrees(at(-100, 100)), PORTRAIT_TURN_MIN_DEG);
+        // In front of the plate: square to the camera.
+        assert!((degrees(at(100, 300)) + 90).abs() <= 1);
+        // Behind it: held at the edge of the arc on the pointer's side.
+        assert_eq!(degrees(at(160, -100)), PORTRAIT_TURN_MAX_DEG);
+        assert_eq!(degrees(at(40, -100)), PORTRAIT_TURN_MIN_DEG);
+        // On the hero itself: the three-quarter pose.
+        assert_eq!(degrees(at(104, 103)), PORTRAIT_FACING_DEG);
     }
 }

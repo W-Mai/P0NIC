@@ -78,6 +78,9 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::live::paint_glint::view());
 
     app.add_system(systems::step_game::system(game.clone()));
+    // Without this the model's pointer stays at (0, 0): every view that leans
+    // or turns toward the mouse would read a cursor that never moved.
+    app.add_system(systems::track_pointer::system(game.clone()));
     app.on_event(Key::EVENT, input::key::callback(game.clone()));
     app.on_event(
         HostFocusChanged::EVENT,

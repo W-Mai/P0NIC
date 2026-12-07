@@ -53,7 +53,7 @@ const RESULTS_ITEMS: [(ItemId, u8); 20] = [
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 46] = [
+const SCENES: [&str; 49] = [
     "title",
     "settings",
     "title_records",
@@ -96,6 +96,9 @@ const SCENES: [&str; 46] = [
     "shop_worst",
     "pause",
     "results",
+    "results_look_right",
+    "results_look_left",
+    "results_look_front",
     "results_unlocks",
     "results_full",
     "results_win",
@@ -1022,6 +1025,32 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "results" => {
             enter_arena(game);
             game.abandon();
+        }
+        "results_look_right" | "results_look_left" | "results_look_front" => {
+            // The results hero watches the pointer: park it to one side of the
+            // portrait and let the turn settle.
+            enter_arena(game);
+            game.abandon();
+            let (w, h) = (i32::from(width), i32::from(height));
+            let (to_x, to_y) = match scene {
+                "results_look_right" => (w * 92 / 100, h * 45 / 100),
+                "results_look_left" => (w * 4 / 100, h * 45 / 100),
+                _ => (w * 30 / 100, h * 97 / 100),
+            };
+            app.add_system(sim_timeline_system::system());
+            app.add_resource(SimTimeline::new(vec![
+                SimAction::move_to(
+                    Point::new(Fixed::from_int(w / 2), Fixed::from_int(h * 95 / 100)),
+                    Point::new(Fixed::from_int(to_x), Fixed::from_int(to_y)),
+                    200,
+                    ease::ease_out_quad,
+                ),
+                SimAction::wait(5000),
+            ]));
+            for _ in 0..40 {
+                mock::advance_ms(33);
+                app.tick();
+            }
         }
         "results_full" | "results_win" => {
             // A late-run loadout, so the results screen shows the dressed hero
