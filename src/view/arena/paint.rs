@@ -126,7 +126,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         });
     }
 
-    /// Filled ellipse centred at `center` with radii `rx`, `ry`.
+    /// Filled ellipse centred at `center` with radii `rx`, `ry`. The colour's
+    /// own alpha is what makes it translucent: the rasterizer multiplies it
+    /// with `opa`, so forcing the paint opaque here would turn every glow,
+    /// shadow and ring into a flat sticker.
     pub fn ellipse(&mut self, center: Point, rx: Fixed, ry: Fixed, color: Color) {
         if rx <= Fixed::ZERO || ry <= Fixed::ZERO {
             return;
@@ -135,7 +138,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         self.paint.draw(&DrawCommand::FillPath {
             path: &UNIT_DISC,
             transform: self.transform.compose(&local),
-            paint: &Paint::Color(Color { a: 255, ..color }.into()),
+            paint: &Paint::Color(color.into()),
             opa: 255,
             fill_rule: FillRule::NonZero,
         });
