@@ -6,10 +6,10 @@ use mirui::core::time::mock;
 use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::App;
 use mirui::types::{Fixed, Point};
-use potato_bro::data::WeaponId;
-use potato_bro::install;
-use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::view::arena::stage::portrait_facing;
+use p0nic::data::WeaponId;
+use p0nic::install;
+use p0nic::model::{Autoplay, GameHandle};
+use p0nic::view::arena::stage::portrait_facing;
 
 fn degrees(angle: Fixed) -> i32 {
     (angle * Fixed::from_int(180) / Fixed::PI).to_int()

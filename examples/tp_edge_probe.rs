@@ -12,9 +12,9 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::WeaponId;
-use potato_bro::install;
-use potato_bro::model::Autoplay;
+use p0nic::data::WeaponId;
+use p0nic::install;
+use p0nic::model::Autoplay;
 
 const W: u16 = 1280;
 const H: u16 = 720;
@@ -42,7 +42,7 @@ fn main() {
 
 fn step(
     app: &mut App<FramebufSurface<impl FnMut(&[u8], PhysicalRect)>>,
-    game: &potato_bro::model::GameHandle,
+    game: &p0nic::model::GameHandle,
     n: u32,
 ) {
     for _ in 0..n {

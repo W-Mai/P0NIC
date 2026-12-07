@@ -10,10 +10,10 @@ use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::types::Fixed;
-use potato_bro::data::WeaponId;
-use potato_bro::install;
-use potato_bro::model::{Autoplay, Cine, GameHandle, Screen};
-use potato_bro::view::arena::camera::boss_indicator;
+use p0nic::data::WeaponId;
+use p0nic::install;
+use p0nic::model::{Autoplay, Cine, GameHandle, Screen};
+use p0nic::view::arena::camera::boss_indicator;
 
 const STEP_MS: u64 = 16;
 

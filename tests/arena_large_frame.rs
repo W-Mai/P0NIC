@@ -10,8 +10,8 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::WeaponId;
-use potato_bro::install;
+use p0nic::data::WeaponId;
+use p0nic::install;
 
 #[test]
 fn arena_paints_on_a_large_physical_frame() {

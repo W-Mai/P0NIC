@@ -1,4 +1,4 @@
-# potato_bro 设计契约
+# p0nic 设计契约
 
 土豆兄弟式俯视角竞技场幸存者。单个 `install()` 驱动桌面 SDL 与 Web Canvas 两个入口。
 
@@ -8,7 +8,7 @@
 ## 1. 目录与所有权
 
 ```
-Cargo.toml            根包 potato-bro（lib: rlib + cdylib）
+Cargo.toml            根包 p0nic（lib: rlib + cdylib）
 .cargo/config.toml    SDL2 链接参数
 examples/desktop.rs   桌面入口（SdlSurface + install + app.run()）
 examples/snapshot.rs  无头快照：FramebufSurface 回调导出 PNG
@@ -469,8 +469,8 @@ pub struct Game {
 
 ## 9. 存档（src/save.rs）
 
-`#[model(persistence(key = "potato_bro"))]` + `#[persist]` 字段：各角色最高波次、总击杀、解锁状态、
-语言、音量、震屏开关。桌面用 `FileStorage::open("potato-bro.mirui")`，Web 用
+`#[model(persistence(key = "p0nic"))]` + `#[persist]` 字段：各角色最高波次、总击杀、解锁状态、
+语言、音量、震屏开关。桌面用 `FileStorage::open("p0nic.mirui")`，Web 用
 `LocalStorageStorage::with_prefix(..)`；`PersistencePlugin::new(storage).autosave(500)` 在
 `add_model` 之前安装。
 

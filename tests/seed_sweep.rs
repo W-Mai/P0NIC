@@ -3,8 +3,8 @@
 //! `cargo test --release --test seed_sweep -- --ignored --nocapture`.
 
 use mirui::types::Fixed;
-use potato_bro::data::{CharacterId, WeaponId};
-use potato_bro::sim::{FIXED_DT, MoveInput, Phase, RunConfig, Sim, bot_menu, bot_move};
+use p0nic::data::{CharacterId, WeaponId};
+use p0nic::sim::{FIXED_DT, MoveInput, Phase, RunConfig, Sim, bot_menu, bot_move};
 
 #[test]
 #[ignore = "plays twenty whole games"]

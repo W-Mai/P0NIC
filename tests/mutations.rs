@@ -6,12 +6,12 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::types::Fixed;
 use mirui_sprite_stack::StackVisual;
-use potato_bro::data::{ItemId, WeaponId};
-use potato_bro::install;
-use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::sim::{ItemInst, WeaponInst};
-use potato_bro::view::arena::stage::{CAP, MUTATED_UID, PLAYER_UID};
-use potato_bro::view::mutations::{self, Accessory, Aura, Gait, SCALE_MAX, SCALE_MIN, TINT_RED};
+use p0nic::data::{ItemId, WeaponId};
+use p0nic::install;
+use p0nic::model::{Autoplay, GameHandle};
+use p0nic::sim::{ItemInst, WeaponInst};
+use p0nic::view::arena::stage::{CAP, MUTATED_UID, PLAYER_UID};
+use p0nic::view::mutations::{self, Accessory, Aura, Gait, SCALE_MAX, SCALE_MIN, TINT_RED};
 
 fn item(def: ItemId, tier: u8) -> ItemInst {
     ItemInst { def, tier }
@@ -240,12 +240,12 @@ fn a_crowded_arena_with_a_mutated_hero_stays_inside_the_member_cap() {
             g.sim.items.push(ItemInst { def, tier: 3 });
         }
         for _ in 0..1200 {
-            let input = potato_bro::sim::bot_move(&g.sim);
-            g.sim.step(potato_bro::sim::FIXED_DT, input);
+            let input = p0nic::sim::bot_move(&g.sim);
+            g.sim.step(p0nic::sim::FIXED_DT, input);
             for event in g.sim.drain_events() {
                 g.fx.ingest(&event);
             }
-            potato_bro::sim::bot_menu(&mut g.sim);
+            p0nic::sim::bot_menu(&mut g.sim);
             g.sim.player.hp = g.sim.player.max_hp;
         }
     });
@@ -259,9 +259,9 @@ fn a_crowded_arena_with_a_mutated_hero_stays_inside_the_member_cap() {
 
 #[test]
 fn a_boss_draws_one_and_a_half_times_its_base_model() {
-    use potato_bro::data::EnemyId;
-    use potato_bro::view::arena::stage::enemy_stack;
-    use potato_bro::view::models::{self, BOSS_SCALE, ModelKind};
+    use p0nic::data::EnemyId;
+    use p0nic::view::arena::stage::enemy_stack;
+    use p0nic::view::models::{self, BOSS_SCALE, ModelKind};
 
     for id in [EnemyId::Butcher, EnemyId::Golem, EnemyId::ProdOutage] {
         let base = models::model(ModelKind::Enemy(id)).stack;
@@ -280,9 +280,9 @@ fn a_boss_draws_one_and_a_half_times_its_base_model() {
 
 #[test]
 fn squash_and_flash_variants_are_built_once_and_reused() {
-    use potato_bro::data::EnemyId;
-    use potato_bro::view::arena::stage::enemy_stack;
-    use potato_bro::view::models::{self, ModelKind};
+    use p0nic::data::EnemyId;
+    use p0nic::view::arena::stage::enemy_stack;
+    use p0nic::view::models::{self, ModelKind};
 
     let id = EnemyId::Chaser;
     let base = models::model(ModelKind::Enemy(id)).stack;
@@ -303,7 +303,7 @@ fn squash_and_flash_variants_are_built_once_and_reused() {
 
 #[test]
 fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
-    use potato_bro::sim::{AiState, Enemy};
+    use p0nic::sim::{AiState, Enemy};
 
     let _clock = mock::install();
     mock::set_ms(0);
@@ -323,10 +323,10 @@ fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
         // A full arena: every slot the sim has, packed around the hero so the
         // camera sees more of them than the stage may show.
         let (px, py) = (g.sim.player.x, g.sim.player.y);
-        for i in 0..potato_bro::sim::MAX_ENEMIES {
+        for i in 0..p0nic::sim::MAX_ENEMIES {
             g.sim.enemies.push(Enemy {
                 uid: 5_000 + i as u32,
-                kind: potato_bro::data::EnemyId::ALL[i % potato_bro::data::EnemyId::COUNT],
+                kind: p0nic::data::EnemyId::ALL[i % p0nic::data::EnemyId::COUNT],
                 x: px + Fixed::from_int((i as i32 % 14) * 30 - 210),
                 y: py + Fixed::from_int((i as i32 / 14) * 30 - 210),
                 vx: Fixed::ZERO,
@@ -391,9 +391,9 @@ static GLOBAL: CountingAlloc = CountingAlloc;
 
 #[test]
 fn a_warm_variant_pool_allocates_nothing() {
-    use potato_bro::data::EnemyId;
-    use potato_bro::view::arena::stage::enemy_stack;
-    use potato_bro::view::models::BOSS_SCALE;
+    use p0nic::data::EnemyId;
+    use p0nic::view::arena::stage::enemy_stack;
+    use p0nic::view::models::BOSS_SCALE;
 
     let cases = [
         (EnemyId::Butcher, BOSS_SCALE, false),

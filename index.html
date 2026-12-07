@@ -4,7 +4,7 @@
   <canvas id="mirui"> and drives frames from requestAnimationFrame.
 
   Build the bundle into web-dist/ (it copies this file next to the generated
-  potato_bro.js and potato_bro_bg.wasm), then serve that directory over HTTP:
+  p0nic.js and p0nic_bg.wasm), then serve that directory over HTTP:
 
     tools/build_web.sh
     python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
@@ -24,7 +24,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <!-- No icon file to fetch: an empty data URL keeps the console clean. -->
     <link rel="icon" href="data:," />
-    <title>potato-bro</title>
+    <title>p0nic</title>
     <style>
       html,
       body {
@@ -56,7 +56,7 @@
       leaving a black page.
     -->
     <script type="module">
-      import init from "./potato_bro.js";
+      import init from "./p0nic.js";
       const canvas = document.getElementById("mirui");
 
       // The game picks the logical size it lays out at from the window and
@@ -101,7 +101,7 @@
           note.style.cssText =
             "position:fixed;inset:0;margin:0;padding:24px;color:#f2c9c0;" +
             "font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap";
-          note.textContent = `potato-bro failed to start:\n${error && error.stack ? error.stack : error}`;
+          note.textContent = `p0nic failed to start:\n${error && error.stack ? error.stack : error}`;
           document.body.append(note);
         });
     </script>

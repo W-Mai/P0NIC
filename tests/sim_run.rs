@@ -1,8 +1,8 @@
 //! Integration tests: full bot runs, balance targets, invariants, phase flow.
 
 use mirui::types::Fixed;
-use potato_bro::data::{CharacterId, WeaponId};
-use potato_bro::sim::{
+use p0nic::data::{CharacterId, WeaponId};
+use p0nic::sim::{
     ARENA_H, ARENA_W, FIXED_DT, MAX_ENEMIES, MAX_HAZARDS, MAX_PICKUPS, MAX_PROJECTILES,
     MAX_WEAPONS, MoveInput, Phase, RunConfig, Sim, bot_menu, bot_move,
 };
@@ -14,7 +14,7 @@ fn run_bot(
     danger: u8,
     seed: u64,
     stationary: bool,
-) -> (u32, Phase, potato_bro::sim::RunSummary) {
+) -> (u32, Phase, p0nic::sim::RunSummary) {
     let mut sim = Sim::new(RunConfig {
         character,
         weapon,

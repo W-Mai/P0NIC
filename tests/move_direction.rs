@@ -7,12 +7,12 @@ use mirui::core::model::ModelHandle;
 use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::types::Fixed;
-use potato_bro::data::WeaponId;
-use potato_bro::input::MoveControl;
-use potato_bro::install;
-use potato_bro::model::Autoplay;
-use potato_bro::view::arena::camera::project;
-use potato_bro::view::arena::stage::facing_yaw;
+use p0nic::data::WeaponId;
+use p0nic::input::MoveControl;
+use p0nic::install;
+use p0nic::model::Autoplay;
+use p0nic::view::arena::camera::project;
+use p0nic::view::arena::stage::facing_yaw;
 
 #[test]
 fn holding_up_moves_the_player_toward_the_top_of_the_screen() {

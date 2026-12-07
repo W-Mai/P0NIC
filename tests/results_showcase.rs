@@ -6,12 +6,12 @@ use mirui::core::time::mock;
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::{ItemId, WeaponId};
-use potato_bro::install;
-use potato_bro::model::Autoplay;
-use potato_bro::sim::{ItemInst, WeaponInst};
-use potato_bro::view::arena::stage::portrait_mounted;
-use potato_bro::view::menu::mounted_cards;
+use p0nic::data::{ItemId, WeaponId};
+use p0nic::install;
+use p0nic::model::Autoplay;
+use p0nic::sim::{ItemInst, WeaponInst};
+use p0nic::view::arena::stage::portrait_mounted;
+use p0nic::view::menu::mounted_cards;
 
 fn flush(_: &[u8], _area: PhysicalRect) {}
 

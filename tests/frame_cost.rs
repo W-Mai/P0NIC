@@ -6,10 +6,10 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::{EnemyId, WeaponId};
-use potato_bro::install;
-use potato_bro::model::Autoplay;
-use potato_bro::sim::{AiState, Enemy, ProjStyle, Projectile};
+use p0nic::data::{EnemyId, WeaponId};
+use p0nic::install;
+use p0nic::model::Autoplay;
+use p0nic::sim::{AiState, Enemy, ProjStyle, Projectile};
 
 fn measure(scale: u16, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();

@@ -12,6 +12,7 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
+use mirui::render::command::DrawCommand;
 use mirui::ui::widgets::{
     ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
 };
@@ -26,7 +27,7 @@ use crate::theme;
 use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::settings::{settings_entry, settings_key, settings_ui};
-use crate::ui::surface::{Backdrop, Skin, Surface};
+use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill, stroke};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap,
     key_cap_on_primary, line_box, pad, pick, ratio,
@@ -69,14 +70,99 @@ const ACHIEVEMENTS_ENTRY: Phrase = Phrase::new("Achievements", "成就");
 const CODEX_KEY: &str = "C";
 const ACHIEVEMENTS_KEY: &str = "A";
 
-const LOGO_ZH: [&str; 4] = ["土", "豆", "兄", "弟"];
-const LOGO_EN: [&str; 10] = ["P", "O", "T", "A", "T", "O", " ", "B", "R", "O"];
+const LOGO: [&str; 5] = ["P", "0", "N", "I", "C"];
+/// Index of the warning glyph that replaces the `A`/`0` in `PANIC`.
+const PANIC_MARK_INDEX: usize = 1;
 
-/// The logo's letters for the current language.
-fn logo(lang: Lang) -> &'static [&'static str] {
-    match lang {
-        Lang::Zh => &LOGO_ZH,
-        Lang::En => &LOGO_EN,
+/// Red crossed-circle warning glyph standing in for the `A` / `0` of `PANIC`.
+#[component]
+pub struct PanicMark {
+    pub game: model!(Game),
+}
+
+#[view(component = PanicMark, name = "PanicMark", priority = 62)]
+pub fn paint_panic_mark(
+    mark: component!(),
+    game: model!(component.game, watch(revision)),
+    paint: paint!(),
+) {
+    let _ = mark;
+    let rect = paint.rect();
+    let transform = paint.transform();
+    let clock = game.clock_ms;
+    let phase = Fixed::from_ratio((clock % 1_600) as i32, 1_600);
+    let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
+
+    let side = rect.w.min(rect.h);
+    let d = (side * Fixed::from_ratio(62, 100)).max(Fixed::from_int(13));
+    let r = d / 2;
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2;
+    let drop = (side / Fixed::from_int(18)).max(Fixed::from_int(2));
+    let ring = (d / Fixed::from_int(8)).max(Fixed::from_int(2));
+    let cross = (r * Fixed::from_ratio(48, 100)).max(Fixed::from_int(3));
+
+    let danger = Color::rgb(255, 62, 76);
+    let hot = Color::rgb(255, 196, 188);
+    let core = Color::rgba(46, 8, 16, 236);
+
+    // Breathing danger halo behind the warning badge, kept inside the box.
+    for (spread, lo, hi) in [(5, 22, 64), (2, 48, 112)] {
+        let s = Fixed::from_int(spread);
+        let a = (Fixed::from_int(lo) + Fixed::from_int(hi - lo) * pulse)
+            .to_int()
+            .clamp(0, 255) as u8;
+        let box_d = d + s * 2;
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(cx - box_d / 2, cy - box_d / 2, box_d, box_d),
+            alpha(danger, a),
+            box_d / 2,
+        );
+    }
+
+    // Drop shadow matching the neighbouring letters' shadow offset.
+    fill(
+        &mut *paint,
+        transform,
+        Rect::new(cx - r, cy - r + drop, d, d),
+        theme::INK_SHADOW,
+        r,
+    );
+
+    // Dark warning well and crimson ring.
+    let disc = Rect::new(cx - r, cy - r, d, d);
+    fill(&mut *paint, transform, disc, core, r);
+    stroke(&mut *paint, transform, disc, danger, ring, r);
+
+    let inner_d = (d - ring * 2).max(Fixed::from_int(6));
+    stroke(
+        &mut *paint,
+        transform,
+        Rect::new(cx - inner_d / 2, cy - inner_d / 2, inner_d, inner_d),
+        alpha(hot, 140),
+        Fixed::ONE,
+        inner_d / 2,
+    );
+
+    // Crossed diagonal bars (shadow, crimson body, hot inner filament).
+    for (dy, color, w) in [
+        (drop, theme::INK_SHADOW, ring + Fixed::ONE),
+        (Fixed::ZERO, danger, ring),
+        (Fixed::ZERO, hot, Fixed::ONE),
+    ] {
+        for sign in [-1, 1] {
+            let sy = cross * Fixed::from_int(sign);
+            paint.draw(&DrawCommand::Line {
+                p1: Point::new(cx - cross, cy - sy + dy),
+                p2: Point::new(cx + cross, cy + sy + dy),
+                transform,
+                color,
+                width: w,
+                opa: color.a,
+            });
+        }
     }
 }
 
@@ -168,7 +254,7 @@ fn hero(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.kick_logo(); } {
                 Row (align: AlignItems::FlexStart) {
-                    walk ${ 0..logo(game.lang()).len() } with index by index {
+                    walk ${ 0..LOGO.len() } with index by index {
                         logo_letter (game.clone(), index)
                     }
                 }
@@ -278,7 +364,8 @@ fn meta_entry(game: model!(Game), achievements: bool, label: Phrase, key: &'stat
 }
 
 /// One logo letter: a spacer of animated height carries it, so the letters
-/// ride a wave and hop when the logo is kicked.
+/// ride a wave and hop when the logo is kicked. Slot 1 (`A`/`0` in `PANIC`) is
+/// drawn as a crimson crossed-circle warning badge instead of a plain glyph.
 #[compose]
 fn logo_letter(game: model!(Game), index: usize) -> Entity {
     ui! {
@@ -287,33 +374,54 @@ fn logo_letter(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::px(1),
                 height: ${ Dimension::px(LOGO_HEADROOM + game.read(|state| state.logo_lift(index)).to_int()) }
             )
-            Text (
-                style: TITLE,
-                font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+            View (
+                visible: ${ index == PANIC_MARK_INDEX },
+                width: @width {
+                    pick(
+                        width,
+                        Dimension::px(line_box(theme::TEXT_TITLE) - 2),
+                        Dimension::px(line_box(theme::TEXT_DISPLAY) - 14)
+                    )
+                },
                 height: @width {
                     pick(
                         width,
                         Dimension::px(line_box(theme::TEXT_TITLE)),
                         Dimension::px(line_box(theme::TEXT_DISPLAY))
                     )
-                },
-                text_color: theme::INK_SHADOW,
-                text: ${ logo(game.lang())[index] }
-            )
-            Text (
-                position: Position::Absolute,
-                top: 3,
-                style: TITLE,
-                font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
-                height: @width {
-                    pick(
-                        width,
-                        Dimension::px(line_box(theme::TEXT_TITLE)),
-                        Dimension::px(line_box(theme::TEXT_DISPLAY))
-                    )
-                },
-                text: ${ logo(game.lang())[index] }
-            )
+                }
+            ) [
+                PanicMark { game: game.clone() },
+            ]
+            View (visible: ${ index != PANIC_MARK_INDEX }) {
+                Text (
+                    position: Position::Absolute,
+                    top: 3,
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+                    height: @width {
+                        pick(
+                            width,
+                            Dimension::px(line_box(theme::TEXT_TITLE)),
+                            Dimension::px(line_box(theme::TEXT_DISPLAY))
+                        )
+                    },
+                    text_color: theme::INK_SHADOW,
+                    text: ${ LOGO[index] }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
+                    height: @width {
+                        pick(
+                            width,
+                            Dimension::px(line_box(theme::TEXT_TITLE)),
+                            Dimension::px(line_box(theme::TEXT_DISPLAY))
+                        )
+                    },
+                    text: ${ LOGO[index] }
+                )
+            }
         }
     }
 }

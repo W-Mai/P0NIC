@@ -9,10 +9,10 @@ use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
 use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::types::Fixed;
-use potato_bro::data::{CharacterId, WeaponId};
-use potato_bro::install;
-use potato_bro::model::{Autoplay, DEFAULT_RUN_SEED, GameHandle, Screen};
-use potato_bro::sim::Phase;
+use p0nic::data::{CharacterId, WeaponId};
+use p0nic::install;
+use p0nic::model::{Autoplay, DEFAULT_RUN_SEED, GameHandle, Screen};
+use p0nic::sim::Phase;
 
 const STEP_MS: u64 = 33;
 const DIGITS: [PhysicalKey; 4] = [

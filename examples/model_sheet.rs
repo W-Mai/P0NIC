@@ -15,8 +15,8 @@ use mirui::types::{Fixed, Fixed64};
 use mirui_sprite_stack::SolidStack;
 use mirui_sprite_stack::raster::sprites::{ProjectedStack, SpritePaint, StackTransform};
 use mirui_sprite_stack::raster::{Frame, Projection, SceneCanvas, Workspace};
-use potato_bro::data::{CharacterId, EnemyId};
-use potato_bro::view::models::{ModelKind, VoxelModel, model};
+use p0nic::data::{CharacterId, EnemyId};
+use p0nic::view::models::{ModelKind, VoxelModel, model};
 
 /// Camera pitch in degrees: the arena's top-down-ish view.
 const PITCH: i32 = 55;

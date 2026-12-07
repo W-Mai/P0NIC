@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 use mirui::prelude::{App, RendererFactory};
 use mirui::surface::Surface;
 use mirui::surface::sdl::SdlSurface;
-use potato_bro::data::WeaponId;
-use potato_bro::install_with_storage;
-use potato_bro::model::Autoplay;
-use potato_bro::save;
-use potato_bro::settings;
-use potato_bro::surface::ScaledSurface;
+use p0nic::data::WeaponId;
+use p0nic::install_with_storage;
+use p0nic::model::Autoplay;
+use p0nic::save;
+use p0nic::settings;
+use p0nic::surface::ScaledSurface;
 
 const USAGE: &str = "\
 usage: desktop [options]
@@ -169,8 +169,7 @@ fn internal_size(options: &Options, window: (u16, u16)) -> Option<(u16, u16)> {
 
 fn main() {
     let options = parse_options();
-    let sdl =
-        SdlSurface::new_with_vsync("potato-bro", options.size.0, options.size.1, options.vsync);
+    let sdl = SdlSurface::new_with_vsync("p0nic", options.size.0, options.size.1, options.vsync);
     let (window_width, window_height) = sdl.physical_size();
     let window = (
         u16::try_from(window_width).unwrap_or(u16::MAX),
@@ -187,7 +186,7 @@ fn main() {
     let ((in_w, in_h), (out_w, out_h)) = surface.sizes();
     let (upscale_x, upscale_y) = surface.upscale();
     println!(
-        "potato-bro: window {out_w}x{out_h} physical, rendering {in_w}x{in_h} (x{:.2} by x{:.2} upscale{}), vsync {}, fps cap {:?}",
+        "p0nic: window {out_w}x{out_h} physical, rendering {in_w}x{in_h} (x{:.2} by x{:.2} upscale{}), vsync {}, fps cap {:?}",
         upscale_x.to_f32(),
         upscale_y.to_f32(),
         if surface.is_passthrough() {

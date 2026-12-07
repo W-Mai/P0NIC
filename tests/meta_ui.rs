@@ -12,11 +12,11 @@ use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
-use potato_bro::install;
-use potato_bro::sim::MetaState;
-use potato_bro::ui::achievements::banner_showing;
-use potato_bro::ui::codex::{WIDE_PER_PAGE, last_page_of, meta_ui};
+use p0nic::data::{CharacterId, EnemyId, ItemId, WeaponId};
+use p0nic::install;
+use p0nic::sim::MetaState;
+use p0nic::ui::achievements::banner_showing;
+use p0nic::ui::codex::{WIDE_PER_PAGE, last_page_of, meta_ui};
 
 type Flush = fn(&[u8], PhysicalRect);
 const FLUSH: Flush = |_buf, _area| {};
@@ -314,7 +314,7 @@ fn the_rarity_chips_match_the_item_data() {
 fn a_tap_pins_a_card_until_it_is_tapped_again() {
     use mirui::anim::ease;
     use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
-    use potato_bro::view::menu::card_focus;
+    use p0nic::view::menu::card_focus;
 
     let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
     let _clock = mock::install();

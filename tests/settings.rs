@@ -5,11 +5,11 @@ use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::PhysicalRect;
-use potato_bro::install;
-use potato_bro::settings;
-use potato_bro::settings::RenderChoice;
-use potato_bro::surface::{ResolutionHandle, ScaledSurface};
-use potato_bro::ui::settings::settings_ui;
+use p0nic::install;
+use p0nic::settings;
+use p0nic::settings::RenderChoice;
+use p0nic::surface::{ResolutionHandle, ScaledSurface};
+use p0nic::ui::settings::settings_ui;
 
 fn headless_surface(width: u16, height: u16) -> FramebufSurface<fn(&[u8], PhysicalRect)> {
     fn noop(_buf: &[u8], _area: PhysicalRect) {}

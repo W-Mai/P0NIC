@@ -10,11 +10,11 @@ use mirui::app::plugins::AudioPlugin;
 use mirui::audio::{AudioBank, AudioCommand, AudioMixer, AudioSink};
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
-use potato_bro::audio::{self, CueId};
-use potato_bro::data::{EnemyId, ItemId, WAVE_COUNT, WeaponId};
-use potato_bro::install;
-use potato_bro::model::CUE_SLOTS;
-use potato_bro::sim::{PickupKind, SimEvent};
+use p0nic::audio::{self, CueId};
+use p0nic::data::{EnemyId, ItemId, WAVE_COUNT, WeaponId};
+use p0nic::install;
+use p0nic::model::CUE_SLOTS;
+use p0nic::sim::{PickupKind, SimEvent};
 
 const SAMPLE_RATE: u32 = 22_050;
 

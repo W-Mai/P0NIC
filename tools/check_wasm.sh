@@ -23,7 +23,7 @@ cargo_bin="$(rustup which cargo)"
 rustc_bin="$(rustup which rustc)"
 export RUSTC="$rustc_bin"
 export PATH="$(dirname "$cargo_bin"):$PATH"
-export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/potato-bro-wasm-target}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/p0nic-wasm-target}"
 
 cd "$root"
 lock_before="$(mktemp)"

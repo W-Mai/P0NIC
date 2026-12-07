@@ -1,8 +1,8 @@
 //! Steady-state `step` must not allocate: all pools are pre-reserved and reused.
 
 use mirui::types::Fixed;
-use potato_bro::data::{CharacterId, ItemId, WeaponId};
-use potato_bro::sim::{FIXED_DT, ItemInst, RunConfig, Sim, bot_move};
+use p0nic::data::{CharacterId, ItemId, WeaponId};
+use p0nic::sim::{FIXED_DT, ItemInst, RunConfig, Sim, bot_move};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 

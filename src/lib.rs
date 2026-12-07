@@ -1,4 +1,4 @@
-//! potato-bro. A single `install()` drives the desktop SDL, the wasm canvas and
+//! p0nic. A single `install()` drives the desktop SDL, the wasm canvas and
 //! the headless test entries; every host supplies its own surface and storage.
 
 pub mod audio;
@@ -76,6 +76,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::surface::paint_backdrop::view());
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
+    app.with_widget(ui::title::paint_panic_mark::view());
 
     app.add_system(systems::step_game::system(game.clone()));
     // Without this the model's pointer stays at (0, 0): every view that leans

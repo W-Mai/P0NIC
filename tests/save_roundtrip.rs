@@ -9,17 +9,17 @@ use mirui::core::persistence::PersistenceStatus;
 use mirui::core::storage::{FileStorage, Storage, StorageHandle};
 use mirui::core::time::mock;
 use mirui::prelude::*;
-use potato_bro::data::{CharacterId, ItemId, WAVE_COUNT};
-use potato_bro::i18n::Lang;
-use potato_bro::install_with_storage;
-use potato_bro::model::Screen;
-use potato_bro::save;
-use potato_bro::sim::MetaState;
+use p0nic::data::{CharacterId, ItemId, WAVE_COUNT};
+use p0nic::i18n::Lang;
+use p0nic::install_with_storage;
+use p0nic::model::Screen;
+use p0nic::save;
+use p0nic::sim::MetaState;
 
 /// A save file inside a fresh directory under the system temp directory.
 fn temp_save(name: &str) -> PathBuf {
     let mut dir = std::env::temp_dir();
-    dir.push(format!("potato-bro-save-{}-{name}", std::process::id()));
+    dir.push(format!("p0nic-save-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create the temp directory");
     dir.join("save.bin")
@@ -33,7 +33,7 @@ fn open(path: &Path) -> Option<StorageHandle> {
     )
 }
 
-fn best_wave_of(save: &potato_bro::save::SaveHandle, character: CharacterId) -> u16 {
+fn best_wave_of(save: &p0nic::save::SaveHandle, character: CharacterId) -> u16 {
     save.best_waves()[character as usize]
 }
 
@@ -207,7 +207,7 @@ fn an_unreadable_save_is_set_aside_and_saving_works_again() {
 #[test]
 fn record_run_keeps_the_best_wave_and_saturates() {
     let mut app = App::headless(400, 225);
-    let save = potato_bro::save::install(&mut app, None);
+    let save = p0nic::save::install(&mut app, None);
     save.record_run(CharacterId::Mage, 7, 10, false);
     save.record_run(CharacterId::Mage, 3, 5, false);
     save.record_run(CharacterId::Mage, 9, 1, true);
@@ -227,7 +227,7 @@ fn record_run_keeps_the_best_wave_and_saturates() {
 fn the_desktop_save_lives_in_the_user_data_directory() {
     let path = save::data_path().expect("HOME or APPDATA is set");
     assert!(path.is_absolute());
-    assert!(path.ends_with("potato-bro/save.bin"), "{}", path.display());
+    assert!(path.ends_with("p0nic/save.bin"), "{}", path.display());
 }
 
 #[test]
@@ -238,7 +238,7 @@ fn pre_roster_save_opens_without_quarantine() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pre_roster_save.bin");
     fs::copy(&fixture, &path).expect("copy fixture");
     let mut app = App::headless(400, 225);
-    let game = install_with_storage(&mut app, potato_bro::save::open_file(&path).ok());
+    let game = install_with_storage(&mut app, p0nic::save::open_file(&path).ok());
     let save = game.read(|state| state.save.clone());
     assert_eq!(save.best_waves()[CharacterId::Mage as usize], 7);
     assert_eq!(
@@ -253,7 +253,7 @@ fn pre_roster_save_opens_without_quarantine() {
     assert_eq!(save.total_kills(), 1060);
     assert_eq!(save.runs(), 3);
     assert_eq!(save.victories(), 1);
-    assert_eq!(save.lang(), potato_bro::i18n::Lang::En as u8);
+    assert_eq!(save.lang(), p0nic::i18n::Lang::En as u8);
     assert_eq!(save.volume(), 35);
     assert!(!save.shake());
     app.tick();
@@ -278,7 +278,7 @@ fn a_pre_settings_save_loads_with_the_new_fields() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pre_roster_save.bin");
     fs::copy(&fixture, &path).expect("copy fixture");
     let mut app = App::headless(400, 225);
-    let game = install_with_storage(&mut app, potato_bro::save::open_file(&path).ok());
+    let game = install_with_storage(&mut app, p0nic::save::open_file(&path).ok());
     let save = game.read(|state| state.save.clone());
     // The fixture predates every settings field. Its legacy `volume` never
     // reached the mix, so both levels start at full and the two new knobs
@@ -288,8 +288,8 @@ fn a_pre_settings_save_loads_with_the_new_fields() {
     assert_eq!(save.fps_cap(), 0);
     assert_eq!(save.render_res(), 0);
     // The restored record reached the runtime sinks at startup.
-    assert_eq!(potato_bro::settings::levels(), (100, 100));
-    assert_eq!(potato_bro::settings::fps_cap(), 0);
+    assert_eq!(p0nic::settings::levels(), (100, 100));
+    assert_eq!(p0nic::settings::fps_cap(), 0);
     let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
 }
 

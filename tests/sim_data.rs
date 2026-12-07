@@ -1,7 +1,7 @@
 //! Data-table integrity: counts, discriminant/index alignment, bilingual copy.
 
 use mirui::types::Fixed;
-use potato_bro::data::{
+use p0nic::data::{
     CharacterId, EffectSpec, EnemyBehavior, EnemyId, ItemId, RETIRED_ITEMS, STAT_COUNT, STAT_META,
     Stat, WAVE_COUNT, WAVES, WeaponId, WeaponKind,
 };
@@ -199,7 +199,7 @@ fn meme_round_gear() {
     for id in RETIRED_ITEMS {
         assert!(id.def().effects.iter().all(|s| matches!(
             s,
-            potato_bro::data::EffectSpec::StatAdd(..) | potato_bro::data::EffectSpec::None
+            p0nic::data::EffectSpec::StatAdd(..) | p0nic::data::EffectSpec::None
         )));
     }
     // Three new meme attack styles.
@@ -265,7 +265,7 @@ fn meme_round2_gear() {
 /// lock would leak straight into the first runs.
 #[test]
 fn early_pools_and_start_weapons_are_never_gated() {
-    use potato_bro::data::{UnlockRule, item_unlock, weapon_unlock};
+    use p0nic::data::{UnlockRule, item_unlock, weapon_unlock};
 
     for character in CharacterId::ALL {
         for weapon in character.def().start_weapons {
@@ -293,8 +293,8 @@ fn early_pools_and_start_weapons_are_never_gated() {
 /// hero, and the second adds every gated weapon on top.
 #[test]
 fn a_finished_run_reports_what_it_opened() {
-    use potato_bro::data::{UnlockRule, weapon_unlock};
-    use potato_bro::sim::{MetaState, Unlock, Unlocks};
+    use p0nic::data::{UnlockRule, weapon_unlock};
+    use p0nic::sim::{MetaState, Unlock, Unlocks};
 
     let start = MetaState::default();
     assert_eq!(start.unlocks_since(&start), Unlocks::default());

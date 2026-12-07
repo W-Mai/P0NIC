@@ -9,10 +9,10 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::WeaponId;
-use potato_bro::install;
-use potato_bro::model::Autoplay;
-use potato_bro::surface::ScaledSurface;
+use p0nic::data::WeaponId;
+use p0nic::install;
+use p0nic::model::Autoplay;
+use p0nic::surface::ScaledSurface;
 
 type Flush = fn(&[u8], PhysicalRect);
 const FLUSH: Flush = |_buf, _area| {};

@@ -11,10 +11,10 @@ use mirui::prelude::*;
 use mirui::surface::InputEvent;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::CharacterId;
-use potato_bro::install;
-use potato_bro::model::{CHAR_SELECT_PER_ROW, GameHandle, Screen};
-use potato_bro::sim::MetaState;
+use p0nic::data::CharacterId;
+use p0nic::install;
+use p0nic::model::{CHAR_SELECT_PER_ROW, GameHandle, Screen};
+use p0nic::sim::MetaState;
 
 type Flush = fn(&[u8], PhysicalRect);
 const FLUSH: Flush = |_buf, _area| {};

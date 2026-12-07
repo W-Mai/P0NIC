@@ -15,16 +15,16 @@ use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect, Point};
-use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
-use potato_bro::i18n::Lang;
-use potato_bro::input::TurnControl;
-use potato_bro::install;
-use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::sim::{
+use p0nic::data::{CharacterId, EnemyId, ItemId, WeaponId};
+use p0nic::i18n::Lang;
+use p0nic::input::TurnControl;
+use p0nic::install;
+use p0nic::model::{Autoplay, GameHandle};
+use p0nic::sim::{
     AiState, Enemy, Hazard, HazardKind, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup,
     PickupKind, ProjStyle, Projectile, SimEvent, SkyKind, WeaponInst,
 };
-use potato_bro::ui::codex::meta_ui;
+use p0nic::ui::codex::meta_ui;
 
 /// A late-run inventory: what the results scenes dress the hero in and lay
 /// out on its shelf.
@@ -255,7 +255,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
         "title" => {}
         "settings" => {
             // The settings overlay over the title, as the title's entry opens it.
-            potato_bro::ui::settings::settings_ui().update(|state| state.open = true);
+            p0nic::ui::settings::settings_ui().update(|state| state.open = true);
         }
         "codex_items"
         | "codex_weapons"
@@ -1402,7 +1402,7 @@ fn advance_to_phase<B: Surface, F: RendererFactory<B>>(
 ) {
     for _ in 0..12_000 {
         let now = game.hud().phase;
-        if now == phase || game.screen() == potato_bro::model::Screen::Results {
+        if now == phase || game.screen() == p0nic::model::Screen::Results {
             return;
         }
         if now == Phase::LevelUp {

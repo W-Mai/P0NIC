@@ -21,12 +21,12 @@ use crate::sim::MetaState;
 const AUTOSAVE_MS: u32 = 500;
 /// Directory and file of the desktop save inside the user's data directory.
 #[cfg(not(target_arch = "wasm32"))]
-const SAVE_DIR: &str = "potato-bro";
+const SAVE_DIR: &str = "p0nic";
 #[cfg(not(target_arch = "wasm32"))]
 const SAVE_FILE: &str = "save.bin";
 /// Prefix of the browser local-storage keys.
 #[cfg(target_arch = "wasm32")]
-const WEB_PREFIX: &str = "potato-bro";
+const WEB_PREFIX: &str = "p0nic";
 /// How many `save.bin.corrupt-<n>` files may pile up before giving up.
 #[cfg(not(target_arch = "wasm32"))]
 const QUARANTINE_LIMIT: u32 = 1_000;
@@ -192,7 +192,7 @@ fn lang_of(lang: u8) -> Lang {
         .unwrap_or_default()
 }
 
-/// The desktop save file: `<user data dir>/potato-bro/save.bin`.
+/// The desktop save file: `<user data dir>/p0nic/save.bin`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn data_path() -> Option<PathBuf> {
     let base = if cfg!(target_os = "macos") {
@@ -229,7 +229,7 @@ pub fn open_storage() -> Option<StorageHandle> {
     match opened {
         Some(Ok(storage)) => Some(storage),
         Some(Err(error)) => {
-            mirui::warn!("potato-bro save unavailable, keeping records in memory: {error}");
+            mirui::warn!("p0nic save unavailable, keeping records in memory: {error}");
             None
         }
         None => None,
@@ -247,7 +247,7 @@ pub fn open_file(path: &Path) -> Result<StorageHandle, StorageError> {
         Err(error) => {
             let aside = set_aside(path)?;
             mirui::warn!(
-                "potato-bro save {} is unreadable ({error}); moved it to {} and started a new one",
+                "p0nic save {} is unreadable ({error}); moved it to {} and started a new one",
                 path.display(),
                 aside.display()
             );

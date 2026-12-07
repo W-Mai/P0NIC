@@ -7,12 +7,12 @@ use mirui::core::time::mock;
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
-use potato_bro::install;
-use potato_bro::model::{Autoplay, Cine};
-use potato_bro::sim::{AiState, Enemy};
-use potato_bro::ui::codex;
-use potato_bro::view::menu::{mounted_card_resolver, mounted_cards};
+use p0nic::data::{CharacterId, EnemyId, ItemId, WeaponId};
+use p0nic::install;
+use p0nic::model::{Autoplay, Cine};
+use p0nic::sim::{AiState, Enemy};
+use p0nic::ui::codex;
+use p0nic::view::menu::{mounted_card_resolver, mounted_cards};
 
 fn flush(_: &[u8], _area: PhysicalRect) {}
 
@@ -25,7 +25,7 @@ fn settle<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
 }
 
 /// A boss on the field, in its second phase, as the arena's own shots stage it.
-fn stage_boss(game: &potato_bro::model::GameHandle) {
+fn stage_boss(game: &p0nic::model::GameHandle) {
     game.update(|state| {
         state.sim.enemies.push(Enemy {
             uid: 900_002,

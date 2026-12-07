@@ -15,7 +15,7 @@ use mirui::input::event::sim::{SimAction, SimTimeline, sim_timeline_system};
 use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect, Point};
-use potato_bro::data::{CharacterId, EnemyId, ItemId, WeaponId};
+use p0nic::data::{CharacterId, EnemyId, ItemId, WeaponId};
 
 /// The mid-run hero: bigger, winged, floating, haloed, magnet in tow, on fire.
 const MID_ITEMS: [(ItemId, u8); 6] = [
@@ -45,15 +45,15 @@ const LATE_ITEMS: [(ItemId, u8); 14] = [
     (ItemId::Thorns, 0),
     (ItemId::DodgeRing, 0),
 ];
-use potato_bro::i18n::Lang;
-use potato_bro::input::TurnControl;
-use potato_bro::install;
-use potato_bro::model::{Autoplay, GameHandle};
-use potato_bro::sim::{
+use p0nic::i18n::Lang;
+use p0nic::input::TurnControl;
+use p0nic::install;
+use p0nic::model::{Autoplay, GameHandle};
+use p0nic::sim::{
     AiState, Enemy, Hazard, HazardKind, ItemInst, MetaState, Offer, OfferKind, Phase, Pickup,
     PickupKind, ProjStyle, Projectile, SimEvent, SkyKind, WeaponInst,
 };
-use potato_bro::ui::codex::meta_ui;
+use p0nic::ui::codex::meta_ui;
 
 const SIZES: [(u16, u16); 1] = [(1280, 720)];
 const LANGS: [Lang; 1] = [Lang::Zh];
@@ -1263,7 +1263,7 @@ fn advance_to_phase<B: Surface, F: RendererFactory<B>>(
 ) {
     for _ in 0..12_000 {
         let now = game.hud().phase;
-        if now == phase || game.screen() == potato_bro::model::Screen::Results {
+        if now == phase || game.screen() == p0nic::model::Screen::Results {
             return;
         }
         if now == Phase::LevelUp {

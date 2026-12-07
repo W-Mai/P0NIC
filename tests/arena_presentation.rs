@@ -6,12 +6,12 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::ui::ComputedRect;
 use mirui_sprite_stack::StackVisual;
-use potato_bro::install;
-use potato_bro::model::{Autoplay, GameHandle, fixed};
-use potato_bro::sim::{self, FIXED_DT, Phase, SimEvent};
-use potato_bro::view::Fx;
-use potato_bro::view::arena::camera::{self, project};
-use potato_bro::view::arena::ground::ArenaGround;
+use p0nic::install;
+use p0nic::model::{Autoplay, GameHandle, fixed};
+use p0nic::sim::{self, FIXED_DT, Phase, SimEvent};
+use p0nic::view::Fx;
+use p0nic::view::arena::camera::{self, project};
+use p0nic::view::arena::ground::ArenaGround;
 
 fn enter_arena(game: &GameHandle) {
     game.confirm();
@@ -209,8 +209,7 @@ fn shadows_pair_with_stage_and_boss_bar_sits_above() {
             .and_then(|uid| g.sim.enemies.iter().find(|e| e.uid == uid && e.alive))
             .or_else(|| g.sim.enemies.iter().find(|e| e.alive));
         let Some(boss) = boss else { return false };
-        let model =
-            potato_bro::view::models::model(potato_bro::view::models::ModelKind::Enemy(boss.kind));
+        let model = p0nic::view::models::model(p0nic::view::models::ModelKind::Enemy(boss.kind));
         let head = Fixed::from_int(i32::from(model.layers))
             * Fixed::from_ratio(model.stack.spacing_q8(), 256);
         let cam = g.fx.camera();
@@ -281,7 +280,7 @@ fn every_on_screen_actor_has_a_stage_member() {
     // decorative card models the HUD mounts (the boss portrait).
     assert_eq!(
         sampled + livefield + other,
-        visible + usize::try_from(potato_bro::view::menu::mounted_cards()).unwrap()
+        visible + usize::try_from(p0nic::view::menu::mounted_cards()).unwrap()
     );
     assert_eq!(livefield, 0, "no unresolved placeholder members");
     // Every actor inside the camera's visible rect must be in the member list.
@@ -360,15 +359,15 @@ fn diag_painted_pixels_per_member() {
         let view = g.fx.view_rect;
         let mut out = Vec::new();
         for &uid in &g.fx.visible[..g.fx.visible_count] {
-            let (x, y, kind) = if uid == potato_bro::view::arena::stage::PLAYER_UID {
-                (g.sim.player.x, g.sim.player.y, potato_bro::view::models::ModelKind::Player(g.sim.config.character))
+            let (x, y, kind) = if uid == p0nic::view::arena::stage::PLAYER_UID {
+                (g.sim.player.x, g.sim.player.y, p0nic::view::models::ModelKind::Player(g.sim.config.character))
             } else {
                 match g.sim.enemies.iter().find(|e| e.uid == uid) {
-                    Some(e) => (e.x, e.y, potato_bro::view::models::ModelKind::Enemy(e.kind)),
+                    Some(e) => (e.x, e.y, p0nic::view::models::ModelKind::Enemy(e.kind)),
                     None => continue,
                 }
             };
-            let m = potato_bro::view::models::model(kind);
+            let m = p0nic::view::models::model(kind);
             let pivot = project(cam, view, [fixed(x), Fixed::ZERO, fixed(y)]);
             let spacing = Fixed::from_ratio(m.stack.spacing_q8(), 256);
             let head = Fixed::from_int(i32::from(m.layers)) * spacing;

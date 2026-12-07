@@ -33,6 +33,6 @@ fi
 
 "$cargo_bin" build --release --lib --target wasm32-unknown-unknown
 "$bindgen" --target web --out-dir web-dist \
-    target/wasm32-unknown-unknown/release/potato_bro.wasm
+    target/wasm32-unknown-unknown/release/p0nic.wasm
 cp index.html web-dist/index.html
 ls -l web-dist

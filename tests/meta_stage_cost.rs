@@ -9,10 +9,10 @@ use mirui::core::time::mock;
 use mirui::prelude::*;
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::{Fixed, PhysicalRect};
-use potato_bro::data::ItemId;
-use potato_bro::install;
-use potato_bro::sim::MetaState;
-use potato_bro::ui::codex::meta_ui;
+use p0nic::data::ItemId;
+use p0nic::install;
+use p0nic::sim::MetaState;
+use p0nic::ui::codex::meta_ui;
 
 fn flush(_: &[u8], _area: PhysicalRect) {}
 

@@ -2,8 +2,8 @@
 //! weighting, character exclusivity and seed+meta determinism.
 
 use mirui::types::Fixed;
-use potato_bro::data::{ACH_COUNT, ACHIEVEMENTS, CharacterId, ItemId, WeaponId};
-use potato_bro::sim::{FIXED_DT, MetaState, MoveInput, Phase, RunConfig, RunCtx, Sim};
+use p0nic::data::{ACH_COUNT, ACHIEVEMENTS, CharacterId, ItemId, WeaponId};
+use p0nic::sim::{FIXED_DT, MetaState, MoveInput, Phase, RunConfig, RunCtx, Sim};
 
 fn cfg(character: CharacterId, seed: u64) -> RunConfig {
     RunConfig {
@@ -27,7 +27,7 @@ fn meta_codec_roundtrip() {
     };
     m.record_item(ItemId::Slacking, 3);
     m.record_weapon(WeaponId::Missile, 2);
-    m.record_enemy_kill(potato_bro::data::EnemyId::Chaser, false);
+    m.record_enemy_kill(p0nic::data::EnemyId::Chaser, false);
     m.ach[0] = 0xDEAD_BEEF;
     m.granted_items[0] = 1;
     let bytes = m.encode();
@@ -42,7 +42,7 @@ fn meta_codec_roundtrip() {
 #[test]
 fn achievements_settle_and_reward() {
     let mut m = MetaState::default();
-    m.record_enemy_kill(potato_bro::data::EnemyId::Chaser, false);
+    m.record_enemy_kill(p0nic::data::EnemyId::Chaser, false);
     let items = [(ItemId::FireSeed, 1u8), (ItemId::IceSeed, 1u8)];
     let ctx = RunCtx {
         character: CharacterId::Allrounder,

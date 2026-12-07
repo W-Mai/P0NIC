@@ -17,10 +17,10 @@ use mirui::prelude::{App, RendererFactory, Surface};
 use mirui::surface::framebuf::FramebufSurface;
 use mirui::types::Fixed;
 use mirui::types::PhysicalRect;
-use potato_bro::i18n::Lang;
-use potato_bro::install;
-use potato_bro::model::{Autoplay, Game, GameHandle, fixed};
-use potato_bro::sim::{self, FIXED_DT, MoveInput, Phase};
+use p0nic::i18n::Lang;
+use p0nic::install;
+use p0nic::model::{Autoplay, Game, GameHandle, fixed};
+use p0nic::sim::{self, FIXED_DT, MoveInput, Phase};
 
 const W: u16 = 1280;
 const H: u16 = 720;
