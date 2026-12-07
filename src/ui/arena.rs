@@ -188,29 +188,32 @@ fn hud_top(game: model!(Game)) -> Entity {
     }
 }
 
-/// Health over experience, each a caption row plus a bar.
+/// Health over experience, each a caption row plus a bar. The wide layout sets
+/// the read-outs at body size and the bars thicker, so they carry at a glance.
 #[compose]
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
-        Column (style: METER, width: @width { pick(width, 132, 232) }) [IgnoreHitTest] {
+        Column (style: METER, width: @width { pick(width, 132, 280) }) [IgnoreHitTest] {
             Row (width: Dimension::FULL, align: AlignItems::Center) {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                     text: ${ i18n::HP }
                 )
                 Text (
                     style: LABEL,
                     shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                     text: ${ format_args!("{}/{}", game.hud().hp, game.hud().max_hp) },
                     capacity: 24
                 )
             }
             ProgressBar (
                 style: METER_BAR,
+                height: @width { Dimension::px(pick(width, theme::METER_H, theme::METER_H + 4)) },
                 track_color: theme::TRACK,
                 fill_color: theme::METER_HP,
                 value: ${ ratio(game.hud().hp, game.hud().max_hp) }
@@ -234,7 +237,7 @@ fn vitals(game: model!(Game)) -> Entity {
             }
             ProgressBar (
                 style: METER_BAR,
-                height: Dimension::px(theme::METER_H_THIN),
+                height: @width { Dimension::px(pick(width, theme::METER_H_THIN, theme::METER_H_THIN + 2)) },
                 track_color: theme::TRACK,
                 fill_color: theme::METER_XP,
                 value: ${ ratio(game.hud().xp, game.hud().xp_next) }
@@ -256,7 +259,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
                     text: ${ format_args!("{}", game.hud().wave) },
                     capacity: 8
                 )
@@ -269,7 +273,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
                     text: ${
                         format_args!(
                             "{}.{}",

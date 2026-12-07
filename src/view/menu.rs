@@ -1098,8 +1098,8 @@ fn fallback_stage() -> StackStageHandle {
 }
 
 /// A card slot's camera: framed on the model so it fills its `size`-pixel
-/// slot at full zoom, and zoomed by the eased hover. Framing on the model's own
-/// height keeps a tall spear and a squat coin both inside the card.
+/// slot at full zoom, and zoomed by the eased hover. Framing on the model's
+/// largest side keeps a tall spear and a squat coin both inside the card.
 pub fn card_camera(game: &GameHandle, slot: u8, size: i32) -> Camera {
     card_camera_entry(game, slot, None, size)
 }
@@ -1114,7 +1114,12 @@ pub fn card_camera_entry(
     let _ = game.revision();
     let index = usize::from(slot);
     let kind = slot_kind(game, index, resolve).unwrap_or(EntryKind::Trophy(0));
-    let layers = i32::from(entry_prop(kind).model.layers);
+    let model = entry_prop(kind).model;
+    let layers = i32::from(model.layers);
+    // Frame on the model's largest side, not its height alone: a ring or a
+    // coin is two voxels tall and would otherwise fill a third of its card.
+    let [width, depth, height] = model.stack.extent();
+    let extent = i32::from(width.max(depth).max(height));
     CARDS.with(|cards| {
         let cards = cards.borrow();
         let zoom = cards.zoom.get(index).copied().unwrap_or(Fixed::ONE);
@@ -1122,7 +1127,7 @@ pub fn card_camera_entry(
             center: [Fixed::ZERO, Fixed::from_int(layers / 2), Fixed::ZERO],
             yaw: Fixed::ZERO,
             pitch: Fixed::from_int(CARD_PITCH_DEG),
-            scale: Fixed::from_int(size.max(1)) / Fixed::from_int(layers + 4) * zoom,
+            scale: Fixed::from_int(size.max(1)) / Fixed::from_int(extent + 4) * zoom,
             focal_distance: None,
             range: Fixed::from_int(64),
         }

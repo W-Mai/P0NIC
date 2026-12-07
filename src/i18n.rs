@@ -332,6 +332,8 @@ pub const ENEMY_DMG: Phrase = Phrase::new("DMG", "伤害");
 
 // Settings screen and combat-feedback copy.
 pub const SETTINGS: Phrase = Phrase::new("Settings", "设置");
+pub const SECTION_AUDIO: Phrase = Phrase::new("Audio", "音频");
+pub const SECTION_DISPLAY: Phrase = Phrase::new("Display", "画面");
 pub const MUSIC: Phrase = Phrase::new("Music", "音乐");
 pub const SFX: Phrase = Phrase::new("Sound", "音效");
 pub const SCREEN_SHAKE: Phrase = Phrase::new("Screen shake", "屏幕震动");

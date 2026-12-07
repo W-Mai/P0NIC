@@ -68,6 +68,9 @@ struct Look {
     /// Whether `accent` is drawn as a glow around the surface.
     accent_glow: bool,
     radius: i32,
+    /// Edge width in pixels: the large surfaces take a heavy outline, chips a
+    /// hairline.
+    border: i32,
     lift: i32,
     lip: i32,
     sheen: i32,
@@ -81,6 +84,7 @@ const fn look(skin: Skin) -> Look {
         accent_edge: false,
         accent_glow: false,
         radius: 0,
+        border: 1,
         lift: 0,
         lip: 0,
         sheen: 0,
@@ -90,6 +94,7 @@ const fn look(skin: Skin) -> Look {
         Skin::Panel => Look {
             tone: ColorToken::SurfaceVariant,
             radius: theme::RADIUS_PANEL,
+            border: 2,
             lift: 2,
             sheen: 1,
             ..plain
@@ -97,6 +102,7 @@ const fn look(skin: Skin) -> Look {
         Skin::Hero => Look {
             tone: ColorToken::SurfaceVariant,
             radius: theme::RADIUS_HERO,
+            border: 2,
             lift: 3,
             sheen: 2,
             ..plain
@@ -111,6 +117,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD,
             edge: theme::EDGE,
             radius: theme::RADIUS_CARD,
+            border: 2,
             lift: 1,
             sheen: 1,
             interactive: true,
@@ -121,6 +128,7 @@ const fn look(skin: Skin) -> Look {
             accent_edge: true,
             accent_glow: true,
             radius: theme::RADIUS_CARD,
+            border: 2,
             lift: 2,
             sheen: 2,
             interactive: true,
@@ -136,6 +144,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD,
             accent_edge: true,
             radius: theme::RADIUS_CARD,
+            border: 2,
             lift: 1,
             sheen: 1,
             interactive: true,
@@ -145,6 +154,7 @@ const fn look(skin: Skin) -> Look {
             tone: ColorToken::Primary,
             edge: theme::PRIMARY_EDGE,
             radius: theme::RADIUS_CONTROL,
+            border: 2,
             lift: 1,
             lip: 4,
             sheen: 2,
@@ -155,6 +165,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD,
             edge: theme::EDGE,
             radius: theme::RADIUS_CONTROL,
+            border: 2,
             lift: 1,
             lip: 3,
             sheen: 1,
@@ -190,6 +201,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD,
             edge: theme::EDGE_SOFT,
             radius: theme::RADIUS_CARD,
+            border: 2,
             lift: 1,
             sheen: 1,
             ..plain
@@ -198,6 +210,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::PLATE,
             edge: theme::EDGE_SOFT,
             radius: theme::RADIUS_CARD,
+            border: 2,
             lift: 1,
             sheen: 1,
             ..plain
@@ -206,6 +219,7 @@ const fn look(skin: Skin) -> Look {
             tone: theme::PLATE,
             accent_edge: true,
             radius: theme::RADIUS_CONTROL,
+            border: 2,
             lift: 1,
             sheen: 1,
             ..plain
@@ -480,7 +494,14 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         );
     }
 
-    stroke(&mut *paint, transform, body, edge, Fixed::ONE, radius);
+    stroke(
+        &mut *paint,
+        transform,
+        body,
+        edge,
+        Fixed::from_int(look.border),
+        radius,
+    );
 }
 
 /// Backdrop layers that never change between frames, baked once per frame
@@ -546,6 +567,17 @@ const SHAFT_SPAN: i32 = 260;
 /// stronger than the live ones they replace.
 fn wash_alpha(a: u8) -> u8 {
     a
+}
+
+/// `extent` scaled by `percent` and then by `grow`, a percentage around 100.
+///
+/// The two factors are folded before they touch the extent. A Q24.8 `Fixed`
+/// has eight fractional bits, so a pixel-sized extent times a whole-number
+/// percent overflows its `i32` past a few hundred pixels and wraps: at 1320
+/// wide the title glow came out with a negative width, which the web canvas
+/// rejects, and every frame failed.
+fn scaled(extent: Fixed, percent: i32, grow: Fixed) -> Fixed {
+    extent * (Fixed::from_ratio(percent, 100) * grow / Fixed::from_int(100))
 }
 
 /// A baked backdrop layer. `Blank` means it rasterised to nothing visible, so
@@ -698,8 +730,8 @@ fn blit_glow(
         return false;
     }
     let size = frame_size(view);
-    let w = view.w * Fixed::from_int(GLOW_PERCENT) * grow / Fixed::from_int(10_000);
-    let h = view.h * Fixed::from_int(GLOW_PERCENT) * grow / Fixed::from_int(10_000);
+    let w = scaled(view.w, GLOW_PERCENT, grow);
+    let h = scaled(view.h, GLOW_PERCENT, grow);
     LAYERS.with(|cell| {
         let mut layers = cell.borrow_mut();
         if layers.size != size {
@@ -878,9 +910,8 @@ pub fn paint_backdrop(
         let gy = cy + lean_y * Fixed::from_int(12);
         if !blit_glow(&mut *paint, transform, view, warm, grow, gx, gy) {
             for (percent, a) in GLOW_WASHES {
-                let p = Fixed::from_int(percent) * grow / Fixed::from_int(100);
-                let w = view.w * p / Fixed::from_int(100);
-                let h = view.h * p / Fixed::from_int(100);
+                let w = scaled(view.w, percent, grow);
+                let h = scaled(view.h, percent, grow);
                 fill_linear(
                     &mut *paint,
                     transform,
@@ -902,9 +933,7 @@ pub fn paint_backdrop(
             Fixed::PI * 2 * Fixed::from_ratio((clock % 4000) as i32, 4000)
                 + Fixed::from_int(i * 13),
         ) * Fixed::from_int(10);
-        let mut ex = view.x
-            + view.w * Fixed::from_int(((seed >> 8) % 1000) as i32) / Fixed::from_int(1000)
-            + sway;
+        let mut ex = view.x + view.w * Fixed::from_ratio(((seed >> 8) % 1000) as i32, 1000) + sway;
         let mut ey = view.y + view.h - Fixed::from_int(rise);
         if present {
             let (dx, dy) = (ex - pointer[0], ey - pointer[1]);
@@ -987,6 +1016,37 @@ pub fn paint_backdrop(
                 shade,
                 Fixed::ZERO,
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A percentage of a frame extent has to stay a percentage at every frame
+    /// size. The plain `extent * percent` form wrapped past a few hundred
+    /// pixels and came out negative at 1320 wide.
+    #[test]
+    fn a_percentage_of_a_frame_extent_survives_wide_frames() {
+        for width in [320, 400, 720, 1280, 1300, 1320, 1920, 2560, 3840, 5120] {
+            for grow in [
+                Fixed::from_int(97),
+                Fixed::from_int(100),
+                Fixed::from_int(103),
+            ] {
+                let extent = Fixed::from_int(width);
+                let got = scaled(extent, GLOW_PERCENT, grow);
+                let want = f64::from(width) * f64::from(GLOW_PERCENT) / 100.0
+                    * grow.to_f32() as f64
+                    / 100.0;
+                assert!(
+                    got > Fixed::ZERO,
+                    "{width} wide at {grow:?} scaled to {got:?}"
+                );
+                let drift = (f64::from(got.to_f32()) - want).abs();
+                assert!(drift <= 0.02 * want, "{width} wide: {got:?} vs {want}");
+            }
         }
     }
 }

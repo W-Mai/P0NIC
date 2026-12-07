@@ -6,7 +6,7 @@ use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
 use mirui::render::path::Path;
 use mirui::render::raster::FillRule;
-use mirui::render::scene::{LineCap, LineJoin, Paint};
+use mirui::render::scene::Paint;
 use mirui::types::Transform;
 use mirui::ui::view::PaintCtx;
 
@@ -241,22 +241,23 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     /// Stroked circle outline (shockwave rings, hazard telegraphs).
+    ///
+    /// A native arc, not a unit disc scaled by the radius: the web canvas
+    /// applies the widget transform to the stroke width as well, so a scaled
+    /// path would come out as a ring hundreds of pixels thick there.
     pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
         if radius <= Fixed::ZERO {
             return;
         }
-        let local =
-            Transform::translate(center.x, center.y).compose(&Transform::scale(radius, radius));
-        self.paint.draw(&DrawCommand::StrokePath {
-            path: &UNIT_DISC,
-            transform: self.transform.compose(&local),
-            paint: &Paint::Color(Color { a: 255, ..color }.into()),
+        self.paint.draw(&DrawCommand::Arc {
+            center,
+            transform: self.transform,
+            radius,
+            start_angle: Fixed::ZERO,
+            end_angle: Fixed::from_int(360),
+            color,
             width,
             opa: 255,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            miter_limit: Fixed::from_int(4),
-            dash: &[],
         });
     }
 

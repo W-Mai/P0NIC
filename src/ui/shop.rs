@@ -63,7 +63,7 @@ const FOOT_H_COMPACT: i32 = 24;
 /// Width of the key-cap column inside the primary button.
 const CAP_SLOT_W: i32 = 46;
 /// The offer's model slot on a card at each size, and where it sits.
-const SLOT_WIDE: i32 = 54;
+const SLOT_WIDE: i32 = 64;
 const SLOT_COMPACT: i32 = 24;
 const SLOT_LEFT_WIDE: i32 = 8;
 const SLOT_LEFT_COMPACT: i32 = 3;

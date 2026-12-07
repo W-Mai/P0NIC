@@ -53,8 +53,9 @@ const RESULTS_ITEMS: [(ItemId, u8); 20] = [
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 45] = [
+const SCENES: [&str; 46] = [
     "title",
+    "settings",
     "title_records",
     "title_hover",
     "codex_items",
@@ -247,6 +248,10 @@ fn drive<B: Surface, F: RendererFactory<B>>(
 ) {
     match scene {
         "title" => {}
+        "settings" => {
+            // The settings overlay over the title, as the title's entry opens it.
+            potato_bro::ui::settings::settings_ui().update(|state| state.open = true);
+        }
         "codex_items"
         | "codex_weapons"
         | "codex_enemies"

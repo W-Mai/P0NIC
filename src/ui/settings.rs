@@ -18,7 +18,8 @@ use crate::settings;
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    DIM, LABEL, TITLE, gap, is_compact, key_cap, key_hint, line_box, pad, pick,
+    DIM, LABEL, PANEL_HEAD, ROW_LABEL, SECTION_LABEL, STAT_VALUE, TITLE, gap, is_compact, key_cap,
+    key_hint, line_box, pad, pick,
 };
 
 /// Whether the overlay is up. One signal, like the collection screens.
@@ -77,8 +78,9 @@ pub fn settings_key(key: &Key) -> bool {
     true
 }
 
-/// The whole overlay: a scrim and one panel of rows, each a label with its
-/// chips beside it so the compact 400x225 layout still fits all seven.
+/// The whole overlay: a scrim that hides the page behind it and one panel —
+/// a head with the way out, then the settings grouped under small headings,
+/// each row a left-aligned label with its control on the right.
 #[compose]
 pub fn settings(game: model!(Game)) -> Entity {
     ui! {
@@ -92,39 +94,68 @@ pub fn settings(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             bg_color: DIM,
-            padding: @width { pad(width, 6, 24) },
+            padding: @width { pad(width, 4, 24) },
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(460)) },
-                padding: @width { pad(width, 6, 20) },
-                row_gap: @width { gap(width, 2, 8) },
-                column_gap: @width { gap(width, 2, 8) },
+                width: @width { pick(width, Dimension::FULL, Dimension::px(520)) },
+                padding: @width { pad(width, 8, 18) },
+                row_gap: @width { gap(width, 1, 2) },
+                column_gap: @width { gap(width, 1, 2) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Panel, accent: ColorToken::Primary },
             ] {
-                Text (
-                    style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                    height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
-                    text: ${ i18n::SETTINGS }
-                )
+                Row (style: PANEL_HEAD) {
+                    Text (
+                        style: TITLE,
+                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                        height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
+                        text: ${ i18n::SETTINGS }
+                    )
+                    key_hint ("Esc", ${ i18n::BACK })
+                }
+                rule ()
+                heading (${ i18n::SECTION_AUDIO })
                 level_row (game.clone(), ${ i18n::MUSIC }, ${ game.read(|g| g.save.music()) }, true)
                 level_row (game.clone(), ${ i18n::SFX }, ${ game.read(|g| g.save.sfx()) }, false)
+                heading (${ i18n::SECTION_DISPLAY })
                 toggle_row (game.clone(), ${ i18n::SCREEN_SHAKE }, ${ game.read(|g| g.save.shake()) }, 0)
                 toggle_row (game.clone(), ${ i18n::DAMAGE_NUMBERS }, ${ game.read(|g| g.save.dmg_numbers()) }, 1)
                 fps_row (game.clone(), ${ game.read(|g| g.save.fps_cap()) })
                 res_row (game.clone(), ${ game.read(|g| g.save.render_res()) })
+                rule ()
                 lang_row (game.clone(), ${ game.lang() })
-                Row (
-                    justify: JustifyContent::Center,
-                    visible: @width { !is_compact(width) }
-                ) [IgnoreHitTest] {
-                    key_hint ("Esc", ${ i18n::BACK })
-                }
             }
         }
+    }
+}
+
+/// A hairline between groups. The compact panel has no room for it.
+#[compose]
+fn rule() -> Entity {
+    ui! {
+        View (
+            width: Dimension::FULL,
+            height: Dimension::px(1),
+            bg_color: theme::EDGE_SOFT,
+            visible: @width { !is_compact(width) }
+        ) [IgnoreHitTest]
+    }
+}
+
+/// A group heading: small, gold, start aligned, wide layout only.
+#[compose]
+fn heading(label: prop!(Phrase)) -> Entity {
+    ui! {
+        Text (
+            style: SECTION_LABEL,
+            font_size: theme::TEXT_CAPTION,
+            text_color: ColorToken::Primary,
+            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+            text: ${ label },
+            visible: @width { !is_compact(width) }
+        ) [IgnoreHitTest]
     }
 }
 
@@ -156,7 +187,8 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
     }
 }
 
-/// One mix level: a label, a step down, the value and a step up.
+/// One mix level: a label, a step down, ten segments that light up to the
+/// level and set it when tapped, the value, and a step up.
 #[compose]
 fn level_row(
     game: model!(Game),
@@ -165,35 +197,83 @@ fn level_row(
     music: prop!(bool),
 ) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
+        Row (
+            width: Dimension::FULL,
+            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            gap: theme::GAP_XS,
+            align: AlignItems::Center
+        ) {
+            row_label (${ label })
+            step (game.clone(), ${ level_action(music.get(), value.get(), false) }, false)
+            Row (gap: Dimension::px(2), align: AlignItems::Center) {
+                walk ${ 0..10u8 } with index by index {
+                    segment (
+                        game.clone(),
+                        ${ level_set(music.get(), (index + 1) * 10) },
+                        ${ index < value.get() / 10 }
+                    )
+                }
+            }
             Text (
-                style: LABEL,
-                grow: 1,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ label }
-            )
-            chip (
-                game.clone(),
-                ${ level_action(music.get(), value.get(), false) },
-                ${ Phrase::new("-10", "-10") },
-                false
-            )
-            Text (
-                style: LABEL,
+                style: STAT_VALUE,
                 font_size: theme::TEXT_CAPTION,
                 width: Dimension::px(28),
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ format_args!("{}", value.get()) },
                 capacity: 8
             )
-            chip (
-                game.clone(),
-                ${ level_action(music.get(), value.get(), true) },
-                ${ Phrase::new("+10", "+10") },
-                false
+            step (game.clone(), ${ level_action(music.get(), value.get(), true) }, true)
+        }
+    }
+}
+
+/// A row's label: left aligned, taking the space the control leaves.
+#[compose]
+fn row_label(label: prop!(Phrase)) -> Entity {
+    ui! {
+        Text (
+            style: ROW_LABEL,
+            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+            height: @width { pick(width, Dimension::px(line_box(theme::TEXT_CAPTION)), Dimension::px(line_box(theme::TEXT_BODY))) },
+            text: ${ label }
+        ) [IgnoreHitTest]
+    }
+}
+
+/// One step of a mix level: a small key cap.
+#[compose]
+fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
+    ui! {
+        View (
+            width: @width { pick(width, Dimension::px(20), Dimension::px(26)) },
+            height: @width { pick(width, Dimension::px(17), Dimension::px(22)) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap { apply_action(&game, action.get()); } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ if up.get() { "+" } else { "-" } }
             )
         }
+    }
+}
+
+/// One tenth of a mix level: lit while the level reaches it, and a tap sets
+/// the level to its own step.
+#[compose]
+fn segment(game: model!(Game), action: prop!(Action), lit: prop!(bool)) -> Entity {
+    ui! {
+        View (
+            width: @width { pick(width, Dimension::px(8), Dimension::px(13)) },
+            height: @width { pick(width, Dimension::px(10), Dimension::px(16)) },
+            border_radius: Fixed::from_int(2),
+            bg_color: ${ if lit.get() { ColorToken::Primary } else { theme::TRACK } }
+        ) [InteractionFeedback] on Tap { apply_action(&game, action.get()); }
     }
 }
 
@@ -204,10 +284,16 @@ fn level_action(music: bool, value: u8, up: bool) -> Action {
     } else {
         value.saturating_sub(10)
     };
+    level_set(music, next)
+}
+
+/// The level a tapped segment sets.
+fn level_set(music: bool, value: u8) -> Action {
+    let value = value.min(100);
     if music {
-        Action::Music(next)
+        Action::Music(value)
     } else {
-        Action::Sfx(next)
+        Action::Sfx(value)
     }
 }
 
@@ -220,16 +306,19 @@ fn toggle_row(
     kind: prop!(u8),
 ) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-            Text (
-                style: LABEL,
-                grow: 1,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ label }
-            )
-            chip (game.clone(), ${ toggle_action(kind.get(), true) }, ${ i18n::ON }, ${ on.get() })
-            chip (game.clone(), ${ toggle_action(kind.get(), false) }, ${ i18n::OFF }, ${ !on.get() })
+        Row (
+            width: Dimension::FULL,
+            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            gap: theme::GAP_SM,
+            align: AlignItems::Center
+        ) {
+            row_label (${ label })
+            Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
+                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            ] {
+                chip (game.clone(), ${ toggle_action(kind.get(), true) }, ${ i18n::ON }, ${ on.get() })
+                chip (game.clone(), ${ toggle_action(kind.get(), false) }, ${ i18n::OFF }, ${ !on.get() })
+            }
         }
     }
 }
@@ -246,21 +335,24 @@ fn toggle_action(kind: u8, on: bool) -> Action {
 #[compose]
 fn fps_row(game: model!(Game), cap: prop!(u8)) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-            Text (
-                style: LABEL,
-                grow: 1,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::FPS_CAP }
-            )
-            walk ${ settings::FPS_CAPS.iter().enumerate() } with entry by entry.0 {
-                chip (
-                    game.clone(),
-                    ${ Action::Fps(*entry.1) },
-                    ${ fps_label(*entry.1) },
-                    ${ cap.get() == *entry.1 }
-                )
+        Row (
+            width: Dimension::FULL,
+            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            gap: theme::GAP_SM,
+            align: AlignItems::Center
+        ) {
+            row_label (${ i18n::FPS_CAP })
+            Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
+                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            ] {
+                walk ${ settings::FPS_CAPS.iter().enumerate() } with entry by entry.0 {
+                    chip (
+                        game.clone(),
+                        ${ Action::Fps(*entry.1) },
+                        ${ fps_label(*entry.1) },
+                        ${ cap.get() == *entry.1 }
+                    )
+                }
             }
         }
     }
@@ -274,25 +366,31 @@ fn fps_label(cap: u8) -> Phrase {
     }
 }
 
-/// The internal render resolution: follow the window, or a fixed height.
+/// The internal render resolution: follow the window, or a fixed height. The
+/// browser canvas always renders at the window's own resolution, so the row
+/// is desktop only.
 #[compose]
 fn res_row(game: model!(Game), index: prop!(u8)) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-            Text (
-                style: LABEL,
-                grow: 1,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::RENDER_RES }
-            )
-            walk ${ settings::RENDER_HEIGHTS.iter().enumerate() } with entry by entry.0 {
-                chip (
-                    game.clone(),
-                    ${ Action::Res(entry.0 as u8) },
-                    ${ res_label(entry.0) },
-                    ${ index.get() == entry.0 as u8 }
-                )
+        Row (
+            width: Dimension::FULL,
+            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            gap: theme::GAP_SM,
+            align: AlignItems::Center,
+            visible: ${ !cfg!(target_arch = "wasm32") }
+        ) {
+            row_label (${ i18n::RENDER_RES })
+            Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
+                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            ] {
+                walk ${ settings::RENDER_HEIGHTS.iter().enumerate() } with entry by entry.0 {
+                    chip (
+                        game.clone(),
+                        ${ Action::Res(entry.0 as u8) },
+                        ${ res_label(entry.0) },
+                        ${ index.get() == entry.0 as u8 }
+                    )
+                }
             }
         }
     }
@@ -311,21 +409,25 @@ fn res_label(index: usize) -> Phrase {
 #[compose]
 fn lang_row(game: model!(Game), lang: prop!(Lang)) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-            Text (
-                style: LABEL,
-                grow: 1,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::LANGUAGE }
-            )
-            chip (game.clone(), ${ Action::Lang(Lang::Zh) }, ${ i18n::LANG_ZH }, ${ lang.get() == Lang::Zh })
-            chip (game.clone(), ${ Action::Lang(Lang::En) }, ${ i18n::LANG_EN }, ${ lang.get() == Lang::En })
+        Row (
+            width: Dimension::FULL,
+            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            gap: theme::GAP_SM,
+            align: AlignItems::Center
+        ) {
+            row_label (${ i18n::LANGUAGE })
+            Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
+                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            ] {
+                chip (game.clone(), ${ Action::Lang(Lang::Zh) }, ${ i18n::LANG_ZH }, ${ lang.get() == Lang::Zh })
+                chip (game.clone(), ${ Action::Lang(Lang::En) }, ${ i18n::LANG_EN }, ${ lang.get() == Lang::En })
+            }
         }
     }
 }
 
-/// One option: a key cap the selection lights up under its label.
+/// One option inside a segmented control: a key cap the selection lights up
+/// under its label.
 #[compose]
 fn chip(
     game: model!(Game),
@@ -335,7 +437,8 @@ fn chip(
 ) -> Entity {
     ui! {
         View (
-            height: Dimension::px(22),
+            height: @width { pick(width, Dimension::px(17), Dimension::px(22)) },
+            min_width: Dimension::px(34),
             padding: (Dimension::px(7), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center

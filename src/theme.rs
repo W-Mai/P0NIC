@@ -56,8 +56,9 @@ pub const METER_BOSS: ColorToken = ColorToken::custom("potato.meter-boss");
 /// Fill of a weapon slot's recharge meter.
 pub const METER_CHARGE: ColorToken = ColorToken::custom("potato.meter-charge");
 
-/// Semi-transparent scrim behind modal overlays.
-pub const SCRIM: Color = Color::rgba(12, 10, 16, 175);
+/// Semi-transparent scrim behind modal overlays: dark enough that nothing
+/// behind an overlay reads through it.
+pub const SCRIM: Color = Color::rgba(8, 6, 16, 236);
 /// Drop copy of display text, painted behind it for depth.
 pub const INK_SHADOW: Color = Color::rgba(8, 6, 12, 140);
 
@@ -95,39 +96,39 @@ pub const METER_H_THIN: i32 = 4;
 pub fn arena() -> Theme {
     let rgb = Color::rgb;
     Theme::dark().with_many([
-        (ColorToken::Surface, rgb(30, 27, 34)),
-        (ColorToken::OnSurface, rgb(238, 232, 220)),
-        (ColorToken::SurfaceVariant, rgb(46, 42, 54)),
-        (ColorToken::OnSurfaceVariant, rgb(176, 168, 158)),
-        (ColorToken::Outline, rgb(86, 79, 96)),
-        (ColorToken::Primary, rgb(242, 182, 64)),
-        (ColorToken::OnPrimary, rgb(32, 25, 14)),
-        (ColorToken::Secondary, rgb(126, 204, 128)),
-        (ColorToken::OnSecondary, rgb(16, 30, 18)),
-        (ColorToken::Tertiary, rgb(122, 162, 247)),
-        (ColorToken::OnTertiary, rgb(14, 20, 34)),
-        (ColorToken::Success, rgb(126, 204, 128)),
-        (ColorToken::Error, rgb(226, 92, 80)),
-        (ColorToken::Shadow, rgb(12, 10, 16)),
-        (TIER[0], rgb(168, 160, 150)),
-        (TIER[1], rgb(122, 162, 247)),
-        (TIER[2], rgb(192, 132, 240)),
-        (TIER[3], rgb(240, 140, 70)),
-        (COIN, rgb(246, 200, 88)),
-        (CARD, rgb(48, 44, 58)),
-        (CARD_SELECTED, rgb(66, 54, 38)),
-        (CARD_MUTED, rgb(38, 35, 44)),
-        (EDGE, rgb(92, 85, 104)),
-        (EDGE_SOFT, rgb(66, 61, 76)),
-        (KEYCAP, rgb(74, 68, 86)),
-        (KEYCAP_INK, rgb(214, 206, 194)),
-        (PRIMARY_EDGE, rgb(150, 104, 28)),
-        (PLATE, Color::rgba(22, 19, 27, 208)),
-        (TRACK, rgb(14, 12, 17)),
-        (METER_HP, rgb(126, 204, 128)),
-        (METER_XP, rgb(122, 162, 247)),
-        (METER_BOSS, rgb(226, 92, 80)),
-        (METER_CHARGE, rgb(214, 206, 194)),
+        (ColorToken::Surface, rgb(28, 23, 48)),
+        (ColorToken::OnSurface, rgb(244, 238, 226)),
+        (ColorToken::SurfaceVariant, rgb(46, 39, 76)),
+        (ColorToken::OnSurfaceVariant, rgb(178, 170, 208)),
+        (ColorToken::Outline, rgb(100, 90, 156)),
+        (ColorToken::Primary, rgb(246, 186, 66)),
+        (ColorToken::OnPrimary, rgb(38, 26, 10)),
+        (ColorToken::Secondary, rgb(126, 214, 140)),
+        (ColorToken::OnSecondary, rgb(12, 32, 18)),
+        (ColorToken::Tertiary, rgb(124, 168, 250)),
+        (ColorToken::OnTertiary, rgb(12, 20, 40)),
+        (ColorToken::Success, rgb(126, 214, 140)),
+        (ColorToken::Error, rgb(236, 98, 86)),
+        (ColorToken::Shadow, rgb(8, 6, 16)),
+        (TIER[0], rgb(172, 166, 194)),
+        (TIER[1], rgb(124, 168, 250)),
+        (TIER[2], rgb(198, 138, 246)),
+        (TIER[3], rgb(246, 146, 76)),
+        (COIN, rgb(250, 204, 92)),
+        (CARD, rgb(46, 39, 78)),
+        (CARD_SELECTED, rgb(86, 66, 30)),
+        (CARD_MUTED, rgb(34, 29, 58)),
+        (EDGE, rgb(108, 97, 166)),
+        (EDGE_SOFT, rgb(72, 63, 116)),
+        (KEYCAP, rgb(66, 57, 108)),
+        (KEYCAP_INK, rgb(228, 222, 246)),
+        (PRIMARY_EDGE, rgb(156, 104, 24)),
+        (PLATE, Color::rgba(20, 16, 38, 216)),
+        (TRACK, rgb(12, 10, 24)),
+        (METER_HP, rgb(126, 214, 140)),
+        (METER_XP, rgb(124, 168, 250)),
+        (METER_BOSS, rgb(236, 98, 86)),
+        (METER_CHARGE, rgb(228, 222, 246)),
     ])
 }
 

@@ -16,18 +16,20 @@ use crate::view::arena::floor;
 use crate::view::arena::paint::ArenaPainter;
 
 pub(super) const TILE: i32 = 80;
-/// Slab shades as RGB triples so each slab can add a small hash jitter.
-const SLAB_A: (i32, i32, i32) = (76, 68, 59);
-const SLAB_B: (i32, i32, i32) = (66, 59, 51);
+/// Slab shades as RGB triples so each slab can add a small hash jitter. Cool
+/// slate, so the warm heroes, the gold light and every projectile read against
+/// it, and so the floor sits in the same family as the interface.
+const SLAB_A: (i32, i32, i32) = (74, 68, 112);
+const SLAB_B: (i32, i32, i32) = (62, 57, 98);
 /// Flat fill used when quads are unsafe (past the 4K ceiling).
-pub(super) const FLOOR_FLAT: Color = Color::rgb(71, 63, 55);
+pub(super) const FLOOR_FLAT: Color = Color::rgb(68, 62, 105);
 /// Dark rim left visible around each slab's inset face.
-pub(super) const RIM: Color = Color::rgb(48, 41, 35);
-pub(super) const GRID: Color = Color::rgb(56, 49, 42);
-pub(super) const FLECK_DARK: Color = Color::rgba(50, 44, 37, 128);
-pub(super) const FLECK_LIGHT: Color = Color::rgba(96, 87, 76, 128);
-pub(super) const CRACK: Color = Color::rgb(36, 31, 27);
-const EDGE: Color = Color::rgb(104, 90, 72);
+pub(super) const RIM: Color = Color::rgb(40, 35, 68);
+pub(super) const GRID: Color = Color::rgb(46, 41, 76);
+pub(super) const FLECK_DARK: Color = Color::rgba(44, 38, 72, 128);
+pub(super) const FLECK_LIGHT: Color = Color::rgba(104, 96, 150, 128);
+pub(super) const CRACK: Color = Color::rgb(34, 29, 54);
+const EDGE: Color = Color::rgb(136, 122, 196);
 const SHADOW: Color = Color::rgba(10, 8, 12, 90);
 const SUN: [Fixed; 2] = [Fixed::from_int(5), Fixed::from_int(4)];
 
@@ -93,7 +95,7 @@ pub fn paint_ground(
                     slab_face(&mut p, rect, ix, iz);
                     slab_shade(&mut p, rect);
                     flecks(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1, rect.w);
-                    if cell_hash(ix, iz).is_multiple_of(8) {
+                    if cell_hash(ix, iz).is_multiple_of(12) {
                         crack(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1);
                     }
                 }
@@ -158,7 +160,9 @@ pub fn paint_ground(
         }
     }
 
-    // Ground residue, drifting light spots and the theme's weather, under the cast.
+    // Lantern light around the player, then the ground residue, drifting light
+    // spots and the theme's weather, under the cast.
+    lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
     decals(&mut p, cam, view, &game.fx);
     spots(&mut p, cam, view, game.clock_ms);
     weather(&mut p, view, game.clock_ms);
@@ -211,6 +215,29 @@ pub fn paint_ground(
         vig,
         Fixed::ZERO,
     );
+}
+
+/// Lantern light around the player: warm washes stacked widest first, so the
+/// eye has a pool to rest in and the floor falls away from it. Squashed by the
+/// camera pitch, so it lies on the ground in the third-person view too.
+fn lantern(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, x: Fixed, y: Fixed) {
+    let base = [x, Fixed::ZERO, y];
+    let Some(center) = project(cam, view, base) else {
+        return;
+    };
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(3, 10));
+    for (reach, a) in [(340, 4), (270, 5), (200, 6), (130, 8), (70, 10)] {
+        let rx = radius_px(cam, view, base, Fixed::from_int(reach));
+        if rx < Fixed::from_int(4) {
+            continue;
+        }
+        let ry = rx * squash;
+        p.fill(
+            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
+            Color::rgba(255, 220, 160, a),
+            ry,
+        );
+    }
 }
 
 fn shadow(
@@ -294,8 +321,9 @@ fn slab_face(p: &mut ArenaPainter<'_, '_>, rect: Rect, ix: i32, iz: i32) {
     p.fill(rect, slab_color(ix, iz), Fixed::ZERO);
 }
 
-/// Shadow strips along the slab's bottom and right edges: a cheap bevel that
-/// reads as light from the top-left.
+/// Shadow strips along the slab's bottom and right edges, and a light lip
+/// along the top and left: a cheap bevel that reads as light from the
+/// top-left and gives every slab a face.
 fn slab_shade(p: &mut ArenaPainter<'_, '_>, rect: Rect) {
     let t = (rect.w / Fixed::from_int(20)).max(Fixed::ONE);
     p.fill(
@@ -306,6 +334,16 @@ fn slab_shade(p: &mut ArenaPainter<'_, '_>, rect: Rect) {
     p.fill(
         Rect::new(rect.x + rect.w - t, rect.y, t, rect.h - t),
         theme().rim,
+        Fixed::ZERO,
+    );
+    let light = Color {
+        a: 70,
+        ..theme().fleck_light
+    };
+    p.fill(Rect::new(rect.x, rect.y, rect.w, t), light, Fixed::ZERO);
+    p.fill(
+        Rect::new(rect.x, rect.y + t, t, (rect.h - t * 2).max(Fixed::ONE)),
+        light,
         Fixed::ZERO,
     );
 }
@@ -345,11 +383,17 @@ fn crack(
     let Some(mut prev) = project(cam, view, pts[0]) else {
         return;
     };
+    // A groove, not an ink line: the crack sits into the slab at partial
+    // opacity, so a field of them reads as worn stone.
+    let groove = Color {
+        a: 110,
+        ..theme().crack
+    };
     for pt in &pts[1..] {
         let Some(next) = project(cam, view, *pt) else {
             return;
         };
-        p.line(prev, next, theme().crack, Fixed::ONE);
+        p.line(prev, next, groove, Fixed::ONE);
         prev = next;
     }
 }
@@ -941,9 +985,7 @@ pub(super) fn weather(p: &mut ArenaPainter<'_, '_>, view: Rect, clock: u64) {
             Fixed::PI * 2 * Fixed::from_ratio((clock % 5000) as i32, 5000)
                 + Fixed::from_int(i * 17),
         ) * Fixed::from_int(12);
-        let x = view.x
-            + view.w * Fixed::from_int(((seed >> 8) % 1000) as i32) / Fixed::from_int(1000)
-            + sway;
+        let x = view.x + view.w * Fixed::from_ratio(((seed >> 8) % 1000) as i32, 1000) + sway;
         let (y, color, size) = match t.weather {
             1 => (
                 view.y + Fixed::from_int(rise),

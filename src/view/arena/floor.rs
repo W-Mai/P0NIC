@@ -212,9 +212,9 @@ fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
         t.void,
     );
     for i in 0..3i32 {
-        let tx = view.x + view.w * Fixed::from_int(18 + i * 31) / Fixed::from_int(100);
+        let tx = view.x + view.w * Fixed::from_ratio(18 + i * 31, 100);
         let tw = view.w * Fixed::from_ratio(3, 100);
-        let th = height * Fixed::from_int(30 + i * 12) / Fixed::from_int(100);
+        let th = height * Fixed::from_ratio(30 + i * 12, 100);
         p.fill(
             Rect::new(tx, horizon - th, tw, th),
             Color { a: 150, ..t.void },
