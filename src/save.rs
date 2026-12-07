@@ -75,7 +75,7 @@ pub struct Save {
     #[observe]
     #[persist]
     pub fps_cap: u8,
-    /// Index into `settings::RENDER_HEIGHTS`; 0 follows the window.
+    /// Index into `settings::RENDER_CHOICES`; 0 follows the window.
     #[observe]
     #[persist]
     pub render_res: u8,
@@ -158,7 +158,7 @@ impl Save {
     }
 
     pub fn set_render_res(&mut self, render_res: u8) {
-        self.render_res = render_res.min(crate::settings::RENDER_HEIGHTS.len() as u8 - 1);
+        self.render_res = render_res.min(crate::settings::RENDER_CHOICES.len() as u8 - 1);
     }
 }
 

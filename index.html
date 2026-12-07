@@ -62,7 +62,9 @@
       // The game picks the logical size it lays out at from the window and
       // publishes it as `data-potato-logical`; the canvas is fitted to the
       // window at that shape, so the frame is scaled and never stretched.
-      // The backing store stays at the window's own resolution.
+      // `data-potato-scale` is the render resolution as a share of the
+      // window's: the canvas is laid out that much smaller and scaled back
+      // up, so fewer pixels are rasterized and the browser upscales them.
       function fit() {
         const spec = canvas.dataset.potatoLogical;
         if (!spec) return;
@@ -71,10 +73,17 @@
           window.innerWidth / logicalWidth,
           window.innerHeight / logicalHeight,
         );
+        const render = Math.min(
+          1,
+          Math.max(0.1, Number(canvas.dataset.potatoScale) || 1),
+        );
         const width = Math.max(1, Math.floor(logicalWidth * scale));
         const height = Math.max(1, Math.floor(logicalHeight * scale));
-        canvas.style.width = `${width}px`;
-        canvas.style.height = `${height}px`;
+        canvas.style.width = `${width * render}px`;
+        canvas.style.height = `${height * render}px`;
+        canvas.style.transformOrigin = "0 0";
+        canvas.style.transform = `scale(${1 / render})`;
+        canvas.style.imageRendering = render < 1 ? "pixelated" : "auto";
         canvas.style.left = `${Math.floor((window.innerWidth - width) / 2)}px`;
         canvas.style.top = `${Math.floor((window.innerHeight - height) / 2)}px`;
       }

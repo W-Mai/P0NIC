@@ -366,9 +366,9 @@ fn fps_label(cap: u8) -> Phrase {
     }
 }
 
-/// The internal render resolution: follow the window, or a fixed height. The
-/// browser canvas always renders at the window's own resolution, so the row
-/// is desktop only.
+/// The render resolution: follow the window, or render a share of it and
+/// upscale. A save that chose one of the older fixed heights still gets that
+/// height, and sees it as an extra chip until it picks something else.
 #[compose]
 fn res_row(game: model!(Game), index: prop!(u8)) -> Entity {
     ui! {
@@ -376,19 +376,18 @@ fn res_row(game: model!(Game), index: prop!(u8)) -> Entity {
             width: Dimension::FULL,
             height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
             gap: theme::GAP_SM,
-            align: AlignItems::Center,
-            visible: ${ !cfg!(target_arch = "wasm32") }
+            align: AlignItems::Center
         ) {
             row_label (${ i18n::RENDER_RES })
             Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
                 Surface { skin: Skin::Well, accent: ColorToken::Primary },
             ] {
-                walk ${ settings::RENDER_HEIGHTS.iter().enumerate() } with entry by entry.0 {
+                walk ${ res_offered(index.get()).iter().enumerate() } with entry by entry.0 {
                     chip (
                         game.clone(),
-                        ${ Action::Res(entry.0 as u8) },
-                        ${ res_label(entry.0) },
-                        ${ index.get() == entry.0 as u8 }
+                        ${ Action::Res(*entry.1) },
+                        ${ res_label(*entry.1) },
+                        ${ index.get() == *entry.1 }
                     )
                 }
             }
@@ -396,13 +395,29 @@ fn res_row(game: model!(Game), index: prop!(u8)) -> Entity {
     }
 }
 
-fn res_label(index: usize) -> Phrase {
-    match settings::RENDER_HEIGHTS[index] {
-        0 => i18n::AUTO,
-        720 => Phrase::new("720p", "720p"),
-        540 => Phrase::new("540p", "540p"),
-        _ => Phrase::new("360p", "360p"),
+/// The save indices the row offers: the three a player can pick, or the
+/// older fixed heights when the save already carries one.
+fn res_offered(index: u8) -> &'static [u8] {
+    const OFFERED: [u8; 3] = [0, 4, 5];
+    const LEGACY: [u8; 4] = [0, 1, 2, 3];
+    if (1..=3).contains(&index) {
+        &LEGACY
+    } else {
+        &OFFERED
     }
+}
+
+fn res_label(index: u8) -> Phrase {
+    let text = match settings::RENDER_CHOICES[usize::from(index)] {
+        settings::RenderChoice::Window => return i18n::AUTO,
+        settings::RenderChoice::Scale(75) => "75%",
+        settings::RenderChoice::Scale(50) => "50%",
+        settings::RenderChoice::Scale(_) => "100%",
+        settings::RenderChoice::Height(720) => "720p",
+        settings::RenderChoice::Height(540) => "540p",
+        settings::RenderChoice::Height(_) => "360p",
+    };
+    Phrase::new(text, text)
 }
 
 /// The language, the same switch the title and the pause panel carry.

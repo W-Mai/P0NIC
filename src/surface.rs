@@ -29,24 +29,25 @@ use mirui::surface::{
 };
 use mirui::types::{Fixed, PhysicalRect};
 
+use crate::settings::RenderChoice;
+
 /// A cheap handle a host keeps to change the internal resolution while the
 /// surface itself lives inside the app. The request lands on the next `sync`.
 #[derive(Clone, Default)]
-pub struct ResolutionHandle(Rc<Cell<Option<u16>>>);
+pub struct ResolutionHandle(Rc<Cell<Option<RenderChoice>>>);
 
 impl ResolutionHandle {
-    /// Asks for `height` internal pixels, or 0 to follow the window again. The
-    /// width follows the window's aspect.
-    pub fn request_height(&self, height: u16) {
-        self.0.set(Some(height));
+    /// Asks for a render resolution; the surface applies it on its next sync.
+    pub fn request(&self, choice: RenderChoice) {
+        self.0.set(Some(choice));
     }
 
-    /// The height a host asked for and the surface has not applied yet.
-    pub fn requested(&self) -> Option<u16> {
+    /// The choice a host asked for and the surface has not applied yet.
+    pub fn requested(&self) -> Option<RenderChoice> {
         self.0.get()
     }
 
-    fn take(&self) -> Option<u16> {
+    fn take(&self) -> Option<RenderChoice> {
         self.0.take()
     }
 }
@@ -58,7 +59,10 @@ pub struct ScaledSurface<S> {
     logical: Option<(u16, u16)>,
     /// Internal framebuffer size that does not follow the window.
     fixed: Option<(u16, u16)>,
-    /// Height a host asked for while the app owns this surface.
+    /// Share of the window's physical size to render at, in percent; follows
+    /// the window as it resizes.
+    scale: Option<u8>,
+    /// Render resolution a host asked for while the app owns this surface.
     pending: ResolutionHandle,
     /// Whether the inner framebuffer is handed to the framework unchanged.
     passthrough: bool,
@@ -96,6 +100,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             divisor,
             logical,
             fixed: None,
+            scale: None,
             pending: ResolutionHandle::default(),
             passthrough: false,
             buf: Vec::new(),
@@ -115,9 +120,11 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
     }
 
     /// Render into exactly `width` x `height` physical pixels and upscale to
-    /// the window, whatever size the window is or becomes. Overrides `divisor`.
+    /// the window, whatever size the window is or becomes. Overrides `divisor`
+    /// and any share of the window.
     pub fn with_internal_size(mut self, width: u16, height: u16) -> Self {
         self.fixed = Some((width.max(1), height.max(1)));
+        self.scale = None;
         self.resync();
         self
     }
@@ -143,6 +150,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         } else {
             Some((width.max(1), height.max(1)))
         };
+        self.scale = None;
         self.resync();
     }
 
@@ -170,16 +178,25 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
     /// Re-derive the internal geometry after the inner surface resized. A
     /// fixed internal size survives the resize; only the sampling maps change.
     fn sync(&mut self) {
-        if let Some(height) = self.pending.take() {
-            self.fixed = match height {
-                0 => None,
-                h => {
-                    let (ow, oh) = self.inner.physical_size();
-                    let width =
-                        (u32::from(h) * ow.max(1) / oh.max(1)).clamp(1, u32::from(u16::MAX)) as u16;
-                    Some((width, h))
+        if let Some(choice) = self.pending.take() {
+            match choice {
+                RenderChoice::Window => {
+                    self.fixed = None;
+                    self.scale = None;
                 }
-            };
+                RenderChoice::Scale(percent) => {
+                    self.fixed = None;
+                    self.scale = Some(percent.clamp(10, 100));
+                }
+                RenderChoice::Height(height) => {
+                    let (ow, oh) = self.inner.physical_size();
+                    let height = height.max(1);
+                    let width = (u32::from(height) * ow.max(1) / oh.max(1))
+                        .clamp(1, u32::from(u16::MAX)) as u16;
+                    self.fixed = Some((width, height));
+                    self.scale = None;
+                }
+            }
             self.out_width = 0;
             self.out_height = 0;
             self.inner_logical = (0, 0);
@@ -195,10 +212,11 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         {
             return;
         }
-        let (w, h) = match self.fixed {
-            Some((fixed_w, fixed_h)) => (fixed_w, fixed_h),
-            None if self.divisor == 1 => (ow, oh),
-            None => (
+        let (w, h) = match (self.fixed, self.scale) {
+            (_, Some(percent)) => (share(ow, percent), share(oh, percent)),
+            (Some((fixed_w, fixed_h)), None) => (fixed_w, fixed_h),
+            (None, None) if self.divisor == 1 => (ow, oh),
+            (None, None) => (
                 ow.div_ceil(self.divisor).max(1),
                 oh.div_ceil(self.divisor).max(1),
             ),
@@ -419,6 +437,11 @@ impl<S: FramebufferAccess> FramebufferAccess for ScaledSurface<S> {
         )
         .expect("scaled framebuffer")
     }
+}
+
+/// `percent` of a window dimension, rounded, never below one pixel.
+fn share(extent: u16, percent: u8) -> u16 {
+    ((u32::from(extent) * u32::from(percent) + 50) / 100).clamp(1, u32::from(u16::MAX)) as u16
 }
 
 /// Nearest-neighbour sampling of `inner` output pixels over `outer` output

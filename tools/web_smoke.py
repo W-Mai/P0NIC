@@ -10,7 +10,8 @@ Build and serve the bundle first:
     python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 
 usage: tools/web_smoke.py [--size WxH[@dpr]] <url> <out-prefix> [step ...]
-  step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | shot:<name>
+  step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | click:<x>:<y>
+       | probe:<js expression> | shot:<name>
 
 --size sets the viewport (default 1280x720@1); a window size worth
 reproducing is the one a maximised Retina browser gives, 2560x1440@2.
@@ -165,6 +166,23 @@ def main() -> int:
                 session,
             )
 
+    def click(x: int, y: int, session: str) -> None:
+        for kind in ("mousePressed", "mouseReleased"):
+            send(
+                "Input.dispatchMouseEvent",
+                {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1},
+                session,
+            )
+
+    def probe(expression: str, session: str) -> None:
+        result = send(
+            "Runtime.evaluate",
+            {"expression": expression, "returnByValue": True},
+            session,
+        )
+        value = result.get("result", {}).get("value")
+        print(f"probe {expression} = {json.dumps(value)}")
+
     try:
         # The viewport has to be in place before the page loads: the game picks
         # its logical size once, from the window it starts in.
@@ -197,6 +215,11 @@ def main() -> int:
             elif kind == "key":
                 code, label, virtual_key = rest.split(":")
                 key(code, label, int(virtual_key), session)
+            elif kind == "click":
+                x, y = (int(part) for part in rest.split(":"))
+                click(x, y, session)
+            elif kind == "probe":
+                probe(rest, session)
             else:
                 raise SystemExit(f"unknown step {step!r}")
 

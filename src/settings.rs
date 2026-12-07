@@ -1,12 +1,14 @@
 //! Runtime settings: the bridge from the saved record to the audio mixer, the
-//! host's frame pacing and the internal render resolution.
+//! host's frame pacing and the render resolution.
 //!
 //! `Save` is the source of truth. [`apply`] pushes it into the sinks that live
-//! outside the model — the audio host, the host's frame loop and the scaled
-//! surface — at startup and after every change; [`apply_values`] does the same
-//! from raw values, for the one caller that has no game handle yet.
+//! outside the model — the audio host, the host's frame loop and whatever owns
+//! the render resolution — at startup and after every change; [`apply_values`]
+//! does the same from raw values, for the one caller that has no game handle
+//! yet.
 
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use mirui::core::model::ModelHandle;
 
@@ -17,16 +19,43 @@ use crate::surface::ResolutionHandle;
 /// Frame-rate caps the settings screen offers, in frames per second; 0 is
 /// uncapped.
 pub const FPS_CAPS: [u8; 3] = [0, 60, 120];
-/// Internal render heights the settings screen offers; index 0 follows the
-/// window. A `u8` cannot hold 720, so the save stores the index.
-pub const RENDER_HEIGHTS: [u16; 4] = [0, 720, 540, 360];
+
+/// How much of the window's resolution to render at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenderChoice {
+    /// The host's own default: the window's resolution on the web, the
+    /// display's logical resolution on a HiDPI desktop.
+    Window,
+    /// A share of the window's physical resolution, in percent. Fewer pixels
+    /// to rasterize, upscaled to the window.
+    Scale(u8),
+    /// A fixed internal height; the width follows the window's aspect. The
+    /// older presets, kept for saves that chose one.
+    Height(u16),
+}
+
+/// Render-resolution choices by save index. The first four keep the meaning
+/// older saves were written with; the percentages are new. A `u8` cannot hold
+/// 720, so the save stores the index.
+pub const RENDER_CHOICES: [RenderChoice; 6] = [
+    RenderChoice::Window,
+    RenderChoice::Height(720),
+    RenderChoice::Height(540),
+    RenderChoice::Height(360),
+    RenderChoice::Scale(75),
+    RenderChoice::Scale(50),
+];
+
+/// Whatever owns the render resolution: the scaled surface on the desktop,
+/// the canvas on the web.
+type RenderSink = Rc<dyn Fn(RenderChoice)>;
 
 thread_local! {
     static LEVELS: Cell<(u8, u8)> = const { Cell::new((100, 100)) };
     static SHAKE: Cell<bool> = const { Cell::new(true) };
     static FPS: Cell<u8> = const { Cell::new(0) };
     static RES: Cell<u8> = const { Cell::new(0) };
-    static SINK: RefCell<Option<ResolutionHandle>> = const { RefCell::new(None) };
+    static SINK: RefCell<Option<RenderSink>> = const { RefCell::new(None) };
 }
 
 /// Pushes the saved settings into every runtime sink. Call it at startup and
@@ -46,16 +75,13 @@ pub fn apply(game: &GameHandle) {
 /// [`apply`] from raw values, for a caller that has no game handle yet.
 pub fn apply_values(music: u8, sfx: u8, shake: bool, fps_cap: u8, render_res: u8) {
     let (music, sfx) = (music.min(100), sfx.min(100));
-    let render_res = render_res.min(RENDER_HEIGHTS.len() as u8 - 1);
+    let render_res = render_res.min(RENDER_CHOICES.len() as u8 - 1);
     LEVELS.with(|levels| levels.set((music, sfx)));
     SHAKE.with(|on| on.set(shake));
     FPS.with(|fps| fps.set(fps_cap));
     RES.with(|res| res.set(render_res));
     audio::set_volumes(music, sfx);
-    let sink = SINK.with(|sink| sink.borrow().clone());
-    if let Some(sink) = sink {
-        sink.request_height(RENDER_HEIGHTS[usize::from(render_res)]);
-    }
+    push(render_choice());
 }
 
 /// The music and sound-effect levels the audio host was last given.
@@ -78,21 +104,26 @@ pub fn render_res() -> u8 {
     RES.with(Cell::get)
 }
 
-/// The internal render height the index stands for; 0 follows the window.
-pub fn render_height() -> u16 {
-    RENDER_HEIGHTS[usize::from(render_res())]
+/// The render resolution the saved index stands for.
+pub fn render_choice() -> RenderChoice {
+    RENDER_CHOICES[usize::from(render_res())]
 }
 
 /// Hands the settings a way to reach the scaled surface the app owns.
 pub fn set_resolution_sink(sink: ResolutionHandle) {
-    SINK.with(|slot| *slot.borrow_mut() = Some(sink));
-    let height = render_height();
-    sink_request(height);
+    set_render_sink(move |choice| sink.request(choice));
 }
 
-fn sink_request(height: u16) {
+/// Hands the settings a way to reach whatever owns the render resolution: the
+/// scaled surface on the desktop, the canvas on the web.
+pub fn set_render_sink(sink: impl Fn(RenderChoice) + 'static) {
+    SINK.with(|slot| *slot.borrow_mut() = Some(Rc::new(sink)));
+    push(render_choice());
+}
+
+fn push(choice: RenderChoice) {
     let sink = SINK.with(|sink| sink.borrow().clone());
     if let Some(sink) = sink {
-        sink.request_height(height);
+        sink(choice);
     }
 }
