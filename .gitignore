@@ -1,5 +1,7 @@
 # Build output
 /target/
+# The wasm bundle wasm-bindgen writes next to index.html
+/web-dist/
 
 # Agent work copies (tools/mkagent.sh) and local verification output
 /.agents/

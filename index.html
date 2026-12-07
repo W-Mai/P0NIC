@@ -3,14 +3,14 @@
   Page shell for the wasm build. The game entry (`src/web.rs`) looks up
   <canvas id="mirui"> and drives frames from requestAnimationFrame.
 
-  Build the wasm bundle first, then serve this directory over HTTP:
+  Build the bundle into web-dist/ (it copies this file next to the generated
+  potato_bro.js and potato_bro_bg.wasm), then serve that directory over HTTP:
 
-    # option A — wasm-bindgen CLI (with the rustup toolchain's cargo:
-    # "$(rustup which cargo)" build --release --target wasm32-unknown-unknown)
-    cargo build --release --target wasm32-unknown-unknown
-    wasm-bindgen --target web --out-dir web-dist \
-        target/wasm32-unknown-unknown/release/potato_bro.wasm
-    # then copy this file next to potato_bro.js / potato_bro_bg.wasm
+    tools/build_web.sh
+    python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
+
+  `tools/web_smoke.py` walks the screens in headless Chrome and saves a
+  screenshot of each.
 
   Trunk needs a page that links the crate (`<link data-trunk rel="rust" />`)
   instead of the module script below: it injects its own loader, so this file
@@ -22,6 +22,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- No icon file to fetch: an empty data URL keeps the console clean. -->
+    <link rel="icon" href="data:," />
     <title>potato-bro</title>
     <style>
       html,
@@ -34,11 +36,36 @@
         display: block;
         width: 100vw;
         height: 100vh;
+        outline: none;
       }
     </style>
   </head>
   <body>
-    <canvas id="mirui"></canvas>
-    <script type="module" src="./potato_bro.js"></script>
+    <!--
+      The keyboard listeners live on the canvas itself, so it has to be
+      focusable and focused for keys to reach the game.
+    -->
+    <canvas id="mirui" tabindex="0"></canvas>
+    <!--
+      wasm-bindgen's `--target web` module only exports its initialiser, so the
+      page has to call it. A failure is printed over the canvas instead of
+      leaving a black page.
+    -->
+    <script type="module">
+      import init from "./potato_bro.js";
+      const canvas = document.getElementById("mirui");
+      canvas.addEventListener("pointerdown", () => canvas.focus());
+      init()
+        .then(() => canvas.focus())
+        .catch((error) => {
+          console.error(error);
+          const note = document.createElement("pre");
+          note.style.cssText =
+            "position:fixed;inset:0;margin:0;padding:24px;color:#f2c9c0;" +
+            "font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap";
+          note.textContent = `potato-bro failed to start:\n${error && error.stack ? error.stack : error}`;
+          document.body.append(note);
+        });
+    </script>
   </body>
 </html>

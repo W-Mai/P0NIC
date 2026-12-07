@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""Drive the web build in headless Chrome over the DevTools pipe.
+
+Loads the page, presses keys and saves a screenshot after each step. Prints
+the page's console messages and exceptions so a failure is visible.
+
+Build and serve the bundle first:
+
+    tools/build_web.sh
+    python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
+
+usage: tools/web_smoke.py <url> <out-prefix> [step ...]
+  step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | shot:<name>
+
+The default steps walk the title, character select, weapon select, arena and
+pause screens. Chrome runs on a throwaway profile under /tmp.
+"""
+import base64
+import fcntl
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+WIDTH, HEIGHT = 1280, 720
+
+
+def main() -> int:
+    url = sys.argv[1]
+    out_prefix = sys.argv[2]
+    steps = sys.argv[3:] or [
+        "wait:6",
+        "shot:title",
+        "key:Enter:Enter:13",
+        "wait:1.5",
+        "shot:charselect",
+        "key:Enter:Enter:13",
+        "wait:1.5",
+        "shot:weaponselect",
+        "key:Enter:Enter:13",
+        "wait:4",
+        "shot:arena",
+        "key:Escape:Escape:27",
+        "wait:1",
+        "shot:pause",
+    ]
+
+    # Chrome reads commands on fd 3 and writes events on fd 4. The child's
+    # subprocess machinery claims fd 3 for its own error pipe before preexec_fn
+    # runs, so every end is moved to a high descriptor first and only then
+    # wired onto 3 and 4.
+    def high(fd: int) -> int:
+        moved = fcntl.fcntl(fd, fcntl.F_DUPFD, 10)
+        os.close(fd)
+        return moved
+
+    to_child_r, to_child_w = (high(fd) for fd in os.pipe())
+    from_child_r, from_child_w = (high(fd) for fd in os.pipe())
+
+    def wire_fds() -> None:
+        os.dup2(to_child_r, 3)
+        os.dup2(from_child_w, 4)
+
+    chrome = subprocess.Popen(
+        [
+            CHROME,
+            "--headless=new",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--user-data-dir=/tmp/chrome-potato",
+            "--disable-gpu",
+            f"--window-size={WIDTH},{HEIGHT}",
+            "--remote-debugging-pipe",
+            "about:blank",
+        ],
+        # The dup2 in preexec_fn runs before subprocess closes the other
+        # descriptors, and 3 and 4 are not in any keep list, so closing has to
+        # stay off or Chrome would find its pipe closed.
+        close_fds=False,
+        preexec_fn=wire_fds,
+        stdout=subprocess.DEVNULL,
+        stderr=open("/tmp/chrome_smoke_err.log", "wb"),
+    )
+    os.close(to_child_r)
+    os.close(from_child_w)
+
+    buffer = b""
+    events: list[dict] = []
+
+    def read_message() -> dict:
+        nonlocal buffer
+        while b"\0" not in buffer:
+            chunk = os.read(from_child_r, 65536)
+            if not chunk:
+                raise EOFError("chrome closed the pipe")
+            buffer += chunk
+        raw, buffer = buffer.split(b"\0", 1)
+        return json.loads(raw)
+
+    next_id = 0
+
+    def send(method, params=None, session=None):
+        nonlocal next_id
+        next_id += 1
+        message: dict = {"id": next_id, "method": method}
+        if params is not None:
+            message["params"] = params
+        if session is not None:
+            message["sessionId"] = session
+        os.write(to_child_w, json.dumps(message).encode() + b"\0")
+        while True:
+            reply = read_message()
+            if reply.get("id") == next_id:
+                if "error" in reply:
+                    raise RuntimeError(f"{method}: {reply['error']}")
+                return reply.get("result", {})
+            events.append(reply)
+
+    def pump(seconds: float) -> None:
+        deadline = time.time() + seconds
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                return
+            ready, _, _ = select.select([from_child_r], [], [], remaining)
+            if not ready:
+                return
+            try:
+                events.append(read_message())
+            except EOFError:
+                return
+
+    def shot(name: str, session: str) -> None:
+        data = send("Page.captureScreenshot", {"format": "png"}, session)["data"]
+        path = f"{out_prefix}_{name}.png"
+        with open(path, "wb") as handle:
+            handle.write(base64.b64decode(data))
+        print(f"wrote {path} ({os.path.getsize(path)} bytes)")
+
+    def key(code: str, label: str, virtual_key: int, session: str) -> None:
+        for kind in ("rawKeyDown", "keyUp"):
+            send(
+                "Input.dispatchKeyEvent",
+                {
+                    "type": kind,
+                    "code": code,
+                    "key": label,
+                    "windowsVirtualKeyCode": virtual_key,
+                    "nativeVirtualKeyCode": virtual_key,
+                },
+                session,
+            )
+
+    try:
+        target = send("Target.createTarget", {"url": url})["targetId"]
+        session = send("Target.attachToTarget", {"targetId": target, "flatten": True})[
+            "sessionId"
+        ]
+        send("Page.enable", session=session)
+        send("Runtime.enable", session=session)
+        send("Log.enable", session=session)
+        send(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": WIDTH,
+                "height": HEIGHT,
+                "deviceScaleFactor": 1,
+                "mobile": False,
+            },
+            session,
+        )
+        send("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
+
+        for step in steps:
+            kind, _, rest = step.partition(":")
+            if kind == "wait":
+                pump(float(rest))
+            elif kind == "shot":
+                shot(rest, session)
+            elif kind == "key":
+                code, label, virtual_key = rest.split(":")
+                key(code, label, int(virtual_key), session)
+            else:
+                raise SystemExit(f"unknown step {step!r}")
+
+        pump(0.3)
+        send("Browser.close")
+    finally:
+        try:
+            chrome.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            chrome.kill()
+
+    problems = 0
+    for event in events:
+        method = event.get("method")
+        params = event.get("params", {})
+        if method == "Runtime.consoleAPICalled":
+            text = " ".join(
+                str(arg.get("value", arg.get("description", ""))) for arg in params["args"]
+            )
+            print(f"console.{params['type']}: {text[:400]}")
+            if params["type"] in ("error", "warning"):
+                problems += 1
+        elif method == "Runtime.exceptionThrown":
+            print(f"exception: {json.dumps(params['exceptionDetails'])[:600]}")
+            problems += 1
+        elif method == "Log.entryAdded":
+            entry = params["entry"]
+            print(f"log.{entry['level']}: {entry['text'][:400]}")
+            if entry["level"] == "error":
+                problems += 1
+    print(f"page problems: {problems}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
