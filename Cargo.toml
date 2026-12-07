@@ -13,12 +13,12 @@ sdl-audio = ["mirui/sdl-audio"]
 desktop = ["mirui/sdl", "sdl-audio"]
 
 [dependencies]
-mirui = { path = "../miru", features = ["std", "persistence", "audio"] }
-mirui-sprite-stack = { path = "../miru/extensions/sprite-stack" }
-mirx = { path = "../miru/mirx" }
+mirui = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b", features = ["std", "persistence", "audio"] }
+mirui-sprite-stack = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b" }
+mirx = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-mirui = { path = "../miru", features = ["web-canvas", "web-audio"] }
+mirui = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b", features = ["web-canvas", "web-audio"] }
 wasm-bindgen = "0.2.122"
 web-sys = { version = "0.3.99", features = ["Document", "Element", "Event", "HtmlCanvasElement", "Window"] }
 

@@ -441,6 +441,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 [[package]]
 name = "miril"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 dependencies = [
  "mirui-schema",
  "proc-macro2",
@@ -452,6 +453,7 @@ dependencies = [
 [[package]]
 name = "mirui"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 dependencies = [
  "block2",
  "critical-section",
@@ -491,6 +493,7 @@ dependencies = [
 [[package]]
 name = "mirui-macros"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 dependencies = [
  "miril",
  "mirui-schema",
@@ -503,10 +506,12 @@ dependencies = [
 [[package]]
 name = "mirui-schema"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 
 [[package]]
 name = "mirui-sprite-stack"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 dependencies = [
  "mirui",
  "mirui-sprite-stack-format",
@@ -516,6 +521,7 @@ dependencies = [
 [[package]]
 name = "mirui-sprite-stack-format"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 dependencies = [
  "mirx",
 ]
@@ -523,6 +529,7 @@ dependencies = [
 [[package]]
 name = "mirx"
 version = "0.59.0"
+source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
 dependencies = [
  "ttf-parser",
  "wide",
