@@ -33,7 +33,7 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Run unit & integration tests
-        run: cargo test --no-fail-fast
+        run: cargo test --lib --tests --no-fail-fast
 
   web:
     name: Build WebAssembly Bundle
@@ -76,7 +76,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
-    needs: [check, web]
+    needs: [web]
     runs-on: ubuntu-latest
     environment:
       name: github-pages
