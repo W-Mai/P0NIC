@@ -874,10 +874,14 @@ pub struct CardSlot {
     pub live: CardLive,
 }
 
-/// Marks a card's stage member.
+/// Marks a card's stage member, and the screen that put it there.
 #[component]
 struct CardMember {
     slot: u8,
+    /// Address of the resolver the member was spawned for. Screens share slot
+    /// numbers, so a member another screen left on a slot does not count as
+    /// this screen's model.
+    owner: usize,
 }
 
 /// What one card slot shows, read from the model every tick so a rerolled
@@ -1047,6 +1051,8 @@ struct Cards {
     glow: [Fixed; CARD_SLOTS],
     /// Slots that were mounted last tick, to notice a page turn.
     mounted: u32,
+    /// The screen that owns the model on each slot this tick.
+    member_resolvers: [Option<SlotEntry>; CARD_SLOTS],
     last_ms: u64,
 }
 
@@ -1060,6 +1066,7 @@ impl Cards {
             zoom: [Fixed::from_ratio(ZOOM_REST, 100); CARD_SLOTS],
             glow: [Fixed::ZERO; CARD_SLOTS],
             mounted: 0,
+            member_resolvers: [None; CARD_SLOTS],
             last_ms: 0,
         }
     }
@@ -1267,10 +1274,15 @@ fn reconcile_cards(
     });
 
     let mut present_mask = 0u32;
+    let mut owners: [Option<SlotEntry>; CARD_SLOTS] = [None; CARD_SLOTS];
     for (entity, member, _) in members {
         let slot = usize::from(member.slot);
-        if slot < CARD_SLOTS && mounted & (1 << slot) != 0 {
+        if slot < CARD_SLOTS
+            && mounted & (1 << slot) != 0
+            && member.owner == resolver_id(resolvers[slot])
+        {
             present_mask |= 1 << slot;
+            owners[slot] = resolvers[slot];
         } else {
             commands.despawn(entity);
         }
@@ -1279,8 +1291,12 @@ fn reconcile_cards(
         if mounted & (1 << slot) != 0 && present_mask & (1 << slot) == 0 {
             let stage = card_stage(slot as u8);
             let resolve = *resolve;
+            owners[slot] = resolve;
             commands.stage(&stage).spawn(
-                CardMember { slot: slot as u8 },
+                CardMember {
+                    slot: slot as u8,
+                    owner: resolver_id(resolve),
+                },
                 StackVisual::from_model(game, move |handle| {
                     handle.revision();
                     card_visual(handle, slot, resolve)
@@ -1288,6 +1304,27 @@ fn reconcile_cards(
             );
         }
     }
+    CARDS.with(|cards| cards.borrow_mut().member_resolvers = owners);
+}
+
+/// Which screen a resolver belongs to: its address, zero for the codex's
+/// page-positioned cards.
+fn resolver_id(resolve: Option<SlotEntry>) -> usize {
+    resolve.map_or(0, |resolve| resolve as usize)
+}
+
+/// The screen whose resolver owns the model mounted on a slot this tick, or
+/// `None` when the slot mounts nothing. Two screens that share a slot number
+/// answer with different resolvers.
+pub fn mounted_card_resolver(slot: u8) -> Option<SlotEntry> {
+    CARDS.with(|cards| {
+        cards
+            .borrow()
+            .member_resolvers
+            .get(usize::from(slot))
+            .copied()
+            .flatten()
+    })
 }
 
 /// How many card slots mount a model this tick.

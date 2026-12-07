@@ -12,7 +12,7 @@ use potato_bro::install;
 use potato_bro::model::{Autoplay, Cine};
 use potato_bro::sim::{AiState, Enemy};
 use potato_bro::ui::codex;
-use potato_bro::view::menu::mounted_cards;
+use potato_bro::view::menu::{mounted_card_resolver, mounted_cards};
 
 fn flush(_: &[u8], _area: PhysicalRect) {}
 
@@ -93,6 +93,59 @@ fn a_card_screen_mounts_one_model_per_card() {
     game.confirm();
     settle(&mut app);
     assert_eq!(mounted_cards(), 0, "the arena has no cards");
+}
+
+#[test]
+fn a_screen_takes_over_a_slot_another_screen_left_a_model_on() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::new(FramebufSurface::with_scale(
+        1280,
+        720,
+        Fixed::ONE,
+        flush as fn(&[u8], PhysicalRect),
+    ));
+    let game = install(&mut app);
+
+    // Character select, then weapon select: both fill slot 0, with different
+    // models. Every screen is laid out by its second visit, so nothing waits
+    // on a first layout to tell the two apart.
+    game.confirm();
+    settle(&mut app);
+    let heroes = mounted_card_resolver(0).expect("a hero model on slot 0");
+    game.confirm();
+    settle(&mut app);
+    let weapons = mounted_card_resolver(0).expect("a weapon model on slot 0");
+    assert!(
+        !std::ptr::fn_addr_eq(heroes, weapons),
+        "the weapon card kept the hero model"
+    );
+
+    // Back to the title, forward again: the weapon card still names weapons.
+    game.back();
+    settle(&mut app);
+    game.back();
+    settle(&mut app);
+    assert_eq!(mounted_cards(), 0, "the title screen has no cards");
+    assert!(mounted_card_resolver(0).is_none(), "slot 0 is empty");
+    game.confirm();
+    settle(&mut app);
+    assert!(
+        std::ptr::fn_addr_eq(
+            mounted_card_resolver(0).expect("a hero model again"),
+            heroes
+        ),
+        "the hero card kept the weapon model"
+    );
+    game.confirm();
+    settle(&mut app);
+    assert!(
+        std::ptr::fn_addr_eq(
+            mounted_card_resolver(0).expect("a weapon model again"),
+            weapons
+        ),
+        "the weapon card kept the hero model on the second visit"
+    );
 }
 
 #[test]

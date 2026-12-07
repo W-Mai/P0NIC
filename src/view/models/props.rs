@@ -23,7 +23,7 @@ use mirui_sprite_stack::{
 };
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, GLOW, GOLD, SLOTS, TRIM, dark_bank,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, GLOW, GOLD, SLOTS, TRIM, dark_bank,
     light_bank, outline_color, slots,
 };
 use super::sculpt::{
@@ -31,9 +31,7 @@ use super::sculpt::{
     ring as annulus, roof, voxel_model, window,
 };
 use super::{ModelKind, VoxelModel, model};
-use crate::data::{
-    CharacterId, EnemyId, ItemDef, ItemId, Palette, Stat, WeaponId, WeaponKind, WeaponTag,
-};
+use crate::data::{CharacterId, EnemyId, ItemDef, ItemId, Palette, Stat, WeaponId, WeaponLook};
 
 /// What a collection entry shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +64,9 @@ enum Shape {
     Bow,
     Staff,
     Orb,
+    Flame,
+    Shard,
+    Spark,
     Bomb,
     Ring,
     Stone,
@@ -84,29 +85,35 @@ enum Shape {
     Clock,
 }
 
-/// A weapon's silhouette, from its tag. Elemental tags float as orbs and
-/// explosives are bombs; a weapon with no shape tag falls back on its kind.
+/// A weapon's silhouette, from its look: what the weapon is, not the tag
+/// order. An elemental orb stays an orb even though it is cast from a staff.
 fn weapon_shape(def: &crate::data::WeaponDef) -> Shape {
-    let mut shape = None;
-    for tag in def.tags {
-        shape = match tag {
-            WeaponTag::Blade => Some(Shape::Sword),
-            WeaponTag::Blunt => Some(Shape::Hammer),
-            WeaponTag::Pierce => Some(Shape::Spear),
-            WeaponTag::Gun => Some(Shape::Gun),
-            WeaponTag::Bow => Some(Shape::Bow),
-            WeaponTag::Arcane => Some(Shape::Staff),
-            WeaponTag::Fire | WeaponTag::Ice | WeaponTag::Lightning => Some(Shape::Orb),
-            WeaponTag::Explosive => Some(Shape::Bomb),
-        };
-        if shape.is_some() {
-            break;
-        }
+    match def.look {
+        WeaponLook::SwiftClub
+        | WeaponLook::StoneClub
+        | WeaponLook::HeavyClub
+        | WeaponLook::FastClub
+        | WeaponLook::BurstClub => Shape::Hammer,
+        WeaponLook::SweepBlade
+        | WeaponLook::ComboBlade
+        | WeaponLook::GreatBlade
+        | WeaponLook::FireBlade
+        | WeaponLook::IceBlade
+        | WeaponLook::ShockBlade => Shape::Sword,
+        WeaponLook::ThrustSpear => Shape::Spear,
+        WeaponLook::ShortBow
+        | WeaponLook::LongBow
+        | WeaponLook::FireBow
+        | WeaponLook::IceBow
+        | WeaponLook::ShockBow
+        | WeaponLook::MultiBow => Shape::Bow,
+        WeaponLook::Pistol => Shape::Gun,
+        WeaponLook::FireOrb => Shape::Flame,
+        WeaponLook::IceOrb => Shape::Shard,
+        WeaponLook::ShockOrb => Shape::Spark,
+        WeaponLook::LightOrb => Shape::Orb,
+        WeaponLook::BurstShell => Shape::Bomb,
     }
-    shape.unwrap_or(match def.kind {
-        WeaponKind::Melee => Shape::Sword,
-        WeaponKind::Ranged => Shape::Orb,
-    })
 }
 
 /// An item's silhouette from everything the data actually says: its effect
@@ -173,7 +180,7 @@ fn item_shape(def: &ItemDef) -> Shape {
     }
     // Stable FNV-1a over both names and the effect discriminant: spread the
     // leftovers across every silhouette instead of one fallback gem.
-    const ALL: [Shape; 23] = [
+    const ALL: [Shape; 26] = [
         Shape::Sword,
         Shape::Hammer,
         Shape::Spear,
@@ -181,6 +188,9 @@ fn item_shape(def: &ItemDef) -> Shape {
         Shape::Bow,
         Shape::Staff,
         Shape::Orb,
+        Shape::Flame,
+        Shape::Shard,
+        Shape::Spark,
         Shape::Bomb,
         Shape::Ring,
         Shape::Stone,
@@ -220,6 +230,9 @@ fn shape_model(shape: Shape) -> &'static VoxelModel {
         Shape::Bow => &BOW,
         Shape::Staff => &STAFF,
         Shape::Orb => &ORB,
+        Shape::Flame => &FLAME,
+        Shape::Shard => &SHARD,
+        Shape::Spark => &SPARK,
         Shape::Bomb => &BOMB,
         Shape::Ring => &RING,
         Shape::Stone => &STONE,
@@ -462,28 +475,75 @@ const fn bow() -> Scratch {
     g
 }
 
+/// A staff: a shaft, a collar and the orb it carries. The stage is 32 layers
+/// tall, so the orb sits right on the collar.
 const fn staff() -> Scratch {
     let mut g = blank();
-    block(&mut g, [27, 27, 0], [28, 28, 18], TRIM);
-    block(&mut g, [24, 27, 19], [31, 28, 20], ACCENT);
-    blob(&mut g, [CX, CY, 45], [5, 5, 5], 2, GLOW);
+    block(&mut g, [26, 26, 0], [28, 28, 13], TRIM);
+    block(&mut g, [24, 24, 14], [31, 31, 15], ACCENT);
+    blob(&mut g, [CX, CY, 23], [8, 8, 7], 2, GLOW);
     g
 }
 
+/// A light orb: a sphere on a stand, its glow showing through the crown.
 const fn orb() -> Scratch {
     let mut g = blank();
     annulus(&mut g, [CX, CY], [6, 6], [10, 10], 1, 2, TRIM);
-    blob(&mut g, [CX, CY, 19], [11, 11, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 19], [6, 6, 6], 2, GLOW);
+    blob(&mut g, [CX, CY, 17], [11, 11, 11], 2, BODY);
+    blob(&mut g, [CX, CY, 23], [7, 7, 7], 2, GLOW);
     g
 }
 
+/// A fireball: a hot core breaking through the top, licking up to a tip.
+const fn flame() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 12], [12, 12, 11], 2, BODY);
+    blob(&mut g, [CX, CY, 18], [8, 8, 7], 2, EMBER);
+    blob(&mut g, [CX + 2, CY, 24], [5, 5, 6], 2, GLOW);
+    blob(&mut g, [CX - 3, CY + 1, 28], [3, 3, 3], 2, GLOW);
+    g
+}
+
+/// An ice shard: a stepped crystal with two splinters at its foot.
+const fn shard() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [24, 25, 0], [31, 30, 5], BODY_LO);
+    block(&mut g, [23, 24, 6], [32, 31, 12], BODY);
+    block(&mut g, [25, 25, 13], [30, 30, 20], BODY_HI);
+    block(&mut g, [26, 26, 21], [29, 29, 27], ACCENT_HI);
+    block(&mut g, [27, 27, 28], [28, 28, 31], GLOW);
+    block(&mut g, [34, 26, 0], [37, 29, 7], BODY);
+    block(&mut g, [35, 27, 8], [36, 28, 12], BODY_HI);
+    block(&mut g, [18, 27, 0], [20, 29, 5], BODY_LO);
+    block(&mut g, [19, 27, 6], [19, 29, 9], BODY);
+    g
+}
+
+/// A spark orb: a charged ball, its glow at the crown, and four short spikes
+/// dark against it, each tipped upward.
+const fn spark() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 14], [12, 12, 12], 2, BODY);
+    blob(&mut g, [CX, CY, 22], [7, 7, 6], 2, GLOW);
+    block(&mut g, [17, 27, 12], [22, 29, 14], TRIM);
+    block(&mut g, [34, 27, 12], [39, 29, 14], TRIM);
+    block(&mut g, [27, 17, 12], [29, 22, 14], TRIM);
+    block(&mut g, [27, 34, 12], [29, 39, 14], TRIM);
+    block(&mut g, [17, 27, 15], [19, 29, 19], GLOW);
+    block(&mut g, [37, 27, 15], [39, 29, 19], GLOW);
+    block(&mut g, [27, 17, 15], [29, 19, 19], GLOW);
+    block(&mut g, [27, 37, 15], [29, 39, 19], GLOW);
+    g
+}
+
+/// A bomb: a banded ball, a cap, a fuse and its spark.
 const fn bomb() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [CX, CY, 17], [11, 11, 11], 2, BODY);
-    block(&mut g, [24, 24, 10], [31, 31, 10], ACCENT);
-    block(&mut g, [27, 27, 15], [28, 28, 18], TRIM);
-    blob(&mut g, [CX, CY, 39], [3, 3, 3], 2, GLOW);
+    blob(&mut g, [CX, CY, 12], [11, 11, 11], 2, BODY);
+    annulus(&mut g, [CX, CY], [0, 0], [12, 12], 10, 11, ACCENT);
+    block(&mut g, [26, 26, 22], [29, 29, 24], TRIM);
+    block(&mut g, [27, 27, 25], [28, 28, 27], BONE);
+    blob(&mut g, [CX + 4, CY, 28], [4, 4, 3], 2, GLOW);
     g
 }
 
@@ -505,7 +565,7 @@ const fn ring_shape() -> Scratch {
         }
         z += 1;
     }
-    blob(&mut g, [CX, CY, 31], [4, 4, 4], 2, ACCENT);
+    blob(&mut g, [CX, CY, 17], [4, 4, 4], 2, ACCENT);
     g
 }
 
@@ -520,8 +580,8 @@ const fn stone() -> Scratch {
 const fn seed() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 13], [9, 9, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 26], [5, 5, 6], 2, BODY_HI);
-    block(&mut g, [29, 27, 24], [32, 28, 26], ACCENT);
+    blob(&mut g, [CX, CY, 24], [5, 5, 6], 2, BODY_HI);
+    block(&mut g, [29, 27, 22], [32, 28, 24], ACCENT);
     g
 }
 
@@ -537,19 +597,19 @@ const fn magnet() -> Scratch {
 
 const fn heart() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [50, CY, 32], [9, 7, 9], 2, BODY);
-    blob(&mut g, [62, CY, 32], [9, 7, 9], 2, BODY);
-    blob(&mut g, [CX, CY, 22], [11, 7, 11], 2, BODY);
-    blob(&mut g, [50, 53, 34], [4, 3, 4], 2, BODY_HI);
+    blob(&mut g, [50, CY, 19], [9, 7, 9], 2, BODY);
+    blob(&mut g, [62, CY, 19], [9, 7, 9], 2, BODY);
+    blob(&mut g, [CX, CY, 11], [11, 7, 11], 2, BODY);
+    blob(&mut g, [50, 53, 26], [4, 3, 3], 2, BODY_HI);
     g
 }
 
 const fn stamp() -> Scratch {
     let mut g = blank();
-    block(&mut g, [20, 24, 4], [35, 31, 9], BODY);
-    block(&mut g, [20, 24, 9], [35, 31, 9], BODY_HI);
-    block(&mut g, [27, 27, 10], [28, 28, 18], TRIM);
-    blob(&mut g, [CX, CY, 39], [5, 5, 5], 2, ACCENT);
+    block(&mut g, [20, 24, 0], [35, 31, 5], BODY);
+    block(&mut g, [20, 24, 5], [35, 31, 5], BODY_HI);
+    block(&mut g, [27, 27, 6], [28, 28, 14], TRIM);
+    blob(&mut g, [CX, CY, 19], [6, 6, 6], 2, ACCENT);
     g
 }
 
@@ -580,8 +640,8 @@ const fn coin() -> Scratch {
 const fn feather() -> Scratch {
     let mut g = blank();
     blob(&mut g, [50, CY, 12], [5, 4, 7], 2, BODY);
-    blob(&mut g, [54, CY, 20], [6, 4, 8], 2, BODY);
-    blob(&mut g, [58, CY, 28], [5, 4, 7], 2, BODY_HI);
+    blob(&mut g, [54, CY, 19], [6, 4, 8], 2, BODY);
+    blob(&mut g, [58, CY, 25], [5, 4, 6], 2, BODY_HI);
     block(&mut g, [26, 27, 2], [27, 28, 6], TRIM);
     g
 }
@@ -589,7 +649,7 @@ const fn feather() -> Scratch {
 const fn gem() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 13], [10, 10, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 27], [6, 6, 7], 2, BODY_HI);
+    blob(&mut g, [CX, CY, 23], [6, 6, 7], 2, BODY_HI);
     blob(&mut g, [CX, CY, 13], [5, 5, 5], 2, ACCENT);
     g
 }
@@ -598,21 +658,21 @@ const fn gem() -> Scratch {
 const fn cup() -> Scratch {
     let mut g = blank();
     block(&mut g, [22, 22, 0], [33, 33, 2], TRIM);
-    block(&mut g, [26, 26, 3], [29, 29, 8], TRIM);
-    blob(&mut g, [CX, CY, 27], [13, 13, 12], 4, BODY);
-    annulus(&mut g, [CX, CY], [10, 10], [14, 14], 19, 20, BODY_HI);
-    block(&mut g, [18, 27, 12], [21, 28, 17], ACCENT);
-    block(&mut g, [34, 27, 12], [37, 28, 17], ACCENT);
-    blob(&mut g, [CX, CY, 43], [4, 4, 4], 2, GLOW);
+    block(&mut g, [26, 26, 3], [29, 29, 7], TRIM);
+    blob(&mut g, [CX, CY, 16], [13, 13, 10], 4, BODY);
+    annulus(&mut g, [CX, CY], [10, 10], [14, 14], 18, 19, BODY_HI);
+    block(&mut g, [18, 27, 9], [21, 28, 14], ACCENT);
+    block(&mut g, [34, 27, 9], [37, 28, 14], ACCENT);
+    blob(&mut g, [CX, CY, 28], [4, 4, 3], 2, GLOW);
     g
 }
 
 /// The top trophy: the same bowl crowned with a cut gem instead of a star.
 const fn cup_gem() -> Scratch {
     let mut g = cup();
-    block(&mut g, [22, 22, 21], [33, 33, 24], EMPTY);
-    blob(&mut g, [CX, CY, 47], [8, 8, 8], 4, ACCENT);
-    blob(&mut g, [CX, CY, 47], [4, 4, 4], 2, ACCENT_HI);
+    block(&mut g, [22, 22, 25], [33, 33, 31], EMPTY);
+    blob(&mut g, [CX, CY, 26], [7, 7, 5], 4, ACCENT);
+    blob(&mut g, [CX, CY, 29], [4, 4, 2], 2, ACCENT_HI);
     g
 }
 
@@ -685,6 +745,9 @@ voxel_model!(GUN, gun(), 256, slots(UNKNOWN));
 voxel_model!(BOW, bow(), 256, slots(UNKNOWN));
 voxel_model!(STAFF, staff(), 256, slots(UNKNOWN));
 voxel_model!(ORB, orb(), 256, slots(UNKNOWN));
+voxel_model!(FLAME, flame(), 256, slots(UNKNOWN));
+voxel_model!(SHARD, shard(), 256, slots(UNKNOWN));
+voxel_model!(SPARK, spark(), 256, slots(UNKNOWN));
 voxel_model!(BOMB, bomb(), 256, slots(UNKNOWN));
 voxel_model!(RING, ring_shape(), 256, slots(UNKNOWN));
 voxel_model!(STONE, stone(), 256, slots(UNKNOWN));
@@ -769,25 +832,50 @@ mod tests {
         }
     }
 
-    /// The weapon tags pick the silhouettes the codex promises.
+    /// The look picks the silhouette: the four elemental orbs are four
+    /// different models, not one staff.
     #[test]
-    fn weapon_tags_pick_their_silhouette() {
+    fn weapon_looks_pick_their_silhouette() {
         for id in WeaponId::ALL {
             let def = id.def();
             let shape = weapon_shape(def);
-            let expected = match def.tags.first() {
-                Some(WeaponTag::Blade) => Shape::Sword,
-                Some(WeaponTag::Blunt) => Shape::Hammer,
-                Some(WeaponTag::Pierce) => Shape::Spear,
-                Some(WeaponTag::Gun) => Shape::Gun,
-                Some(WeaponTag::Bow) => Shape::Bow,
-                Some(WeaponTag::Arcane) => Shape::Staff,
-                Some(WeaponTag::Fire | WeaponTag::Ice | WeaponTag::Lightning) => Shape::Orb,
-                Some(WeaponTag::Explosive) => Shape::Bomb,
-                None => Shape::Sword,
+            let expected = match def.look {
+                WeaponLook::SwiftClub
+                | WeaponLook::StoneClub
+                | WeaponLook::HeavyClub
+                | WeaponLook::FastClub
+                | WeaponLook::BurstClub => Shape::Hammer,
+                WeaponLook::SweepBlade
+                | WeaponLook::ComboBlade
+                | WeaponLook::GreatBlade
+                | WeaponLook::FireBlade
+                | WeaponLook::IceBlade
+                | WeaponLook::ShockBlade => Shape::Sword,
+                WeaponLook::ThrustSpear => Shape::Spear,
+                WeaponLook::ShortBow
+                | WeaponLook::LongBow
+                | WeaponLook::FireBow
+                | WeaponLook::IceBow
+                | WeaponLook::ShockBow
+                | WeaponLook::MultiBow => Shape::Bow,
+                WeaponLook::Pistol => Shape::Gun,
+                WeaponLook::FireOrb => Shape::Flame,
+                WeaponLook::IceOrb => Shape::Shard,
+                WeaponLook::ShockOrb => Shape::Spark,
+                WeaponLook::LightOrb => Shape::Orb,
+                WeaponLook::BurstShell => Shape::Bomb,
             };
             assert_eq!(shape, expected, "{id:?}");
         }
+        let orbs = [
+            WeaponId::LightOrb,
+            WeaponId::Fireball,
+            WeaponId::IceShard,
+            WeaponId::SparkOrb,
+        ];
+        let shapes: std::collections::HashSet<Shape> =
+            orbs.iter().map(|id| weapon_shape(id.def())).collect();
+        assert_eq!(shapes.len(), orbs.len(), "one silhouette per element");
     }
 
     /// Items name their own shape; the catalogue must not fall back to one gem.

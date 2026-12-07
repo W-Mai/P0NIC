@@ -53,7 +53,7 @@ const RESULTS_ITEMS: [(ItemId, u8); 20] = [
 
 const SIZES: [(u16, u16); 2] = [(1280, 720), (400, 225)];
 const LANGS: [Lang; 2] = [Lang::Zh, Lang::En];
-const SCENES: [&str; 49] = [
+const SCENES: [&str; 51] = [
     "title",
     "settings",
     "title_records",
@@ -74,6 +74,8 @@ const SCENES: [&str; 49] = [
     "charselect_locked",
     "weaponselect",
     "weaponselect_alt",
+    "weaponselect_mage",
+    "weaponselect_after_chars",
     "arena",
     "ranger",
     "ranger_tp",
@@ -399,6 +401,48 @@ fn drive<B: Surface, F: RendererFactory<B>>(
             game.update(|state| state.set_meta(unlocked_meta()));
             game.confirm();
             game.select_character(CharacterId::Hunter);
+            game.confirm();
+        }
+        "weaponselect_mage" => {
+            game.update(|state| state.set_meta(unlocked_meta()));
+            game.confirm();
+            game.select_character(CharacterId::Mage);
+            game.confirm();
+        }
+        "weaponselect_after_chars" => {
+            // Walk the menus the way a player does: character select, weapon
+            // select, back to the title, forward again. Every card screen is
+            // laid out by the second visit, so a screen that mounts a slot
+            // another screen already holds must swap the model rather than
+            // keep it.
+            game.update(|state| state.set_meta(unlocked_meta()));
+            game.confirm();
+            for _ in 0..30 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.select_character(CharacterId::Mage);
+            game.confirm();
+            for _ in 0..20 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.back();
+            for _ in 0..10 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.back();
+            for _ in 0..10 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.confirm();
+            for _ in 0..20 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+            game.select_character(CharacterId::Mage);
             game.confirm();
         }
         "arena" => {
