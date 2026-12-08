@@ -206,6 +206,10 @@ pub enum ContextPrompt {
         floor: u8,
         lap: u8,
     },
+    GlitchRift {
+        can_nasdaq: bool,
+        can_void_404: bool,
+    },
 }
 
 /// Plain read-only HUD mirror of the simulation.
@@ -253,6 +257,7 @@ pub struct HudView {
     pub boss_staggered: bool,
     /// True when the live boss is the 100% Tech Debt Overflow Debt Collector.
     pub boss_is_collector: bool,
+    pub boss_role: crate::sim::BossRole,
     pub enemy_count: u32,
     pub kills: u32,
 }
@@ -298,6 +303,7 @@ impl Default for HudView {
             boss_posture_pct: 0,
             boss_staggered: false,
             boss_is_collector: false,
+            boss_role: crate::sim::BossRole::Standard,
             enemy_count: 0,
             kills: 0,
         }
@@ -1716,6 +1722,18 @@ impl Game {
             ContextPrompt::Pedestal { .. } => self.sim.interact_nearest_pedestal(false),
             ContextPrompt::VaultGate { .. } => self.sim.open_vault_pay(),
             ContextPrompt::Elevator { .. } => self.sim.take_tower_elevator(false),
+            ContextPrompt::GlitchRift {
+                can_nasdaq,
+                can_void_404,
+            } => {
+                if can_nasdaq {
+                    self.sim.enter_hidden_floor(false)
+                } else if can_void_404 {
+                    self.sim.enter_hidden_floor(true)
+                } else {
+                    false
+                }
+            }
             ContextPrompt::None => false,
         };
         if ok {
@@ -1738,6 +1756,9 @@ impl Game {
             ContextPrompt::Elevator { floor, .. } if floor >= 4 => {
                 self.sim.take_tower_elevator(true)
             }
+            ContextPrompt::GlitchRift {
+                can_void_404: true, ..
+            } => self.sim.enter_hidden_floor(true),
             _ => false,
         };
         if ok {
@@ -2351,6 +2372,11 @@ impl Game {
                     can_afford: player.materials >= pay_cost,
                     can_debt: self.sim.debt.pct < 100,
                 }
+            } else if self.sim.near_glitch_rift() {
+                ContextPrompt::GlitchRift {
+                    can_nasdaq: self.sim.tower.can_enter_nasdaq_5f,
+                    can_void_404: self.sim.tower.can_enter_void_404,
+                }
             } else if self.sim.near_elevator() {
                 ContextPrompt::Elevator {
                     floor: self.sim.tower.floor,
@@ -2417,6 +2443,9 @@ impl Game {
             boss_staggered: boss.is_some_and(|b| b.stagger_timer > Fixed::ZERO),
             boss_is_collector: boss
                 .is_some_and(|b| b.boss_role == crate::sim::BossRole::DebtCollector),
+            boss_role: boss
+                .map(|b| b.boss_role)
+                .unwrap_or(crate::sim::BossRole::Standard),
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.sim.kills,
         };

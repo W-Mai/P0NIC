@@ -617,6 +617,34 @@ fn boss_arena_fx(
                 Color::rgba(78, 196, 255, 225),
                 Fixed::from_int(3),
             );
+        } else if e.boss_role == BossRole::NasdaqBehemoth {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(13, 10),
+                Color::rgba(255, 206, 62, 240),
+                Fixed::from_int(4),
+            );
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(15, 10),
+                Color::rgba(244, 68, 72, 185),
+                Fixed::from_int(2),
+            );
+        } else if e.boss_role == BossRole::Undefined404 {
+            // Horizontal chromatic red/cyan glitch dispersion rings!
+            let jx = Fixed::from_int(((e.anim * 18).to_int() % 11) - 5);
+            p.soft_ring(
+                Point::new(c.x - jx, c.y),
+                r * Fixed::from_ratio(13, 10),
+                Color::rgba(248, 58, 168, 230),
+                Fixed::from_int(3),
+            );
+            p.soft_ring(
+                Point::new(c.x + jx, c.y),
+                r * Fixed::from_ratio(13, 10),
+                Color::rgba(64, 244, 255, 230),
+                Fixed::from_int(3),
+            );
         }
         if e.stagger_timer > Fixed::ZERO {
             p.soft_ring(

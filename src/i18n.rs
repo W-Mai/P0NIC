@@ -540,3 +540,10 @@ pub const XFORM_REAPER_DESC: Phrase = Phrase::new(
     "+8% Damage per 50 coins + -25% Debt accrual",
     "每50摸鱼币+8%伤害 + 挂账技术债涨幅-25%",
 );
+
+// Hidden endgame floors & secret bosses (5F Nasdaq Bell Tower / 404 Undefined Void).
+pub const NASDAQ_BEHEMOTH: Phrase = Phrase::new("Valuation Behemoth", "估值泡沫巨兽");
+pub const UNDEFINED_404: Phrase = Phrase::new("404 Undefined Behavior", "404 未定义行为");
+pub const CTX_RIFT_TITLE: Phrase = Phrase::new("Hidden Floor Rift", "隐藏楼层裂隙");
+pub const CTX_RIFT_NASDAQ: Phrase = Phrase::new("5F Nasdaq Tower [G]", "5F 纳斯达克塔 [G]");
+pub const CTX_RIFT_VOID: Phrase = Phrase::new("404 Undefined Void [H]", "404 未定义虚空 [H]");

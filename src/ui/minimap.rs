@@ -151,10 +151,15 @@ pub fn paint_minimap(
 }
 
 fn floor_badge(floor: u8, lap: u8) -> String {
-    if lap > 0 {
-        format!("L{lap} · {floor}F")
+    let tag = if floor >= 6 {
+        "404".to_string()
     } else {
         format!("{floor}F")
+    };
+    if lap > 0 {
+        format!("L{lap} · {tag}")
+    } else {
+        tag
     }
 }
 

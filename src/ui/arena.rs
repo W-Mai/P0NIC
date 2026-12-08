@@ -75,6 +75,18 @@ fn banner_alpha(elapsed: u64) -> u8 {
 /// The opening banner's wording, per language.
 fn wave_banner_text(lang: crate::i18n::Lang, wave: u32, tower: bool, floor: u8, lap: u8) -> String {
     if tower {
+        if floor >= 6 {
+            return match lang {
+                crate::i18n::Lang::Zh => "404 未定义虚空层".to_string(),
+                crate::i18n::Lang::En => "Floor 404 · Undefined Void".to_string(),
+            };
+        }
+        if floor == 5 {
+            return match lang {
+                crate::i18n::Lang::Zh => "5F · 纳斯达克敲钟塔".to_string(),
+                crate::i18n::Lang::En => "5F · Nasdaq Bell Tower".to_string(),
+            };
+        }
         return match (lang, lap > 0) {
             (crate::i18n::Lang::Zh, true) => format!("二周目 L{lap} · 第 {floor} 层"),
             (crate::i18n::Lang::Zh, false) => format!("大厂爬塔 · 第 {floor} 层"),
@@ -477,10 +489,17 @@ fn run_state(game: model!(Game)) -> Entity {
                         if game.hud().tower_active {
                             if game.hud().tower_lockdown_secs > 0 {
                                 format!("{}s", game.hud().tower_lockdown_secs)
-                            } else if game.hud().tower_lap > 0 {
-                                format!("L{}·{}F", game.hud().tower_lap, game.hud().tower_floor)
                             } else {
-                                format!("{}F", game.hud().tower_floor)
+                                let fl = if game.hud().tower_floor >= 6 {
+                                    "404".to_string()
+                                } else {
+                                    format!("{}F", game.hud().tower_floor)
+                                };
+                                if game.hud().tower_lap > 0 {
+                                    format!("L{}·{fl}", game.hud().tower_lap)
+                                } else {
+                                    fl
+                                }
                             }
                         } else {
                             format!(
@@ -606,10 +625,11 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             },
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${
-                                if game.hud().boss_is_collector {
-                                    i18n::DEBT_COLLECTOR
-                                } else {
-                                    boss_name(&game)
+                                match game.hud().boss_role {
+                                    crate::sim::BossRole::DebtCollector => i18n::DEBT_COLLECTOR,
+                                    crate::sim::BossRole::NasdaqBehemoth => i18n::NASDAQ_BEHEMOTH,
+                                    crate::sim::BossRole::Undefined404 => i18n::UNDEFINED_404,
+                                    _ => boss_name(&game),
                                 }
                             },
                             capacity: 32
@@ -1552,6 +1572,7 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         },
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_TITLE,
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
+        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
         ContextPrompt::None => Phrase::new("", ""),
     }
 }
@@ -1569,6 +1590,10 @@ fn context_primary_label(prompt: ContextPrompt) -> String {
             i18n::CTX_ELEV_CLOCKOUT.get().to_string()
         }
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_NEXT.get().to_string(),
+        ContextPrompt::GlitchRift { can_nasdaq, .. } if can_nasdaq => {
+            i18n::CTX_RIFT_NASDAQ.get().to_string()
+        }
+        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::None => String::new(),
     }
 }
@@ -1580,6 +1605,7 @@ fn context_secondary_label(prompt: ContextPrompt) -> String {
         }
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_DEBT.get().to_string(),
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_LAP.get().to_string(),
+        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::None => String::new(),
     }
 }
@@ -1589,6 +1615,10 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
         ContextPrompt::Pedestal { can_debt, .. } => can_debt,
         ContextPrompt::VaultGate { can_debt, .. } => can_debt,
         ContextPrompt::Elevator { floor, .. } => floor >= 4,
+        ContextPrompt::GlitchRift {
+            can_nasdaq,
+            can_void_404,
+        } => can_nasdaq && can_void_404,
         ContextPrompt::None => false,
     }
 }

@@ -316,7 +316,25 @@ fn tower_floor_overlay(
                     p.quad([q0, q1, q2, q3], Color::rgba(10, 12, 22, 232));
                 }
                 TileKind::Floor | TileKind::DoorOpen => {
-                    // Subtle room-themed floor tint so every zone reads immediately.
+                    // Per-floor atmosphere tint + room-themed floor tint so 1F..4F + 5F + 404 read distinctly!
+                    let floor_ambient = match tower.floor {
+                        1 => None,
+                        2 => Some(Color::rgba(52, 168, 132, 32)),
+                        3 => Some(Color::rgba(112, 68, 178, 38)),
+                        4 => Some(Color::rgba(178, 132, 54, 34)),
+                        5 => Some(Color::rgba(228, 72, 46, 52)),
+                        _ => {
+                            let glitch = ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(5);
+                            Some(if glitch {
+                                Color::rgba(218, 62, 245, 78)
+                            } else {
+                                Color::rgba(42, 212, 238, 42)
+                            })
+                        }
+                    };
+                    if let Some(amb) = floor_ambient {
+                        p.quad([q0, q1, q2, q3], amb);
+                    }
                     let room_tint = tower
                         .rooms
                         .iter()
