@@ -87,6 +87,12 @@ impl Sim {
                 accel: Fixed::ZERO,
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
+                ast: super::synergy::AstFlags::EMPTY,
+                slot: 0,
+                recurse_depth: 0,
+                bounce_left: 0,
+                orbit_timer: Fixed::ZERO,
+                orbit_angle: Fixed::ZERO,
             });
         }
     }
@@ -191,10 +197,24 @@ impl Sim {
             && self.wave_time >= Fixed::from_int(10)
         {
             self.dropdb_done = true;
-            for e in &mut self.enemies {
-                e.hp = Fixed::ZERO;
+            // Wipe non-boss enemies; against bosses, chunk 25% max HP instead of instant delete.
+            for i in 0..self.enemies.len() {
+                if !self.enemies[i].alive {
+                    continue;
+                }
+                if self.enemies[i].kind.def().boss {
+                    let chunk = self.enemies[i].max_hp * Fixed::from_ratio(1, 4);
+                    self.apply_direct_damage(i, chunk, true, None);
+                } else {
+                    self.enemies[i].hp = Fixed::ZERO;
+                }
             }
             self.player.materials /= 2;
+            // DropDb 2.0 synergy: wiping the database also wipes 50% of current Tech Debt!
+            let debt_cut = self.debt.pct / 2;
+            if debt_cut > 0 {
+                self.reduce_tech_debt(debt_cut);
+            }
             self.emit(SimEvent::Explosion {
                 x: px,
                 y: py,
@@ -286,7 +306,9 @@ impl Sim {
 
     pub(crate) fn meme_on_wave_end(&mut self) {
         if self.has_effect(ItemEffect::CyberRecon) {
-            self.perm_damage = (self.perm_damage + self.player.materials / 10).min(200);
+            // 2.0 synergy: zero-debt clean architecture doubles CyberRecon permanent damage!
+            let div = if self.debt.pct == 0 { 5 } else { 10 };
+            self.perm_damage = (self.perm_damage + self.player.materials / div).min(200);
         }
     }
 

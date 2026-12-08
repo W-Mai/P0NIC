@@ -245,6 +245,12 @@ impl Sim {
                 accel: c.accel,
                 sway: c.sway,
                 delay: c.delay,
+                ast: super::synergy::AstFlags::EMPTY,
+                slot: 0,
+                recurse_depth: 0,
+                bounce_left: 0,
+                orbit_timer: Fixed::ZERO,
+                orbit_angle: Fixed::ZERO,
             });
         }
     }
@@ -311,20 +317,44 @@ impl Sim {
     }
 
     /// Player danmaku weapon fire.
-    pub(crate) fn fire_pattern(
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn fire_pattern_in_slot(
         &mut self,
         pattern: u8,
         id: WeaponId,
         tier: u8,
+        rslot: usize,
         aim: Fixed,
         px: Fixed,
         py: Fixed,
     ) {
         let def = id.def();
-        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)];
-        let (dmg, _crit) = self.compute_hit(base, crate::data::WeaponKind::Ranged, def.crit_mult);
+        let spec = self.compiled_ring[rslot.min(super::MAX_WEAPONS - 1)];
+        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)] * spec.dmg_mult;
+        let (dmg, crit) =
+            self.compute_hit_for_slot(base, crate::data::WeaponKind::Ranged, def.crit_mult, rslot);
         let buf = self.pattern_buf(pattern, aim, px, py);
+        let start = self.projectiles.len();
         self.emit_danmaku(&buf, px, py, true, dmg, Some(id));
+        for p in &mut self.projectiles[start..] {
+            p.crit = crit;
+            p.ast = spec.flags;
+            p.slot = rslot as u8;
+            p.recurse_depth = spec.recurse_depth;
+            p.bounce_left = spec.bounce_left;
+            p.life = p.life * spec.life_mult;
+            if spec
+                .flags
+                .contains(super::synergy::AstFlags::HOT_RELOAD_RAY)
+            {
+                p.pierce_left = p.pierce_left.max(4);
+            }
+            if spec.flags.contains(super::synergy::AstFlags::ORBITAL_LOCK) {
+                p.orbit_timer = Fixed::from_int(2);
+                p.orbit_angle = Fixed::atan2(p.vy, p.vx);
+            }
+        }
+        self.check_oom_fusion();
     }
 
     /// Boss spell card: pick the card whose HP threshold is crossed, fire it.

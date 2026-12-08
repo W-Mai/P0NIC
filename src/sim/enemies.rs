@@ -717,6 +717,32 @@ impl Sim {
                     self.drop_loot(kind, x, y, elite);
                 }
                 self.meme_on_kill(x, y);
+                // P0NIC 2.0 kill hooks: active charge, Hotfix Macro refill on elites/bosses,
+                // ring Kill signal, BOUNTY_KILL, and GC_SINGULARITY black hole.
+                self.active.charge_kills = self.active.charge_kills.saturating_add(1);
+                if self.active.charge_kills >= 6 {
+                    self.active.charge_kills = 0;
+                    self.gain_active_charge(1);
+                }
+                if (elite || def.boss) && self.active.macro_slot.is_none() {
+                    let pick = self.rng.below(crate::data::HotfixMacroId::COUNT as u32) as usize;
+                    self.active.macro_slot = Some(crate::data::HotfixMacroId::ALL[pick]);
+                }
+                let kslot = usize::from(self.last_hit_slot).min(super::MAX_WEAPONS - 1);
+                let kspec = self.compiled_ring[kslot];
+                if kspec.flags.contains(super::synergy::AstFlags::BOUNTY_KILL) {
+                    self.player.materials += 2;
+                    self.add_shield(Fixed::from_int(2));
+                }
+                if kspec
+                    .flags
+                    .contains(super::synergy::AstFlags::GC_SINGULARITY)
+                {
+                    self.spawn_black_hole(x, y, Fixed::from_int(18));
+                }
+                if elite || def.boss || kspec.event_loop_kill_back {
+                    self.emit_ring_signal(kslot, super::synergy::SignalKind::Kill);
+                }
                 self.meta.record_enemy_kill(kind, def.boss);
                 if def.behavior == EnemyBehavior::Splitter && radius > Fixed::from_int(10) {
                     for _ in 0..2 {

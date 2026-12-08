@@ -3,6 +3,7 @@
 use mirui::types::Fixed;
 
 use super::enemies::AiState;
+use super::synergy::{AstFlags, SignalKind};
 use super::{ARENA_H, ARENA_W, Sim, SimEvent, dist};
 use crate::data::WeaponId;
 
@@ -44,6 +45,10 @@ pub enum ProjStyle {
     BigOrb,
     Laser,
     CurveLaser,
+    // --- P0NIC 2.0 synergy styles ---
+    OomSupernova,
+    MiniCat,
+    ReflectedBolt,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,6 +82,18 @@ pub struct Projectile {
     pub sway: Fixed,
     /// Hold time before the bullet starts moving (delayed burst).
     pub delay: Fixed,
+    /// P0NIC 2.0 Attack Synergy AST modifier flags.
+    pub ast: AstFlags,
+    /// Origin clockwise ring slot `0..MAX_WEAPONS` for signal emission.
+    pub slot: u8,
+    /// Remaining recursive split depth (max 2).
+    pub recurse_depth: u8,
+    /// Remaining wall/obstacle bounces.
+    pub bounce_left: u8,
+    /// Remaining orbital-lock time around the hero (`ORBITAL_LOCK`).
+    pub orbit_timer: Fixed,
+    /// Current orbital angle around the hero.
+    pub orbit_angle: Fixed,
 }
 
 impl Sim {
@@ -100,8 +117,80 @@ impl Sim {
                 self.projectiles[i].vy = vy0 / sp * ns;
             }
             let (vx, vy) = (self.projectiles[i].vx, self.projectiles[i].vy);
-            self.projectiles[i].x += vx * dt;
-            self.projectiles[i].y += vy * dt;
+            // Orbital-lock shots circle the player first, then sling outward along tangent.
+            if self.projectiles[i].from_player && self.projectiles[i].orbit_timer > Fixed::ZERO {
+                self.projectiles[i].orbit_timer =
+                    (self.projectiles[i].orbit_timer - dt).max(Fixed::ZERO);
+                self.projectiles[i].orbit_angle += Fixed::from_int(5) * dt;
+                let a = self.projectiles[i].orbit_angle;
+                let orbit_r = Fixed::from_int(56);
+                self.projectiles[i].x = px + Fixed::cos_rad(a) * orbit_r;
+                self.projectiles[i].y = py + Fixed::sin_rad(a) * orbit_r;
+                if self.projectiles[i].orbit_timer <= Fixed::ZERO {
+                    let sp = (vx * vx + vy * vy).sqrt().max(Fixed::from_int(380));
+                    let tangent = a + Fixed::PI * Fixed::HALF;
+                    self.projectiles[i].vx = Fixed::cos_rad(tangent) * sp;
+                    self.projectiles[i].vy = Fixed::sin_rad(tangent) * sp;
+                }
+            } else {
+                // Homing steering (OOM Supernova, MiniCat, ReflectedBolt, HOMING AST).
+                if self.projectiles[i].from_player
+                    && self.projectiles[i].ast.contains(AstFlags::HOMING)
+                {
+                    let (cx, cy) = (self.projectiles[i].x, self.projectiles[i].y);
+                    let target = if self.projectiles[i].style == ProjStyle::OomSupernova {
+                        self.max_hp_enemy(cx, cy, Fixed::from_int(900))
+                    } else {
+                        self.nearest_enemy(cx, cy, Fixed::from_int(420))
+                    };
+                    if let Some(ti) = target {
+                        let desired =
+                            Fixed::atan2(self.enemies[ti].y - cy, self.enemies[ti].x - cx);
+                        let sp = (vx * vx + vy * vy).sqrt().max(Fixed::from_int(160));
+                        let turn = Fixed::from_ratio(18, 100);
+                        let nx = vx * (Fixed::ONE - turn) + Fixed::cos_rad(desired) * sp * turn;
+                        let ny = vy * (Fixed::ONE - turn) + Fixed::sin_rad(desired) * sp * turn;
+                        self.projectiles[i].vx = nx;
+                        self.projectiles[i].vy = ny;
+                    }
+                }
+                let (vx2, vy2) = (self.projectiles[i].vx, self.projectiles[i].vy);
+                self.projectiles[i].x += vx2 * dt;
+                self.projectiles[i].y += vy2 * dt;
+            }
+            // Wall bounce for `WALL_BOUNCE` / `MEMORY_LEAK` player shots.
+            if self.projectiles[i].from_player && self.projectiles[i].bounce_left > 0 {
+                let mut bounced = false;
+                if self.projectiles[i].x < Fixed::from_int(16)
+                    && self.projectiles[i].vx < Fixed::ZERO
+                {
+                    self.projectiles[i].x = Fixed::from_int(16);
+                    self.projectiles[i].vx = -self.projectiles[i].vx;
+                    bounced = true;
+                } else if self.projectiles[i].x > ARENA_W - Fixed::from_int(16)
+                    && self.projectiles[i].vx > Fixed::ZERO
+                {
+                    self.projectiles[i].x = ARENA_W - Fixed::from_int(16);
+                    self.projectiles[i].vx = -self.projectiles[i].vx;
+                    bounced = true;
+                }
+                if self.projectiles[i].y < Fixed::from_int(16)
+                    && self.projectiles[i].vy < Fixed::ZERO
+                {
+                    self.projectiles[i].y = Fixed::from_int(16);
+                    self.projectiles[i].vy = -self.projectiles[i].vy;
+                    bounced = true;
+                } else if self.projectiles[i].y > ARENA_H - Fixed::from_int(16)
+                    && self.projectiles[i].vy > Fixed::ZERO
+                {
+                    self.projectiles[i].y = ARENA_H - Fixed::from_int(16);
+                    self.projectiles[i].vy = -self.projectiles[i].vy;
+                    bounced = true;
+                }
+                if bounced && !self.projectiles[i].ast.contains(AstFlags::MEMORY_LEAK) {
+                    self.projectiles[i].bounce_left -= 1;
+                }
+            }
             // Sine-wave bullets sway perpendicular to travel.
             if self.projectiles[i].sway != Fixed::ZERO {
                 let sp = (vx * vx + vy * vy).sqrt().max(Fixed::ONE);
@@ -110,7 +199,14 @@ impl Sim {
                 self.projectiles[i].x += -vy / sp * s;
                 self.projectiles[i].y += vx / sp * s;
             }
-            self.projectiles[i].life -= dt;
+            // During Just Dodge hitstop, enemy bullets decay slower to stay readable.
+            let proj_dt =
+                if !self.projectiles[i].from_player && self.active.hitstop_timer > Fixed::ZERO {
+                    dt * Fixed::from_ratio(15, 100)
+                } else {
+                    dt
+                };
+            self.projectiles[i].life -= proj_dt;
             let (x, y, radius, life) = (
                 self.projectiles[i].x,
                 self.projectiles[i].y,
@@ -124,10 +220,14 @@ impl Sim {
             if life <= Fixed::ZERO || out {
                 let from_player = self.projectiles[i].from_player;
                 let explosion = self.projectiles[i].explosion;
+                let ast = self.projectiles[i].ast;
+                let damage = self.projectiles[i].damage;
+                let weapon = self.projectiles[i].weapon;
                 if from_player && explosion > Fixed::ZERO {
-                    let damage = self.projectiles[i].damage;
-                    let weapon = self.projectiles[i].weapon;
                     self.explode(x, y, explosion, damage * Fixed::from_ratio(3, 5), weapon);
+                }
+                if from_player && ast.contains(AstFlags::GC_SINGULARITY) {
+                    self.spawn_black_hole(x, y, damage);
                 }
                 self.projectiles.swap_remove(i);
                 continue;
@@ -143,6 +243,8 @@ impl Sim {
                 let chain = self.projectiles[i].chain;
                 let explosion = self.projectiles[i].explosion;
                 let last_hit = self.projectiles[i].last_hit;
+                let ast = self.projectiles[i].ast;
+                let rslot = usize::from(self.projectiles[i].slot);
                 for j in 0..self.enemies.len() {
                     if !self.enemies[j].alive || self.enemies[j].state == AiState::Burrowed {
                         continue;
@@ -153,6 +255,7 @@ impl Sim {
                     }
                     let er = self.enemies[j].radius;
                     if dist(x, y, self.enemies[j].x, self.enemies[j].y) <= radius + er {
+                        self.last_hit_slot = rslot as u8;
                         self.damage_enemy(
                             j,
                             damage,
@@ -166,11 +269,26 @@ impl Sim {
                             x,
                             y,
                         );
+                        if crit {
+                            self.on_player_crit(rslot, x, y, damage);
+                        }
+                        if ast.contains(AstFlags::COFFEE_SPLASH) {
+                            self.emit_ring_signal(rslot, SignalKind::Wet);
+                        } else if ast.contains(AstFlags::OIL_IGNITE) || burn > Fixed::ZERO {
+                            self.emit_ring_signal(rslot, SignalKind::Ignite);
+                        }
                         self.projectiles[i].last_hit = uid;
                         self.projectiles[i].hit_count =
                             self.projectiles[i].hit_count.saturating_add(1);
                         if self.projectiles[i].style == ProjStyle::Merge {
                             self.spawn_merge_children(x, y, damage);
+                        }
+                        if ast.contains(AstFlags::RECURSE_SPLIT)
+                            && self.projectiles[i].recurse_depth > 0
+                        {
+                            let snapshot = self.projectiles[i];
+                            self.projectiles[i].recurse_depth = 0;
+                            self.spawn_recurse_children(snapshot, uid);
                         }
                         if explosion > Fixed::ZERO {
                             removed = true;
@@ -186,14 +304,19 @@ impl Sim {
             } else {
                 let damage = self.projectiles[i].damage;
                 if dist(x, y, px, py) <= radius + self.player.radius {
-                    self.hurt_player(damage, x, y);
-                    removed = true;
+                    if self.dash.just_window > Fixed::ZERO {
+                        self.try_just_dodge(x, y);
+                    } else {
+                        self.hurt_player(damage, x, y);
+                        removed = true;
+                    }
                 } else if self.projectiles[i].last_hit != u32::MAX
                     && dist(x, y, px, py) <= radius + self.player.radius + Fixed::from_int(14)
                 {
                     // Sentinel: enemy bullet already counted as a graze.
                     self.projectiles[i].last_hit = u32::MAX;
                     self.meta.record_graze();
+                    self.try_just_dodge(x, y);
                     self.emit(SimEvent::Graze { x, y });
                 }
             }
@@ -247,6 +370,12 @@ impl Sim {
             accel: Fixed::ZERO,
             sway: Fixed::ZERO,
             delay: Fixed::ZERO,
+            ast: AstFlags::EMPTY,
+            slot: 0,
+            recurse_depth: 0,
+            bounce_left: 0,
+            orbit_timer: Fixed::ZERO,
+            orbit_angle: Fixed::ZERO,
         });
         self.emit(super::SimEvent::EnemyShot { x, y });
     }

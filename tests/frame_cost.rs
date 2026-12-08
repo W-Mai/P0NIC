@@ -163,6 +163,12 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
                 accel: Fixed::ZERO,
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
+                ast: p0nic::sim::AstFlags::EMPTY,
+                slot: 0,
+                recurse_depth: 0,
+                bounce_left: 0,
+                orbit_timer: Fixed::ZERO,
+                orbit_angle: Fixed::ZERO,
             });
         }
     });

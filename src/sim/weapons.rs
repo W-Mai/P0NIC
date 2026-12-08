@@ -2,16 +2,20 @@
 
 use mirui::types::Fixed;
 
+use super::active::AimMode;
 use super::enemies::AiState;
 use super::projectiles::{ProjStyle, Projectile};
 use super::stats::{BASE_CRIT, armor_multiplier};
-use super::{MAX_PROJECTILES, Sim, SimEvent, angle_diff, deg_to_rad, dist};
-use crate::data::{ItemEffect, Stat, WeaponId, WeaponKind};
+use super::synergy::{AstFlags, SignalKind};
+use super::{MAX_PROJECTILES, MAX_WEAPONS, Sim, SimEvent, angle_diff, deg_to_rad, dist};
+use crate::data::{ItemEffect, Stat, TransformTag, WeaponId, WeaponKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WeaponInst {
     pub def: WeaponId,
     pub tier: u8,
+    /// Clockwise slot `0..MAX_WEAPONS` on the 6-Slot Execution Ring.
+    pub ring_slot: u8,
     pub cooldown: Fixed,
     pub cooldown_total: Fixed,
     pub aim: Fixed,
@@ -53,6 +57,14 @@ impl Sim {
             * self.meme_as_mult();
         let range_bonus = Fixed::from_int(self.stat(Stat::Range));
         for slot in 0..self.weapons.len() {
+            let rslot = usize::from(self.weapons[slot].ring_slot).min(MAX_WEAPONS - 1);
+            let spec = self.compiled_ring[rslot];
+            let slot_as = as_mult
+                * if self.ring_hot_cache[rslot] > Fixed::ZERO {
+                    Fixed::from_ratio(13, 10)
+                } else {
+                    Fixed::ONE
+                };
             self.weapons[slot].cooldown -= dt;
             self.weapons[slot].swing = (self.weapons[slot].swing - dt).max(Fixed::ZERO);
             if self.weapons[slot].cooldown > Fixed::ZERO {
@@ -66,33 +78,46 @@ impl Sim {
             let tier = self.weapons[slot].tier;
             let def = id.def();
             let range = def.range + range_bonus;
-            let ti = if id == WeaponId::CtrlF {
-                self.max_hp_enemy(px, py, range)
+            let (aim, tx, ty) = if self.active.aim_mode == AimMode::Manual {
+                let (mx, my) = (self.active.manual_aim_x, self.active.manual_aim_y);
+                (Fixed::atan2(my - py, mx - px), mx, my)
             } else {
-                self.nearest_enemy(px, py, range)
+                let ti = if id == WeaponId::CtrlF {
+                    self.max_hp_enemy(px, py, range)
+                } else {
+                    self.nearest_enemy(px, py, range)
+                };
+                let Some(ti) = ti else {
+                    self.weapons[slot].cooldown = Fixed::ZERO;
+                    continue;
+                };
+                let (ex, ey) = (self.enemies[ti].x, self.enemies[ti].y);
+                (Fixed::atan2(ey - py, ex - px), ex, ey)
             };
-            let Some(ti) = ti else {
-                self.weapons[slot].cooldown = Fixed::ZERO;
-                continue;
-            };
-            let (tx, ty) = (self.enemies[ti].x, self.enemies[ti].y);
-            let aim = Fixed::atan2(ty - py, tx - px);
             self.weapons[slot].aim = aim;
-            let cd = def.cooldown[(tier.saturating_sub(1) as usize).min(3)] / as_mult;
+            let root_mult = if self.active.root_mode_timer > Fixed::ZERO {
+                Fixed::HALF
+            } else {
+                Fixed::ONE
+            };
+            let cd =
+                (def.cooldown[(tier.saturating_sub(1) as usize).min(3)] * spec.cd_mult * root_mult
+                    / slot_as)
+                    .max(Fixed::from_ratio(1, 20));
             self.weapons[slot].cooldown = cd;
             self.weapons[slot].cooldown_total = cd;
             if self.meme_fire_special(id, tier, px, py, tx, ty) {
                 continue;
             }
             if def.pattern != 0 {
-                self.fire_pattern(def.pattern, id, tier, aim, px, py);
+                self.fire_pattern_in_slot(def.pattern, id, tier, rslot, aim, px, py);
                 continue;
             }
             if def.kind == WeaponKind::Melee {
                 self.weapons[slot].swing = Fixed::from_ratio(1, 4);
                 self.weapons[slot].swing_dir = -self.weapons[slot].swing_dir;
                 self.emit(SimEvent::MeleeSwing {
-                    slot: slot as u8,
+                    slot: rslot as u8,
                     weapon: id,
                     x: px,
                     y: py,
@@ -100,16 +125,16 @@ impl Sim {
                     arc: deg_to_rad(def.arc_deg),
                     thrust: def.thrust,
                 });
-                self.melee_hit(id, tier, aim, range, px, py);
+                self.melee_hit(id, tier, rslot, aim, range, px, py);
             } else {
                 self.emit(SimEvent::ShotFired {
-                    slot: slot as u8,
+                    slot: rslot as u8,
                     weapon: id,
                     x: px,
                     y: py,
                     aim,
                 });
-                self.fire_projectiles(id, tier, aim, px, py);
+                self.fire_projectiles(id, tier, rslot, aim, px, py);
             }
         }
     }
@@ -137,6 +162,16 @@ impl Sim {
         kind: WeaponKind,
         crit_mult: Fixed,
     ) -> (Fixed, bool) {
+        self.compute_hit_for_slot(base, kind, crit_mult, 0)
+    }
+
+    pub(crate) fn compute_hit_for_slot(
+        &mut self,
+        base: Fixed,
+        kind: WeaponKind,
+        crit_mult: Fixed,
+        rslot: usize,
+    ) -> (Fixed, bool) {
         let dmg_pct = Fixed::from_int(self.stat(Stat::Damage)) / 100;
         let kind_stat = match kind {
             WeaponKind::Melee => Stat::MeleeDamage,
@@ -145,27 +180,53 @@ impl Sim {
         let kind_pct = Fixed::from_int(self.stat(kind_stat)) / 100;
         let mut dmg = base * (Fixed::ONE + dmg_pct) * (Fixed::ONE + kind_pct);
         dmg = dmg * self.meme_damage_mult();
-        let crit_chance = BASE_CRIT + Fixed::from_int(self.stat(Stat::CritChance)) / 100;
+        // Capital Reaper transformation: +8% all damage per 50 materials held.
+        if self.has_transformation(TransformTag::CapitalDebt) && self.player.materials >= 50 {
+            let stacks = (self.player.materials / 50).min(25);
+            dmg = dmg * (Fixed::ONE + Fixed::from_int(stacks * 8) / 100);
+        }
+        let mut crit_chance = BASE_CRIT + Fixed::from_int(self.stat(Stat::CritChance)) / 100;
+        if self.active.decoy.active {
+            crit_chance += Fixed::from_ratio(4, 10);
+        }
         let crit = self.rng.chance(crit_chance);
         if crit {
-            dmg = dmg * crit_mult;
+            let bounty = rslot < MAX_WEAPONS && self.compiled_ring[rslot].bounty_debt_crit;
+            let eff_mult = crit_mult + self.debt_crit_bonus(bounty);
+            dmg = dmg * eff_mult;
         }
         (dmg.max(Fixed::ZERO), crit)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn melee_hit(
         &mut self,
         id: WeaponId,
         tier: u8,
+        rslot: usize,
         aim: Fixed,
         range: Fixed,
         px: Fixed,
         py: Fixed,
     ) {
         let def = id.def();
-        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)];
+        let spec = self.compiled_ring[rslot];
+        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)] * spec.dmg_mult;
         let half_arc = deg_to_rad(def.arc_deg) / 2;
         let (cos, sin) = (Fixed::cos_rad(aim), Fixed::sin_rad(aim));
+        let mut any_crit = false;
+        let mut crit_xy = (px, py);
+        let mut crit_dmg = Fixed::ZERO;
+        let shock_mult = if self.ring_shock_ready[rslot] > Fixed::ZERO && spec.shock_affinity {
+            self.ring_shock_ready[rslot] = Fixed::ZERO;
+            Fixed::from_int(3)
+        } else {
+            Fixed::ONE
+        };
+        let thermal_bonus = self.ring_thermal_ready[rslot] > Fixed::ZERO && spec.thermal_affinity;
+        if thermal_bonus {
+            self.ring_thermal_ready[rslot] = Fixed::ZERO;
+        }
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].state == AiState::Burrowed {
                 continue;
@@ -188,27 +249,67 @@ impl Sim {
             if !hit {
                 continue;
             }
-            let (dmg, crit) = self.compute_hit(base, WeaponKind::Melee, def.crit_mult);
+            let (mut dmg, crit) =
+                self.compute_hit_for_slot(base, WeaponKind::Melee, def.crit_mult, rslot);
+            dmg = dmg * shock_mult;
+            if crit {
+                any_crit = true;
+                crit_xy = (ex, ey);
+                crit_dmg = dmg;
+            }
+            self.last_hit_slot = rslot as u8;
+            let chill = if spec.flags.contains(AstFlags::CRYO_FREEZE) {
+                def.chill.max(Fixed::from_ratio(3, 5))
+            } else {
+                def.chill
+            };
+            let burn = if spec.flags.contains(AstFlags::OIL_IGNITE) {
+                def.burn.max(Fixed::from_int(4))
+            } else {
+                def.burn
+            };
+            let explosion = if thermal_bonus {
+                (def.explosion_radius * Fixed::from_ratio(3, 2)).max(Fixed::from_int(72))
+            } else {
+                def.explosion_radius
+            };
             self.damage_enemy(
                 i,
                 dmg,
                 crit,
                 Some(id),
                 def.knockback,
-                def.burn,
-                def.chill,
+                burn,
+                chill,
                 def.chain,
-                def.explosion_radius,
+                explosion,
                 px,
                 py,
             );
+            if spec.flags.contains(AstFlags::COFFEE_SPLASH) {
+                self.emit_ring_signal(rslot, SignalKind::Wet);
+            } else if burn > Fixed::ZERO {
+                self.emit_ring_signal(rslot, SignalKind::Ignite);
+            }
+        }
+        if any_crit {
+            self.on_player_crit(rslot, crit_xy.0, crit_xy.1, crit_dmg);
         }
     }
 
-    fn fire_projectiles(&mut self, id: WeaponId, tier: u8, aim: Fixed, px: Fixed, py: Fixed) {
+    fn fire_projectiles(
+        &mut self,
+        id: WeaponId,
+        tier: u8,
+        rslot: usize,
+        aim: Fixed,
+        px: Fixed,
+        py: Fixed,
+    ) {
         let def = id.def();
-        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)];
-        let mut pellets = def.pellets;
+        let spec = self.compiled_ring[rslot];
+        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)] * spec.dmg_mult;
+        let mut pellets = def.pellets.saturating_add(spec.extra_pellets);
         if self.has_effect(ItemEffect::ExtraProjectile) {
             pellets = pellets.saturating_add(1);
         }
@@ -217,11 +318,56 @@ impl Sim {
         if self.has_effect(ItemEffect::LoopPierce) {
             pierce = pierce.saturating_add(2);
         }
-        let spread = deg_to_rad(def.spread_deg);
-        let style = proj_style(id);
-        let speed = def.projectile_speed.max(Fixed::ONE);
-        let life =
-            (def.range + Fixed::from_int(self.stat(Stat::Range)) + Fixed::from_int(40)) / speed;
+        if spec.flags.contains(AstFlags::HOT_RELOAD_RAY) {
+            pierce = pierce.max(4);
+        }
+        let spread = deg_to_rad(def.spread_deg.max(if spec.extra_pellets > 0 {
+            Fixed::from_int(18)
+        } else {
+            Fixed::ZERO
+        }));
+        let style = if spec.flags.contains(AstFlags::HOT_RELOAD_RAY) {
+            ProjStyle::Laser
+        } else {
+            proj_style(id)
+        };
+        let speed = if spec.flags.contains(AstFlags::HOT_RELOAD_RAY) {
+            (def.projectile_speed * Fixed::from_ratio(8, 5)).max(Fixed::from_int(620))
+        } else {
+            def.projectile_speed.max(Fixed::ONE)
+        };
+        let life = (def.range + Fixed::from_int(self.stat(Stat::Range)) + Fixed::from_int(40))
+            / speed
+            * spec.life_mult;
+        let shock_mult = if self.ring_shock_ready[rslot] > Fixed::ZERO && spec.shock_affinity {
+            self.ring_shock_ready[rslot] = Fixed::ZERO;
+            Fixed::from_int(3)
+        } else {
+            Fixed::ONE
+        };
+        let thermal_bonus = self.ring_thermal_ready[rslot] > Fixed::ZERO && spec.thermal_affinity;
+        if thermal_bonus {
+            self.ring_thermal_ready[rslot] = Fixed::ZERO;
+        }
+        let mut ast = spec.flags;
+        if self.active.root_mode_timer > Fixed::ZERO {
+            ast.insert(AstFlags::BREACH_FORCE);
+        }
+        let explosion = if thermal_bonus {
+            (def.explosion_radius * Fixed::from_ratio(3, 2)).max(Fixed::from_int(72))
+        } else {
+            def.explosion_radius
+        };
+        let burn = if ast.contains(AstFlags::OIL_IGNITE) {
+            def.burn.max(Fixed::from_int(4))
+        } else {
+            def.burn
+        };
+        let chill = if ast.contains(AstFlags::CRYO_FREEZE) {
+            def.chill.max(Fixed::from_ratio(3, 5))
+        } else {
+            def.chill
+        };
         for k in 0..pellets {
             if self.projectiles.len() >= MAX_PROJECTILES {
                 break;
@@ -232,11 +378,18 @@ impl Sim {
                 Fixed::ZERO
             };
             let a = aim + offset;
-            let (mut dmg, crit) = self.compute_hit(base, WeaponKind::Ranged, def.crit_mult);
+            let (mut dmg, crit) =
+                self.compute_hit_for_slot(base, WeaponKind::Ranged, def.crit_mult, rslot);
+            dmg = dmg * shock_mult;
             // 正则: 20% of matches fail and the shot whiffs.
             if id == WeaponId::Regex && self.rng.chance(Fixed::from_ratio(1, 5)) {
                 dmg = Fixed::ZERO;
             }
+            let orbit_timer = if ast.contains(AstFlags::ORBITAL_LOCK) {
+                Fixed::from_int(2)
+            } else {
+                Fixed::ZERO
+            };
             self.projectiles.push(Projectile {
                 x: px + Fixed::cos_rad(a) * Fixed::from_int(20),
                 y: py + Fixed::sin_rad(a) * Fixed::from_int(20),
@@ -246,24 +399,35 @@ impl Sim {
                 damage: dmg,
                 crit,
                 pierce_left: pierce,
-                life,
+                life: life + orbit_timer,
                 from_player: true,
                 weapon: Some(id),
                 style,
-                explosion: def.explosion_radius,
-                burn: def.burn,
-                chill: def.chill,
+                explosion,
+                burn,
+                chill,
                 chain: def.chain,
                 last_hit: 0,
                 hit_count: 0,
-                len: Fixed::ZERO,
+                len: if style == ProjStyle::Laser {
+                    Fixed::from_int(44)
+                } else {
+                    Fixed::ZERO
+                },
                 path: [(Fixed::ZERO, Fixed::ZERO); 8],
                 path_n: 0,
                 accel: Fixed::ZERO,
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
+                ast,
+                slot: rslot as u8,
+                recurse_depth: spec.recurse_depth,
+                bounce_left: spec.bounce_left,
+                orbit_timer,
+                orbit_angle: a,
             });
         }
+        self.check_oom_fusion();
     }
 
     /// Full-featured enemy hit: armor, knockback, status, life steal, explosion, chain.

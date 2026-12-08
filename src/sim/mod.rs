@@ -6,6 +6,7 @@
 
 use mirui::types::{Fixed, Fixed64};
 
+pub mod active;
 pub mod bot;
 pub mod enemies;
 pub mod events;
@@ -16,6 +17,7 @@ pub mod rng;
 pub mod shop;
 pub mod spawner;
 pub mod stats;
+pub mod synergy;
 pub mod upgrades;
 pub mod weapons;
 
@@ -27,6 +29,10 @@ pub mod meta;
 mod tests;
 
 pub use crate::data::SkyKind;
+pub use active::{
+    ActiveState, AimMode, CherryGhost, DashState, DecoyState, RevertSnapshot, TechDebtState,
+    WorkerTurret,
+};
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
@@ -38,6 +44,11 @@ pub use projectiles::{ProjStyle, Projectile};
 pub use rng::Rng;
 pub use shop::{Offer, OfferKind};
 pub use stats::Stats;
+pub use synergy::{
+    AstFlags, BlackHole, CompiledSlot, MAX_BLACK_HOLES, MAX_POINTER_ARCS, MiddlewareInst,
+    OOM_ABSORB_COUNT, OOM_DISASTER_FUSION_CAP, PLAYER_PROJ_FUSION_CAP, PointerArc, RingEntry,
+    SignalKind,
+};
 pub use upgrades::{UpgradeChoice, UpgradeKind};
 pub use weapons::WeaponInst;
 
@@ -217,6 +228,31 @@ pub struct Sim {
     pub revives_used: u32,
     /// Set by the model while a camera beat plays: no damage, no spawns, no new boss attacks.
     pub cinematic: bool,
+    // --- P0NIC 2.0 Execution Ring, Synergy AST, Tech Debt & Active Controls ---
+    pub middlewares: [Option<MiddlewareInst>; MAX_WEAPONS],
+    pub compiled_ring: [CompiledSlot; MAX_WEAPONS],
+    pub ring_closed_loop: bool,
+    pub(crate) ring_triggered_mask: u8,
+    pub ring_pulse: [Fixed; MAX_WEAPONS],
+    pub(crate) ring_hot_cache: [Fixed; MAX_WEAPONS],
+    pub(crate) ring_shock_ready: [Fixed; MAX_WEAPONS],
+    pub(crate) ring_thermal_ready: [Fixed; MAX_WEAPONS],
+    pub black_holes: [BlackHole; MAX_BLACK_HOLES],
+    pub pointer_arcs: [PointerArc; MAX_POINTER_ARCS],
+    pub pointer_arc_n: usize,
+    pub(crate) pointer_arc_tick: Fixed,
+    /// Bitmask of unlocked 3-piece Transformations (`TransformTag::bit`).
+    pub transformations: u8,
+    /// Item + weapon + middleware counts per `TransformTag`.
+    pub tag_counts: [u8; crate::data::TransformTag::COUNT],
+    pub(crate) agi_broadcast_timer: Fixed,
+    pub(crate) cat_missile_cd: Fixed,
+    pub oom_fusions_count: u32,
+    pub debt: TechDebtState,
+    pub dash: DashState,
+    pub active: ActiveState,
+    pub(crate) last_hit_slot: u8,
+    pub(crate) extra_shield_bonus: Fixed,
 }
 
 impl Sim {
@@ -255,6 +291,9 @@ impl Sim {
                 facing: Fixed::ZERO,
                 hp: Fixed::ONE,
                 max_hp: Fixed::ONE,
+                shield: Fixed::from_int(10),
+                max_shield: Fixed::from_int(20),
+                real_hp_lost_wave: Fixed::ZERO,
                 radius: PLAYER_RADIUS,
                 invuln: Fixed::ZERO,
                 hurt_flash: Fixed::ZERO,
@@ -316,9 +355,32 @@ impl Sim {
             spell_cd: [Fixed::ZERO; MAX_ENEMIES],
             revives_used: 0,
             cinematic: false,
+            middlewares: [None; MAX_WEAPONS],
+            compiled_ring: [CompiledSlot::default(); MAX_WEAPONS],
+            ring_closed_loop: false,
+            ring_triggered_mask: 0,
+            ring_pulse: [Fixed::ZERO; MAX_WEAPONS],
+            ring_hot_cache: [Fixed::ZERO; MAX_WEAPONS],
+            ring_shock_ready: [Fixed::ZERO; MAX_WEAPONS],
+            ring_thermal_ready: [Fixed::ZERO; MAX_WEAPONS],
+            black_holes: [BlackHole::default(); MAX_BLACK_HOLES],
+            pointer_arcs: [PointerArc::default(); MAX_POINTER_ARCS],
+            pointer_arc_n: 0,
+            pointer_arc_tick: Fixed::ZERO,
+            transformations: 0,
+            tag_counts: [0; crate::data::TransformTag::COUNT],
+            agi_broadcast_timer: Fixed::ZERO,
+            cat_missile_cd: Fixed::ZERO,
+            oom_fusions_count: 0,
+            debt: TechDebtState::default(),
+            dash: DashState::default(),
+            active: ActiveState::default(),
+            last_hit_slot: 0,
+            extra_shield_bonus: Fixed::ZERO,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
+        sim.player.shield = Fixed::ZERO;
         sim.grant_weapon(config.weapon, 1);
         sim.emit(SimEvent::WaveStarted { wave: 1 });
         sim
@@ -336,14 +398,22 @@ impl Sim {
         if !self.cinematic {
             self.wave_time += dt;
         }
+        // Just Dodge micro-hitstop slows enemies & hazards while player keeps full responsiveness.
+        let enemy_dt = if self.active.hitstop_timer > Fixed::ZERO {
+            dt * Fixed::from_ratio(15, 100)
+        } else {
+            dt
+        };
         self.update_player(dt, input);
+        self.update_active(dt);
+        self.update_synergy(dt);
         self.meme_tick(dt);
         self.update_weapons(dt);
         self.update_projectiles(dt);
-        self.update_enemies(dt);
-        self.update_hazards(dt);
+        self.update_enemies(enemy_dt);
+        self.update_hazards(enemy_dt);
         self.update_pickups(dt);
-        self.update_spawner(dt);
+        self.update_spawner(enemy_dt);
         self.reap_enemies();
         self.check_player_death();
         if self.phase == Phase::Arena && !self.cinematic && self.wave_time >= self.wave_len {
@@ -470,16 +540,23 @@ impl Sim {
             self.player.hp += new_max - old_max;
         }
         self.player.hp = self.player.hp.min(new_max);
+        let armor_shield = Fixed::from_int(self.stat(Stat::Armor).max(0) * 2);
+        let new_max_shield =
+            (Fixed::from_int(20) + armor_shield + self.extra_shield_bonus).max(Fixed::from_int(10));
+        self.player.max_shield = new_max_shield;
+        self.player.shield = self.player.shield.min(new_max_shield);
         let mut pickup = BASE_PICKUP + Fixed::from_int(self.stat(Stat::Range));
         if self.has_effect(ItemEffect::Magnet) {
             pickup = pickup * Fixed::from_ratio(9, 5);
         }
         self.player.pickup_range = pickup;
+        self.compile_ring();
     }
 
     /// Grant a weapon, auto-merging identical id+tier up to tier IV.
-    /// Returns false only when at the weapon cap and no merge is possible.
+    /// Returns false only when the 6-slot Execution Ring is full and no merge is possible.
     pub(crate) fn grant_weapon(&mut self, id: WeaponId, mut tier: u8) -> bool {
+        self.normalize_ring_slots();
         loop {
             if let Some(pos) = self
                 .weapons
@@ -487,7 +564,7 @@ impl Sim {
                 .position(|w| w.def == id && w.tier == tier)
             {
                 if tier >= 4 {
-                    if self.weapons.len() < MAX_WEAPONS {
+                    if self.ring_used() < MAX_WEAPONS {
                         self.push_weapon(id, tier);
                         return true;
                     }
@@ -498,7 +575,7 @@ impl Sim {
                 self.emit(SimEvent::WeaponMerged { weapon: id, tier });
                 continue;
             }
-            if self.weapons.len() < MAX_WEAPONS {
+            if self.ring_used() < MAX_WEAPONS {
                 self.push_weapon(id, tier);
                 return true;
             }
@@ -507,10 +584,13 @@ impl Sim {
     }
 
     fn push_weapon(&mut self, id: WeaponId, tier: u8) {
-        let slot = self.weapons.len();
+        let slot = self
+            .first_free_ring_slot()
+            .unwrap_or(self.weapons.len().min(MAX_WEAPONS - 1));
         self.weapons.push(WeaponInst {
             def: id,
             tier,
+            ring_slot: slot as u8,
             cooldown: Fixed::ZERO,
             cooldown_total: id.def().cooldown[(tier.saturating_sub(1) as usize).min(3)],
             aim: Fixed::ZERO,
@@ -519,6 +599,7 @@ impl Sim {
             idle_angle: Fixed::from_int(slot as i32) * (Fixed::PI * 2 / MAX_WEAPONS as i32),
         });
         self.meta.record_weapon(id, tier);
+        self.compile_ring();
     }
 
     pub(crate) fn grant_item(&mut self, def: ItemId, tier: u8) {
@@ -563,12 +644,20 @@ impl Sim {
         }
     }
 
-    /// Apply a hit to the player: dodge, armor, invulnerability, thorns.
+    /// Apply a hit to the player: Panic Dash Just Dodge, dodge, UndoCtrlZ, blue Slack Shield, armor, invuln, thorns.
     pub(crate) fn hurt_player(&mut self, amount: Fixed, x: Fixed, y: Fixed) {
         if self.cinematic {
             return;
         }
-        if !self.player.alive || self.player.invuln > Fixed::ZERO || amount <= Fixed::ZERO {
+        if !self.player.alive || amount <= Fixed::ZERO {
+            return;
+        }
+        // Frame-tight Panic Dash contact triggers Just Dodge during i-frames!
+        if self.dash.just_window > Fixed::ZERO {
+            self.try_just_dodge(x, y);
+            return;
+        }
+        if self.player.invuln > Fixed::ZERO {
             return;
         }
         let amount = if self.has_effect(ItemEffect::Yolo) {
@@ -594,9 +683,12 @@ impl Sim {
             }
             return;
         }
-        // Ctrl+Z: once per wave, undo the incoming hit.
+        // Ctrl+Z: once per wave, undo the incoming hit and restore 30% blue Slack Shield.
         if self.has_effect(ItemEffect::UndoShield) && !self.undo_used {
             self.undo_used = true;
+            let boost = self.player.max_shield * Fixed::from_ratio(3, 10);
+            self.add_shield(boost);
+            self.player.invuln = self.player.invuln.max(Fixed::from_ratio(4, 5));
             return;
         }
         let armor = Fixed::from_int(self.stat(Stat::Armor));
@@ -605,9 +697,44 @@ impl Sim {
         if self.has_effect(ItemEffect::BlameShield) {
             dmg = dmg * Fixed::from_ratio(4, 5);
         }
-        self.player.hp -= dmg;
+        // Blue Slack Shield absorbs damage first (with 50% armor mitigation already applied via half-armor).
+        let mut hp_loss = dmg;
+        if self.player.shield > Fixed::ZERO {
+            let shield_dmg = amount * armor_multiplier(armor * Fixed::HALF);
+            if self.player.shield >= shield_dmg {
+                self.player.shield -= shield_dmg;
+                hp_loss = Fixed::ZERO;
+            } else {
+                let overflow = shield_dmg - self.player.shield;
+                self.player.shield = Fixed::ZERO;
+                hp_loss = overflow * armor_multiplier(armor * Fixed::HALF);
+                let (px, py) = (self.player.x, self.player.y);
+                self.emit(SimEvent::ShieldBroken { x: px, y: py });
+                // Firefight Mech transformation: shield break unleashes full-screen cryo shockwave!
+                if self.has_transformation(crate::data::TransformTag::HardwareOps) {
+                    for ei in 0..self.enemies.len() {
+                        if self.enemies[ei].alive
+                            && dist(px, py, self.enemies[ei].x, self.enemies[ei].y)
+                                <= Fixed::from_int(320)
+                        {
+                            self.enemies[ei].chill = Fixed::from_int(3);
+                            self.apply_direct_damage(ei, Fixed::from_int(36), true, None);
+                        }
+                    }
+                    self.emit(SimEvent::Explosion {
+                        x: px,
+                        y: py,
+                        radius: Fixed::from_int(320),
+                    });
+                }
+            }
+        }
+        if hp_loss > Fixed::ZERO {
+            self.player.hp -= hp_loss;
+            self.player.real_hp_lost_wave += hp_loss;
+        }
         self.damage_taken += dmg;
-        self.wave_damage_taken += dmg;
+        self.wave_damage_taken += hp_loss;
         self.player.invuln = HURT_INVULN;
         self.player.hurt_flash = Fixed::from_ratio(3, 10);
         self.emit(SimEvent::PlayerHit { amount: dmg, x, y });
@@ -647,37 +774,50 @@ impl Sim {
     }
 
     fn update_player(&mut self, dt: Fixed, input: MoveInput) {
-        // `MoveInput` is a direction of length <= 1; clamping the components keeps
-        // hostile values out of the squaring and `atan2`, which overflow on `MIN`.
-        let mut ix = input.x.clamp(-Fixed::ONE, Fixed::ONE);
-        let mut iy = input.y.clamp(-Fixed::ONE, Fixed::ONE);
-        let len = (ix * ix + iy * iy).sqrt();
-        if len > Fixed::ONE {
-            ix = ix / len;
-            iy = iy / len;
-        }
         let speed = (BASE_SPEED * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Speed)) / 100))
             .max(Fixed::from_int(20));
-        self.player.vx = ix * speed;
-        self.player.vy = iy * speed;
+        if self.dash.timer > Fixed::ZERO {
+            self.dash.timer = (self.dash.timer - dt).max(Fixed::ZERO);
+            let dash_speed = (speed * Fixed::from_ratio(31, 10)).max(Fixed::from_int(460));
+            self.player.vx = self.dash.dir_x * dash_speed;
+            self.player.vy = self.dash.dir_y * dash_speed;
+        } else {
+            // `MoveInput` is a direction of length <= 1; clamping the components keeps
+            // hostile values out of the squaring and `atan2`, which overflow on `MIN`.
+            let mut ix = input.x.clamp(-Fixed::ONE, Fixed::ONE);
+            let mut iy = input.y.clamp(-Fixed::ONE, Fixed::ONE);
+            let len = (ix * ix + iy * iy).sqrt();
+            if len > Fixed::ONE {
+                ix = ix / len;
+                iy = iy / len;
+            }
+            self.player.vx = ix * speed;
+            self.player.vy = iy * speed;
+            if ix != Fixed::ZERO || iy != Fixed::ZERO {
+                self.player.facing = Fixed::atan2(iy, ix);
+                self.player.walk_cycle += speed * dt * Fixed::from_ratio(1, 20);
+            }
+        }
         self.player.x = (self.player.x + self.player.vx * dt)
             .clamp(self.player.radius, ARENA_W - self.player.radius);
         self.player.y = (self.player.y + self.player.vy * dt)
             .clamp(self.player.radius, ARENA_H - self.player.radius);
-        if ix != Fixed::ZERO || iy != Fixed::ZERO {
-            self.player.facing = Fixed::atan2(iy, ix);
-            self.player.walk_cycle += speed * dt * Fixed::from_ratio(1, 20);
-        }
         let mut regen = Fixed::from_int(self.stat(Stat::HpRegen)) / 5;
-        // 摸鱼: standing still sips tea and slowly recovers.
-        if self.has_effect(ItemEffect::SlackRegen)
+        // 摸鱼 / 躺平: standing still sips tea; overflow HP converts into blue Slack Shield!
+        let slack_still = (self.has_effect(ItemEffect::SlackRegen)
+            || self.has_effect(ItemEffect::LieFlat))
             && self.player.vx == Fixed::ZERO
-            && self.player.vy == Fixed::ZERO
-        {
+            && self.player.vy == Fixed::ZERO;
+        if slack_still {
             regen += Fixed::from_ratio(2, 5);
         }
         if regen > Fixed::ZERO {
-            self.heal_player(regen * dt);
+            let amt = regen * dt;
+            let room = (self.player.max_hp - self.player.hp).max(Fixed::ZERO);
+            self.heal_player(amt);
+            if slack_still && amt > room {
+                self.add_shield(amt - room);
+            }
         }
         self.player.invuln = (self.player.invuln - dt).max(Fixed::ZERO);
         self.player.hurt_flash = (self.player.hurt_flash - dt).max(Fixed::ZERO);
@@ -750,8 +890,17 @@ impl Sim {
         self.meme_on_wave_end();
         if self.wave_damage_taken == Fixed::ZERO {
             self.meta.no_dmg_waves = self.meta.no_dmg_waves.saturating_add(1);
+            // Clean-wave bonus: +1 active charge and 50% blue Slack Shield refill!
+            self.gain_active_charge(1);
+            let shield_refill = self.player.max_shield * Fixed::HALF;
+            self.add_shield(shield_refill);
         }
         self.wave_damage_taken = Fixed::ZERO;
+        self.player.real_hp_lost_wave = Fixed::ZERO;
+        self.debt.buck_pass_used = false;
+        // Clear black holes between waves.
+        self.black_holes = [BlackHole::default(); MAX_BLACK_HOLES];
+        self.pointer_arc_n = 0;
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
         self.enemies.clear();
         self.boss_uid = None;

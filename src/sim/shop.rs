@@ -1,15 +1,23 @@
-//! Shop: offers, buying, selling, reroll, locking, and wave advance.
+//! Shop: stratified offers (weapons, rule-breaker/core items, middlewares, active
+//! artifacts), normal buy, Tech Debt Force Ship (`buy_with_debt`), Unsafe Cast
+//! cross-merge, Refactor Bench (3-to-1 synthesis + debt repayment), reroll,
+//! locking, and wave advance.
 
-use mirui::types::Fixed;
+use mirui::types::{Fixed, Fixed64};
 
-use super::{Phase, Sim, SimEvent, WAVE_COUNT};
-use crate::data::{ItemId, WAVES, WeaponId};
-use mirui::types::Fixed64;
+use super::synergy::RingEntry;
+use super::{MAX_WEAPONS, Phase, Sim, SimEvent, WAVE_COUNT};
+use crate::data::{
+    ActiveArtifactId, EffectSpec, ItemId, ItemPool, MiddlewareId, STAT_COUNT, TransformTag, WAVES,
+    WeaponId, item_transform_tag,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OfferKind {
     Weapon(WeaponId, u8),
     Item(ItemId, u8),
+    Middleware(MiddlewareId, u8),
+    ActiveArtifact(ActiveArtifactId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +26,26 @@ pub struct Offer {
     pub price: i32,
     pub locked: bool,
     pub sold: bool,
+}
+
+/// Tech Debt cost to Force Ship an offer of rarity/tier `1..=4`.
+pub const fn debt_cost_for_tier(tier: u8) -> u8 {
+    match tier {
+        0 | 1 => 12,
+        2 => 18,
+        3 => 25,
+        _ => 35,
+    }
+}
+
+/// Effective tier `1..=4` of any shop offer (used for Force Ship debt cost & rarity border).
+pub fn offer_effective_tier(kind: OfferKind) -> u8 {
+    match kind {
+        OfferKind::Weapon(_, t) | OfferKind::Item(_, t) | OfferKind::Middleware(_, t) => {
+            t.clamp(1, 4)
+        }
+        OfferKind::ActiveArtifact(_) => 3,
+    }
 }
 
 impl Sim {
@@ -47,9 +75,21 @@ impl Sim {
     }
 
     fn roll_offer(&mut self) -> (OfferKind, i32) {
-        // Waves 1-3 keep the original pool so the opening balance is unchanged;
-        // meme gear and retirements enter from wave 6.
         let early = self.wave < 6;
+        // Starting wave 2+, 14% chance for a 6-Slot Execution Ring Middleware plugin,
+        // plus 4% chance for a chargeable Active Artifact.
+        if self.wave >= 2 && self.rng.chance(Fixed::from_ratio(14, 100)) {
+            let idx = self.rng.below(MiddlewareId::COUNT as u32) as usize;
+            let id = MiddlewareId::ALL[idx];
+            let tier = self.roll_tier().max(id.def().rarity.min(2));
+            let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
+            return (OfferKind::Middleware(id, tier), price);
+        }
+        if self.wave >= 3 && self.rng.chance(Fixed::from_ratio(5, 100)) {
+            let idx = self.rng.below(ActiveArtifactId::COUNT as u32) as usize;
+            let id = ActiveArtifactId::ALL[idx];
+            return (OfferKind::ActiveArtifact(id), id.def().price);
+        }
         if self.rng.chance(Fixed::from_ratio(9, 20)) {
             let id = if early {
                 WeaponId::ALL[self.rng.below(24) as usize]
@@ -60,14 +100,33 @@ impl Sim {
             let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
             (OfferKind::Weapon(id, tier), price)
         } else {
+            // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods!
+            // Early waves draw CoreUtility; wave 6+ draws 55% CoreUtility / 45% RuleBreaker.
             let id = if early {
                 ItemId::ALL[self.rng.below(36) as usize]
+            } else if self.rng.chance(Fixed::from_ratio(45, 100)) {
+                self.meta_pick_item_pool(ItemPool::RuleBreaker)
             } else {
-                self.meta_pick_item()
+                self.meta_pick_item_pool(ItemPool::CoreUtility)
             };
             let tier = self.roll_tier();
             let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
             (OfferKind::Item(id, tier), price)
+        }
+    }
+
+    fn apply_offer_grant(&mut self, kind: OfferKind) -> bool {
+        match kind {
+            OfferKind::Weapon(id, tier) => self.grant_weapon(id, tier),
+            OfferKind::Item(id, tier) => {
+                self.grant_item(id, tier);
+                true
+            }
+            OfferKind::Middleware(id, tier) => self.grant_middleware(id, tier),
+            OfferKind::ActiveArtifact(id) => {
+                self.equip_active_artifact(id);
+                true
+            }
         }
     }
 
@@ -79,18 +138,199 @@ impl Sim {
         if self.player.materials < price {
             return false;
         }
-        match self.offers[offer].kind {
-            OfferKind::Weapon(id, tier) => {
-                if !self.grant_weapon(id, tier) {
-                    return false;
-                }
-            }
-            OfferKind::Item(id, tier) => self.grant_item(id, tier),
+        let kind = self.offers[offer].kind;
+        if !self.apply_offer_grant(kind) {
+            return false;
         }
         self.player.materials -= price;
         self.offers[offer].sold = true;
         self.emit(SimEvent::ShopBought { offer });
         true
+    }
+
+    /// Force Ship (`挂账强行上线`): take an offer for 0 materials by accruing Tech Debt!
+    pub fn buy_with_debt(&mut self, offer: usize) -> bool {
+        if self.phase != Phase::Shop || offer >= self.offers.len() || self.offers[offer].sold {
+            return false;
+        }
+        if self.debt.pct >= 100 {
+            return false;
+        }
+        let kind = self.offers[offer].kind;
+        if !self.apply_offer_grant(kind) {
+            return false;
+        }
+        let tier = offer_effective_tier(kind);
+        let debt_cost = debt_cost_for_tier(tier);
+        self.add_tech_debt(debt_cost, true);
+        self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
+        self.offers[offer].sold = true;
+        self.emit(SimEvent::ShopBought { offer });
+        true
+    }
+
+    /// Unsafe Cast (`强行类型转换`, +20% Tech Debt): fuse two different weapons
+    /// of the SAME tier (`1..=3`) into a random tier+1 weapon (or middleware).
+    pub fn unsafe_cast_weapons(&mut self, slot_a: usize, slot_b: usize) -> bool {
+        if self.phase != Phase::Shop
+            || self.debt.pct >= 100
+            || slot_a == slot_b
+            || slot_a >= MAX_WEAPONS
+            || slot_b >= MAX_WEAPONS
+        {
+            return false;
+        }
+        self.normalize_ring_slots();
+        let (RingEntry::Weapon(wa), RingEntry::Weapon(wb)) =
+            (self.ring_entry(slot_a), self.ring_entry(slot_b))
+        else {
+            return false;
+        };
+        let a = self.weapons[wa];
+        let b = self.weapons[wb];
+        if a.tier != b.tier || a.tier >= 4 {
+            return false;
+        }
+        let next_tier = a.tier + 1;
+        // Remove the higher index first so the lower index remains valid.
+        let (hi, lo) = if wa > wb { (wa, wb) } else { (wb, wa) };
+        self.weapons.swap_remove(hi);
+        self.weapons.swap_remove(lo);
+        let new_id = self.meta_pick_weapon();
+        self.grant_weapon(new_id, next_tier);
+        self.add_tech_debt(20, true);
+        self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
+        self.compile_ring();
+        self.emit(SimEvent::WeaponMerged {
+            weapon: new_id,
+            tier: next_tier,
+        });
+        true
+    }
+
+    /// Coin cost of a standard Code Refactor (-20% Tech Debt). Rises +20% at 70%+ Red-Hot debt.
+    pub fn refactor_debt_cost(&self) -> i32 {
+        if self.debt.pct >= 70 { 36 } else { 30 }
+    }
+
+    /// Spend materials in the shop to refactor away `-20%` Tech Debt.
+    pub fn refactor_debt(&mut self) -> bool {
+        if self.phase != Phase::Shop || self.debt.pct == 0 {
+            return false;
+        }
+        let cost = self.refactor_debt_cost();
+        if self.player.materials < cost {
+            return false;
+        }
+        self.player.materials -= cost;
+        self.reduce_tech_debt(20);
+        self.emit(SimEvent::ShopSold);
+        true
+    }
+
+    /// Destroy one owned item to pay down Tech Debt (`-8%` for T1/T2, `-15%` for T3/T4)
+    /// and recover blue Slack Shield (`+10 / +18 / +30`).
+    pub fn refactor_item_for_debt(&mut self, index: usize) -> bool {
+        if self.phase != Phase::Shop || index >= self.items.len() {
+            return false;
+        }
+        let it = self.items.swap_remove(index);
+        if it
+            .def
+            .def()
+            .effects
+            .contains(&crate::data::ItemEffect::Revive)
+        {
+            self.player.revives = self.player.revives.saturating_sub(1);
+        }
+        let (debt_cut, shield_gain) = match it.tier {
+            0..=2 => (8u8, Fixed::from_int(10)),
+            3 => (15u8, Fixed::from_int(18)),
+            _ => (15u8, Fixed::from_int(30)),
+        };
+        self.reduce_tech_debt(debt_cut);
+        self.recompute_stats();
+        self.add_shield(shield_gain);
+        self.emit(SimEvent::ShopSold);
+        true
+    }
+
+    /// 3-to-1 Refactor Merge: sacrifice 3 T1/T2 items, permanently preserve 50%
+    /// of their additive stats in `upgrade_bonus`, and synthesize 1 Tier-3
+    /// `RuleBreaker` matching their dominant `TransformTag`!
+    pub fn refactor_merge_three(&mut self) -> bool {
+        if self.phase != Phase::Shop {
+            return false;
+        }
+        // Collect indices of up to 3 T1/T2 items (prefer CatalogMicro first, then CoreUtility).
+        let mut chosen = [usize::MAX; 3];
+        let mut n = 0usize;
+        for prefer_pool in [
+            ItemPool::CatalogMicro,
+            ItemPool::CoreUtility,
+            ItemPool::RuleBreaker,
+        ] {
+            for (idx, it) in self.items.iter().enumerate() {
+                if n >= 3 {
+                    break;
+                }
+                if it.tier <= 2
+                    && crate::data::item_pool(it.def) == prefer_pool
+                    && !chosen[..n].contains(&idx)
+                {
+                    chosen[n] = idx;
+                    n += 1;
+                }
+            }
+        }
+        if n < 3 {
+            return false;
+        }
+        // Sort descending so `swap_remove` never invalidates earlier indices.
+        chosen.sort_unstable_by(|a, b| b.cmp(a));
+        let mut tag_votes = [0u8; TransformTag::COUNT];
+        let mut stat_sums = [0i32; STAT_COUNT];
+        for idx in chosen {
+            let it = self.items.swap_remove(idx);
+            let tag = item_transform_tag(it.def) as usize;
+            tag_votes[tag] = tag_votes[tag].saturating_add(1);
+            let tidx = (it.tier.saturating_sub(1) as usize).min(3);
+            for eff in it.def.def().effects {
+                if let EffectSpec::StatAdd(s, mods) = eff {
+                    stat_sums[*s as usize] += mods[tidx];
+                }
+            }
+            if it
+                .def
+                .def()
+                .effects
+                .contains(&crate::data::ItemEffect::Revive)
+            {
+                self.player.revives = self.player.revives.saturating_sub(1);
+            }
+        }
+        // Preserve 50% of positive additive stat totals permanently.
+        for i in 0..STAT_COUNT {
+            if stat_sums[i] > 0 {
+                self.upgrade_bonus[i] += (stat_sums[i] + 1) / 2;
+            }
+        }
+        let dominant = TransformTag::ALL
+            .into_iter()
+            .max_by_key(|t| tag_votes[*t as usize])
+            .unwrap_or(TransformTag::AiCode);
+        let reward = self.meta_pick_rule_breaker_for_tag(dominant);
+        self.grant_item(reward, 3);
+        self.emit(SimEvent::CrateOpened {
+            item: reward,
+            tier: 3,
+        });
+        true
+    }
+
+    /// Number of T1/T2 items currently eligible for a 3-to-1 Refactor Merge.
+    pub fn refactor_merge_ready(&self) -> bool {
+        self.items.iter().filter(|it| it.tier <= 2).count() >= 3
     }
 
     pub fn sell_weapon(&mut self, slot: usize) -> bool {
@@ -101,8 +341,22 @@ impl Sim {
         let value = w.def.def().price[(w.tier.saturating_sub(1) as usize).min(3)] / 2;
         self.player.materials += value;
         self.weapons.swap_remove(slot);
+        self.compile_ring();
         self.emit(SimEvent::ShopSold);
         true
+    }
+
+    /// Sell whatever occupies clockwise ring slot `0..MAX_WEAPONS` (weapon or middleware).
+    pub fn sell_ring_slot(&mut self, ring_slot: usize) -> bool {
+        if self.phase != Phase::Shop || ring_slot >= MAX_WEAPONS {
+            return false;
+        }
+        self.normalize_ring_slots();
+        match self.ring_entry(ring_slot) {
+            RingEntry::Weapon(wi) => self.sell_weapon(wi),
+            RingEntry::Middleware(_) => self.sell_middleware(ring_slot),
+            RingEntry::Empty => false,
+        }
     }
 
     pub fn sell_item(&mut self, index: usize) -> bool {
@@ -147,6 +401,21 @@ impl Sim {
             self.free_reroll_used = true;
         }
         self.player.materials -= cost;
+        self.do_reroll();
+        true
+    }
+
+    /// Overdraft Reroll (`+10%` Tech Debt): force-reroll shop offers even at 0 materials!
+    pub fn overdraft_reroll(&mut self) -> bool {
+        if self.phase != Phase::Shop || self.debt.pct >= 100 {
+            return false;
+        }
+        self.add_tech_debt(10, true);
+        self.do_reroll();
+        true
+    }
+
+    fn do_reroll(&mut self) {
         self.reroll_count += 1;
         for i in 0..self.offers.len() {
             if self.offers[i].locked && !self.offers[i].sold {
@@ -162,7 +431,6 @@ impl Sim {
         }
         self.emit(SimEvent::ShopRerolled);
         self.meme_on_reroll();
-        true
     }
 
     pub fn toggle_lock(&mut self, offer: usize) -> bool {

@@ -21,6 +21,7 @@ fn weapon(def: WeaponId) -> WeaponInst {
     WeaponInst {
         def,
         tier: 0,
+        ring_slot: 0,
         cooldown: Fixed::ZERO,
         cooldown_total: Fixed::ZERO,
         aim: Fixed::ZERO,

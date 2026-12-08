@@ -11,6 +11,12 @@ pub struct Player {
     pub facing: Fixed,
     pub hp: Fixed,
     pub max_hp: Fixed,
+    /// Blue Slack Shield: absorbs hits before real HP so clean-floor/angel
+    /// bonuses stay achievable alongside Brotato numeric HP scaling.
+    pub shield: Fixed,
+    pub max_shield: Fixed,
+    /// Real red-HP lost during the current wave/floor (0 while shield absorbs all hits).
+    pub real_hp_lost_wave: Fixed,
     pub radius: Fixed,
     pub invuln: Fixed,
     pub hurt_flash: Fixed,

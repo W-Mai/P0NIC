@@ -2,7 +2,7 @@
 
 use mirui::types::Fixed;
 
-use super::{MAX_WEAPONS, Phase, Sim};
+use super::{Phase, Sim};
 use crate::data::{STAT_COUNT, Stat, WeaponId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ impl Sim {
     }
 
     fn roll_upgrade(&mut self) -> UpgradeChoice {
-        let full = self.weapons.len() >= MAX_WEAPONS;
+        let full = self.ring_used() >= super::MAX_WEAPONS;
         if !full && self.rng.chance(Fixed::from_ratio(7, 20)) {
             let id = if self.wave < 6 {
                 WeaponId::ALL[self.rng.below(24) as usize]

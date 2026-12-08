@@ -3,7 +3,9 @@
 use mirui::types::Fixed;
 
 use super::pickups::PickupKind;
-use crate::data::{EnemyId, ItemId, WeaponId};
+use crate::data::{
+    ActiveArtifactId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, TransformTag, WeaponId,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimEvent {
@@ -121,5 +123,61 @@ pub enum SimEvent {
     Graze {
         x: Fixed,
         y: Fixed,
+    },
+    /// Player triggered a frame-tight Panic Dash Just Dodge (0.14s hitstop + refund).
+    JustDodge {
+        x: Fixed,
+        y: Fixed,
+    },
+    /// 240+ player projectiles collapsed into a 1.35x OOM Supernova core.
+    OomFusion {
+        x: Fixed,
+        y: Fixed,
+        absorbed: u16,
+    },
+    /// Player reached 3 pieces of a transformation lineage.
+    TransformationUnlocked {
+        tag: TransformTag,
+    },
+    /// Tech Debt percentage changed (delta may be positive or negative).
+    TechDebtChanged {
+        pct: u8,
+        delta: i16,
+    },
+    /// Tech Debt hit 100% OVERFLOW — Debt Collector incoming!
+    TechDebtOverflow,
+    /// Player chose Hotfix Revive (+35% Tech Debt) on defeat.
+    HotfixRevive {
+        debt_pct: u8,
+    },
+    /// Chargeable Active Artifact triggered.
+    ActiveUsed {
+        artifact: ActiveArtifactId,
+    },
+    /// Single-use Hotfix Macro triggered.
+    MacroUsed {
+        macro_id: HotfixMacroId,
+    },
+    /// Middleware installed or upgraded in a ring slot.
+    MiddlewareInstalled {
+        id: MiddlewareId,
+        tier: u8,
+        slot: u8,
+    },
+    /// Two slots on the 6-slot Execution Ring swapped positions.
+    RingSwapped {
+        a: u8,
+        b: u8,
+    },
+    /// Blue Slack Shield broke (triggers HardwareOps cryo shockwave if transformed).
+    ShieldBroken {
+        x: Fixed,
+        y: Fixed,
+    },
+    /// GC Singularity black hole expired and burst homing counter-shots.
+    BlackHoleBurst {
+        x: Fixed,
+        y: Fixed,
+        count: u8,
     },
 }

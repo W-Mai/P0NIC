@@ -290,6 +290,12 @@ fn pierce_hits_multiple() {
         accel: Fixed::ZERO,
         sway: Fixed::ZERO,
         delay: Fixed::ZERO,
+        ast: AstFlags::EMPTY,
+        slot: 0,
+        recurse_depth: 0,
+        bounce_left: 0,
+        orbit_timer: Fixed::ZERO,
+        orbit_angle: Fixed::ZERO,
     });
     // Advance until the projectile passes both enemies.
     for _ in 0..20 {
@@ -642,4 +648,218 @@ fn boss_card_covers_every_boss_phase() {
             );
         }
     }
+}
+
+// ---- Batch A tests: 6-Slot Ring, AST, OOM Fusion, Tech Debt, Dash, Shield, Stratified Pools ----
+
+#[test]
+fn ring_swap_and_middleware_compile_downstream() {
+    use crate::data::MiddlewareId;
+    let mut sim = Sim::new(cfg(WeaponId::ShortArrow));
+    assert!(sim.grant_middleware(MiddlewareId::RecurseProxy, 3));
+    assert!(sim.grant_weapon(WeaponId::Missile, 1));
+    // Slot 0 = ShortArrow, Slot 1 = RecurseProxy, Slot 2 = Missile.
+    assert!(sim.compiled_ring[2].flags.contains(AstFlags::RECURSE_SPLIT));
+    assert_eq!(sim.compiled_ring[2].recurse_depth, 1);
+    assert!(!sim.compiled_ring[0].flags.contains(AstFlags::RECURSE_SPLIT));
+
+    // Swap Slot 1 (RecurseProxy) and Slot 2 (Missile) -> now RecurseProxy sits at Slot 2
+    // and its next clockwise weapon is Slot 0 (ShortArrow)!
+    assert!(sim.swap_ring_slots(1, 2));
+    assert!(sim.compiled_ring[0].flags.contains(AstFlags::RECURSE_SPLIT));
+    assert!(!sim.compiled_ring[1].flags.contains(AstFlags::RECURSE_SPLIT));
+}
+
+#[test]
+fn ring_crit_signal_overclocks_downstream_without_infinite_loop() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortArrow));
+    assert!(sim.grant_weapon(WeaponId::Missile, 1));
+    sim.weapons[1].cooldown = Fixed::from_int(2);
+    sim.emit_ring_signal(0, SignalKind::Crit);
+    let after_first = sim.weapons[1].cooldown;
+    assert!(
+        after_first < Fixed::from_int(2),
+        "downstream cooldown should be cut by crit signal"
+    );
+    // Second Crit signal to the same slot in the same frame is blocked by anti-loop guard.
+    sim.emit_ring_signal(0, SignalKind::Crit);
+    assert_eq!(
+        sim.weapons[1].cooldown, after_first,
+        "ring_triggered_mask must cap overclock to 1 per slot per frame"
+    );
+}
+
+#[test]
+fn oom_supernova_fusion_caps_at_240_and_amplifies_damage_135_pct() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    for _ in 0..PLAYER_PROJ_FUSION_CAP {
+        sim.projectiles.push(Projectile {
+            x: Fixed::from_int(400),
+            y: Fixed::from_int(400),
+            vx: Fixed::from_int(100),
+            vy: Fixed::ZERO,
+            radius: Fixed::from_int(4),
+            damage: Fixed::from_int(10),
+            crit: false,
+            pierce_left: 0,
+            life: Fixed::from_int(2),
+            from_player: true,
+            weapon: Some(WeaponId::Missile),
+            style: ProjStyle::Bullet,
+            explosion: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            chain: 0,
+            last_hit: 0,
+            hit_count: 0,
+            len: Fixed::ZERO,
+            path: [(Fixed::ZERO, Fixed::ZERO); 8],
+            path_n: 0,
+            accel: Fixed::ZERO,
+            sway: Fixed::ZERO,
+            delay: Fixed::ZERO,
+            ast: AstFlags::EMPTY,
+            slot: 0,
+            recurse_depth: 0,
+            bounce_left: 0,
+            orbit_timer: Fixed::ZERO,
+            orbit_angle: Fixed::ZERO,
+        });
+    }
+    assert!(sim.check_oom_fusion());
+    // 240 - 48 + 1 = 193 projectiles left.
+    assert_eq!(
+        sim.projectiles.len(),
+        PLAYER_PROJ_FUSION_CAP - OOM_ABSORB_COUNT + 1
+    );
+    let core = sim
+        .projectiles
+        .iter()
+        .find(|p| p.style == ProjStyle::OomSupernova)
+        .expect("OOM Supernova core spawned");
+    // 48 * 10 * 1.35 = 648
+    assert_eq!(core.damage, Fixed::from_int(648));
+    assert_eq!(sim.oom_fusions_count, 1);
+}
+
+#[test]
+fn oom_disaster_resonance_lowers_fusion_cap_to_160() {
+    use crate::data::MiddlewareId;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    assert_eq!(sim.oom_fusion_cap(), PLAYER_PROJ_FUSION_CAP);
+    sim.grant_item(ItemId::MemLeak, 2);
+    sim.grant_middleware(MiddlewareId::MemoryLeak, 4);
+    assert!(sim.has_oom_disaster_resonance());
+    assert_eq!(sim.oom_fusion_cap(), OOM_DISASTER_FUSION_CAP);
+}
+
+#[test]
+fn panic_dash_and_just_dodge_refund_cooldowns_and_grant_shield() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.weapons[0].cooldown = Fixed::from_int(2);
+    sim.active.charge = 0;
+    assert!(sim.trigger_dash(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO
+    }));
+    let full_cd = sim.dash.cooldown;
+    assert!(full_cd > Fixed::ZERO);
+    assert!(sim.player.invuln > Fixed::ZERO);
+
+    // Incoming hit during the opening 0.15s just_window triggers Just Dodge instead of hurting.
+    let hp_before = sim.player.hp;
+    sim.hurt_player(
+        Fixed::from_int(15),
+        sim.player.x + Fixed::from_int(6),
+        sim.player.y,
+    );
+    assert_eq!(sim.player.hp, hp_before);
+    assert!(sim.dash.just_triggered);
+    assert!(sim.active.hitstop_timer > Fixed::ZERO);
+    assert!(sim.dash.cooldown <= full_cd * Fixed::HALF + Fixed::from_ratio(1, 100));
+    assert!(sim.weapons[0].cooldown <= Fixed::ONE + Fixed::from_ratio(1, 100));
+    assert_eq!(sim.player.shield, Fixed::from_int(4));
+    assert_eq!(sim.active.charge, 1);
+}
+
+#[test]
+fn tech_debt_force_ship_refactor_and_hotfix_revive() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    sim.enter_shop();
+    sim.player.materials = 0;
+    // Normal buy fails at 0 materials, Force Ship succeeds on credit!
+    assert!(!sim.buy(0));
+    assert!(sim.buy_with_debt(0));
+    assert!(sim.debt.pct > 0);
+    assert_eq!(sim.debt.borrowed_count, 1);
+
+    // Refactor with coins pays down debt.
+    let before = sim.debt.pct;
+    sim.player.materials = 100;
+    assert!(sim.refactor_debt());
+    assert!(sim.debt.pct < before);
+
+    // Hotfix Revive resurrects from Defeat at +35% Tech Debt.
+    sim.phase = Phase::Defeat;
+    sim.player.alive = false;
+    sim.player.hp = Fixed::ZERO;
+    let debt_pre = sim.debt.pct;
+    assert!(sim.hotfix_revive());
+    assert_eq!(sim.phase, Phase::Arena);
+    assert!(sim.player.alive);
+    assert!(sim.player.hp > Fixed::ZERO);
+    assert_eq!(sim.player.shield, sim.player.max_shield);
+    assert!(sim.debt.pct >= debt_pre + 35 || sim.debt.pct == 100);
+}
+
+#[test]
+fn drop_db_wipes_half_tech_debt_on_trigger() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    sim.grant_item(ItemId::DropDb, 3);
+    sim.add_tech_debt(60, false);
+    assert_eq!(sim.debt.pct, 60);
+    sim.wave_time = Fixed::from_int(10);
+    sim.meme_tick(FIXED_DT);
+    assert_eq!(sim.debt.pct, 30);
+}
+
+#[test]
+fn stratified_item_pools_and_3_to_1_refactor_merge() {
+    use crate::data::{ItemPool, TransformTag, item_pool, item_transform_tag};
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    sim.wave = 12;
+    // RuleBreaker pool must NEVER return a Cat* CatalogMicro item.
+    for _ in 0..32 {
+        let picked = sim.meta_pick_item_pool(ItemPool::RuleBreaker);
+        assert_eq!(item_pool(picked), ItemPool::RuleBreaker);
+    }
+    // Every single one of the 808 items maps cleanly to one of 5 TransformTags.
+    for id in ItemId::ALL {
+        let _ = item_transform_tag(id);
+    }
+    // 3-to-1 Refactor Merge consumes 3 T1/T2 items, preserves 50% stats, and grants a T3 RuleBreaker.
+    sim.enter_shop();
+    sim.grant_item(ItemId::CatOkr, 1);
+    sim.grant_item(ItemId::CatWeeklyReport, 1);
+    sim.grant_item(ItemId::CatStandup, 1);
+    assert!(sim.refactor_merge_ready());
+    let before_len = sim.items.len();
+    assert!(sim.refactor_merge_three());
+    assert_eq!(sim.items.len(), before_len - 2);
+    let newest = sim.items.last().unwrap();
+    assert_eq!(newest.tier, 3);
+    assert_eq!(item_pool(newest.def), ItemPool::RuleBreaker);
+    // All 3 sacrificed items were CapitalDebt -> 3 pieces earlier already unlocked Capital Reaper!
+    assert!(sim.has_transformation(TransformTag::CapitalDebt));
+}
+
+#[test]
+fn blue_shield_absorbs_hits_before_real_hp() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let hp_start = sim.player.hp;
+    sim.add_shield(Fixed::from_int(15));
+    sim.hurt_player(Fixed::from_int(8), sim.player.x, sim.player.y);
+    assert_eq!(sim.player.hp, hp_start, "shield should absorb full hit");
+    assert_eq!(sim.player.real_hp_lost_wave, Fixed::ZERO);
+    assert!(sim.player.shield < Fixed::from_int(15));
 }

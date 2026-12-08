@@ -574,9 +574,6 @@ impl Sim {
     }
 
     fn item_eligible(&self, i: ItemId) -> bool {
-        if (i as usize) >= 93 && self.wave < 9 {
-            return false;
-        }
         // Bulk content enters only from wave 9, keeping waves 1-8 balance.
         if (i as usize) >= 93 && self.wave < 9 {
             return false;
@@ -589,10 +586,21 @@ impl Sim {
             None => true,
         }
     }
-    fn weapon_eligible(&self, w: WeaponId) -> bool {
-        if (w as usize) >= 60 && self.wave < 9 {
+
+    fn item_eligible_in_pool(&self, i: ItemId, pool: crate::data::ItemPool) -> bool {
+        if crate::data::RETIRED_ITEMS.contains(&i) {
             return false;
         }
+        if crate::data::item_pool(i) != pool {
+            return false;
+        }
+        match i.def().owner {
+            Some(o) => o == self.config.character,
+            None => true,
+        }
+    }
+
+    fn weapon_eligible(&self, w: WeaponId) -> bool {
         if (w as usize) >= 60 && self.wave < 9 {
             return false;
         }
@@ -600,6 +608,61 @@ impl Sim {
             Some(o) => o == self.config.character,
             None => true,
         }
+    }
+
+    /// Discovery-weighted item pick restricted to one stratified [`ItemPool`].
+    pub fn meta_pick_item_pool(&mut self, pool: crate::data::ItemPool) -> ItemId {
+        let mut total = 0u32;
+        for i in ItemId::ALL {
+            if self.item_eligible_in_pool(i, pool) {
+                total += self.meta.item_weight(i);
+            }
+        }
+        if total == 0 {
+            return ItemId::LifeStone;
+        }
+        let mut roll = self.meta_rng.below(total);
+        for i in ItemId::ALL {
+            if !self.item_eligible_in_pool(i, pool) {
+                continue;
+            }
+            let w = self.meta.item_weight(i);
+            if roll < w {
+                return i;
+            }
+            roll -= w;
+        }
+        ItemId::LifeStone
+    }
+
+    /// Discovery-weighted item pick from one pool filtered by a target `TransformTag`
+    /// (used by the 3-to-1 Refactor Bench to synthesize a matching lineage rule-breaker).
+    pub fn meta_pick_rule_breaker_for_tag(&mut self, tag: crate::data::TransformTag) -> ItemId {
+        let mut total = 0u32;
+        for i in ItemId::ALL {
+            if self.item_eligible_in_pool(i, crate::data::ItemPool::RuleBreaker)
+                && crate::data::item_transform_tag(i) == tag
+            {
+                total += self.meta.item_weight(i);
+            }
+        }
+        if total == 0 {
+            return self.meta_pick_item_pool(crate::data::ItemPool::RuleBreaker);
+        }
+        let mut roll = self.meta_rng.below(total);
+        for i in ItemId::ALL {
+            if !self.item_eligible_in_pool(i, crate::data::ItemPool::RuleBreaker)
+                || crate::data::item_transform_tag(i) != tag
+            {
+                continue;
+            }
+            let w = self.meta.item_weight(i);
+            if roll < w {
+                return i;
+            }
+            roll -= w;
+        }
+        self.meta_pick_item_pool(crate::data::ItemPool::RuleBreaker)
     }
 
     /// Discovery-weighted item pick from the independent meta RNG (late waves).

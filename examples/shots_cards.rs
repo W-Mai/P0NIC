@@ -615,6 +615,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                                     accel: Fixed::ZERO,
                                     sway: Fixed::ZERO,
                                     delay: Fixed::ZERO,
+                                    ast: p0nic::sim::AstFlags::EMPTY,
+                                    slot: 0,
+                                    recurse_depth: 0,
+                                    bounce_left: 0,
+                                    orbit_timer: Fixed::ZERO,
+                                    orbit_angle: Fixed::ZERO,
                                 });
                             }
                         }
@@ -643,6 +649,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                 state.sim.weapons.push(WeaponInst {
                     def: WeaponId::KeyboardWarrior,
                     tier: 3,
+                    ring_slot: 0,
                     cooldown: Fixed::ZERO,
                     cooldown_total: Fixed::ONE,
                     aim: Fixed::ZERO,
@@ -929,6 +936,7 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     state.sim.weapons.push(WeaponInst {
                         def,
                         tier: 4,
+                        ring_slot: 0,
                         cooldown: Fixed::ZERO,
                         cooldown_total: Fixed::ONE,
                         aim: Fixed::ZERO,
@@ -1125,6 +1133,7 @@ fn stage_meme_arsenal(game: &GameHandle) -> [(Fixed, Fixed); 9] {
             state.sim.weapons.push(WeaponInst {
                 def,
                 tier: 3,
+                ring_slot: 0,
                 cooldown: Fixed::from_int(i32::from(lead)) / 30,
                 cooldown_total: Fixed::ONE,
                 aim: Fixed::ZERO,
@@ -1240,6 +1249,12 @@ fn spray_meme_styles(game: &GameHandle, pins: &[(Fixed, Fixed); 9]) {
                 accel: Fixed::ZERO,
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
+                ast: p0nic::sim::AstFlags::EMPTY,
+                slot: 0,
+                recurse_depth: 0,
+                bounce_left: 0,
+                orbit_timer: Fixed::ZERO,
+                orbit_angle: Fixed::ZERO,
             });
         }
     });
