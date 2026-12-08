@@ -12,6 +12,7 @@ mod enemy;
 mod item;
 mod look;
 mod meta;
+mod middleware;
 mod roster;
 mod spell;
 mod wave;
@@ -24,6 +25,11 @@ pub use look::{Accessory, CharacterLook, EnemyLook, Hat, Palette, WeaponLook};
 pub use meta::{
     ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef, UnlockRule, char_unlock,
     item_unlock, weapon_unlock,
+};
+pub use middleware::{
+    ACTIVE_ARTIFACTS, ActiveArtifactDef, ActiveArtifactId, HOTFIX_MACROS, HotfixMacroDef,
+    HotfixMacroId, ItemPool, MIDDLEWARES, MiddlewareDef, MiddlewareId, MiddlewareScope, TRANSFORMS,
+    TransformDef, TransformTag, item_pool, item_transform_tag, weapon_transform_tag,
 };
 pub use roster::{
     ROSTER_BOSS_COUNT, ROSTER_BOSSES, ROSTER_CHAR_COUNT, ROSTER_CHARS, ROSTER_MOB_COUNT,

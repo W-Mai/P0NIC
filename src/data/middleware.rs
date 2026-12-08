@@ -1,0 +1,726 @@
+//! P0NIC 2.0 combat-rule content tables:
+//! - 12 Execution-Ring Middleware plugins (`MiddlewareId`)
+//! - 6 Chargeable Active Artifacts (`ActiveArtifactId`)
+//! - 8 Hotfix Macros (`HotfixMacroId`)
+//! - 5 Three-Piece Voxel Transformations (`TransformTag`)
+//! - Stratified 3-pool classification for all 808 legacy items (`ItemPool`)
+//!   and deterministic transformation-tag mapping for all 808 items & 308 weapons.
+
+use super::{EffectSpec, ItemId, Stat, Text, WeaponId, WeaponTag};
+
+/// Which of the 5 three-piece transformation lineages a weapon, middleware, or
+/// passive item contributes to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum TransformTag {
+    MemeCat = 0,
+    AiCode = 1,
+    SlackHeal = 2,
+    HardwareOps = 3,
+    CapitalDebt = 4,
+}
+
+impl TransformTag {
+    pub const COUNT: usize = 5;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::MemeCat,
+        Self::AiCode,
+        Self::SlackHeal,
+        Self::HardwareOps,
+        Self::CapitalDebt,
+    ];
+
+    pub const fn bit(self) -> u8 {
+        1u8 << (self as u8)
+    }
+
+    pub fn def(self) -> &'static TransformDef {
+        &TRANSFORMS[self as usize]
+    }
+}
+
+pub struct TransformDef {
+    pub tag: TransformTag,
+    pub name: Text,
+    pub short: Text,
+    pub desc: Text,
+}
+
+pub static TRANSFORMS: [TransformDef; TransformTag::COUNT] = [
+    TransformDef {
+        tag: TransformTag::MemeCat,
+        name: ("Cyber Cat God", "赛博猫神"),
+        short: ("Cat", "猫神"),
+        desc: (
+            "Permanent flight; crits launch homing Hakimi mini-cats.",
+            "永久浮空飞行，暴击发射追踪哈基米自爆猫。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::AiCode,
+        name: ("AGI Singularity", "AGI 奇点"),
+        short: ("AGI", "奇点"),
+        desc: (
+            "Every 5s broadcast -20% CD to all ring slots; crits call code bolts.",
+            "每 5 秒全环减 20% 冷却，暴击召唤代码雷击。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::SlackHeal,
+        name: ("Zen Capybara", "禅意水豚王"),
+        short: ("Zen", "水豚"),
+        desc: (
+            "Stand still 0.6s for Zen Lotus: +6 shield/s and 4x bullet reflect.",
+            "静止 0.6 秒开禅定莲花：每秒 +6 蓝盾并 4 倍反弹敌弹。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::HardwareOps,
+        name: ("Firefight Mech", "P0 救火机甲"),
+        short: ("Mech", "机甲"),
+        desc: (
+            "Breach obstacles on dash/contact; shield break triggers full cryo blast.",
+            "冲刺直接破障，蓝盾击破时释放全屏液氮冰冻冲击波。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::CapitalDebt,
+        name: ("Capital Reaper", "资本收割者"),
+        short: ("Cap", "资本"),
+        desc: (
+            "+8% damage per 50 materials; Tech Debt gain reduced by 25%.",
+            "每 50 材料全伤 +8%，技术债涨幅永久减免 25%。",
+        ),
+    },
+];
+
+/// Which neighboring slots a Middleware plugin rewrites on the 6-slot ring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MiddlewareScope {
+    /// Rewrites the next occupied weapon clockwise on the ring.
+    Downstream,
+    /// Rewrites both the previous and next occupied weapons on the ring.
+    BothNeighbors,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum MiddlewareId {
+    RecurseProxy = 0,
+    MemoryLeak = 1,
+    PointerBus = 2,
+    GcBlackHole = 3,
+    HotReloadBeam = 4,
+    ForkThread = 5,
+    EventLoop = 6,
+    EspressoPump = 7,
+    CryoPipe = 8,
+    OrbitMiddleware = 9,
+    BountyHook = 10,
+    DemolitionDriver = 11,
+}
+
+impl MiddlewareId {
+    pub const COUNT: usize = 12;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::RecurseProxy,
+        Self::MemoryLeak,
+        Self::PointerBus,
+        Self::GcBlackHole,
+        Self::HotReloadBeam,
+        Self::ForkThread,
+        Self::EventLoop,
+        Self::EspressoPump,
+        Self::CryoPipe,
+        Self::OrbitMiddleware,
+        Self::BountyHook,
+        Self::DemolitionDriver,
+    ];
+
+    pub fn def(self) -> &'static MiddlewareDef {
+        &MIDDLEWARES[self as usize]
+    }
+}
+
+pub struct MiddlewareDef {
+    pub id: MiddlewareId,
+    pub name: Text,
+    pub desc: Text,
+    pub short: Text,
+    pub rarity: u8,
+    pub price: [i32; 4],
+    pub scope: MiddlewareScope,
+    pub tag: TransformTag,
+}
+
+pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
+    MiddlewareDef {
+        id: MiddlewareId::RecurseProxy,
+        name: ("Recursion Proxy", "递归代理"),
+        desc: (
+            "Next weapon splits on hit into 2 children (55% dmg, T4 splits twice).",
+            "下游武器命中分裂 2 颗子体（55% 伤，IV 阶双层递归）。",
+        ),
+        short: ("Split x2", "分裂 x2"),
+        rarity: 3,
+        price: [48, 72, 108, 156],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::MemoryLeak,
+        name: ("Memory Leak Plug", "内存泄漏插槽"),
+        desc: (
+            "Next weapon shots live 2.5x longer and bounce off walls until OOM fusion.",
+            "下游弹体寿命 x2.5 并持续弹墙，直达 OOM 超新星聚变。",
+        ),
+        short: ("Leak+Bounce", "泄漏弹墙"),
+        rarity: 4,
+        price: [60, 88, 128, 180],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::PointerBus,
+        name: ("Pointer Bus", "指针总线"),
+        desc: (
+            "Live bullets from adjacent weapons arc high-voltage lightning between them.",
+            "上下游活弹之间拉起高压电弧网，持续切伤穿过敌人。",
+        ),
+        short: ("Arc Net", "高压电弧"),
+        rarity: 3,
+        price: [50, 74, 110, 158],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::GcBlackHole,
+        name: ("GC Singularity", "GC 黑洞核"),
+        desc: (
+            "Next weapon kills spawn a 1.4s black hole pulling foes and eating enemy shots.",
+            "下游击杀生成 1.4 秒引力黑洞，吸怪吞弹后反打金弹。",
+        ),
+        short: ("Black Hole", "吞弹黑洞"),
+        rarity: 4,
+        price: [62, 90, 130, 184],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::HotReloadBeam,
+        name: ("Hot-Reload Ray", "热更新死光"),
+        desc: (
+            "Next ranged weapon fires piercing refraction beams (+50% stagger in 3D).",
+            "下游远程覆写为瞬时穿透死光，3D 视角对首领破防 +50%。",
+        ),
+        short: ("Pierce Ray", "穿透死光"),
+        rarity: 4,
+        price: [58, 86, 124, 176],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::HardwareOps,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::ForkThread,
+        name: ("Multi-Thread Fork", "多线程 Fork"),
+        desc: (
+            "Next weapon fires +2 fan copies at 70% damage (-10% attack speed).",
+            "下游额外并发 2 道扇形副本（70% 伤），攻速 -10%。",
+        ),
+        short: ("Fan +2", "三线程并发"),
+        rarity: 3,
+        price: [46, 70, 104, 150],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::EventLoop,
+        name: ("Event Loop", "事件循环加速"),
+        desc: (
+            "Upstream crits cut next CD -40%; downstream kills cut prev CD -30%.",
+            "上游暴击令下游减 40% 冷却，下游击杀反向令上游减 30%。",
+        ),
+        short: ("CD Loop", "双向减CD"),
+        rarity: 2,
+        price: [36, 56, 86, 124],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::EspressoPump,
+        name: ("Espresso Pump", "咖啡因注入泵"),
+        desc: (
+            "Next weapon splashes wet coffee; lightning hits deal 300% chain shock.",
+            "下游命中铺设潮湿咖啡，接雷系触发 300% 连锁感电。",
+        ),
+        short: ("Wet Coffee", "潮湿感电"),
+        rarity: 2,
+        price: [34, 52, 80, 118],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::SlackHeal,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::CryoPipe,
+        name: ("Cryo Pipeline", "液氮散热管"),
+        desc: (
+            "Next weapon chills and freezes non-bosses, leaving slick cryo zones.",
+            "下游命中强力减速并冻结小怪，同时加速首领蓝屏过载。",
+        ),
+        short: ("Cryo Chill", "液氮冻结"),
+        rarity: 2,
+        price: [34, 52, 80, 118],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::HardwareOps,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::OrbitMiddleware,
+        name: ("Orbital Wrapper", "轨道卫星化"),
+        desc: (
+            "Next weapon bullets orbit around you first before slinging outward.",
+            "下游弹幕先高速绕身公转护体，随后沿切线甩出。",
+        ),
+        short: ("Orbit Shot", "绕身公转"),
+        rarity: 3,
+        price: [46, 68, 100, 146],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::MemeCat,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::BountyHook,
+        name: ("Bounty Hook", "审计挂钩"),
+        desc: (
+            "Next weapon kills drop bonus materials & shield; +12% crit dmg per 10% debt.",
+            "下游击杀爆额外材料与蓝盾，每 10% 技术债暴伤 +12%。",
+        ),
+        short: ("Debt Crit", "借债暴击"),
+        rarity: 2,
+        price: [38, 58, 88, 128],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::CapitalDebt,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::DemolitionDriver,
+        name: ("Breach Driver", "强拆驱动"),
+        desc: (
+            "Adjacent weapons gain 300% breach force against obstacles and secret walls.",
+            "两邻武器获得 300% 物理破障力，直接轰碎掩体与暗墙。",
+        ),
+        short: ("Breach 3x", "强拆破墙"),
+        rarity: 2,
+        price: [36, 54, 82, 120],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::HardwareOps,
+    },
+];
+
+/// Chargeable active artifacts (1 slot, triggered with Space / LB / satellite button).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ActiveArtifactId {
+    CtrlZDice = 0,
+    GitRevertHourglass = 1,
+    SudoRmRfTerminal = 2,
+    DecoyDummy = 3,
+    RollbackShield = 4,
+    VoidProjector = 5,
+}
+
+impl ActiveArtifactId {
+    pub const COUNT: usize = 6;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::CtrlZDice,
+        Self::GitRevertHourglass,
+        Self::SudoRmRfTerminal,
+        Self::DecoyDummy,
+        Self::RollbackShield,
+        Self::VoidProjector,
+    ];
+
+    pub fn def(self) -> &'static ActiveArtifactDef {
+        &ACTIVE_ARTIFACTS[self as usize]
+    }
+}
+
+pub struct ActiveArtifactDef {
+    pub id: ActiveArtifactId,
+    pub name: Text,
+    pub desc: Text,
+    pub charge_cost: u8,
+    pub price: i32,
+    pub tag: TransformTag,
+}
+
+pub static ACTIVE_ARTIFACTS: [ActiveArtifactDef; ActiveArtifactId::COUNT] = [
+    ActiveArtifactDef {
+        id: ActiveArtifactId::CtrlZDice,
+        name: ("Ctrl+Z Dice", "Ctrl+Z 重随骰"),
+        desc: (
+            "Reroll nearby pedestals, or grant a free shop reroll + lucky crate.",
+            "原地重随当前底座；战斗中触发免费重随并空投幸运箱。",
+        ),
+        charge_cost: 6,
+        price: 70,
+        tag: TransformTag::MemeCat,
+    },
+    ActiveArtifactDef {
+        id: ActiveArtifactId::GitRevertHourglass,
+        name: ("git revert", "时光回滚沙漏"),
+        desc: (
+            "Rollback HP, shield, position and Tech Debt to 5s ago.",
+            "将生命、蓝盾、位置与技术债瞬间回滚到 5 秒前状态。",
+        ),
+        charge_cost: 3,
+        price: 65,
+        tag: TransformTag::AiCode,
+    },
+    ActiveArtifactDef {
+        id: ActiveArtifactId::SudoRmRfTerminal,
+        name: ("sudo rm -rf", "核弹终端"),
+        desc: (
+            "Wipe non-boss foes and enemy bullets, breaching all walls nearby.",
+            "清空非首领怪与全屏敌弹，并轰碎周围全部可破坏墙体。",
+        ),
+        charge_cost: 12,
+        price: 110,
+        tag: TransformTag::HardwareOps,
+    },
+    ActiveArtifactDef {
+        id: ActiveArtifactId::DecoyDummy,
+        name: ("Punch-In Decoy", "打卡替身假人"),
+        desc: (
+            "Drop a 5s taunt decoy; you gain stealth and +40% crit chance.",
+            "放下 5 秒高嘲讽替身吸仇恨，本体隐身且暴击率 +40%。",
+        ),
+        charge_cost: 2,
+        price: 55,
+        tag: TransformTag::SlackHeal,
+    },
+    ActiveArtifactDef {
+        id: ActiveArtifactId::RollbackShield,
+        name: ("Rollback Ward", "紧急回滚护盾"),
+        desc: (
+            "3.5s omni-reflect field: enemy shots bounce back as 3x homing bolts.",
+            "展开 3.5 秒全向反弹力场，敌弹变为 3 倍追踪反击弹。",
+        ),
+        charge_cost: 4,
+        price: 75,
+        tag: TransformTag::HardwareOps,
+    },
+    ActiveArtifactDef {
+        id: ActiveArtifactId::VoidProjector,
+        name: ("Void Projector", "虚空会议投影"),
+        desc: (
+            "Absorb loose crates/lowest item into permanent Attack Speed, Crit & Shield.",
+            "吞噬多余道具转化为永久攻速、暴击与蓝盾上限加成。",
+        ),
+        charge_cost: 6,
+        price: 80,
+        tag: TransformTag::CapitalDebt,
+    },
+];
+
+/// Single-use programmer Hotfix Macros (replaces medieval tarot cards & pills).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum HotfixMacroId {
+    Kill9 = 0,
+    GitCherryPick = 1,
+    Chmod777 = 2,
+    OomKiller = 3,
+    HotfixShield = 4,
+    RefactorClean = 5,
+    SudoSu = 6,
+    DockerComposeUp = 7,
+}
+
+impl HotfixMacroId {
+    pub const COUNT: usize = 8;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::Kill9,
+        Self::GitCherryPick,
+        Self::Chmod777,
+        Self::OomKiller,
+        Self::HotfixShield,
+        Self::RefactorClean,
+        Self::SudoSu,
+        Self::DockerComposeUp,
+    ];
+
+    pub fn def(self) -> &'static HotfixMacroDef {
+        &HOTFIX_MACROS[self as usize]
+    }
+}
+
+pub struct HotfixMacroDef {
+    pub id: HotfixMacroId,
+    pub name: Text,
+    pub desc: Text,
+}
+
+pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
+    HotfixMacroDef {
+        id: HotfixMacroId::Kill9,
+        name: ("kill -9", "kill -9 处决"),
+        desc: (
+            "Execute highest-HP non-boss enemy, or hit boss for +12% stagger & stun.",
+            "瞬间处决血量最高非首领怪，或对首领造成高额破防硬直。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::GitCherryPick,
+        name: ("git cherry-pick", "幽灵武器克隆"),
+        desc: (
+            "Clone your highest-tier weapon as a floating ghost firing for 15s.",
+            "复制你最高阶武器为悬浮幽灵副本，协同开火 15 秒。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::Chmod777,
+        name: ("chmod 777", "全局提权解锁"),
+        desc: (
+            "Unlock all locked laser gates on this floor and reveal secret walls.",
+            "免费解锁本层全部激光门禁并高亮隐藏暗墙（经典模式掉宝箱）。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::OomKiller,
+        name: ("oom_killer", "弹幕回收清屏"),
+        desc: (
+            "Clear all enemy bullets; each cleared bullet grants +2 materials & +1 shield.",
+            "清空全屏敌弹，每清除 1 颗转化为 +2 材料与 +1 蓝盾。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::HotfixShield,
+        name: ("hotfix --shield", "满盾急救补丁"),
+        desc: (
+            "Instantly refill blue Slack Shield to 100% and clear slow/stun.",
+            "瞬间补满蓝色摸鱼护盾，并清除眩晕与减速状态。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::RefactorClean,
+        name: ("refactor --clean", "无损重构消债"),
+        desc: (
+            "Reduce Tech Debt by 35% for free without spending materials.",
+            "零花费直接削减 35% 技术债，临近爆雷时的救命宏。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::SudoSu,
+        name: ("sudo su", "Root 权限狂暴"),
+        desc: (
+            "For 8s: ring weapon cooldowns halved and all attacks breach walls.",
+            "8 秒内全 6 环武器冷却减半，且所有攻击附带物理破墙。",
+        ),
+    },
+    HotfixMacroDef {
+        id: HotfixMacroId::DockerComposeUp,
+        name: ("docker up", "召唤三台炮塔"),
+        desc: (
+            "Deploy 3 autonomous worker turrets around you for 20s.",
+            "原地部署 3 台自动炮塔协同作战 20 秒。",
+        ),
+    },
+];
+
+/// Stratified 3-pool classification for all 808 legacy `ItemId` entries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ItemPool {
+    /// 37 hand-crafted programmer/office rule-breakers + 28 character exclusives.
+    RuleBreaker,
+    /// Original 28 core stat/utility items (36 minus 8 RETIRED_ITEMS).
+    CoreUtility,
+    /// 707 `Cat*` cultural / workplace / meme micro-mod catalog items.
+    CatalogMicro,
+}
+
+/// Classify any of the 808 existing items into its stratified loot pool.
+pub fn item_pool(id: ItemId) -> ItemPool {
+    let def = id.def();
+    if def.owner.is_some() {
+        return ItemPool::RuleBreaker;
+    }
+    let idx = id as usize;
+    if idx < 36 {
+        ItemPool::CoreUtility
+    } else if idx < 73 {
+        ItemPool::RuleBreaker
+    } else {
+        ItemPool::CatalogMicro
+    }
+}
+
+/// Deterministically map EVERY one of the 808 existing items to one of the
+/// 5 three-piece transformation tags (zero allocation, data + keyword driven).
+pub fn item_transform_tag(id: ItemId) -> TransformTag {
+    let def = id.def();
+    for eff in def.effects {
+        match *eff {
+            EffectSpec::DropDb
+            | EffectSpec::IfItRuns
+            | EffectSpec::ShitMountain
+            | EffectSpec::StackOverflow
+            | EffectSpec::MemLeak
+            | EffectSpec::Deadlock
+            | EffectSpec::Breakpoint
+            | EffectSpec::LoopPierce
+            | EffectSpec::AltF4
+            | EffectSpec::LegacyBug
+            | EffectSpec::AcceptAll => return TransformTag::AiCode,
+
+            EffectSpec::SlackRegen
+            | EffectSpec::LieFlat
+            | EffectSpec::Leisurely
+            | EffectSpec::MentalResign
+            | EffectSpec::OldSelf
+            | EffectSpec::Hotfix
+            | EffectSpec::Revive
+            | EffectSpec::UndoShield => return TransformTag::SlackHeal,
+
+            EffectSpec::P0Incident
+            | EffectSpec::BlameShield
+            | EffectSpec::Thorns
+            | EffectSpec::DodgeBlast
+            | EffectSpec::BurnOnHit
+            | EffectSpec::ChillOnHit
+            | EffectSpec::ExternalFriction
+            | EffectSpec::ExtraProjectile => return TransformTag::HardwareOps,
+
+            EffectSpec::FreeReroll
+            | EffectSpec::Involution
+            | EffectSpec::Overtime
+            | EffectSpec::Interest
+            | EffectSpec::HarvestBonus
+            | EffectSpec::CyberRecon
+            | EffectSpec::CardCheck
+            | EffectSpec::CrateLuck
+            | EffectSpec::Magnet => return TransformTag::CapitalDebt,
+
+            EffectSpec::Confuse
+            | EffectSpec::Yolo
+            | EffectSpec::AlreadyCrying
+            | EffectSpec::Goods
+            | EffectSpec::Graceful
+            | EffectSpec::Hurried
+            | EffectSpec::Heretic
+            | EffectSpec::WorksOnMyMachine
+            | EffectSpec::WorkSmell
+            | EffectSpec::HairLoss
+            | EffectSpec::BuckPass => return TransformTag::MemeCat,
+
+            EffectSpec::StatAdd(stat, _) | EffectSpec::StatMul(stat, _) => {
+                // Refine catalog `StatAdd` items by name keywords first so
+                // workplace/tech/zen names land in their natural thematic set.
+                if let Some(tag) = keyword_tag(def.name.0, def.name.1) {
+                    return tag;
+                }
+                return match stat {
+                    Stat::MaxHp | Stat::HpRegen | Stat::LifeSteal => TransformTag::SlackHeal,
+                    Stat::Armor | Stat::Explosion | Stat::MeleeDamage => TransformTag::HardwareOps,
+                    Stat::Harvest | Stat::Luck => TransformTag::CapitalDebt,
+                    Stat::AttackSpeed | Stat::Range | Stat::RangedDamage => TransformTag::AiCode,
+                    Stat::Damage | Stat::CritChance | Stat::Dodge | Stat::Speed => {
+                        TransformTag::MemeCat
+                    }
+                };
+            }
+            EffectSpec::None => {}
+        }
+    }
+    keyword_tag(def.name.0, def.name.1).unwrap_or(TransformTag::MemeCat)
+}
+
+/// Deterministically map EVERY one of the 308 existing weapons to one of the
+/// 5 three-piece transformation tags.
+pub fn weapon_transform_tag(id: WeaponId) -> TransformTag {
+    match id {
+        WeaponId::KeyboardWarrior
+        | WeaponId::CopyPaste
+        | WeaponId::Bsod
+        | WeaponId::Regex
+        | WeaponId::MergeConflict
+        | WeaponId::CtrlF => return TransformTag::AiCode,
+        WeaponId::TuiTuiTui | WeaponId::PoDing => return TransformTag::MemeCat,
+        _ => {}
+    }
+    let def = id.def();
+    if let Some(tag) = keyword_tag(def.name.0, def.name.1) {
+        return tag;
+    }
+    if let Some(tag) = def.tags.first() {
+        return match tag {
+            WeaponTag::Lightning | WeaponTag::Arcane => TransformTag::AiCode,
+            WeaponTag::Explosive | WeaponTag::Fire | WeaponTag::Ice | WeaponTag::Blunt => {
+                TransformTag::HardwareOps
+            }
+            WeaponTag::Gun => TransformTag::CapitalDebt,
+            WeaponTag::Blade | WeaponTag::Bow | WeaponTag::Pierce => TransformTag::MemeCat,
+        };
+    }
+    TransformTag::MemeCat
+}
+
+fn keyword_tag(en: &str, zh: &str) -> Option<TransformTag> {
+    if en.contains("Log")
+        || en.contains("Test")
+        || en.contains("Code")
+        || en.contains("Auto")
+        || en.contains("Bug")
+        || en.contains("Cpu")
+        || en.contains("Gpu")
+        || en.contains("Switch")
+        || en.contains("Cable")
+        || en.contains("Regression")
+        || zh.contains("代码")
+        || zh.contains("测试")
+        || zh.contains("日志")
+        || zh.contains("自动")
+    {
+        return Some(TransformTag::AiCode);
+    }
+    if en.contains("Okr")
+        || en.contains("Report")
+        || en.contains("Standup")
+        || en.contains("Burn Rate")
+        || en.contains("Review")
+        || en.contains("Fortune")
+        || en.contains("Harvest")
+        || en.contains("Coin")
+        || en.contains("Loot")
+        || zh.contains("周报")
+        || zh.contains("绩效")
+        || zh.contains("需求")
+        || zh.contains("打卡")
+    {
+        return Some(TransformTag::CapitalDebt);
+    }
+    if en.contains("Wu Wei")
+        || en.contains("Flow")
+        || en.contains("Sunyata")
+        || en.contains("Resignation")
+        || en.contains("Vital")
+        || en.contains("Heal")
+        || en.contains("Mercy")
+        || zh.contains("无为")
+        || zh.contains("心流")
+        || zh.contains("离职")
+        || zh.contains("生命")
+    {
+        return Some(TransformTag::SlackHeal);
+    }
+    if en.contains("Mech")
+        || en.contains("Armor")
+        || en.contains("Guard")
+        || en.contains("Titan")
+        || en.contains("Shield")
+        || en.contains("Burst")
+        || en.contains("Hammer")
+        || en.contains("Cannon")
+        || zh.contains("机甲")
+        || zh.contains("护甲")
+        || zh.contains("泰坦")
+    {
+        return Some(TransformTag::HardwareOps);
+    }
+    None
+}
