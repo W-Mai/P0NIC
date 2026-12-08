@@ -44,47 +44,58 @@ pub fn paint_minimap(
 
     let sx = rect.w / Fixed::from_int(TOWER_COLS as i32);
     let sy = rect.h / Fixed::from_int(TOWER_ROWS as i32);
+    // Top-down camera maps larger sim `y` toward the top of the screen, so mirror
+    // Y on the blueprint to match on-screen movement directions 1:1.
+    let map_y = |row_top: i32| rect.y + Fixed::from_int(TOWER_ROWS as i32 - row_top) * sy;
 
-    // Draw every discovered room (plus always show Vault through the Atrium glass!).
+    // Draw every room: full color when discovered, faint blueprint silhouette when undiscovered.
     for ri in 0..usize::from(tower.room_count) {
         let rm = tower.rooms[ri];
-        if !rm.active || !rm.discovered {
+        if !rm.active {
             continue;
         }
         let rx = rect.x + Fixed::from_int(i32::from(rm.x0)) * sx;
-        let ry = rect.y + Fixed::from_int(i32::from(rm.y0)) * sy;
-        let rw = (Fixed::from_int(i32::from(rm.w)) * sx).max(Fixed::from_int(3));
-        let rh = (Fixed::from_int(i32::from(rm.h)) * sy).max(Fixed::from_int(3));
+        let ry = map_y(i32::from(rm.y0) + i32::from(rm.h));
+        let rw = (Fixed::from_int(i32::from(rm.w)) * sx).max(Fixed::from_int(4));
+        let rh = (Fixed::from_int(i32::from(rm.h)) * sy).max(Fixed::from_int(4));
 
-        let fill = match rm.kind {
-            RoomKind::Atrium => Color::rgba(76, 152, 236, 210),
-            RoomKind::Vault => {
-                if tower.vault_unlocked {
-                    Color::rgba(255, 214, 86, 225)
-                } else {
-                    Color::rgba(196, 154, 52, 165)
-                }
+        let fill = if !rm.discovered {
+            // Secret rooms stay completely hidden until breached!
+            if rm.kind == RoomKind::Secret {
+                continue;
             }
-            RoomKind::Secret => Color::rgba(182, 108, 255, 225),
-            RoomKind::BossHall => {
-                if tower.boss_defeated_this_floor {
-                    Color::rgba(98, 214, 154, 210)
-                } else {
-                    Color::rgba(232, 64, 86, 215)
+            Color::rgba(44, 54, 82, 115)
+        } else {
+            match rm.kind {
+                RoomKind::Atrium => Color::rgba(76, 152, 236, 225),
+                RoomKind::Vault => {
+                    if tower.vault_unlocked {
+                        Color::rgba(255, 214, 86, 235)
+                    } else {
+                        Color::rgba(214, 164, 54, 195)
+                    }
                 }
-            }
-            RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles => {
-                if rm.cleared {
-                    Color::rgba(72, 178, 138, 195)
-                } else if tower.active_combat_room == Some(rm.id) {
-                    Color::rgba(242, 118, 72, 225)
-                } else {
-                    Color::rgba(92, 98, 134, 185)
+                RoomKind::Secret => Color::rgba(182, 108, 255, 235),
+                RoomKind::BossHall => {
+                    if tower.boss_defeated_this_floor {
+                        Color::rgba(98, 214, 154, 225)
+                    } else {
+                        Color::rgba(232, 64, 86, 225)
+                    }
+                }
+                RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles => {
+                    if rm.cleared {
+                        Color::rgba(72, 178, 138, 210)
+                    } else if tower.active_combat_room == Some(rm.id) {
+                        Color::rgba(242, 118, 72, 235)
+                    } else {
+                        Color::rgba(92, 98, 134, 200)
+                    }
                 }
             }
         };
         let inset = if canvas.full {
-            Fixed::from_int(2)
+            Fixed::from_int(3)
         } else {
             Fixed::ONE
         };
@@ -105,12 +116,12 @@ pub fn paint_minimap(
     // Elevator golden beacon once Boss is cleared.
     if tower.elevator_ready {
         let (ec, er) = crate::sim::TowerState::world_to_tile(tower.elevator_x, tower.elevator_y);
-        let ex = rect.x + Fixed::from_int(ec as i32) * sx;
-        let ey = rect.y + Fixed::from_int(er as i32) * sy;
+        let ex = rect.x + (Fixed::from_int(ec as i32) + Fixed::HALF) * sx;
+        let ey = rect.y + (Fixed::from_int(TOWER_ROWS as i32 - er as i32) - Fixed::HALF) * sy;
         let sz = if canvas.full {
-            Fixed::from_int(10)
+            Fixed::from_int(12)
         } else {
-            Fixed::from_int(5)
+            Fixed::from_int(6)
         };
         fill_linear(
             &mut *paint,
@@ -124,11 +135,11 @@ pub fn paint_minimap(
     // Pulsing cyan player dot.
     let (pc, pr) = crate::sim::TowerState::world_to_tile(game.sim.player.x, game.sim.player.y);
     let px = rect.x + (Fixed::from_int(pc as i32) + Fixed::HALF) * sx;
-    let py = rect.y + (Fixed::from_int(pr as i32) + Fixed::HALF) * sy;
+    let py = rect.y + (Fixed::from_int(TOWER_ROWS as i32 - pr as i32) - Fixed::HALF) * sy;
     let dot = if canvas.full {
-        Fixed::from_int(10)
+        Fixed::from_int(12)
     } else {
-        Fixed::from_int(5)
+        Fixed::from_int(6)
     };
     fill_linear(
         &mut *paint,

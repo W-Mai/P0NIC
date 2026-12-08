@@ -678,7 +678,7 @@ impl Game {
                     self.clear_cine();
                 }
             }
-            if self.cine == Cine::None
+            if matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
                 && self.sim.phase == Phase::Arena
                 && self.boss_warned_wave != self.sim.wave
                 && let Some((boss, hx, hy)) = self.sim.hazards.iter().find_map(|h| match h.kind {

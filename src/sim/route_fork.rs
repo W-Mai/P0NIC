@@ -60,6 +60,7 @@ impl Default for RouteForkState {
 impl Sim {
     /// Roll 3 distinct Route Fork options for the next Classic wave (`StandardSprint`
     /// stays in slot 0 as the safe baseline; slots 1-2 offer two distinct risk-reward forks).
+    /// Uses a derived deterministic RNG so UI fork rolls never perturb arena spawn RNG.
     pub(crate) fn roll_route_forks(&mut self) {
         self.route_fork.selected = 0;
         let next_wave = self.wave + 1;
@@ -71,8 +72,13 @@ impl Sim {
             RouteForkKind::ServerAnomaly,
             RouteForkKind::DoubleTrouble,
         ];
-        let a = self.rng.below(pool_len as u32) as usize;
-        let mut b = self.rng.below(pool_len as u32) as usize;
+        let mut fork_rng = super::rng::Rng::new(
+            self.config.seed
+                ^ (u64::from(next_wave).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+                ^ 0x464F_524B_5F56_3400,
+        );
+        let a = fork_rng.below(pool_len as u32) as usize;
+        let mut b = fork_rng.below(pool_len as u32) as usize;
         if b == a {
             b = (a + 1) % pool_len;
         }

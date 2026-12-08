@@ -85,6 +85,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::title::paint_panic_mark::view());
     app.with_widget(ui::title::paint_logo_glyph::view());
     app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
+    app.with_widget(ui::minimap::paint_minimap::view());
 
     app.add_system(systems::step_game::system(game.clone()));
     // Without this the model's pointer stays at (0, 0): every view that leans
