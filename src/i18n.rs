@@ -512,3 +512,31 @@ pub const CTX_ELEV_CLOCKOUT: Phrase = Phrase::new("Clock Out [G]", "准点下班
 pub const CTX_ELEV_LAP: Phrase = Phrase::new("Victory Lap [H]", "二周目轮回 [H]");
 pub const LOCKDOWN_BADGE: Phrase = Phrase::new("LOCKDOWN", "安保封锁");
 pub const SHOP_DISCOUNT: Phrase = Phrase::new("-30% OFF", "全场7折");
+
+// 3-Piece Voxel Transformation unlock banners.
+pub const XFORM_BADGE: Phrase = Phrase::new("TRANSFORMATION UNLOCKED", "三件套形态蜕变");
+pub const XFORM_CAT_NAME: Phrase = Phrase::new("Cyber Cat God", "赛博猫神");
+pub const XFORM_CAT_DESC: Phrase = Phrase::new(
+    "Permanent Flight + Crits spawn homing laser cats",
+    "永久浮空飞行 + 暴击召唤追踪自爆激光猫",
+);
+pub const XFORM_AGI_NAME: Phrase = Phrase::new("AGI Singularity", "AGI 奇点");
+pub const XFORM_AGI_DESC: Phrase = Phrase::new(
+    "Global Ring Broadcast -20% CD every 5s",
+    "6环管线全局广播 · 每5秒全槽减20%冷却",
+);
+pub const XFORM_CAPY_NAME: Phrase = Phrase::new("Zen Capybara", "禅意水豚王");
+pub const XFORM_CAPY_DESC: Phrase = Phrase::new(
+    "Stand still -> +6 Shield/s & 4x bullet reflect",
+    "站立激活金钟罩 · 每秒+6蓝盾并4倍反弹敌弹",
+);
+pub const XFORM_MECH_NAME: Phrase = Phrase::new("P0 Firefight Mech", "P0 救火机甲");
+pub const XFORM_MECH_DESC: Phrase = Phrase::new(
+    "Dash smashes walls/props + Shield break cryo nova",
+    "冲刺强拆墙体道具 + 破盾触发全屏液氮冲击",
+);
+pub const XFORM_REAPER_NAME: Phrase = Phrase::new("Capital Reaper", "资本收割者");
+pub const XFORM_REAPER_DESC: Phrase = Phrase::new(
+    "+8% Damage per 50 coins + -25% Debt accrual",
+    "每50摸鱼币+8%伤害 + 挂账技术债涨幅-25%",
+);

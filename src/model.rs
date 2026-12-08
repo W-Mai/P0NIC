@@ -14,7 +14,7 @@ use mirui_sprite_stack::StackStage;
 use crate::audio::CueId;
 use crate::data::{
     ActiveArtifactId, CharacterId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, STAT_COUNT,
-    WeaponId,
+    TransformTag, WeaponId,
 };
 use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
@@ -460,6 +460,11 @@ pub struct Game {
     pub route_forks: [RouteForkKind; 3],
     #[observe]
     pub selected_fork: u8,
+    /// Newly unlocked 3-piece Transformation banner tag & clock timestamp.
+    #[observe]
+    pub transform_banner_tag: Option<TransformTag>,
+    #[observe]
+    pub transform_banner_ms: u64,
     #[observe]
     pub danger: u8,
     /// The camera's story beat, if one is playing.
@@ -576,6 +581,8 @@ impl Game {
                 RouteForkKind::PantryIncident,
             ],
             selected_fork: 0,
+            transform_banner_tag: None,
+            transform_banner_ms: 0,
             danger: 0,
             cine: Cine::None,
             cine_ms: 0,
@@ -1557,6 +1564,8 @@ impl Game {
         crate::ui::codex::meta_ui().update(|s| s.open = false);
         let seed = self.next_seed();
         self.full_map_open = false;
+        self.transform_banner_tag = None;
+        self.transform_banner_ms = 0;
         self.sim = Sim::new_with_mode(
             RunConfig {
                 character: self.selected_character,
@@ -2310,6 +2319,19 @@ impl Game {
         } else {
             100
         };
+        let prev_xforms = self.hud.transformations;
+        let now_xforms = self.sim.transformations;
+        let newly = now_xforms & !prev_xforms;
+        if newly != 0 {
+            for tag in TransformTag::ALL {
+                if (newly & tag.bit()) != 0 {
+                    self.transform_banner_tag = Some(tag);
+                    self.transform_banner_ms = self.clock_ms;
+                    self.cues.push_front(crate::audio::LEVEL_UP);
+                    break;
+                }
+            }
+        }
         let context_prompt = if self.sim.phase == Phase::Arena {
             if let Some(pi) = self.sim.nearest_pedestal() {
                 let ped = self.sim.world_props.pedestals[pi];

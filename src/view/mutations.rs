@@ -172,6 +172,16 @@ struct Parts {
 
 /// Folds the run's items and weapons into the hero's look.
 pub fn look(items: &[ItemInst], weapons: &[WeaponInst]) -> Look {
+    look_with_transformations(items, weapons, 0)
+}
+
+/// Folds items, weapons, AND unlocked 3-piece voxel transformations (`sim.transformations`
+/// bitmask) into the hero's live 3D look without allocating.
+pub fn look_with_transformations(
+    items: &[ItemInst],
+    weapons: &[WeaponInst],
+    transformations: u8,
+) -> Look {
     let mut stack = Stack::default();
     for item in items {
         stack.add(item_parts(item), item.def.def().rarity);
@@ -179,11 +189,81 @@ pub fn look(items: &[ItemInst], weapons: &[WeaponInst]) -> Look {
     for weapon in weapons {
         stack.add(weapon_parts(weapon.def), WEAPON_RARITY);
     }
+    if transformations != 0 {
+        for tag in crate::data::TransformTag::ALL {
+            if (transformations & tag.bit()) != 0 {
+                stack.add(transformation_parts(tag), TRANSFORMATION_RARITY);
+            }
+        }
+    }
     stack.finish()
 }
 
 /// Weapons sit between the uncommon and the rare items in the slot contest.
 const WEAPON_RARITY: u8 = 3;
+/// 3-Piece Voxel Transformations override ordinary T1-T4 parts cleanly.
+const TRANSFORMATION_RARITY: u8 = 6;
+
+fn transformation_parts(tag: crate::data::TransformTag) -> Parts {
+    use crate::data::TransformTag;
+    match tag {
+        // Cyber Cat God: levitating wings, glowing halo, orbiting cat drones, neon hex aura.
+        TransformTag::MemeCat => Parts {
+            grow: 0,
+            shrink: 0,
+            tint: Some(TINT_HEX),
+            gait: Some(Gait::Float),
+            head: Some(Accessory::Halo),
+            back: Some(Accessory::FeatherWings),
+            orbit: Some(Accessory::Flies),
+            aura: Some(Aura::Hex),
+        },
+        // AGI Singularity: glowing CRT monitor head, neural wings, bolt aura.
+        TransformTag::AiCode => Parts {
+            grow: 1,
+            shrink: 0,
+            tint: Some(TINT_ICE),
+            gait: Some(Gait::Float),
+            head: Some(Accessory::ScreenFace),
+            back: Some(Accessory::FeatherWings),
+            orbit: Some(Accessory::Magnet),
+            aura: Some(Aura::Bolt),
+        },
+        // Zen Capybara: steaming mug/tangerine crown, golden lotus aura, calm float.
+        TransformTag::SlackHeal => Parts {
+            grow: 1,
+            shrink: 0,
+            tint: Some(TINT_GOLD),
+            gait: Some(Gait::Float),
+            head: Some(Accessory::CoffeeCup),
+            back: Some(Accessory::ShieldPlates),
+            orbit: Some(Accessory::Coins),
+            aura: Some(Aura::Ice),
+        },
+        // P0 Firefight Mech: heavy crimson-gold exo-frame, horns, spiked armor & fire aura.
+        TransformTag::HardwareOps => Parts {
+            grow: 2,
+            shrink: 0,
+            tint: Some(TINT_RED),
+            gait: Some(Gait::Stomp),
+            head: Some(Accessory::Horns),
+            back: Some(Accessory::ShieldPlates),
+            orbit: Some(Accessory::Spikes),
+            aura: Some(Aura::Fire),
+        },
+        // Capital Reaper: dark suit fangs, server-bank spine, orbiting K-line gold coins.
+        TransformTag::CapitalDebt => Parts {
+            grow: 1,
+            shrink: 0,
+            tint: Some(TINT_EMBER),
+            gait: Some(Gait::Hop),
+            head: Some(Accessory::Fangs),
+            back: Some(Accessory::Database),
+            orbit: Some(Accessory::Coins),
+            aura: Some(Aura::Fire),
+        },
+    }
+}
 
 /// One item's parts: its effects first, then its name in either language.
 fn item_parts(item: &ItemInst) -> Parts {

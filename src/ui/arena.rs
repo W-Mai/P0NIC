@@ -160,6 +160,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             virtual_joystick (game.clone())
             touch_action_arc (game.clone())
             wave_banner (game.clone())
+            transform_banner (game.clone())
             wave_feedback (game.clone())
             full_floor_map (game.clone())
             stats_panel (game.clone())
@@ -1663,6 +1664,83 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ i18n::CTX_VAULT_BLAST }
+                )
+            }
+        }
+    }
+}
+
+const TRANSFORM_BANNER_MS: u64 = 2_600;
+
+fn transform_meta(tag: TransformTag) -> (Phrase, Phrase) {
+    match tag {
+        TransformTag::MemeCat => (i18n::XFORM_CAT_NAME, i18n::XFORM_CAT_DESC),
+        TransformTag::AiCode => (i18n::XFORM_AGI_NAME, i18n::XFORM_AGI_DESC),
+        TransformTag::SlackHeal => (i18n::XFORM_CAPY_NAME, i18n::XFORM_CAPY_DESC),
+        TransformTag::HardwareOps => (i18n::XFORM_MECH_NAME, i18n::XFORM_MECH_DESC),
+        TransformTag::CapitalDebt => (i18n::XFORM_REAPER_NAME, i18n::XFORM_REAPER_DESC),
+    }
+}
+
+/// Non-blocking 2.6s golden celebration banner when any 3-Piece Voxel Transformation unlocks.
+#[compose]
+fn transform_banner(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexStart,
+            padding: @width { Padding {
+                top: Dimension::px(pick(width, 64, 118)),
+                right: Dimension::px(12),
+                bottom: Dimension::px(0),
+                left: Dimension::px(12),
+            } },
+            visible: ${ game.transform_banner_tag().is_some()
+                && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS }
+        ) [IgnoreHitTest] {
+            Column (
+                padding: @width { pad(width, 6, 12) },
+                row_gap: 2,
+                column_gap: 2,
+                align: AlignItems::Center
+            ) [
+                Surface { skin: Skin::Panel, accent: theme::COIN },
+                Pulse { game: game.clone(), accent: theme::COIN, period_ms: 900 },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ i18n::XFORM_BADGE }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    text_color: ColorToken::OnSurface,
+                    text: ${
+                        game.transform_banner_tag()
+                            .map(|t| transform_meta(t).0)
+                            .unwrap_or(i18n::XFORM_CAT_NAME)
+                    }
+                )
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${
+                        game.transform_banner_tag()
+                            .map(|t| transform_meta(t).1)
+                            .unwrap_or(i18n::XFORM_CAT_DESC)
+                    }
                 )
             }
         }

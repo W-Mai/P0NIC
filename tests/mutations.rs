@@ -436,3 +436,31 @@ fn a_warm_variant_pool_allocates_nothing() {
         after - before
     );
 }
+
+#[test]
+fn three_piece_transformations_dress_the_hero_with_zero_allocs() {
+    use p0nic::data::TransformTag;
+
+    let before = ALLOCS.with(std::cell::Cell::get);
+    let cat = mutations::look_with_transformations(&[], &[], TransformTag::MemeCat.bit());
+    let agi = mutations::look_with_transformations(&[], &[], TransformTag::AiCode.bit());
+    let mech = mutations::look_with_transformations(&[], &[], TransformTag::HardwareOps.bit());
+    let capy = mutations::look_with_transformations(&[], &[], TransformTag::SlackHeal.bit());
+    let reaper = mutations::look_with_transformations(&[], &[], TransformTag::CapitalDebt.bit());
+    let after = ALLOCS.with(std::cell::Cell::get);
+
+    assert_eq!(after, before, "transformation look must not allocate");
+    assert_eq!(cat.gait, Gait::Float);
+    assert_eq!(cat.head, Some(Accessory::Halo));
+    assert_eq!(cat.back, Some(Accessory::FeatherWings));
+    assert_eq!(cat.aura, Some(Aura::Hex));
+    assert_eq!(agi.head, Some(Accessory::ScreenFace));
+    assert_eq!(agi.aura, Some(Aura::Bolt));
+    assert_eq!(mech.head, Some(Accessory::Horns));
+    assert_eq!(mech.back, Some(Accessory::ShieldPlates));
+    assert_eq!(mech.gait, Gait::Stomp);
+    assert!(mech.scale > Fixed::ONE);
+    assert_eq!(capy.head, Some(Accessory::CoffeeCup));
+    assert_eq!(reaper.head, Some(Accessory::Fangs));
+    assert_eq!(reaper.back, Some(Accessory::Database));
+}
