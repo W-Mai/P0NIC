@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="144" height="22" viewBox="0 0 144 22" role="img" aria-label="Rust: 2024 Edition">
+  <rect width="44" height="22" fill="#241d38"/>
+  <rect x="44" width="100" height="22" fill="#d96b43"/>
+  <rect x="0.5" y="0.5" width="143" height="21" fill="none" stroke="#3d315b" stroke-width="1"/>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="600" text-anchor="middle">
+    <text x="22.0" y="15" fill="#e6dff7">Rust</text>
+    <text x="94.0" y="15" fill="#ffffff">2024 Edition</text>
+  </g>
+</svg>

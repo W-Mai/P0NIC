@@ -5,11 +5,11 @@
 ### 公司修罗场生存 · Office Crucible Survivor
 
 <p>
-  <a href="https://benign.host/P0NIC/"><img src="https://img.shields.io/badge/在线试玩-Play_in_Browser-f6c453?style=flat-square&logo=webassembly&logoColor=181326" alt="Play in Browser" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="https://img.shields.io/github/v/release/W-Mai/P0NIC?include_prereleases&style=flat-square&label=Portable_Releases&color=3fb984" alt="Portable Releases" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://img.shields.io/github/actions/workflow/status/W-Mai/P0NIC/pages.yml?branch=main&style=flat-square&label=CI%20%26%20Pages" alt="CI & Pages" /></a>
-  <a href="https://github.com/W-Mai/mirui"><img src="https://img.shields.io/badge/Engine-mirui_v0.59-8a63d2?style=flat-square" alt="mirui v0.59" /></a>
-  <img src="https://img.shields.io/badge/Rust-2024_Edition-d96b43?style=flat-square&logo=rust" alt="Rust 2024" />
+  <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-zh.svg" alt="Play in Browser" height="20" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-zh.svg" alt="Portable Releases" height="20" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml/badge.svg?branch=main" alt="CI & Pages" height="20" /></a>
+  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.59" height="20" /></a>
+  <img src="docs/assets/badge-rust.svg" alt="Rust 2024" height="20" />
 </p>
 
 <p>
@@ -53,7 +53,11 @@
 
 GitHub Releases 提供全平台开箱即用的绿色包（已内嵌 `SDL2` 动态库，无需安装环境）：
 
-- **macOS（Apple Silicon / Intel）**：解压 `P0NIC-macos-*.app.zip` 得到 **`P0NIC.app`**，直接双击运行。
+- **macOS（Apple Silicon / Intel）**：解压 `P0NIC-macos-*.app.zip` 得到 **`P0NIC.app`**。
+  > **macOS 首次打开提示「已损坏 / 未验证开发者」**：因为绿色包未经过 Apple 付费公证（Notarization），浏览器下载后会附带 `com.apple.quarantine` 隔离属性。在终端运行下面一行即可清除隔离并完成本地重签：
+  > ```bash
+  > xattr -cr P0NIC.app && codesign --force --deep --sign - P0NIC.app
+  > ```
 - **Windows（x86_64）**：解压 `P0NIC-windows-x86_64-portable.zip`，双击 **`P0NIC.exe`**。
 - **Linux（x86_64）**：解压 `P0NIC-linux-x86_64-portable.tar.gz`，运行 **`./P0NIC/P0NIC`**。
 

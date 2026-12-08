@@ -5,11 +5,11 @@
 ### Office Crucible Survivor · 公司修罗场生存
 
 <p>
-  <a href="https://benign.host/P0NIC/"><img src="https://img.shields.io/badge/Play_Online-WebAssembly-f6c453?style=flat-square&logo=webassembly&logoColor=181326" alt="Play in Browser" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="https://img.shields.io/github/v/release/W-Mai/P0NIC?include_prereleases&style=flat-square&label=Portable_Releases&color=3fb984" alt="Portable Releases" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://img.shields.io/github/actions/workflow/status/W-Mai/P0NIC/pages.yml?branch=main&style=flat-square&label=CI%20%26%20Pages" alt="CI & Pages" /></a>
-  <a href="https://github.com/W-Mai/mirui"><img src="https://img.shields.io/badge/Engine-mirui_v0.59-8a63d2?style=flat-square" alt="mirui v0.59" /></a>
-  <img src="https://img.shields.io/badge/Rust-2024_Edition-d96b43?style=flat-square&logo=rust" alt="Rust 2024" />
+  <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-en.svg" alt="Play in Browser" height="20" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-en.svg" alt="Portable Releases" height="20" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml/badge.svg?branch=main" alt="CI & Pages" height="20" /></a>
+  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.59" height="20" /></a>
+  <img src="docs/assets/badge-rust.svg" alt="Rust 2024" height="20" />
 </p>
 
 <p>
@@ -53,7 +53,11 @@ Survive 20 waves of scope creep, internet critters, and P0 outages across an ind
 
 Self-contained bundles with `SDL2` pre-packed inside are published on [GitHub Releases](https://github.com/W-Mai/P0NIC/releases):
 
-- **macOS (Apple Silicon & Intel)**: Unzip `P0NIC-macos-*.app.zip` and launch **`P0NIC.app`** directly.
+- **macOS (Apple Silicon & Intel)**: Unzip `P0NIC-macos-*.app.zip` to get **`P0NIC.app`**.
+  > **macOS Gatekeeper ("damaged" or "unverified developer" prompt)**: Because the portable bundle is ad-hoc signed rather than Apple-notarized, browsers attach the `com.apple.quarantine` attribute on download. Strip the quarantine flag and re-sign locally with:
+  > ```bash
+  > xattr -cr P0NIC.app && codesign --force --deep --sign - P0NIC.app
+  > ```
 - **Windows (x86_64)**: Unzip `P0NIC-windows-x86_64-portable.zip` and run **`P0NIC.exe`**.
 - **Linux (x86_64)**: Extract `P0NIC-linux-x86_64-portable.tar.gz` and run **`./P0NIC/P0NIC`**.
 
