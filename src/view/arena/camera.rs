@@ -355,7 +355,7 @@ fn viewport_pixels(viewport: Rect) -> [u16; 2] {
 }
 
 /// Frame placement (origin + per-axis frame→widget scale) for a viewport.
-fn placement(viewport: Rect) -> (Point, Fixed, Fixed, [u16; 2]) {
+pub(super) fn placement(viewport: Rect) -> (Point, Fixed, Fixed, [u16; 2]) {
     let frame = resolution().fit(viewport_pixels(viewport));
     let pixels = frame.pixels();
     match frame.integer_scale() {

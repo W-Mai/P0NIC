@@ -700,40 +700,78 @@ fn tower_floor_overlay(
                     let west_open = c == 0 || !is_solid_wall(c - 1, r);
                     let east_open = c + 1 >= TOWER_COLS || !is_solid_wall(c + 1, r);
 
+                    // Floor-harmonized 2-tier architectural steel wall palette:
+                    // darker reinforced lower dado + lighter upper metal panel.
+                    let (wall_r, wall_g, wall_b) = match tower.floor {
+                        1 => (34i32, 40i32, 68i32),
+                        2 => (28, 46, 56),
+                        3 => (42, 36, 66),
+                        4 => (48, 42, 40),
+                        5 => (48, 30, 42),
+                        _ => (38, 24, 58),
+                    };
+                    let shade = |dr: i32, dg: i32, db: i32| -> Color {
+                        Color::rgb(
+                            (wall_r + dr).clamp(0, 255) as u8,
+                            (wall_g + dg).clamp(0, 255) as u8,
+                            (wall_b + db).clamp(0, 255) as u8,
+                        )
+                    };
                     let front_col = if cracked {
                         Color::rgb(58, 34, 96)
                     } else {
-                        Color::rgb(28, 33, 56)
+                        shade(4, 4, 6)
+                    };
+                    let front_dado = if cracked {
+                        Color::rgb(42, 24, 72)
+                    } else {
+                        shade(-8, -8, -10)
                     };
                     let back_col = if cracked {
                         Color::rgb(48, 28, 82)
                     } else {
-                        Color::rgb(24, 28, 48)
+                        shade(-2, -2, -2)
+                    };
+                    let back_dado = if cracked {
+                        Color::rgb(34, 20, 62)
+                    } else {
+                        shade(-12, -12, -14)
                     };
                     let west_col = if cracked {
                         Color::rgb(64, 38, 106)
                     } else {
-                        Color::rgb(34, 39, 64)
+                        shade(10, 10, 12)
+                    };
+                    let west_dado = if cracked {
+                        Color::rgb(48, 28, 80)
+                    } else {
+                        shade(-4, -4, -6)
                     };
                     let east_col = if cracked {
                         Color::rgb(44, 26, 76)
                     } else {
-                        Color::rgb(22, 26, 46)
+                        shade(-6, -6, -6)
+                    };
+                    let east_dado = if cracked {
+                        Color::rgb(32, 18, 56)
+                    } else {
+                        shade(-14, -14, -16)
                     };
                     let roof_col = if cracked {
                         Color::rgb(74, 46, 118)
                     } else {
-                        Color::rgb(44, 50, 82)
+                        shade(16, 18, 24)
                     };
+                    let seam_col = Color::rgba(14, 18, 32, 175);
                     let trim_hi = if cracked {
                         Color::rgba(202, 134, 255, glow_a)
                     } else {
-                        Color::rgba(116, 136, 196, 215)
+                        Color::rgba(128, 152, 208, 220)
                     };
                     let trim_lo = if cracked {
                         Color::rgba(168, 108, 232, glow_a)
                     } else {
-                        Color::rgba(86, 102, 152, 185)
+                        Color::rgba(88, 106, 158, 185)
                     };
 
                     if let Some((yb_s, yt_s, yt_n, ys_s)) = flat_y {
@@ -806,7 +844,10 @@ fn tower_floor_overlay(
                             p.line(Point::new(x1, yt_n), Point::new(x1, yt_s), trim_lo, Fixed::ONE);
                         }
                     } else if let Some(f) = proj_frame {
-                        // Draw only camera-facing exposed vertical sides, then roof on top.
+                        // Draw only camera-facing exposed vertical sides as 2-tier
+                        // corporate steel wall panels (dark dado + brushed upper
+                        // bay + glowing floor neon channel + vertical bay seams),
+                        // then cap the roof on top.
                         if south_open && eye_z < wz0 {
                             floor::emit_world_quad(
                                 p,
@@ -814,6 +855,17 @@ fn tower_floor_overlay(
                                 [
                                     [wx0, Fixed::ZERO, wz0],
                                     [wx1, Fixed::ZERO, wz0],
+                                    [wx1, stripe_h, wz0],
+                                    [wx0, stripe_h, wz0],
+                                ],
+                                front_dado,
+                            );
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx0, stripe_h, wz0],
+                                    [wx1, stripe_h, wz0],
                                     [wx1, wall_h, wz0],
                                     [wx0, wall_h, wz0],
                                 ],
@@ -845,6 +897,14 @@ fn tower_floor_overlay(
                                     floor_wall_accent,
                                     Fixed::from_int(2),
                                 );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx0, wall_h, wz0],
+                                    seam_col,
+                                    Fixed::ONE,
+                                );
                             }
                             floor::emit_world_segment(
                                 p,
@@ -862,6 +922,17 @@ fn tower_floor_overlay(
                                 [
                                     [wx1, Fixed::ZERO, wz1],
                                     [wx0, Fixed::ZERO, wz1],
+                                    [wx0, stripe_h, wz1],
+                                    [wx1, stripe_h, wz1],
+                                ],
+                                back_dado,
+                            );
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx1, stripe_h, wz1],
+                                    [wx0, stripe_h, wz1],
                                     [wx0, wall_h, wz1],
                                     [wx1, wall_h, wz1],
                                 ],
@@ -885,6 +956,14 @@ fn tower_floor_overlay(
                                     floor_wall_accent,
                                     Fixed::from_int(2),
                                 );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, wall_h, wz1],
+                                    seam_col,
+                                    Fixed::ONE,
+                                );
                             }
                             floor::emit_world_segment(
                                 p,
@@ -902,6 +981,17 @@ fn tower_floor_overlay(
                                 [
                                     [wx0, Fixed::ZERO, wz1],
                                     [wx0, Fixed::ZERO, wz0],
+                                    [wx0, stripe_h, wz0],
+                                    [wx0, stripe_h, wz1],
+                                ],
+                                west_dado,
+                            );
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx0, stripe_h, wz1],
+                                    [wx0, stripe_h, wz0],
                                     [wx0, wall_h, wz0],
                                     [wx0, wall_h, wz1],
                                 ],
@@ -925,6 +1015,14 @@ fn tower_floor_overlay(
                                     floor_wall_accent,
                                     Fixed::from_int(2),
                                 );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx0, wall_h, wz0],
+                                    seam_col,
+                                    Fixed::ONE,
+                                );
                             }
                             floor::emit_world_segment(
                                 p,
@@ -942,6 +1040,17 @@ fn tower_floor_overlay(
                                 [
                                     [wx1, Fixed::ZERO, wz0],
                                     [wx1, Fixed::ZERO, wz1],
+                                    [wx1, stripe_h, wz1],
+                                    [wx1, stripe_h, wz0],
+                                ],
+                                east_dado,
+                            );
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx1, stripe_h, wz0],
+                                    [wx1, stripe_h, wz1],
                                     [wx1, wall_h, wz1],
                                     [wx1, wall_h, wz0],
                                 ],
@@ -964,6 +1073,14 @@ fn tower_floor_overlay(
                                     [wx1, stripe_h, wz1],
                                     floor_wall_accent,
                                     Fixed::from_int(2),
+                                );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, wall_h, wz0],
+                                    seam_col,
+                                    Fixed::ONE,
                                 );
                             }
                             floor::emit_world_segment(
@@ -1100,10 +1217,48 @@ fn tower_floor_overlay(
                             Fixed::from_int(2),
                         );
                     } else if let Some(f) = proj_frame {
+                        let pane_col = Color::rgba(72, 222, 255, 56);
+                        let cap_pane = Color::rgba(128, 240, 255, 76);
                         let frame_col = Color::rgba(154, 242, 255, 215);
                         let cap_col = Color::rgba(210, 252, 255, 235);
                         let sheen_col = Color::rgba(220, 252, 255, 130);
-                        // Corner mullions + upper/lower glass rails + specular sheen.
+                        // Translucent frosted cyan glass panes + aluminum mullions + specular sheen.
+                        if eye_z < wz0 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, wall_h, wz0],
+                                    [wx0, wall_h, wz0],
+                                ],
+                                pane_col,
+                            );
+                        } else if eye_z > wz1 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx1, Fixed::ZERO, wz1],
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, wall_h, wz1],
+                                    [wx1, wall_h, wz1],
+                                ],
+                                pane_col,
+                            );
+                        }
+                        floor::emit_world_quad(
+                            p,
+                            f,
+                            [
+                                [wx0, wall_h, wz0],
+                                [wx1, wall_h, wz0],
+                                [wx1, wall_h, wz1],
+                                [wx0, wall_h, wz1],
+                            ],
+                            cap_pane,
+                        );
                         floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz0], [wx0, wall_h, wz0], frame_col, Fixed::from_int(2));
                         floor::emit_world_segment(p, f, [wx1, Fixed::ZERO, wz0], [wx1, wall_h, wz0], frame_col, Fixed::from_int(2));
                         floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz1], [wx0, wall_h, wz1], frame_col, Fixed::from_int(2));

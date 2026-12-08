@@ -195,26 +195,36 @@ fn main() {
                 app.tick();
             }
         }
-        "tower2f_top" | "tower2f_3p" | "tower2f_3p_yaw" => {
+        "tower2f_top" | "tower2f_3p" | "tower2f_3p_yaw" | "tower1f_3p" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
-                g.sim.enter_tower_floor(2, 0);
-                // Place player near the east doorway & shopkeeper in 2F Atrium
-                // (same vantage as user QA screenshots).
+                if scene != "tower1f_3p" {
+                    g.sim.enter_tower_floor(2, 0);
+                }
                 let (cx, cy) = g.sim.tower.rooms[0].center_world();
-                g.sim.player.x = cx + Fixed::from_int(110);
-                g.sim.player.y = cy + Fixed::from_int(30);
+                g.sim.player.x = cx + Fixed::from_int(if scene == "tower1f_3p" { 0 } else { 110 });
+                g.sim.player.y = cy + Fixed::from_int(if scene == "tower1f_3p" { -60 } else { 30 });
                 g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
             });
             if scene != "tower2f_top" {
                 game.toggle_camera();
-                if scene == "tower2f_3p_yaw" {
-                    game.update(|g| g.fx.rig.turn(Fixed::from_int(145)));
-                } else {
-                    game.update(|g| g.fx.rig.turn(Fixed::from_int(-25)));
-                }
+                let deg = match scene.as_str() {
+                    "tower2f_3p_yaw" => 145,
+                    "tower1f_3p" => 175,
+                    _ => -25,
+                };
+                game.update(|g| g.fx.rig.turn(Fixed::from_int(deg)));
             }
+            for _ in 0..75 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
+        "arena_3p" => {
+            enter_arena(&game);
+            game.toggle_camera();
             for _ in 0..75 {
                 mock::advance_ms(16);
                 app.tick();

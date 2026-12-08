@@ -78,7 +78,14 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     /// the rasterizer decides the winding with a Q24.8 shoelace over absolute
     /// physical pixels, which overflows for coordinates far outside the frame,
     /// and a zero-length edge would leave the whole fill half transparent.
+    ///
+    /// Note: `SwRenderer`'s quad fill gates alpha blending on `opa`, so we
+    /// hoist `color.a` into `opa` and pass an opaque RGB `color` so translucent
+    /// quads alpha-blend identically on both `SwRenderer` and `WebCanvas`.
     pub fn quad(&mut self, q: [Point; 4], color: Color) {
+        if color.a == 0 {
+            return;
+        }
         let x0 = q[0].x.min(q[1].x).min(q[2].x).min(q[3].x);
         let y0 = q[0].y.min(q[1].y).min(q[2].y).min(q[3].y);
         let x1 = q[0].x.max(q[1].x).max(q[2].x).max(q[3].x);
@@ -87,9 +94,9 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             area: Rect::new(x0, y0, x1 - x0, y1 - y0),
             transform: self.transform,
             quad: Some(q),
-            color,
+            color: Color::rgb(color.r, color.g, color.b),
             radius: Fixed::ZERO,
-            opa: 255,
+            opa: color.a,
         });
     }
 

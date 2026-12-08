@@ -138,6 +138,7 @@ struct ParsedAssets {
     logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
     floor: Option<IndexedSlice>,
     tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
+    tower_floor_rgba: [[Vec<u8>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
     tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT],
     ui_metal: Option<Texture<'static>>,
     lantern_glow: Option<Texture<'static>>,
@@ -171,6 +172,8 @@ impl ParsedAssets {
 
         let mut tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS];
             TOWER_FLOOR_COUNT] = core::array::from_fn(|_| core::array::from_fn(|_| None));
+        let mut tower_floor_rgba: [[Vec<u8>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT] =
+            core::array::from_fn(|_| core::array::from_fn(|_| Vec::new()));
         if let Ok(reader) = mirx::Reader::open(TOWER_FLOORS_MIRX) {
             let mut fl = 0usize;
             for entry in reader.chunks() {
@@ -182,7 +185,7 @@ impl ParsedAssets {
                 {
                     let mut pal = [0u8; 16 * 4];
                     pal.copy_from_slice(slice.palette);
-                    for (v, slot) in tower_floors[fl].iter_mut().enumerate() {
+                    for v in 0..TOWER_FLOOR_VARIANTS {
                         let s0 = v * FLOOR_TILE_BYTES;
                         if let Some(tile_samples) = slice.samples.get(s0..s0 + FLOOR_TILE_BYTES) {
                             let mut rgba = Vec::with_capacity(FLOOR_TILE_RGBA_BYTES);
@@ -193,7 +196,8 @@ impl ParsedAssets {
                                 &pal,
                                 &mut rgba,
                             );
-                            *slot = Texture::from_vec(
+                            tower_floor_rgba[fl][v] = rgba.clone();
+                            tower_floors[fl][v] = Texture::from_vec(
                                 rgba,
                                 FLOOR_TILE_SIZE,
                                 FLOOR_TILE_SIZE,
@@ -237,6 +241,7 @@ impl ParsedAssets {
             logo_tex,
             floor,
             tower_floors,
+            tower_floor_rgba,
             tech_icons,
             ui_metal,
             lantern_glow,
@@ -442,6 +447,66 @@ pub fn with_floor_tile<R>(
     })
 }
 
+/// Ensure the tinted Classic stone floor RGBA cache matches `target_slab`, then
+/// borrow all 8 contiguous `48×48×4` tile slices at once for 3D floor casting.
+pub fn with_classic_floor_pixels<R>(
+    target_slab: (i32, i32, i32),
+    f: impl FnOnce(&[u8]) -> R,
+) -> Option<R> {
+    let floor = with_assets(|assets| assets.floor)?;
+    FLOOR_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if !cache.ready || cache.tint != target_slab {
+            const BASE: (i32, i32, i32) = (68, 62, 100);
+            let dr = target_slab.0 - BASE.0;
+            let dg = target_slab.1 - BASE.1;
+            let db = target_slab.2 - BASE.2;
+            cache.rgba.copy_from_slice(floor.palette);
+            for c in cache.rgba.as_chunks_mut::<4>().0 {
+                c[0] = (i32::from(c[0]) + dr).clamp(0, 255) as u8;
+                c[1] = (i32::from(c[1]) + dg).clamp(0, 255) as u8;
+                c[2] = (i32::from(c[2]) + db).clamp(0, 255) as u8;
+                c[3] = 255;
+            }
+            let total_bytes = FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES;
+            if cache.tiles.len() != total_bytes {
+                cache.tiles.resize(total_bytes, 0);
+            }
+            let cache_mut = &mut *cache;
+            let pal = &cache_mut.rgba;
+            let tiles = &mut cache_mut.tiles;
+            let side = usize::from(FLOOR_TILE_SIZE);
+            let stride = side / 2;
+            for tile in 0..FLOOR_TILE_COUNT {
+                let s0 = tile * FLOOR_TILE_BYTES;
+                let tile_samples = floor.samples.get(s0..s0 + FLOOR_TILE_BYTES)?;
+                let dst =
+                    &mut tiles[tile * FLOOR_TILE_RGBA_BYTES..(tile + 1) * FLOOR_TILE_RGBA_BYTES];
+                for y in 0..side {
+                    let src_row = &tile_samples[y * stride..(y + 1) * stride];
+                    let dst_row = &mut dst[y * side * 4..(y + 1) * side * 4];
+                    for x in 0..side {
+                        let byte = src_row[x >> 1];
+                        let pi = if (x & 1) == 0 {
+                            (byte >> 4) as usize
+                        } else {
+                            (byte & 0x0F) as usize
+                        } * 4;
+                        let di = x * 4;
+                        dst_row[di..di + 4].copy_from_slice(&pal[pi..pi + 4]);
+                    }
+                }
+            }
+            cache.tint = target_slab;
+            cache.ready = true;
+        }
+        if cache.tiles.len() < FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES {
+            return None;
+        }
+        Some(f(&cache.tiles))
+    })
+}
+
 /// Borrow one of the 4 baked `48×48` pixel-art floor textures for Tower floor
 /// `floor` (`1..=6`: 1F..4F, 5F Nasdaq, 404 Void). Zero per-frame allocation.
 pub fn with_tower_floor_tile<R>(
@@ -452,6 +517,27 @@ pub fn with_tower_floor_tile<R>(
     let fl = usize::from(floor.saturating_sub(1)).min(TOWER_FLOOR_COUNT - 1);
     let v = variant % TOWER_FLOOR_VARIANTS;
     with_assets(|assets| assets.tower_floors[fl][v].as_ref().map(f))
+}
+
+/// Borrow all 4 decoded `48×48×4` RGBA pixel buffers for Tower floor `floor`
+/// (`1..=6`) in a single call for fast perspective 3D floor casting.
+pub fn with_tower_floor_pixels<R>(
+    floor: u8,
+    f: impl FnOnce([&[u8]; TOWER_FLOOR_VARIANTS]) -> R,
+) -> Option<R> {
+    let fl = usize::from(floor.saturating_sub(1)).min(TOWER_FLOOR_COUNT - 1);
+    with_assets(|assets| {
+        let bank = &assets.tower_floor_rgba[fl];
+        if bank.iter().any(|b| b.len() < FLOOR_TILE_RGBA_BYTES) {
+            return None;
+        }
+        Some(f([
+            bank[0].as_slice(),
+            bank[1].as_slice(),
+            bank[2].as_slice(),
+            bank[3].as_slice(),
+        ]))
+    })
 }
 
 /// Chunk index inside `tech_icons.mirx` for a Middleware plugin (`0..16`).
