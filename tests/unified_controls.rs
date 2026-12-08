@@ -235,41 +235,54 @@ fn mirx_materials_load_and_swap_palettes() {
         assert!(seen, "logo glyph {i} failed to load from .mirx");
     }
 
-    // Zero-copy palette pulse shifts the crimson badge palette cleanly.
-    let mut base_r = 0u32;
-    let mut pulsed_r = 0u32;
+    // Palette pulse shifts the crimson badge and decodes to packed RGBA8888 for
+    // SwRenderer's fast blit paths.
+    let mut base_r = 0u64;
+    let mut pulsed_r = 0u64;
     materials::with_logo_glyph(1, |tex| {
-        if let Some(table) = tex.indexed_color_table() {
-            base_r = table
-                .as_bytes()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| u32::from(c[0]))
-                .sum();
-        }
+        let px = tex.read_pixels().unwrap();
+        assert_eq!(
+            px.direct_format(),
+            Some(mirui::render::texture::ColorFormat::RGBA8888)
+        );
+        base_r = px
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|c| c[3] > 0)
+            .map(|c| u64::from(c[0]))
+            .sum();
     });
     materials::with_logo_glyph_pulsed(1, 100, |tex| {
-        if let Some(table) = tex.indexed_color_table() {
-            pulsed_r = table
-                .as_bytes()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|c| u32::from(c[0]))
-                .sum();
-        }
+        let px = tex.read_pixels().unwrap();
+        assert_eq!(
+            px.direct_format(),
+            Some(mirui::render::texture::ColorFormat::RGBA8888)
+        );
+        pulsed_r = px
+            .bytes()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|c| c[3] > 0)
+            .map(|c| u64::from(c[0]))
+            .sum();
     });
     assert!(
         pulsed_r > base_r,
         "pulsed palette should brighten crimson badge"
     );
 
-    // Floor tiles borrow I4 slices and swap wave palettes without decoding pixels.
+    // Floor tiles decode into cached opaque RGBA8888 buffers and swap wave palettes.
     let mut base_tile = [0u8; 4];
     let mut boss_tile = [0u8; 4];
     materials::with_floor_tile(0, (74, 68, 112), |tex| {
         let px = tex.read_pixels().unwrap();
+        assert_eq!(
+            px.direct_format(),
+            Some(mirui::render::texture::ColorFormat::RGBA8888)
+        );
         let c = px.get_pixel(10, 10);
         base_tile = [c.r, c.g, c.b, c.a];
     });
@@ -283,13 +296,27 @@ fn mirx_materials_load_and_swap_palettes() {
         "floor tile palette swap should change tinted colors"
     );
 
-    // UI brushed gunmetal loads cleanly from .mirx.
+    // UI brushed gunmetal and radial lantern glow load as packed RGBA8888.
     let mut metal_ok = false;
     materials::with_ui_metal(|tex| {
         assert_eq!((tex.width(), tex.height()), (128, 64));
+        assert_eq!(
+            tex.read_pixels().unwrap().direct_format(),
+            Some(mirui::render::texture::ColorFormat::RGBA8888)
+        );
         metal_ok = true;
     });
     assert!(metal_ok);
+    let mut lantern_ok = false;
+    materials::with_lantern_glow(|tex| {
+        assert_eq!((tex.width(), tex.height()), (96, 96));
+        assert_eq!(
+            tex.read_pixels().unwrap().direct_format(),
+            Some(mirui::render::texture::ColorFormat::RGBA8888)
+        );
+        lantern_ok = true;
+    });
+    assert!(lantern_ok);
 }
 
 #[test]
@@ -363,4 +390,149 @@ fn title_logo_wave_animates_across_frames() {
         diff_px > 500,
         "expected logo 'P' glyph to move visibly across frames, only {diff_px} pixels changed"
     );
+}
+
+#[test]
+fn boss_cine_monotonic_skip_death_focus_and_endings() {
+    use p0nic::audio::{self, PHASE_BEAT_2, PHASE_BEAT_3};
+    use p0nic::data::{CharacterId, EnemyId, WeaponId};
+    use p0nic::model::Cine;
+    use p0nic::sim::{EndingId, ItemInst, MetaState, RunConfig, Sim};
+
+    // 1. PhaseBeat audio mapping (1-based phase 2 & 3 both reachable).
+    assert_eq!(
+        audio::cine_cue(Cine::PhaseBeat {
+            boss: EnemyId::Butcher,
+            phase: 2,
+        }),
+        Some(PHASE_BEAT_2)
+    );
+    assert_eq!(
+        audio::cine_cue(Cine::PhaseBeat {
+            boss: EnemyId::Butcher,
+            phase: 3,
+        }),
+        Some(PHASE_BEAT_3)
+    );
+
+    // 2. BossIntro skip is monotonic & gamepad stick never soft-locks it;
+    //    Title gamepad X/Y/Start open Codex/Achievements/Settings;
+    //    Pause blocks digit keys behind Shop.
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let game = install(&mut app);
+    mock::advance_ms(33);
+    app.tick();
+
+    // Title gamepad shortcuts X/Y/Start (Reroll/Secondary/Pause)
+    game.update(|g| {
+        assert!(g.dispatch_action(UiAction::Reroll));
+    });
+    assert!(p0nic::ui::codex::meta_ui().get().open);
+    assert!(!p0nic::ui::codex::meta_ui().get().achievements);
+    p0nic::ui::codex::meta_ui().update(|s| s.open = false);
+
+    game.update(|g| {
+        assert!(g.dispatch_action(UiAction::Secondary));
+    });
+    assert!(p0nic::ui::codex::meta_ui().get().open);
+    assert!(p0nic::ui::codex::meta_ui().get().achievements);
+    p0nic::ui::codex::meta_ui().update(|s| s.open = false);
+
+    game.update(|g| {
+        assert!(g.dispatch_action(UiAction::Pause));
+    });
+    assert!(settings_ui().get().open);
+    settings_ui().update(|s| s.open = false);
+
+    // Start run -> Wave 1 StoryBeat plays and is skippable cleanly.
+    game.update(|g| g.start_run());
+    assert_eq!(game.cine(), Cine::StoryBeat { act: 1 });
+    game.update(|g| {
+        assert!(g.skip_cine());
+    });
+    assert_eq!(game.cine(), Cine::None);
+
+    // Trigger BossIntro and advance past 78% -> skip_cine() must NOT rewind!
+    game.update(|g| {
+        g.cine = Cine::BossIntro {
+            boss: EnemyId::Butcher,
+            major: true,
+        };
+        g.cine_len_ms = 2400;
+        g.cine_ms = 2100; // 87.5%
+        assert!(!g.skip_cine());
+        assert_eq!(g.cine_ms, 2100);
+    });
+    // Advance 350ms -> BossIntro finishes cleanly (never stuck at 78%).
+    for _ in 0..12 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    assert_eq!(game.cine(), Cine::None);
+
+    // Pause blocks digit keys in Shop.
+    game.update(|g| {
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 500;
+        g.sim.offers = vec![Offer {
+            kind: OfferKind::Item(ItemId::LifeStone, 1),
+            price: 10,
+            locked: false,
+            sold: false,
+        }];
+        g.toggle_pause();
+        g.on_key(PhysicalKey::Digit1, true, false);
+        assert!(!g.sim.offers[0].sold, "digit key must not buy behind pause");
+    });
+
+    // 3. All 6 endings evaluate cleanly and persist in MetaState codec v3.
+    let make_sim = |danger: u8, wave: u32, phase: Phase| {
+        let mut s = Sim::new(RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::ShortClub,
+            danger,
+            seed: 42,
+        });
+        s.wave = wave;
+        s.phase = phase;
+        s
+    };
+
+    let mut s_drop = make_sim(0, 20, Phase::Victory);
+    s_drop.items.push(ItemInst {
+        def: ItemId::DropDb,
+        tier: 1,
+    });
+    assert_eq!(s_drop.evaluate_ending(), EndingId::DropDbEscape);
+
+    let s_takeover = make_sim(3, 20, Phase::Victory);
+    assert_eq!(s_takeover.evaluate_ending(), EndingId::HostileTakeover);
+
+    let mut s_slacker = make_sim(0, 20, Phase::Victory);
+    s_slacker.items.push(ItemInst {
+        def: ItemId::LieFlat,
+        tier: 1,
+    });
+    assert_eq!(s_slacker.evaluate_ending(), EndingId::ZenSlacker);
+
+    let mut s_clock = make_sim(0, 20, Phase::Victory);
+    s_clock.player.hp = s_clock.player.max_hp * Fixed::HALF;
+    assert_eq!(s_clock.evaluate_ending(), EndingId::OvertimeLegend);
+
+    let s_fall = make_sim(0, 18, Phase::Defeat);
+    assert_eq!(s_fall.evaluate_ending(), EndingId::FinalBossFall);
+
+    let s_cust = make_sim(0, 4, Phase::Defeat);
+    assert_eq!(s_cust.evaluate_ending(), EndingId::PromotedToCustomer);
+
+    let mut meta = MetaState::default();
+    for e in EndingId::ALL {
+        meta.record_ending(e);
+    }
+    assert_eq!(meta.endings_count(), EndingId::COUNT as u8);
+    let encoded = meta.encode();
+    let decoded = MetaState::decode(&encoded).expect("MetaState v3 decode");
+    assert_eq!(decoded.endings, meta.endings);
 }

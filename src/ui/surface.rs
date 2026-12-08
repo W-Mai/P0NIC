@@ -244,7 +244,7 @@ const fn look(skin: Skin) -> Look {
             grain: 120,
             radius: theme::RADIUS_CARD,
             border: 2,
-            lift: 2,
+            lift: 1,
             sheen: 2,
             ..plain
         },
@@ -399,18 +399,24 @@ fn blit_slate_grain(
     radius: Fixed,
     opa: u8,
 ) {
-    if opa == 0 || body.w < Fixed::from_int(16) || body.h < Fixed::from_int(16) {
+    if opa == 0 || body.w < Fixed::from_int(72) || body.h < Fixed::from_int(28) {
         return;
     }
-    let inset = (radius * Fixed::from_ratio(30, 100)).max(Fixed::from_int(2));
-    let w = body.w - inset * 2;
-    let h = body.h - inset * 2;
+    let inset = (radius * Fixed::from_ratio(30, 100))
+        .max(Fixed::from_int(2))
+        .round();
+    let x0 = (body.x + inset).floor();
+    let y0 = (body.y + inset).floor();
+    let x1 = (body.x + body.w - inset).ceil();
+    let y1 = (body.y + body.h - inset).ceil();
+    let w = x1 - x0;
+    let h = y1 - y0;
     if w < Fixed::from_int(8) || h < Fixed::from_int(8) {
         return;
     }
     crate::materials::with_ui_metal(|tex| {
         paint.draw(&DrawCommand::Blit {
-            pos: Point::new(body.x + inset, body.y + inset),
+            pos: Point::new(x0, y0),
             size: Point::new(w, h),
             transform,
             quad: None,
@@ -463,12 +469,12 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         Fixed::ZERO
     };
     let body = Rect::new(
-        rect.x,
-        rect.y + press_sink,
-        rect.w,
-        (rect.h - lip - press_sink).max(Fixed::ONE),
+        rect.x.round(),
+        (rect.y + press_sink).round(),
+        rect.w.round().max(Fixed::ONE),
+        (rect.h - lip - press_sink).round().max(Fixed::ONE),
     );
-    let radius = Fixed::from_int(look.radius).min(body.h / 2);
+    let radius = Fixed::from_int(look.radius).min((body.h / 2).floor());
 
     // 1. Soft multi-pass ambient + contact drop shadow (linear alpha).
     let mut depth = look.lift + i32::from(hovered && !pressed);
@@ -551,15 +557,21 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         blit_slate_grain(&mut *paint, transform, body, radius, look.grain);
     }
 
-    // 8. Smooth stepped accent atmospheric wash & metallic top gleam bar.
+    // 8. Stepped accent atmospheric wash & metallic top gleam bar.
     if look.accent_band && body.h >= Fixed::from_int(20) {
         let accent = theme.resolve(surface.accent);
-        let inset = (radius * Fixed::from_ratio(6, 10)).max(Fixed::from_int(2));
+        let inset = (radius * Fixed::from_ratio(6, 10))
+            .max(Fixed::from_int(2))
+            .round();
         let band_w = (body.w - inset * 2).max(Fixed::ONE);
-        let max_wash = (body.h * Fixed::from_ratio(36, 100)).min(Fixed::from_int(52));
-        let step_a = if look.accent_glow { 9u8 } else { 6u8 };
-        for step in 1..=4 {
-            let h = (max_wash * Fixed::from_int(step) / Fixed::from_int(4)).max(Fixed::ONE);
+        let max_wash = (body.h * Fixed::from_ratio(36, 100))
+            .min(Fixed::from_int(52))
+            .round();
+        let step_a = if look.accent_glow { 16u8 } else { 11u8 };
+        for step in 1..=2 {
+            let h = (max_wash * Fixed::from_int(step) / Fixed::from_int(2))
+                .round()
+                .max(Fixed::ONE);
             fill_linear(
                 &mut *paint,
                 transform,
@@ -584,11 +596,15 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     }
 
     // 9. Recessed carved-well shading vs raised metallic bevel shading.
-    let inset = (radius * Fixed::from_ratio(65, 100)).max(Fixed::from_int(2));
+    let inset = (radius * Fixed::from_ratio(65, 100))
+        .max(Fixed::from_int(2))
+        .round();
     let inner_w = (body.w - inset * 2).max(Fixed::ONE);
     if look.recessed {
         // Deep top inner shadow + faint bottom catch-light.
-        let top_shadow_h = (body.h / 4).clamp(Fixed::from_int(2), Fixed::from_int(6));
+        let top_shadow_h = (body.h / 4)
+            .clamp(Fixed::from_int(2), Fixed::from_int(6))
+            .round();
         fill_linear(
             &mut *paint,
             transform,
@@ -610,33 +626,31 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         );
     } else if look.sheen > 0 {
         let (hi_top, lo_bot, rim_hi, rim_lo) = match look.sheen {
-            3 => (26u8, 22u8, 128u8, 72u8), // Glossy gold primary button
-            2 => (16u8, 22u8, 68u8, 62u8),  // Panels, cards, secondary buttons
-            _ => (10u8, 16u8, 40u8, 44u8),  // Subtle cards & quiet chips
+            3 => (18u8, 16u8, 128u8, 72u8), // Glossy gold primary button
+            2 => (12u8, 16u8, 68u8, 62u8),  // Panels, cards, secondary buttons
+            _ => (8u8, 12u8, 40u8, 44u8),   // Subtle cards & quiet chips
         };
-        // Smooth stepped upper specular light + lower grounding shade.
-        for step in 0..3 {
-            let h = (body.h * Fixed::from_int(step + 1) / Fixed::from_int(8)).max(Fixed::ONE);
-            fill_linear(
-                &mut *paint,
-                transform,
-                Rect::new(body.x + inset, body.y + Fixed::from_int(2), inner_w, h),
-                Color::rgba(255, 250, 240, hi_top / 3),
-                Fixed::ZERO,
-            );
-            fill_linear(
-                &mut *paint,
-                transform,
-                Rect::new(
-                    body.x + inset,
-                    body.y + body.h - Fixed::from_int(2) - h,
-                    inner_w,
-                    h,
-                ),
-                Color::rgba(4, 3, 12, lo_bot / 3),
-                Fixed::ZERO,
-            );
-        }
+        // Clean aligned upper specular sheen + lower grounding shade (1 pass each).
+        let band_h = (body.h * Fixed::from_ratio(3, 8)).round().max(Fixed::ONE);
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(body.x + inset, body.y + Fixed::from_int(2), inner_w, band_h),
+            Color::rgba(255, 250, 240, hi_top),
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                body.x + inset,
+                body.y + body.h - Fixed::from_int(2) - band_h,
+                inner_w,
+                band_h,
+            ),
+            Color::rgba(4, 3, 12, lo_bot),
+            Fixed::ZERO,
+        );
         // Machined inner bevel lines: bright top catch-light + dark bottom undercut.
         fill_linear(
             &mut *paint,

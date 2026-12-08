@@ -335,25 +335,50 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
             let in_stride = usize::from(self.width) * 4;
             let out_stride = usize::from(self.out_width) * 4;
             let row_bytes = usize::from(ox1 - ox0) * 4;
-            let mut built: Option<u16> = None;
-            for oy in oy0..oy1 {
-                let iy = self.ymap[usize::from(oy)];
-                if built != Some(iy) {
-                    let source = usize::from(iy) * in_stride;
-                    let src = &self.buf[source..source + in_stride];
-                    for (offset, px) in self.row[..row_bytes]
-                        .as_chunks_mut::<4>()
+            if self.out_width == self.width.saturating_mul(2)
+                && self.out_height == self.height.saturating_mul(2)
+            {
+                // Exact 2× Retina fast path: write duplicated 8-byte pixel pairs
+                // directly into row 0 and memcpy into row 1 without table lookups.
+                let sx0 = usize::from(x0);
+                let sx1 = usize::from(x1);
+                let dx_off = usize::from(ox0) * 4;
+                for iy in usize::from(y0)..usize::from(y1) {
+                    let src_row = &self.buf[iy * in_stride + sx0 * 4..iy * in_stride + sx1 * 4];
+                    let row0 = (iy * 2) * out_stride + dx_off;
+                    let row1 = row0 + out_stride;
+                    for (pair, px) in dst[row0..row0 + row_bytes]
+                        .as_chunks_mut::<8>()
                         .0
                         .iter_mut()
-                        .enumerate()
+                        .zip(src_row.as_chunks::<4>().0.iter())
                     {
-                        let ix = usize::from(self.xmap[usize::from(ox0) + offset]);
-                        px.copy_from_slice(&src[ix * 4..ix * 4 + 4]);
+                        pair[0..4].copy_from_slice(px);
+                        pair[4..8].copy_from_slice(px);
                     }
-                    built = Some(iy);
+                    dst.copy_within(row0..row0 + row_bytes, row1);
                 }
-                let start = usize::from(oy) * out_stride + usize::from(ox0) * 4;
-                dst[start..start + row_bytes].copy_from_slice(&self.row[..row_bytes]);
+            } else {
+                let mut built: Option<u16> = None;
+                for oy in oy0..oy1 {
+                    let iy = self.ymap[usize::from(oy)];
+                    if built != Some(iy) {
+                        let source = usize::from(iy) * in_stride;
+                        let src = &self.buf[source..source + in_stride];
+                        for (offset, px) in self.row[..row_bytes]
+                            .as_chunks_mut::<4>()
+                            .0
+                            .iter_mut()
+                            .enumerate()
+                        {
+                            let ix = usize::from(self.xmap[usize::from(ox0) + offset]);
+                            px.copy_from_slice(&src[ix * 4..ix * 4 + 4]);
+                        }
+                        built = Some(iy);
+                    }
+                    let start = usize::from(oy) * out_stride + usize::from(ox0) * 4;
+                    dst[start..start + row_bytes].copy_from_slice(&self.row[..row_bytes]);
+                }
             }
         }
         let Some(rect) = PhysicalRect::new(ox0, oy0, ox1 - ox0, oy1 - oy0) else {

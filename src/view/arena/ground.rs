@@ -95,7 +95,16 @@ pub fn paint_ground(
                     let full_cell =
                         wx1 - wx0 >= Fixed::from_int(TILE) && wz1 - wz0 >= Fixed::from_int(TILE);
                     if full_cell {
-                        slab_tile(&mut p, rect, ix, iz);
+                        if let Some(tile_rect) = unclipped_aligned_rect(
+                            cam,
+                            view,
+                            wx0,
+                            wx1 - Fixed::ONE,
+                            wz0,
+                            wz1 - Fixed::ONE,
+                        ) {
+                            slab_tile(&mut p, tile_rect, ix, iz);
+                        }
                     } else {
                         slab_face(&mut p, rect, ix, iz);
                         slab_shade(&mut p, rect);
@@ -206,43 +215,52 @@ pub fn paint_ground(
         shadow(&mut p, cam, view, x, y, radius);
     }
 
-    // Edge vignette (four soft bands).
-    let band = Fixed::from_int(70);
-    let vig = Color::rgba(8, 6, 10, 70);
-    p.fill(Rect::new(view.x, view.y, view.w, band), vig, Fixed::ZERO);
-    p.fill(
-        Rect::new(view.x, view.y + view.h - band, view.w, band),
-        vig,
-        Fixed::ZERO,
-    );
-    p.fill(Rect::new(view.x, view.y, band, view.h), vig, Fixed::ZERO);
-    p.fill(
-        Rect::new(view.x + view.w - band, view.y, band, view.h),
-        vig,
-        Fixed::ZERO,
-    );
+    // Edge vignette (four non-overlapping aligned bands so corners never double-darken
+    // and SwRenderer hits the SIMD-vectorized axis-aligned fill path).
+    let band = Fixed::from_int(56);
+    let vig = Color::rgba(8, 6, 10, 68);
+    let vx = view.x.floor();
+    let vy = view.y.floor();
+    let vw = view.w.ceil();
+    let vh = view.h.ceil();
+    p.fill(Rect::new(vx, vy, vw, band), vig, Fixed::ZERO);
+    p.fill(Rect::new(vx, vy + vh - band, vw, band), vig, Fixed::ZERO);
+    let mid_h = (vh - band * 2).max(Fixed::ZERO);
+    if mid_h > Fixed::ZERO {
+        p.fill(Rect::new(vx, vy + band, band, mid_h), vig, Fixed::ZERO);
+        p.fill(
+            Rect::new(vx + vw - band, vy + band, band, mid_h),
+            vig,
+            Fixed::ZERO,
+        );
+    }
 }
 
-/// Lantern light around the player: warm washes stacked widest first, so the
-/// eye has a pool to rest in and the floor falls away from it. Squashed by the
-/// camera pitch, so it lies on the ground in the third-person view too.
+/// Lantern light around the player: a single pre-baked smooth radial RGBA8888
+/// glow blitted aligned to pixel boundaries (zero per-pixel SDF coverage and no
+/// concentric banding). Squashed by camera pitch so it lies flat in 3D view too.
 fn lantern(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, x: Fixed, y: Fixed) {
     let base = [x, Fixed::ZERO, y];
     let Some(center) = project(cam, view, base) else {
         return;
     };
+    let rx = radius_px(cam, view, base, Fixed::from_int(220));
+    if rx < Fixed::from_int(4) {
+        return;
+    }
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(3, 10));
-    for (reach, a) in [(340, 4), (270, 5), (200, 6), (130, 8), (70, 10)] {
-        let rx = radius_px(cam, view, base, Fixed::from_int(reach));
-        if rx < Fixed::from_int(4) {
-            continue;
-        }
-        let ry = rx * squash;
-        p.fill(
-            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
-            Color::rgba(255, 220, 160, a),
-            ry,
-        );
+    let ry = (rx * squash).max(Fixed::from_int(2));
+    let x0 = (center.x - rx).floor();
+    let y0 = (center.y - ry).floor();
+    let x1 = (center.x + rx).ceil();
+    let y1 = (center.y + ry).ceil();
+    let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+    let blitted = crate::materials::with_lantern_glow(|tex| {
+        p.blit(rect, tex);
+    })
+    .is_some();
+    if !blitted {
+        p.fill(rect, Color::rgba(255, 220, 160, 16), ry);
     }
 }
 
@@ -282,6 +300,34 @@ fn shadow(
         ry.max(Fixed::ONE),
         SHADOW,
     );
+}
+
+/// Pixel-aligned screen rectangle of a full floor cell, left unclipped so tile
+/// UVs never squash at viewport borders (`SwRenderer` clips to `view` cleanly
+/// while hitting the aligned `blit_rgba::try_dda` scanline-reuse fast path).
+fn unclipped_aligned_rect(
+    cam: Camera,
+    view: Rect,
+    wx0: Fixed,
+    wx1: Fixed,
+    wz0: Fixed,
+    wz1: Fixed,
+) -> Option<Rect> {
+    let a = project(cam, view, [wx0, Fixed::ZERO, wz0])?;
+    let b = project(cam, view, [wx1, Fixed::ZERO, wz1])?;
+    let x0 = a.x.min(b.x).floor();
+    let y0 = a.y.min(b.y).floor();
+    let x1 = a.x.max(b.x).ceil();
+    let y1 = a.y.max(b.y).ceil();
+    if x1 <= view.x || x0 >= view.x + view.w || y1 <= view.y || y0 >= view.y + view.h {
+        return None;
+    }
+    let w = x1 - x0;
+    let h = y1 - y0;
+    if w <= Fixed::ZERO || h <= Fixed::ZERO {
+        return None;
+    }
+    Some(Rect::new(x0, y0, w, h))
 }
 
 /// Screen rectangle of a world-space floor cell, clipped to the view. Exact
@@ -1219,23 +1265,32 @@ fn spots(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, clock: u64) {
             continue;
         }
         let rx = radius_px(cam, view, base, fixed(34.0));
-        let ry = rx * Fixed::from_ratio(1, 2);
-        let breath = Fixed::from_int(50) + Fixed::sin_rad(ph * 3) * Fixed::from_int(12);
-        let glow = Color::rgb(
-            (t.slab_a.0 + 26).clamp(0, 255) as u8,
-            (t.slab_a.1 + 24).clamp(0, 255) as u8,
-            (t.slab_a.2 + 20).clamp(0, 255) as u8,
-        );
-        // Rounded-rect fill: path fills ignore alpha, fills square it, so a
-        // mid alpha lands as a faint warm patch instead of a solid stain.
-        p.fill(
-            Rect::new(center.x - rx, center.y - ry, rx * 2, ry * 2),
-            Color {
-                a: breath.to_int().clamp(0, 255) as u8,
-                ..glow
-            },
-            ry,
-        );
+        let ry = (rx * Fixed::from_ratio(1, 2)).max(Fixed::from_int(2));
+        let x0 = (center.x - rx).floor();
+        let y0 = (center.y - ry).floor();
+        let x1 = (center.x + rx).ceil();
+        let y1 = (center.y + ry).ceil();
+        let rect = Rect::new(x0, y0, x1 - x0, y1 - y0);
+        let blitted = crate::materials::with_lantern_glow(|tex| {
+            p.blit(rect, tex);
+        })
+        .is_some();
+        if !blitted {
+            let breath = Fixed::from_int(50) + Fixed::sin_rad(ph * 3) * Fixed::from_int(12);
+            let glow = Color::rgb(
+                (t.slab_a.0 + 26).clamp(0, 255) as u8,
+                (t.slab_a.1 + 24).clamp(0, 255) as u8,
+                (t.slab_a.2 + 20).clamp(0, 255) as u8,
+            );
+            p.fill(
+                rect,
+                Color {
+                    a: breath.to_int().clamp(0, 255) as u8,
+                    ..glow
+                },
+                ry,
+            );
+        }
     }
 }
 

@@ -4,17 +4,15 @@
 //! in `I4` 4-bit indexed format and embedded via `include_bytes!`, matching
 //! `assets/fonts/play_ui.mirx`.
 //!
-//! Because `mirui::render::texture::Texture::from_indexed` borrows packed index
-//! samples directly from the `.mirx` payload alongside a straight-alpha RGBA
-//! `ColorTableView`, both steady-state rendering and runtime palette swapping
-//! (wave biome tinting, alarm pulse highlights) perform **zero** pixel decoding
-//! and **zero** heap allocation.
+//! At runtime, each `.mirx` `I4` asset is decoded into a cached `RGBA8888`
+//! texture once on load (or once per wave-theme palette swap) so `SwRenderer`
+//! always hits its packed `RGBA8888` fast blit & scanline-reuse paths with
+//! zero per-frame heap allocation and zero per-pixel palette lookups.
 
 use std::cell::RefCell;
 
-use mirui::render::texture::Texture;
-use mirx::image::{ColorFormat as SampleFormat, ImageRef};
-use mirx::palette::ColorTableView;
+use mirui::render::texture::{ColorFormat, Texture};
+use mirx::image::ImageRef;
 
 const TITLE_LOGO_MIRX: &[u8] = include_bytes!("../assets/materials/title_logo.mirx");
 const FLOOR_TILES_MIRX: &[u8] = include_bytes!("../assets/materials/floor_tiles.mirx");
@@ -24,6 +22,7 @@ pub const LOGO_GLYPH_COUNT: usize = 5;
 pub const FLOOR_TILE_SIZE: u16 = 48;
 pub const FLOOR_TILE_COUNT: usize = 8;
 const FLOOR_TILE_BYTES: usize = (FLOOR_TILE_SIZE as usize / 2) * FLOOR_TILE_SIZE as usize;
+const FLOOR_TILE_RGBA_BYTES: usize = (FLOOR_TILE_SIZE as usize) * (FLOOR_TILE_SIZE as usize) * 4;
 
 /// Zero-copy borrowed view of one `I4` indexed image chunk inside a `.mirx` file.
 #[derive(Clone, Copy)]
@@ -54,28 +53,94 @@ impl IndexedSlice {
         })
     }
 
-    fn texture(self) -> Option<Texture<'static>> {
-        let table = ColorTableView::from_rgba_bytes(self.palette)?;
-        Texture::from_indexed(
+    fn decode_rgba(self, palette: &[u8; 16 * 4], out: &mut Vec<u8>) {
+        decode_i4_to_rgba(
             self.samples,
-            self.width,
-            self.height,
-            SampleFormat::I4,
-            table,
-        )
-        .ok()
+            usize::from(self.width),
+            usize::from(self.height),
+            palette,
+            out,
+        );
     }
+
+    fn to_rgba_texture(self) -> Option<Texture<'static>> {
+        let mut pal = [0u8; 16 * 4];
+        pal.copy_from_slice(self.palette);
+        let mut rgba = Vec::new();
+        self.decode_rgba(&pal, &mut rgba);
+        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+    }
+}
+
+/// Unpack MSB-first `I4` indexed pixels into tight `RGBA8888` bytes.
+fn decode_i4_to_rgba(
+    samples: &[u8],
+    width: usize,
+    height: usize,
+    palette: &[u8; 16 * 4],
+    out: &mut Vec<u8>,
+) {
+    let needed = width * height * 4;
+    out.clear();
+    out.resize(needed, 0);
+    let stride = width.div_ceil(2);
+    for y in 0..height {
+        let src_row = &samples[y * stride..(y + 1) * stride];
+        let dst_row = &mut out[y * width * 4..(y + 1) * width * 4];
+        for x in 0..width {
+            let byte = src_row[x >> 1];
+            let idx = if (x & 1) == 0 {
+                (byte >> 4) as usize
+            } else {
+                (byte & 0x0F) as usize
+            };
+            let p = idx * 4;
+            let d = x * 4;
+            dst_row[d..d + 4].copy_from_slice(&palette[p..p + 4]);
+        }
+    }
+}
+
+/// Bake a smooth radial warm lantern halo once (`96×96` `RGBA8888`) so the
+/// arena ground blits a single aligned texture instead of five screen-sized
+/// rounded-rect SDF fills every frame.
+fn bake_lantern_glow() -> Option<Texture<'static>> {
+    const SIZE: usize = 96;
+    let mut px = vec![0u8; SIZE * SIZE * 4];
+    let half = SIZE as f32 * 0.5;
+    for y in 0..SIZE {
+        let v = (y as f32 + 0.5 - half) / half;
+        for x in 0..SIZE {
+            let u = (x as f32 + 0.5 - half) / half;
+            let d2 = u * u + v * v;
+            if d2 >= 1.0 {
+                continue;
+            }
+            let t = 1.0 - d2;
+            let a = (t * t * 32.0).round().clamp(0.0, 255.0) as u8;
+            if a == 0 {
+                continue;
+            }
+            let i = (y * SIZE + x) * 4;
+            px[i..i + 4].copy_from_slice(&[255, 220, 160, a]);
+        }
+    }
+    Texture::from_vec(px, SIZE as u16, SIZE as u16, ColorFormat::RGBA8888).ok()
 }
 
 struct ParsedAssets {
     logo: [Option<IndexedSlice>; LOGO_GLYPH_COUNT],
+    logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
     floor: Option<IndexedSlice>,
     ui_metal: Option<Texture<'static>>,
+    lantern_glow: Option<Texture<'static>>,
 }
 
 impl ParsedAssets {
     fn open() -> Self {
         let mut logo = [None; LOGO_GLYPH_COUNT];
+        let mut logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT] =
+            core::array::from_fn(|_| None);
         if let Ok(reader) = mirx::Reader::open(TITLE_LOGO_MIRX) {
             let mut slot = 0usize;
             for entry in reader.chunks() {
@@ -83,7 +148,9 @@ impl ParsedAssets {
                     break;
                 }
                 if let Ok(Some(img)) = entry.image() {
-                    logo[slot] = IndexedSlice::from_image(img);
+                    let parsed = IndexedSlice::from_image(img);
+                    logo_tex[slot] = parsed.and_then(IndexedSlice::to_rgba_texture);
+                    logo[slot] = parsed;
                     slot += 1;
                 }
             }
@@ -95,33 +162,63 @@ impl ParsedAssets {
             .and_then(|c| c.image().ok().flatten())
             .and_then(IndexedSlice::from_image);
 
-        let ui_metal = Texture::from_mirx(UI_METAL_MIRX).ok();
+        let ui_metal = mirx::Reader::open(UI_METAL_MIRX)
+            .ok()
+            .and_then(|r| r.primary().ok().flatten())
+            .and_then(|c| c.image().ok().flatten())
+            .and_then(IndexedSlice::from_image)
+            .and_then(IndexedSlice::to_rgba_texture);
+
+        let lantern_glow = bake_lantern_glow();
 
         Self {
             logo,
+            logo_tex,
             floor,
             ui_metal,
+            lantern_glow,
         }
     }
 }
 
-struct FloorPaletteCache {
+struct FloorRgbaCache {
     tint: (i32, i32, i32),
     ready: bool,
     rgba: [u8; 16 * 4],
+    tiles: Vec<u8>,
 }
 
-impl FloorPaletteCache {
+impl FloorRgbaCache {
     const EMPTY: Self = Self {
         tint: (0, 0, 0),
         ready: false,
         rgba: [0; 16 * 4],
+        tiles: Vec::new(),
+    };
+}
+
+struct LogoPulseCache {
+    index: usize,
+    boost: i32,
+    width: u16,
+    height: u16,
+    rgba: Vec<u8>,
+}
+
+impl LogoPulseCache {
+    const EMPTY: Self = Self {
+        index: usize::MAX,
+        boost: -1,
+        width: 0,
+        height: 0,
+        rgba: Vec::new(),
     };
 }
 
 thread_local! {
     static ASSETS: RefCell<Option<ParsedAssets>> = const { RefCell::new(None) };
-    static FLOOR_PAL: RefCell<FloorPaletteCache> = const { RefCell::new(FloorPaletteCache::EMPTY) };
+    static FLOOR_CACHE: RefCell<FloorRgbaCache> = const { RefCell::new(FloorRgbaCache::EMPTY) };
+    static LOGO_PULSE: RefCell<LogoPulseCache> = const { RefCell::new(LogoPulseCache::EMPTY) };
 }
 
 fn with_assets<R>(f: impl FnOnce(&ParsedAssets) -> R) -> R {
@@ -144,19 +241,17 @@ pub fn logo_glyph_size(index: usize) -> (u16, u16) {
     })
 }
 
-/// Borrow the zero-copy `I4` texture for title logo glyph `index` (`0..5`).
+/// Borrow the cached `RGBA8888` texture for title logo glyph `index` (`0..5`).
 pub fn with_logo_glyph<R>(index: usize, f: impl FnOnce(&Texture<'_>) -> R) -> Option<R> {
     if index >= LOGO_GLYPH_COUNT {
         return None;
     }
-    let slice = with_assets(|assets| assets.logo[index])?;
-    let tex = slice.texture()?;
-    Some(f(&tex))
+    with_assets(|assets| assets.logo_tex[index].as_ref().map(f))
 }
 
-/// Borrow title logo glyph `index` with a zero-copy palette boost (`boost` in
-/// `0..=100`) — used to pulse the crimson `⊗` alarm emblem directly in palette
-/// space without touching pixel data.
+/// Borrow title logo glyph `index` with a palette-space boost (`boost` in
+/// `0..=100`) decoded into a reusable `RGBA8888` scratch buffer — used to pulse
+/// the crimson `⊗` alarm emblem at full software-blitter speed.
 pub fn with_logo_glyph_pulsed<R>(
     index: usize,
     boost: i32,
@@ -165,48 +260,57 @@ pub fn with_logo_glyph_pulsed<R>(
     if index >= LOGO_GLYPH_COUNT {
         return None;
     }
-    let slice = with_assets(|assets| assets.logo[index])?;
-    if boost <= 0 {
-        let tex = slice.texture()?;
-        return Some(f(&tex));
-    }
-    let mut pal = [0u8; 16 * 4];
-    pal.copy_from_slice(slice.palette);
     let b = boost.clamp(0, 100);
-    for chunk in pal.as_chunks_mut::<4>().0.iter_mut().skip(1) {
-        if chunk[3] == 0 {
-            continue;
-        }
-        // Brighten warm crimson/amber tones strongly while keeping dark iron rim crisp.
-        let r = i32::from(chunk[0]);
-        let g = i32::from(chunk[1]);
-        let bl = i32::from(chunk[2]);
-        let warmth = (r - bl).max(0);
-        if warmth > 28 {
-            chunk[0] = (r + (255 - r) * b * 45 / 10_000).clamp(0, 255) as u8;
-            chunk[1] = (g + (235 - g) * b * 32 / 10_000).clamp(0, 255) as u8;
-            chunk[2] = (bl + (190 - bl) * b * 22 / 10_000).clamp(0, 255) as u8;
-        }
+    if b <= 0 {
+        return with_logo_glyph(index, f);
     }
-    let table = ColorTableView::from_rgba_bytes(&pal)?;
-    let tex = Texture::from_indexed(
-        slice.samples,
-        slice.width,
-        slice.height,
-        SampleFormat::I4,
-        table,
-    )
-    .ok()?;
-    Some(f(&tex))
+    let slice = with_assets(|assets| assets.logo[index])?;
+    LOGO_PULSE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.index != index || cache.boost != b {
+            let mut pal = [0u8; 16 * 4];
+            pal.copy_from_slice(slice.palette);
+            for chunk in pal.as_chunks_mut::<4>().0.iter_mut().skip(1) {
+                if chunk[3] == 0 {
+                    continue;
+                }
+                // Brighten warm crimson/amber tones strongly while keeping dark iron rim crisp.
+                let r = i32::from(chunk[0]);
+                let g = i32::from(chunk[1]);
+                let bl = i32::from(chunk[2]);
+                let warmth = (r - bl).max(0);
+                if warmth > 28 {
+                    chunk[0] = (r + (255 - r) * b * 45 / 10_000).clamp(0, 255) as u8;
+                    chunk[1] = (g + (235 - g) * b * 32 / 10_000).clamp(0, 255) as u8;
+                    chunk[2] = (bl + (190 - bl) * b * 22 / 10_000).clamp(0, 255) as u8;
+                }
+            }
+            slice.decode_rgba(&pal, &mut cache.rgba);
+            cache.index = index;
+            cache.boost = b;
+            cache.width = slice.width;
+            cache.height = slice.height;
+        }
+        let w = cache.width;
+        let h = cache.height;
+        let tex = Texture::new(&mut cache.rgba, w, h, ColorFormat::RGBA8888).ok()?;
+        Some(f(&tex))
+    })
 }
 
-/// Borrow the zero-copy brushed-gunmetal UI surface overlay (`128x64`, `I4`).
+/// Borrow the cached brushed-gunmetal UI surface overlay (`128x64`, `RGBA8888`).
 pub fn with_ui_metal<R>(f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
     with_assets(|assets| assets.ui_metal.as_ref().map(f))
 }
 
-/// Borrow one of the 8 baked `48×48` stone floor tiles with zero-copy palette
-/// tinting matched to the current wave mood (`target_slab`).
+/// Borrow the cached smooth radial lantern halo (`96×96`, `RGBA8888`).
+pub fn with_lantern_glow<R>(f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
+    with_assets(|assets| assets.lantern_glow.as_ref().map(f))
+}
+
+/// Borrow one of the 8 baked `48×48` stone floor tiles decoded as opaque
+/// `RGBA8888` and tinted to the current wave mood (`target_slab`). The cache
+/// refreshes only when `target_slab` changes (once per 5-wave biome or boss).
 pub fn with_floor_tile<R>(
     variant: usize,
     target_slab: (i32, i32, i32),
@@ -214,11 +318,8 @@ pub fn with_floor_tile<R>(
 ) -> Option<R> {
     let floor = with_assets(|assets| assets.floor)?;
     let idx = variant % FLOOR_TILE_COUNT;
-    let start = idx * FLOOR_TILE_BYTES;
-    let end = start + FLOOR_TILE_BYTES;
-    let tile_samples = floor.samples.get(start..end)?;
 
-    FLOOR_PAL.with(|cell| {
+    FLOOR_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
         if !cache.ready || cache.tint != target_slab {
             // Baseline average of the baked indigo-slate floor palette.
@@ -231,17 +332,47 @@ pub fn with_floor_tile<R>(
                 c[0] = (i32::from(c[0]) + dr).clamp(0, 255) as u8;
                 c[1] = (i32::from(c[1]) + dg).clamp(0, 255) as u8;
                 c[2] = (i32::from(c[2]) + db).clamp(0, 255) as u8;
+                c[3] = 255;
+            }
+            let total_bytes = FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES;
+            if cache.tiles.len() != total_bytes {
+                cache.tiles.resize(total_bytes, 0);
+            }
+            let cache_mut = &mut *cache;
+            let pal = &cache_mut.rgba;
+            let tiles = &mut cache_mut.tiles;
+            let side = usize::from(FLOOR_TILE_SIZE);
+            let stride = side / 2;
+            for tile in 0..FLOOR_TILE_COUNT {
+                let s0 = tile * FLOOR_TILE_BYTES;
+                let tile_samples = floor.samples.get(s0..s0 + FLOOR_TILE_BYTES)?;
+                let dst =
+                    &mut tiles[tile * FLOOR_TILE_RGBA_BYTES..(tile + 1) * FLOOR_TILE_RGBA_BYTES];
+                for y in 0..side {
+                    let src_row = &tile_samples[y * stride..(y + 1) * stride];
+                    let dst_row = &mut dst[y * side * 4..(y + 1) * side * 4];
+                    for x in 0..side {
+                        let byte = src_row[x >> 1];
+                        let pi = if (x & 1) == 0 {
+                            (byte >> 4) as usize
+                        } else {
+                            (byte & 0x0F) as usize
+                        } * 4;
+                        let di = x * 4;
+                        dst_row[di..di + 4].copy_from_slice(&pal[pi..pi + 4]);
+                    }
+                }
             }
             cache.tint = target_slab;
             cache.ready = true;
         }
-        let table = ColorTableView::from_rgba_bytes(&cache.rgba)?;
-        let tex = Texture::from_indexed(
-            tile_samples,
+        let start = idx * FLOOR_TILE_RGBA_BYTES;
+        let tile_rgba = cache.tiles.get_mut(start..start + FLOOR_TILE_RGBA_BYTES)?;
+        let tex = Texture::new(
+            tile_rgba,
             FLOOR_TILE_SIZE,
             FLOOR_TILE_SIZE,
-            SampleFormat::I4,
-            table,
+            ColorFormat::RGBA8888,
         )
         .ok()?;
         Some(f(&tex))

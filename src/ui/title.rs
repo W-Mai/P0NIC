@@ -149,10 +149,14 @@ pub fn paint_logo_glyph(
         }
     }
 
+    let bx = rect.x.round();
+    let by = rect.y.round();
+    let bw = rect.w.round().max(Fixed::ONE);
+    let bh = rect.h.round().max(Fixed::ONE);
     let blit = |tex: &mirui::render::texture::Texture<'_>| {
         paint.draw(&DrawCommand::Blit {
-            pos: Point::new(rect.x, rect.y),
-            size: Point::new(rect.w, rect.h),
+            pos: Point::new(bx, by),
+            size: Point::new(bw, bh),
             transform,
             quad: None,
             texture: tex,

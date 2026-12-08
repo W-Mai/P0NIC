@@ -34,7 +34,7 @@ const SAFE_AREA: i64 = 8_388_608;
 /// Bevel strip along a slab's far and right edges, in world units.
 const RIM_WORLD: i32 = 4;
 /// A slab narrower than this on screen drops its bevel, flecks and crack.
-const DETAIL_MIN_PX: i32 = 28;
+const DETAIL_MIN_PX: i32 = 44;
 /// A fleck's world radius is the slab width over this, plus a hash offset.
 const FLECK_DIVISOR: i32 = 22;
 /// Far-wall height at full third-person weight, in world units.
@@ -93,7 +93,7 @@ pub fn projected_floor(
     cam: Camera,
     view: Rect,
     blend: Fixed,
-    clock: u64,
+    _clock: u64,
 ) {
     backdrop(p, cam, view);
     let scale = p.output_scale().max(Fixed::ONE);
@@ -129,7 +129,6 @@ pub fn projected_floor(
         ix += 1;
     }
     grid(p, f, aw, ah);
-    crate::view::arena::ground::weather(p, view, clock);
     walls(
         p,
         f,
@@ -150,13 +149,13 @@ fn apron(p: &mut ArenaPainter<'_, '_>, f: Frame, aw: Fixed, ah: Fixed) {
         ((t.slab_a.1 + t.slab_b.1) / 2).clamp(0, 255) as u8,
         ((t.slab_a.2 + t.slab_b.2) / 2).clamp(0, 255) as u8,
     );
-    let band = Fixed::from_int(48);
-    let reach = band * 4;
+    let band = Fixed::from_int(96);
+    let reach = band * 2;
     for side in 0..4i32 {
-        for k in 0..4i32 {
+        for k in 0..2i32 {
             let d0 = band * k;
             let d1 = band * (k + 1);
-            let fade = Fixed::from_int(k + 1) * Fixed::from_ratio(22, 100);
+            let fade = Fixed::from_int(k + 1) * Fixed::from_ratio(44, 100);
             let color = mix(mid, t.void, fade);
             let quad = match side {
                 0 => ground_quad(-d1, -d0, -reach, ah + reach),
@@ -252,13 +251,15 @@ fn slab(
 ) {
     // A hair of overlap hides the antialiasing seam the next slab paints over.
     let overlap = Fixed::from_ratio(1, 2);
-    emit(
+    if !emit(
         p,
         f,
         ground_quad(x0, x1 + overlap, z0, z1 + overlap),
         slab_color(ix, iz),
         0,
-    );
+    ) {
+        return;
+    }
     let centre = to_camera(f.cam, [(x0 + x1) / 2, Fixed::ZERO, (z0 + z1) / 2]);
     let Some((_, px)) = project_camera_space(f.cam, f.view, centre[0], centre[1], centre[2]) else {
         return;
@@ -282,15 +283,22 @@ fn slab(
 }
 
 /// Project a world quad, cut it to the view, quarter it while it is too long
-/// for the winding test, and fill it.
-fn emit(p: &mut ArenaPainter<'_, '_>, f: Frame, world: [[Fixed; 3]; 4], color: Color, level: u32) {
+/// for the winding test, and fill it. Returns `true` when at least one quad
+/// landed inside the view.
+fn emit(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    world: [[Fixed; 3]; 4],
+    color: Color,
+    level: u32,
+) -> bool {
     let Some(mut poly) = project_quad(f, world) else {
-        return;
+        return false;
     };
     cut_to_view(&mut poly, f.view);
     normalize(&mut poly);
     if poly.n < 4 {
-        return;
+        return false;
     }
     let bounds = poly.bounds();
     if bounds.w.max(bounds.h) * f.scale > Fixed::from_int(MAX_EDGE_PX) && level < MAX_SPLITS {
@@ -302,20 +310,23 @@ fn emit(p: &mut ArenaPainter<'_, '_>, f: Frame, world: [[Fixed; 3]; 4], color: C
         let (w0, w1, w2, w3) = (world[0], world[1], world[2], world[3]);
         let (m01, m12, m23, m30) = (mid(w0, w1), mid(w1, w2), mid(w2, w3), mid(w3, w0));
         let c = mid(m01, m23);
-        emit(p, f, [w0, m01, c, m30], color, level + 1);
-        emit(p, f, [m01, w1, m12, c], color, level + 1);
-        emit(p, f, [c, m12, w2, m23], color, level + 1);
-        emit(p, f, [m30, c, m23, w3], color, level + 1);
-        return;
+        let a = emit(p, f, [w0, m01, c, m30], color, level + 1);
+        let b = emit(p, f, [m01, w1, m12, c], color, level + 1);
+        let d = emit(p, f, [c, m12, w2, m23], color, level + 1);
+        let e = emit(p, f, [m30, c, m23, w3], color, level + 1);
+        return a || b || d || e;
     }
+    let mut drawn = false;
     let mut i = 1;
     while i + 2 < poly.n {
         p.quad(
             [poly.pts[0], poly.pts[i], poly.pts[i + 1], poly.pts[i + 2]],
             color,
         );
+        drawn = true;
         i += 2;
     }
+    drawn
 }
 
 /// Cut a world quad at the near plane and project what is left. `None` when
