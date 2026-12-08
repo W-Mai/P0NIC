@@ -41,13 +41,56 @@ const WALL_H: i32 = 56;
 
 /// What every floor helper needs: the camera, the view and the frame's scale.
 #[derive(Clone, Copy)]
-struct Frame {
+pub(super) struct Frame {
     cam: Camera,
     view: Rect,
     /// Physical pixels per logical pixel.
     scale: Fixed,
     /// Shallowest depth the projection accepts.
     near: Fixed,
+}
+
+impl Frame {
+    /// Build a clipped projection frame, or `None` past the 4K rasterizer safety area.
+    pub(super) fn new(p: &ArenaPainter<'_, '_>, cam: Camera, view: Rect) -> Option<Self> {
+        let scale = p.output_scale().max(Fixed::ONE);
+        let area = i64::from((view.w * scale).to_int()) * i64::from((view.h * scale).to_int());
+        if area >= SAFE_AREA {
+            return None;
+        }
+        Some(Self {
+            cam,
+            view,
+            scale,
+            near: near_depth(cam),
+        })
+    }
+}
+
+/// Publicly accessible clipped & subdivided 3D world quad emitter for Tower walls
+/// and other perspective ground geometry so `SwRenderer`'s Q24.8 winding test
+/// never overflows near the camera plane or viewport border.
+pub(super) fn emit_world_quad(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    world: [[Fixed; 3]; 4],
+    color: Color,
+) -> bool {
+    emit(p, f, world, color, 0)
+}
+
+/// Publicly accessible near-plane and viewport-clipped 3D line segment emitter.
+pub(super) fn emit_world_segment(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    a: [Fixed; 3],
+    b: [Fixed; 3],
+    color: Color,
+    width: Fixed,
+) {
+    if let Some((pa, pb)) = world_segment(f, a, b) {
+        p.line(pa, pb, color, width);
+    }
 }
 
 /// A projected polygon in widget pixels.
@@ -87,31 +130,32 @@ impl Poly {
 
 /// Paint the floor for a camera that is not the plain top-down pose. `blend`
 /// is the rig's third-person weight, which raises the walls as it climbs.
+///
+/// In Tower mode (`tower.is_some()`), void and solid-wall cells are skipped so
+/// no purple arena grid bleeds past room walls and no separate void-mask quads
+/// ever overlap or pop at the horizon.
 pub fn projected_floor(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
     blend: Fixed,
     bounds: [Fixed; 2],
+    tower: Option<&crate::sim::TowerState>,
     _clock: u64,
 ) {
-    backdrop(p, cam, view);
-    let scale = p.output_scale().max(Fixed::ONE);
-    let area = i64::from((view.w * scale).to_int()) * i64::from((view.h * scale).to_int());
-    if area >= SAFE_AREA {
+    backdrop(p, cam, view, tower.is_some());
+    let Some(f) = Frame::new(p, cam, view) else {
         // Past 4K no quad is safe: the floor goes flat rather than wrong.
-        p.fill(view, theme().flat, Fixed::ZERO);
+        let flat = if tower.is_some() {
+            Color::rgb(10, 12, 22)
+        } else {
+            theme().flat
+        };
+        p.fill(view, flat, Fixed::ZERO);
         return;
-    }
-    let f = Frame {
-        cam,
-        view,
-        scale,
-        near: near_depth(cam),
     };
     let aw = fixed(bounds[0]);
     let ah = fixed(bounds[1]);
-    apron(p, f, aw, ah);
     let tile = Fixed::from_int(TILE);
     // Clip projected slab loop to the camera's local horizon so large Tower floors stay < 8ms/frame.
     let reach = Fixed::from_int(1120);
@@ -121,6 +165,29 @@ pub fn projected_floor(
     let iz0 = ((cam.center[2] - reach).max(Fixed::ZERO).to_int() / TILE).max(0);
     let iz1 = (((cam.center[2] + reach).min(ah).to_int() + TILE - 1) / TILE)
         .min((ah.to_int() + TILE - 1) / TILE);
+
+    if let Some(t) = tower {
+        use crate::sim::TileKind;
+        for ix in ix0..ix1 {
+            let x = Fixed::from_int(ix * TILE);
+            let x1 = (x + tile).min(aw);
+            for iz in iz0..iz1 {
+                let tk = t.tile(ix as usize, iz as usize);
+                if matches!(
+                    tk,
+                    TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
+                ) {
+                    continue;
+                }
+                let z = Fixed::from_int(iz * TILE);
+                let z1 = (z + tile).min(ah);
+                tower_slab(p, f, t, ix, iz, x, x1, z, z1);
+            }
+        }
+        return;
+    }
+
+    apron(p, f, aw, ah);
     for ix in ix0..ix1 {
         let x = Fixed::from_int(ix * TILE);
         let x1 = (x + tile).min(aw);
@@ -181,13 +248,38 @@ fn mix(a: Color, b: Color, t: Fixed) -> Color {
 }
 
 /// Void everywhere, then sky bands down to the horizon.
-fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect) {
-    p.fill(view, theme().void, Fixed::ZERO);
+fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, tower: bool) {
+    let void_col = if tower {
+        Color::rgb(10, 12, 22)
+    } else {
+        theme().void
+    };
+    p.fill(view, void_col, Fixed::ZERO);
     let Some(horizon) = horizon_y(cam, view) else {
         return;
     };
     let height = horizon.min(view.y + view.h) - view.y;
     if height <= Fixed::ZERO {
+        return;
+    }
+    if tower {
+        // Dark corporate night ceiling above the horizon in Tower mode.
+        let sky = [
+            Color::rgb(8, 10, 18),
+            Color::rgb(11, 14, 25),
+            Color::rgb(15, 19, 34),
+            Color::rgb(20, 24, 42),
+        ];
+        let bands = sky.len() as i32;
+        for (i, color) in sky.iter().enumerate() {
+            let y0 = view.y + height * Fixed::from_int(i as i32) / Fixed::from_int(bands);
+            let y1 = view.y + height * Fixed::from_int(i as i32 + 1) / Fixed::from_int(bands);
+            p.fill(
+                Rect::new(view.x, y0, view.w, y1 - y0 + Fixed::ONE),
+                *color,
+                Fixed::ZERO,
+            );
+        }
         return;
     }
     let bands = theme().sky.len() as i32;
@@ -236,6 +328,87 @@ fn ground_quad(x0: Fixed, x1: Fixed, z0: Fixed, z1: Fixed) -> [[Fixed; 3]; 4] {
         [x1, Fixed::ZERO, z1],
         [x0, Fixed::ZERO, z1],
     ]
+}
+
+/// Per-floor architectural slab tone for 3D Tower view, harmonized with each
+/// floor's top-down `.mirx` tile sheet and room identity.
+fn tower_slab_palette(
+    tower: &crate::sim::TowerState,
+    ix: i32,
+    iz: i32,
+) -> (Color, Color) {
+    use crate::sim::{RoomKind, TileKind};
+    let (a, b, seam) = match tower.floor {
+        1 => ((46, 54, 82), (40, 48, 72), Color::rgb(26, 32, 52)),
+        2 => ((36, 56, 62), (30, 48, 54), Color::rgb(20, 34, 40)),
+        3 => ((52, 46, 76), (45, 40, 66), Color::rgb(30, 26, 48)),
+        4 => ((58, 50, 44), (50, 43, 38), Color::rgb(34, 29, 25)),
+        5 => ((60, 38, 48), (52, 32, 42), Color::rgb(36, 22, 28)),
+        _ => ((46, 28, 68), (39, 23, 58), Color::rgb(26, 16, 42)),
+    };
+    let base = if (ix + iz) & 1 == 0 { a } else { b };
+    let jitter = (cell_hash(ix, iz) & 7) as i32 - 3;
+    let room_shift = tower
+        .rooms
+        .iter()
+        .take(usize::from(tower.room_count))
+        .find(|rm| rm.contains_tile(ix as usize, iz as usize))
+        .map(|rm| match rm.kind {
+            RoomKind::Vault => (22, 16, -6),
+            RoomKind::Secret => (14, -4, 22),
+            RoomKind::BossHall => (22, -6, -4),
+            RoomKind::Atrium => (4, 8, 12),
+            _ => (0, 0, 0),
+        })
+        .unwrap_or((0, 0, 0));
+    let door_shift = match tower.tile(ix as usize, iz as usize) {
+        TileKind::DoorOpen => (2, 14, 10),
+        TileKind::DoorLaser | TileKind::DoorVault => (20, -4, 2),
+        _ => (0, 0, 0),
+    };
+    let ch = |v: i32| v.clamp(0, 255) as u8;
+    let fill = Color::rgb(
+        ch(base.0 + jitter + room_shift.0 + door_shift.0),
+        ch(base.1 + jitter + room_shift.1 + door_shift.1),
+        ch(base.2 + jitter + room_shift.2 + door_shift.2),
+    );
+    (fill, seam)
+}
+
+/// One architectural floor tile in 3D Tower view: cleanly clipped slab plus
+/// subtle recessed tile seam, never bleeding into surrounding void tiles.
+#[allow(clippy::too_many_arguments)]
+fn tower_slab(
+    p: &mut ArenaPainter<'_, '_>,
+    f: Frame,
+    tower: &crate::sim::TowerState,
+    ix: i32,
+    iz: i32,
+    x0: Fixed,
+    x1: Fixed,
+    z0: Fixed,
+    z1: Fixed,
+) {
+    let (fill, seam) = tower_slab_palette(tower, ix, iz);
+    let overlap = Fixed::from_ratio(1, 2);
+    if !emit(
+        p,
+        f,
+        ground_quad(x0, x1 + overlap, z0, z1 + overlap),
+        fill,
+        0,
+    ) {
+        return;
+    }
+    let centre = to_camera(f.cam, [(x0 + x1) / 2, Fixed::ZERO, (z0 + z1) / 2]);
+    let Some((_, px)) = project_camera_space(f.cam, f.view, centre[0], centre[1], centre[2]) else {
+        return;
+    };
+    if px * Fixed::from_int(TILE) < Fixed::from_int(DETAIL_MIN_PX) {
+        return;
+    }
+    emit_world_segment(p, f, [x0, Fixed::ZERO, z0], [x1, Fixed::ZERO, z0], seam, Fixed::ONE);
+    emit_world_segment(p, f, [x0, Fixed::ZERO, z0], [x0, Fixed::ZERO, z1], seam, Fixed::ONE);
 }
 
 /// One slab: face, bevel strips, flecks and the occasional crack. Details are
@@ -303,6 +476,9 @@ fn emit(
         return false;
     }
     let bounds = poly.bounds();
+    if bounds.w < Fixed::from_ratio(1, 2) || bounds.h < Fixed::from_ratio(1, 2) {
+        return false;
+    }
     if bounds.w.max(bounds.h) * f.scale > Fixed::from_int(MAX_EDGE_PX) && level < MAX_SPLITS {
         // Quarter in world space: a planar quad stays exact under bilinear
         // subdivision of its corners, perspective included.

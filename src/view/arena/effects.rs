@@ -382,13 +382,72 @@ fn boss_arena_fx(
                 let y0 = ry0 + cell_h * i32::from(row);
                 let x1 = x0 + cell_w;
                 let y1 = y0 + cell_h;
-                if let (Some(a), Some(b), Some(c), Some(d)) = (
-                    project(cam, view, [fixed(x0), Fixed::ONE, fixed(y0)]),
-                    project(cam, view, [fixed(x1), Fixed::ONE, fixed(y0)]),
-                    project(cam, view, [fixed(x1), Fixed::ONE, fixed(y1)]),
-                    project(cam, view, [fixed(x0), Fixed::ONE, fixed(y1)]),
-                ) {
-                    p.quad([a, b, c, d], Color::rgba(242, 72, 92, alpha));
+                if crate::view::arena::camera::is_flat(cam) {
+                    if let (Some(a), Some(c)) = (
+                        project(cam, view, [fixed(x0), Fixed::ONE, fixed(y0)]),
+                        project(cam, view, [fixed(x1), Fixed::ONE, fixed(y1)]),
+                    ) {
+                        let l = a.x.min(c.x).floor();
+                        let t = a.y.min(c.y).floor();
+                        let r = a.x.max(c.x).ceil();
+                        let b = a.y.max(c.y).ceil();
+                        p.fill(
+                            Rect::new(l, t, (r - l).max(Fixed::ONE), (b - t).max(Fixed::ONE)),
+                            Color::rgba(242, 72, 92, alpha),
+                            Fixed::ZERO,
+                        );
+                    }
+                } else if let Some(f) = crate::view::arena::floor::Frame::new(p, cam, view) {
+                    let edge = Color::rgba(255, 86, 108, alpha.saturating_add(110));
+                    let fill_line = Color::rgba(242, 72, 92, alpha.saturating_add(55));
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        f,
+                        [fixed(x0), Fixed::ONE, fixed(y0)],
+                        [fixed(x1), Fixed::ONE, fixed(y0)],
+                        edge,
+                        Fixed::from_int(2),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        f,
+                        [fixed(x1), Fixed::ONE, fixed(y0)],
+                        [fixed(x1), Fixed::ONE, fixed(y1)],
+                        edge,
+                        Fixed::from_int(2),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        f,
+                        [fixed(x1), Fixed::ONE, fixed(y1)],
+                        [fixed(x0), Fixed::ONE, fixed(y1)],
+                        edge,
+                        Fixed::from_int(2),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        f,
+                        [fixed(x0), Fixed::ONE, fixed(y1)],
+                        [fixed(x0), Fixed::ONE, fixed(y0)],
+                        edge,
+                        Fixed::from_int(2),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        f,
+                        [fixed(x0), Fixed::ONE, fixed(y0)],
+                        [fixed(x1), Fixed::ONE, fixed(y1)],
+                        fill_line,
+                        Fixed::from_int(2),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        f,
+                        [fixed(x1), Fixed::ONE, fixed(y0)],
+                        [fixed(x0), Fixed::ONE, fixed(y1)],
+                        fill_line,
+                        Fixed::from_int(2),
+                    );
                 }
             }
         }

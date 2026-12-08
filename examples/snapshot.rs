@@ -195,6 +195,32 @@ fn main() {
                 app.tick();
             }
         }
+        "tower2f_top" | "tower2f_3p" | "tower2f_3p_yaw" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(2, 0);
+                // Place player near the east doorway & shopkeeper in 2F Atrium
+                // (same vantage as user QA screenshots).
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx + Fixed::from_int(110);
+                g.sim.player.y = cy + Fixed::from_int(30);
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
+            });
+            if scene != "tower2f_top" {
+                game.toggle_camera();
+                if scene == "tower2f_3p_yaw" {
+                    game.update(|g| g.fx.rig.turn(Fixed::from_int(145)));
+                } else {
+                    game.update(|g| g.fx.rig.turn(Fixed::from_int(-25)));
+                }
+            }
+            for _ in 0..75 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
         "tower3f" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

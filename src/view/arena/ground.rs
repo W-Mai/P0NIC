@@ -59,6 +59,7 @@ pub fn paint_ground(
             view,
             game.fx.rig.blend(),
             [bw, bh],
+            game.sim.tower.active.then_some(&game.sim.tower),
             game.clock_ms,
         );
     } else {
@@ -71,50 +72,92 @@ pub fn paint_ground(
         let x1 = (cam.center[0] + half[0] + margin).min(aw);
         let z0 = (cam.center[2] - half[1] - margin).max(Fixed::ZERO);
         let z1 = (cam.center[2] + half[1] + margin).min(ah);
+        if game.sim.tower.active {
+            // Paint crisp solid architectural void across the whole frame first,
+            // then blit baked `.mirx` tiles only on walkable/transparent cells
+            // using shared pixel-snapped grid lines (zero edge shimmer or gaps).
+            p.fill(view, Color::rgb(10, 12, 22), Fixed::ZERO);
+        }
         if x1 > x0 && z1 > z0 {
-            // World-anchored slabs. With no yaw, world x maps to screen x and
-            // world z to screen y without shear, so every slab is an
-            // axis-aligned rectangle: plain rect fills, no quads and no
-            // shoelace, which stays cheap and safe at any window size.
-            let ix0 = x0.to_int() / TILE;
-            let ix1 = (x1.to_int() + TILE - 1) / TILE;
-            let iz0 = z0.to_int() / TILE;
-            let iz1 = (z1.to_int() + TILE - 1) / TILE;
+            use crate::sim::TileKind;
+            // World-anchored slabs with shared integer-rounded grid edges so
+            // adjacent cells meet cleanly on the exact same pixel boundary with
+            // zero 1px overlap shimmer or seam jitter as the camera pans.
+            let ix0 = (x0.to_int() / TILE).max(0);
+            let ix1 = ((x1.to_int() + TILE - 1) / TILE).min((aw.to_int() + TILE - 1) / TILE);
+            let iz0 = (z0.to_int() / TILE).max(0);
+            let iz1 = ((z1.to_int() + TILE - 1) / TILE).min((ah.to_int() + TILE - 1) / TILE);
+            let snap_x = |ix: i32| -> Option<Fixed> {
+                project(
+                    cam,
+                    view,
+                    [Fixed::from_int(ix * TILE), Fixed::ZERO, cam.center[2]],
+                )
+                .map(|pt| pt.x.round())
+            };
+            let snap_z = |iz: i32| -> Option<Fixed> {
+                project(
+                    cam,
+                    view,
+                    [cam.center[0], Fixed::ZERO, Fixed::from_int(iz * TILE)],
+                )
+                .map(|pt| pt.y.round())
+            };
+            let tower_floor = game.sim.tower.active.then_some(game.sim.tower.floor);
             for ix in ix0..ix1 {
-                let wx0 = Fixed::from_int(ix * TILE).max(x0);
-                // One unit of overlap hides the rasterizer's antialiasing seam;
-                // the next slab paints over it.
-                let wx1 = (Fixed::from_int((ix + 1) * TILE) + Fixed::ONE).min(x1);
+                let wx0 = Fixed::from_int(ix * TILE);
+                let wx1 = Fixed::from_int((ix + 1) * TILE).min(aw);
                 if wx1 <= wx0 {
                     continue;
                 }
+                let full_x = wx1 - wx0 >= Fixed::from_int(TILE);
+                let sx0 = snap_x(ix);
+                let sx1 = snap_x(ix + 1);
                 for iz in iz0..iz1 {
-                    let wz0 = Fixed::from_int(iz * TILE).max(z0);
-                    let wz1 = (Fixed::from_int((iz + 1) * TILE) + Fixed::ONE).min(z1);
+                    if game.sim.tower.active {
+                        let tk = game.sim.tower.tile(ix as usize, iz as usize);
+                        if matches!(
+                            tk,
+                            TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
+                        ) {
+                            continue;
+                        }
+                    }
+                    let wz0 = Fixed::from_int(iz * TILE);
+                    let wz1 = Fixed::from_int((iz + 1) * TILE).min(ah);
                     if wz1 <= wz0 {
                         continue;
                     }
-                    let Some(rect) = screen_rect(cam, view, wx0, wx1, wz0, wz1) else {
-                        continue;
-                    };
-                    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
-                        continue;
-                    }
-                    let full_cell =
-                        wx1 - wx0 >= Fixed::from_int(TILE) && wz1 - wz0 >= Fixed::from_int(TILE);
-                    let tower_floor = game.sim.tower.active.then_some(game.sim.tower.floor);
+                    let full_cell = full_x && wz1 - wz0 >= Fixed::from_int(TILE);
                     if full_cell {
-                        if let Some(tile_rect) = unclipped_aligned_rect(
-                            cam,
-                            view,
-                            wx0,
-                            wx1 - Fixed::ONE,
-                            wz0,
-                            wz1 - Fixed::ONE,
-                        ) {
-                            slab_tile(&mut p, tile_rect, ix, iz, tower_floor);
+                        if let (Some(rx0), Some(rx1), Some(ry1), Some(ry0)) =
+                            (sx0, sx1, snap_z(iz), snap_z(iz + 1))
+                        {
+                            let left = rx0.min(rx1);
+                            let right = rx0.max(rx1);
+                            let top = ry0.min(ry1);
+                            let bottom = ry0.max(ry1);
+                            if right > view.x
+                                && left < view.x + view.w
+                                && bottom > view.y
+                                && top < view.y + view.h
+                                && right > left
+                                && bottom > top
+                            {
+                                slab_tile(
+                                    &mut p,
+                                    Rect::new(left, top, right - left, bottom - top),
+                                    ix,
+                                    iz,
+                                    tower_floor,
+                                );
+                            }
                         }
-                    } else {
+                    } else if let Some(rect) =
+                        screen_rect(cam, view, wx0, (wx1 + Fixed::ONE).min(aw), wz0, (wz1 + Fixed::ONE).min(ah))
+                        && rect.w > Fixed::ZERO
+                        && rect.h > Fixed::ZERO
+                    {
                         slab_face(&mut p, rect, ix, iz);
                         slab_shade(&mut p, rect);
                         flecks(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1, rect.w);
@@ -300,9 +343,16 @@ pub fn paint_ground(
     }
 }
 
-/// Render the active `48x32` Tight-Knit Open Office Floor tiles (Void masks,
-/// room-themed zones, obsidian walls, translucent cyan Glass partitions, violet
-/// Cracked secret walls, Laser & Vault gates, and 2D Blueprint circuit traces).
+/// Render the active `48x32` Tight-Knit Open Office Floor overlay in two strict
+/// passes:
+/// 1. Ground-plane room tints, south-facing ambient occlusion shadows, and clean
+///    doorway threshold trims (`y = 0`).
+/// 2. Extruded 3D walls, glass partitions, cracked secret walls, and laser/vault
+///    gates (`y = 0..wall_h`) in exact back-to-front grid painter's order around
+///    the camera eye. In third-person view, every quad and segment runs through
+///    `floor::emit_world_quad` / `floor::emit_world_segment` (near-plane clipped,
+///    viewport clipped, and `MAX_EDGE_PX`-subdivided) so nothing ever overflows
+///    the software rasterizer's Q24.8 shoelace or pops out near the camera.
 fn tower_floor_overlay(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -313,9 +363,22 @@ fn tower_floor_overlay(
 ) {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
 
+    let proj_frame = if blueprint_2d {
+        None
+    } else {
+        match floor::Frame::new(p, cam, view) {
+            Some(f) => Some(f),
+            None => return,
+        }
+    };
+
     let half = visible_half(cam, view);
-    let reach_x = half[0].max(Fixed::from_int(720)) + Fixed::from_int(160);
-    let reach_z = half[1].max(Fixed::from_int(520)) + Fixed::from_int(160);
+    let (reach_x, reach_z) = if blueprint_2d {
+        (half[0] + Fixed::from_int(160), half[1] + Fixed::from_int(160))
+    } else {
+        // Match `floor::projected_floor`'s 1120u reach so walls never pop in later than floor tiles.
+        (Fixed::from_int(1120), Fixed::from_int(1120))
+    };
     let c0 =
         ((cam.center[0] - reach_x).to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
     let c1 =
@@ -337,12 +400,12 @@ fn tower_floor_overlay(
     };
     let stripe_h = wall_h * Fixed::from_ratio(45, 100);
     let floor_wall_accent = match tower.floor {
-        1 => Color::rgba(86, 152, 232, 165),
-        2 => Color::rgba(72, 224, 178, 175),
-        3 => Color::rgba(176, 112, 248, 175),
-        4 => Color::rgba(238, 188, 86, 185),
-        5 => Color::rgba(255, 114, 72, 200),
-        _ => Color::rgba(232, 76, 255, 205),
+        1 => Color::rgba(86, 152, 232, 175),
+        2 => Color::rgba(72, 224, 178, 185),
+        3 => Color::rgba(176, 112, 248, 185),
+        4 => Color::rgba(238, 188, 86, 195),
+        5 => Color::rgba(255, 114, 72, 205),
+        _ => Color::rgba(232, 76, 255, 210),
     };
     let is_solid_wall = |col: usize, row: usize| -> bool {
         matches!(
@@ -351,51 +414,77 @@ fn tower_floor_overlay(
         )
     };
 
+    // Shared snapped integer grid helpers for flat top-down mode (exact seam alignment).
+    let snap_x = |col: usize| -> Option<Fixed> {
+        project(
+            cam,
+            view,
+            [
+                Fixed::from_int(col as i32 * TOWER_TILE),
+                Fixed::ZERO,
+                cam.center[2],
+            ],
+        )
+        .map(|pt| pt.x.round())
+    };
+    let snap_y = |row: usize, h: Fixed| -> Option<Fixed> {
+        project(
+            cam,
+            view,
+            [
+                cam.center[0],
+                h,
+                Fixed::from_int(row as i32 * TOWER_TILE),
+            ],
+        )
+        .map(|pt| pt.y.round())
+    };
+    let rect_from = |x0: Fixed, y0: Fixed, x1: Fixed, y1: Fixed| -> Rect {
+        let l = x0.min(x1);
+        let r = x0.max(x1);
+        let t = y0.min(y1);
+        let b = y0.max(y1);
+        Rect::new(l, t, (r - l).max(Fixed::ONE), (b - t).max(Fixed::ONE))
+    };
+
+    // ── Pass 1: Ground-plane overlays (`y = 0`) ──────────────────────────────
     for r in r0..=r1 {
         let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
         let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
+        let (yb_s, yb_n) = if blueprint_2d {
+            match (snap_y(r, Fixed::ZERO), snap_y(r + 1, Fixed::ZERO)) {
+                (Some(s), Some(n)) => (s, n),
+                _ => continue,
+            }
+        } else {
+            (Fixed::ZERO, Fixed::ZERO)
+        };
         for c in c0..=c1 {
             let tk = tower.tile(c, r);
+            if matches!(
+                tk,
+                TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
+            ) {
+                continue;
+            }
             let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
             let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
-            let Some(q0) = project(cam, view, [wx0, Fixed::ZERO, wz0]) else {
-                continue;
-            };
-            let Some(q1) = project(cam, view, [wx1, Fixed::ZERO, wz0]) else {
-                continue;
-            };
-            let Some(q2) = project(cam, view, [wx1, Fixed::ZERO, wz1]) else {
-                continue;
-            };
-            let Some(q3) = project(cam, view, [wx0, Fixed::ZERO, wz1]) else {
-                continue;
-            };
-            // In flat top-down mode every tile is an axis-aligned rectangle; using
-            // `p.fill` (quad: None) hits `SwRenderer`'s proper SourceOver alpha
-            // blender so translucent room tints, shadows, and glass blend smoothly
-            // over the baked `tower_floors.mirx` pixel-art floor textures.
-            let flat_rect = |a: Point, b: Point| -> Rect {
-                let x0 = a.x.min(b.x).floor();
-                let y0 = a.y.min(b.y).floor();
-                let x1 = a.x.max(b.x).ceil();
-                let y1 = a.y.max(b.y).ceil();
-                Rect::new(x0, y0, (x1 - x0).max(Fixed::ONE), (y1 - y0).max(Fixed::ONE))
-            };
-            let tile_rect = flat_rect(q0, q2);
-            match tk {
-                TileKind::Void => {
-                    if blueprint_2d {
-                        p.fill(tile_rect, Color::rgb(10, 12, 22), Fixed::ZERO);
-                    } else {
-                        p.quad([q0, q1, q2, q3], Color::rgb(10, 12, 22));
-                    }
+
+            if blueprint_2d {
+                let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
+                    continue;
+                };
+                if x1 <= view.x || x0 >= view.x + view.w || yb_s <= view.y || yb_n >= view.y + view.h
+                {
+                    continue;
                 }
-                TileKind::Floor | TileKind::DoorOpen => {
-                    if blueprint_2d {
+                let tile_rect = rect_from(x0, yb_n, x1, yb_s);
+                match tk {
+                    TileKind::Floor | TileKind::DoorOpen => {
                         if tower.floor >= 6
                             && ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(7)
                         {
-                            p.fill(tile_rect, Color::rgba(218, 62, 245, 42), Fixed::ZERO);
+                            p.fill(tile_rect, Color::rgba(218, 62, 245, 38), Fixed::ZERO);
                         }
                         let room_tint = tower
                             .rooms
@@ -403,154 +492,626 @@ fn tower_floor_overlay(
                             .take(usize::from(tower.room_count))
                             .find(|rm| rm.contains_tile(c, r))
                             .map(|rm| match rm.kind {
-                                RoomKind::Atrium => Color::rgba(82, 128, 198, 22),
-                                RoomKind::Vault => Color::rgba(255, 206, 86, 38),
-                                RoomKind::CombatPantry => Color::rgba(62, 188, 168, 20),
-                                RoomKind::CombatMeeting => Color::rgba(82, 134, 218, 20),
+                                RoomKind::Atrium => Color::rgba(82, 128, 198, 20),
+                                RoomKind::Vault => Color::rgba(255, 206, 86, 36),
+                                RoomKind::CombatPantry => Color::rgba(62, 188, 168, 18),
+                                RoomKind::CombatMeeting => Color::rgba(82, 134, 218, 18),
                                 RoomKind::CombatCubicles => Color::rgba(116, 104, 172, 18),
-                                RoomKind::Secret => Color::rgba(166, 98, 255, 42),
-                                RoomKind::BossHall => Color::rgba(210, 56, 78, 34),
+                                RoomKind::Secret => Color::rgba(166, 98, 255, 38),
+                                RoomKind::BossHall => Color::rgba(210, 56, 78, 32),
                             });
                         if let Some(tint) = room_tint {
                             p.fill(tile_rect, tint, Fixed::ZERO);
                         }
-                        // Grounded soft shadow cast immediately south of solid walls.
-                        if r > 0 && is_solid_wall(c, r - 1) {
-                            let sh = Fixed::from_int(16);
-                            if let Some(s2) = project(cam, view, [wx1, Fixed::ZERO, wz0 + sh]) {
-                                p.fill(flat_rect(q0, s2), Color::rgba(6, 8, 16, 96), Fixed::ZERO);
-                            }
+                        // Grounded soft ambient shadow cast immediately south (toward
+                        // the camera) of a solid north wall (`r + 1`).
+                        if r + 1 < TOWER_ROWS
+                            && is_solid_wall(c, r + 1)
+                            && let Some(sh_pt) = project(
+                                cam,
+                                view,
+                                [cam.center[0], Fixed::ZERO, wz1 - Fixed::from_int(14)],
+                            )
+                        {
+                            p.fill(
+                                rect_from(x0, yb_n, x1, sh_pt.y.round()),
+                                Color::rgba(6, 8, 16, 92),
+                                Fixed::ZERO,
+                            );
                         }
                         if tk == TileKind::DoorOpen {
-                            p.fill(tile_rect, Color::rgba(86, 224, 198, 36), Fixed::ZERO);
-                            p.line(q0, q1, Color::rgba(118, 238, 198, 150), Fixed::from_int(2));
-                            p.line(q3, q2, Color::rgba(118, 238, 198, 150), Fixed::from_int(2));
+                            p.fill(tile_rect, Color::rgba(86, 224, 198, 28), Fixed::ZERO);
+                            let trim = Color::rgba(118, 238, 198, 155);
+                            // Draw threshold trims only on borders adjacent to solid walls
+                            // so multi-tile doorways read as one clean entryway.
+                            if r + 1 < TOWER_ROWS && is_solid_wall(c, r + 1) {
+                                p.line(Point::new(x0, yb_n), Point::new(x1, yb_n), trim, Fixed::from_int(2));
+                            }
+                            if r > 0 && is_solid_wall(c, r - 1) {
+                                p.line(Point::new(x0, yb_s), Point::new(x1, yb_s), trim, Fixed::from_int(2));
+                            }
+                            if c > 0 && is_solid_wall(c - 1, r) {
+                                p.line(Point::new(x0, yb_n), Point::new(x0, yb_s), trim, Fixed::from_int(2));
+                            }
+                            if c + 1 < TOWER_COLS && is_solid_wall(c + 1, r) {
+                                p.line(Point::new(x1, yb_n), Point::new(x1, yb_s), trim, Fixed::from_int(2));
+                            }
                         }
-                    } else if tk == TileKind::DoorOpen {
-                        p.line(q0, q1, Color::rgba(118, 238, 198, 170), Fixed::from_int(2));
-                        p.line(q3, q2, Color::rgba(118, 238, 198, 170), Fixed::from_int(2));
                     }
+                    TileKind::WallGlass => {
+                        p.fill(tile_rect, Color::rgba(62, 196, 238, 42), Fixed::ZERO);
+                    }
+                    TileKind::DoorLaser | TileKind::DoorVault => {
+                        let wash_col = if tk == TileKind::DoorVault {
+                            Color::rgba(196, 54, 78, 120)
+                        } else {
+                            Color::rgba(238, 48, 76, 96)
+                        };
+                        p.fill(tile_rect, wash_col, Fixed::ZERO);
+                    }
+                    TileKind::Void | TileKind::WallSolid | TileKind::WallCracked => {}
                 }
-                TileKind::WallSolid => {
-                    if blueprint_2d {
-                        p.fill(tile_rect, Color::rgb(18, 20, 36), Fixed::ZERO);
+            } else if tk == TileKind::DoorOpen
+                && let Some(f) = proj_frame
+            {
+                let trim = Color::rgba(118, 238, 198, 165);
+                if r + 1 < TOWER_ROWS && is_solid_wall(c, r + 1) {
+                    floor::emit_world_segment(
+                        p,
+                        f,
+                        [wx0, Fixed::ONE, wz1],
+                        [wx1, Fixed::ONE, wz1],
+                        trim,
+                        Fixed::from_int(2),
+                    );
+                }
+                if r > 0 && is_solid_wall(c, r - 1) {
+                    floor::emit_world_segment(
+                        p,
+                        f,
+                        [wx0, Fixed::ONE, wz0],
+                        [wx1, Fixed::ONE, wz0],
+                        trim,
+                        Fixed::from_int(2),
+                    );
+                }
+                if c > 0 && is_solid_wall(c - 1, r) {
+                    floor::emit_world_segment(
+                        p,
+                        f,
+                        [wx0, Fixed::ONE, wz0],
+                        [wx0, Fixed::ONE, wz1],
+                        trim,
+                        Fixed::from_int(2),
+                    );
+                }
+                if c + 1 < TOWER_COLS && is_solid_wall(c + 1, r) {
+                    floor::emit_world_segment(
+                        p,
+                        f,
+                        [wx1, Fixed::ONE, wz0],
+                        [wx1, Fixed::ONE, wz1],
+                        trim,
+                        Fixed::from_int(2),
+                    );
+                }
+            }
+        }
+    }
+
+    // ── Pass 2: Exact back-to-front extruded walls & gates (`y = 0..wall_h`) ─
+    // Compute exact world camera eye `(eye_x, eye_z)` and traverse rows/cols
+    // strictly outside-in toward the eye so nearer walls always paint over
+    // farther walls at every 360° camera heading with zero allocation.
+    let (eye_x, eye_z) = if blueprint_2d {
+        (cam.center[0], Fixed::MIN)
+    } else {
+        let reach = cam.focal_distance.unwrap_or(Fixed::from_int(260)) * Fixed::cos_deg(cam.pitch);
+        (
+            cam.center[0] - Fixed::sin_deg(cam.yaw) * reach,
+            cam.center[2] - Fixed::cos_deg(cam.yaw) * reach,
+        )
+    };
+    let r_eye = if blueprint_2d {
+        r0 as i32 - 1
+    } else {
+        eye_z
+            .to_int()
+            .div_euclid(TOWER_TILE)
+            .clamp(r0 as i32 - 1, r1 as i32 + 1)
+    };
+    let c_eye = eye_x
+        .to_int()
+        .div_euclid(TOWER_TILE)
+        .clamp(c0 as i32 - 1, c1 as i32 + 1);
+
+    let mut r_order = [0usize; TOWER_ROWS];
+    let mut r_len = 0usize;
+    let hi_r_start = (r_eye + 1).max(r0 as i32) as usize;
+    if hi_r_start <= r1 {
+        for r in (hi_r_start..=r1).rev() {
+            r_order[r_len] = r;
+            r_len += 1;
+        }
+    }
+    let lo_r_end = (r_eye - 1).min(r1 as i32);
+    if lo_r_end >= r0 as i32 {
+        for r in r0..=(lo_r_end as usize) {
+            r_order[r_len] = r;
+            r_len += 1;
+        }
+    }
+    if r_eye >= r0 as i32 && r_eye <= r1 as i32 {
+        r_order[r_len] = r_eye as usize;
+        r_len += 1;
+    }
+
+    let mut c_order = [0usize; TOWER_COLS];
+    let mut c_len = 0usize;
+    let hi_c_start = (c_eye + 1).max(c0 as i32) as usize;
+    if hi_c_start <= c1 {
+        for c in (hi_c_start..=c1).rev() {
+            c_order[c_len] = c;
+            c_len += 1;
+        }
+    }
+    let lo_c_end = (c_eye - 1).min(c1 as i32);
+    if lo_c_end >= c0 as i32 {
+        for c in c0..=(lo_c_end as usize) {
+            c_order[c_len] = c;
+            c_len += 1;
+        }
+    }
+    if c_eye >= c0 as i32 && c_eye <= c1 as i32 {
+        c_order[c_len] = c_eye as usize;
+        c_len += 1;
+    }
+
+    for &r in &r_order[..r_len] {
+        let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
+        let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
+        let flat_y = if blueprint_2d {
+            match (
+                snap_y(r, Fixed::ZERO),
+                snap_y(r, wall_h),
+                snap_y(r + 1, wall_h),
+                snap_y(r, stripe_h),
+            ) {
+                (Some(yb_s), Some(yt_s), Some(yt_n), Some(ys_s)) => Some((yb_s, yt_s, yt_n, ys_s)),
+                _ => continue,
+            }
+        } else {
+            None
+        };
+
+        for &c in &c_order[..c_len] {
+            let tk = tower.tile(c, r);
+            if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
+                continue;
+            }
+            let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
+            let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
+
+            match tk {
+                TileKind::WallSolid | TileKind::WallCracked => {
+                    let cracked = tk == TileKind::WallCracked;
+                    let south_open = r == 0 || !is_solid_wall(c, r - 1);
+                    let north_open = r + 1 >= TOWER_ROWS || !is_solid_wall(c, r + 1);
+                    let west_open = c == 0 || !is_solid_wall(c - 1, r);
+                    let east_open = c + 1 >= TOWER_COLS || !is_solid_wall(c + 1, r);
+
+                    let front_col = if cracked {
+                        Color::rgb(58, 34, 96)
                     } else {
-                        p.quad([q0, q1, q2, q3], Color::rgb(18, 20, 36));
-                    }
-                    if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
-                        project(cam, view, [wx0, wall_h, wz0]),
-                        project(cam, view, [wx1, wall_h, wz0]),
-                        project(cam, view, [wx1, wall_h, wz1]),
-                        project(cam, view, [wx0, wall_h, wz1]),
-                    ) {
-                        let south_open = r + 1 >= TOWER_ROWS || !is_solid_wall(c, r + 1);
-                        let east_open = c + 1 >= TOWER_COLS || !is_solid_wall(c + 1, r);
-                        let west_open = c == 0 || !is_solid_wall(c - 1, r);
-                        if !blueprint_2d {
-                            if east_open {
-                                p.quad([q1, q2, t2, t1], Color::rgb(28, 32, 54));
-                            }
-                            if west_open {
-                                p.quad([q0, q3, t3, t0], Color::rgb(34, 38, 64));
-                            }
+                        Color::rgb(28, 33, 56)
+                    };
+                    let back_col = if cracked {
+                        Color::rgb(48, 28, 82)
+                    } else {
+                        Color::rgb(24, 28, 48)
+                    };
+                    let west_col = if cracked {
+                        Color::rgb(64, 38, 106)
+                    } else {
+                        Color::rgb(34, 39, 64)
+                    };
+                    let east_col = if cracked {
+                        Color::rgb(44, 26, 76)
+                    } else {
+                        Color::rgb(22, 26, 46)
+                    };
+                    let roof_col = if cracked {
+                        Color::rgb(74, 46, 118)
+                    } else {
+                        Color::rgb(44, 50, 82)
+                    };
+                    let trim_hi = if cracked {
+                        Color::rgba(202, 134, 255, glow_a)
+                    } else {
+                        Color::rgba(116, 136, 196, 215)
+                    };
+                    let trim_lo = if cracked {
+                        Color::rgba(168, 108, 232, glow_a)
+                    } else {
+                        Color::rgba(86, 102, 152, 185)
+                    };
+
+                    if let Some((yb_s, yt_s, yt_n, ys_s)) = flat_y {
+                        let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
+                            continue;
+                        };
+                        if x1 <= view.x
+                            || x0 >= view.x + view.w
+                            || yb_s <= view.y
+                            || yt_n >= view.y + view.h
+                        {
+                            continue;
                         }
                         if south_open {
-                            if blueprint_2d {
-                                p.fill(flat_rect(t3, q2), Color::rgb(30, 34, 58), Fixed::ZERO);
+                            p.fill(rect_from(x0, yt_s, x1, yb_s), front_col, Fixed::ZERO);
+                            if cracked {
+                                p.line(
+                                    Point::new(x0 + Fixed::from_int(6), yb_s - Fixed::from_int(3)),
+                                    Point::new(x1 - Fixed::from_int(6), yt_s + Fixed::from_int(3)),
+                                    Color::rgba(218, 144, 255, glow_a),
+                                    Fixed::from_int(3),
+                                );
+                                p.line(
+                                    Point::new(x1 - Fixed::from_int(10), yb_s - Fixed::from_int(3)),
+                                    Point::new(x0 + Fixed::from_int(10), yt_s + Fixed::from_int(3)),
+                                    Color::rgba(255, 214, 118, glow_a),
+                                    Fixed::from_int(2),
+                                );
                             } else {
-                                p.quad([q3, q2, t2, t3], Color::rgb(30, 34, 58));
+                                p.line(
+                                    Point::new(x0, ys_s),
+                                    Point::new(x1, ys_s),
+                                    floor_wall_accent,
+                                    Fixed::from_int(2),
+                                );
                             }
-                            if let (Some(sl), Some(sr)) = (
-                                project(cam, view, [wx0, stripe_h, wz1]),
-                                project(cam, view, [wx1, stripe_h, wz1]),
-                            ) {
-                                p.line(sl, sr, floor_wall_accent, Fixed::from_int(2));
+                            p.line(
+                                Point::new(x0, yb_s),
+                                Point::new(x1, yb_s),
+                                Color::rgb(12, 14, 26),
+                                Fixed::from_int(2),
+                            );
+                        }
+                        p.fill(rect_from(x0, yt_n, x1, yt_s), roof_col, Fixed::ZERO);
+                        if cracked {
+                            p.line(
+                                Point::new(x0 + Fixed::from_int(8), yt_n + Fixed::from_int(6)),
+                                Point::new(x1 - Fixed::from_int(8), yt_s - Fixed::from_int(6)),
+                                Color::rgba(202, 134, 255, glow_a),
+                                Fixed::from_int(3),
+                            );
+                            p.line(
+                                Point::new(x1 - Fixed::from_int(8), yt_n + Fixed::from_int(6)),
+                                Point::new(x0 + Fixed::from_int(8), yt_s - Fixed::from_int(6)),
+                                Color::rgba(255, 224, 148, glow_a),
+                                Fixed::from_int(2),
+                            );
+                        }
+                        // Monolithic roof perimeter bevels on exposed edges only.
+                        if south_open {
+                            p.line(Point::new(x0, yt_s), Point::new(x1, yt_s), trim_hi, Fixed::from_int(2));
+                        }
+                        if north_open {
+                            p.line(Point::new(x0, yt_n), Point::new(x1, yt_n), trim_lo, Fixed::ONE);
+                        }
+                        if west_open {
+                            p.line(Point::new(x0, yt_n), Point::new(x0, yt_s), trim_lo, Fixed::ONE);
+                        }
+                        if east_open {
+                            p.line(Point::new(x1, yt_n), Point::new(x1, yt_s), trim_lo, Fixed::ONE);
+                        }
+                    } else if let Some(f) = proj_frame {
+                        // Draw only camera-facing exposed vertical sides, then roof on top.
+                        if south_open && eye_z < wz0 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, wall_h, wz0],
+                                    [wx0, wall_h, wz0],
+                                ],
+                                front_col,
+                            );
+                            if cracked {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx1, wall_h, wz0],
+                                    Color::rgba(218, 144, 255, glow_a),
+                                    Fixed::from_int(3),
+                                );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx0, wall_h, wz0],
+                                    Color::rgba(255, 214, 118, glow_a),
+                                    Fixed::from_int(2),
+                                );
+                            } else {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, stripe_h, wz0],
+                                    [wx1, stripe_h, wz0],
+                                    floor_wall_accent,
+                                    Fixed::from_int(2),
+                                );
                             }
-                            p.line(q3, q2, Color::rgb(14, 16, 28), Fixed::from_int(2));
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, Fixed::ZERO, wz0],
+                                [wx1, Fixed::ZERO, wz0],
+                                Color::rgb(12, 14, 26),
+                                Fixed::from_int(2),
+                            );
                         }
-                        if blueprint_2d {
-                            p.fill(flat_rect(t0, t2), Color::rgb(46, 52, 84), Fixed::ZERO);
-                        } else {
-                            p.quad([t0, t1, t2, t3], Color::rgb(46, 52, 84));
+                        if north_open && eye_z > wz1 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx1, Fixed::ZERO, wz1],
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, wall_h, wz1],
+                                    [wx1, wall_h, wz1],
+                                ],
+                                back_col,
+                            );
+                            if cracked {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx1, wall_h, wz1],
+                                    Color::rgba(218, 144, 255, glow_a),
+                                    Fixed::from_int(3),
+                                );
+                            } else {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, stripe_h, wz1],
+                                    [wx1, stripe_h, wz1],
+                                    floor_wall_accent,
+                                    Fixed::from_int(2),
+                                );
+                            }
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, Fixed::ZERO, wz1],
+                                [wx1, Fixed::ZERO, wz1],
+                                Color::rgb(12, 14, 26),
+                                Fixed::from_int(2),
+                            );
                         }
-                        p.line(t0, t1, Color::rgba(92, 106, 158, 190), Fixed::ONE);
-                        p.line(t3, t2, Color::rgba(116, 134, 192, 210), Fixed::from_int(2));
+                        if west_open && eye_x < wx0 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx0, Fixed::ZERO, wz1],
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx0, wall_h, wz0],
+                                    [wx0, wall_h, wz1],
+                                ],
+                                west_col,
+                            );
+                            if cracked {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, Fixed::ZERO, wz0],
+                                    [wx0, wall_h, wz1],
+                                    Color::rgba(218, 144, 255, glow_a),
+                                    Fixed::from_int(3),
+                                );
+                            } else {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0, stripe_h, wz0],
+                                    [wx0, stripe_h, wz1],
+                                    floor_wall_accent,
+                                    Fixed::from_int(2),
+                                );
+                            }
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, Fixed::ZERO, wz0],
+                                [wx0, Fixed::ZERO, wz1],
+                                Color::rgb(12, 14, 26),
+                                Fixed::from_int(2),
+                            );
+                        }
+                        if east_open && eye_x > wx1 {
+                            floor::emit_world_quad(
+                                p,
+                                f,
+                                [
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, Fixed::ZERO, wz1],
+                                    [wx1, wall_h, wz1],
+                                    [wx1, wall_h, wz0],
+                                ],
+                                east_col,
+                            );
+                            if cracked {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx1, Fixed::ZERO, wz0],
+                                    [wx1, wall_h, wz1],
+                                    Color::rgba(218, 144, 255, glow_a),
+                                    Fixed::from_int(3),
+                                );
+                            } else {
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx1, stripe_h, wz0],
+                                    [wx1, stripe_h, wz1],
+                                    floor_wall_accent,
+                                    Fixed::from_int(2),
+                                );
+                            }
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx1, Fixed::ZERO, wz0],
+                                [wx1, Fixed::ZERO, wz1],
+                                Color::rgb(12, 14, 26),
+                                Fixed::from_int(2),
+                            );
+                        }
+                        floor::emit_world_quad(
+                            p,
+                            f,
+                            [
+                                [wx0, wall_h, wz0],
+                                [wx1, wall_h, wz0],
+                                [wx1, wall_h, wz1],
+                                [wx0, wall_h, wz1],
+                            ],
+                            roof_col,
+                        );
+                        if cracked {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz0],
+                                [wx1, wall_h, wz1],
+                                Color::rgba(202, 134, 255, glow_a),
+                                Fixed::from_int(2),
+                            );
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx1, wall_h, wz0],
+                                [wx0, wall_h, wz1],
+                                Color::rgba(255, 224, 148, glow_a),
+                                Fixed::from_int(2),
+                            );
+                        }
+                        if south_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz0],
+                                [wx1, wall_h, wz0],
+                                trim_hi,
+                                Fixed::from_int(2),
+                            );
+                        }
+                        if north_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz1],
+                                [wx1, wall_h, wz1],
+                                trim_lo,
+                                Fixed::from_int(2),
+                            );
+                        }
+                        if west_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0, wall_h, wz0],
+                                [wx0, wall_h, wz1],
+                                trim_lo,
+                                Fixed::from_int(2),
+                            );
+                        }
+                        if east_open {
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx1, wall_h, wz0],
+                                [wx1, wall_h, wz1],
+                                trim_lo,
+                                Fixed::from_int(2),
+                            );
+                        }
                     }
                 }
                 TileKind::WallGlass => {
                     // Extruded translucent cyan glass wall partition: Vault pedestals glow right through!
-                    if blueprint_2d {
-                        p.fill(tile_rect, Color::rgba(62, 196, 238, 52), Fixed::ZERO);
-                    }
-                    if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
-                        project(cam, view, [wx0, wall_h, wz0]),
-                        project(cam, view, [wx1, wall_h, wz0]),
-                        project(cam, view, [wx1, wall_h, wz1]),
-                        project(cam, view, [wx0, wall_h, wz1]),
-                    ) {
-                        if blueprint_2d {
-                            p.fill(
-                                flat_rect(t3, q2),
-                                Color::rgba(76, 224, 255, 76),
-                                Fixed::ZERO,
-                            );
-                            p.fill(
-                                flat_rect(t0, t2),
-                                Color::rgba(128, 238, 255, 104),
-                                Fixed::ZERO,
-                            );
+                    if let Some((yb_s, yt_s, yt_n, _)) = flat_y {
+                        let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
+                            continue;
+                        };
+                        if x1 <= view.x
+                            || x0 >= view.x + view.w
+                            || yb_s <= view.y
+                            || yt_n >= view.y + view.h
+                        {
+                            continue;
                         }
-                        p.line(q3, t2, Color::rgba(220, 252, 255, 145), Fixed::ONE);
-                        p.line(q3, t3, Color::rgba(154, 242, 255, 210), Fixed::from_int(2));
-                        p.line(q2, t2, Color::rgba(154, 242, 255, 210), Fixed::from_int(2));
-                        p.line(t0, t1, Color::rgba(206, 252, 255, 225), Fixed::from_int(2));
-                        p.line(t3, t2, Color::rgba(206, 252, 255, 235), Fixed::from_int(2));
-                    }
-                }
-                TileKind::WallCracked => {
-                    // Extruded breachable violet-amber cracked secret wall!
-                    if blueprint_2d {
-                        p.fill(tile_rect, Color::rgb(46, 28, 76), Fixed::ZERO);
-                    } else {
-                        p.quad([q0, q1, q2, q3], Color::rgb(46, 28, 76));
-                    }
-                    if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
-                        project(cam, view, [wx0, wall_h, wz0]),
-                        project(cam, view, [wx1, wall_h, wz0]),
-                        project(cam, view, [wx1, wall_h, wz1]),
-                        project(cam, view, [wx0, wall_h, wz1]),
-                    ) {
-                        if blueprint_2d {
-                            p.fill(flat_rect(t3, q2), Color::rgb(56, 34, 92), Fixed::ZERO);
-                            p.fill(flat_rect(t0, t2), Color::rgb(74, 46, 118), Fixed::ZERO);
-                        } else {
-                            p.quad([q3, q2, t2, t3], Color::rgb(56, 34, 92));
-                            p.quad([t0, t1, t2, t3], Color::rgb(74, 46, 118));
-                        }
-                        p.line(
-                            q3,
-                            t2,
-                            Color::rgba(218, 144, 255, glow_a),
-                            Fixed::from_int(3),
+                        p.fill(
+                            rect_from(x0, yt_s, x1, yb_s),
+                            Color::rgba(76, 224, 255, 76),
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            rect_from(x0, yt_n, x1, yt_s),
+                            Color::rgba(128, 238, 255, 108),
+                            Fixed::ZERO,
                         );
                         p.line(
-                            q2,
-                            t3,
-                            Color::rgba(255, 214, 118, glow_a),
+                            Point::new(x0, yb_s),
+                            Point::new(x1, yt_s),
+                            Color::rgba(220, 252, 255, 145),
+                            Fixed::ONE,
+                        );
+                        p.line(
+                            Point::new(x0, yb_s),
+                            Point::new(x0, yt_s),
+                            Color::rgba(154, 242, 255, 200),
                             Fixed::from_int(2),
                         );
                         p.line(
-                            t0,
-                            t2,
-                            Color::rgba(202, 134, 255, glow_a),
-                            Fixed::from_int(3),
-                        );
-                        p.line(
-                            t1,
-                            t3,
-                            Color::rgba(255, 224, 148, glow_a),
+                            Point::new(x1, yb_s),
+                            Point::new(x1, yt_s),
+                            Color::rgba(154, 242, 255, 200),
                             Fixed::from_int(2),
                         );
+                        p.line(
+                            Point::new(x0, yt_n),
+                            Point::new(x1, yt_n),
+                            Color::rgba(206, 252, 255, 220),
+                            Fixed::from_int(2),
+                        );
+                        p.line(
+                            Point::new(x0, yt_s),
+                            Point::new(x1, yt_s),
+                            Color::rgba(206, 252, 255, 235),
+                            Fixed::from_int(2),
+                        );
+                    } else if let Some(f) = proj_frame {
+                        let frame_col = Color::rgba(154, 242, 255, 215);
+                        let cap_col = Color::rgba(210, 252, 255, 235);
+                        let sheen_col = Color::rgba(220, 252, 255, 130);
+                        // Corner mullions + upper/lower glass rails + specular sheen.
+                        floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz0], [wx0, wall_h, wz0], frame_col, Fixed::from_int(2));
+                        floor::emit_world_segment(p, f, [wx1, Fixed::ZERO, wz0], [wx1, wall_h, wz0], frame_col, Fixed::from_int(2));
+                        floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz1], [wx0, wall_h, wz1], frame_col, Fixed::from_int(2));
+                        floor::emit_world_segment(p, f, [wx1, Fixed::ZERO, wz1], [wx1, wall_h, wz1], frame_col, Fixed::from_int(2));
+                        floor::emit_world_segment(p, f, [wx0, wall_h, wz0], [wx1, wall_h, wz0], cap_col, Fixed::from_int(2));
+                        floor::emit_world_segment(p, f, [wx0, wall_h, wz1], [wx1, wall_h, wz1], cap_col, Fixed::from_int(2));
+                        floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz0], [wx1, wall_h, wz0], sheen_col, Fixed::ONE);
+                        floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz1], [wx1, wall_h, wz1], sheen_col, Fixed::ONE);
                     }
                 }
                 TileKind::DoorLaser | TileKind::DoorVault => {
@@ -560,60 +1121,46 @@ fn tower_floor_overlay(
                     } else {
                         Color::rgba(255, 92, 118, glow_a)
                     };
-                    let wash_col = if is_vault {
-                        Color::rgba(196, 54, 78, 128)
-                    } else {
-                        Color::rgba(238, 48, 76, 102)
-                    };
+                    let pylon_col = Color::rgba(148, 162, 206, 225);
+                    let zm = (wz0 + wz1) / 2;
+                    let xm = (wx0 + wx1) / 2;
                     if blueprint_2d {
-                        p.fill(tile_rect, wash_col, Fixed::ZERO);
-                    }
-                    // Twin metallic emitter pylons + 3 stacked glowing laser beams
-                    for frac in [25, 55, 85] {
-                        let bh = wall_h * Fixed::from_ratio(frac, 100);
-                        if let (Some(l), Some(r_pt)) = (
-                            project(cam, view, [wx0, bh, (wz0 + wz1) / 2]),
-                            project(cam, view, [wx1, bh, (wz0 + wz1) / 2]),
-                        ) {
-                            p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                        for frac in [25, 55, 85] {
+                            let bh = wall_h * Fixed::from_ratio(frac, 100);
+                            if let (Some(l), Some(r_pt)) = (
+                                project(cam, view, [wx0, bh, zm]),
+                                project(cam, view, [wx1, bh, zm]),
+                            ) {
+                                p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                            }
+                            if let (Some(n_pt), Some(s_pt)) = (
+                                project(cam, view, [xm, bh, wz0]),
+                                project(cam, view, [xm, bh, wz1]),
+                            ) {
+                                p.line(n_pt, s_pt, beam_col, Fixed::from_int(2));
+                            }
                         }
-                        if let (Some(n_pt), Some(s_pt)) = (
-                            project(cam, view, [(wx0 + wx1) / 2, bh, wz0]),
-                            project(cam, view, [(wx0 + wx1) / 2, bh, wz1]),
+                        if let (Some(bl), Some(tl), Some(br), Some(tr)) = (
+                            project(cam, view, [wx0, Fixed::ZERO, wz0]),
+                            project(cam, view, [wx0, wall_h, wz0]),
+                            project(cam, view, [wx1, Fixed::ZERO, wz0]),
+                            project(cam, view, [wx1, wall_h, wz0]),
                         ) {
-                            p.line(n_pt, s_pt, beam_col, Fixed::from_int(2));
+                            p.line(bl, tl, pylon_col, Fixed::from_int(3));
+                            p.line(br, tr, pylon_col, Fixed::from_int(3));
                         }
-                    }
-                    if let (Some(tl), Some(tr)) = (
-                        project(cam, view, [wx0, wall_h, wz1]),
-                        project(cam, view, [wx1, wall_h, wz1]),
-                    ) {
-                        p.line(q3, tl, Color::rgba(148, 162, 206, 225), Fixed::from_int(3));
-                        p.line(q2, tr, Color::rgba(148, 162, 206, 225), Fixed::from_int(3));
+                    } else if let Some(f) = proj_frame {
+                        for frac in [25, 55, 85] {
+                            let bh = wall_h * Fixed::from_ratio(frac, 100);
+                            floor::emit_world_segment(p, f, [wx0, bh, zm], [wx1, bh, zm], beam_col, Fixed::from_int(3));
+                            floor::emit_world_segment(p, f, [xm, bh, wz0], [xm, bh, wz1], beam_col, Fixed::from_int(2));
+                        }
+                        floor::emit_world_segment(p, f, [wx0, Fixed::ZERO, wz0], [wx0, wall_h, wz0], pylon_col, Fixed::from_int(3));
+                        floor::emit_world_segment(p, f, [wx1, Fixed::ZERO, wz0], [wx1, wall_h, wz0], pylon_col, Fixed::from_int(3));
                     }
                 }
+                TileKind::Void | TileKind::Floor | TileKind::DoorOpen => {}
             }
-        }
-    }
-
-    // 2D Blueprint Mode: subtle cyan under-floor secret circuits linking Atrium -> Vault -> Secret!
-    if blueprint_2d && tower.room_count >= 5 {
-        let (ax, ay) = tower.rooms[0].center_world();
-        let (vx, vy) = tower.rooms[1].center_world();
-        let (mx, my) = tower.rooms[3].center_world();
-        let (sx, sy) = tower.rooms[4].center_world();
-        let trace = Color::rgba(72, 224, 255, 72);
-        if let (Some(a), Some(v)) = (
-            project(cam, view, [ax, Fixed::ONE, ay]),
-            project(cam, view, [vx, Fixed::ONE, vy]),
-        ) {
-            p.line(a, v, trace, Fixed::from_int(2));
-        }
-        if let (Some(m), Some(s)) = (
-            project(cam, view, [mx, Fixed::ONE, my]),
-            project(cam, view, [sx, Fixed::ONE, sy]),
-        ) {
-            p.line(m, s, Color::rgba(182, 118, 255, 86), Fixed::from_int(2));
         }
     }
 }
@@ -684,32 +1231,16 @@ fn shadow(
     );
 }
 
-/// Pixel-aligned screen rectangle of a full floor cell, left unclipped so tile
-/// UVs never squash at viewport borders (`SwRenderer` clips to `view` cleanly
-/// while hitting the aligned `blit_rgba::try_dda` scanline-reuse fast path).
-fn unclipped_aligned_rect(
-    cam: Camera,
-    view: Rect,
-    wx0: Fixed,
-    wx1: Fixed,
-    wz0: Fixed,
-    wz1: Fixed,
-) -> Option<Rect> {
-    let a = project(cam, view, [wx0, Fixed::ZERO, wz0])?;
-    let b = project(cam, view, [wx1, Fixed::ZERO, wz1])?;
-    let x0 = a.x.min(b.x).floor();
-    let y0 = a.y.min(b.y).floor();
-    let x1 = a.x.max(b.x).ceil();
-    let y1 = a.y.max(b.y).ceil();
-    if x1 <= view.x || x0 >= view.x + view.w || y1 <= view.y || y0 >= view.y + view.h {
-        return None;
-    }
-    let w = x1 - x0;
-    let h = y1 - y0;
-    if w <= Fixed::ZERO || h <= Fixed::ZERO {
-        return None;
-    }
-    Some(Rect::new(x0, y0, w, h))
+/// Guard tiny projected polygons so corners straddling the camera near plane
+/// never feed out-of-range coordinates into `SwRenderer`'s Q24.8 shoelace.
+fn quad_in_view(view: Rect, pts: [Point; 4]) -> bool {
+    let m = Fixed::from_int(64);
+    let x0 = view.x - m;
+    let x1 = view.x + view.w + m;
+    let y0 = view.y - m;
+    let y1 = view.y + view.h + m;
+    pts.iter()
+        .all(|pt| pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1)
 }
 
 /// Screen rectangle of a world-space floor cell, clipped to the view. Exact
@@ -1421,8 +1952,10 @@ fn crater(
                 },
             );
         }
-        p.quad([b0, top, b2, b1], Color { a: a(188), ..floor });
-        p.line(b0, top, Color { a: a(158), ..rim }, Fixed::ONE);
+        if quad_in_view(view, [b0, top, b2, b1]) {
+            p.quad([b0, top, b2, b1], Color { a: a(188), ..floor });
+            p.line(b0, top, Color { a: a(158), ..rim }, Fixed::ONE);
+        }
     }
 
     // 6. Element-specific dressing (all projected in 3D world space).
@@ -1458,7 +1991,8 @@ fn crater(
                             bz + sn * w * Fixed::from_ratio(3, 10),
                         ],
                     ),
-                ) {
+                ) && quad_in_view(view, [left, tip, right, outer])
+                {
                     p.quad(
                         [left, tip, right, outer],
                         Color {
