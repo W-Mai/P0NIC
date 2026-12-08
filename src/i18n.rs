@@ -454,3 +454,48 @@ pub const EMPTY_SLOT: Phrase = Phrase::new("Empty", "空槽");
 pub const DEBT_COLLECTOR: Phrase = Phrase::new("Debt Collector", "终极审计官");
 pub const BSOD_STAGGER: Phrase = Phrase::new("BSOD STAGGER x1.6!", "系统蓝屏硬直 x1.6!");
 pub const POSTURE_LABEL: Phrase = Phrase::new("BSOD", "过载");
+
+// Dual-mode entry, Classic Route Forks, Tower Minimap & 3D Context Hover Cards.
+pub const MODE_CLASSIC: Phrase = Phrase::new("Classic 20W", "经典20波");
+pub const MODE_TOWER: Phrase = Phrase::new("Tower of Crunch", "大厂爬塔");
+pub const MODE_HINT_CLASSIC: Phrase =
+    Phrase::new("20-wave arena + Route Forks", "20波极速爽局 + 三选一路线");
+pub const MODE_HINT_TOWER: Phrase =
+    Phrase::new("Open office floors + Vaults", "无缝办公楼层 + 破门宝库");
+
+pub const ROUTE_FORK_TITLE: Phrase = Phrase::new("Next Wave Route", "下波路线选择");
+pub const FORK_SPRINT_NAME: Phrase = Phrase::new("Standard Sprint", "常规加薪");
+pub const FORK_SPRINT_DESC: Phrase = Phrase::new("+15% coin bonus", "+15%金币补给");
+pub const FORK_BOUNTY_NAME: Phrase = Phrase::new("P0 Bounty", "P0悬赏");
+pub const FORK_BOUNTY_DESC: Phrase = Phrase::new("2 Elites -> T3 Plug", "2精英掉T3插件");
+pub const FORK_PANTRY_NAME: Phrase = Phrase::new("Pantry Leak", "茶水故障");
+pub const FORK_PANTRY_DESC: Phrase = Phrase::new("Full Shield + Item", "满蓝盾+高阶道具");
+pub const FORK_GAMBLE_NAME: Phrase = Phrase::new("Capital Bet", "资本对赌");
+pub const FORK_GAMBLE_DESC: Phrase = Phrase::new("+100 Coin -25% Debt", "+100币 消25%债");
+pub const FORK_SERVER_NAME: Phrase = Phrase::new("Server Cryo", "机房异常");
+pub const FORK_SERVER_DESC: Phrase = Phrase::new("2x XP + Cryo/Bombs", "双倍经验+液氮炸桶");
+pub const FORK_DOUBLE_NAME: Phrase = Phrase::new("Double Boss", "双王压测");
+pub const FORK_DOUBLE_DESC: Phrase = Phrase::new("2 Boss -> 2x T4", "双Boss掉2件T4");
+
+pub const MAP_TITLE: Phrase = Phrase::new("Floor Blueprint", "楼层蓝图");
+pub const MAP_HINT: Phrase = Phrase::new("Tap or M to close", "点击或按 M 关闭");
+pub const MAP_LEGEND: Phrase = Phrase::new(
+    "Blue Atrium  Gold Vault  Violet Secret  Red Boss",
+    "蓝:中庭  金:宝库  紫:暗室  红:Boss厅",
+);
+pub const CTX_PICK_FREE: Phrase = Phrase::new("Pick [G]", "拾取 [G]");
+pub const CTX_BUY: Phrase = Phrase::new("Buy [G]", "购买 [G]");
+pub const CTX_DEBT_BUY: Phrase = Phrase::new("Debt [H]", "挂账 [H]");
+pub const CTX_VAULT_TITLE: Phrase = Phrase::new("Vault Laser Gate", "高价值宝库激光门");
+pub const CTX_VAULT_PAY: Phrase = Phrase::new("Pay [G]", "付费开门 [G]");
+pub const CTX_VAULT_DEBT: Phrase = Phrase::new("+15% Debt [H]", "+15%债破门 [H]");
+pub const CTX_VAULT_BLAST: Phrase = Phrase::new(
+    "Or blast gate open -> 10s Lockdown",
+    "或直接轰碎大门触发10秒安保战",
+);
+pub const CTX_ELEV_TITLE: Phrase = Phrase::new("Floor Elevator", "楼层电梯");
+pub const CTX_ELEV_NEXT: Phrase = Phrase::new("Ascend [G]", "前往上层 [G]");
+pub const CTX_ELEV_CLOCKOUT: Phrase = Phrase::new("Clock Out [G]", "准点下班 [G]");
+pub const CTX_ELEV_LAP: Phrase = Phrase::new("Victory Lap [H]", "二周目轮回 [H]");
+pub const LOCKDOWN_BADGE: Phrase = Phrase::new("LOCKDOWN", "安保封锁");
+pub const SHOP_DISCOUNT: Phrase = Phrase::new("-30% OFF", "全场7折");

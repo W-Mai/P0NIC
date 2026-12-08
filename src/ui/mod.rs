@@ -10,6 +10,7 @@ pub mod circuit;
 pub mod codex;
 pub mod levelup;
 pub mod live;
+pub mod minimap;
 pub mod pause;
 pub mod results;
 pub mod settings;

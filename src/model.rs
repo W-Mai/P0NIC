@@ -20,8 +20,8 @@ use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
 use crate::save::SaveHandle;
 use crate::sim::{
-    AimMode, MetaState, OfferKind, Phase, RingEntry, RunConfig, RunSummary, Sim, SimEvent, Unlocks,
-    UpgradeKind,
+    AimMode, MetaState, OfferKind, Phase, RingEntry, RouteForkKind, RunConfig, RunMode, RunSummary,
+    Sim, SimEvent, Unlocks, UpgradeKind,
 };
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
@@ -185,6 +185,29 @@ pub enum Autoplay {
     All,
 }
 
+/// Non-overlapping 3D context interaction prompt shown cleanly above the bottom HUD.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContextPrompt {
+    #[default]
+    None,
+    Pedestal {
+        kind: OfferKind,
+        price: i32,
+        debt_cost: u8,
+        can_afford: bool,
+        can_debt: bool,
+    },
+    VaultGate {
+        pay_cost: i32,
+        can_afford: bool,
+        can_debt: bool,
+    },
+    Elevator {
+        floor: u8,
+        lap: u8,
+    },
+}
+
 /// Plain read-only HUD mirror of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudView {
@@ -205,6 +228,14 @@ pub struct HudView {
     pub oom_fusions: u32,
     pub refactor_cost: i32,
     pub refactor_merge_ready: bool,
+    pub tower_active: bool,
+    pub tower_floor: u8,
+    pub tower_lap: u8,
+    pub tower_vault_unlocked: bool,
+    pub tower_lockdown_secs: u8,
+    pub tower_elevator_ready: bool,
+    pub shop_discount_pct: u8,
+    pub context_prompt: ContextPrompt,
     pub level: u32,
     pub xp: i32,
     pub xp_next: i32,
@@ -246,6 +277,14 @@ impl Default for HudView {
             oom_fusions: 0,
             refactor_cost: 30,
             refactor_merge_ready: false,
+            tower_active: false,
+            tower_floor: 1,
+            tower_lap: 0,
+            tower_vault_unlocked: false,
+            tower_lockdown_secs: 0,
+            tower_elevator_ready: false,
+            shop_discount_pct: 0,
+            context_prompt: ContextPrompt::None,
             level: 0,
             xp: 0,
             xp_next: 0,
@@ -414,6 +453,14 @@ pub struct Game {
     #[observe]
     pub selected_weapon: WeaponId,
     #[observe]
+    pub selected_mode: RunMode,
+    #[observe]
+    pub full_map_open: bool,
+    #[observe]
+    pub route_forks: [RouteForkKind; 3],
+    #[observe]
+    pub selected_fork: u8,
+    #[observe]
     pub danger: u8,
     /// The camera's story beat, if one is playing.
     #[observe]
@@ -521,6 +568,14 @@ impl Game {
             revision: 1,
             selected_character,
             selected_weapon,
+            selected_mode: RunMode::Classic,
+            full_map_open: false,
+            route_forks: [
+                RouteForkKind::StandardSprint,
+                RouteForkKind::EliteBounty,
+                RouteForkKind::PantryIncident,
+            ],
+            selected_fork: 0,
             danger: 0,
             cine: Cine::None,
             cine_ms: 0,
@@ -1376,13 +1431,17 @@ impl Game {
             };
         }
 
-        // Title shortcuts (`C`, `A`, `S`) stay ahead of WASD on Title so `A`
-        // opens Achievements and `S` opens Settings as tested.
+        // Title shortcuts (`C`, `A`, `S`, `M`) stay ahead of WASD on Title so `A`
+        // opens Achievements, `S` opens Settings, and `M` switches Classic/Tower.
         if self.screen == Screen::Title {
             match key {
                 PhysicalKey::KeyC => return self.dispatch_action(UiAction::OpenCodex),
                 PhysicalKey::KeyA => return self.dispatch_action(UiAction::OpenAchievements),
                 PhysicalKey::KeyS => return self.dispatch_action(UiAction::OpenSettings),
+                PhysicalKey::KeyM => {
+                    self.toggle_mode();
+                    return true;
+                }
                 PhysicalKey::ArrowUp => return self.dispatch_action(UiAction::Nav(NavDir::Up)),
                 PhysicalKey::ArrowDown => return self.dispatch_action(UiAction::Nav(NavDir::Down)),
                 PhysicalKey::ArrowLeft => return self.dispatch_action(UiAction::Nav(NavDir::Left)),
@@ -1396,6 +1455,26 @@ impl Game {
         }
 
         match key {
+            PhysicalKey::KeyM if in_combat && self.sim.tower.active => {
+                self.toggle_full_map();
+                true
+            }
+            PhysicalKey::KeyG if in_combat => {
+                self.interact_primary();
+                true
+            }
+            PhysicalKey::KeyH if in_combat => {
+                self.interact_secondary();
+                true
+            }
+            PhysicalKey::KeyE
+                if in_combat
+                    && !self.fx.rig.third_person
+                    && self.hud.context_prompt != ContextPrompt::None =>
+            {
+                self.interact_primary();
+                true
+            }
             PhysicalKey::ShiftLeft | PhysicalKey::ShiftRight if in_combat => {
                 self.dispatch_action(UiAction::Dash)
             }
@@ -1477,12 +1556,16 @@ impl Game {
         crate::ui::settings::settings_ui().update(|s| s.open = false);
         crate::ui::codex::meta_ui().update(|s| s.open = false);
         let seed = self.next_seed();
-        self.sim = Sim::new(RunConfig {
-            character: self.selected_character,
-            weapon: self.selected_weapon,
-            danger: self.danger,
-            seed,
-        });
+        self.full_map_open = false;
+        self.sim = Sim::new_with_mode(
+            RunConfig {
+                character: self.selected_character,
+                weapon: self.selected_weapon,
+                danger: self.danger,
+                seed,
+            },
+            self.selected_mode,
+        );
         self.fx.reset_run();
         let meta = self
             .save
@@ -1581,6 +1664,77 @@ impl Game {
         self.selected_ring_slot = None;
         if self.sim.sell_ring_slot(slot) {
             self.cues.push(crate::audio::SHOP_SELL);
+            self.refresh();
+        }
+    }
+
+    pub fn set_mode(&mut self, mode: RunMode) {
+        if self.selected_mode != mode {
+            self.selected_mode = mode;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    pub fn toggle_mode(&mut self) {
+        let next = match self.selected_mode {
+            RunMode::Classic => RunMode::Tower,
+            RunMode::Tower => RunMode::Classic,
+        };
+        self.set_mode(next);
+    }
+
+    pub fn toggle_full_map(&mut self) {
+        if self.screen == Screen::Arena && self.sim.tower.active {
+            self.full_map_open = !self.full_map_open;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    pub fn select_route_fork(&mut self, index: usize) {
+        if self.sim.select_route_fork(index) {
+            self.cues.push(crate::audio::UI_MOVE);
+            self.refresh();
+        }
+    }
+
+    /// Primary 3D context interaction (`[G]` / button): Pick or Buy pedestal,
+    /// Pay Vault Laser Gate, or Ascend / Clock Out at Floor Elevator.
+    pub fn interact_primary(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+            return;
+        }
+        let ok = match self.hud.context_prompt {
+            ContextPrompt::Pedestal { .. } => self.sim.interact_nearest_pedestal(false),
+            ContextPrompt::VaultGate { .. } => self.sim.open_vault_pay(),
+            ContextPrompt::Elevator { .. } => self.sim.take_tower_elevator(false),
+            ContextPrompt::None => false,
+        };
+        if ok {
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.sync_items();
+            self.check_run_end();
+            self.refresh();
+        }
+    }
+
+    /// Secondary 3D context interaction (`[H]` / button): Force Ship pedestal
+    /// on Tech Debt, Hardcode Bypass Vault Gate (+15% Debt), or Victory Lap!
+    pub fn interact_secondary(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+            return;
+        }
+        let ok = match self.hud.context_prompt {
+            ContextPrompt::Pedestal { .. } => self.sim.interact_nearest_pedestal(true),
+            ContextPrompt::VaultGate { .. } => self.sim.open_vault_debt(),
+            ContextPrompt::Elevator { floor, .. } if floor >= 4 => {
+                self.sim.take_tower_elevator(true)
+            }
+            _ => false,
+        };
+        if ok {
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.sync_items();
+            self.check_run_end();
             self.refresh();
         }
     }
@@ -2156,6 +2310,43 @@ impl Game {
         } else {
             100
         };
+        let context_prompt = if self.sim.phase == Phase::Arena {
+            if let Some(pi) = self.sim.nearest_pedestal() {
+                let ped = self.sim.world_props.pedestals[pi];
+                let tier = crate::sim::shop::offer_effective_tier(ped.kind);
+                let debt_cost = crate::sim::shop::debt_cost_for_tier(tier);
+                ContextPrompt::Pedestal {
+                    kind: ped.kind,
+                    price: ped.price,
+                    debt_cost,
+                    can_afford: ped.price <= 0 || player.materials >= ped.price,
+                    can_debt: ped.price > 0 && self.sim.debt.pct < 100,
+                }
+            } else if self.sim.near_vault_door() {
+                let pay_cost = self.sim.vault_pay_cost();
+                ContextPrompt::VaultGate {
+                    pay_cost,
+                    can_afford: player.materials >= pay_cost,
+                    can_debt: self.sim.debt.pct < 100,
+                }
+            } else if self.sim.near_elevator() {
+                ContextPrompt::Elevator {
+                    floor: self.sim.tower.floor,
+                    lap: self.sim.tower.lap,
+                }
+            } else {
+                ContextPrompt::None
+            }
+        } else {
+            ContextPrompt::None
+        };
+        let lockdown_secs = self
+            .sim
+            .tower
+            .vault_lockdown_timer
+            .ceil()
+            .to_int()
+            .clamp(0, 255) as u8;
         self.hud = HudView {
             hp: player.hp.round().to_int(),
             max_hp: player.max_hp.round().to_int(),
@@ -2174,6 +2365,14 @@ impl Game {
             oom_fusions: self.sim.oom_fusions_count,
             refactor_cost: self.sim.refactor_debt_cost(),
             refactor_merge_ready: self.sim.refactor_merge_ready(),
+            tower_active: self.sim.tower.active,
+            tower_floor: self.sim.tower.floor,
+            tower_lap: self.sim.tower.lap,
+            tower_vault_unlocked: self.sim.tower.vault_unlocked,
+            tower_lockdown_secs: lockdown_secs,
+            tower_elevator_ready: self.sim.tower.elevator_ready,
+            shop_discount_pct: self.sim.route_fork.shop_discount_pct,
+            context_prompt,
             level: player.level,
             xp: player.xp,
             xp_next: player.xp_next,
@@ -2278,6 +2477,8 @@ impl Game {
             };
         }
         self.ring_slots = ring_slots;
+        self.route_forks = self.sim.route_fork.choices;
+        self.selected_fork = self.sim.route_fork.selected;
         self.stats = self.sim.stats.values;
         self.reroll_cost = self.sim.reroll_cost();
     }

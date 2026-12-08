@@ -14,8 +14,8 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
-use crate::sim::Phase;
 use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier};
+use crate::sim::{Phase, RouteForkKind};
 use crate::theme;
 use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
@@ -160,6 +160,14 @@ pub fn shop(game: model!(Game)) -> Entity {
                             height: @width { Dimension::px(line_box(title_size(width))) },
                             text: ${ i18n::SHOP }
                         )
+                        Text (
+                            visible: ${ game.hud().shop_discount_pct > 0 },
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::SHOP_DISCOUNT }
+                        )
                         // Tech Debt badge + Refactor controls.
                         Text (
                             style: LABEL,
@@ -272,6 +280,8 @@ pub fn shop(game: model!(Game)) -> Entity {
                         text: ${ i18n::SELL }
                     )
                 }
+                // Classic Arena Next-Wave Route Fork selector (3 corporate work-order cards).
+                route_fork_strip (game.clone())
                 Row (
                     width: Dimension::FULL,
                     height: @width { Dimension::px(pick(width, FOOT_H_COMPACT, theme::CONTROL_H)) },
@@ -833,4 +843,119 @@ fn deal_progress(game: &GameHandle, slot: usize) -> Fixed {
 /// position and scale instead of a fade.
 fn deal_scale(game: &GameHandle, slot: usize) -> Fixed {
     Fixed::ONE - (Fixed::ONE - deal_progress(game, slot)) * Fixed::from_ratio(14, 100)
+}
+
+fn fork_meta(
+    kind: RouteForkKind,
+) -> (
+    mirui::core::i18n::Phrase,
+    mirui::core::i18n::Phrase,
+    ColorToken,
+) {
+    match kind {
+        RouteForkKind::StandardSprint => (
+            i18n::FORK_SPRINT_NAME,
+            i18n::FORK_SPRINT_DESC,
+            ColorToken::Primary,
+        ),
+        RouteForkKind::EliteBounty => (
+            i18n::FORK_BOUNTY_NAME,
+            i18n::FORK_BOUNTY_DESC,
+            ColorToken::Error,
+        ),
+        RouteForkKind::PantryIncident => (
+            i18n::FORK_PANTRY_NAME,
+            i18n::FORK_PANTRY_DESC,
+            ColorToken::Secondary,
+        ),
+        RouteForkKind::CapitalGamble => (
+            i18n::FORK_GAMBLE_NAME,
+            i18n::FORK_GAMBLE_DESC,
+            ColorToken::Tertiary,
+        ),
+        RouteForkKind::ServerAnomaly => (
+            i18n::FORK_SERVER_NAME,
+            i18n::FORK_SERVER_DESC,
+            theme::METER_SHIELD,
+        ),
+        RouteForkKind::DoubleTrouble => {
+            (i18n::FORK_DOUBLE_NAME, i18n::FORK_DOUBLE_DESC, theme::COIN)
+        }
+    }
+}
+
+/// Compact 3-card Next-Wave Route Fork selector strip shown before Classic waves 3..20.
+#[compose]
+fn route_fork_strip(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ !game.hud().tower_active && game.hud().wave >= 2 && game.hud().wave < 20 },
+            width: Dimension::FULL,
+            gap: theme::GAP_XS,
+            align: AlignItems::Center
+        ) {
+            Text (
+                visible: @width { !is_compact(width) },
+                style: SECTION_LABEL,
+                shrink: 0,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::ROUTE_FORK_TITLE }
+            )
+            Row (grow: 1, min_width: 0, gap: theme::GAP_XS, align: AlignItems::Stretch) {
+                walk ${ 0..3usize } with idx by idx {
+                    route_fork_card (game.clone(), idx)
+                }
+            }
+        }
+    }
+}
+
+#[compose]
+fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
+    ui! {
+        View (
+            grow: 1,
+            min_width: 0,
+            padding: @width { pad(width, 3, 6) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap { game.select_route_fork(idx); } {
+            View (
+                visible: ${ usize::from(game.selected_fork()) == idx },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
+                IgnoreHitTest,
+            ]
+            Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 1, column_gap: 1) {
+                Text (
+                    style: CARD_NAME,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if usize::from(game.selected_fork()) == idx {
+                            fork_meta(game.route_forks()[idx]).2
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ fork_meta(game.route_forks()[idx]).0 }
+                )
+                Text (
+                    visible: @width { !is_compact(width) },
+                    style: CARD_NOTE,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ fork_meta(game.route_forks()[idx]).1 }
+                )
+            }
+        }
+    }
 }

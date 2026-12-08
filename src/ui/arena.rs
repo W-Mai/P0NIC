@@ -19,12 +19,13 @@ use mirui::ui::widgets::{
 use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat, TransformTag};
 use crate::i18n;
 use crate::input::InputMode;
-use crate::model::{Cine, Game, RingSlotKind, Screen};
+use crate::model::{Cine, ContextPrompt, Game, RingSlotKind, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::circuit::{ring_slot_accent, ring_slot_phrase};
 use crate::ui::levelup::levelup;
 use crate::ui::live::{Glint, Pulse};
+use crate::ui::minimap::{full_floor_map, tower_minimap};
 use crate::ui::pause::pause;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
@@ -72,7 +73,15 @@ fn banner_alpha(elapsed: u64) -> u8 {
 }
 
 /// The opening banner's wording, per language.
-fn wave_banner_text(lang: crate::i18n::Lang, wave: u32) -> String {
+fn wave_banner_text(lang: crate::i18n::Lang, wave: u32, tower: bool, floor: u8, lap: u8) -> String {
+    if tower {
+        return match (lang, lap > 0) {
+            (crate::i18n::Lang::Zh, true) => format!("二周目 L{lap} · 第 {floor} 层"),
+            (crate::i18n::Lang::Zh, false) => format!("大厂爬塔 · 第 {floor} 层"),
+            (crate::i18n::Lang::En, true) => format!("Victory Lap {lap} · Floor {floor}F"),
+            (crate::i18n::Lang::En, false) => format!("Tower of Crunch · Floor {floor}F"),
+        };
+    }
     match lang {
         crate::i18n::Lang::Zh => format!("第 {wave} 波"),
         crate::i18n::Lang::En => format!("Wave {wave}"),
@@ -102,8 +111,14 @@ fn wave_banner(game: model!(Game)) -> Entity {
                 style: TITLE,
                 font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
                 height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
-                text: ${ wave_banner_text(game.lang(), game.hud().wave) },
-                capacity: 24
+                text: ${ wave_banner_text(
+                    game.lang(),
+                    game.hud().wave,
+                    game.hud().tower_active,
+                    game.hud().tower_floor,
+                    game.hud().tower_lap,
+                ) },
+                capacity: 36
             )
         }
     }
@@ -138,6 +153,7 @@ pub fn arena(game: model!(Game)) -> Entity {
                 hud_top (game.clone())
                 boss_meter (game.clone())
                 View (grow: 1)
+                context_hover_card (game.clone())
                 hud_bottom (game.clone())
             }
             boss_arrow (game.clone())
@@ -145,6 +161,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             touch_action_arc (game.clone())
             wave_banner (game.clone())
             wave_feedback (game.clone())
+            full_floor_map (game.clone())
             stats_panel (game.clone())
             levelup (game.clone())
             shop (game.clone())
@@ -191,79 +208,82 @@ fn hud_top(game: model!(Game)) -> Entity {
                 ]
                 vitals (game.clone())
             }
-            Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
-                View (
-                    padding: @width {
-                        Padding {
-                            top: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                            right: Dimension::px(pick(width, 6, theme::GAP_MD)),
-                            bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                            left: Dimension::px(pick(width, 6, theme::GAP_MD)),
-                        }
-                    },
-                    column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
-                    align: AlignItems::Center
-                ) [
-                    Surface { skin: Skin::Plate, accent: ColorToken::Primary },
-                ] {
-                    run_state (game.clone())
-                }
-                Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
+            Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
+                Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                     View (
-                        height: @width { pick(width, 22, 28) },
                         padding: @width {
                             Padding {
-                                top: Dimension::px(0),
-                                right: Dimension::px(pick(width, 6, theme::GAP_SM)),
-                                bottom: Dimension::px(0),
-                                left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                top: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                                right: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                                bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                                left: Dimension::px(pick(width, 6, theme::GAP_MD)),
                             }
                         },
-                        gap: theme::GAP_XS,
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
+                        column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
+                        align: AlignItems::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { game.toggle_pause(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::PAUSE }
-                        )
-                        View (visible: @width { !is_compact(width) }) {
-                            prompt_cap (game.clone(), PROMPT_PAUSE)
-                        }
+                        Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                    ] {
+                        run_state (game.clone())
                     }
-                    View (
-                        height: @width { pick(width, 22, 28) },
-                        padding: @width {
-                            Padding {
-                                top: Dimension::px(0),
-                                right: Dimension::px(pick(width, 6, theme::GAP_SM)),
-                                bottom: Dimension::px(0),
-                                left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                    Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
+                        View (
+                            height: @width { pick(width, 22, 28) },
+                            padding: @width {
+                                Padding {
+                                    top: Dimension::px(0),
+                                    right: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                    bottom: Dimension::px(0),
+                                    left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                }
+                            },
+                            gap: theme::GAP_XS,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.toggle_pause(); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::PAUSE }
+                            )
+                            View (visible: @width { !is_compact(width) }) {
+                                prompt_cap (game.clone(), PROMPT_PAUSE)
                             }
-                        },
-                        gap: theme::GAP_XS,
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { game.toggle_stats(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::STATS }
-                        )
-                        View (visible: @width { !is_compact(width) }) {
-                            prompt_cap (game.clone(), PROMPT_STATS)
+                        }
+                        View (
+                            height: @width { pick(width, 22, 28) },
+                            padding: @width {
+                                Padding {
+                                    top: Dimension::px(0),
+                                    right: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                    bottom: Dimension::px(0),
+                                    left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                }
+                            },
+                            gap: theme::GAP_XS,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.toggle_stats(); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::STATS }
+                            )
+                            View (visible: @width { !is_compact(width) }) {
+                                prompt_cap (game.clone(), PROMPT_STATS)
+                            }
                         }
                     }
                 }
+                tower_minimap (game.clone())
             }
         }
     }
@@ -433,18 +453,41 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::TIME }
+                    text: ${
+                        if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
+                            i18n::LOCKDOWN_BADGE
+                        } else {
+                            i18n::TIME
+                        }
+                    }
                 )
                 Text (
                     style: FIGURE,
                     font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                     height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    text_color: ${
+                        if game.hud().tower_lockdown_secs > 0 {
+                            ColorToken::Error
+                        } else {
+                            ColorToken::OnSurface
+                        }
+                    },
                     text: ${
-                        format_args!(
-                            "{}.{}",
-                            game.hud().time_left_tenths / 10,
-                            game.hud().time_left_tenths % 10
-                        )
+                        if game.hud().tower_active {
+                            if game.hud().tower_lockdown_secs > 0 {
+                                format!("{}s", game.hud().tower_lockdown_secs)
+                            } else if game.hud().tower_lap > 0 {
+                                format!("L{}·{}F", game.hud().tower_lap, game.hud().tower_floor)
+                            } else {
+                                format!("{}F", game.hud().tower_floor)
+                            }
+                        } else {
+                            format!(
+                                "{}.{}",
+                                game.hud().time_left_tenths / 10,
+                                game.hud().time_left_tenths % 10
+                            )
+                        }
                     },
                     capacity: 16
                 )
@@ -1464,7 +1507,6 @@ fn hit_indicator(game: model!(Game)) -> Entity {
 fn wave_feedback(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) },
             position: Position::Absolute,
             top: @width { pick(width, 66, 98) },
             left: 0,
@@ -1473,7 +1515,9 @@ fn wave_feedback(game: model!(Game)) -> Entity {
             align: AlignItems::FlexEnd,
             row_gap: 2,
             column_gap: 2,
-            visible: ${ game.hud().phase == Phase::Arena }
+            visible: ${ game.hud().phase == Phase::Arena
+                && !game.hud().tower_active
+                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) }
         ) [IgnoreHitTest] {
             View (width: @width { pick(width, 136, 268) }) {
                 ProgressBar (
@@ -1493,6 +1537,134 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                 text: ${ kill_popup_text(game.lang(), combo_now(game.clock_ms())) },
                 capacity: 24
             )
+        }
+    }
+}
+
+fn context_title(prompt: ContextPrompt) -> Phrase {
+    match prompt {
+        ContextPrompt::Pedestal { kind, .. } => match kind {
+            crate::sim::OfferKind::Weapon(w, _) => i18n::phrase(w.def().name),
+            crate::sim::OfferKind::Item(it, _) => i18n::phrase(it.def().name),
+            crate::sim::OfferKind::Middleware(m, _) => i18n::phrase(m.def().name),
+            crate::sim::OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().name),
+        },
+        ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_TITLE,
+        ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
+        ContextPrompt::None => Phrase::new("", ""),
+    }
+}
+
+fn context_primary_label(prompt: ContextPrompt) -> String {
+    match prompt {
+        ContextPrompt::Pedestal { price, .. } if price <= 0 => {
+            i18n::CTX_PICK_FREE.get().to_string()
+        }
+        ContextPrompt::Pedestal { price, .. } => format!("{} ({price})", i18n::CTX_BUY.get()),
+        ContextPrompt::VaultGate { pay_cost, .. } => {
+            format!("{} ({pay_cost})", i18n::CTX_VAULT_PAY.get())
+        }
+        ContextPrompt::Elevator { floor, .. } if floor >= 4 => {
+            i18n::CTX_ELEV_CLOCKOUT.get().to_string()
+        }
+        ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_NEXT.get().to_string(),
+        ContextPrompt::None => String::new(),
+    }
+}
+
+fn context_secondary_label(prompt: ContextPrompt) -> String {
+    match prompt {
+        ContextPrompt::Pedestal { debt_cost, .. } => {
+            format!("{} (+{debt_cost}%)", i18n::CTX_DEBT_BUY.get())
+        }
+        ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_DEBT.get().to_string(),
+        ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_LAP.get().to_string(),
+        ContextPrompt::None => String::new(),
+    }
+}
+
+fn context_has_secondary(prompt: ContextPrompt) -> bool {
+    match prompt {
+        ContextPrompt::Pedestal { can_debt, .. } => can_debt,
+        ContextPrompt::VaultGate { can_debt, .. } => can_debt,
+        ContextPrompt::Elevator { floor, .. } => floor >= 4,
+        ContextPrompt::None => false,
+    }
+}
+
+/// Non-overlapping centered hover interaction card shown above the bottom bar
+/// whenever the player approaches a 3D Pedestal, Vault Laser Gate, or Elevator.
+#[compose]
+fn context_hover_card(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ game.hud().phase == Phase::Arena
+                && game.hud().context_prompt != ContextPrompt::None },
+            width: Dimension::FULL,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [IgnoreHitTest] {
+            Column (
+                padding: @width { pad(width, 6, 10) },
+                row_gap: 4,
+                column_gap: 4,
+                align: AlignItems::Center
+            ) [
+                Surface { skin: Skin::Panel, accent: theme::COIN },
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+                    text_color: theme::COIN,
+                    text: ${ context_title(game.hud().context_prompt) }
+                )
+                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    View (
+                        height: @width { pick(width, 22, 28) },
+                        padding: (Dimension::px(10), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.interact_primary(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::OnPrimary,
+                            text: ${ context_primary_label(game.hud().context_prompt) },
+                            capacity: 32
+                        )
+                    }
+                    View (
+                        visible: ${ context_has_secondary(game.hud().context_prompt) },
+                        height: @width { pick(width, 22, 28) },
+                        padding: (Dimension::px(10), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Error },
+                        InteractionFeedback,
+                    ] on Tap { game.interact_secondary(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ context_secondary_label(game.hud().context_prompt) },
+                            capacity: 32
+                        )
+                    }
+                }
+                Text (
+                    visible: ${ matches!(game.hud().context_prompt, ContextPrompt::VaultGate { .. }) },
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::CTX_VAULT_BLAST }
+                )
+            }
         }
     }
 }

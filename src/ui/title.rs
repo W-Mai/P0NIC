@@ -25,6 +25,7 @@ use crate::input::InputMode;
 use crate::materials;
 use crate::model::{Game, Screen, logo_lift_at};
 use crate::save::Save;
+use crate::sim::RunMode;
 use crate::theme;
 use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
@@ -506,6 +507,82 @@ fn hero(game: model!(Game)) -> Entity {
                 row_gap: @width { gap(width, 4, 8) },
                 column_gap: @width { gap(width, 4, 8) }
             ) {
+                // Dual-Mode Entry Pill: Classic 20-Wave Arena <-> Tower of Crunch!
+                Row (
+                    gap: theme::GAP_XS,
+                    padding: Padding::px(3),
+                    align: AlignItems::Center
+                ) [
+                    Surface { skin: Skin::Well, accent: ColorToken::Secondary },
+                ] {
+                    View (
+                        height: @width { pick(width, 22, 28) },
+                        padding: (Dimension::px(10), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.set_mode(RunMode::Classic); } {
+                        View (
+                            visible: ${ game.selected_mode() == RunMode::Classic },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::MODE_CLASSIC }
+                        )
+                    }
+                    View (
+                        height: @width { pick(width, 22, 28) },
+                        padding: (Dimension::px(10), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                        InteractionFeedback,
+                    ] on Tap { game.set_mode(RunMode::Tower); } {
+                        View (
+                            visible: ${ game.selected_mode() == RunMode::Tower },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::MODE_TOWER }
+                        )
+                    }
+                }
+                Text (
+                    visible: @width { !is_compact(width) },
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${
+                        if game.selected_mode() == RunMode::Tower {
+                            i18n::MODE_HINT_TOWER
+                        } else {
+                            i18n::MODE_HINT_CLASSIC
+                        }
+                    }
+                )
                 View (
                     width: @width { pick(width, 156, 272) },
                     height: @width { pick(width, 32, 48) },
