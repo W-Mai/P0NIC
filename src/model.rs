@@ -142,6 +142,19 @@ impl CueQueue {
         }
     }
 
+    /// Insert a high-priority cue (boss cinematics, achievements) at the front
+    /// so per-frame `.take(3)` budgets never drop it behind routine hit SFX.
+    pub fn push_front(&mut self, cue: CueId) {
+        let shift = self.len.min(CUE_SLOTS - 1);
+        for i in (0..shift).rev() {
+            self.slots[i + 1] = self.slots[i];
+        }
+        self.slots[0] = Some(cue);
+        if self.len < CUE_SLOTS {
+            self.len += 1;
+        }
+    }
+
     pub fn take(&mut self) -> [Option<CueId>; CUE_SLOTS] {
         let out = self.slots;
         self.slots = [None; CUE_SLOTS];
@@ -182,6 +195,8 @@ pub struct HudView {
     pub phase: Phase,
     pub boss_hp_pct: i32,
     pub boss_name: Option<EnemyId>,
+    /// Authoritative 1-based boss phase (`1..=3`) when a boss is alive, `0` otherwise.
+    pub boss_phase: u8,
     pub enemy_count: u32,
     pub kills: u32,
 }
@@ -200,6 +215,7 @@ impl Default for HudView {
             phase: Phase::Arena,
             boss_hp_pct: 0,
             boss_name: None,
+            boss_phase: 0,
             enemy_count: 0,
             kills: 0,
         }
@@ -287,6 +303,8 @@ pub enum Cine {
     BossDeath { boss: EnemyId },
     /// The telegraph second before a boss lands: WARNING stripe + edge arrow.
     BossWarn { boss: EnemyId },
+    /// Non-blocking P0 dispatch story beat on Wave 1 (skippable, fades cleanly).
+    StoryBeat { act: u8 },
 }
 
 #[model]
@@ -343,6 +361,13 @@ pub struct Game {
     pub cine_ms: u32,
     #[observe]
     pub cine_len_ms: u32,
+    /// Cached world focus for beats whose boss is not yet spawned (`BossWarn`)
+    /// or has just been reaped (`BossDeath`).
+    cine_target: Option<[Fixed; 2]>,
+    /// Wave index that has already fired `BossWarn`, preventing repeat alarms.
+    boss_warned_wave: u32,
+    /// Last frame step duration in milliseconds (shared with `camera_follow`).
+    pub last_step_ms: u32,
     /// RNG seed the next run starts from. Fresh on every run until a caller
     /// pins one with `set_run_seed`; a pinned seed replays exactly.
     pub run_seed: u64,
@@ -415,7 +440,11 @@ impl Game {
             focus_index: 0,
             frame: 0,
             clock_ms: 0,
-            lang_thumb: Fixed::ZERO,
+            lang_thumb: if lang == Lang::En {
+                Fixed::ONE
+            } else {
+                Fixed::ZERO
+            },
             logo_kick_ms: 0,
             screen_ms: 0,
             phase_ms: 0,
@@ -429,6 +458,9 @@ impl Game {
             cine: Cine::None,
             cine_ms: 0,
             cine_len_ms: 0,
+            cine_target: None,
+            boss_warned_wave: 0,
+            last_step_ms: 16,
             run_seed: DEFAULT_RUN_SEED,
             seed_pinned: false,
             hud: HudView::default(),
@@ -467,6 +499,7 @@ impl Game {
     pub fn tick(&mut self, now_ms: u64) {
         let menu_tick = now_ms / MENU_TICK_MS != self.last_ms / MENU_TICK_MS;
         let elapsed_ms = now_ms.saturating_sub(self.last_ms).min(MAX_STEP_MS) as u32;
+        self.last_step_ms = elapsed_ms.max(1);
         let delta = Fixed64::from_int(elapsed_ms as i64) / Fixed64::from_int(1000) + self.dt_frac;
         let dt = delta.to_fixed();
         self.dt_frac = delta - Fixed64::from_fixed(dt);
@@ -478,15 +511,16 @@ impl Game {
             self.screen_ms = now_ms;
             self.focus_index = 0;
             if self.screen != Screen::Arena {
-                self.cine = Cine::None;
-                self.cine_ms = 0;
-                self.cine_len_ms = 0;
+                self.clear_cine();
             }
         }
         if self.last_phase != Some(self.sim.phase) {
             self.last_phase = Some(self.sim.phase);
             self.phase_ms = now_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
+            if self.sim.phase != Phase::Arena {
+                self.clear_cine();
+            }
         }
         let goal = if self.lang == Lang::En {
             Fixed::ONE
@@ -508,41 +542,44 @@ impl Game {
         if self.screen == Screen::Arena || menu_tick || screen_changed {
             self.revision = self.revision.wrapping_add(1);
         }
-        self.fx.tick(elapsed_ms);
-        if self.cine != Cine::None {
-            self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
-            if self.cine_ms >= self.cine_len_ms {
-                self.cine = Cine::None;
-                self.cine_ms = 0;
-                self.cine_len_ms = 0;
-            }
-        }
-        if self.cine == Cine::None
-            && self.screen == Screen::Arena
-            && self.sim.phase == Phase::Arena
-            && self.sim.hazards.iter().any(|h| {
-                matches!(h.kind, crate::sim::HazardKind::Spawn(k, _) if k.def().boss)
-                    && h.delay >= Fixed::from_ratio(4, 5)
-            })
-        {
-            let boss = self.sim.wave_def().boss.unwrap_or(EnemyId::Butcher);
-            self.start_cine(Cine::BossWarn { boss }, 1000);
-        }
-        self.sim.cinematic = self.cine != Cine::None;
-        self.sync_cine_camera();
-        if self.screen == Screen::Arena {
-            let turn = self.input.turn_input_fixed();
-            if !turn.is_zero() {
-                self.fx.rig.turn(turn * Fixed::from_int(TURN_RATE) * dt);
-            }
-            self.input.consume_touch_turn();
-        }
         if self.screen == Screen::Arena
             && !self.paused
             && self.input.focused
             && !self.input.suspended
         {
+            self.fx.tick(elapsed_ms);
+            if self.cine != Cine::None {
+                self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
+                if self.cine_ms >= self.cine_len_ms {
+                    self.clear_cine();
+                }
+            }
+            if self.cine == Cine::None
+                && self.sim.phase == Phase::Arena
+                && self.boss_warned_wave != self.sim.wave
+                && let Some((boss, hx, hy)) = self.sim.hazards.iter().find_map(|h| match h.kind {
+                    crate::sim::HazardKind::Spawn(k, _)
+                        if k.def().boss && h.delay >= Fixed::from_ratio(4, 5) =>
+                    {
+                        Some((k, h.x, h.y))
+                    }
+                    _ => None,
+                })
+            {
+                self.boss_warned_wave = self.sim.wave;
+                self.cine_target = Some([hx, hy]);
+                self.start_cine(Cine::BossWarn { boss }, 1_150);
+            }
+            self.sim.cinematic = self.blocks_sim_cine();
+            self.sync_cine_camera();
+
             if self.sim.phase == Phase::Arena {
+                let turn = self.input.turn_input_fixed();
+                if !turn.is_zero() {
+                    self.fx.rig.turn(turn * Fixed::from_int(TURN_RATE) * dt);
+                }
+                self.input.consume_touch_turn();
+
                 let move_input = match self.autoplay {
                     Autoplay::Off => self.input.move_input(),
                     Autoplay::Move | Autoplay::All => crate::sim::bot_move(&self.sim),
@@ -557,52 +594,91 @@ impl Game {
                 self.sim.step(dt * self.time_scale(), move_input);
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
+                self.sync_items();
             }
             // Left alone, the camera turns toward wherever the fight is.
-            if self.cine == Cine::None {
+            if !self.has_camera_cine() {
                 let threat = self.threat();
                 self.fx.rig.drift(elapsed_ms, threat);
             } else if let Some([bx, by]) = self.cine_focus() {
                 let [px, py] = self.player_pos();
-                let deg = Fixed::atan2(by - py, bx - px) * Fixed::from_ratio(180, 314) * 100;
+                // Camera heading 0 deg looks along +z (+y in sim), 90 deg along +x.
+                let deg = Fixed::atan2(bx - px, by - py) * Fixed::from_int(180) / Fixed::PI;
                 self.fx.rig.cine_look(deg, elapsed_ms);
             }
-            let mut trig_intro = None;
-            let mut trig_phase = None;
-            let mut trig_death = None;
+            let mut trig_intro: Option<EnemyId> = None;
+            let mut trig_phase: Option<(EnemyId, u8)> = None;
+            let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
+            let mut regular_cues = [None; CUE_SLOTS];
+            let mut regular_n = 0usize;
             for event in self.sim.drain_events() {
-                if let Some(cue) = crate::audio::cue_for(&event) {
-                    self.cues.push(cue);
-                }
                 self.fx.ingest(&event);
+                let suppress_plain = matches!(
+                    event,
+                    SimEvent::BossSpawned { .. } | SimEvent::EnemyKilled { boss: true, .. }
+                );
+                if !suppress_plain
+                    && let Some(cue) = crate::audio::cue_for(&event)
+                    && regular_n < CUE_SLOTS
+                {
+                    regular_cues[regular_n] = Some(cue);
+                    regular_n += 1;
+                }
                 match event {
                     SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
                     SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
                     SimEvent::EnemyKilled {
-                        boss: true, kind, ..
-                    } => trig_death = Some(kind),
+                        boss: true,
+                        kind,
+                        x,
+                        y,
+                        ..
+                    } => trig_death = Some((kind, x, y)),
                     _ => {}
                 }
             }
-            if let Some(kind) = trig_intro {
+            // Trigger at most one highest-priority beat per tick so audio cues
+            // never duplicate or stomp each other.
+            if let Some((kind, x, y)) = trig_death {
+                self.cine_target = Some([x, y]);
+                self.start_cine(Cine::BossDeath { boss: kind }, 1_350);
+            } else if let Some(kind) = trig_intro {
+                self.cine_target = None;
                 let major = matches!(self.sim.wave, 5 | 10 | 15 | 20);
                 self.start_cine(
                     Cine::BossIntro { boss: kind, major },
-                    if major { 2400 } else { 1400 },
+                    if major { 2_400 } else { 1_500 },
                 );
+            } else if let Some((kind, phase)) = trig_phase {
+                // `SimEvent::BossPhase` uses 0-based phase (1 = Phase 2, 2 = Phase 3);
+                // `Cine::PhaseBeat` uses 1-based phase (2 or 3) to match audio cues.
+                let beat_phase = phase.saturating_add(1);
+                self.start_cine(
+                    Cine::PhaseBeat {
+                        boss: kind,
+                        phase: beat_phase,
+                    },
+                    600,
+                );
+                if let Some([bx, by]) = self.cine_focus() {
+                    self.fx
+                        .cine_phase(fixed(bx), fixed(by), boss_color(kind), phase);
+                }
             }
-            if let Some((kind, phase)) = trig_phase {
-                self.start_cine(Cine::PhaseBeat { boss: kind, phase }, 500);
+            for cue in regular_cues.into_iter().take(regular_n).flatten() {
+                self.cues.push(cue);
             }
-            if let Some(kind) = trig_death {
-                self.start_cine(Cine::BossDeath { boss: kind }, 800);
-            }
+            // Re-sync immediately so the newly started cinematic takes effect
+            // on the very same frame (zero 1-frame camera/sim lag).
+            self.sim.cinematic = self.blocks_sim_cine();
+            self.sync_cine_camera();
             if !self.save.read(|s| s.shake) {
                 self.fx.shake = 0.0;
             }
             self.sync_hud();
-            if let Some(cue) =
-                crate::audio::low_hp_warning(self.hud.hp, self.hud.max_hp, self.frame)
+            if self.sim.phase == Phase::Arena
+                && let Some(cue) =
+                    crate::audio::low_hp_warning(self.hud.hp, self.hud.max_hp, self.frame)
             {
                 self.cues.push(cue);
             }
@@ -764,17 +840,17 @@ impl Game {
         // 3. Screen-level routing.
         match self.screen {
             Screen::Title => match action {
-                UiAction::OpenCodex => {
+                UiAction::OpenCodex | UiAction::Reroll => {
                     crate::ui::codex::meta_ui().update(|s| s.show(false));
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
-                UiAction::OpenAchievements => {
+                UiAction::OpenAchievements | UiAction::Secondary => {
                     crate::ui::codex::meta_ui().update(|s| s.show(true));
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
-                UiAction::OpenSettings => {
+                UiAction::OpenSettings | UiAction::Pause => {
                     self.focus_index = 0;
                     crate::ui::settings::settings_ui().update(|s| s.open = true);
                     self.cues.push(crate::audio::UI_MOVE);
@@ -1238,8 +1314,11 @@ impl Game {
                 true
             }
             PhysicalKey::Tab => {
-                self.stats_panel = !self.stats_panel;
-                true
+                if self.screen == Screen::Arena && !self.paused {
+                    self.stats_panel = !self.stats_panel;
+                    return true;
+                }
+                false
             }
             PhysicalKey::Enter | PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
             PhysicalKey::Digit1 | PhysicalKey::Numpad1 => {
@@ -1287,9 +1366,11 @@ impl Game {
     }
 
     pub fn start_run(&mut self) {
-        self.cine = Cine::None;
-        self.cine_ms = 0;
-        self.cine_len_ms = 0;
+        self.clear_cine();
+        self.boss_warned_wave = 0;
+        self.stats_panel = false;
+        crate::ui::settings::settings_ui().update(|s| s.open = false);
+        crate::ui::codex::meta_ui().update(|s| s.open = false);
         let seed = self.next_seed();
         self.sim = Sim::new(RunConfig {
             character: self.selected_character,
@@ -1297,6 +1378,7 @@ impl Game {
             danger: self.danger,
             seed,
         });
+        self.fx.reset_run();
         let meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
@@ -1308,6 +1390,12 @@ impl Game {
         self.screen = Screen::Arena;
         self.input.clear();
         self.last_ms = clock_now_ns() / 1_000_000;
+        // Kick off Act I non-blocking dispatch story beat cleanly on Wave 1.
+        if self.autoplay != Autoplay::All {
+            self.cine = Cine::StoryBeat { act: 1 };
+            self.cine_ms = 0;
+            self.cine_len_ms = 3_800;
+        }
         self.refresh();
     }
 
@@ -1397,14 +1485,48 @@ impl Game {
         (self.cine_ms, self.cine_len_ms)
     }
 
-    /// Where the beat looks: the live boss's world position.
+    /// Where the beat looks: the live boss's world position, falling back to
+    /// the cached coordinates for `BossWarn` (not yet spawned) and `BossDeath`
+    /// (just reaped).
     pub fn cine_focus(&self) -> Option<[Fixed; 2]> {
-        let uid = self.sim.boss_uid?;
-        self.sim
-            .enemies
-            .iter()
-            .find(|enemy| enemy.uid == uid)
-            .map(|enemy| [enemy.x, enemy.y])
+        if let Some(uid) = self.sim.boss_uid
+            && let Some(enemy) = self.sim.enemies.iter().find(|enemy| enemy.uid == uid)
+        {
+            return Some([enemy.x, enemy.y]);
+        }
+        self.cine_target
+    }
+
+    /// Whether the active beat pauses/protects combat simulation.
+    fn blocks_sim_cine(&self) -> bool {
+        matches!(
+            self.cine,
+            Cine::BossIntro { .. } | Cine::PhaseBeat { .. } | Cine::BossDeath { .. }
+        )
+    }
+
+    /// Whether the active beat drives cinematic camera focus/pan.
+    fn has_camera_cine(&self) -> bool {
+        matches!(
+            self.cine,
+            Cine::BossIntro { .. } | Cine::PhaseBeat { .. } | Cine::BossDeath { .. }
+        )
+    }
+
+    fn clear_cine(&mut self) {
+        let was_duckable = matches!(self.cine, Cine::BossIntro { .. } | Cine::BossDeath { .. });
+        self.cine = Cine::None;
+        self.cine_ms = 0;
+        self.cine_len_ms = 0;
+        self.cine_target = None;
+        self.sim.cinematic = false;
+        self.fx.cine_w = Fixed::ZERO;
+        self.fx.cine_zoom = Fixed::ONE;
+        self.fx.cine_focus = None;
+        self.fx.rig.set_zoom_target(Fixed::ONE);
+        if was_duckable {
+            crate::audio::end_cine_duck();
+        }
     }
 
     /// How fast the world runs: one unless a beat slows it.
@@ -1424,15 +1546,43 @@ impl Game {
                     Fixed::from_ratio(1, 10) + Fixed::from_ratio(9, 10) * t
                 }
             }
-            Cine::BossDeath { .. } => Fixed::from_ratio(3, 10) + Fixed::from_ratio(7, 10) * p,
+            Cine::BossDeath { .. } => {
+                let hold = Fixed::from_ratio(60, 100);
+                if p <= hold {
+                    Fixed::from_ratio(25, 100)
+                } else {
+                    let t = (p - hold) / (Fixed::ONE - hold);
+                    Fixed::from_ratio(25, 100) + Fixed::from_ratio(75, 100) * t
+                }
+            }
             _ => Fixed::ONE,
         }
     }
 
-    /// Any key during the intro jumps to the return segment (the last ~22%).
-    pub fn skip_cine(&mut self) {
-        if matches!(self.cine, Cine::BossIntro { .. }) && self.cine_len_ms > 0 {
-            self.cine_ms = self.cine_len_ms * 78 / 100;
+    /// Skip the active skippable beat cleanly and monotonically (never rewinds
+    /// `cine_ms` backward). Returns `true` if a beat was skipped so callers
+    /// can avoid double-processing the button press.
+    #[model(local)]
+    pub fn skip_cine(&mut self) -> bool {
+        if self.paused || self.screen != Screen::Arena || self.cine_len_ms == 0 {
+            return false;
+        }
+        match self.cine {
+            Cine::StoryBeat { .. } => {
+                self.clear_cine();
+                true
+            }
+            Cine::BossIntro { .. } => {
+                let target = self.cine_len_ms * 78 / 100;
+                if self.cine_ms < target {
+                    self.cine_ms = target;
+                    crate::audio::end_cine_duck();
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
         }
     }
 
@@ -1441,10 +1591,13 @@ impl Game {
         let allowed = match next {
             Cine::BossIntro { .. } => true,
             Cine::BossDeath { .. } => match self.cine {
-                Cine::BossDeath { .. } => self.cine_len_ms.saturating_sub(self.cine_ms) >= 300,
+                Cine::BossDeath { .. } => self.cine_ms >= 300,
                 _ => true,
             },
-            Cine::PhaseBeat { .. } | Cine::BossWarn { .. } => self.cine == Cine::None,
+            Cine::PhaseBeat { .. } | Cine::BossWarn { .. } => {
+                matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
+            }
+            Cine::StoryBeat { .. } => self.cine == Cine::None,
             Cine::None => false,
         };
         if !allowed {
@@ -1454,7 +1607,7 @@ impl Game {
         self.cine_ms = 0;
         self.cine_len_ms = len_ms;
         if let Some(cue) = crate::audio::cine_cue(next) {
-            self.cues.push(cue);
+            self.cues.push_front(cue);
         }
         if let Some([x, y]) = self.cine_focus() {
             let (fx, fy) = (fixed(x), fixed(y));
@@ -1482,7 +1635,7 @@ impl Game {
         };
         let (w, zoom) = match self.cine {
             Cine::BossIntro { .. } => {
-                let a = Fixed::from_ratio(30, 100);
+                let a = Fixed::from_ratio(28, 100);
                 let b = Fixed::from_ratio(78, 100);
                 let w = if p < a {
                     p / a
@@ -1491,21 +1644,42 @@ impl Game {
                 } else {
                     (Fixed::ONE - p) / (Fixed::ONE - b)
                 };
-                (w, Fixed::ONE + Fixed::from_ratio(3, 10) * w)
+                (w, Fixed::ONE + Fixed::from_ratio(28, 100) * w)
             }
             Cine::PhaseBeat { .. } => {
-                let w =
-                    Fixed::from_ratio(25, 100) * Fixed::sin_rad(p * Fixed::from_ratio(314, 100));
-                (w, Fixed::from_ratio(112, 100))
+                let s = Fixed::sin_rad(p * Fixed::PI).max(Fixed::ZERO);
+                (
+                    Fixed::from_ratio(28, 100) * s,
+                    Fixed::ONE + Fixed::from_ratio(12, 100) * s,
+                )
             }
-            Cine::BossDeath { .. } => (Fixed::from_ratio(6, 10) * p, Fixed::from_ratio(125, 100)),
+            Cine::BossDeath { .. } => {
+                // Smooth ease-in -> hold -> ease-out so camera never snaps back.
+                let a = Fixed::from_ratio(20, 100);
+                let b = Fixed::from_ratio(70, 100);
+                let env = if p < a {
+                    p / a
+                } else if p <= b {
+                    Fixed::ONE
+                } else {
+                    (Fixed::ONE - p) / (Fixed::ONE - b)
+                };
+                (
+                    Fixed::from_ratio(65, 100) * env,
+                    Fixed::ONE + Fixed::from_ratio(24, 100) * env,
+                )
+            }
             _ => (Fixed::ZERO, Fixed::ONE),
         };
         self.fx.cine_w = w.clamp(Fixed::ZERO, Fixed::ONE);
         self.fx.cine_zoom = zoom;
-        self.fx.cine_focus = self
-            .cine_focus()
-            .map(|[x, y]| [fixed(x), Fixed::ZERO, fixed(y)]);
+        self.fx.rig.set_zoom_target(zoom);
+        self.fx.cine_focus = if self.has_camera_cine() {
+            self.cine_focus()
+                .map(|[x, y]| [fixed(x), Fixed::ZERO, fixed(y)])
+        } else {
+            None
+        };
     }
 
     /// Where the player stands, in world units.
@@ -1560,17 +1734,29 @@ impl Game {
 
     pub fn abandon(&mut self) {
         if self.screen == Screen::Arena {
+            self.clear_cine();
             self.summary = Some(self.sim.summary());
+            // Restore persisted meta so abandoned discoveries do not ghost into Codex.
+            if let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes)) {
+                self.sim.set_meta(meta);
+            }
             self.screen = Screen::Results;
             self.paused = false;
+            self.stats_panel = false;
+            crate::ui::settings::settings_ui().update(|s| s.open = false);
+            crate::ui::codex::meta_ui().update(|s| s.open = false);
             self.input.clear();
         }
     }
 
     pub fn back_to_title(&mut self) {
+        self.clear_cine();
         self.screen = Screen::Title;
         self.paused = false;
+        self.stats_panel = false;
         self.summary = None;
+        crate::ui::settings::settings_ui().update(|s| s.open = false);
+        crate::ui::codex::meta_ui().update(|s| s.open = false);
         self.input.clear();
     }
 
@@ -1662,9 +1848,22 @@ impl Game {
     fn check_run_end(&mut self) {
         if self.screen == Screen::Arena && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
         {
-            let summary = self.sim.summary();
+            self.clear_cine();
             self.sim.settle_meta();
+            let summary = self.sim.summary();
             self.unlocks = self.sim.unlocks;
+            // Drain newly emitted achievement unlocks so both SFX and unlock
+            // banners fire reliably instead of being swallowed by save sync.
+            let mut unlocked_any = false;
+            for event in self.sim.drain_events() {
+                if let SimEvent::AchievementUnlocked { id } = event {
+                    crate::ui::achievements::enqueue_unlocked(id);
+                    unlocked_any = true;
+                }
+            }
+            if unlocked_any {
+                self.cues.push_front(crate::audio::ACHIEVEMENT);
+            }
             let meta_bytes = self.sim.meta.encode();
             self.save.update(|s| s.meta_bytes = meta_bytes);
             self.save.record_run(
@@ -1676,6 +1875,9 @@ impl Game {
             self.summary = Some(summary);
             self.screen = Screen::Results;
             self.paused = false;
+            self.stats_panel = false;
+            crate::ui::settings::settings_ui().update(|s| s.open = false);
+            crate::ui::codex::meta_ui().update(|s| s.open = false);
             self.input.clear();
         }
     }
@@ -1685,7 +1887,9 @@ impl Game {
         // so a restored archive is reflected without starting a run.
         if self.screen == Screen::Title
             && let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes))
-            && (meta.runs != self.sim.meta.runs || meta.ach != self.sim.meta.ach)
+            && (meta.runs != self.sim.meta.runs
+                || meta.ach != self.sim.meta.ach
+                || meta.endings != self.sim.meta.endings)
         {
             self.sim.set_meta(meta);
         }
@@ -1724,6 +1928,7 @@ impl Game {
                 })
                 .unwrap_or(0),
             boss_name: boss.map(|b| b.kind),
+            boss_phase: boss.map(|b| b.phase.saturating_add(1)).unwrap_or(0),
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.sim.kills,
         };
@@ -1826,6 +2031,9 @@ impl Game {
                 true
             }
             Screen::Arena => {
+                if self.paused {
+                    return false;
+                }
                 match self.sim.phase {
                     Phase::LevelUp => self.choose_upgrade(index),
                     Phase::Shop => self.buy(index),

@@ -125,14 +125,27 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         rect = computed.0;
     }
     game.update(|g| {
+        g.fx.view_rect = rect;
+        if g.screen != crate::model::Screen::Arena || g.paused {
+            return;
+        }
         let player = &g.sim.player;
         let target = [fixed(player.x), Fixed::ZERO, fixed(player.y)];
-        // The top-down view is clamped to the arena; the third-person camera
-        // follows the player out to the edge, so the clamp fades with the blend.
+        // The top-down view is clamped to the arena; third-person follows out
+        // to the edge, and active boss cinematics relax the clamp so bosses
+        // spawned near the edge frame cleanly clear of the 12% letterbox bars.
         let free = Fixed::ONE - g.fx.rig.blend().clamp(Fixed::ZERO, Fixed::ONE);
-        let half = visible_half(camera::camera(target), rect);
-        g.fx.follow(target, [half[0] * free, half[1] * free], 16);
-        g.fx.view_rect = rect;
+        let cine_relax =
+            Fixed::ONE - g.fx.cine_w.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_ratio(45, 100);
+        let mut zoom_cam = camera::camera(target);
+        zoom_cam.scale = g.fx.rig.zoom().max(Fixed::ONE);
+        let half = visible_half(zoom_cam, rect);
+        let dt_ms = g.last_step_ms.clamp(1, 50);
+        g.fx.follow(
+            target,
+            [half[0] * free * cine_relax, half[1] * free * cine_relax],
+            dt_ms,
+        );
         let (visible, count) = visible_set(g);
         g.fx.visible = visible;
         g.fx.visible_count = count;
@@ -292,7 +305,12 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         let ex = fixed(enemy.x);
         let ez = fixed(enemy.y);
         if flat {
-            if (ex - cam.center[0]).abs() > half[0] || (ez - cam.center[2]).abs() > half[1] {
+            // Keep a generous world margin so giant bosses do not pop in/out
+            // abruptly at the viewport border during camera pans.
+            let margin = Fixed::from_int(72);
+            if (ex - cam.center[0]).abs() > half[0] + margin
+                || (ez - cam.center[2]).abs() > half[1] + margin
+            {
                 continue;
             }
         } else {

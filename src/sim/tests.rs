@@ -381,7 +381,11 @@ fn shop_buy_sell_reroll_lock() {
     assert_eq!(sim.player.materials, 1000 - price - cost);
     // Reroll cost increases.
     assert!(sim.reroll_cost() > cost);
-    // Sell refunds 50%.
+    // Cannot sell your last weapon; selling with 2+ weapons refunds 50%.
+    if sim.weapons.len() == 1 {
+        assert!(!sim.sell_weapon(0));
+        sim.grant_weapon(WeaponId::ShortClub, 1);
+    }
     let m = sim.player.materials;
     assert!(sim.sell_weapon(0));
     assert!(sim.player.materials > m);

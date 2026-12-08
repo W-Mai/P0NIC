@@ -465,6 +465,32 @@ impl Fx {
         self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
     }
 
+    /// Reset all transient combat effects, flashes, shake and cinematic camera
+    /// state for a fresh run while preserving the player's camera-view choice.
+    pub fn reset_run(&mut self) {
+        let third_person = self.rig.third_person;
+        let view_rect = self.view_rect;
+        *self = Self::new();
+        self.view_rect = view_rect;
+        if third_person {
+            self.rig.third_person = true;
+        }
+    }
+
+    /// Boss phase-shift shockwave & debris centered on the boss itself.
+    pub fn cine_phase(&mut self, x: Fixed, y: Fixed, color: Color, phase: u8) {
+        self.ring(
+            x,
+            y,
+            fixed(140.0) + Fixed::from_int(i32::from(phase) * 20),
+            color,
+            Fixed::from_ratio(8, 10),
+        );
+        for _ in 0..8 {
+            self.bit(x, y, color, 2, fixed(70.0));
+        }
+    }
+
     /// Smooth the follow camera toward the player, clamped to the arena.
     pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], dt_ms: u32) {
         self.player = target;
@@ -979,19 +1005,11 @@ impl Fx {
                 self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
             }
             SimEvent::BossSpawned { .. } => {
-                self.add_shake(3.0);
-                self.ring(
-                    self.player[0],
-                    self.player[2],
-                    fixed(160.0),
-                    Color::rgb(200, 120, 230),
-                    Fixed::from_ratio(8, 10),
-                );
+                self.add_shake(2.6);
             }
             SimEvent::BossPhase { kind, phase } => {
                 self.phase_flash = Fixed::ONE;
-                self.bullet_hold = Fixed::from_ratio(1, 4);
-                self.add_shake(3.0);
+                self.add_shake(2.6);
                 self.spells[self.spell_head] = Spell {
                     kind,
                     phase,
@@ -999,18 +1017,6 @@ impl Fx {
                     total: Fixed::from_ratio(5, 2),
                 };
                 self.spell_head = (self.spell_head + 1) % SPELLS;
-                self.add_shake(2.2);
-                let color = kill_color(kind, true);
-                self.ring(
-                    self.player[0],
-                    self.player[2],
-                    fixed(140.0) + Fixed::from_int(phase as i32 * 20),
-                    color,
-                    Fixed::from_ratio(8, 10),
-                );
-                for _ in 0..6 {
-                    self.bit(self.player[0], self.player[2], color, 2, fixed(60.0));
-                }
             }
             SimEvent::Chain { x0, y0, x1, y1 } => {
                 self.chains[self.chain_head] = Chain {

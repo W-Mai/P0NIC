@@ -99,6 +99,8 @@ impl Sim {
             dash_y: Fixed::ZERO,
             alive: true,
         });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::ZERO;
         self.emit(SimEvent::EnemySpawned { uid, kind, x, y });
         if def.boss {
             self.boss_uid = Some(uid);
@@ -127,12 +129,16 @@ impl Sim {
             if !self.enemies[i].alive {
                 continue;
             }
-            self.spell_cd[i] = (self.spell_cd[i] - dt).max(Fixed::ZERO);
-            if self.cinematic && self.enemies[i].kind.def().boss {
-                self.enemies[i].attack_cd = self.enemies[i].attack_cd.max(dt);
+            let is_boss = self.enemies[i].kind.def().boss;
+            if self.cinematic && is_boss {
+                // Freeze boss attack and spell cooldowns completely during cinematics
+                // so a boss can never cast or wind up on frame 1 or during return glide.
+                self.enemies[i].attack_cd = self.enemies[i].attack_cd.max(Fixed::from_ratio(1, 4));
+            } else {
+                self.spell_cd[i] = (self.spell_cd[i] - dt).max(Fixed::ZERO);
+                self.enemies[i].attack_cd -= dt;
             }
             self.enemies[i].state_time += dt;
-            self.enemies[i].attack_cd -= dt;
             self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);
             let anim_rate = if self.enemies[i].state == AiState::Laugh {
                 Fixed::from_int(8)
@@ -503,7 +509,7 @@ impl Sim {
                     EnemyBehavior::BossButcher => {
                         contact = true;
                         self.advance_boss_phase(i);
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
                         let sp = speed
@@ -515,12 +521,12 @@ impl Sim {
                     EnemyBehavior::BossBrood => {
                         contact = true;
                         self.advance_boss_phase(i);
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
                         vx = dirx * speed;
                         vy = diry * speed;
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             for _ in 0..3 {
                                 let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
                                 let sx = (ex + Fixed::cos_rad(ang) * Fixed::from_int(40))
@@ -535,12 +541,12 @@ impl Sim {
                     EnemyBehavior::BossGolem => {
                         contact = true;
                         self.advance_boss_phase(i);
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
                         vx = dirx * speed;
                         vy = diry * speed;
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             let dmg = self.enemy_damage(&self.enemies[i]);
                             self.add_hazard(Hazard {
                                 x: ex,
@@ -559,12 +565,12 @@ impl Sim {
                     EnemyBehavior::BossTyrant => {
                         contact = true;
                         self.advance_boss_phase(i);
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
                         vx = dirx * speed;
                         vy = diry * speed;
-                        if self.enemies[i].attack_cd <= Fixed::ZERO {
+                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             let aim = Fixed::atan2(py - ey, px - ex);
                             let dmg = self.enemy_damage(&self.enemies[i]);
                             for k in -1..=1 {
@@ -643,7 +649,10 @@ impl Sim {
                 self.enemies[i].state = AiState::Chase;
                 self.enemies[i].vx = dirx * speed;
                 self.enemies[i].vy = diry * speed;
-                if d < Fixed::from_int(280) && self.enemies[i].attack_cd <= Fixed::ZERO {
+                if !self.cinematic
+                    && d < Fixed::from_int(280)
+                    && self.enemies[i].attack_cd <= Fixed::ZERO
+                {
                     self.enemies[i].state = AiState::Windup;
                     self.enemies[i].state_time = Fixed::ZERO;
                     self.enemies[i].dash_x = dirx;
@@ -656,6 +665,9 @@ impl Sim {
     }
 
     fn advance_boss_phase(&mut self, i: usize) {
+        if self.enemies[i].hp <= Fixed::ZERO {
+            return;
+        }
         let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
         let p = if frac > Fixed::from_ratio(33, 50) {
             0
@@ -664,7 +676,7 @@ impl Sim {
         } else {
             2
         };
-        if p != self.enemies[i].phase {
+        if p > self.enemies[i].phase {
             self.enemies[i].phase = p;
             // Phase switch: fade out the old barrage so the new card reads clean.
             self.projectiles.retain(|pr| pr.from_player);
@@ -716,6 +728,9 @@ impl Sim {
                         self.spawn_splitter_child(sx, sy);
                     }
                 }
+                let last = self.enemies.len() - 1;
+                self.spell_cd[i] = self.spell_cd[last];
+                self.spell_cd[last] = Fixed::ZERO;
                 self.enemies.swap_remove(i);
             } else {
                 i += 1;
@@ -758,6 +773,8 @@ impl Sim {
             dash_y: Fixed::ZERO,
             alive: true,
         });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::ZERO;
         self.emit(SimEvent::EnemySpawned {
             uid,
             kind: EnemyId::Splitter,

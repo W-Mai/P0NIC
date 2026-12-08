@@ -258,18 +258,12 @@ impl CameraRig {
         self.zoom
     }
 
-    /// Ease the heading toward a world direction (degrees) during a beat.
+    /// Ease the heading toward a world direction (degrees) during a beat
+    /// without resetting manual-turn idle tracking.
     pub fn cine_look(&mut self, deg: Fixed, dt_ms: u32) {
-        let cur = self.heading();
-        let mut d = deg - cur;
-        while d > Fixed::from_int(180) {
-            d -= Fixed::from_int(360);
-        }
-        while d < Fixed::from_int(-180) {
-            d += Fixed::from_int(360);
-        }
+        let delta = wrap_degrees(Fixed64::from(deg) - self.heading).to_fixed();
         let t = (Fixed::from_ratio(dt_ms.min(1000) as i32, 1000) * 5).min(Fixed::ONE);
-        self.turn(d * t);
+        self.heading += Fixed64::from(delta * t);
     }
 
     pub fn blend(&self) -> Fixed {
@@ -305,7 +299,9 @@ pub fn rig_camera(center: [Fixed; 3], rig: &CameraRig) -> Camera {
     let blend = rig.blend();
     let yaw = rig.yaw();
     if blend.is_zero() && yaw.is_zero() {
-        return camera(center);
+        let mut cam = camera(center);
+        cam.scale = ZOOM * rig.zoom();
+        return cam;
     }
     let perspective = Fixed64::from(blend) / Fixed64::from_int(THIRD_DISTANCE);
     let focal_distance =

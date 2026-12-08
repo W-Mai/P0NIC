@@ -16,7 +16,7 @@ use crate::audio;
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen, fixed};
-use crate::sim::{UNLOCKS_SHOWN, Unlock};
+use crate::sim::{EndingId, UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
@@ -52,6 +52,47 @@ const WIDE_PANEL: i32 = 520;
 const HOVER_HINT: Phrase = Phrase::new("Hover or tap a cell to read it", "悬停或点击格子查看");
 /// An empty caption.
 const NOTHING: Phrase = Phrase::new("", "");
+
+fn ending_meta(ending: EndingId) -> (Phrase, Phrase, Phrase, ColorToken) {
+    match ending {
+        EndingId::DropDbEscape => (
+            i18n::ENDING_TAG_SECRET,
+            i18n::ENDING_DROPDB_NAME,
+            i18n::ENDING_DROPDB_DESC,
+            ColorToken::Tertiary,
+        ),
+        EndingId::HostileTakeover => (
+            i18n::ENDING_TAG_TRUE,
+            i18n::ENDING_TAKEOVER_NAME,
+            i18n::ENDING_TAKEOVER_DESC,
+            theme::COIN,
+        ),
+        EndingId::ZenSlacker => (
+            i18n::ENDING_TAG_SPECIAL,
+            i18n::ENDING_SLACKER_NAME,
+            i18n::ENDING_SLACKER_DESC,
+            ColorToken::Secondary,
+        ),
+        EndingId::OvertimeLegend => (
+            i18n::ENDING_TAG_NORMAL,
+            i18n::ENDING_CLOCKOUT_NAME,
+            i18n::ENDING_CLOCKOUT_DESC,
+            ColorToken::Success,
+        ),
+        EndingId::FinalBossFall => (
+            i18n::ENDING_TAG_FALL,
+            i18n::ENDING_FALL_NAME,
+            i18n::ENDING_FALL_DESC,
+            ColorToken::Primary,
+        ),
+        EndingId::PromotedToCustomer => (
+            i18n::ENDING_TAG_DEFEAT,
+            i18n::ENDING_CUSTOMER_NAME,
+            i18n::ENDING_CUSTOMER_DESC,
+            ColorToken::Error,
+        ),
+    }
+}
 
 /// A summary field as a whole number, whatever numeric type the simulation uses.
 fn count<T: Into<Fixed>>(value: T) -> i32 {
@@ -175,6 +216,78 @@ fn panel(game: model!(Game)) -> Entity {
                         }
                     }
                 )
+                // Narrative Ending Card (6-ending epilogue + collection counter).
+                Column (
+                    visible: @width { !is_compact(width) },
+                    width: Dimension::FULL,
+                    padding: (Dimension::px(14), Dimension::px(8)),
+                    align: AlignItems::Center,
+                    row_gap: 3,
+                    column_gap: 3
+                ) [
+                    Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                ] {
+                    Row (gap: theme::GAP_SM, align: AlignItems::Center, justify: JustifyContent::Center) {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                game.summary()
+                                    .map(|s| ending_meta(s.ending).3)
+                                    .unwrap_or(ColorToken::Primary)
+                            },
+                            text: ${
+                                game.summary()
+                                    .map(|s| ending_meta(s.ending).0)
+                                    .unwrap_or(i18n::ENDING_TAG_NORMAL)
+                            }
+                        )
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_BODY,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ColorToken::OnSurface,
+                            text: ${
+                                game.summary()
+                                    .map(|s| ending_meta(s.ending).1)
+                                    .unwrap_or(i18n::ENDING_CLOCKOUT_NAME)
+                            }
+                        )
+                        Text (
+                            visible: ${ game.summary().map(|s| s.new_ending).unwrap_or(false) },
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::ENDING_NEW }
+                        )
+                    }
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${
+                            game.summary()
+                                .map(|s| ending_meta(s.ending).2)
+                                .unwrap_or(NOTHING)
+                        },
+                        capacity: 192
+                    )
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${
+                            format_args!(
+                                "{} {}/{}",
+                                i18n::ENDINGS_LABEL.get(),
+                                game.summary().map(|s| s.endings_unlocked).unwrap_or(0),
+                                EndingId::COUNT
+                            )
+                        },
+                        capacity: 24
+                    )
+                }
                 Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
                     stat_tile (
                         game.clone(),
@@ -211,7 +324,7 @@ fn panel(game: model!(Game)) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ format_args!("{} {} · {} {} · {} {}", i18n::TOTAL_KILLS.get(), game.read(|g| g.save.total_kills()), i18n::RUNS, game.read(|g| g.save.runs()), i18n::VICTORY.get(), game.read(|g| g.save.victories())) },
-                    capacity: 64
+                    capacity: 96
                 )
                 Row (
                     visible: ${ game.unlocks().total > 0 },

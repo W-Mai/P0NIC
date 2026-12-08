@@ -35,9 +35,7 @@ pub fn paint_effects(
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
     deaths(&mut p, cam, view, &game.fx);
-    if game.fx.bullet_hold.is_zero() {
-        projectiles(&mut p, cam, view, &game.sim);
-    }
+    projectiles(&mut p, cam, view, &game.sim);
     if game.fx.cap_live > 0 {
         cap_hits(&mut p, cam, view, &game.fx);
     }
@@ -2167,6 +2165,7 @@ fn spells(
         let alpha = (t * 200).to_int().clamp(0, 255) as u8;
         let color = Color::rgba(220, 120, 240, alpha);
         let rot = (Fixed::ONE - t) * 6 + Fixed::from_int(i32::from(phase));
+        let rot_deg = rot * Fixed::from_int(180) / Fixed::PI;
         for f in [100i32, 72, 45] {
             p.soft_ring(
                 center,
@@ -2176,7 +2175,7 @@ fn spells(
             );
         }
         for i in 0..12i32 {
-            let a = rot * Fixed::from_ratio(5, 10) + Fixed::from_int(i * 30);
+            let a = rot_deg * Fixed::from_ratio(5, 10) + Fixed::from_int(i * 30);
             let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
             p.line(
                 Point::new(
@@ -2210,7 +2209,7 @@ fn spells(
             prev = pt;
         }
         for i in 0..8i32 {
-            let a = rot * Fixed::from_ratio(3, 10) + Fixed::from_int(i * 45);
+            let a = rot_deg * Fixed::from_ratio(3, 10) + Fixed::from_int(i * 45);
             let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
             p.line(
                 Point::new(

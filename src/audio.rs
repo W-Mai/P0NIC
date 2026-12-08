@@ -409,6 +409,12 @@ pub fn cine_cue(cine: Cine) -> Option<CueId> {
     Some(scaled(if ducked { loud } else { cue }))
 }
 
+/// Smoothly lift any active cinematic audio duck (called when skipping a beat
+/// or leaving the arena).
+pub fn end_cine_duck() {
+    director::end_duck(now_ms());
+}
+
 /// Set the music and sound-effect levels, each 0..=100. Hosts call it whenever
 /// the settings change. Effects change with the next cue. The music's
 /// sequenced layers change with their next note and its looping layers on

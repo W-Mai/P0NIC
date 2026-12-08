@@ -239,9 +239,6 @@ impl InputState {
 
 #[event]
 pub fn key(event: event!(Key), game: model!(Game)) -> bool {
-    if event.pressed && event.repeat != Some(true) {
-        game.update(|g| g.skip_cine());
-    }
     let Some(key) = event.physical else {
         return false;
     };
@@ -249,6 +246,22 @@ pub fn key(event: event!(Key), game: model!(Game)) -> bool {
     game.update(|game| {
         if event.pressed {
             game.set_input_mode(InputMode::Keyboard);
+            if event.repeat != Some(true) {
+                let is_skip_key = match game.cine {
+                    crate::model::Cine::BossIntro { .. } => matches!(
+                        key,
+                        PhysicalKey::Space | PhysicalKey::Enter | PhysicalKey::Escape
+                    ),
+                    crate::model::Cine::StoryBeat { .. } => {
+                        matches!(key, PhysicalKey::Space | PhysicalKey::Enter)
+                    }
+                    _ => false,
+                };
+                if is_skip_key && game.skip_cine() {
+                    handled = true;
+                    return;
+                }
+            }
         }
         handled = game.on_key(key, event.pressed, event.repeat == Some(true));
     });

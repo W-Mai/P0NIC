@@ -94,7 +94,7 @@ impl Sim {
     }
 
     pub fn sell_weapon(&mut self, slot: usize) -> bool {
-        if self.phase != Phase::Shop || slot >= self.weapons.len() {
+        if self.phase != Phase::Shop || self.weapons.len() <= 1 || slot >= self.weapons.len() {
             return false;
         }
         let w = self.weapons[slot];
@@ -113,12 +113,23 @@ impl Sim {
         let value = it.def.def().price[(it.tier.saturating_sub(1) as usize).min(3)] / 2;
         self.player.materials += value;
         self.items.swap_remove(index);
+        if it
+            .def
+            .def()
+            .effects
+            .contains(&crate::data::ItemEffect::Revive)
+        {
+            self.player.revives = self.player.revives.saturating_sub(1);
+        }
         self.recompute_stats();
         self.emit(SimEvent::ShopSold);
         true
     }
 
     pub fn reroll_cost(&self) -> i32 {
+        if self.has_effect(crate::data::ItemEffect::FreeReroll) && !self.free_reroll_used {
+            return 0;
+        }
         let base = 3 + self.wave as i32;
         base + self.reroll_count as i32 * base
     }

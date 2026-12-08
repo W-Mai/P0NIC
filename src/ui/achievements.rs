@@ -31,8 +31,8 @@ use crate::view::models::EntryKind;
 
 /// Achievements per page: two columns of six on a desktop viewport, one column
 /// of four on the compact one.
-const WIDE_PER_PAGE: usize = 12;
-const COMPACT_PER_PAGE: usize = 4;
+pub(crate) const WIDE_PER_PAGE: usize = 12;
+pub(crate) const COMPACT_PER_PAGE: usize = 4;
 /// Columns per row, rows per page, card height and gap at each size. The grid
 /// declares its own height: the flex pass measures a wrapping row as one line.
 const WIDE_COLUMNS: i32 = 2;
@@ -70,6 +70,8 @@ struct Banner {
     /// needs and `copy_words` copies the overlap.
     seen: [u64; 8],
     current: Option<(u16, u64)>,
+    pending: [u16; 16],
+    pending_len: usize,
 }
 
 thread_local! {
@@ -78,12 +80,43 @@ thread_local! {
             primed: false,
             seen: [0; 8],
             current: None,
+            pending: [0; 16],
+            pending_len: 0,
         })
     };
     /// The settled save's bytes the banner last baselined against, so a save
     /// that arrives or settles after the first paint re-baselines it instead
     /// of firing for everything it holds.
     static BASELINE: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Queue a newly settled achievement unlock for sequential toast display.
+pub fn enqueue_unlocked(id: u16) {
+    BANNER.with(|cell| {
+        let mut banner = cell.borrow_mut();
+        let word = usize::from(id) / 64;
+        let bit = 1u64 << (usize::from(id) % 64);
+        if word < banner.seen.len() {
+            banner.seen[word] |= bit;
+        }
+        let idx = banner.pending_len;
+        if idx < banner.pending.len() && !banner.pending[..idx].contains(&id) {
+            banner.pending[idx] = id;
+            banner.pending_len = idx + 1;
+        }
+    });
+}
+
+fn pop_pending(banner: &mut Banner) -> Option<u16> {
+    if banner.pending_len == 0 {
+        return None;
+    }
+    let id = banner.pending[0];
+    for i in 1..banner.pending_len {
+        banner.pending[i - 1] = banner.pending[i];
+    }
+    banner.pending_len -= 1;
+    Some(id)
 }
 
 /// The achievement the banner should be showing right now, if any. The first
@@ -116,14 +149,24 @@ fn banner_id(game: &GameHandle) -> Option<u16> {
                     .read(|save| MetaState::decode(&save.meta_bytes).map(|meta| meta.ach))
             });
             copy_words(&mut banner.seen, saved.as_ref().unwrap_or(&ach));
-            // A banner already in flight keeps its remaining time.
-            return banner
-                .current
-                .filter(|(_, until)| now < *until)
-                .map(|(id, _)| id);
+            if let Some((id, until)) = banner.current
+                && now < until
+            {
+                return Some(id);
+            }
+            if let Some(next) = pop_pending(&mut banner) {
+                banner.current = Some((next, now + BANNER_MS));
+                return Some(next);
+            }
+            banner.current = None;
+            return None;
         }
         if banner.current.is_some_and(|(_, until)| now < until) {
             return banner.current.map(|(id, _)| id);
+        }
+        if let Some(next) = pop_pending(&mut banner) {
+            banner.current = Some((next, now + BANNER_MS));
+            return Some(next);
         }
         let mut fresh = None;
         for (index, word) in ach.iter().enumerate() {

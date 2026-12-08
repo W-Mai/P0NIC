@@ -88,6 +88,47 @@ pub struct ItemInst {
     pub tier: u8,
 }
 
+/// Which of the 6 narrative endings a run resolves to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EndingId {
+    /// Secret Victory: cleared Wave 20 while holding DropDb or ShitMountain.
+    DropDbEscape = 0,
+    /// True Victory: cleared Wave 20 on Danger >= 3.
+    HostileTakeover = 1,
+    /// Special Victory: cleared Wave 20 with Slacking/LieFlat/MentalResign, or >=90% HP & 0 revives.
+    ZenSlacker = 2,
+    /// Standard Victory: survived Wave 20.
+    OvertimeLegend = 3,
+    /// Endgame Defeat: fell on Wave >= 15.
+    FinalBossFall = 4,
+    /// Standard Defeat / Abandon: fell before Wave 15.
+    PromotedToCustomer = 5,
+}
+
+impl EndingId {
+    pub const COUNT: usize = 6;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::DropDbEscape,
+        Self::HostileTakeover,
+        Self::ZenSlacker,
+        Self::OvertimeLegend,
+        Self::FinalBossFall,
+        Self::PromotedToCustomer,
+    ];
+
+    pub const fn bit(self) -> u32 {
+        self as u32
+    }
+
+    pub const fn is_victory(self) -> bool {
+        matches!(
+            self,
+            Self::DropDbEscape | Self::HostileTakeover | Self::ZenSlacker | Self::OvertimeLegend
+        )
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RunSummary {
     pub wave: u32,
@@ -100,6 +141,9 @@ pub struct RunSummary {
     pub victory: bool,
     pub character: CharacterId,
     pub danger: u8,
+    pub ending: EndingId,
+    pub new_ending: bool,
+    pub endings_unlocked: u8,
 }
 
 // Observed model fields require `Eq`; every member is an integer-backed `Fixed`.
@@ -169,6 +213,8 @@ pub struct Sim {
     pub(crate) meta_rng: Rng,
     pub(crate) wave_damage_taken: Fixed,
     pub(crate) spell_cd: [Fixed; MAX_ENEMIES],
+    /// Number of revives consumed during this run (for ending evaluation).
+    pub revives_used: u32,
     /// Set by the model while a camera beat plays: no damage, no spawns, no new boss attacks.
     pub cinematic: bool,
 }
@@ -268,6 +314,7 @@ impl Sim {
             meta_rng: Rng::new(config.seed),
             wave_damage_taken: Fixed::ZERO,
             spell_cd: [Fixed::ZERO; MAX_ENEMIES],
+            revives_used: 0,
             cinematic: false,
         };
         sim.recompute_stats();
@@ -286,7 +333,9 @@ impl Sim {
             return;
         }
         self.time += dt;
-        self.wave_time += dt;
+        if !self.cinematic {
+            self.wave_time += dt;
+        }
         self.update_player(dt, input);
         self.meme_tick(dt);
         self.update_weapons(dt);
@@ -297,7 +346,7 @@ impl Sim {
         self.update_spawner(dt);
         self.reap_enemies();
         self.check_player_death();
-        if self.phase == Phase::Arena && self.wave_time >= self.wave_len {
+        if self.phase == Phase::Arena && !self.cinematic && self.wave_time >= self.wave_len {
             self.end_wave();
         }
     }
@@ -314,7 +363,37 @@ impl Sim {
         (self.wave_len - self.wave_time).max(Fixed::ZERO)
     }
 
+    /// Determine which of the 6 narrative endings this run earned.
+    pub fn evaluate_ending(&self) -> EndingId {
+        if self.phase == Phase::Victory {
+            let has_item = |id: ItemId| self.items.iter().any(|it| it.def == id);
+            if has_item(ItemId::DropDb) || has_item(ItemId::ShitMountain) {
+                return EndingId::DropDbEscape;
+            }
+            if self.config.danger >= 3 {
+                return EndingId::HostileTakeover;
+            }
+            let high_hp = self.player.max_hp > Fixed::ZERO
+                && self.player.hp * Fixed::from_int(10) >= self.player.max_hp * Fixed::from_int(9);
+            if has_item(ItemId::Slacking)
+                || has_item(ItemId::LieFlat)
+                || has_item(ItemId::MentalResign)
+                || (high_hp && self.revives_used == 0)
+            {
+                return EndingId::ZenSlacker;
+            }
+            EndingId::OvertimeLegend
+        } else if self.wave >= 15 {
+            EndingId::FinalBossFall
+        } else {
+            EndingId::PromotedToCustomer
+        }
+    }
+
     pub fn summary(&self) -> RunSummary {
+        let ending = self.evaluate_ending();
+        let new_ending = !self.meta_start.has_ending(ending);
+        let endings_unlocked = (self.meta.endings | (1u64 << ending.bit())).count_ones() as u8;
         RunSummary {
             wave: self.wave,
             kills: self.kills,
@@ -326,6 +405,9 @@ impl Sim {
             victory: self.phase == Phase::Victory,
             character: self.config.character,
             danger: self.config.danger,
+            ending,
+            new_ending,
+            endings_unlocked,
         }
     }
 
@@ -552,6 +634,7 @@ impl Sim {
         if self.player.hp <= Fixed::ZERO && self.player.alive {
             if self.player.revives > 0 {
                 self.player.revives -= 1;
+                self.revives_used = self.revives_used.saturating_add(1);
                 self.player.hp = self.player.max_hp * Fixed::HALF;
                 self.player.invuln = Fixed::from_int(2);
                 self.emit(SimEvent::PlayerRevived);

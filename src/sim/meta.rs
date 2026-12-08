@@ -40,6 +40,8 @@ pub struct MetaState {
     pub granted_items: [u64; ITEM_WORDS],
     pub granted_weapons: [u64; WEAPON_WORDS],
     pub granted_chars: [u64; CHAR_WORDS],
+    /// Bitmask of unlocked `EndingId` values (bit `ending.bit()`).
+    pub endings: u64,
 }
 
 impl Default for MetaState {
@@ -69,7 +71,22 @@ impl Default for MetaState {
             granted_items: [0; ITEM_WORDS],
             granted_weapons: [0; WEAPON_WORDS],
             granted_chars: [0; CHAR_WORDS],
+            endings: 0,
         }
+    }
+}
+
+impl MetaState {
+    pub const fn has_ending(&self, ending: crate::sim::EndingId) -> bool {
+        (self.endings & (1u64 << ending.bit())) != 0
+    }
+
+    pub fn record_ending(&mut self, ending: crate::sim::EndingId) {
+        self.endings |= 1u64 << ending.bit();
+    }
+
+    pub const fn endings_count(&self) -> u8 {
+        self.endings.count_ones() as u8
     }
 }
 
@@ -420,7 +437,7 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(2u8); // version (2 = 18-character arrays)
+        v.push(3u8); // version (3 = endings bitmask appended)
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -471,13 +488,14 @@ impl MetaState {
         for x in self.granted_chars {
             v.extend_from_slice(&x.to_le_bytes());
         }
+        v.extend_from_slice(&self.endings.to_le_bytes());
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if ver != 1 && ver != 2 {
+        if ver != 1 && ver != 2 && ver != 3 {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -539,6 +557,9 @@ impl MetaState {
         }
         for x in m.granted_chars.iter_mut() {
             *x = cur.u64()?;
+        }
+        if ver >= 3 {
+            m.endings = cur.u64()?;
         }
         Some(m)
     }
@@ -652,6 +673,8 @@ impl Sim {
             no_dmg: false,
         };
         self.meta.record_run_end(&ctx);
+        let ending = self.evaluate_ending();
+        self.meta.record_ending(ending);
         let newly = self.meta.settle_achievements(&ctx);
         for a in 0..ACH_COUNT {
             if newly[a / 64] & (1u64 << (a % 64)) != 0 {

@@ -348,14 +348,87 @@ pub const AUTO: Phrase = Phrase::new("Auto", "自动");
 pub const BUILD: Phrase = Phrase::new("Build", "配置");
 
 // Cinematic beats (运镜 A). Taglines reuse glyphs already in the play atlas.
-pub const CINE_WARNING: Phrase = Phrase::new("WARNING", "警告");
-pub const CINE_SKIP: Phrase = Phrase::new("press any key to skip", "按任意键跳过");
-pub const CINE_TAG_BUTCHER: Phrase = Phrase::new("The cleaver never rests.", "血案横流。");
-pub const CINE_TAG_BROOD: Phrase = Phrase::new("The nest is always hungry.", "虫潮环涌。");
-pub const CINE_TAG_GOLEM: Phrase = Phrase::new("Stone remembers every blow.", "落石阵起。");
-pub const CINE_TAG_TYRANT: Phrase = Phrase::new("A crown of falling swords.", "剑雨灭世。");
-pub const CINE_TAG_DEADLINE: Phrase = Phrase::new("The date is always today.", "日历天降。");
-pub const CINE_TAG_SCOPE: Phrase = Phrase::new("One more small change.", "便利贴雨。");
-pub const CINE_TAG_BURNOUT: Phrase = Phrase::new("Everything left is ash.", "余烬天降。");
-pub const CINE_TAG_MERGE: Phrase = Phrase::new("Resolve this if you can.", "代码雨落。");
-pub const CINE_TAG_OUTAGE: Phrase = Phrase::new("Somebody is getting paged.", "呼机雨响。");
+pub const CINE_WARNING: Phrase = Phrase::new("WARNING", "P0 警报");
+pub const CINE_SKIP: Phrase = Phrase::new("Space / Enter / Tap to skip", "空格 / 回车 / 点击跳过");
+pub const CINE_SKIP_GAMEPAD: Phrase = Phrase::new("A / Start to skip", "按 A / Start 跳过");
+pub const CINE_SKIP_TOUCH: Phrase = Phrase::new("Tap to skip", "点击屏幕跳过");
+pub const CINE_BOSS_CLEARED: Phrase = Phrase::new("THREAT NEUTRALIZED", "P0 警报暂缓");
+pub const CINE_BOSS_CLEARED_SUB: Phrase = Phrase::new(
+    "One step closer to clocking out.",
+    "危机压制，离准点下班又近了一步。",
+);
+pub const CINE_TAG_BUTCHER: Phrase =
+    Phrase::new("The cleaver never rests.", "血案横流，代码验收开始。");
+pub const CINE_TAG_BROOD: Phrase = Phrase::new("The nest is always hungry.", "需求虫潮涌入队列。");
+pub const CINE_TAG_GOLEM: Phrase =
+    Phrase::new("Stone remembers every blow.", "十年前的祖传石像苏醒了。");
+pub const CINE_TAG_TYRANT: Phrase =
+    Phrase::new("A crown of falling swords.", "全链路雪崩，暴君降临。");
+pub const CINE_TAG_DEADLINE: Phrase =
+    Phrase::new("The date is always today.", "截止日期永远是今天。");
+pub const CINE_TAG_SCOPE: Phrase =
+    Phrase::new("One more small change.", "就改一个小需求，很快的。");
+pub const CINE_TAG_BURNOUT: Phrase = Phrase::new("Everything left is ash.", "燃尽之后，只剩余烬。");
+pub const CINE_TAG_MERGE: Phrase =
+    Phrase::new("Resolve this if you can.", "九百个冲突等你手动解决。");
+pub const CINE_TAG_OUTAGE: Phrase =
+    Phrase::new("Somebody is getting paged.", "线上报警响彻整栋写字楼。");
+
+// Act narrative beats (5-Act office apocalypse arc).
+pub const ACT_1_TITLE: Phrase = Phrase::new("ACT I · FRIDAY 17:30", "第一幕 · 周五 17:30");
+pub const ACT_1_LINE: Phrase = Phrase::new(
+    "Everyone left. You are locked on the floor -- prod just lit up red.",
+    "全员已溜，你被锁在工位阵里——生产环境的红灯刚亮。",
+);
+pub const ACT_2_BADGE: Phrase = Phrase::new("ACT II · SPRINT REVIEW", "第二幕 · 迭代验收");
+pub const ACT_3_BADGE: Phrase = Phrase::new("ACT III · MID-YEAR AUDIT", "第三幕 · 年中大考");
+pub const ACT_4_BADGE: Phrase = Phrase::new("ACT IV · CODE FREEZE", "第四幕 · 架构冻结");
+pub const ACT_5_BADGE: Phrase = Phrase::new("FINAL ACT · P0 MELTDOWN", "终幕 · 全链路雪崩");
+pub const ACT_MID_BADGE: Phrase = Phrase::new("P1 INCIDENT · ESCALATED", "P1 突发事件");
+
+// Six-ending system (多结局).
+pub const ENDINGS_LABEL: Phrase = Phrase::new("Endings", "结局收集");
+pub const ENDING_NEW: Phrase = Phrase::new("NEW ENDING!", "新结局解锁!");
+
+pub const ENDING_TAG_SECRET: Phrase = Phrase::new("SECRET ENDING", "隐藏结局");
+pub const ENDING_TAG_TRUE: Phrase = Phrase::new("TRUE ENDING", "真结局");
+pub const ENDING_TAG_SPECIAL: Phrase = Phrase::new("SPECIAL ENDING", "特殊结局");
+pub const ENDING_TAG_NORMAL: Phrase = Phrase::new("ENDING", "常规结局");
+pub const ENDING_TAG_FALL: Phrase = Phrase::new("BAD ENDING", "遗憾结局");
+pub const ENDING_TAG_DEFEAT: Phrase = Phrase::new("BAD ENDING", "普通败北");
+
+pub const ENDING_DROPDB_NAME: Phrase = Phrase::new("DROP DATABASE Escape", "删库跑路");
+pub const ENDING_DROPDB_DESC: Phrase = Phrase::new(
+    "One final command silenced the whole datacenter. Your one-way ticket is already booked.",
+    "最后一行指令敲下，机房彻底安静。你拎起电脑买好了飞往海岛的单程票。",
+);
+
+pub const ENDING_TAKEOVER_NAME: Phrase = Phrase::new("Hostile Takeover", "反向收购");
+pub const ENDING_TAKEOVER_DESC: Phrase = Phrase::new(
+    "The board sent a new contract overnight. You bought the firm: rule one, power cuts at 17:00.",
+    "暴君倒下后董事会连夜发来任命书。你买下公司，第一条铁律：周五五点准时断电。",
+);
+
+pub const ENDING_SLACKER_NAME: Phrase = Phrase::new("Grandmaster of Slacking", "摸鱼宗师");
+pub const ENDING_SLACKER_DESC: Phrase = Phrase::new(
+    "Twenty waves roared past and not a drop spilled from your mug. A cubicle legend is born.",
+    "二十波修罗场呼啸而过，你的茶杯没洒一滴。工位从此流传着摸鱼仙人的传说。",
+);
+
+pub const ENDING_CLOCKOUT_NAME: Phrase = Phrase::new("Clock Out On Time", "准点下班");
+pub const ENDING_CLOCKOUT_DESC: Phrase = Phrase::new(
+    "The last P0 siren goes dark. Night breeze outside feels great -- double egg for supper.",
+    "最后一盏 P0 红灯熄灭，打卡机滴声清脆。夜风刚好，今晚的宵夜决定加双份蛋。",
+);
+
+pub const ENDING_FALL_NAME: Phrase = Phrase::new("One Commit Short", "倒在黎明前");
+pub const ENDING_FALL_DESC: Phrase = Phrase::new(
+    "Seconds from shipping, rollback flashed red. Close the lid, breathe, and clear them tomorrow.",
+    "离发布成功只差最后几秒，屏幕弹出刺眼回滚提示。明天回来，把需求全清零。",
+);
+
+pub const ENDING_CUSTOMER_NAME: Phrase = Phrase::new("Promoted to Customer", "毕业大礼包");
+pub const ENDING_CUSTOMER_DESC: Phrase = Phrase::new(
+    "Your badge just turned red at the gate. Good news: no more legacy code. One more run?",
+    "门禁卡变成刺眼的红色。好消息是不用再改祖传代码了，坏消息是排期还没算完。",
+);

@@ -92,7 +92,9 @@ fn wave_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             padding: @width { Padding::px(pick(width, 46, 124)) },
-            visible: ${ game.hud().phase == Phase::Arena && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
+            visible: ${ game.hud().phase == Phase::Arena
+                && game.cine() == crate::model::Cine::None
+                && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
             opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
         ) [IgnoreHitTest] {
             Text (
@@ -121,6 +123,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             low_health_vignette (game.clone())
             hit_indicator (game.clone())
             Column (
+                visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -565,11 +568,26 @@ pub fn paint_boss_arrow(
     }
     let rect = paint.rect();
     let inset = Fixed::from_int(ARROW_INSET);
-    let x = indicator.x.clamp(rect.x + inset, rect.x + rect.w - inset);
-    let y = indicator.y.clamp(rect.y + inset, rect.y + rect.h - inset);
-    // Point from the middle of the screen toward the boss: the direction the
-    // marker already carries, without a trigonometry call.
-    let (dx, dy) = (x - rect.x - rect.w / 2, y - rect.y - rect.h / 2);
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2;
+    let raw_dx = indicator.x - cx;
+    let raw_dy = indicator.y - cy;
+    let half_w = (rect.w / 2 - inset).max(Fixed::ONE);
+    let half_h = (rect.h / 2 - inset).max(Fixed::ONE);
+    let tx = if raw_dx.abs() > Fixed::ZERO {
+        half_w / raw_dx.abs()
+    } else {
+        Fixed::MAX
+    };
+    let ty = if raw_dy.abs() > Fixed::ZERO {
+        half_h / raw_dy.abs()
+    } else {
+        Fixed::MAX
+    };
+    let t = tx.min(ty).min(Fixed::ONE);
+    let x = (cx + raw_dx * t).clamp(rect.x + inset, rect.x + rect.w - inset);
+    let y = (cy + raw_dy * t).clamp(rect.y + inset, rect.y + rect.h - inset);
+    let (dx, dy) = (x - cx, y - cy);
     let distance = (dx * dx + dy * dy).sqrt();
     if distance <= Fixed::ZERO {
         return;
@@ -709,21 +727,29 @@ fn segment_band(kind: Option<EnemyId>, slot: usize) -> (u8, u8) {
     (top, bottom)
 }
 
-/// How full segment `slot` is.
+/// How full visual segment `slot` is (slot 0 = leftmost final-phase band
+/// `0..33%`, rightmost slot = opening-phase band `66..100%`) so the bar drains
+/// smoothly right-to-left without leaving a dark gap in the middle.
 fn segment_fill(game: &crate::model::GameHandle, slot: usize) -> f32 {
-    let (top, bottom) = segment_band(boss_kind(game), slot);
+    let count = boss_segments(game);
+    let card_slot = count.saturating_sub(1).saturating_sub(slot);
+    let (top, bottom) = segment_band(boss_kind(game), card_slot);
     let span = f32::from(top.saturating_sub(bottom)).max(1.0);
     (game.hud().boss_hp_pct as f32 - f32::from(bottom)).clamp(0.0, span) / span
 }
 
-/// The phase the fight is in: the last card whose threshold the boss has
-/// dropped to.
+/// The phase the fight is in: reads the authoritative sim `boss_phase` when
+/// available so HUD and sim never disagree on percentage rounding boundaries.
 fn active_segment(game: &crate::model::GameHandle) -> usize {
     let Some(kind) = boss_kind(game) else {
         return 0;
     };
     let (cards, count) = boss_cards(kind);
-    let hp = game.hud().boss_hp_pct;
+    let hud = game.hud();
+    if hud.boss_phase > 0 && count > 0 {
+        return usize::from(hud.boss_phase - 1).min(count - 1);
+    }
+    let hp = hud.boss_hp_pct;
     let mut active = 0;
     for (slot, card) in cards.iter().enumerate().take(count) {
         if card.is_some_and(|card| hp <= i32::from(threshold_pct(card))) {
@@ -959,7 +985,7 @@ thread_local! {
 /// Folds the simulation's counters into [`Feedback`]. Idempotent within a
 /// frame, so every overlay may call it from its own binding.
 fn sync_feedback(game: &crate::model::GameHandle) {
-    let (damage, kills, source) = game.read(|g| {
+    let (damage, kills, source, yaw_deg) = game.read(|g| {
         let player = &g.sim.player;
         let mut nearest: Option<(Fixed, Fixed, Fixed)> = None;
         for enemy in g.sim.enemies.iter().filter(|enemy| enemy.alive) {
@@ -973,6 +999,11 @@ fn sync_feedback(game: &crate::model::GameHandle) {
             g.sim.damage_taken.to_int(),
             g.sim.kills,
             nearest.map(|(_, dx, dy)| (dx, dy)),
+            if g.fx.rig.third_person {
+                g.fx.rig.yaw().to_int()
+            } else {
+                0
+            },
         )
     });
     let now = game.clock_ms();
@@ -993,7 +1024,8 @@ fn sync_feedback(game: &crate::model::GameHandle) {
             state.last_damage = damage;
             state.hit_ms = Some(now);
             if let Some((dx, dy)) = source {
-                state.hit_deg = (Fixed::atan2(dy, dx) * Fixed::from_int(180) / Fixed::PI).to_int();
+                let world_deg = (Fixed::atan2(dy, dx) * Fixed::from_int(180) / Fixed::PI).to_int();
+                state.hit_deg = world_deg + yaw_deg;
             }
         }
         let fresh = kills.saturating_sub(state.last_kills);
@@ -1041,13 +1073,17 @@ fn vignette_alpha(clock_ms: u64) -> u8 {
 }
 
 /// The marker's place on the screen, as percentages of the width and height:
-/// the centre, pushed out along the direction the hit came from.
+/// sim `+y` is North (top of screen), so screen Y uses `-sin` (not `+sin`).
 fn hit_percent(deg: i32) -> (i32, i32) {
     let angle = Fixed::from_int(deg) * Fixed::PI / Fixed::from_int(180);
     let reach = Fixed::from_int(HIT_REACH);
     (
-        (Fixed::from_int(50) + Fixed::cos_rad(angle) * reach).to_int(),
-        (Fixed::from_int(50) + Fixed::sin_rad(angle) * reach).to_int(),
+        (Fixed::from_int(50) + Fixed::cos_rad(angle) * reach)
+            .to_int()
+            .clamp(2, 95),
+        (Fixed::from_int(50) - Fixed::sin_rad(angle) * reach)
+            .to_int()
+            .clamp(2, 95),
     )
 }
 
@@ -1117,10 +1153,10 @@ fn low_health_vignette(game: model!(Game)) -> Entity {
             visible: ${ { sync_feedback(&game); low_health(&game) } },
             opacity: ${ vignette_alpha(game.clock_ms()) }
         ) [IgnoreHitTest] {
-            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::percent(8), bg_color: theme::VIGNETTE)
-            View (position: Position::Absolute, top: Dimension::percent(92), left: 0, width: Dimension::FULL, height: Dimension::percent(8), bg_color: theme::VIGNETTE)
-            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::percent(5), height: Dimension::FULL, bg_color: theme::VIGNETTE)
-            View (position: Position::Absolute, top: 0, left: Dimension::percent(91), width: Dimension::percent(9), height: Dimension::FULL, bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::percent(7), bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: Dimension::percent(93), left: 0, width: Dimension::FULL, height: Dimension::percent(7), bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: Dimension::percent(7), left: 0, width: Dimension::percent(6), height: Dimension::percent(86), bg_color: theme::VIGNETTE)
+            View (position: Position::Absolute, top: Dimension::percent(7), left: Dimension::percent(94), width: Dimension::percent(6), height: Dimension::percent(86), bg_color: theme::VIGNETTE)
         }
     }
 }
@@ -1157,6 +1193,7 @@ fn hit_indicator(game: model!(Game)) -> Entity {
 fn wave_feedback(game: model!(Game)) -> Entity {
     ui! {
         Column (
+            visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) },
             position: Position::Absolute,
             top: @width { pick(width, 66, 98) },
             left: 0,

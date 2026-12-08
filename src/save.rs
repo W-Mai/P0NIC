@@ -288,10 +288,13 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
     // corrupt record is never silently overwritten with defaults.
     save.update(|s| {
         if s.meta_bytes.is_empty() {
+            let char_best = combined_best_waves(&s.best_wave, &s.best_wave_ext);
+            let best_wave = char_best.iter().copied().max().unwrap_or(0) as u32;
             let m = MetaState {
                 runs: s.runs,
                 wins: s.victories,
-                char_best: combined_best_waves(&s.best_wave, &s.best_wave_ext),
+                best_wave,
+                char_best,
                 ..MetaState::default()
             };
             s.meta_bytes = m.encode();

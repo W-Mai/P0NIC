@@ -106,8 +106,8 @@ pub fn mark_touch_detected() {
 /// floating virtual joystick may spawn (left side, clear of top/bottom HUD).
 pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
     let compact = vw < Fixed::from_int(560);
-    let top_clear = Fixed::from_int(if compact { 52 } else { 96 });
-    let bottom_clear = Fixed::from_int(if compact { 36 } else { 72 });
+    let top_clear = Fixed::from_int(if compact { 66 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 56 } else { 72 });
     x < vw * Fixed::from_ratio(55, 100) && y > top_clear && y < vh - bottom_clear
 }
 
@@ -115,8 +115,8 @@ pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
 /// for third-person swipe camera rotation.
 pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
     let compact = vw < Fixed::from_int(560);
-    let top_clear = Fixed::from_int(if compact { 52 } else { 96 });
-    let bottom_clear = Fixed::from_int(if compact { 44 } else { 76 });
+    let top_clear = Fixed::from_int(if compact { 66 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 56 } else { 76 });
     x >= vw * Fixed::from_ratio(55, 100) && y > top_clear && y < vh - bottom_clear
 }
 
@@ -131,7 +131,6 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
     let in_combat = game.screen == Screen::Arena
         && game.hud.phase == Phase::Arena
         && !game.paused
-        && !game.stats_panel
         && !crate::ui::settings::settings_ui().get().open
         && !crate::ui::codex::meta_ui().get().open;
 
@@ -265,7 +264,6 @@ pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
     let in_combat = game.screen == Screen::Arena
         && game.hud.phase == Phase::Arena
         && !game.paused
-        && !game.stats_panel
         && !crate::ui::settings::settings_ui().get().open
         && !crate::ui::codex::meta_ui().get().open;
     if !in_combat {

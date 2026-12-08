@@ -258,6 +258,9 @@ impl GamepadDriver {
 
 /// Poll the platform gamepad backend and feed the result into `game`.
 pub fn poll_into(game: &mut Game, now_ms: u64) {
+    if !game.input.focused || game.input.suspended {
+        return;
+    }
     let snap = platform_poll();
     let in_combat = game.screen == Screen::Arena
         && game.hud.phase == Phase::Arena
@@ -270,7 +273,6 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
         let (move_axis, turn_axis, active, actions) = driver.apply(snap, now_ms, in_combat);
         if active {
             game.set_input_mode(InputMode::Gamepad);
-            game.skip_cine();
         }
         if snap.connected {
             game.input.set_analog_move(move_axis[0], move_axis[1]);
@@ -281,6 +283,19 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
             game.input.set_analog_turn(Fixed::ZERO);
         }
         for action in actions.iter() {
+            // Fresh confirm/back/pause button press skips BossIntro cleanly
+            // without also pausing; during non-blocking StoryBeat, Start/Pause
+            // still pauses immediately while A/Confirm dismisses the strip.
+            let should_skip = match game.cine {
+                crate::model::Cine::BossIntro { .. } => {
+                    matches!(action, UiAction::Confirm | UiAction::Back | UiAction::Pause)
+                }
+                crate::model::Cine::StoryBeat { .. } => matches!(action, UiAction::Confirm),
+                _ => false,
+            };
+            if should_skip && game.skip_cine() {
+                continue;
+            }
             game.dispatch_action(action);
         }
     });

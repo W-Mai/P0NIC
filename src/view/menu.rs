@@ -921,6 +921,7 @@ pub fn card_model_entry(
             height: Dimension::px(size)
         ) [
             CardGlow { slot, game: game.clone(), resolve },
+            IgnoreHitTest,
         ] {
             StackViewport (
                 position: Position::Absolute,
@@ -957,6 +958,7 @@ pub fn card_model_wide(
             height: Dimension::px(size)
         ) [
             CardGlow { slot, game: game.clone(), resolve },
+            IgnoreHitTest,
         ] {
             StackViewport (
                 position: Position::Absolute,
@@ -992,6 +994,7 @@ pub fn card_model_compact(
             height: Dimension::px(size)
         ) [
             CardGlow { slot, game: game.clone(), resolve },
+            IgnoreHitTest,
         ] {
             StackViewport (
                 position: Position::Absolute,
@@ -1197,7 +1200,7 @@ fn reconcile_cards(
         };
         entries[slot] = Some(data);
         mounted |= 1 << slot;
-        compact = is_compact(rect.w);
+        compact = game.read(|state| is_compact(state.input.viewport[0]));
         centres[slot] = (rect.x + rect.w / 2, rect.y + rect.h / 2);
         if present
             && pointer[0] >= rect.x

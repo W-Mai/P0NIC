@@ -134,6 +134,14 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
         return false;
     }
     let achievements = state.achievements;
+    let (wide_per, compact_per) = if achievements {
+        (
+            crate::ui::achievements::WIDE_PER_PAGE,
+            crate::ui::achievements::COMPACT_PER_PAGE,
+        )
+    } else {
+        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
+    };
     let last = |per_page: usize, total: usize| last_page_of(total, per_page) as u8;
     let total = if achievements {
         ACH_COUNT
@@ -146,34 +154,22 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Right) => {
-            turn_page(
-                true,
-                last(WIDE_PER_PAGE, total),
-                last(COMPACT_PER_PAGE, total),
-            );
+            turn_page(true, last(wide_per, total), last(compact_per, total));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Left) => {
-            turn_page(
-                false,
-                last(WIDE_PER_PAGE, total),
-                last(COMPACT_PER_PAGE, total),
-            );
+            turn_page(false, last(wide_per, total), last(compact_per, total));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::PageNext => {
-            jump_page(5, last(WIDE_PER_PAGE, total), last(COMPACT_PER_PAGE, total));
+            jump_page(5, last(wide_per, total), last(compact_per, total));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::PagePrev => {
-            jump_page(
-                -5,
-                last(WIDE_PER_PAGE, total),
-                last(COMPACT_PER_PAGE, total),
-            );
+            jump_page(-5, last(wide_per, total), last(compact_per, total));
             game.cues.push(crate::audio::UI_MOVE);
         }
-        UiAction::Reroll if !achievements => {
+        UiAction::Reroll if !achievements && state.tab == 0 => {
             meta_ui().update(|s| {
                 s.rarity = (s.rarity + 1) % 5;
                 s.page = 0;
@@ -181,7 +177,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             });
             game.cues.push(crate::audio::UI_MOVE);
         }
-        UiAction::Secondary if !achievements => {
+        UiAction::Secondary if !achievements && state.tab == 0 => {
             meta_ui().update(|s| {
                 s.exclusive = !s.exclusive;
                 s.page = 0;
@@ -221,10 +217,18 @@ pub fn jump_meta_end(to_end: bool) {
     } else {
         visible_len_raw(usize::from(state.tab))
     };
+    let (wide_per, compact_per) = if state.achievements {
+        (
+            crate::ui::achievements::WIDE_PER_PAGE,
+            crate::ui::achievements::COMPACT_PER_PAGE,
+        )
+    } else {
+        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
+    };
     jump_page(
         if to_end { i32::MAX } else { i32::MIN },
-        last_page_of(total, WIDE_PER_PAGE) as u8,
-        last_page_of(total, COMPACT_PER_PAGE) as u8,
+        last_page_of(total, wide_per) as u8,
+        last_page_of(total, compact_per) as u8,
     );
 }
 

@@ -68,6 +68,7 @@ struct Director {
     /// When the playing set started; its bar lines follow from that.
     set_start: u64,
     last_ms: u64,
+    last_screen: Screen,
     paused: bool,
     in_shop: bool,
     /// Whether `start` has ever run. Without a host at install time the
@@ -101,6 +102,7 @@ impl Director {
             set: Set::NONE,
             set_start: 0,
             last_ms: 0,
+            last_screen: Screen::Title,
             paused: false,
             in_shop: false,
             started: false,
@@ -197,6 +199,16 @@ fn duck(director: &mut Director, now_ms: u64, hold: u64, swell: u64) {
     }
 }
 
+pub(super) fn end_duck(now_ms: u64) {
+    DIRECTOR.with(|director| {
+        let mut director = director.borrow_mut();
+        if director.duck.is_some() {
+            // Shorten remaining hold into a quick 180 ms swell back to unity.
+            director.duck = Some((now_ms, 0, 180));
+        }
+    });
+}
+
 /// The master gain a duck asks for at `now_ms`: held low, then swelling
 /// back to full.
 fn duck_master(duck: Option<(u64, u64, u64)>, now_ms: u64) -> u8 {
@@ -231,6 +243,13 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
         let step = now_ms.saturating_sub(director.last_ms).min(MAX_STEP_MS);
         director.last_ms = now_ms;
         director.audio = Some(audio.clone());
+
+        // Leaving the arena clears any lingering cinematic duck/death silence
+        // immediately so Results/Menu audio never stays muted.
+        if screen != Screen::Arena && director.last_screen == Screen::Arena {
+            director.duck = None;
+            director.death_until = 0;
+        }
 
         // A camera beat ducks the whole host for a moment.
         let master = duck_master(director.duck, now_ms);
@@ -274,18 +293,21 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
         } else {
             target_set(screen, &hud, paused)
         };
-        let settled = screen == Screen::Results;
+        let entered_results = screen == Screen::Results && director.last_screen != Screen::Results;
         let on_line = director.set.kind == SetKind::None
             || at_bar_line(now_ms, director.set_start, director.set);
-        if target != director.set && (settled || on_line) {
+        if target != director.set && (screen == Screen::Results || on_line) {
             switch(audio, &mut director, target, now_ms);
-            if let Some(cue) = results_cue(
+        }
+        if entered_results
+            && let Some(cue) = results_cue(
                 screen,
                 game.summary().is_some_and(|summary| summary.victory),
-            ) {
-                audio.play(super::scaled(cue));
-            }
+            )
+        {
+            audio.play(super::scaled(cue));
         }
+        director.last_screen = screen;
 
         // A Boss that enters its second or third phase gets a stinger at
         // once; its layers change on the bar line. A camera beat that
@@ -401,7 +423,14 @@ pub(super) fn target_set(screen: Screen, hud: &HudView, paused: bool) -> Set {
                 Phase::Shop => Set::SHOP,
                 Phase::Victory | Phase::Defeat => Set::NONE,
                 _ => match hud.boss_name {
-                    Some(kind) => Set::boss(boss_variant(kind), boss_phase(hud.boss_hp_pct)),
+                    Some(kind) => {
+                        let phase = if hud.boss_phase > 0 {
+                            hud.boss_phase
+                        } else {
+                            boss_phase(hud.boss_hp_pct)
+                        };
+                        Set::boss(boss_variant(kind), phase)
+                    }
                     None => Set::BATTLE,
                 },
             }

@@ -1,23 +1,25 @@
-//! Cinematic overlay (运镜 A): letterbox bars, the WARNING stripe, the boss
-//! name card with a typed tagline, and the phase-card flash. Only visible while
-//! a beat plays; every box wears a Surface and every text sits in a line box.
-//! All beat-derived values are read inside the watched closures so the overlay
-//! repaints as the beat advances.
+//! Cinematic overlay (运镜 A + 五幕剧情调度条): letterbox bars, upper-third
+//! WARNING stripe with incoming boss name, Boss Intro title plate with Act
+//! badge + typewriter tagline + tap-to-skip, PhaseBeat spell-card flash,
+//! BossDeath "Incident Cleared" banner, and Act I non-blocking dispatch strip.
 
-use mirui::core::i18n::Locale;
+use mirui::core::i18n::{Locale, Phrase};
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::Text;
 
 use crate::data::EnemyId;
 use crate::i18n::{self, Lang};
-use crate::model::{Cine, Game};
+use crate::input::InputMode;
+use crate::model::{Cine, Game, Screen};
+use crate::sim::Phase;
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
-use crate::ui::widgets::{LABEL, line_box};
+use crate::ui::widgets::{CAPTION, LABEL, line_box};
 
 /// Bar height as a share of the viewport, in percent.
-const BAR_PCT: i32 = 12;
+const BAR_PCT: i32 = 10;
 
 fn progress(ms: u32, len: u32) -> Fixed {
     if len == 0 {
@@ -39,9 +41,16 @@ fn ease(p: Fixed) -> Fixed {
     }
 }
 
+fn fade_alpha(ms: u32, len: u32) -> u8 {
+    (ease(progress(ms, len)) * Fixed::from_int(255))
+        .to_int()
+        .clamp(0, 255) as u8
+}
+
 fn bars(cine: Cine, ms: u32, len: u32) -> Fixed {
     match cine {
         Cine::BossIntro { .. } => ease(progress(ms, len)),
+        Cine::BossDeath { .. } => ease(progress(ms, len)) * Fixed::from_ratio(6, 10),
         _ => Fixed::ZERO,
     }
 }
@@ -52,7 +61,7 @@ fn boss_of(cine: Cine) -> Option<EnemyId> {
         | Cine::PhaseBeat { boss, .. }
         | Cine::BossDeath { boss }
         | Cine::BossWarn { boss } => Some(boss),
-        Cine::None => None,
+        Cine::StoryBeat { .. } | Cine::None => None,
     }
 }
 
@@ -64,7 +73,7 @@ fn locale_of(lang: Lang) -> Locale {
     }
 }
 
-fn tagline(boss: EnemyId) -> mirui::core::i18n::Phrase {
+fn tagline(boss: EnemyId) -> Phrase {
     match boss {
         EnemyId::Butcher => i18n::CINE_TAG_BUTCHER,
         EnemyId::Brood => i18n::CINE_TAG_BROOD,
@@ -75,6 +84,18 @@ fn tagline(boss: EnemyId) -> mirui::core::i18n::Phrase {
         EnemyId::TheBurnout => i18n::CINE_TAG_BURNOUT,
         EnemyId::MergeHell => i18n::CINE_TAG_MERGE,
         _ => i18n::CINE_TAG_OUTAGE,
+    }
+}
+
+fn act_badge_for_boss(boss: EnemyId, major: bool) -> Phrase {
+    if !major {
+        return i18n::ACT_MID_BADGE;
+    }
+    match boss {
+        EnemyId::Butcher => i18n::ACT_2_BADGE,
+        EnemyId::Brood => i18n::ACT_3_BADGE,
+        EnemyId::Golem => i18n::ACT_4_BADGE,
+        _ => i18n::ACT_5_BADGE,
     }
 }
 
@@ -92,26 +113,51 @@ fn name_of(cine: Cine, lang: Lang) -> &'static str {
     }
 }
 
+fn warn_text(cine: Cine, lang: Lang) -> String {
+    let head = i18n::CINE_WARNING.pick(locale_of(lang));
+    let boss = name_of(cine, lang);
+    if boss.is_empty() {
+        head.to_string()
+    } else {
+        format!("{head} · {boss}")
+    }
+}
+
+/// Finish typing by 52% of the intro so the player can read the full quote
+/// cleanly during the hold window before the bars retract.
 fn typed_of(cine: Cine, ms: u32, len: u32, lang: Lang) -> String {
-    match boss_of(cine) {
-        Some(b) => {
-            let t = tagline(b).pick(locale_of(lang));
-            let n = (Fixed::from_int(t.chars().count() as i32) * progress(ms, len))
-                .to_f32()
-                .max(0.0) as usize;
-            t.chars().take(n).collect()
-        }
-        None => String::new(),
+    let text = match cine {
+        Cine::BossIntro { boss, .. } => tagline(boss).pick(locale_of(lang)),
+        Cine::StoryBeat { .. } => i18n::ACT_1_LINE.pick(locale_of(lang)),
+        _ => return String::new(),
+    };
+    let p = progress(ms, len);
+    let start = Fixed::from_ratio(10, 100);
+    let span = Fixed::from_ratio(44, 100);
+    let frac = ((p - start) / span).clamp(Fixed::ZERO, Fixed::ONE);
+    let n = (Fixed::from_int(text.chars().count() as i32) * frac)
+        .ceil()
+        .to_int()
+        .max(0) as usize;
+    text.chars().take(n).collect()
+}
+
+fn skip_hint(mode: InputMode) -> Phrase {
+    match mode {
+        InputMode::Gamepad => i18n::CINE_SKIP_GAMEPAD,
+        InputMode::Touch => i18n::CINE_SKIP_TOUCH,
+        InputMode::Keyboard => i18n::CINE_SKIP,
     }
 }
 
 fn card_name_of(cine: Cine, lang: Lang) -> &'static str {
-    let phase = match cine {
-        Cine::PhaseBeat { phase, .. } => phase,
+    let phase_idx = match cine {
+        // `Cine::PhaseBeat` stores 1-based phase (`2` or `3`); `boss_card` is 0-based.
+        Cine::PhaseBeat { phase, .. } => phase.saturating_sub(1),
         _ => 0,
     };
     match boss_of(cine) {
-        Some(b) => match crate::data::boss_card(b, phase) {
+        Some(b) => match crate::data::boss_card(b, phase_idx) {
             Some(c) => {
                 let (en, zh) = c.name;
                 if locale_of(lang) == Locale::ZhCn {
@@ -130,7 +176,10 @@ fn card_name_of(cine: Cine, lang: Lang) -> &'static str {
 pub fn cine(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.cine() != Cine::None },
+            visible: ${ game.screen() == Screen::Arena
+                && game.hud().phase == Phase::Arena
+                && !game.paused()
+                && game.cine() != Cine::None },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -138,6 +187,7 @@ pub fn cine(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             container: true
         ) [IgnoreHitTest] {
+            // Top & bottom cinema letterbox bars (BossIntro & subtle BossDeath).
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -145,7 +195,7 @@ pub fn cine(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: ${ Dimension::Percent(Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
                 bg_color: ColorToken::Surface
-            )
+            ) [IgnoreHitTest]
             View (
                 position: Position::Absolute,
                 top: ${ Dimension::Percent(Fixed::from_int(100) - Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
@@ -153,77 +203,194 @@ pub fn cine(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: ${ Dimension::Percent(Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
                 bg_color: ColorToken::Surface
-            )
+            ) [IgnoreHitTest]
+
+            // Act I non-blocking P0 Dispatch story banner (top-center, clear of HUD).
+            Column (
+                visible: ${ matches!(game.cine(), Cine::StoryBeat { .. }) },
+                position: Position::Absolute,
+                top: ${ Dimension::Percent(Fixed::from_int(14)) },
+                left: 0,
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    width: Dimension::px(520),
+                    padding: (Dimension::px(18), Dimension::px(10)),
+                    align: AlignItems::Center,
+                    row_gap: 4,
+                    column_gap: 4
+                ) [
+                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                ] on Tap { game.update(|g| { g.skip_cine(); }); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Primary,
+                        text: ${ i18n::ACT_1_TITLE }
+                    )
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_BODY,
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::OnSurface,
+                        text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        capacity: 160
+                    )
+                }
+            }
+
+            // BossWarn telegraph pill cleanly below the boss bar.
             Column (
                 visible: ${ matches!(game.cine(), Cine::BossWarn { .. }) },
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(42)) },
+                top: ${ Dimension::Percent(Fixed::from_int(24)) },
                 left: 0,
                 width: Dimension::FULL,
                 align: AlignItems::Center,
-                justify: JustifyContent::Center,
-                padding: 8,
-                height: Dimension::px(line_box(theme::TEXT_HEADLINE) + 16),
-                bg_color: ColorToken::Surface,
-                container: true
-            ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-            ] {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_HEADLINE,
-                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                    text_color: ColorToken::Primary,
-                    text: ${ i18n::CINE_WARNING }
-                )
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    width: Dimension::px(380),
+                    padding: (Dimension::px(22), Dimension::px(8)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Panel, accent: ColorToken::Error },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_HEADLINE,
+                        height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                        text_color: ColorToken::Error,
+                        text: ${ warn_text(game.cine(), game.lang()) },
+                        capacity: 48
+                    )
+                }
             }
+
+            // BossIntro name plate (strictly BossIntro only — never on BossDeath!)
+            // with Act badge, boss name, typed tagline, dark scrim plate, and click-to-skip.
             Column (
-                visible: ${ boss_of(game.cine()).is_some()
-                    && !matches!(game.cine(), Cine::PhaseBeat { .. } | Cine::BossWarn { .. }) },
+                visible: ${ matches!(game.cine(), Cine::BossIntro { .. }) },
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(52)) },
+                top: ${ Dimension::Percent(Fixed::from_int(56)) },
                 left: 0,
                 width: Dimension::FULL,
                 align: AlignItems::Center,
-                column_gap: 4,
-                row_gap: 4
-            ) {
-                Text (
-                    font_size: theme::TEXT_DISPLAY,
-                    height: Dimension::px(line_box(theme::TEXT_DISPLAY)),
-                    text_color: ColorToken::OnSurface,
-                    text: ${ name_of(game.cine(), game.lang()) }
-                )
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_TITLE,
-                    height: Dimension::px(line_box(theme::TEXT_TITLE)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) }
-                )
-                Text (
-                    visible: ${ matches!(game.cine(), Cine::BossIntro { major: true, .. }) },
-                    style: LABEL,
-                    font_size: theme::TEXT_BODY,
-                    height: Dimension::px(line_box(theme::TEXT_BODY)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ i18n::CINE_SKIP }
-                )
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    padding: (Dimension::px(28), Dimension::px(12)),
+                    align: AlignItems::Center,
+                    row_gap: 4,
+                    column_gap: 4
+                ) [
+                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                ] on Tap { game.update(|g| { g.skip_cine(); }); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Primary,
+                        text: ${
+                            match game.cine() {
+                                Cine::BossIntro { boss, major } => act_badge_for_boss(boss, major),
+                                _ => i18n::ACT_MID_BADGE,
+                            }
+                        }
+                    )
+                    Text (
+                        font_size: theme::TEXT_DISPLAY,
+                        height: Dimension::px(line_box(theme::TEXT_DISPLAY)),
+                        text_color: ColorToken::OnSurface,
+                        text: ${ name_of(game.cine(), game.lang()) },
+                        capacity: 48
+                    )
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_TITLE,
+                        height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        capacity: 160
+                    )
+                    Text (
+                        style: CAPTION,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ skip_hint(game.input_mode()) }
+                    )
+                }
             }
+
+            // PhaseBeat spell-card callout pill cleanly below boss_plate.
             Column (
                 visible: ${ matches!(game.cine(), Cine::PhaseBeat { .. }) },
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(20)) },
+                top: ${ Dimension::Percent(Fixed::from_int(25)) },
                 left: 0,
                 width: Dimension::FULL,
-                align: AlignItems::Center
-            ) {
-                Text (
-                    font_size: theme::TEXT_HEADLINE,
-                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                    text_color: ColorToken::Primary,
-                    text: ${ card_name_of(game.cine(), game.lang()) }
-                )
+                align: AlignItems::Center,
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    width: Dimension::px(300),
+                    padding: (Dimension::px(20), Dimension::px(6)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_HEADLINE,
+                        height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                        text_color: ColorToken::Primary,
+                        text: ${ card_name_of(game.cine(), game.lang()) },
+                        capacity: 48
+                    )
+                }
+            }
+
+            // BossDeath celebratory Incident Cleared micro-banner.
+            Column (
+                visible: ${ matches!(game.cine(), Cine::BossDeath { .. }) },
+                position: Position::Absolute,
+                top: ${ Dimension::Percent(Fixed::from_int(22)) },
+                left: 0,
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    padding: (Dimension::px(22), Dimension::px(8)),
+                    align: AlignItems::Center,
+                    row_gap: 2,
+                    column_gap: 2
+                ) [
+                    Surface { skin: Skin::Panel, accent: ColorToken::Success },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_TITLE,
+                        height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                        text_color: ColorToken::Success,
+                        text: ${ i18n::CINE_BOSS_CLEARED }
+                    )
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ i18n::CINE_BOSS_CLEARED_SUB }
+                    )
+                }
             }
         }
     }

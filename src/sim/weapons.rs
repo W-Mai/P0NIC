@@ -373,8 +373,11 @@ impl Sim {
                 self.apply_direct_damage(best, dmg / 2, false, weapon);
             }
         }
-        // 祖传Bug: the ancestral bug occasionally bites back.
-        if self.has_effect(ItemEffect::LegacyBug) && self.rng.chance(Fixed::from_ratio(1, 25)) {
+        // 祖传Bug: the ancestral bug occasionally bites back (never during cinematics).
+        if !self.cinematic
+            && self.has_effect(ItemEffect::LegacyBug)
+            && self.rng.chance(Fixed::from_ratio(1, 25))
+        {
             self.player.hp = (self.player.hp - Fixed::ONE).max(Fixed::ZERO);
             self.emit(SimEvent::PlayerHit {
                 amount: Fixed::ONE,

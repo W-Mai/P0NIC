@@ -45,15 +45,15 @@ pub fn root(game: model!(Game)) -> Entity {
             container: true
         ) {
             title (game.clone())
-            settings (game.clone())
             char_select (game.clone())
             weapon_select (game.clone())
             arena (game.clone())
+            cine (game.clone())
             results (game.clone())
             codex (game.clone())
             achievements (game.clone())
+            settings (game.clone())
             achievement_banner (game.clone())
-            cine (game.clone())
         }
     }
 }
