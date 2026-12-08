@@ -1,6 +1,6 @@
 [package]
 name = "p0nic"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 description = "P0NIC — 公司修罗场生存：基于 mirui 与 Sprite Stack 的 3D 体素俯视角竞技场幸存者游戏（SDL2 + WebAssembly）"
