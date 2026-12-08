@@ -17,10 +17,15 @@ use mirx::image::ImageRef;
 const TITLE_LOGO_MIRX: &[u8] = include_bytes!("../assets/materials/title_logo.mirx");
 const FLOOR_TILES_MIRX: &[u8] = include_bytes!("../assets/materials/floor_tiles.mirx");
 const UI_METAL_MIRX: &[u8] = include_bytes!("../assets/materials/ui_metal.mirx");
+const TOWER_FLOORS_MIRX: &[u8] = include_bytes!("../assets/materials/tower_floors.mirx");
+const TECH_ICONS_MIRX: &[u8] = include_bytes!("../assets/materials/tech_icons.mirx");
 
 pub const LOGO_GLYPH_COUNT: usize = 5;
 pub const FLOOR_TILE_SIZE: u16 = 48;
 pub const FLOOR_TILE_COUNT: usize = 8;
+pub const TOWER_FLOOR_COUNT: usize = 6;
+pub const TOWER_FLOOR_VARIANTS: usize = 4;
+pub const TECH_ICON_COUNT: usize = 30;
 const FLOOR_TILE_BYTES: usize = (FLOOR_TILE_SIZE as usize / 2) * FLOOR_TILE_SIZE as usize;
 const FLOOR_TILE_RGBA_BYTES: usize = (FLOOR_TILE_SIZE as usize) * (FLOOR_TILE_SIZE as usize) * 4;
 
@@ -132,6 +137,8 @@ struct ParsedAssets {
     logo: [Option<IndexedSlice>; LOGO_GLYPH_COUNT],
     logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
     floor: Option<IndexedSlice>,
+    tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
+    tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT],
     ui_metal: Option<Texture<'static>>,
     lantern_glow: Option<Texture<'static>>,
 }
@@ -162,6 +169,60 @@ impl ParsedAssets {
             .and_then(|c| c.image().ok().flatten())
             .and_then(IndexedSlice::from_image);
 
+        let mut tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS];
+            TOWER_FLOOR_COUNT] = core::array::from_fn(|_| core::array::from_fn(|_| None));
+        if let Ok(reader) = mirx::Reader::open(TOWER_FLOORS_MIRX) {
+            let mut fl = 0usize;
+            for entry in reader.chunks() {
+                if fl >= TOWER_FLOOR_COUNT {
+                    break;
+                }
+                if let Ok(Some(img)) = entry.image()
+                    && let Some(slice) = IndexedSlice::from_image(img)
+                {
+                    let mut pal = [0u8; 16 * 4];
+                    pal.copy_from_slice(slice.palette);
+                    for (v, slot) in tower_floors[fl].iter_mut().enumerate() {
+                        let s0 = v * FLOOR_TILE_BYTES;
+                        if let Some(tile_samples) = slice.samples.get(s0..s0 + FLOOR_TILE_BYTES) {
+                            let mut rgba = Vec::with_capacity(FLOOR_TILE_RGBA_BYTES);
+                            decode_i4_to_rgba(
+                                tile_samples,
+                                usize::from(FLOOR_TILE_SIZE),
+                                usize::from(FLOOR_TILE_SIZE),
+                                &pal,
+                                &mut rgba,
+                            );
+                            *slot = Texture::from_vec(
+                                rgba,
+                                FLOOR_TILE_SIZE,
+                                FLOOR_TILE_SIZE,
+                                ColorFormat::RGBA8888,
+                            )
+                            .ok();
+                        }
+                    }
+                    fl += 1;
+                }
+            }
+        }
+
+        let mut tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT] =
+            core::array::from_fn(|_| None);
+        if let Ok(reader) = mirx::Reader::open(TECH_ICONS_MIRX) {
+            let mut idx = 0usize;
+            for entry in reader.chunks() {
+                if idx >= TECH_ICON_COUNT {
+                    break;
+                }
+                if let Ok(Some(img)) = entry.image() {
+                    tech_icons[idx] =
+                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_rgba_texture);
+                    idx += 1;
+                }
+            }
+        }
+
         let ui_metal = mirx::Reader::open(UI_METAL_MIRX)
             .ok()
             .and_then(|r| r.primary().ok().flatten())
@@ -175,6 +236,8 @@ impl ParsedAssets {
             logo,
             logo_tex,
             floor,
+            tower_floors,
+            tech_icons,
             ui_metal,
             lantern_glow,
         }
@@ -377,4 +440,62 @@ pub fn with_floor_tile<R>(
         .ok()?;
         Some(f(&tex))
     })
+}
+
+/// Borrow one of the 4 baked `48×48` pixel-art floor textures for Tower floor
+/// `floor` (`1..=6`: 1F..4F, 5F Nasdaq, 404 Void). Zero per-frame allocation.
+pub fn with_tower_floor_tile<R>(
+    floor: u8,
+    variant: usize,
+    f: impl FnOnce(&Texture<'static>) -> R,
+) -> Option<R> {
+    let fl = usize::from(floor.saturating_sub(1)).min(TOWER_FLOOR_COUNT - 1);
+    let v = variant % TOWER_FLOOR_VARIANTS;
+    with_assets(|assets| assets.tower_floors[fl][v].as_ref().map(f))
+}
+
+/// Chunk index inside `tech_icons.mirx` for a Middleware plugin (`0..16`).
+pub const fn middleware_icon_index(id: crate::data::MiddlewareId) -> usize {
+    id as usize
+}
+
+/// Chunk index inside `tech_icons.mirx` for an Active Artifact (`16..22`).
+pub const fn active_icon_index(id: crate::data::ActiveArtifactId) -> usize {
+    16 + id as usize
+}
+
+/// Chunk index inside `tech_icons.mirx` for a Hotfix Macro (`22..30`).
+pub const fn macro_icon_index(id: crate::data::HotfixMacroId) -> usize {
+    22 + id as usize
+}
+
+/// Borrow a cached `24×24` `RGBA8888` pixel-art tech icon (`0..30`).
+pub fn with_tech_icon<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
+    if index >= TECH_ICON_COUNT {
+        return None;
+    }
+    with_assets(|assets| assets.tech_icons[index].as_ref().map(f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tower_floors_and_tech_icons_decode_cleanly() {
+        for floor in 1..=6u8 {
+            for variant in 0..TOWER_FLOOR_VARIANTS {
+                let dims = with_tower_floor_tile(floor, variant, |tex| (tex.width(), tex.height()));
+                assert_eq!(
+                    dims,
+                    Some((FLOOR_TILE_SIZE, FLOOR_TILE_SIZE)),
+                    "tower floor {floor} variant {variant}"
+                );
+            }
+        }
+        for idx in 0..TECH_ICON_COUNT {
+            let dims = with_tech_icon(idx, |tex| (tex.width(), tex.height()));
+            assert_eq!(dims, Some((24, 24)), "tech icon {idx}");
+        }
+    }
 }
