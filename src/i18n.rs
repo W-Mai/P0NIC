@@ -547,3 +547,41 @@ pub const UNDEFINED_404: Phrase = Phrase::new("404 Undefined Behavior", "404 未
 pub const CTX_RIFT_TITLE: Phrase = Phrase::new("Hidden Floor Rift", "隐藏楼层裂隙");
 pub const CTX_RIFT_NASDAQ: Phrase = Phrase::new("5F Nasdaq Tower [G]", "5F 纳斯达克塔 [G]");
 pub const CTX_RIFT_VOID: Phrase = Phrase::new("404 Undefined Void [H]", "404 未定义虚空 [H]");
+
+// Tainted Roster (里世界黑化角色).
+pub const TAINTED_NORMAL: Phrase = Phrase::new("Standard", "表世界");
+pub const TAINTED_DARK: Phrase = Phrase::new("Tainted [T]", "里世界 [T]");
+pub const TAINTED_LOCKED_HINT: Phrase = Phrase::new(
+    "Win a run with this hero or breach 3F/4F Secret Closet to unlock Tainted form",
+    "用该角色通关一次或轰开爬塔3F/4F暗室壁橱解锁里世界形态",
+);
+pub const TAINTED_INTERN_NAME: Phrase = Phrase::new("Zero-Margin Intern", "里·背锅实习生");
+pub const TAINTED_INTERN_DESC: Phrase = Phrase::new(
+    "1 Max HP, permanent flight, Ctrl+Z Dice, +20 Shield every wave/room, shop debt caps at 89%",
+    "真实血锁1、永久浮空、自带Ctrl+Z骰子、每波/每房回满20蓝盾、挂账上限锁89%",
+);
+pub const TAINTED_ARCH_NAME: Phrase = Phrase::new("Minimalist Architect", "里·极简架构师");
+pub const TAINTED_ARCH_DESC: Phrase = Phrase::new(
+    "Item cap 8 with +35% amplified stats; Tower 3D pedestals cycle every 1.5s",
+    "道具上限锁8但每件属性放大+35%，爬塔3D底座每1.5秒高频轮换",
+);
+pub const TAINTED_MONK_NAME: Phrase = Phrase::new("Berserk Code Monk", "里·疯魔代码僧");
+pub const TAINTED_MONK_DESC: Phrase = Phrase::new(
+    "Melee +60% range, +80% dmg, 3x bowling knockback & wall-smashing shockwaves",
+    "近战范围+60%、伤害+80%、3倍保龄球击退并附带破墙震荡波",
+);
+pub const TAINTED_BROKER_NAME: Phrase = Phrase::new("Leverage Broker", "里·资本操盘手");
+pub const TAINTED_BROKER_DESC: Phrase = Phrase::new(
+    "Starts 50% Debt + 200 coins; +12% Dmg/+5% Crit per 10% Debt; Elite/Boss kills cut -10% Debt",
+    "开局50%债+200币，每10%债加12%伤与5%暴击，击杀精英/Boss双倍币并消10%债",
+);
+pub const TAINTED_GLITCH_NAME: Phrase = Phrase::new("Null-Glitch Entity", "里·空指针异常体");
+pub const TAINTED_GLITCH_DESC: Phrase = Phrase::new(
+    "Every 6-ring weapon mutates random glitch AST flags each wave or floor",
+    "每波/每层6环全武器随机突变故障代码词条（分裂/追踪/电弧/黑洞）",
+);
+pub const TAINTED_OVERCLOCK_NAME: Phrase = Phrase::new("Dark Overclock", "里·暗黑过载态");
+pub const TAINTED_OVERCLOCK_DESC: Phrase = Phrase::new(
+    "+25% Damage, -15% Max HP, starts with a free Hotfix Macro",
+    "全伤害+25%、最大生命-15%，开局自带一枚免费热修复宏",
+);

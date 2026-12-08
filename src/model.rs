@@ -461,6 +461,8 @@ pub struct Game {
     #[observe]
     pub selected_mode: RunMode,
     #[observe]
+    pub selected_tainted: bool,
+    #[observe]
     pub full_map_open: bool,
     #[observe]
     pub route_forks: [RouteForkKind; 3],
@@ -580,6 +582,7 @@ impl Game {
             selected_character,
             selected_weapon,
             selected_mode: RunMode::Classic,
+            selected_tainted: false,
             full_map_open: false,
             route_forks: [
                 RouteForkKind::StandardSprint,
@@ -1467,6 +1470,11 @@ impl Game {
             return self.dispatch_action(UiAction::Nav(dir));
         }
 
+        if self.screen == Screen::CharSelect && key == PhysicalKey::KeyT {
+            self.toggle_tainted();
+            return true;
+        }
+
         match key {
             PhysicalKey::KeyM if in_combat && self.sim.tower.active => {
                 self.toggle_full_map();
@@ -1572,7 +1580,7 @@ impl Game {
         self.full_map_open = false;
         self.transform_banner_tag = None;
         self.transform_banner_ms = 0;
-        self.sim = Sim::new_with_mode(
+        self.sim = Sim::new_with_options(
             RunConfig {
                 character: self.selected_character,
                 weapon: self.selected_weapon,
@@ -1580,6 +1588,7 @@ impl Game {
                 seed,
             },
             self.selected_mode,
+            self.selected_tainted && self.tainted_unlocked(self.selected_character),
         );
         self.fx.reset_run();
         let meta = self
@@ -1696,6 +1705,21 @@ impl Game {
             RunMode::Tower => RunMode::Classic,
         };
         self.set_mode(next);
+    }
+
+    pub fn set_tainted(&mut self, tainted: bool) {
+        if tainted && !self.tainted_unlocked(self.selected_character) {
+            return;
+        }
+        if self.selected_tainted != tainted {
+            self.selected_tainted = tainted;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    pub fn toggle_tainted(&mut self) {
+        let next = !self.selected_tainted;
+        self.set_tainted(next);
     }
 
     pub fn toggle_full_map(&mut self) {
@@ -1898,6 +1922,10 @@ impl Game {
     /// Whether the save lets this hero be played.
     pub fn character_unlocked(&self, character: CharacterId) -> bool {
         self.sim.meta.char_unlocked(character)
+    }
+
+    pub fn tainted_unlocked(&self, character: CharacterId) -> bool {
+        self.sim.meta.has_tainted(character)
     }
 
     /// How far the beat has run: elapsed and total milliseconds.
@@ -2126,6 +2154,9 @@ impl Game {
             return;
         }
         self.selected_character = character;
+        if !self.tainted_unlocked(character) {
+            self.selected_tainted = false;
+        }
         let pool = character.def().start_weapons;
         if !pool.contains(&self.selected_weapon) {
             self.selected_weapon = pool.first().copied().unwrap_or(WeaponId::ALL[0]);

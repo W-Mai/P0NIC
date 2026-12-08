@@ -502,7 +502,20 @@ fn character_detail(game: model!(Game)) -> Entity {
                         height: @width {
                             Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE)))
                         },
-                        text: ${ i18n::phrase(game.selected_character().def().name) }
+                        text_color: ${
+                            if game.selected_tainted() {
+                                ColorToken::Tertiary
+                            } else {
+                                ColorToken::OnSurface
+                            }
+                        },
+                        text: ${
+                            if game.selected_tainted() {
+                                tainted_phrase(game.selected_character()).0
+                            } else {
+                                i18n::phrase(game.selected_character().def().name)
+                            }
+                        }
                     )
                     Text (
                         style: CAPTION_START,
@@ -512,12 +525,63 @@ fn character_detail(game: model!(Game)) -> Entity {
                     )
                 }
             }
+            // Tainted (里世界) form toggle pill (unlocked by victory or 3F/4F Secret Closet!).
+            View (
+                height: Dimension::px(26),
+                padding: (Dimension::px(8), Dimension::px(0)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                InteractionFeedback,
+            ] on Tap { game.toggle_tainted(); } {
+                View (
+                    visible: ${ game.selected_tainted() },
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL
+                ) [
+                    Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+                    IgnoreHitTest,
+                ]
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if game.selected_tainted() {
+                            ColorToken::Tertiary
+                        } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                            ColorToken::OnSurface
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${
+                        if game.selected_tainted() {
+                            i18n::TAINTED_DARK
+                        } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                            i18n::TAINTED_NORMAL
+                        } else {
+                            i18n::TAINTED_DARK
+                        }
+                    }
+                )
+            }
             Text (
                 style: NOTE,
                 grow: 1,
                 visible: @width { !is_compact(width) },
                 height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::phrase(game.selected_character().def().desc) }
+                text: ${
+                    if game.selected_tainted() {
+                        tainted_phrase(game.selected_character()).1
+                    } else {
+                        i18n::phrase(game.selected_character().def().desc)
+                    }
+                }
             )
             Column (
                 align: AlignItems::FlexStart,
@@ -541,6 +605,27 @@ fn character_detail(game: model!(Game)) -> Entity {
                     stat_chip (game.clone(), slot)
                 }
             }
+        }
+    }
+}
+
+fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
+    match crate::sim::tainted_kind(character) {
+        crate::sim::TaintedKind::ZeroMarginIntern => {
+            (i18n::TAINTED_INTERN_NAME, i18n::TAINTED_INTERN_DESC)
+        }
+        crate::sim::TaintedKind::MinimalistArchitect => {
+            (i18n::TAINTED_ARCH_NAME, i18n::TAINTED_ARCH_DESC)
+        }
+        crate::sim::TaintedKind::BerserkMonk => (i18n::TAINTED_MONK_NAME, i18n::TAINTED_MONK_DESC),
+        crate::sim::TaintedKind::LeverageBroker => {
+            (i18n::TAINTED_BROKER_NAME, i18n::TAINTED_BROKER_DESC)
+        }
+        crate::sim::TaintedKind::NullGlitchEntity => {
+            (i18n::TAINTED_GLITCH_NAME, i18n::TAINTED_GLITCH_DESC)
+        }
+        crate::sim::TaintedKind::DarkOverclock => {
+            (i18n::TAINTED_OVERCLOCK_NAME, i18n::TAINTED_OVERCLOCK_DESC)
         }
     }
 }

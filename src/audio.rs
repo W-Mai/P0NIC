@@ -229,6 +229,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::FloorEntered { .. } => WAVE_START,
         SimEvent::SecretWallBreached { .. } => ACHIEVEMENT,
         SimEvent::VaultBreached { .. } => BOSS_SPAWN,
+        SimEvent::TaintedUnlocked { .. } => ACHIEVEMENT,
         _ => return None,
     })
 }

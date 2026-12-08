@@ -301,6 +301,29 @@ fn world_props_fx(
                     Fixed::from_int(2),
                 );
             }
+            PropKind::TaintedCloset => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(13, 10) + bob,
+                    Color::rgba(238, 62, 138, 240),
+                    Fixed::from_int(3),
+                );
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(7, 10),
+                        c.y - r,
+                        r * Fixed::from_ratio(14, 10),
+                        r * 2,
+                    ),
+                    Color::rgba(32, 14, 48, 242),
+                    Fixed::from_int(4),
+                );
+                p.disc(
+                    c,
+                    r * Fixed::from_ratio(4, 10),
+                    Color::rgba(196, 98, 255, 240),
+                );
+            }
         }
     }
 
