@@ -17,8 +17,20 @@ use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CARD_NAME, LABEL, SECTION_LABEL, is_compact, line_box, tier_pips,
+    CAPTION, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box, tier_pips,
 };
+
+fn ring_slot_tech_icon(game: &Game, slot: usize) -> Option<usize> {
+    match game.ring_slots.get(slot)?.kind {
+        RingSlotKind::Middleware(id) => Some(crate::materials::middleware_icon_index(id)),
+        _ => None,
+    }
+}
+
+fn selected_ring_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
+    let sel = usize::from(game.selected_ring_slot?);
+    ring_slot_tech_icon(game, sel)
+}
 
 const SLOT_W_WIDE: i32 = 114;
 const SLOT_W_COMPACT: i32 = 66;
@@ -261,6 +273,19 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                 Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                 IgnoreHitTest,
             ] {
+                View (
+                    visible: ${ selected_is_middleware(&game) },
+                    width: Dimension::px(18),
+                    height: Dimension::px(18),
+                    shrink: 0
+                ) [
+                    TechIcon {
+                        game: game.clone(),
+                        slot: 0,
+                        resolve: selected_ring_tech_icon,
+                    },
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -331,13 +356,30 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                             text: ${ format_args!("#{}", slot + 1) },
                             capacity: 4
                         )
-                        Text (
+                        Row (
                             visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
-                            style: CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: theme::TIER[2],
-                            text: ${ i18n::MIDDLEWARE_TAG }
-                        )
+                            gap: 3,
+                            align: AlignItems::Center
+                        ) {
+                            View (
+                                width: Dimension::px(16),
+                                height: Dimension::px(16),
+                                shrink: 0
+                            ) [
+                                TechIcon {
+                                    game: game.clone(),
+                                    slot,
+                                    resolve: ring_slot_tech_icon,
+                                },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::TIER[2],
+                                text: ${ i18n::MIDDLEWARE_TAG }
+                            )
+                        }
                         View (visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Weapon(_)) }) {
                             tier_pips (${ game.ring_slots()[slot].tier })
                         }

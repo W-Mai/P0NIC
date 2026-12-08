@@ -997,6 +997,47 @@ pub fn character_mod(character: crate::data::CharacterId, n: usize) -> Option<(S
         .nth(n)
 }
 
+/// Crisp `24×24` baked `.mirx` pixel-art icon widget for Middleware plugins,
+/// Active Artifacts, and Hotfix Macros (zero per-frame heap allocation).
+#[component]
+pub struct TechIcon {
+    pub game: model!(Game),
+    pub slot: usize,
+    pub resolve: fn(&Game, usize) -> Option<usize>,
+}
+
+#[view(component = TechIcon, invalidation = Visual)]
+pub fn paint_tech_icon(
+    icon: component!(),
+    game: model!(component.game, watch(revision)),
+    paint: paint!(),
+) {
+    let Some(idx) = (icon.resolve)(game, icon.slot) else {
+        return;
+    };
+    let rect = paint.rect();
+    if rect.w <= Fixed::ZERO || rect.h <= Fixed::ZERO {
+        return;
+    }
+    let transform = paint.transform();
+    let bx = rect.x.round();
+    let by = rect.y.round();
+    let bw = rect.w.round().max(Fixed::ONE);
+    let bh = rect.h.round().max(Fixed::ONE);
+    let _ = crate::materials::with_tech_icon(idx, |tex| {
+        paint.draw(&mirui::render::command::DrawCommand::Blit {
+            pos: Point::new(bx, by),
+            size: Point::new(bw, bh),
+            transform,
+            quad: None,
+            texture: tex,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: mirui::render::command::CompositeMode::SourceOver,
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

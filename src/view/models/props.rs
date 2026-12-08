@@ -88,6 +88,12 @@ enum Shape {
     Key,
     Boot,
     Clock,
+    Chip,
+    Mug,
+    Laptop,
+    Shield,
+    Battery,
+    Headset,
 }
 
 /// A weapon's silhouette, from its look: what the weapon is, not the tag
@@ -135,20 +141,23 @@ fn item_shape(def: &ItemDef) -> Shape {
             E::SlackRegen | E::Hotfix | E::Revive => return Shape::Potion,
             E::Confuse | E::AcceptAll | E::CardCheck => return Shape::Scroll,
             E::UndoShield | E::Overtime | E::Deadlock | E::Breakpoint => return Shape::Clock,
-            E::BlameShield | E::WorksOnMyMachine => return Shape::Stone,
-            E::LegacyBug | E::ShitMountain | E::MemLeak => return Shape::Mushroom,
+            E::BlameShield => return Shape::Shield,
+            E::WorksOnMyMachine => return Shape::Laptop,
+            E::LegacyBug | E::ShitMountain | E::MemLeak => return Shape::Chip,
             E::LieFlat | E::HairLoss | E::Graceful | E::Leisurely | E::MentalResign => {
-                return Shape::Feather;
+                return Shape::Mug;
             }
             E::BuckPass | E::Interest | E::HarvestBonus | E::Goods => return Shape::Coin,
             E::CrateLuck | E::FreeReroll => return Shape::Key,
             E::BurnOnHit | E::ChillOnHit => return Shape::Seed,
             E::Hurried | E::ExternalFriction => return Shape::Boot,
             E::StatAdd(Stat::MaxHp, _) | E::StatMul(Stat::MaxHp, _) => return Shape::Heart,
+            E::StatAdd(Stat::Armor, _) => return Shape::Shield,
+            E::StatAdd(Stat::AttackSpeed, _) => return Shape::Battery,
             _ => {}
         }
     }
-    const WORDS: [(&str, Shape); 26] = [
+    const WORDS: [(&str, Shape); 36] = [
         ("Ring", Shape::Ring),
         ("环", Shape::Ring),
         ("Stone", Shape::Stone),
@@ -166,10 +175,20 @@ fn item_shape(def: &ItemDef) -> Shape {
         ("Interest", Shape::Coin),
         ("利息", Shape::Coin),
         ("Ledger", Shape::Coin),
-        ("Slacking", Shape::Feather),
-        ("摸鱼", Shape::Feather),
+        ("Slacking", Shape::Headset),
+        ("摸鱼", Shape::Headset),
         ("Lie Flat", Shape::Feather),
         ("躺平", Shape::Feather),
+        ("Coffee", Shape::Mug),
+        ("咖啡", Shape::Mug),
+        ("Overclock", Shape::Chip),
+        ("超频", Shape::Chip),
+        ("Laptop", Shape::Laptop),
+        ("电脑", Shape::Laptop),
+        ("Shield", Shape::Shield),
+        ("盾", Shape::Shield),
+        ("Battery", Shape::Battery),
+        ("电", Shape::Battery),
         ("Boot", Shape::Boot),
         ("靴", Shape::Boot),
         ("Key", Shape::Key),
@@ -185,7 +204,7 @@ fn item_shape(def: &ItemDef) -> Shape {
     }
     // Stable FNV-1a over both names and the effect discriminant: spread the
     // leftovers across every silhouette instead of one fallback gem.
-    const ALL: [Shape; 26] = [
+    const ALL: [Shape; 32] = [
         Shape::Sword,
         Shape::Hammer,
         Shape::Spear,
@@ -212,6 +231,12 @@ fn item_shape(def: &ItemDef) -> Shape {
         Shape::Key,
         Shape::Boot,
         Shape::Clock,
+        Shape::Chip,
+        Shape::Mug,
+        Shape::Laptop,
+        Shape::Shield,
+        Shape::Battery,
+        Shape::Headset,
     ];
     let mut hash: u32 = 2_166_136_261;
     for byte in def.name.0.bytes().chain(def.name.1.bytes()) {
@@ -254,6 +279,12 @@ fn shape_model(shape: Shape) -> &'static VoxelModel {
         Shape::Key => &KEY,
         Shape::Boot => &BOOT,
         Shape::Clock => &CLOCK,
+        Shape::Chip => &CHIP,
+        Shape::Mug => &MUG,
+        Shape::Laptop => &LAPTOP,
+        Shape::Shield => &SHIELD,
+        Shape::Battery => &BATTERY,
+        Shape::Headset => &HEADSET,
     }
 }
 
@@ -310,15 +341,15 @@ const TABLE_LEN: usize = UNKNOWN_SLOT + 1;
 fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
     match id {
         MiddlewareId::RecurseProxy => (
-            Shape::Ring,
+            Shape::Chip,
             Palette::new([168, 108, 255], [76, 44, 146], [228, 198, 255]),
         ),
         MiddlewareId::MemoryLeak => (
-            Shape::Potion,
+            Shape::Battery,
             Palette::new([132, 232, 88], [58, 118, 42], [204, 255, 162]),
         ),
         MiddlewareId::PointerBus => (
-            Shape::Spark,
+            Shape::Chip,
             Palette::new([84, 224, 255], [42, 108, 168], [198, 248, 255]),
         ),
         MiddlewareId::GcBlackHole => (
@@ -326,7 +357,7 @@ fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
             Palette::new([112, 62, 198], [38, 22, 74], [226, 132, 255]),
         ),
         MiddlewareId::HotReloadBeam => (
-            Shape::Staff,
+            Shape::Laptop,
             Palette::new([255, 118, 72], [148, 52, 34], [255, 226, 128]),
         ),
         MiddlewareId::ForkThread => (
@@ -338,7 +369,7 @@ fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
             Palette::new([244, 196, 78], [136, 96, 36], [255, 240, 168]),
         ),
         MiddlewareId::EspressoPump => (
-            Shape::Seed,
+            Shape::Mug,
             Palette::new([176, 108, 62], [86, 48, 28], [248, 186, 108]),
         ),
         MiddlewareId::CryoPipe => (
@@ -358,7 +389,7 @@ fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
             Palette::new([236, 84, 64], [122, 38, 34], [255, 204, 92]),
         ),
         MiddlewareId::HomingRouter => (
-            Shape::Magnet,
+            Shape::Headset,
             Palette::new([92, 238, 192], [44, 122, 102], [196, 255, 234]),
         ),
         MiddlewareId::FlameBarrel => (
@@ -370,7 +401,7 @@ fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
             Palette::new([248, 86, 142], [132, 36, 74], [255, 196, 218]),
         ),
         MiddlewareId::ShieldProxy => (
-            Shape::Stamp,
+            Shape::Shield,
             Palette::new([88, 196, 252], [44, 96, 154], [196, 238, 255]),
         ),
     }
@@ -387,15 +418,15 @@ fn active_shape_and_palette(id: ActiveArtifactId) -> (Shape, Palette) {
             Palette::new([196, 142, 255], [88, 56, 152], [118, 244, 255]),
         ),
         ActiveArtifactId::SudoRmRfTerminal => (
-            Shape::Bomb,
+            Shape::Laptop,
             Palette::new([244, 68, 84], [118, 28, 42], [255, 212, 92]),
         ),
         ActiveArtifactId::DecoyDummy => (
-            Shape::Mushroom,
+            Shape::Headset,
             Palette::new([242, 196, 88], [132, 94, 42], [255, 244, 178]),
         ),
         ActiveArtifactId::RollbackShield => (
-            Shape::Ring,
+            Shape::Shield,
             Palette::new([76, 232, 198], [34, 114, 102], [202, 255, 242]),
         ),
         ActiveArtifactId::VoidProjector => (
@@ -694,11 +725,15 @@ const fn ring_shape() -> Scratch {
     g
 }
 
+/// Carved rune obelisk with stepped base, glowing gold glyph core, and faceted crown.
 const fn stone() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [CX, CY, 15], [12, 12, 13], 4, BODY);
-    blob(&mut g, [52, 52, 19], [5, 5, 5], 2, BODY_HI);
-    block(&mut g, [26, 26, 2], [29, 29, 3], BODY_LO);
+    block(&mut g, [21, 23, 0], [34, 32, 3], TRIM);
+    block(&mut g, [23, 24, 4], [32, 31, 18], BODY);
+    block(&mut g, [24, 25, 19], [31, 30, 23], BODY_HI);
+    block(&mut g, [26, 26, 24], [29, 29, 26], ACCENT_HI);
+    block(&mut g, [27, 23, 7], [28, 24, 17], GLOW);
+    block(&mut g, [25, 23, 12], [30, 24, 13], GOLD);
     g
 }
 
@@ -857,6 +892,96 @@ const fn clock() -> Scratch {
     g
 }
 
+/// Silicon microchip with 8 gleaming gold pins and a glowing circuit core.
+const fn chip() -> Scratch {
+    let mut g = blank();
+    // Gold pins along left and right edges
+    let mut y = 22;
+    while y <= 34 {
+        block(&mut g, [17, y, 6], [20, y + 1, 7], GOLD);
+        block(&mut g, [35, y, 6], [38, y + 1, 7], GOLD);
+        y += 4;
+    }
+    // Dark silicon chassis
+    block(&mut g, [21, 21, 4], [34, 34, 12], BODY_LO);
+    block(&mut g, [22, 22, 12], [33, 33, 14], BODY);
+    // Glowing circuit trace + gold core die on top
+    block(&mut g, [25, 25, 14], [30, 30, 16], ACCENT);
+    block(&mut g, [27, 27, 16], [28, 28, 17], GLOW);
+    g
+}
+
+/// Steaming chunky office coffee mug with side handle and golden crema.
+const fn mug() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [21, 22, 0], [33, 33, 16], BODY);
+    block(&mut g, [22, 23, 15], [32, 32, 17], BODY_HI);
+    block(&mut g, [23, 24, 16], [31, 31, 16], TRIM);
+    // Mug handle on the right
+    block(&mut g, [34, 26, 4], [38, 29, 5], ACCENT);
+    block(&mut g, [34, 26, 12], [38, 29, 13], ACCENT);
+    block(&mut g, [37, 26, 5], [38, 29, 12], ACCENT);
+    // Rising steam wisps
+    block(&mut g, [25, 27, 19], [26, 28, 23], BONE);
+    block(&mut g, [29, 27, 20], [30, 28, 25], GLOW);
+    g
+}
+
+/// Open cyber-laptop with glowing display panel and tilted keyboard deck.
+const fn laptop() -> Scratch {
+    let mut g = blank();
+    // Base keyboard deck
+    block(&mut g, [17, 20, 2], [38, 33, 4], TRIM);
+    block(&mut g, [19, 21, 5], [36, 29, 5], BODY_LO);
+    // Upright glowing screen lid at the rear
+    block(&mut g, [17, 31, 5], [38, 34, 22], BODY);
+    block(&mut g, [19, 30, 7], [36, 31, 20], ACCENT);
+    block(&mut g, [21, 29, 15], [32, 30, 16], GLOW);
+    block(&mut g, [21, 29, 11], [29, 30, 12], BONE);
+    g
+}
+
+/// Kite cyber-aegis shield with gold rim and glowing central crest.
+const fn shield() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [26, 26, 2], [29, 29, 6], GOLD);
+    block(&mut g, [23, 26, 6], [32, 29, 11], BODY);
+    block(&mut g, [20, 26, 11], [35, 29, 22], BODY);
+    block(&mut g, [20, 25, 21], [35, 30, 23], GOLD);
+    block(&mut g, [26, 25, 9], [29, 26, 19], GLOW);
+    block(&mut g, [23, 25, 14], [32, 26, 16], ACCENT_HI);
+    g
+}
+
+/// Upright high-voltage lithium battery cell with twin gold caps and charge core.
+const fn battery() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [22, 22, 0], [33, 33, 3], TRIM);
+    block(&mut g, [22, 22, 4], [33, 33, 18], BODY);
+    block(&mut g, [21, 21, 9], [34, 34, 12], ACCENT);
+    block(&mut g, [26, 21, 6], [29, 22, 16], GLOW);
+    block(&mut g, [22, 22, 19], [33, 33, 21], BODY_HI);
+    block(&mut g, [25, 25, 22], [30, 30, 25], GOLD);
+    g
+}
+
+/// Curved neon cyber-headset with twin earcups and angled mic boom.
+const fn headset() -> Scratch {
+    let mut g = blank();
+    // Twin thick earcups on left and right
+    block(&mut g, [17, 24, 5], [22, 31, 14], BODY);
+    block(&mut g, [33, 24, 5], [38, 31, 14], BODY);
+    block(&mut g, [16, 26, 7], [17, 29, 12], GLOW);
+    block(&mut g, [38, 26, 7], [39, 29, 12], GLOW);
+    // Over-the-head arch band
+    block(&mut g, [19, 26, 15], [22, 29, 21], TRIM);
+    block(&mut g, [33, 26, 15], [36, 29, 21], TRIM);
+    block(&mut g, [21, 26, 21], [34, 29, 24], BODY_HI);
+    // Front mic boom
+    block(&mut g, [18, 20, 6], [25, 24, 7], ACCENT);
+    g
+}
+
 voxel_model!(SWORD, sword(), 256, slots(UNKNOWN));
 voxel_model!(MUSHROOM, mushroom(), 256, slots(UNKNOWN));
 voxel_model!(POTION, potion(), 256, slots(UNKNOWN));
@@ -864,6 +989,12 @@ voxel_model!(SCROLL, scroll(), 256, slots(UNKNOWN));
 voxel_model!(KEY, key(), 256, slots(UNKNOWN));
 voxel_model!(BOOT, boot(), 256, slots(UNKNOWN));
 voxel_model!(CLOCK, clock(), 256, slots(UNKNOWN));
+voxel_model!(CHIP, chip(), 256, slots(UNKNOWN));
+voxel_model!(MUG, mug(), 256, slots(UNKNOWN));
+voxel_model!(LAPTOP, laptop(), 256, slots(UNKNOWN));
+voxel_model!(SHIELD, shield(), 256, slots(UNKNOWN));
+voxel_model!(BATTERY, battery(), 256, slots(UNKNOWN));
+voxel_model!(HEADSET, headset(), 256, slots(UNKNOWN));
 voxel_model!(HAMMER, hammer(), 256, slots(UNKNOWN));
 voxel_model!(SPEAR, spear(), 256, slots(UNKNOWN));
 voxel_model!(GUN, gun(), 256, slots(UNKNOWN));

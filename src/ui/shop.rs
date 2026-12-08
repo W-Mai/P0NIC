@@ -22,9 +22,9 @@ use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM, PROMPT_REROLL, SECTION_LABEL,
-    STAT_LABEL, STAT_VALUE, TITLE, card_width, digit_cap, digit_hint, gap, is_compact, line_box,
-    offer_grant, offer_grant_stat, offer_grant_value, offer_note, offer_phrase, offer_tier, pad,
-    pick, prompt_cap, prompt_cap_on_primary, tier_pips, title_size,
+    STAT_LABEL, STAT_VALUE, TITLE, TechIcon, card_width, digit_cap, digit_hint, gap, is_compact,
+    line_box, offer_grant, offer_grant_stat, offer_grant_value, offer_note, offer_phrase,
+    offer_tier, pad, pick, prompt_cap, prompt_cap_on_primary, tier_pips, title_size,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
 use crate::view::models::EntryKind;
@@ -85,6 +85,28 @@ fn card_padding(width: Fixed) -> Padding {
 /// Whether the offer cards are on screen.
 fn shop_live(game: &Game) -> bool {
     game.screen == Screen::Arena && game.hud.phase == crate::sim::Phase::Shop
+}
+
+fn offer_tech_icon(game: &Game, slot: usize) -> Option<usize> {
+    let offer = *game.offers.get(slot)?;
+    if offer.sold {
+        return None;
+    }
+    match offer.kind {
+        crate::sim::OfferKind::Middleware(id, _) => {
+            Some(crate::materials::middleware_icon_index(id))
+        }
+        crate::sim::OfferKind::ActiveArtifact(id) => Some(crate::materials::active_icon_index(id)),
+        _ => None,
+    }
+}
+
+fn offer_has_tech_icon(offer: crate::model::OfferView) -> bool {
+    !offer.sold
+        && matches!(
+            offer.kind,
+            crate::sim::OfferKind::Middleware(_, _) | crate::sim::OfferKind::ActiveArtifact(_)
+        )
 }
 
 /// The entry an offer card shows: in its own colours until it is sold, when it
@@ -444,7 +466,22 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 justify: JustifyContent::SpaceBetween,
                 visible: @width { !is_compact(width) }
             ) {
-                tier_pips (${ offer_tier(game.offers()[index]) })
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    tier_pips (${ offer_tier(game.offers()[index]) })
+                    View (
+                        visible: ${ offer_has_tech_icon(game.offers()[index]) },
+                        width: Dimension::px(18),
+                        height: Dimension::px(18),
+                        shrink: 0
+                    ) [
+                        TechIcon {
+                            game: game.clone(),
+                            slot: index,
+                            resolve: offer_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                }
                 digit_cap (index as u8 + 1)
             }
             Row (

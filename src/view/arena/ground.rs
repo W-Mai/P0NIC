@@ -102,6 +102,7 @@ pub fn paint_ground(
                     }
                     let full_cell =
                         wx1 - wx0 >= Fixed::from_int(TILE) && wz1 - wz0 >= Fixed::from_int(TILE);
+                    let tower_floor = game.sim.tower.active.then_some(game.sim.tower.floor);
                     if full_cell {
                         if let Some(tile_rect) = unclipped_aligned_rect(
                             cam,
@@ -111,7 +112,7 @@ pub fn paint_ground(
                             wz0,
                             wz1 - Fixed::ONE,
                         ) {
-                            slab_tile(&mut p, tile_rect, ix, iz);
+                            slab_tile(&mut p, tile_rect, ix, iz, tower_floor);
                         }
                     } else {
                         slab_face(&mut p, rect, ix, iz);
@@ -372,20 +373,34 @@ fn tower_floor_overlay(
                     p.quad([q0, q1, q2, q3], Color::rgba(10, 12, 22, 236));
                 }
                 TileKind::Floor | TileKind::DoorOpen => {
-                    // Per-floor atmosphere tint + room-themed floor tint so 1F..4F + 5F + 404 read distinctly!
-                    let floor_ambient = match tower.floor {
-                        1 => None,
-                        2 => Some(Color::rgba(52, 168, 132, 32)),
-                        3 => Some(Color::rgba(112, 68, 178, 38)),
-                        4 => Some(Color::rgba(178, 132, 54, 34)),
-                        5 => Some(Color::rgba(228, 72, 46, 52)),
-                        _ => {
-                            let glitch = ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(5);
-                            Some(if glitch {
-                                Color::rgba(218, 62, 245, 78)
-                            } else {
-                                Color::rgba(42, 212, 238, 42)
-                            })
+                    // In top-down mode, `slab_tile` already blits the authentic
+                    // 1F..404 pixel-art floor texture from `tower_floors.mirx`,
+                    // so only add subtle ambient wash in 3D projected floor mode
+                    // (plus animated 404 glitch flicker on floor 6).
+                    let floor_ambient = if blueprint_2d {
+                        if tower.floor >= 6
+                            && ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(7)
+                        {
+                            Some(Color::rgba(218, 62, 245, 56))
+                        } else {
+                            None
+                        }
+                    } else {
+                        match tower.floor {
+                            1 => None,
+                            2 => Some(Color::rgba(52, 168, 132, 32)),
+                            3 => Some(Color::rgba(112, 68, 178, 38)),
+                            4 => Some(Color::rgba(178, 132, 54, 34)),
+                            5 => Some(Color::rgba(228, 72, 46, 52)),
+                            _ => {
+                                let glitch =
+                                    ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(5);
+                                Some(if glitch {
+                                    Color::rgba(218, 62, 245, 78)
+                                } else {
+                                    Color::rgba(42, 212, 238, 42)
+                                })
+                            }
                         }
                     };
                     if let Some(amb) = floor_ambient {
@@ -397,13 +412,13 @@ fn tower_floor_overlay(
                         .take(usize::from(tower.room_count))
                         .find(|rm| rm.contains_tile(c, r))
                         .map(|rm| match rm.kind {
-                            RoomKind::Atrium => Color::rgba(92, 118, 172, 46),
-                            RoomKind::Vault => Color::rgba(255, 206, 86, 56),
-                            RoomKind::CombatPantry => Color::rgba(68, 188, 168, 44),
-                            RoomKind::CombatMeeting => Color::rgba(88, 134, 218, 44),
-                            RoomKind::CombatCubicles => Color::rgba(116, 108, 162, 42),
-                            RoomKind::Secret => Color::rgba(166, 98, 255, 64),
-                            RoomKind::BossHall => Color::rgba(210, 62, 86, 56),
+                            RoomKind::Atrium => Color::rgba(82, 118, 178, 24),
+                            RoomKind::Vault => Color::rgba(255, 206, 86, 36),
+                            RoomKind::CombatPantry => Color::rgba(68, 188, 168, 22),
+                            RoomKind::CombatMeeting => Color::rgba(88, 134, 218, 22),
+                            RoomKind::CombatCubicles => Color::rgba(116, 108, 162, 20),
+                            RoomKind::Secret => Color::rgba(166, 98, 255, 42),
+                            RoomKind::BossHall => Color::rgba(210, 62, 86, 36),
                         });
                     if let Some(tint) = room_tint {
                         p.quad([q0, q1, q2, q3], tint);
@@ -719,8 +734,18 @@ pub(super) fn slab_color(ix: i32, iz: i32) -> Color {
 /// Blit one of the 8 baked pixel-art indigo-slate floor tiles tinted to the
 /// current wave theme. Clean tiles (`0..4`) appear most often; weathered
 /// cracked / conduit tiles (`4..8`) punctuate ~30% of slabs for organic variety.
-fn slab_tile(p: &mut ArenaPainter<'_, '_>, rect: Rect, ix: i32, iz: i32) {
+fn slab_tile(p: &mut ArenaPainter<'_, '_>, rect: Rect, ix: i32, iz: i32, tower_floor: Option<u8>) {
     let h = cell_hash(ix, iz);
+    if let Some(floor) = tower_floor {
+        let variant = (h as usize) % crate::materials::TOWER_FLOOR_VARIANTS;
+        if crate::materials::with_tower_floor_tile(floor, variant, |tex| {
+            p.blit(rect, tex);
+        })
+        .is_some()
+        {
+            return;
+        }
+    }
     let variant = if (h % 10) < 7 {
         (h as usize) % 4
     } else {

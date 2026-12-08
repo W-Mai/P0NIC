@@ -32,9 +32,26 @@ use crate::ui::surface::{Skin, Surface};
 use crate::ui::touch_hud::{touch_action_arc, virtual_joystick};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_CAMERA, PROMPT_PAUSE,
-    PROMPT_STATS, PromptKind, TITLE, is_compact, line_box, pad, pick, prompt_cap, prompt_text,
-    ratio, tier_pips,
+    PROMPT_STATS, PromptKind, TITLE, TechIcon, is_compact, line_box, pad, pick, prompt_cap,
+    prompt_text, ratio, tier_pips,
 };
+
+fn hud_active_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
+    game.hud
+        .active_artifact
+        .map(crate::materials::active_icon_index)
+}
+
+fn hud_macro_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
+    game.hud.macro_slot.map(crate::materials::macro_icon_index)
+}
+
+fn hud_ring_tech_icon(game: &Game, slot: usize) -> Option<usize> {
+    match game.ring_slots.get(slot)?.kind {
+        RingSlotKind::Middleware(id) => Some(crate::materials::middleware_icon_index(id)),
+        _ => None,
+    }
+}
 use crate::view::arena::layers;
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry};
@@ -1056,20 +1073,34 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
                 ] on Tap { game.use_active(); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
-                                ColorToken::Secondary
-                            } else {
-                                ColorToken::OnSurfaceVariant
-                            }
-                        },
-                        text: ${ format_args!("{} {}/{}", i18n::ACTIVE_LABEL.get(), game.hud().active_charge, game.hud().active_max_charge) },
-                        capacity: 24
-                    )
+                    Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+                        View (
+                            width: @width { Dimension::px(pick(width, 16, 20)) },
+                            height: @width { Dimension::px(pick(width, 16, 20)) },
+                            shrink: 0
+                        ) [
+                            TechIcon {
+                                game: game.clone(),
+                                slot: 0,
+                                resolve: hud_active_tech_icon,
+                            },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                    ColorToken::Secondary
+                                } else {
+                                    ColorToken::OnSurfaceVariant
+                                }
+                            },
+                            text: ${ format_args!("{} {}/{}", i18n::ACTIVE_LABEL.get(), game.hud().active_charge, game.hud().active_max_charge) },
+                            capacity: 24
+                        )
+                    }
                 }
                 // Hotfix Macro chip (Q / R / RB, auto-hidden when empty).
                 View (
@@ -1082,18 +1113,32 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
                     InteractionFeedback,
                 ] on Tap { game.use_macro(); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Tertiary,
-                        text: ${
-                            game.hud()
-                                .macro_slot
-                                .map(|m| i18n::phrase(m.def().name))
-                                .unwrap_or(i18n::MACRO_LABEL)
-                        }
-                    )
+                    Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+                        View (
+                            width: @width { Dimension::px(pick(width, 16, 20)) },
+                            height: @width { Dimension::px(pick(width, 16, 20)) },
+                            shrink: 0
+                        ) [
+                            TechIcon {
+                                game: game.clone(),
+                                slot: 0,
+                                resolve: hud_macro_tech_icon,
+                            },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Tertiary,
+                            text: ${
+                                game.hud()
+                                    .macro_slot
+                                    .map(|m| i18n::phrase(m.def().name))
+                                    .unwrap_or(i18n::MACRO_LABEL)
+                            }
+                        )
+                    }
                 }
                 // Auto / Manual Aim toggle (F).
                 View (
@@ -1186,18 +1231,35 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 Glint { game: game.clone(), period_ms: 1800 },
                 IgnoreHitTest,
             ]
-            Text (
-                style: CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) {
-                        theme::TIER[2]
-                    } else {
-                        ColorToken::OnSurface
-                    }
-                },
-                text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
-            )
+            Row (width: Dimension::FULL, gap: 3, align: AlignItems::Center) {
+                View (
+                    visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
+                    width: @width { Dimension::px(pick(width, 12, 16)) },
+                    height: @width { Dimension::px(pick(width, 12, 16)) },
+                    shrink: 0
+                ) [
+                    TechIcon {
+                        game: game.clone(),
+                        slot,
+                        resolve: hud_ring_tech_icon,
+                    },
+                    IgnoreHitTest,
+                ]
+                Text (
+                    grow: 1,
+                    min_width: 0,
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) {
+                            theme::TIER[2]
+                        } else {
+                            ColorToken::OnSurface
+                        }
+                    },
+                    text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
+                )
+            }
             tier_pips (${ game.ring_slots()[slot].tier })
             ProgressBar (
                 style: METER_BAR,
