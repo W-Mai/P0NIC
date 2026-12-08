@@ -1,15 +1,16 @@
-//! Time-driven embellishments layered on a [`Surface`]: a halo that breathes
-//! behind it and a glint that runs along its top edge. Both read the game's
-//! clock, so a surface only costs a repaint while it is on screen.
+//! Time-driven embellishments layered on a [`Surface`]: a luminous halo that
+//! breathes behind it and a specular glint that sweeps along its top bevel.
+//! Both use linear alpha (`opa: 255`) so low-alpha blooms render cleanly without
+//! quadratic wash-out.
 
 use mirui::prelude::*;
 use mirui::ui::Theme;
 
 use crate::model::Game;
-use crate::ui::surface::{alpha, fill};
+use crate::ui::surface::{alpha, fill_linear, stroke_linear};
 
 /// Breathing halo behind a surface: the call to action's pulse, a selected
-/// card's glow.
+/// card's glow, or a focused menu control's accent rim.
 #[component]
 pub struct Pulse {
     pub game: model!(Game),
@@ -32,10 +33,12 @@ pub fn paint_pulse(
     let phase = Fixed::from_ratio((clock % period) as i32, period as i32);
     let breath = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
     let color = theme.resolve(pulse.accent);
-    for (spread, lo, hi) in [(10, 10, 34), (6, 22, 60), (3, 40, 96)] {
+
+    // Three soft linear-alpha bloom rings + a crisp breathing rim outline.
+    for (spread, lo, hi) in [(8, 8, 22), (4, 18, 42), (2, 32, 68)] {
         let s = Fixed::from_int(spread);
         let a = Fixed::from_int(lo) + Fixed::from_int(hi - lo) * breath;
-        fill(
+        fill_linear(
             &mut *paint,
             transform,
             Rect::new(rect.x - s, rect.y - s, rect.w + s * 2, rect.h + s * 2),
@@ -43,9 +46,26 @@ pub fn paint_pulse(
             s + Fixed::from_int(8),
         );
     }
+    let rim_a = (Fixed::from_int(110) + Fixed::from_int(115) * breath)
+        .to_int()
+        .clamp(0, 255) as u8;
+    stroke_linear(
+        &mut *paint,
+        transform,
+        Rect::new(
+            rect.x - Fixed::ONE,
+            rect.y - Fixed::ONE,
+            rect.w + Fixed::from_int(2),
+            rect.h + Fixed::from_int(2),
+        ),
+        alpha(color, rim_a),
+        Fixed::from_int(2),
+        Fixed::from_int(10).min(rect.h / 2),
+    );
 }
 
-/// A glint that runs along a surface's top edge once per period, then rests.
+/// A specular glint that runs along a surface's top metallic bevel once per
+/// period, then rests.
 #[component]
 pub struct Glint {
     pub game: model!(Game),
@@ -66,21 +86,30 @@ pub fn paint_glint(
     if travel > Fixed::ONE {
         return;
     }
-    let bar = Fixed::from_int(64);
+    let bar = Fixed::from_int(76);
     let x = rect.x - bar + (rect.w + bar * 2) * travel;
-    // The glint stays on its own surface: every band is clipped to the rect,
-    // so a narrow button never spills light onto its neighbour.
-    for (inset, a) in [(0, 40), (12, 90), (26, 210)] {
-        let from = (x + Fixed::from_int(inset)).max(rect.x);
-        let to = (x + bar - Fixed::from_int(inset)).min(rect.x + rect.w);
+    // Soft metallic streak along the top inner bevel, clipped to the surface.
+    let clip_left = rect.x + Fixed::from_int(4);
+    let clip_right = rect.x + rect.w - Fixed::from_int(4);
+    if clip_right <= clip_left {
+        return;
+    }
+    for (inset, a, h) in [(0, 22u8, 2), (14, 58, 2), (28, 140, 1)] {
+        let from = (x + Fixed::from_int(inset)).max(clip_left);
+        let to = (x + bar - Fixed::from_int(inset)).min(clip_right);
         if to <= from {
             continue;
         }
-        fill(
+        fill_linear(
             &mut *paint,
             transform,
-            Rect::new(from, rect.y + Fixed::ONE, to - from, Fixed::from_int(2)),
-            Color::rgba(255, 255, 255, a),
+            Rect::new(
+                from,
+                rect.y + Fixed::from_int(2),
+                to - from,
+                Fixed::from_int(h),
+            ),
+            Color::rgba(255, 250, 232, a),
             Fixed::ONE,
         );
     }

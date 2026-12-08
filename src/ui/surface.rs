@@ -59,7 +59,7 @@ pub enum Skin {
     Slot,
 }
 
-/// The lighting parameters a skin resolves to.
+/// The lighting and material parameters a skin resolves to.
 struct Look {
     tone: ColorToken,
     edge: ColorToken,
@@ -67,8 +67,16 @@ struct Look {
     accent_edge: bool,
     /// Whether `accent` is drawn as a glow around the surface.
     accent_glow: bool,
+    /// Whether `accent` paints a top-edge metallic header gleam & tint wash.
+    accent_band: bool,
+    /// Carved inset well (inverted top-dark / bottom-light bevel).
+    recessed: bool,
+    /// Corner metallic rivets on large panels and HUD plates.
+    rivets: bool,
+    /// Opacity of the pre-baked brushed-slate micro-grain texture (`0` = none).
+    grain: u8,
     radius: i32,
-    /// Edge width in pixels: the large surfaces take a heavy outline, chips a
+    /// Edge width in pixels: the large surfaces take a crisp outline, chips a
     /// hairline.
     border: i32,
     lift: i32,
@@ -83,6 +91,10 @@ const fn look(skin: Skin) -> Look {
         edge: ColorToken::Outline,
         accent_edge: false,
         accent_glow: false,
+        accent_band: false,
+        recessed: false,
+        rivets: false,
+        grain: 0,
         radius: 0,
         border: 1,
         lift: 0,
@@ -93,32 +105,42 @@ const fn look(skin: Skin) -> Look {
     match skin {
         Skin::Panel => Look {
             tone: ColorToken::SurfaceVariant,
+            edge: theme::EDGE,
+            rivets: true,
+            grain: 190,
             radius: theme::RADIUS_PANEL,
             border: 2,
-            lift: 2,
-            sheen: 1,
+            lift: 3,
+            sheen: 2,
             ..plain
         },
         Skin::Hero => Look {
             tone: ColorToken::SurfaceVariant,
+            edge: theme::EDGE,
+            accent_band: true,
+            rivets: true,
+            grain: 210,
             radius: theme::RADIUS_HERO,
             border: 2,
-            lift: 3,
+            lift: 4,
             sheen: 2,
             ..plain
         },
         Skin::Well => Look {
             tone: theme::TRACK,
             edge: theme::EDGE_SOFT,
+            recessed: true,
+            grain: 90,
             radius: theme::RADIUS_CONTROL,
             ..plain
         },
         Skin::Card => Look {
             tone: theme::CARD,
             edge: theme::EDGE,
+            grain: 155,
             radius: theme::RADIUS_CARD,
             border: 2,
-            lift: 1,
+            lift: 2,
             sheen: 1,
             interactive: true,
             ..plain
@@ -127,9 +149,11 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD_SELECTED,
             accent_edge: true,
             accent_glow: true,
+            accent_band: true,
+            grain: 140,
             radius: theme::RADIUS_CARD,
             border: 2,
-            lift: 2,
+            lift: 3,
             sheen: 2,
             interactive: true,
             ..plain
@@ -137,16 +161,20 @@ const fn look(skin: Skin) -> Look {
         Skin::CardMuted => Look {
             tone: theme::CARD_MUTED,
             edge: theme::EDGE_SOFT,
+            recessed: true,
+            grain: 80,
             radius: theme::RADIUS_CARD,
             ..plain
         },
         Skin::Rarity => Look {
             tone: theme::CARD,
             accent_edge: true,
+            accent_band: true,
+            grain: 160,
             radius: theme::RADIUS_CARD,
             border: 2,
-            lift: 1,
-            sheen: 1,
+            lift: 2,
+            sheen: 2,
             interactive: true,
             ..plain
         },
@@ -155,26 +183,28 @@ const fn look(skin: Skin) -> Look {
             edge: theme::PRIMARY_EDGE,
             radius: theme::RADIUS_CONTROL,
             border: 2,
-            lift: 1,
+            lift: 2,
             lip: 4,
-            sheen: 2,
+            sheen: 3,
             interactive: true,
             ..plain
         },
         Skin::Secondary => Look {
             tone: theme::CARD,
             edge: theme::EDGE,
+            grain: 110,
             radius: theme::RADIUS_CONTROL,
             border: 2,
             lift: 1,
             lip: 3,
-            sheen: 1,
+            sheen: 2,
             interactive: true,
             ..plain
         },
         Skin::Quiet => Look {
             tone: theme::CARD_MUTED,
             edge: theme::EDGE_SOFT,
+            grain: 80,
             radius: theme::RADIUS_CHIP,
             lip: 2,
             sheen: 1,
@@ -183,10 +213,10 @@ const fn look(skin: Skin) -> Look {
         },
         Skin::Key => Look {
             tone: theme::KEYCAP,
-            edge: theme::EDGE_SOFT,
+            edge: theme::EDGE,
             radius: theme::RADIUS_CHIP,
             lip: 2,
-            sheen: 1,
+            sheen: 2,
             ..plain
         },
         Skin::KeyOnPrimary => Look {
@@ -200,24 +230,29 @@ const fn look(skin: Skin) -> Look {
         Skin::Stat => Look {
             tone: theme::CARD,
             edge: theme::EDGE_SOFT,
+            grain: 130,
             radius: theme::RADIUS_CARD,
-            border: 2,
+            border: 1,
             lift: 1,
             sheen: 1,
             ..plain
         },
         Skin::Plate => Look {
             tone: theme::PLATE,
-            edge: theme::EDGE_SOFT,
+            edge: theme::EDGE,
+            rivets: true,
+            grain: 120,
             radius: theme::RADIUS_CARD,
             border: 2,
-            lift: 1,
-            sheen: 1,
+            lift: 2,
+            sheen: 2,
             ..plain
         },
         Skin::Slot => Look {
             tone: theme::PLATE,
             accent_edge: true,
+            accent_band: true,
+            grain: 100,
             radius: theme::RADIUS_CONTROL,
             border: 2,
             lift: 1,
@@ -273,7 +308,31 @@ pub(super) fn fill(
     });
 }
 
-pub(super) fn stroke(
+/// Linear-alpha fill: puts `color.a` in `opa` and keeps `color` opaque so every
+/// renderer path (axis-aligned, transformed, rounded, software and web canvas)
+/// applies exact linear alpha without squaring or ignoring `color.a`.
+pub(super) fn fill_linear(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    area: Rect,
+    color: Color,
+    radius: Fixed,
+) {
+    if color.a == 0 {
+        return;
+    }
+    paint.draw(&DrawCommand::Fill {
+        area,
+        transform,
+        quad: None,
+        color: Color::rgb(color.r, color.g, color.b),
+        radius,
+        opa: color.a,
+    });
+}
+
+/// Linear-alpha border stroke (see [`fill_linear`]).
+pub(super) fn stroke_linear(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
     area: Rect,
@@ -281,35 +340,17 @@ pub(super) fn stroke(
     width: Fixed,
     radius: Fixed,
 ) {
+    if color.a == 0 {
+        return;
+    }
     paint.draw(&DrawCommand::Border {
         area,
         transform,
         quad: None,
-        color,
+        color: Color::rgb(color.r, color.g, color.b),
         width,
         radius,
         opa: color.a,
-    });
-}
-
-/// Linear-alpha fill for the backdrop layers only: `opa: 255` stops the
-/// renderer folding the colour alpha into itself a second time, so a wash of
-/// `a` lands at `a`, not `a * a / 255`. Surface skins keep [`fill`] / [`line`]
-/// / [`stroke`], whose squared alpha they were tuned against.
-fn fill_linear(
-    paint: &mut PaintCtx<'_>,
-    transform: Transform,
-    area: Rect,
-    color: Color,
-    radius: Fixed,
-) {
-    paint.draw(&DrawCommand::Fill {
-        area,
-        transform,
-        quad: None,
-        color,
-        radius,
-        opa: 255,
     });
 }
 
@@ -348,6 +389,90 @@ pub(super) fn alpha(color: Color, a: u8) -> Color {
     Color { a, ..color }
 }
 
+/// Pre-baked 256×128 fine brushed-slate / anodized-metal micro-grain texture
+/// with softly feathered edges so it blits cleanly with `radius: Fixed::ZERO`
+/// on every renderer backend without chunky texels or corner overflow.
+fn bake_slate_grain() -> Option<Texture<'static>> {
+    const W: usize = 256;
+    const H: usize = 128;
+    let mut px = vec![0u8; W * H * 4];
+    for y in 0..H {
+        // Ultra-fine horizontal anodized-metal brushed scanline variation.
+        let h = ((y as u32).wrapping_mul(2_654_435_761) >> 24) as i32;
+        let row_bias = (h % 5) - 2;
+        // Softly feather 4 px from top/bottom edges.
+        let ey = y.min(H - 1 - y).min(4) as i32;
+        for x in 0..W {
+            let ex = x.min(W - 1 - x).min(4) as i32;
+            let edge_w = (ex * ey).min(16);
+            let mut seed = (x as u32).wrapping_mul(374_761_393)
+                ^ (y as u32).wrapping_mul(668_265_263)
+                ^ 0x51A7_E001;
+            seed = (seed ^ (seed >> 13)).wrapping_mul(1_274_126_177);
+            let grain = ((seed >> 24) as i32 % 11) - 5;
+            // Subtle vertical lighting falloff (brighter upper half, darker base).
+            let v_grad = 3 - (y as i32 * 6 / H as i32);
+            let v = row_bias + grain + v_grad;
+            let i = (y * W + x) * 4;
+            if v >= 0 {
+                px[i] = 236;
+                px[i + 1] = 232;
+                px[i + 2] = 255;
+                px[i + 3] = ((v * 5 * edge_w) / 48).clamp(0, 12) as u8;
+            } else {
+                px[i] = 6;
+                px[i + 1] = 4;
+                px[i + 2] = 14;
+                px[i + 3] = (((-v) * 6 * edge_w) / 48).clamp(0, 14) as u8;
+            }
+        }
+    }
+    Texture::from_vec(px, W as u16, H as u16, ColorFormat::RGBA8888).ok()
+}
+
+thread_local! {
+    static SLATE_GRAIN: RefCell<Option<Texture<'static>>> = const { RefCell::new(None) };
+}
+
+fn blit_slate_grain(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    body: Rect,
+    radius: Fixed,
+    opa: u8,
+) {
+    if opa == 0 || body.w < Fixed::from_int(16) || body.h < Fixed::from_int(16) {
+        return;
+    }
+    // Inset slightly past the border and corner arc so `radius: Fixed::ZERO`
+    // stays cleanly inside rounded surfaces across all renderer backends.
+    let inset = (radius * Fixed::from_ratio(30, 100)).max(Fixed::from_int(2));
+    let w = body.w - inset * 2;
+    let h = body.h - inset * 2;
+    if w < Fixed::from_int(8) || h < Fixed::from_int(8) {
+        return;
+    }
+    SLATE_GRAIN.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.is_none() {
+            *slot = bake_slate_grain();
+        }
+        let Some(tex) = slot.as_ref() else {
+            return;
+        };
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(body.x + inset, body.y + inset),
+            size: Point::new(w, h),
+            transform,
+            quad: None,
+            texture: tex,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+    });
+}
+
 #[view(component = Surface, name = "Surface", priority = 60)]
 pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!()) {
     let look = look(surface.skin);
@@ -363,7 +488,9 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     let tone = if hovered {
         theme
             .resolve(look.tone)
-            .blend_with(Color::rgb(255, 255, 255), Fixed::from_f32(0.07))
+            .blend_with(Color::rgb(255, 250, 236), Fixed::from_f32(0.08))
+    } else if pressed {
+        scale(theme.resolve(look.tone), 88)
     } else {
         theme.resolve_in(look.tone, state)
     };
@@ -375,25 +502,32 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     let edge = if hovered {
         theme
             .resolve(edge_token)
-            .blend_with(Color::rgb(255, 255, 255), Fixed::from_f32(0.55))
+            .blend_with(Color::rgb(255, 252, 240), Fixed::from_f32(0.42))
     } else {
         theme.resolve_in(edge_token, state)
     };
-    let lip = if pressed {
-        Fixed::ZERO
+    let full_lip = Fixed::from_int(look.lip);
+    let lip = if pressed { Fixed::ZERO } else { full_lip };
+    let press_sink = if pressed && look.lip > 0 {
+        Fixed::from_int((look.lip / 2).max(1))
     } else {
-        Fixed::from_int(look.lip)
+        Fixed::ZERO
     };
-    let body = Rect::new(rect.x, rect.y, rect.w, (rect.h - lip).max(Fixed::ONE));
+    let body = Rect::new(
+        rect.x,
+        rect.y + press_sink,
+        rect.w,
+        (rect.h - lip - press_sink).max(Fixed::ONE),
+    );
     let radius = Fixed::from_int(look.radius).min(body.h / 2);
 
-    // Shadow: stacked translucent rounds, widest first, dropping with depth.
-    // A hovered surface floats a step higher.
+    // 1. Soft multi-pass ambient + contact drop shadow (linear alpha).
     let mut depth = look.lift + i32::from(hovered && !pressed);
     while depth > 0 {
-        let spread = Fixed::from_int(depth * 3);
-        let drop = Fixed::from_int(depth * 2);
-        fill(
+        let spread = Fixed::from_int(depth * 2);
+        let drop = Fixed::from_int(depth * 2 + 1);
+        let a = (46 / depth).clamp(10, 44) as u8;
+        fill_linear(
             &mut *paint,
             transform,
             Rect::new(
@@ -402,18 +536,18 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 body.w + spread * 2,
                 body.h + spread * 2,
             ),
-            Color::rgba(0, 0, 0, (70 / depth).clamp(12, 70) as u8),
+            Color::rgba(4, 3, 12, a),
             radius + spread,
         );
         depth -= 1;
     }
 
-    // Selection glow: three accent rounds hugging the body.
+    // 2. Selection glow: warm luminous bloom hugging selected cards.
     if look.accent_glow {
         let glow = theme.resolve(surface.accent);
-        for (spread, a) in [(7, 24), (4, 42), (2, 70)] {
+        for (spread, a) in [(7, 16u8), (4, 32), (2, 54)] {
             let s = Fixed::from_int(spread);
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(body.x - s, body.y - s, body.w + s * 2, body.h + s * 2),
@@ -423,11 +557,11 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         }
     }
 
-    // Hover halo: three rounds of the edge colour hugging the body.
+    // 3. Hover halo: crisp rim glow.
     if hovered && !pressed {
-        for (spread, a) in [(10, 28), (6, 60), (3, 110)] {
+        for (spread, a) in [(7, 16u8), (4, 34), (2, 62)] {
             let s = Fixed::from_int(spread);
-            fill(
+            fill_linear(
                 &mut *paint,
                 transform,
                 Rect::new(body.x - s, body.y - s, body.w + s * 2, body.h + s * 2),
@@ -437,64 +571,201 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         }
     }
 
-    // Lip: the button's thickness, darker than the body.
-    if lip > Fixed::ZERO {
-        fill(&mut *paint, transform, rect, scale(tone, 55), radius);
-    }
-    fill(&mut *paint, transform, body, tone, radius);
-
-    if look.sheen > 0 {
-        let inset = radius * Fixed::from_ratio(7, 10);
-        let (light, dark) = if look.sheen >= 2 { (24, 30) } else { (12, 20) };
-        let inner = Rect::new(
-            body.x + inset,
-            body.y,
-            (body.w - inset * 2).max(Fixed::ONE),
-            body.h,
+    // 4. Outer dark chassis frame (1px obsidian keyline makes metallic edges pop).
+    if !look.recessed && body.w >= Fixed::from_int(10) && body.h >= Fixed::from_int(10) {
+        let chassis = Rect::new(
+            rect.x - Fixed::ONE,
+            rect.y + press_sink - Fixed::ONE,
+            rect.w + Fixed::from_int(2),
+            (rect.h - press_sink).max(Fixed::ONE) + Fixed::from_int(2),
         );
-        // Stepped light from the top and shade from the bottom: each step
-        // covers one more seventh, so the layers stack toward the edge.
-        for step in 0..3 {
-            let h = inner.h * Fixed::from_int(step + 1) / Fixed::from_int(7);
-            fill(
+        fill_linear(
+            &mut *paint,
+            transform,
+            chassis,
+            Color::rgba(5, 4, 12, 180),
+            radius + Fixed::ONE,
+        );
+    }
+
+    // 5. Button / keycap 3D extruded metallic lip.
+    if lip > Fixed::ZERO {
+        let lip_rect = Rect::new(rect.x, rect.y, rect.w, rect.h);
+        fill_linear(&mut *paint, transform, lip_rect, scale(tone, 52), radius);
+    }
+
+    // 6. Primary body fill.
+    fill_linear(&mut *paint, transform, body, tone, radius);
+
+    // 7. Brushed-slate / anodized-metal micro-grain texture.
+    if look.grain > 0 {
+        blit_slate_grain(&mut *paint, transform, body, radius, look.grain);
+    }
+
+    // 8. Smooth stepped accent atmospheric wash & metallic top gleam bar.
+    if look.accent_band && body.h >= Fixed::from_int(20) {
+        let accent = theme.resolve(surface.accent);
+        let inset = (radius * Fixed::from_ratio(6, 10)).max(Fixed::from_int(2));
+        let band_w = (body.w - inset * 2).max(Fixed::ONE);
+        let max_wash = (body.h * Fixed::from_ratio(36, 100)).min(Fixed::from_int(52));
+        let step_a = if look.accent_glow { 9u8 } else { 6u8 };
+        for step in 1..=4 {
+            let h = (max_wash * Fixed::from_int(step) / Fixed::from_int(4)).max(Fixed::ONE);
+            fill_linear(
                 &mut *paint,
                 transform,
-                Rect::new(inner.x, inner.y + Fixed::ONE, inner.w, h),
-                Color::rgba(255, 255, 255, (light / 3) as u8),
-                Fixed::ZERO,
-            );
-            fill(
-                &mut *paint,
-                transform,
-                Rect::new(inner.x, inner.y + inner.h - Fixed::ONE - h, inner.w, h),
-                Color::rgba(0, 0, 0, (dark / 3) as u8),
+                Rect::new(body.x + inset, body.y + Fixed::from_int(2), band_w, h),
+                alpha(accent, step_a),
                 Fixed::ZERO,
             );
         }
-        // The crisp pair: a light line under the top edge, a shade above the
-        // bottom one.
-        fill(
-            &mut *paint,
-            transform,
-            Rect::new(inner.x, inner.y + Fixed::ONE, inner.w, Fixed::ONE),
-            Color::rgba(255, 255, 255, (light * 2) as u8),
-            Fixed::ZERO,
-        );
-        fill(
+        // Crisp 2px metallic accent header line along top inside edge.
+        fill_linear(
             &mut *paint,
             transform,
             Rect::new(
-                inner.x,
-                inner.y + inner.h - Fixed::from_int(2),
-                inner.w,
+                body.x + inset,
+                body.y + Fixed::from_int(2),
+                band_w,
+                Fixed::from_int(2),
+            ),
+            alpha(accent, 165),
+            Fixed::ONE,
+        );
+    }
+
+    // 9. Recessed carved-well shading vs raised metallic bevel shading.
+    let inset = (radius * Fixed::from_ratio(65, 100)).max(Fixed::from_int(2));
+    let inner_w = (body.w - inset * 2).max(Fixed::ONE);
+    if look.recessed {
+        // Deep top inner shadow + faint bottom catch-light.
+        let top_shadow_h = (body.h / 4).clamp(Fixed::from_int(2), Fixed::from_int(6));
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(body.x + inset, body.y + Fixed::ONE, inner_w, top_shadow_h),
+            Color::rgba(0, 0, 0, 74),
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                body.x + inset,
+                body.y + body.h - Fixed::from_int(2),
+                inner_w,
                 Fixed::ONE,
             ),
-            Color::rgba(0, 0, 0, (dark * 2) as u8),
+            Color::rgba(220, 215, 255, 24),
+            Fixed::ZERO,
+        );
+    } else if look.sheen > 0 {
+        let (hi_top, lo_bot, rim_hi, rim_lo) = match look.sheen {
+            3 => (26u8, 22u8, 128u8, 72u8), // Glossy gold primary button
+            2 => (16u8, 22u8, 68u8, 62u8),  // Panels, cards, secondary buttons
+            _ => (10u8, 16u8, 40u8, 44u8),  // Subtle cards & quiet chips
+        };
+        // Smooth stepped upper specular light + lower grounding shade.
+        for step in 0..3 {
+            let h = (body.h * Fixed::from_int(step + 1) / Fixed::from_int(8)).max(Fixed::ONE);
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(body.x + inset, body.y + Fixed::from_int(2), inner_w, h),
+                Color::rgba(255, 250, 240, hi_top / 3),
+                Fixed::ZERO,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + inset,
+                    body.y + body.h - Fixed::from_int(2) - h,
+                    inner_w,
+                    h,
+                ),
+                Color::rgba(4, 3, 12, lo_bot / 3),
+                Fixed::ZERO,
+            );
+        }
+        // Machined inner bevel lines: bright top catch-light + dark bottom undercut.
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                body.x + inset,
+                body.y + Fixed::from_int(look.border.max(1)),
+                inner_w,
+                Fixed::ONE,
+            ),
+            Color::rgba(255, 252, 242, rim_hi),
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                body.x + inset,
+                body.y + body.h - Fixed::from_int(look.border.max(1) + 1),
+                inner_w,
+                Fixed::ONE,
+            ),
+            Color::rgba(0, 0, 0, rim_lo),
             Fixed::ZERO,
         );
     }
 
-    stroke(
+    // 10. Machined inner frame groove + subtle metallic corner rivets on panels & plates.
+    if look.rivets && body.w >= Fixed::from_int(80) && body.h >= Fixed::from_int(44) {
+        let groove = Rect::new(
+            body.x + Fixed::from_int(4),
+            body.y + Fixed::from_int(4),
+            body.w - Fixed::from_int(8),
+            body.h - Fixed::from_int(8),
+        );
+        stroke_linear(
+            &mut *paint,
+            transform,
+            groove,
+            Color::rgba(210, 205, 250, 22),
+            Fixed::ONE,
+            (radius - Fixed::from_int(3)).max(Fixed::from_int(2)),
+        );
+        let pin = Fixed::from_int(3);
+        let pad = Fixed::from_int(8);
+        let corners = [
+            (body.x + pad, body.y + pad),
+            (body.x + body.w - pad - pin, body.y + pad),
+            (body.x + pad, body.y + body.h - pad - pin),
+            (body.x + body.w - pad - pin, body.y + body.h - pad - pin),
+        ];
+        for (rx, ry) in corners {
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(rx, ry + Fixed::ONE, pin, pin),
+                Color::rgba(0, 0, 0, 120),
+                Fixed::ONE,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(rx, ry, pin, pin),
+                alpha(edge, 145),
+                Fixed::ONE,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(rx, ry, Fixed::ONE, Fixed::ONE),
+                Color::rgba(255, 252, 240, 160),
+                Fixed::ZERO,
+            );
+        }
+    }
+
+    // 11. Outer metallic bevel border.
+    stroke_linear(
         &mut *paint,
         transform,
         body,

@@ -58,9 +58,9 @@ pub const METER_CHARGE: ColorToken = ColorToken::custom("potato.meter-charge");
 
 /// Semi-transparent scrim behind modal overlays: dark enough that nothing
 /// behind an overlay reads through it.
-pub const SCRIM: Color = Color::rgba(8, 6, 16, 236);
+pub const SCRIM: Color = Color::rgba(6, 5, 14, 224);
 /// Drop copy of display text, painted behind it for depth.
-pub const INK_SHADOW: Color = Color::rgba(8, 6, 12, 140);
+pub const INK_SHADOW: Color = Color::rgba(6, 5, 12, 168);
 
 /// Spacing scale. Menus and the HUD only use these gaps and paddings.
 pub const GAP_XS: i32 = 4;
@@ -96,39 +96,40 @@ pub const METER_H_THIN: i32 = 4;
 pub fn arena() -> Theme {
     let rgb = Color::rgb;
     Theme::dark().with_many([
-        (ColorToken::Surface, rgb(28, 23, 48)),
-        (ColorToken::OnSurface, rgb(244, 238, 226)),
-        (ColorToken::SurfaceVariant, rgb(46, 39, 76)),
-        (ColorToken::OnSurfaceVariant, rgb(178, 170, 208)),
-        (ColorToken::Outline, rgb(100, 90, 156)),
-        (ColorToken::Primary, rgb(246, 186, 66)),
-        (ColorToken::OnPrimary, rgb(38, 26, 10)),
-        (ColorToken::Secondary, rgb(126, 214, 140)),
-        (ColorToken::OnSecondary, rgb(12, 32, 18)),
-        (ColorToken::Tertiary, rgb(124, 168, 250)),
-        (ColorToken::OnTertiary, rgb(12, 20, 40)),
-        (ColorToken::Success, rgb(126, 214, 140)),
-        (ColorToken::Error, rgb(236, 98, 86)),
-        (ColorToken::Shadow, rgb(8, 6, 16)),
-        (TIER[0], rgb(172, 166, 194)),
-        (TIER[1], rgb(124, 168, 250)),
-        (TIER[2], rgb(198, 138, 246)),
-        (TIER[3], rgb(246, 146, 76)),
-        (COIN, rgb(250, 204, 92)),
-        (CARD, rgb(46, 39, 78)),
-        (CARD_SELECTED, rgb(86, 66, 30)),
-        (CARD_MUTED, rgb(34, 29, 58)),
-        (EDGE, rgb(108, 97, 166)),
-        (EDGE_SOFT, rgb(72, 63, 116)),
-        (KEYCAP, rgb(66, 57, 108)),
-        (KEYCAP_INK, rgb(228, 222, 246)),
-        (PRIMARY_EDGE, rgb(156, 104, 24)),
-        (PLATE, Color::rgba(20, 16, 38, 216)),
-        (TRACK, rgb(12, 10, 24)),
-        (METER_HP, rgb(126, 214, 140)),
-        (METER_XP, rgb(124, 168, 250)),
-        (METER_BOSS, rgb(236, 98, 86)),
-        (METER_CHARGE, rgb(228, 222, 246)),
+        // Deep obsidian-indigo dark arcade palette with distinct 5-step elevation.
+        (ColorToken::Surface, rgb(15, 13, 28)),
+        (ColorToken::OnSurface, rgb(246, 242, 232)),
+        (ColorToken::SurfaceVariant, rgb(26, 23, 46)),
+        (ColorToken::OnSurfaceVariant, rgb(168, 162, 204)),
+        (ColorToken::Outline, rgb(92, 86, 144)),
+        (ColorToken::Primary, rgb(248, 190, 62)),
+        (ColorToken::OnPrimary, rgb(32, 20, 6)),
+        (ColorToken::Secondary, rgb(104, 218, 138)),
+        (ColorToken::OnSecondary, rgb(10, 28, 16)),
+        (ColorToken::Tertiary, rgb(98, 178, 255)),
+        (ColorToken::OnTertiary, rgb(10, 18, 38)),
+        (ColorToken::Success, rgb(104, 218, 138)),
+        (ColorToken::Error, rgb(242, 88, 78)),
+        (ColorToken::Shadow, rgb(6, 5, 14)),
+        (TIER[0], rgb(174, 172, 202)),
+        (TIER[1], rgb(96, 178, 255)),
+        (TIER[2], rgb(204, 128, 255)),
+        (TIER[3], rgb(255, 152, 64)),
+        (COIN, rgb(255, 210, 88)),
+        (CARD, rgb(41, 36, 68)),
+        (CARD_SELECTED, rgb(76, 56, 24)),
+        (CARD_MUTED, rgb(22, 20, 38)),
+        (EDGE, rgb(116, 108, 172)),
+        (EDGE_SOFT, rgb(66, 60, 108)),
+        (KEYCAP, rgb(52, 46, 86)),
+        (KEYCAP_INK, rgb(236, 232, 252)),
+        (PRIMARY_EDGE, rgb(166, 106, 20)),
+        (PLATE, Color::rgba(15, 13, 30, 224)),
+        (TRACK, rgb(10, 9, 20)),
+        (METER_HP, rgb(98, 222, 136)),
+        (METER_XP, rgb(96, 178, 255)),
+        (METER_BOSS, rgb(242, 86, 78)),
+        (METER_CHARGE, rgb(236, 232, 252)),
     ])
 }
 
