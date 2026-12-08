@@ -84,7 +84,10 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
     press(&mut app, PhysicalKey::ArrowDown);
     assert_eq!(game.focus_index(), 1, "Pause focus moves to Settings");
     press(&mut app, PhysicalKey::Space);
-    assert!(settings_ui().get().open, "Space opens focused Settings from Pause");
+    assert!(
+        settings_ui().get().open,
+        "Space opens focused Settings from Pause"
+    );
 
     let before_music = game.read(|g| g.save.music());
     press(&mut app, PhysicalKey::ArrowLeft);
@@ -105,8 +108,15 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
     press(&mut app, PhysicalKey::ArrowDown);
     assert_eq!(game.focus_index(), 2, "Pause focus moves to Abandon");
     press(&mut app, PhysicalKey::Enter);
-    assert!(!game.paused(), "Enter always executes Resume [Enter] even when Abandon is focused");
-    assert_eq!(game.screen(), Screen::Arena, "Enter on Pause never abandons run");
+    assert!(
+        !game.paused(),
+        "Enter always executes Resume [Enter] even when Abandon is focused"
+    );
+    assert_eq!(
+        game.screen(),
+        Screen::Arena,
+        "Enter on Pause never abandons run"
+    );
 }
 
 #[test]

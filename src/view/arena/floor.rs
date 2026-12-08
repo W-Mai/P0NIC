@@ -431,11 +431,12 @@ fn rasterize_textured_floor(
                         let lz = wz_i - (iz as i32) * TILE;
                         let u = ((lx * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1)
                             as usize;
-                        let v = (tile_side as i32 - 1
+                        let v = (tile_side as i32
+                            - 1
                             - ((lz * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1))
                             as usize;
-                        let variant =
-                            (cell_hash(ix as i32, iz as i32) as usize) % crate::materials::TOWER_FLOOR_VARIANTS;
+                        let variant = (cell_hash(ix as i32, iz as i32) as usize)
+                            % crate::materials::TOWER_FLOOR_VARIANTS;
                         let si = (v * tile_side + u) * 4;
                         let src = &tiles[variant][si..si + 4];
                         let mut r = i32::from(src[0]);
@@ -511,7 +512,8 @@ fn rasterize_textured_floor(
                 if y_max > y_min {
                     let sub_h = (y_max - y_min) as u16;
                     let slice = &buf[y_min * fw * 4..y_max * fw * 4];
-                    if let Ok(tex) = Texture::from_ref(slice, fw as u16, sub_h, ColorFormat::RGBA8888)
+                    if let Ok(tex) =
+                        Texture::from_ref(slice, fw as u16, sub_h, ColorFormat::RGBA8888)
                     {
                         let dest = Rect::new(
                             origin.x,
@@ -632,8 +634,10 @@ fn rasterize_textured_floor(
                     let iz = wz_i / TILE;
                     let lx = wx_i - ix * TILE;
                     let lz = wz_i - iz * TILE;
-                    let u = ((lx * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1) as usize;
-                    let v = (tile_side as i32 - 1
+                    let u =
+                        ((lx * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1) as usize;
+                    let v = (tile_side as i32
+                        - 1
                         - ((lz * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1))
                         as usize;
                     let h = cell_hash(ix, iz);
@@ -803,11 +807,7 @@ fn ground_quad(x0: Fixed, x1: Fixed, z0: Fixed, z1: Fixed) -> [[Fixed; 3]; 4] {
 
 /// Per-floor architectural slab tone for 3D Tower view, harmonized with each
 /// floor's top-down `.mirx` tile sheet and room identity.
-fn tower_slab_palette(
-    tower: &crate::sim::TowerState,
-    ix: i32,
-    iz: i32,
-) -> (Color, Color) {
+fn tower_slab_palette(tower: &crate::sim::TowerState, ix: i32, iz: i32) -> (Color, Color) {
     use crate::sim::{RoomKind, TileKind};
     let (a, b, seam) = match tower.floor {
         1 => ((46, 54, 82), (40, 48, 72), Color::rgb(26, 32, 52)),
@@ -878,8 +878,22 @@ fn tower_slab(
     if px * Fixed::from_int(TILE) < Fixed::from_int(DETAIL_MIN_PX) {
         return;
     }
-    emit_world_segment(p, f, [x0, Fixed::ZERO, z0], [x1, Fixed::ZERO, z0], seam, Fixed::ONE);
-    emit_world_segment(p, f, [x0, Fixed::ZERO, z0], [x0, Fixed::ZERO, z1], seam, Fixed::ONE);
+    emit_world_segment(
+        p,
+        f,
+        [x0, Fixed::ZERO, z0],
+        [x1, Fixed::ZERO, z0],
+        seam,
+        Fixed::ONE,
+    );
+    emit_world_segment(
+        p,
+        f,
+        [x0, Fixed::ZERO, z0],
+        [x0, Fixed::ZERO, z1],
+        seam,
+        Fixed::ONE,
+    );
 }
 
 /// One slab: face, bevel strips, flecks and the occasional crack. Details are
