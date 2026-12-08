@@ -455,6 +455,11 @@ impl Sim {
         self.undo_used = false;
         self.free_reroll_used = false;
         self.meme_on_wave_start();
+        if !self.tower.active && self.wave >= 3 {
+            self.spawn_classic_wave_props();
+        } else if !self.tower.active {
+            self.world_props.clear();
+        }
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true

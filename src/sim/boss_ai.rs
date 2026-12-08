@@ -194,6 +194,23 @@ impl Sim {
         Fixed::from_ratio(pct, 100)
     }
 
+    /// Logical boss-fight bounding box `(x0, y0, w, h)`: full `1600x1000` arena
+    /// in Classic mode, or the BossHall room interior in Tower mode.
+    pub fn boss_arena_rect(&self) -> (Fixed, Fixed, Fixed, Fixed) {
+        if self.tower.active {
+            let room = self.tower.rooms[6];
+            if room.active {
+                let t = super::tower::TOWER_TILE;
+                let x0 = Fixed::from_int((i32::from(room.x0) + 1) * t);
+                let y0 = Fixed::from_int((i32::from(room.y0) + 1) * t);
+                let w = Fixed::from_int((i32::from(room.w).saturating_sub(2)).max(2) * t);
+                let h = Fixed::from_int((i32::from(room.h).saturating_sub(2)).max(2) * t);
+                return (x0, y0, w, h);
+            }
+        }
+        (Fixed::ZERO, Fixed::ZERO, ARENA_W, ARENA_H)
+    }
+
     /// Spawn the 100% Tech Debt Overflow Debt Collector boss right into the arena!
     pub fn spawn_debt_collector(&mut self) -> u32 {
         if self.enemies.len() >= MAX_ENEMIES {
@@ -211,13 +228,14 @@ impl Sim {
             Fixed::ONE + Fixed::from_ratio(55 * i32::from(self.debt.collectors_defeated), 100);
         let hp = (Fixed::from_int(1600) * wave_scale * repeat_scale)
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
+        let (bw, bh) = self.world_bounds();
         let (px, py) = (self.player.x, self.player.y);
-        let sx = if px < ARENA_W * Fixed::HALF {
-            (px + Fixed::from_int(320)).min(ARENA_W - Fixed::from_int(80))
+        let sx = if px < bw * Fixed::HALF {
+            (px + Fixed::from_int(220)).min(bw - Fixed::from_int(80))
         } else {
-            (px - Fixed::from_int(320)).max(Fixed::from_int(80))
+            (px - Fixed::from_int(220)).max(Fixed::from_int(80))
         };
-        let sy = py.clamp(Fixed::from_int(80), ARENA_H - Fixed::from_int(80));
+        let sy = py.clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -453,15 +471,18 @@ impl Sim {
             return;
         }
 
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+        let pad = Fixed::from_int(72);
         match (kind, phase) {
             (EnemyId::TheDeadline, 1) => {
                 // Spawn 3 Red Alarm Clock nodes around the arena; smashing all 3 staggers Boss!
                 for k in 0..3 {
                     let a = Fixed::from_int(k * 2) * Fixed::PI / 3;
-                    let nx = (ARENA_W * Fixed::HALF + Fixed::cos_rad(a) * Fixed::from_int(260))
-                        .clamp(Fixed::from_int(80), ARENA_W - Fixed::from_int(80));
-                    let ny = (ARENA_H * Fixed::HALF + Fixed::sin_rad(a) * Fixed::from_int(200))
-                        .clamp(Fixed::from_int(80), ARENA_H - Fixed::from_int(80));
+                    let nx = (rcx + Fixed::cos_rad(a) * Fixed::from_int(220))
+                        .clamp(rx0 + pad, rx0 + rw - pad);
+                    let ny = (rcy + Fixed::sin_rad(a) * Fixed::from_int(170))
+                        .clamp(ry0 + pad, ry0 + rh - pad);
                     self.spawn_boss_node(BossNode {
                         active: true,
                         kind: BossNodeKind::AlarmNode,
@@ -477,13 +498,13 @@ impl Sim {
             }
             (EnemyId::Butcher, 1) => {
                 // Erect 4 3D office support pillars for Butcher dash-crash counterplay!
-                let offsets = [(-220, -150), (220, -150), (-220, 150), (220, 150)];
+                let offsets = [(-200, -140), (200, -140), (-200, 140), (200, 140)];
                 for (ox, oy) in offsets {
                     self.spawn_boss_node(BossNode {
                         active: true,
                         kind: BossNodeKind::SupportPillar,
-                        x: ARENA_W * Fixed::HALF + Fixed::from_int(ox),
-                        y: ARENA_H * Fixed::HALF + Fixed::from_int(oy),
+                        x: (rcx + Fixed::from_int(ox)).clamp(rx0 + pad, rx0 + rw - pad),
+                        y: (rcy + Fixed::from_int(oy)).clamp(ry0 + pad, ry0 + rh - pad),
                         radius: Fixed::from_int(30),
                         hp: Fixed::from_int(999),
                         max_hp: Fixed::from_int(999),
@@ -494,8 +515,8 @@ impl Sim {
             }
             (EnemyId::ScopeCreep, 1) => {
                 // Drop a glowing Golden P0 Urgent Sticky Note!
-                let gx = (bx + Fixed::from_int(180)).min(ARENA_W - Fixed::from_int(120));
-                let gy = (by + Fixed::from_int(90)).min(ARENA_H - Fixed::from_int(120));
+                let gx = (bx + Fixed::from_int(160)).clamp(rx0 + pad, rx0 + rw - pad);
+                let gy = (by + Fixed::from_int(80)).clamp(ry0 + pad, ry0 + rh - pad);
                 self.spawn_boss_node(BossNode {
                     active: true,
                     kind: BossNodeKind::GoldStickyNote,
@@ -510,9 +531,8 @@ impl Sim {
             }
             (EnemyId::TheBurnout, 1) => {
                 // Spawn Cryo Cooler counterplay object!
-                let cx = (ARENA_W * Fixed::HALF + Fixed::from_int(200))
-                    .min(ARENA_W - Fixed::from_int(120));
-                let cy = ARENA_H * Fixed::HALF;
+                let cx = (rcx + Fixed::from_int(180)).clamp(rx0 + pad, rx0 + rw - pad);
+                let cy = rcy;
                 self.spawn_boss_node(BossNode {
                     active: true,
                     kind: BossNodeKind::CryoCooler,
@@ -571,8 +591,8 @@ impl Sim {
                 self.spawn_boss_node(BossNode {
                     active: true,
                     kind: BossNodeKind::PayRaisePack,
-                    x: ARENA_W * Fixed::HALF,
-                    y: ARENA_H * Fixed::HALF,
+                    x: rcx,
+                    y: rcy,
                     radius: Fixed::from_int(26),
                     hp: Fixed::ONE,
                     max_hp: Fixed::ONE,
@@ -591,7 +611,9 @@ impl Sim {
         let hp = Fixed::from_int(1250) * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
         let uid = self.next_uid;
         self.next_uid += 1;
-        let tx = (bx + Fixed::from_int(140)).min(ARENA_W - Fixed::from_int(80));
+        let (rx0, _, rw, _) = self.boss_arena_rect();
+        let tx = (bx + Fixed::from_int(140))
+            .clamp(rx0 + Fixed::from_int(60), rx0 + rw - Fixed::from_int(60));
         self.enemies.push(Enemy {
             uid,
             kind: EnemyId::MergeHell,
@@ -628,12 +650,14 @@ impl Sim {
     }
 
     fn spawn_golem_boulders(&mut self, bx: Fixed, by: Fixed) {
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let pad = Fixed::from_int(80);
         for k in 0..3 {
             let a = Fixed::from_int(k * 2) * Fixed::PI / 3 + Fixed::from_ratio(1, 2);
-            let rx = (bx + Fixed::cos_rad(a) * Fixed::from_int(190))
-                .clamp(Fixed::from_int(110), ARENA_W - Fixed::from_int(110));
-            let ry = (by + Fixed::sin_rad(a) * Fixed::from_int(160))
-                .clamp(Fixed::from_int(110), ARENA_H - Fixed::from_int(110));
+            let rx =
+                (bx + Fixed::cos_rad(a) * Fixed::from_int(180)).clamp(rx0 + pad, rx0 + rw - pad);
+            let ry =
+                (by + Fixed::sin_rad(a) * Fixed::from_int(150)).clamp(ry0 + pad, ry0 + rh - pad);
             self.spawn_boss_node(BossNode {
                 active: true,
                 kind: BossNodeKind::StonePillar,
@@ -665,16 +689,17 @@ impl Sim {
     }
 
     fn spawn_server_racks(&mut self) {
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
         let spots = [
             (
-                ARENA_W * Fixed::from_ratio(1, 4),
-                ARENA_H * Fixed::from_ratio(3, 10),
+                rx0 + rw * Fixed::from_ratio(1, 4),
+                ry0 + rh * Fixed::from_ratio(3, 10),
             ),
             (
-                ARENA_W * Fixed::from_ratio(3, 4),
-                ARENA_H * Fixed::from_ratio(3, 10),
+                rx0 + rw * Fixed::from_ratio(3, 4),
+                ry0 + rh * Fixed::from_ratio(3, 10),
             ),
-            (ARENA_W * Fixed::HALF, ARENA_H * Fixed::from_ratio(3, 4)),
+            (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::from_ratio(3, 4)),
         ];
         for (rx, ry) in spots {
             self.spawn_boss_node(BossNode {
@@ -692,8 +717,9 @@ impl Sim {
     }
 
     fn spawn_bill_drone(&mut self, bx: Fixed, by: Fixed) {
-        let dx = (bx + Fixed::from_int(110)).min(ARENA_W - Fixed::from_int(80));
-        let dy = (by - Fixed::from_int(70)).max(Fixed::from_int(80));
+        let (bw, bh) = self.world_bounds();
+        let dx = (bx + Fixed::from_int(110)).clamp(Fixed::from_int(80), bw - Fixed::from_int(80));
+        let dy = (by - Fixed::from_int(70)).clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
         self.spawn_boss_node(BossNode {
             active: true,
             kind: BossNodeKind::BillDrone,
@@ -941,16 +967,19 @@ impl Sim {
                 }
                 self.spawn_bill_drone(bx, by);
             } else {
+                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+                let pad = Fixed::from_int(80);
                 match kind {
                     EnemyId::TheDeadline => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(6);
                         // Refresh 1 Approval Safe Zone near arena center.
-                        let ax = (ARENA_W * Fixed::HALF
-                            + self.rng.range(Fixed::from_int(-260), Fixed::from_int(260)))
-                        .clamp(Fixed::from_int(120), ARENA_W - Fixed::from_int(120));
-                        let ay = (ARENA_H * Fixed::HALF
-                            + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
-                        .clamp(Fixed::from_int(120), ARENA_H - Fixed::from_int(120));
+                        let ax = (rcx
+                            + self.rng.range(Fixed::from_int(-220), Fixed::from_int(220)))
+                        .clamp(rx0 + pad, rx0 + rw - pad);
+                        let ay = (rcy
+                            + self.rng.range(Fixed::from_int(-150), Fixed::from_int(150)))
+                        .clamp(ry0 + pad, ry0 + rh - pad);
                         self.spawn_boss_node(BossNode {
                             active: true,
                             kind: BossNodeKind::ApprovalZone,
@@ -965,10 +994,10 @@ impl Sim {
                     }
                     EnemyId::ScopeCreep => {
                         self.boss_arena.gimmick_timer = Fixed::from_ratio(9, 2);
-                        let nx = (bx + self.rng.range(Fixed::from_int(-200), Fixed::from_int(200)))
-                            .clamp(Fixed::from_int(90), ARENA_W - Fixed::from_int(90));
-                        let ny = (by + self.rng.range(Fixed::from_int(-160), Fixed::from_int(160)))
-                            .clamp(Fixed::from_int(90), ARENA_H - Fixed::from_int(90));
+                        let nx = (bx + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
+                            .clamp(rx0 + pad, rx0 + rw - pad);
+                        let ny = (by + self.rng.range(Fixed::from_int(-140), Fixed::from_int(140)))
+                            .clamp(ry0 + pad, ry0 + rh - pad);
                         self.spawn_boss_node(BossNode {
                             active: true,
                             kind: BossNodeKind::StickyNote,
@@ -983,10 +1012,10 @@ impl Sim {
                     }
                     EnemyId::Brood => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(7);
-                        let ex = (bx + self.rng.range(Fixed::from_int(-220), Fixed::from_int(220)))
-                            .clamp(Fixed::from_int(90), ARENA_W - Fixed::from_int(90));
-                        let ey = (by + self.rng.range(Fixed::from_int(-170), Fixed::from_int(170)))
-                            .clamp(Fixed::from_int(90), ARENA_H - Fixed::from_int(90));
+                        let ex = (bx + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
+                            .clamp(rx0 + pad, rx0 + rw - pad);
+                        let ey = (by + self.rng.range(Fixed::from_int(-140), Fixed::from_int(140)))
+                            .clamp(ry0 + pad, ry0 + rh - pad);
                         self.spawn_boss_node(BossNode {
                             active: true,
                             kind: BossNodeKind::BugEgg,
@@ -1011,8 +1040,8 @@ impl Sim {
                             self.spawn_boss_node(BossNode {
                                 active: true,
                                 kind: BossNodeKind::CoolZone,
-                                x: (bx + Fixed::from_int(140)).min(ARENA_W - Fixed::from_int(100)),
-                                y: by,
+                                x: (bx + Fixed::from_int(130)).clamp(rx0 + pad, rx0 + rw - pad),
+                                y: by.clamp(ry0 + pad, ry0 + rh - pad),
                                 radius: Fixed::from_int(68),
                                 hp: Fixed::ONE,
                                 max_hp: Fixed::ONE,
@@ -1050,12 +1079,12 @@ impl Sim {
                     }
                     EnemyId::Tyrant if phase >= 2 => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(8);
-                        let ax = (ARENA_W * Fixed::HALF
-                            + self.rng.range(Fixed::from_int(-220), Fixed::from_int(220)))
-                        .clamp(Fixed::from_int(120), ARENA_W - Fixed::from_int(120));
-                        let ay = (ARENA_H * Fixed::HALF
-                            + self.rng.range(Fixed::from_int(-150), Fixed::from_int(150)))
-                        .clamp(Fixed::from_int(120), ARENA_H - Fixed::from_int(120));
+                        let ax = (rcx
+                            + self.rng.range(Fixed::from_int(-200), Fixed::from_int(200)))
+                        .clamp(rx0 + pad, rx0 + rw - pad);
+                        let ay = (rcy
+                            + self.rng.range(Fixed::from_int(-140), Fixed::from_int(140)))
+                        .clamp(ry0 + pad, ry0 + rh - pad);
                         self.spawn_boss_node(BossNode {
                             active: true,
                             kind: BossNodeKind::PayRaisePack,
@@ -1102,14 +1131,15 @@ impl Sim {
                 BossNodeKind::CoolZone => {
                     if phase >= 1 {
                         // Orbit Boss at 140u in P2+!
+                        let (bw, bh) = self.world_bounds();
                         self.boss_arena.nodes[ni].aux += Fixed::from_ratio(9, 10) * dt;
                         let a = self.boss_arena.nodes[ni].aux;
                         self.boss_arena.nodes[ni].x = (bx
                             + Fixed::cos_rad(a) * Fixed::from_int(140))
-                        .clamp(Fixed::from_int(60), ARENA_W - Fixed::from_int(60));
+                        .clamp(Fixed::from_int(60), bw - Fixed::from_int(60));
                         self.boss_arena.nodes[ni].y = (by
                             + Fixed::sin_rad(a) * Fixed::from_int(140))
-                        .clamp(Fixed::from_int(60), ARENA_H - Fixed::from_int(60));
+                        .clamp(Fixed::from_int(60), bh - Fixed::from_int(60));
                     }
                     if dist(
                         px,
@@ -1250,8 +1280,9 @@ impl Sim {
                 (self.boss_arena.board.fire_flash - dt).max(Fixed::ZERO);
             self.boss_arena.board.warn_timer -= dt;
             if self.boss_arena.board.warn_timer <= Fixed::ZERO {
-                let col = ((px * 4 / ARENA_W).to_int()).clamp(0, 3) as u8;
-                let row = ((py * 3 / ARENA_H).to_int()).clamp(0, 2) as u8;
+                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                let col = (((px - rx0) * 4 / rw.max(Fixed::ONE)).to_int()).clamp(0, 3) as u8;
+                let row = (((py - ry0) * 3 / rh.max(Fixed::ONE)).to_int()).clamp(0, 2) as u8;
                 if (col + row) % 2 == self.boss_arena.board.parity {
                     self.hurt_player(Fixed::from_int(16), px, py);
                 }

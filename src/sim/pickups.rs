@@ -2,7 +2,7 @@
 
 use mirui::types::Fixed;
 
-use super::{ARENA_H, ARENA_W, MAX_PICKUPS, Sim, SimEvent, dist, exp_neg};
+use super::{MAX_PICKUPS, Sim, SimEvent, dist, exp_neg};
 use crate::data::{EnemyId, ItemId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -70,10 +70,11 @@ impl Sim {
             } else {
                 self.pickups[i].magnet = false;
             }
+            let (bw, bh) = self.world_bounds();
             self.pickups[i].x =
-                (self.pickups[i].x + self.pickups[i].vx * dt).clamp(Fixed::ZERO, ARENA_W);
+                (self.pickups[i].x + self.pickups[i].vx * dt).clamp(Fixed::ZERO, bw);
             self.pickups[i].y =
-                (self.pickups[i].y + self.pickups[i].vy * dt).clamp(Fixed::ZERO, ARENA_H);
+                (self.pickups[i].y + self.pickups[i].vy * dt).clamp(Fixed::ZERO, bh);
             let nd = dist(self.pickups[i].x, self.pickups[i].y, px, py);
             if nd < self.player.radius + Fixed::from_int(10) {
                 let kind = self.pickups[i].kind;

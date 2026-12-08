@@ -1073,3 +1073,168 @@ fn all_nine_bosses_have_knockback_immunity_and_survive_phase_entries() {
         }
     }
 }
+
+#[test]
+fn tower_floor_generator_is_deterministic_and_tight_knit_over_100_seeds() {
+    use super::tower::{RoomKind, TOWER_COLS, TOWER_ROWS, TileKind, TowerState};
+
+    for seed in 1u64..=100 {
+        let floor = ((seed % 4) + 1) as u8;
+        let a = TowerState::generate(floor, 0, seed * 0x9E37_79B9);
+        let b = TowerState::generate(floor, 0, seed * 0x9E37_79B9);
+        assert_eq!(a.tiles, b.tiles, "seed {seed} must be byte-identical");
+        assert_eq!(a.room_count, 7);
+
+        let mut glass_count = 0usize;
+        let mut vault_door_count = 0usize;
+        let mut cracked_count = 0usize;
+        let mut open_door_count = 0usize;
+        for r in 0..TOWER_ROWS {
+            for c in 0..TOWER_COLS {
+                match a.tile(c, r) {
+                    TileKind::WallGlass => glass_count += 1,
+                    TileKind::DoorVault => vault_door_count += 1,
+                    TileKind::WallCracked => cracked_count += 1,
+                    TileKind::DoorOpen => open_door_count += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(
+            glass_count >= 8,
+            "Atrium-Vault glass partition missing on seed {seed}"
+        );
+        assert!(
+            vault_door_count >= 4,
+            "Vault laser gate missing on seed {seed}"
+        );
+        assert!(
+            cracked_count >= 4,
+            "Secret room cracked wall missing on seed {seed}"
+        );
+        assert!(
+            open_door_count >= 16,
+            "2-tile wide doorways missing on seed {seed}"
+        );
+
+        // Atrium center must be walkable and inside RoomKind::Atrium.
+        let (ax, ay) = a.rooms[0].center_world();
+        let (ac, ar) = TowerState::world_to_tile(ax, ay);
+        assert!(a.tile(ac, ar).walkable());
+        assert_eq!(a.rooms[0].kind, RoomKind::Atrium);
+    }
+}
+
+#[test]
+fn elemental_ground_reactions_and_cross_fusions_trigger_deterministically() {
+    use super::props::{ElementStimulus, SurfaceKind};
+
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    let cx = Fixed::from_int(600);
+    let cy = Fixed::from_int(500);
+
+    // 1. Coffee + Lightning -> 300% shock damage to enemy standing in Coffee!
+    sim.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(100));
+    let uid = sim.spawn_enemy(EnemyId::Chaser, cx + Fixed::from_int(20), cy, false);
+    let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    sim.enemies[idx].hp = Fixed::from_int(200);
+    sim.enemies[idx].max_hp = Fixed::from_int(200);
+    let hp_before = sim.enemies[idx].hp;
+    assert!(sim.react_surface_at(cx, cy, ElementStimulus::Lightning, Fixed::from_int(20)));
+    assert!(
+        sim.enemies[idx].hp <= hp_before - Fixed::from_int(60),
+        "Coffee+Lightning must deal >= 300% (60) shock damage"
+    );
+
+    // 2. Oil + Fire -> BurningOil!
+    let ox = Fixed::from_int(900);
+    sim.spawn_surface(SurfaceKind::Oil, ox, cy, Fixed::from_int(90));
+    assert!(sim.react_surface_at(ox, cy, ElementStimulus::Fire, Fixed::from_int(15)));
+    assert!(
+        sim.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::BurningOil)
+    );
+
+    // 3. Coffee + Cryo -> IcedAmericano!
+    let ix = Fixed::from_int(300);
+    sim.spawn_surface(SurfaceKind::Coffee, ix, cy, Fixed::from_int(90));
+    sim.spawn_surface(SurfaceKind::Cryo, ix, cy, Fixed::from_int(90));
+    assert!(
+        sim.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::IcedAmericano)
+    );
+
+    // 4. Cryo + Fire -> SteamMist!
+    let sx = Fixed::from_int(1150);
+    sim.spawn_surface(SurfaceKind::Cryo, sx, cy, Fixed::from_int(90));
+    assert!(sim.react_surface_at(sx, cy, ElementStimulus::Fire, Fixed::from_int(12)));
+    assert!(
+        sim.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::SteamMist)
+    );
+}
+
+#[test]
+fn tower_natural_wall_breach_vault_three_paths_and_pedestal_pickup() {
+    use super::tower::{RunMode, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+
+    // Path A: Pay coins & Path B: +15% Debt
+    let mut sim_a = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    assert!(sim_a.tower.active);
+    sim_a.player.materials = 500;
+    assert!(sim_a.open_vault_pay());
+    assert!(sim_a.tower.vault_unlocked);
+
+    let mut sim_b = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let debt_before = sim_b.debt.pct;
+    assert!(sim_b.open_vault_debt());
+    assert!(sim_b.tower.vault_unlocked);
+    assert_eq!(sim_b.debt.pct, debt_before + 15);
+
+    // Path C: Blast DoorVault -> unlocks + starts 10s Security Lockdown!
+    let mut sim_c = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let mut vault_xy = None;
+    let mut cracked_xy = None;
+    for r in 0..TOWER_ROWS {
+        for c in 0..TOWER_COLS {
+            let wx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+            let wy = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
+            if sim_c.tower.tile(c, r) == TileKind::DoorVault && vault_xy.is_none() {
+                vault_xy = Some((wx, wy));
+            }
+            if sim_c.tower.tile(c, r) == TileKind::WallCracked && cracked_xy.is_none() {
+                cracked_xy = Some((wx, wy));
+            }
+        }
+    }
+    let (vx, vy) = vault_xy.expect("vault door tile");
+    assert!(sim_c.damage_tower_wall(vx, vy, Fixed::from_int(60), Fixed::from_int(60), true));
+    assert!(sim_c.tower.vault_unlocked);
+    assert!(sim_c.tower.vault_lockdown_timer >= Fixed::from_int(9));
+
+    // Natural bomb-free breach of WallCracked reveals Secret Room!
+    let (cx, cy) = cracked_xy.expect("cracked secret wall tile");
+    assert!(sim_c.damage_tower_wall(cx, cy, Fixed::from_int(60), Fixed::from_int(60), true));
+    assert!(sim_c.tower.secret_breached);
+
+    // 3D Pedestal pickup on Force Ship Tech Debt!
+    let ped = sim_c
+        .world_props
+        .pedestals
+        .iter()
+        .copied()
+        .find(|p| p.active && p.price > 0)
+        .expect("atrium shop pedestal");
+    sim_c.player.x = ped.x;
+    sim_c.player.y = ped.y;
+    sim_c.player.materials = 0;
+    let debt_pre = sim_c.debt.pct;
+    assert!(sim_c.interact_nearest_pedestal(true));
+    assert!(sim_c.debt.pct > debt_pre);
+}

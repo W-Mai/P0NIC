@@ -1,0 +1,816 @@
+//! 3D destructible office props (128-slot fixed pool), three-element ground
+//! surface reactions (32-slot fixed pool), and glowing 3D artifact pedestals
+//! (16-slot fixed pool). Pure fixed-point, zero heap allocation.
+
+use mirui::types::Fixed;
+
+use super::enemies::AiState;
+use super::projectiles::{ProjStyle, Projectile};
+use super::shop::{OfferKind, debt_cost_for_tier, offer_effective_tier};
+use super::synergy::AstFlags;
+use super::{MAX_PROJECTILES, Sim, SimEvent, dist};
+use crate::data::{
+    ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag, WeaponId,
+};
+
+pub const MAX_PROPS: usize = 128;
+pub const MAX_PATCHES: usize = 32;
+pub const MAX_PEDESTALS: usize = 16;
+
+/// Destructible / interactive 3D world props.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PropKind {
+    #[default]
+    CubicleDesk = 0,
+    LootServerBlue = 1,
+    ExplosiveBattery = 2,
+    CoffeeMachine = 3,
+    OilDrum = 4,
+    CryoTank = 5,
+    StonePillar = 6,
+    VendingShredder = 7,
+    Shopkeeper = 8,
+    GlitchRift = 9,
+    ElevatorPortal = 10,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Prop {
+    pub active: bool,
+    pub kind: PropKind,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub radius: Fixed,
+    pub hp: Fixed,
+    pub max_hp: Fixed,
+    /// Fuse countdown for ExplosiveBattery, or hit counter for Shopkeeper robbery easter egg.
+    pub timer: Fixed,
+    pub room_id: u8,
+    pub hits: u8,
+}
+
+impl Prop {
+    pub const fn blocks_actor(self) -> bool {
+        self.active
+            && matches!(
+                self.kind,
+                PropKind::CubicleDesk
+                    | PropKind::LootServerBlue
+                    | PropKind::ExplosiveBattery
+                    | PropKind::CoffeeMachine
+                    | PropKind::OilDrum
+                    | PropKind::CryoTank
+                    | PropKind::StonePillar
+                    | PropKind::VendingShredder
+            )
+    }
+
+    pub const fn destructible(self) -> bool {
+        self.active
+            && matches!(
+                self.kind,
+                PropKind::CubicleDesk
+                    | PropKind::LootServerBlue
+                    | PropKind::ExplosiveBattery
+                    | PropKind::CoffeeMachine
+                    | PropKind::OilDrum
+                    | PropKind::CryoTank
+                    | PropKind::StonePillar
+                    | PropKind::VendingShredder
+                    | PropKind::Shopkeeper
+            )
+    }
+}
+
+/// Three primary elements + three cross-element reactions on the ground.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum SurfaceKind {
+    #[default]
+    Coffee = 0,
+    Oil = 1,
+    Cryo = 2,
+    BurningOil = 3,
+    SteamMist = 4,
+    IcedAmericano = 5,
+}
+
+/// Element stimulus applied to ground surfaces when attacks hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElementStimulus {
+    Lightning,
+    Fire,
+    Cryo,
+    PhysicalCrit,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SurfacePatch {
+    pub active: bool,
+    pub kind: SurfaceKind,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub radius: Fixed,
+    pub life: Fixed,
+    pub max_life: Fixed,
+    pub shock_flash: Fixed,
+    pub tick_cd: Fixed,
+}
+
+/// Glowing 3D world pedestal displaying a Weapon, RuleBreaker Item, Middleware, or Active Artifact.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pedestal {
+    pub active: bool,
+    pub kind: OfferKind,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub price: i32,
+    pub room_id: u8,
+    pub is_vault: bool,
+    pub is_angel: bool,
+}
+
+impl Default for OfferKind {
+    fn default() -> Self {
+        OfferKind::Item(crate::data::ItemId::LifeStone, 1)
+    }
+}
+
+/// Consolidated zero-alloc world-prop, surface-reaction & pedestal container.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WorldPropsState {
+    pub props: [Prop; MAX_PROPS],
+    pub patches: [SurfacePatch; MAX_PATCHES],
+    pub pedestals: [Pedestal; MAX_PEDESTALS],
+    /// Player standing inside Coffee / Cryo / SteamMist / IcedAmericano buffs.
+    pub player_coffee_haste: bool,
+    pub player_cryo_skate: bool,
+    pub player_steam_dodge: bool,
+    pub player_iced_americano: bool,
+    /// Shop robbery easter egg: attacking the Atrium shopkeeper >= 3 times turns all shop pedestals free!
+    pub shop_robbed: bool,
+}
+
+impl Default for WorldPropsState {
+    fn default() -> Self {
+        Self {
+            props: [Prop::default(); MAX_PROPS],
+            patches: [SurfacePatch::default(); MAX_PATCHES],
+            pedestals: [Pedestal::default(); MAX_PEDESTALS],
+            player_coffee_haste: false,
+            player_cryo_skate: false,
+            player_steam_dodge: false,
+            player_iced_americano: false,
+            shop_robbed: false,
+        }
+    }
+}
+
+impl WorldPropsState {
+    pub fn clear(&mut self) {
+        self.props = [Prop::default(); MAX_PROPS];
+        self.patches = [SurfacePatch::default(); MAX_PATCHES];
+        self.pedestals = [Pedestal::default(); MAX_PEDESTALS];
+        self.player_coffee_haste = false;
+        self.player_cryo_skate = false;
+        self.player_steam_dodge = false;
+        self.player_iced_americano = false;
+    }
+}
+
+impl Sim {
+    /// Spawn a 3D world prop into the 128-slot fixed pool.
+    pub fn spawn_prop(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) -> bool {
+        let Some(slot) = self.world_props.props.iter_mut().find(|p| !p.active) else {
+            return false;
+        };
+        let (hp, radius) = match kind {
+            PropKind::CubicleDesk => (Fixed::from_int(40), Fixed::from_int(26)),
+            PropKind::LootServerBlue => (Fixed::from_int(60), Fixed::from_int(24)),
+            PropKind::ExplosiveBattery => (Fixed::from_int(25), Fixed::from_int(20)),
+            PropKind::CoffeeMachine => (Fixed::from_int(35), Fixed::from_int(20)),
+            PropKind::OilDrum => (Fixed::from_int(35), Fixed::from_int(20)),
+            PropKind::CryoTank => (Fixed::from_int(35), Fixed::from_int(20)),
+            PropKind::StonePillar => (Fixed::from_int(180), Fixed::from_int(30)),
+            PropKind::VendingShredder => (Fixed::from_int(50), Fixed::from_int(24)),
+            PropKind::Shopkeeper => (Fixed::from_int(999), Fixed::from_int(26)),
+            PropKind::GlitchRift | PropKind::ElevatorPortal => {
+                (Fixed::from_int(999), Fixed::from_int(32))
+            }
+        };
+        *slot = Prop {
+            active: true,
+            kind,
+            x,
+            y,
+            radius,
+            hp,
+            max_hp: hp,
+            timer: Fixed::ZERO,
+            room_id,
+            hits: 0,
+        };
+        true
+    }
+
+    /// Spawn a classic-arena wave's scatter of 3~4 interactive office props
+    /// (CoffeeMachine, OilDrum, CryoTank, ExplosiveBattery, LootServerBlue, CubicleDesk).
+    pub(crate) fn spawn_classic_wave_props(&mut self) {
+        self.world_props.clear();
+        let kinds = [
+            PropKind::CoffeeMachine,
+            PropKind::ExplosiveBattery,
+            PropKind::LootServerBlue,
+            PropKind::CryoTank,
+            PropKind::OilDrum,
+            PropKind::CubicleDesk,
+        ];
+        let count = 3 + (self.wave % 2) as usize;
+        for k in 0..count {
+            let pick = (self.rng.below(kinds.len() as u32) as usize + k) % kinds.len();
+            let px = self
+                .rng
+                .range(Fixed::from_int(220), super::ARENA_W - Fixed::from_int(220));
+            let py = self
+                .rng
+                .range(Fixed::from_int(180), super::ARENA_H - Fixed::from_int(180));
+            // Keep center spawn clear so player never gets wedged on wave start.
+            if dist(px, py, self.player.x, self.player.y) < Fixed::from_int(150) {
+                continue;
+            }
+            self.spawn_prop(kinds[pick], px, py, 0);
+        }
+    }
+
+    /// Spawn a glowing 3D artifact pedestal into the 16-slot fixed pool.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_pedestal(
+        &mut self,
+        kind: OfferKind,
+        x: Fixed,
+        y: Fixed,
+        price: i32,
+        room_id: u8,
+        is_vault: bool,
+        is_angel: bool,
+    ) -> bool {
+        let Some(slot) = self.world_props.pedestals.iter_mut().find(|p| !p.active) else {
+            return false;
+        };
+        *slot = Pedestal {
+            active: true,
+            kind,
+            x,
+            y,
+            price,
+            room_id,
+            is_vault,
+            is_angel,
+        };
+        true
+    }
+
+    /// Spawn a ground elemental surface patch (automatically triggers instant
+    /// cross-element fusions like Cryo+Coffee -> IcedAmericano & Fire+Cryo -> SteamMist!).
+    pub fn spawn_surface(&mut self, mut kind: SurfaceKind, x: Fixed, y: Fixed, radius: Fixed) {
+        // Check cross-element fusion with any overlapping existing patch!
+        for p in &mut self.world_props.patches {
+            if !p.active {
+                continue;
+            }
+            if dist(x, y, p.x, p.y) <= radius + p.radius * Fixed::from_ratio(3, 5) {
+                match (p.kind, kind) {
+                    (SurfaceKind::Coffee, SurfaceKind::Cryo)
+                    | (SurfaceKind::Cryo, SurfaceKind::Coffee) => {
+                        p.kind = SurfaceKind::IcedAmericano;
+                        p.life = Fixed::from_int(16);
+                        p.max_life = Fixed::from_int(16);
+                        return;
+                    }
+                    (SurfaceKind::Cryo, SurfaceKind::BurningOil)
+                    | (SurfaceKind::BurningOil, SurfaceKind::Cryo) => {
+                        p.kind = SurfaceKind::SteamMist;
+                        p.life = Fixed::from_int(4);
+                        p.max_life = Fixed::from_int(4);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let life = match kind {
+            SurfaceKind::Coffee => Fixed::from_int(16),
+            SurfaceKind::Oil => Fixed::from_int(18),
+            SurfaceKind::Cryo => Fixed::from_int(14),
+            SurfaceKind::BurningOil => Fixed::from_int(5),
+            SurfaceKind::SteamMist => Fixed::from_int(4),
+            SurfaceKind::IcedAmericano => Fixed::from_int(16),
+        };
+        let slot = self
+            .world_props
+            .patches
+            .iter()
+            .position(|p| !p.active)
+            .unwrap_or(0);
+        // If spawning Oil on BurningOil, ignite immediately.
+        if kind == SurfaceKind::Oil
+            && self.world_props.patches.iter().any(|p| {
+                p.active
+                    && p.kind == SurfaceKind::BurningOil
+                    && dist(x, y, p.x, p.y) <= radius + p.radius
+            })
+        {
+            kind = SurfaceKind::BurningOil;
+        }
+        self.world_props.patches[slot] = SurfacePatch {
+            active: true,
+            kind,
+            x,
+            y,
+            radius,
+            life,
+            max_life: life,
+            shock_flash: Fixed::ZERO,
+            tick_cd: Fixed::ZERO,
+        };
+    }
+
+    /// Trigger elemental ground reactions at `(x, y)` for a combat hit!
+    /// Returns true if a major elemental reaction fired.
+    pub fn react_surface_at(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        stim: ElementStimulus,
+        base_dmg: Fixed,
+    ) -> bool {
+        let mut reacted = false;
+        let mut shock_centers = [(Fixed::ZERO, Fixed::ZERO, Fixed::ZERO); 6];
+        let mut shock_n = 0usize;
+        let mut shatter_xy: Option<(Fixed, Fixed)> = None;
+
+        for p in &mut self.world_props.patches {
+            if !p.active || dist(x, y, p.x, p.y) > p.radius + Fixed::from_int(24) {
+                continue;
+            }
+            match (p.kind, stim) {
+                (SurfaceKind::Coffee, ElementStimulus::Lightning) => {
+                    p.shock_flash = Fixed::from_ratio(3, 5);
+                    if shock_n < shock_centers.len() {
+                        shock_centers[shock_n] = (p.x, p.y, p.radius + Fixed::from_int(40));
+                        shock_n += 1;
+                    }
+                    reacted = true;
+                }
+                (SurfaceKind::Oil, ElementStimulus::Fire) => {
+                    p.kind = SurfaceKind::BurningOil;
+                    p.life = Fixed::from_int(5);
+                    p.max_life = Fixed::from_int(5);
+                    p.tick_cd = Fixed::ZERO;
+                    reacted = true;
+                }
+                (SurfaceKind::Cryo, ElementStimulus::Fire) => {
+                    p.kind = SurfaceKind::SteamMist;
+                    p.life = Fixed::from_int(4);
+                    p.max_life = Fixed::from_int(4);
+                    reacted = true;
+                }
+                (SurfaceKind::Coffee, ElementStimulus::Cryo) => {
+                    p.kind = SurfaceKind::IcedAmericano;
+                    p.life = Fixed::from_int(16);
+                    p.max_life = Fixed::from_int(16);
+                    reacted = true;
+                }
+                (SurfaceKind::Cryo, ElementStimulus::PhysicalCrit) => {
+                    shatter_xy = Some((x, y));
+                    reacted = true;
+                }
+                _ => {}
+            }
+        }
+
+        // Apply 300% High-Voltage Coffee Shock across all triggered coffee puddles!
+        if shock_n > 0 {
+            let shock_dmg = (base_dmg * 3).max(Fixed::from_int(24));
+            for &(cx, cy, reach) in &shock_centers[..shock_n] {
+                for ei in 0..self.enemies.len() {
+                    if !self.enemies[ei].alive || self.enemies[ei].state == AiState::Burrowed {
+                        continue;
+                    }
+                    if dist(cx, cy, self.enemies[ei].x, self.enemies[ei].y)
+                        <= reach + self.enemies[ei].radius
+                    {
+                        self.enemies[ei].chill =
+                            self.enemies[ei].chill.max(Fixed::from_ratio(3, 5));
+                        self.apply_direct_damage(ei, shock_dmg, true, None);
+                    }
+                }
+                self.emit(SimEvent::Chain {
+                    x0: x,
+                    y0: y,
+                    x1: cx,
+                    y1: cy,
+                });
+            }
+        }
+
+        // Apply Cryo Ice-Shatter Burst: 6 piercing ice crystal shards!
+        if let Some((sx, sy)) = shatter_xy {
+            let shard_dmg = (base_dmg * Fixed::from_ratio(3, 5)).max(Fixed::from_int(10));
+            for k in 0..6 {
+                if self.projectiles.len() >= MAX_PROJECTILES {
+                    break;
+                }
+                let a = Fixed::from_int(k) * (Fixed::PI / 3);
+                self.projectiles.push(Projectile {
+                    x: sx,
+                    y: sy,
+                    vx: Fixed::cos_rad(a) * Fixed::from_int(420),
+                    vy: Fixed::sin_rad(a) * Fixed::from_int(420),
+                    radius: Fixed::from_int(5),
+                    damage: shard_dmg,
+                    crit: false,
+                    pierce_left: 2,
+                    life: Fixed::from_ratio(7, 10),
+                    from_player: true,
+                    weapon: None,
+                    style: ProjStyle::IceShard,
+                    explosion: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    chill: Fixed::from_ratio(3, 5),
+                    chain: 0,
+                    last_hit: 0,
+                    hit_count: 0,
+                    len: Fixed::ZERO,
+                    path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                    path_n: 0,
+                    accel: Fixed::ZERO,
+                    sway: Fixed::ZERO,
+                    delay: Fixed::ZERO,
+                    ast: AstFlags::EMPTY,
+                    slot: 0,
+                    recurse_depth: 0,
+                    bounce_left: 0,
+                    orbit_timer: Fixed::ZERO,
+                    orbit_angle: Fixed::ZERO,
+                });
+            }
+        }
+
+        reacted
+    }
+
+    /// Hit any destructible 3D world prop at `(x, y)` with radius `r`.
+    /// Returns `true` if a prop absorbed the hit.
+    pub fn hit_world_prop(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        r: Fixed,
+        dmg: Fixed,
+        breach: bool,
+    ) -> bool {
+        let mut destroyed: Option<(PropKind, Fixed, Fixed, u8)> = None;
+        let mut shop_aggro = false;
+        let mut hit_any = false;
+        let eff_dmg = if breach { dmg * 3 } else { dmg };
+        for prop in &mut self.world_props.props {
+            if !prop.destructible() {
+                continue;
+            }
+            if dist(x, y, prop.x, prop.y) <= r + prop.radius {
+                hit_any = true;
+                if prop.kind == PropKind::Shopkeeper {
+                    prop.hits = prop.hits.saturating_add(1);
+                    if prop.hits >= 3 && !self.world_props.shop_robbed {
+                        prop.active = false;
+                        shop_aggro = true;
+                    }
+                    break;
+                }
+                prop.hp -= eff_dmg;
+                if prop.hp <= Fixed::ZERO {
+                    if prop.kind == PropKind::ExplosiveBattery && prop.timer <= Fixed::ZERO {
+                        // Prime 0.30s dramatic fuse before explosion!
+                        prop.hp = Fixed::ONE;
+                        prop.timer = Fixed::from_ratio(3, 10);
+                    } else {
+                        prop.active = false;
+                        destroyed = Some((prop.kind, prop.x, prop.y, prop.room_id));
+                    }
+                }
+                break;
+            }
+        }
+        if shop_aggro {
+            self.trigger_shop_robbery(x, y);
+        }
+        if let Some((kind, px, py, room_id)) = destroyed {
+            self.on_prop_destroyed(kind, px, py, room_id);
+        }
+        hit_any
+    }
+
+    fn trigger_shop_robbery(&mut self, x: Fixed, y: Fixed) {
+        self.world_props.shop_robbed = true;
+        // Turn every shop pedestal in the atrium FREE!
+        for ped in &mut self.world_props.pedestals {
+            if ped.active && !ped.is_vault {
+                ped.price = 0;
+            }
+        }
+        // Spawn an angry "Legal Director" elite enforcer!
+        self.spawn_enemy(crate::data::EnemyId::Tank, x, y, true);
+        self.add_tech_debt(20, false);
+        self.emit(SimEvent::Explosion {
+            x,
+            y,
+            radius: Fixed::from_int(110),
+        });
+    }
+
+    fn on_prop_destroyed(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) {
+        match kind {
+            PropKind::CubicleDesk => {
+                self.player.materials += 4;
+                // 35% chance smashing an office desk drops a free Cat* CatalogMicro item!
+                if self.rng.chance(Fixed::from_ratio(35, 100)) {
+                    let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
+                    self.grant_item(id, 1);
+                    self.emit(SimEvent::CrateOpened { item: id, tier: 1 });
+                }
+            }
+            PropKind::LootServerBlue => {
+                self.add_shield(Fixed::from_int(16));
+                if self.active.macro_slot.is_none() && self.rng.chance(Fixed::from_ratio(4, 10)) {
+                    let pick = self.rng.below(HotfixMacroId::COUNT as u32) as usize;
+                    self.active.macro_slot = Some(HotfixMacroId::ALL[pick]);
+                }
+            }
+            PropKind::ExplosiveBattery => {
+                self.explode_with_breach(x, y, Fixed::from_int(145), Fixed::from_int(48), None);
+            }
+            PropKind::CoffeeMachine => {
+                self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(120));
+            }
+            PropKind::OilDrum => {
+                self.spawn_surface(SurfaceKind::Oil, x, y, Fixed::from_int(110));
+            }
+            PropKind::CryoTank => {
+                self.spawn_surface(SurfaceKind::Cryo, x, y, Fixed::from_int(120));
+                for e in &mut self.enemies {
+                    if e.alive && dist(x, y, e.x, e.y) <= Fixed::from_int(140) + e.radius {
+                        e.chill = Fixed::from_int(2);
+                    }
+                }
+            }
+            PropKind::VendingShredder => {
+                self.reroll_room_pedestals(room_id);
+            }
+            _ => {}
+        }
+        self.emit(SimEvent::PropDestroyed { kind, x, y });
+    }
+
+    /// Reroll all unpicked 3D pedestals in `room_id` (used by `CtrlZDice` & `VendingShredder`).
+    pub fn reroll_room_pedestals(&mut self, room_id: u8) -> u8 {
+        let mut count = 0u8;
+        for pi in 0..MAX_PEDESTALS {
+            if !self.world_props.pedestals[pi].active {
+                continue;
+            }
+            if room_id != u8::MAX && self.world_props.pedestals[pi].room_id != room_id {
+                continue;
+            }
+            let tier = self.roll_tier().max(2);
+            let new_kind = if self.rng.chance(Fixed::from_ratio(35, 100)) {
+                let m = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                OfferKind::Middleware(m, tier)
+            } else if self.rng.chance(Fixed::from_ratio(15, 100)) {
+                let a =
+                    ActiveArtifactId::ALL[self.rng.below(ActiveArtifactId::COUNT as u32) as usize];
+                OfferKind::ActiveArtifact(a)
+            } else if self.rng.chance(Fixed::from_ratio(45, 100)) {
+                let w = self.meta_pick_weapon();
+                OfferKind::Weapon(w, tier)
+            } else {
+                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                OfferKind::Item(it, tier)
+            };
+            self.world_props.pedestals[pi].kind = new_kind;
+            count = count.saturating_add(1);
+        }
+        count
+    }
+
+    /// Find the nearest active 3D pedestal within interaction radius (`92` world units).
+    pub fn nearest_pedestal(&self) -> Option<usize> {
+        let (px, py) = (self.player.x, self.player.y);
+        let mut best = None;
+        let mut best_d = Fixed::from_int(92);
+        for (i, ped) in self.world_props.pedestals.iter().enumerate() {
+            if !ped.active {
+                continue;
+            }
+            let d = dist(px, py, ped.x, ped.y);
+            if d <= best_d {
+                best_d = d;
+                best = Some(i);
+            }
+        }
+        best
+    }
+
+    /// Pick up or buy the nearest 3D glowing pedestal (supports Force Ship on Tech Debt!).
+    pub fn interact_nearest_pedestal(&mut self, with_debt: bool) -> bool {
+        let Some(idx) = self.nearest_pedestal() else {
+            return false;
+        };
+        let ped = self.world_props.pedestals[idx];
+        if !ped.active {
+            return false;
+        }
+        if ped.price > 0 {
+            if with_debt {
+                if self.debt.pct >= 100 {
+                    return false;
+                }
+            } else if self.player.materials < ped.price {
+                return false;
+            }
+        }
+        let granted = match ped.kind {
+            OfferKind::Weapon(id, tier) => self.grant_weapon(id, tier),
+            OfferKind::Item(id, tier) => {
+                self.grant_item(id, tier);
+                true
+            }
+            OfferKind::Middleware(id, tier) => self.grant_middleware(id, tier),
+            OfferKind::ActiveArtifact(id) => {
+                self.equip_active_artifact(id);
+                true
+            }
+        };
+        if !granted {
+            return false;
+        }
+        if ped.price > 0 {
+            if with_debt {
+                let tier = offer_effective_tier(ped.kind);
+                let dc = debt_cost_for_tier(tier);
+                self.add_tech_debt(dc, true);
+                self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
+            } else {
+                self.player.materials -= ped.price;
+            }
+        }
+        self.world_props.pedestals[idx].active = false;
+        // Angel Pantry choice: picking one Angel pedestal clears the sibling Angel pedestals.
+        if ped.is_angel {
+            for other in &mut self.world_props.pedestals {
+                if other.active && other.is_angel && other.room_id == ped.room_id {
+                    other.active = false;
+                }
+            }
+        }
+        self.emit(SimEvent::PedestalClaimed {
+            x: ped.x,
+            y: ped.y,
+            with_debt,
+        });
+        true
+    }
+
+    /// Tick ExplosiveBattery fuses, P0 Mech dash prop-breaching, and ground
+    /// surface patch timers / BurningOil DoT / player elemental ground buffs.
+    pub(crate) fn update_world_props(&mut self, dt: Fixed) {
+        let (px, py, pr) = (self.player.x, self.player.y, self.player.radius);
+
+        // 1. Tick explosive battery fuses and P0 Mech / Dash breach collisions.
+        let dash_breach = self.dash.timer > Fixed::ZERO
+            && (self.has_transformation(TransformTag::HardwareOps)
+                || self.active.root_mode_timer > Fixed::ZERO);
+        let mut to_explode = [(Fixed::ZERO, Fixed::ZERO, 0u8); 8];
+        let mut exp_n = 0usize;
+        for i in 0..MAX_PROPS {
+            if !self.world_props.props[i].active {
+                continue;
+            }
+            let prop = self.world_props.props[i];
+            if prop.kind == PropKind::ExplosiveBattery && prop.timer > Fixed::ZERO {
+                self.world_props.props[i].timer -= dt;
+                if self.world_props.props[i].timer <= Fixed::ZERO {
+                    self.world_props.props[i].active = false;
+                    if exp_n < to_explode.len() {
+                        to_explode[exp_n] = (prop.x, prop.y, prop.room_id);
+                        exp_n += 1;
+                    }
+                    continue;
+                }
+            }
+            // Push player cleanly around solid props (or smash them if dash_breach!).
+            if prop.blocks_actor() {
+                let d = dist(px, py, prop.x, prop.y);
+                let min_d = pr + prop.radius;
+                if d < min_d {
+                    if dash_breach {
+                        self.world_props.props[i].active = false;
+                        self.on_prop_destroyed(prop.kind, prop.x, prop.y, prop.room_id);
+                    } else if d > Fixed::ZERO {
+                        let push = min_d - d;
+                        self.player.x += (px - prop.x) / d * push;
+                        self.player.y += (py - prop.y) / d * push;
+                    }
+                }
+            }
+        }
+        for &(ex, ey, room_id) in &to_explode[..exp_n] {
+            self.on_prop_destroyed(PropKind::ExplosiveBattery, ex, ey, room_id);
+        }
+
+        // 2. Update ground surface patches & player/enemy standing effects.
+        self.world_props.player_coffee_haste = false;
+        self.world_props.player_cryo_skate = false;
+        self.world_props.player_steam_dodge = false;
+        self.world_props.player_iced_americano = false;
+        let flying = self.has_transformation(TransformTag::MemeCat);
+
+        for pi in 0..MAX_PATCHES {
+            if !self.world_props.patches[pi].active {
+                continue;
+            }
+            self.world_props.patches[pi].life -= dt;
+            self.world_props.patches[pi].shock_flash =
+                (self.world_props.patches[pi].shock_flash - dt).max(Fixed::ZERO);
+            if self.world_props.patches[pi].life <= Fixed::ZERO {
+                self.world_props.patches[pi].active = false;
+                continue;
+            }
+            let patch = self.world_props.patches[pi];
+            if !flying && dist(px, py, patch.x, patch.y) <= patch.radius {
+                match patch.kind {
+                    SurfaceKind::Coffee => self.world_props.player_coffee_haste = true,
+                    SurfaceKind::Cryo => self.world_props.player_cryo_skate = true,
+                    SurfaceKind::SteamMist => self.world_props.player_steam_dodge = true,
+                    SurfaceKind::IcedAmericano => {
+                        self.world_props.player_iced_americano = true;
+                        self.boss_arena.heat_pct =
+                            (self.boss_arena.heat_pct - Fixed::from_int(40) * dt).max(Fixed::ZERO);
+                    }
+                    _ => {}
+                }
+            }
+            // BurningOil ticks damage & burn onto standing enemies; Cryo chills enemies!
+            self.world_props.patches[pi].tick_cd =
+                (self.world_props.patches[pi].tick_cd - dt).max(Fixed::ZERO);
+            if self.world_props.patches[pi].tick_cd <= Fixed::ZERO {
+                self.world_props.patches[pi].tick_cd = Fixed::from_ratio(2, 5);
+                for ei in 0..self.enemies.len() {
+                    if !self.enemies[ei].alive || self.enemies[ei].state == AiState::Burrowed {
+                        continue;
+                    }
+                    if dist(patch.x, patch.y, self.enemies[ei].x, self.enemies[ei].y)
+                        <= patch.radius + self.enemies[ei].radius
+                    {
+                        match patch.kind {
+                            SurfaceKind::BurningOil => {
+                                let burn_dmg = (self.enemies[ei].max_hp
+                                    * Fixed::from_ratio(3, 100))
+                                .max(Fixed::from_int(8));
+                                self.apply_direct_damage(ei, burn_dmg, false, None);
+                                self.enemies[ei].burn = Fixed::from_int(2);
+                                self.enemies[ei].burn_dps = Fixed::from_int(6);
+                            }
+                            SurfaceKind::Cryo => {
+                                self.enemies[ei].chill =
+                                    self.enemies[ei].chill.max(Fixed::from_ratio(3, 2));
+                            }
+                            SurfaceKind::Coffee => {
+                                self.enemies[ei].chill =
+                                    self.enemies[ei].chill.max(Fixed::from_ratio(2, 5));
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Helper: weapon explosion that ALSO breaches cracked walls, glass walls,
+    /// laser vault gates, and nearby destructible props!
+    pub(crate) fn explode_with_breach(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        radius: Fixed,
+        damage: Fixed,
+        weapon: Option<WeaponId>,
+    ) {
+        self.explode(x, y, radius, damage, weapon);
+        self.hit_world_prop(x, y, radius, damage, true);
+        self.damage_tower_wall(x, y, radius, damage, true);
+        self.react_surface_at(x, y, ElementStimulus::Fire, damage);
+    }
+}

@@ -348,12 +348,11 @@ impl Sim {
                     let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
                     let d = dist(px, py, ex, ey);
                     if d <= r + self.enemies[i].radius {
+                        let (bw, bh) = self.world_bounds();
                         let dd = d.max(Fixed::ONE);
                         let push = def.knockback * Fixed::from_ratio(3, 50);
-                        self.enemies[i].x =
-                            (ex + (ex - px) / dd * push).clamp(Fixed::ZERO, super::ARENA_W);
-                        self.enemies[i].y =
-                            (ey + (ey - py) / dd * push).clamp(Fixed::ZERO, super::ARENA_H);
+                        self.enemies[i].x = (ex + (ex - px) / dd * push).clamp(Fixed::ZERO, bw);
+                        self.enemies[i].y = (ey + (ey - py) / dd * push).clamp(Fixed::ZERO, bh);
                         self.enemies[i].chill = def.chill.max(self.enemies[i].chill);
                         self.apply_direct_damage(i, base, false, Some(id));
                     }

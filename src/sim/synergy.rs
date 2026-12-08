@@ -6,7 +6,7 @@ use mirui::types::Fixed;
 
 use super::enemies::AiState;
 use super::projectiles::{ProjStyle, Projectile};
-use super::{ARENA_H, ARENA_W, MAX_PROJECTILES, MAX_WEAPONS, Sim, SimEvent, dist};
+use super::{MAX_PROJECTILES, MAX_WEAPONS, Sim, SimEvent, dist};
 use crate::data::{
     ItemEffect, MiddlewareId, MiddlewareScope, TransformTag, WeaponId, WeaponTag,
     item_transform_tag, weapon_transform_tag,
@@ -619,9 +619,10 @@ impl Sim {
         if absorbed == 0 {
             return false;
         }
+        let (bw, bh) = self.world_bounds();
         let count_fx = Fixed::from_int(i32::from(absorbed));
-        let cx = (sum_x / count_fx).clamp(Fixed::from_int(32), ARENA_W - Fixed::from_int(32));
-        let cy = (sum_y / count_fx).clamp(Fixed::from_int(32), ARENA_H - Fixed::from_int(32));
+        let cx = (sum_x / count_fx).clamp(Fixed::from_int(32), bw - Fixed::from_int(32));
+        let cy = (sum_y / count_fx).clamp(Fixed::from_int(32), bh - Fixed::from_int(32));
         let super_dmg = sum_dmg * 27 / 20;
 
         // Aim slowly toward highest-HP enemy (boss priority).

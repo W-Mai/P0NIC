@@ -184,8 +184,9 @@ impl Sim {
 
     /// Update manual aim world coordinates (used when `aim_mode == Manual`).
     pub fn set_manual_aim(&mut self, wx: Fixed, wy: Fixed) {
-        self.active.manual_aim_x = wx.clamp(Fixed::ZERO, ARENA_W);
-        self.active.manual_aim_y = wy.clamp(Fixed::ZERO, ARENA_H);
+        let (bw, bh) = self.world_bounds();
+        self.active.manual_aim_x = wx.clamp(Fixed::ZERO, bw);
+        self.active.manual_aim_y = wy.clamp(Fixed::ZERO, bh);
     }
 
     /// Equip a chargeable Active Artifact (starts half-charged).
@@ -299,12 +300,14 @@ impl Sim {
         let (px, py) = (self.player.x, self.player.y);
         match id {
             ActiveArtifactId::CtrlZDice => {
-                // Grant a free reroll next shop + drop a lucky supply crate right now!
+                // In-place reroll all live 3D pedestals in the room + free shop reroll + lucky crate!
+                let rerolled = self.reroll_room_pedestals(u8::MAX);
                 self.free_reroll_used = false;
-                if self.pickups.len() < MAX_PICKUPS {
+                if rerolled == 0 && self.pickups.len() < MAX_PICKUPS {
+                    let (bw, _) = self.world_bounds();
                     self.pickups.push(Pickup {
                         x: (px + Fixed::from_int(32))
-                            .clamp(Fixed::from_int(24), ARENA_W - Fixed::from_int(24)),
+                            .clamp(Fixed::from_int(24), bw - Fixed::from_int(24)),
                         y: py,
                         vx: Fixed::ZERO,
                         vy: Fixed::ZERO,
@@ -456,9 +459,10 @@ impl Sim {
                 }
             }
             HotfixMacroId::Chmod777 => {
-                // In Classic mode, spawns a free supply crate + +20 materials.
+                // Unlock all Vault laser gates on the floor + spawn bonus materials / crate!
+                self.unlock_vault_doors();
                 self.player.materials += 20;
-                if self.pickups.len() < MAX_PICKUPS {
+                if !self.tower.active && self.pickups.len() < MAX_PICKUPS {
                     self.pickups.push(Pickup {
                         x: (px + Fixed::from_int(28))
                             .clamp(Fixed::from_int(24), ARENA_W - Fixed::from_int(24)),
@@ -503,14 +507,15 @@ impl Sim {
                 self.active.root_mode_timer = Fixed::from_int(8);
             }
             HotfixMacroId::DockerComposeUp => {
+                let (bw, bh) = self.world_bounds();
                 for (k, turret) in self.active.turrets.iter_mut().enumerate() {
                     let a = Fixed::from_int(k as i32) * (Fixed::PI * 2 / 3);
                     *turret = WorkerTurret {
                         active: true,
                         x: (px + Fixed::cos_rad(a) * Fixed::from_int(62))
-                            .clamp(Fixed::from_int(24), ARENA_W - Fixed::from_int(24)),
+                            .clamp(Fixed::from_int(24), bw - Fixed::from_int(24)),
                         y: (py + Fixed::sin_rad(a) * Fixed::from_int(62))
-                            .clamp(Fixed::from_int(24), ARENA_H - Fixed::from_int(24)),
+                            .clamp(Fixed::from_int(24), bh - Fixed::from_int(24)),
                         timer: Fixed::from_int(20),
                         cooldown: Fixed::from_ratio(1, 5),
                     };

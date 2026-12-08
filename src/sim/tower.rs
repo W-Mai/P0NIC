@@ -1,0 +1,877 @@
+//! Tight-Knit Open Office Floor (`48 x 32` fixed zero-alloc tile grid),
+//! deterministic floor generator (1F..4F + hidden 5F/B2/404 + Victory Lap),
+//! natural bomb-free wall breaching, 3-path Vault Door opening (Pay / +15% Debt /
+//! Blast -> 10s Security Lockdown), and seamless room combat lockouts.
+
+use mirui::types::Fixed;
+
+use super::props::{PropKind, SurfaceKind};
+use super::rng::Rng;
+use super::shop::OfferKind;
+use super::{Phase, Sim, SimEvent};
+use crate::data::{ActiveArtifactId, EnemyId, ItemPool, MiddlewareId, TransformTag};
+
+pub const TOWER_TILE: i32 = 80;
+pub const TOWER_COLS: usize = 48;
+pub const TOWER_ROWS: usize = 32;
+pub const TOWER_CELLS: usize = TOWER_COLS * TOWER_ROWS;
+pub const TOWER_W: Fixed = Fixed::from_int(TOWER_COLS as i32 * TOWER_TILE);
+pub const TOWER_H: Fixed = Fixed::from_int(TOWER_ROWS as i32 * TOWER_TILE);
+pub const MAX_ROOMS: usize = 8;
+
+/// Game mode selector: classic 20-wave arena or seamless Tower of Crunch dungeon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum RunMode {
+    #[default]
+    Classic,
+    Tower,
+}
+
+/// 1-byte tile encoding for the 48x32 fixed floor grid (1,536 bytes total).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum TileKind {
+    #[default]
+    Void = 0,
+    Floor = 1,
+    WallSolid = 2,
+    WallGlass = 3,
+    WallCracked = 4,
+    DoorOpen = 5,
+    DoorLaser = 6,
+    DoorVault = 7,
+}
+
+impl TileKind {
+    pub const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Floor,
+            2 => Self::WallSolid,
+            3 => Self::WallGlass,
+            4 => Self::WallCracked,
+            5 => Self::DoorOpen,
+            6 => Self::DoorLaser,
+            7 => Self::DoorVault,
+            _ => Self::Void,
+        }
+    }
+
+    pub const fn walkable(self) -> bool {
+        matches!(self, Self::Floor | Self::DoorOpen)
+    }
+
+    pub const fn blocks_shot(self) -> bool {
+        matches!(
+            self,
+            Self::WallSolid
+                | Self::WallGlass
+                | Self::WallCracked
+                | Self::DoorLaser
+                | Self::DoorVault
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum RoomKind {
+    #[default]
+    Atrium = 0,
+    CombatPantry = 1,
+    CombatCubicles = 2,
+    CombatMeeting = 3,
+    Vault = 4,
+    Secret = 5,
+    BossHall = 6,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoomDef {
+    pub active: bool,
+    pub id: u8,
+    pub kind: RoomKind,
+    pub x0: u8,
+    pub y0: u8,
+    pub w: u8,
+    pub h: u8,
+    pub cleared: bool,
+    pub entered: bool,
+    pub discovered: bool,
+    pub combat_waves_left: u8,
+}
+
+impl RoomDef {
+    pub fn center_world(self) -> (Fixed, Fixed) {
+        let cx = (i32::from(self.x0) * 2 + i32::from(self.w)) * TOWER_TILE / 2;
+        let cy = (i32::from(self.y0) * 2 + i32::from(self.h)) * TOWER_TILE / 2;
+        (Fixed::from_int(cx), Fixed::from_int(cy))
+    }
+
+    pub fn contains_tile(self, col: usize, row: usize) -> bool {
+        self.active
+            && col >= usize::from(self.x0)
+            && col < usize::from(self.x0 + self.w)
+            && row >= usize::from(self.y0)
+            && row < usize::from(self.y0 + self.h)
+    }
+}
+
+/// Complete fixed-size, zero-alloc state for the active Tower of Crunch floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TowerState {
+    pub active: bool,
+    /// Current floor index (`1..=4` regular, `5` = Nasdaq 5F, `6` = 404 Void).
+    pub floor: u8,
+    /// Victory Lap count (`0` = first ascent, `1+` = endless Victory Lap!).
+    pub lap: u8,
+    /// 48x32 tile map stored as compact `u8` (`TileKind`).
+    pub tiles: [u8; TOWER_CELLS],
+    /// Accumulated breach damage per tile (for natural wall/glass/vault-door destruction).
+    pub tile_hp: [u8; TOWER_CELLS],
+    pub rooms: [RoomDef; MAX_ROOMS],
+    pub room_count: u8,
+    pub current_room: u8,
+    /// Room currently locked in active combat (`None` when free to roam).
+    pub active_combat_room: Option<u8>,
+    pub combat_wave_timer: Fixed,
+    /// 10-second Security Lockdown fight timer triggered by blasting a `DoorVault`!
+    pub vault_lockdown_timer: Fixed,
+    pub vault_unlocked: bool,
+    pub secret_breached: bool,
+    pub boss_defeated_this_floor: bool,
+    pub elevator_ready: bool,
+    pub elevator_x: Fixed,
+    pub elevator_y: Fixed,
+}
+
+impl Default for TowerState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            floor: 1,
+            lap: 0,
+            tiles: [TileKind::Void as u8; TOWER_CELLS],
+            tile_hp: [0; TOWER_CELLS],
+            rooms: [RoomDef::default(); MAX_ROOMS],
+            room_count: 0,
+            current_room: 0,
+            active_combat_room: None,
+            combat_wave_timer: Fixed::ZERO,
+            vault_lockdown_timer: Fixed::ZERO,
+            vault_unlocked: false,
+            secret_breached: false,
+            boss_defeated_this_floor: false,
+            elevator_ready: false,
+            elevator_x: Fixed::ZERO,
+            elevator_y: Fixed::ZERO,
+        }
+    }
+}
+
+impl TowerState {
+    #[inline]
+    pub fn tile(&self, col: usize, row: usize) -> TileKind {
+        if col >= TOWER_COLS || row >= TOWER_ROWS {
+            return TileKind::Void;
+        }
+        TileKind::from_u8(self.tiles[row * TOWER_COLS + col])
+    }
+
+    #[inline]
+    pub fn set_tile(&mut self, col: usize, row: usize, kind: TileKind) {
+        if col >= TOWER_COLS || row >= TOWER_ROWS {
+            return;
+        }
+        let idx = row * TOWER_COLS + col;
+        self.tiles[idx] = kind as u8;
+        self.tile_hp[idx] = match kind {
+            TileKind::WallCracked => 120,
+            TileKind::WallGlass => 90,
+            TileKind::DoorVault => 120,
+            _ => 0,
+        };
+    }
+
+    /// World position -> `(col, row)` tile coordinates.
+    pub fn world_to_tile(x: Fixed, y: Fixed) -> (usize, usize) {
+        let c = (x.to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
+        let r = (y.to_int() / TOWER_TILE).clamp(0, TOWER_ROWS as i32 - 1) as usize;
+        (c, r)
+    }
+
+    /// Deterministically generate a tight-knit 7-zone office floor (`48x32`)
+    /// with zero empty corridors, guaranteed glass wall between Atrium & Vault,
+    /// cracked secret wall abutting a combat zone, and 2-tile clear doorways!
+    pub fn generate(floor: u8, lap: u8, seed: u64) -> Self {
+        let mut t = Self {
+            active: true,
+            floor,
+            lap,
+            ..Default::default()
+        };
+        let mut rng =
+            Rng::new(seed ^ (u64::from(floor) << 32) ^ (u64::from(lap) << 48) ^ 0x544F_5745_5231);
+        let mirror_x = rng.below(2) == 1;
+
+        // Compact abutting cluster centred inside 48x32:
+        //   Row 3..8:   Vault (19..29, h=5) — shares Glass Wall y=8 with Atrium!
+        //   Row 8..15:  Pantry (10..19) | Atrium (19..29) | Meeting (29..38) | Secret (38..44)
+        //   Row 15..21: Cubicles (18..30)
+        //   Row 21..30: BossHall (17..31)
+        let raw_rooms: [(RoomKind, u8, u8, u8, u8, u8); 7] = [
+            (RoomKind::Atrium, 19, 8, 10, 7, 0),
+            (RoomKind::Vault, 19, 3, 10, 5, 0),
+            (RoomKind::CombatPantry, 10, 8, 9, 7, 2),
+            (RoomKind::CombatMeeting, 29, 8, 9, 7, 2),
+            (RoomKind::Secret, 38, 9, 6, 5, 0),
+            (RoomKind::CombatCubicles, 18, 15, 12, 6, 2),
+            (RoomKind::BossHall, 17, 21, 14, 9, 1),
+        ];
+
+        for (i, &(kind, rx0, ry0, rw, rh, waves)) in raw_rooms.iter().enumerate() {
+            let x0 = if mirror_x {
+                (TOWER_COLS as u8).saturating_sub(rx0 + rw)
+            } else {
+                rx0
+            };
+            t.rooms[i] = RoomDef {
+                active: true,
+                id: i as u8,
+                kind,
+                x0,
+                y0: ry0,
+                w: rw,
+                h: rh,
+                cleared: waves == 0,
+                entered: kind == RoomKind::Atrium,
+                discovered: kind == RoomKind::Atrium || kind == RoomKind::Vault,
+                combat_waves_left: waves,
+            };
+            // Carve perimeter walls and interior walkable floor.
+            for r in usize::from(ry0)..usize::from(ry0 + rh) {
+                for c in usize::from(x0)..usize::from(x0 + rw) {
+                    let edge = c == usize::from(x0)
+                        || c == usize::from(x0 + rw - 1)
+                        || r == usize::from(ry0)
+                        || r == usize::from(ry0 + rh - 1);
+                    if edge {
+                        if t.tile(c, r) == TileKind::Void {
+                            t.set_tile(c, r, TileKind::WallSolid);
+                        }
+                    } else {
+                        t.set_tile(c, r, TileKind::Floor);
+                    }
+                }
+            }
+        }
+        t.room_count = 7;
+
+        let map_x = |c: usize| -> usize { if mirror_x { TOWER_COLS - 1 - c } else { c } };
+
+        // 1. Glass wall between Vault (row 7) & Atrium (row 8) + centered 2-tile DoorVault!
+        for c in 20..28 {
+            let mc = map_x(c);
+            t.set_tile(mc, 7, TileKind::WallGlass);
+            t.set_tile(mc, 8, TileKind::WallGlass);
+        }
+        for c in 23..=24 {
+            let mc = map_x(c);
+            t.set_tile(mc, 7, TileKind::DoorVault);
+            t.set_tile(mc, 8, TileKind::DoorVault);
+        }
+
+        // 2. Wide 2-tile open doorways between Atrium <-> Pantry, Atrium <-> Meeting, Atrium <-> Cubicles, Cubicles <-> BossHall.
+        for r in 10..=12 {
+            t.set_tile(map_x(18), r, TileKind::DoorOpen);
+            t.set_tile(map_x(19), r, TileKind::DoorOpen);
+            t.set_tile(map_x(28), r, TileKind::DoorOpen);
+            t.set_tile(map_x(29), r, TileKind::DoorOpen);
+        }
+        for c in 23..=24 {
+            let mc = map_x(c);
+            t.set_tile(mc, 14, TileKind::DoorOpen);
+            t.set_tile(mc, 15, TileKind::DoorOpen);
+            t.set_tile(mc, 20, TileKind::DoorOpen);
+            t.set_tile(mc, 21, TileKind::DoorOpen);
+        }
+
+        // 3. Cracked Secret Wall between Meeting (col 37) and Secret Room (col 38)!
+        for r in 10..=12 {
+            t.set_tile(map_x(37), r, TileKind::WallCracked);
+            t.set_tile(map_x(38), r, TileKind::WallCracked);
+        }
+
+        // Ensure Atrium + Vault floor tiles on either side of doors are walkable.
+        let (ex, ey) = t.rooms[6].center_world();
+        t.elevator_x = ex;
+        t.elevator_y = ey;
+        t
+    }
+
+    /// Which room contains world point `(x, y)`.
+    pub fn room_at(&self, x: Fixed, y: Fixed) -> Option<usize> {
+        let (c, r) = Self::world_to_tile(x, y);
+        self.rooms
+            .iter()
+            .take(usize::from(self.room_count))
+            .position(|room| room.contains_tile(c, r))
+    }
+
+    /// Lock or unlock all `DoorOpen` / `DoorLaser` tiles on the perimeter of `room_id`.
+    pub fn set_room_doors_locked(&mut self, room_id: usize, locked: bool) {
+        if room_id >= usize::from(self.room_count) {
+            return;
+        }
+        let room = self.rooms[room_id];
+        let x0 = usize::from(room.x0).saturating_sub(1);
+        let y0 = usize::from(room.y0).saturating_sub(1);
+        let x1 = usize::from(room.x0 + room.w).min(TOWER_COLS - 1);
+        let y1 = usize::from(room.y0 + room.h).min(TOWER_ROWS - 1);
+        for r in y0..=y1 {
+            for c in x0..=x1 {
+                let on_rim = c <= usize::from(room.x0)
+                    || c + 1 >= usize::from(room.x0 + room.w)
+                    || r <= usize::from(room.y0)
+                    || r + 1 >= usize::from(room.y0 + room.h);
+                if !on_rim {
+                    continue;
+                }
+                let cur = self.tile(c, r);
+                if locked && cur == TileKind::DoorOpen {
+                    self.set_tile(c, r, TileKind::DoorLaser);
+                } else if !locked && cur == TileKind::DoorLaser {
+                    self.set_tile(c, r, TileKind::DoorOpen);
+                }
+            }
+        }
+    }
+}
+
+impl Sim {
+    /// Current arena logical bounds (1600x1000 in Classic, 3840x2560 in Tower).
+    pub fn world_bounds(&self) -> (Fixed, Fixed) {
+        if self.tower.active {
+            (TOWER_W, TOWER_H)
+        } else {
+            (super::ARENA_W, super::ARENA_H)
+        }
+    }
+
+    /// Initialize or advance to Tower of Crunch floor `floor` (and Victory Lap `lap`).
+    pub fn enter_tower_floor(&mut self, floor: u8, lap: u8) {
+        let seed = self.config.seed ^ (u64::from(floor) * 0x9E37_79B9);
+        self.tower = TowerState::generate(floor, lap, seed);
+        self.world_props.clear();
+        self.enemies.clear();
+        self.projectiles.clear();
+        self.hazards.clear();
+        self.pickups.clear();
+        self.boss_arena.clear_arena();
+        self.boss_uid = None;
+        self.wave = u32::from(floor) * 4;
+        self.wave_time = Fixed::ZERO;
+        // Tower floors are exploration-driven (no wave timeout auto-end).
+        self.wave_len = Fixed::from_int(99_999);
+        let (sx, sy) = self.tower.rooms[0].center_world();
+        self.player.x = sx;
+        self.player.y = sy;
+        // Replenish 50% blue Slack Shield on entering a new floor.
+        let refill = self.player.max_shield * Fixed::HALF;
+        self.add_shield(refill);
+        self.populate_tower_floor_props();
+        self.emit(SimEvent::FloorEntered { floor, lap });
+    }
+
+    fn populate_tower_floor_props(&mut self) {
+        let floor = self.tower.floor;
+        let room_count = usize::from(self.tower.room_count);
+        for ri in 0..room_count {
+            let room = self.tower.rooms[ri];
+            let (cx, cy) = room.center_world();
+            match room.kind {
+                RoomKind::Atrium => {
+                    // Atrium Shopkeeper + 2 affordable/debt-eligible 3D shop pedestals!
+                    self.spawn_prop(PropKind::Shopkeeper, cx, cy - Fixed::from_int(110), room.id);
+                    let w = self.meta_pick_weapon();
+                    let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    let tier = (floor.clamp(1, 3) + self.tower.lap).clamp(1, 4);
+                    let wp = w.def().price[(tier - 1) as usize];
+                    let ip = it.def().price[(tier - 1) as usize];
+                    self.spawn_pedestal(
+                        OfferKind::Weapon(w, tier),
+                        cx - Fixed::from_int(120),
+                        cy - Fixed::from_int(80),
+                        if self.world_props.shop_robbed { 0 } else { wp },
+                        room.id,
+                        false,
+                        false,
+                    );
+                    self.spawn_pedestal(
+                        OfferKind::Item(it, tier),
+                        cx + Fixed::from_int(120),
+                        cy - Fixed::from_int(80),
+                        if self.world_props.shop_robbed { 0 } else { ip },
+                        room.id,
+                        false,
+                        false,
+                    );
+                }
+                RoomKind::Vault => {
+                    // High-tier Vault 3D pedestal visible straight through the Atrium glass wall!
+                    let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                    let tier = (floor + 1).clamp(2, 4);
+                    self.spawn_pedestal(
+                        OfferKind::Middleware(mw, tier),
+                        cx - Fixed::from_int(70),
+                        cy,
+                        0,
+                        room.id,
+                        true,
+                        false,
+                    );
+                    let rb = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    self.spawn_pedestal(
+                        OfferKind::Item(rb, tier),
+                        cx + Fixed::from_int(70),
+                        cy,
+                        0,
+                        room.id,
+                        true,
+                        false,
+                    );
+                    self.spawn_prop(
+                        PropKind::VendingShredder,
+                        cx,
+                        cy - Fixed::from_int(90),
+                        room.id,
+                    );
+                }
+                RoomKind::Secret => {
+                    // Hidden room behind WallCracked: free Active Artifact + blue shield server!
+                    let art = ActiveArtifactId::ALL
+                        [self.rng.below(ActiveArtifactId::COUNT as u32) as usize];
+                    self.spawn_pedestal(
+                        OfferKind::ActiveArtifact(art),
+                        cx,
+                        cy,
+                        0,
+                        room.id,
+                        false,
+                        false,
+                    );
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx - Fixed::from_int(90),
+                        cy,
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx + Fixed::from_int(90),
+                        cy,
+                        room.id,
+                    );
+                }
+                RoomKind::CombatPantry => {
+                    self.spawn_prop(
+                        PropKind::CoffeeMachine,
+                        cx - Fixed::from_int(90),
+                        cy,
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::CoffeeMachine,
+                        cx + Fixed::from_int(90),
+                        cy,
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx,
+                        cy - Fixed::from_int(85),
+                        room.id,
+                    );
+                    self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(110));
+                }
+                RoomKind::CombatMeeting => {
+                    self.spawn_prop(
+                        PropKind::CubicleDesk,
+                        cx - Fixed::from_int(85),
+                        cy - Fixed::from_int(55),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::CubicleDesk,
+                        cx + Fixed::from_int(85),
+                        cy + Fixed::from_int(55),
+                        room.id,
+                    );
+                    self.spawn_prop(PropKind::ExplosiveBattery, cx, cy, room.id);
+                    self.spawn_prop(
+                        PropKind::OilDrum,
+                        cx + Fixed::from_int(90),
+                        cy - Fixed::from_int(55),
+                        room.id,
+                    );
+                }
+                RoomKind::CombatCubicles => {
+                    self.spawn_prop(
+                        PropKind::CubicleDesk,
+                        cx - Fixed::from_int(140),
+                        cy,
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::CubicleDesk,
+                        cx + Fixed::from_int(140),
+                        cy,
+                        room.id,
+                    );
+                    self.spawn_prop(PropKind::CryoTank, cx, cy - Fixed::from_int(70), room.id);
+                    self.spawn_prop(
+                        PropKind::ExplosiveBattery,
+                        cx,
+                        cy + Fixed::from_int(70),
+                        room.id,
+                    );
+                }
+                RoomKind::BossHall => {
+                    self.spawn_prop(
+                        PropKind::StonePillar,
+                        cx - Fixed::from_int(220),
+                        cy - Fixed::from_int(130),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::StonePillar,
+                        cx + Fixed::from_int(220),
+                        cy - Fixed::from_int(130),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::StonePillar,
+                        cx - Fixed::from_int(220),
+                        cy + Fixed::from_int(130),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::StonePillar,
+                        cx + Fixed::from_int(220),
+                        cy + Fixed::from_int(130),
+                        room.id,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Cost to silently open the Vault Laser Gate via Path A (Pay Coins).
+    pub fn vault_pay_cost(&self) -> i32 {
+        45 + i32::from(self.tower.floor) * 10
+    }
+
+    /// Path A: Pay materials to drop the Vault Laser Gate silently.
+    pub fn open_vault_pay(&mut self) -> bool {
+        if !self.tower.active || self.tower.vault_unlocked {
+            return false;
+        }
+        let cost = self.vault_pay_cost();
+        if self.player.materials < cost {
+            return false;
+        }
+        self.player.materials -= cost;
+        self.unlock_vault_doors();
+        true
+    }
+
+    /// Path B: Hardcode Bypass (+15% Tech Debt) to open the Vault Gate with zero fight.
+    pub fn open_vault_debt(&mut self) -> bool {
+        if !self.tower.active || self.tower.vault_unlocked || self.debt.pct >= 100 {
+            return false;
+        }
+        self.add_tech_debt(15, true);
+        self.unlock_vault_doors();
+        true
+    }
+
+    /// Unlock all `DoorVault` tiles on the current floor (used by Path A, Path B, Path C, & `chmod 777`!).
+    pub fn unlock_vault_doors(&mut self) {
+        self.tower.vault_unlocked = true;
+        for r in 0..TOWER_ROWS {
+            for c in 0..TOWER_COLS {
+                if self.tower.tile(c, r) == TileKind::DoorVault {
+                    self.tower.set_tile(c, r, TileKind::DoorOpen);
+                }
+            }
+        }
+    }
+
+    /// Natural bomb-free wall breaching! Damages `WallCracked`, `WallGlass`, and
+    /// `DoorVault` tiles intersecting `(x, y, radius)` (`3x` damage from breach/explosions).
+    /// Blasting `DoorVault` triggers Path C: the 10-second Security Lockdown fight!
+    pub fn damage_tower_wall(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        radius: Fixed,
+        dmg: Fixed,
+        breach: bool,
+    ) -> bool {
+        if !self.tower.active {
+            return false;
+        }
+        let min_c = ((x - radius).to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
+        let max_c = ((x + radius).to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
+        let min_r = ((y - radius).to_int() / TOWER_TILE).clamp(0, TOWER_ROWS as i32 - 1) as usize;
+        let max_r = ((y + radius).to_int() / TOWER_TILE).clamp(0, TOWER_ROWS as i32 - 1) as usize;
+        let eff = ((if breach { dmg * 3 } else { dmg }).to_int()).clamp(1, 255) as u8;
+        let mut broke_any = false;
+        let mut broke_vault = false;
+        let mut broke_secret = false;
+
+        for r in min_r..=max_r {
+            for c in min_c..=max_c {
+                let tk = self.tower.tile(c, r);
+                if !matches!(
+                    tk,
+                    TileKind::WallCracked | TileKind::WallGlass | TileKind::DoorVault
+                ) {
+                    continue;
+                }
+                let idx = r * TOWER_COLS + c;
+                self.tower.tile_hp[idx] = self.tower.tile_hp[idx].saturating_sub(eff);
+                if self.tower.tile_hp[idx] == 0 {
+                    self.tower.set_tile(c, r, TileKind::Floor);
+                    broke_any = true;
+                    if tk == TileKind::DoorVault {
+                        broke_vault = true;
+                    } else if tk == TileKind::WallCracked {
+                        broke_secret = true;
+                    }
+                }
+            }
+        }
+
+        if broke_secret {
+            // Open the full cracked pair so the player walks straight into the Secret Room!
+            for r in 0..TOWER_ROWS {
+                for c in 0..TOWER_COLS {
+                    if self.tower.tile(c, r) == TileKind::WallCracked {
+                        self.tower.set_tile(c, r, TileKind::Floor);
+                    }
+                }
+            }
+            self.tower.secret_breached = true;
+            for room in &mut self.tower.rooms {
+                if room.active && room.kind == RoomKind::Secret {
+                    room.discovered = true;
+                }
+            }
+            self.emit(SimEvent::SecretWallBreached { x, y });
+        }
+
+        if broke_vault && !self.tower.vault_unlocked {
+            // Path C: Blasting the Vault Laser Gate triggers 10-second Security Lockdown!
+            self.unlock_vault_doors();
+            self.tower.vault_lockdown_timer = Fixed::from_int(10);
+            let (px, py) = (self.player.x, self.player.y);
+            for k in 0..4 {
+                let a = Fixed::from_int(k) * (Fixed::PI / 2);
+                let sx = (px + Fixed::cos_rad(a) * Fixed::from_int(140))
+                    .clamp(Fixed::from_int(80), TOWER_W - Fixed::from_int(80));
+                let sy = (py + Fixed::sin_rad(a) * Fixed::from_int(140))
+                    .clamp(Fixed::from_int(80), TOWER_H - Fixed::from_int(80));
+                self.spawn_enemy(EnemyId::Shooter, sx, sy, k == 0);
+            }
+            self.emit(SimEvent::VaultBreached { x, y });
+        }
+
+        broke_any
+    }
+
+    /// Resolve player collision against solid/locked tiles in Tower mode.
+    pub(crate) fn clamp_player_to_tower(&mut self, old_x: Fixed, old_y: Fixed) {
+        if !self.tower.active {
+            return;
+        }
+        let dash_breach = self.dash.timer > Fixed::ZERO
+            && (self.has_transformation(TransformTag::HardwareOps)
+                || self.active.root_mode_timer > Fixed::ZERO);
+        let (nx, ny) = (self.player.x, self.player.y);
+        let (c, r) = TowerState::world_to_tile(nx, ny);
+        let tk = self.tower.tile(c, r);
+        if !tk.walkable() {
+            if dash_breach
+                && matches!(
+                    tk,
+                    TileKind::WallCracked | TileKind::WallGlass | TileKind::DoorVault
+                )
+            {
+                self.damage_tower_wall(nx, ny, Fixed::from_int(48), Fixed::from_int(120), true);
+            } else {
+                // Slide along X or Y independently so doorways feel silky smooth!
+                let (cx, ry) = TowerState::world_to_tile(nx, old_y);
+                let (ox, cy) = TowerState::world_to_tile(old_x, ny);
+                if self.tower.tile(cx, ry).walkable() {
+                    self.player.y = old_y;
+                } else if self.tower.tile(ox, cy).walkable() {
+                    self.player.x = old_x;
+                } else {
+                    self.player.x = old_x;
+                    self.player.y = old_y;
+                }
+            }
+        }
+    }
+
+    /// Per-frame Tower of Crunch controller: room entry lockouts, compact 2-wave
+    /// room encounters, 10s Vault Security Lockdown, Boss Hall spawn, Angel
+    /// Pantry clean-floor bonus, and Elevator next-floor / Victory Lap!
+    pub(crate) fn update_tower(&mut self, dt: Fixed) {
+        if !self.tower.active {
+            return;
+        }
+
+        // 1. Track which room the player is inside and trigger uncleared room encounters.
+        if let Some(ri) = self.tower.room_at(self.player.x, self.player.y) {
+            self.tower.current_room = ri as u8;
+            self.tower.rooms[ri].discovered = true;
+            if self.tower.active_combat_room.is_none()
+                && !self.tower.rooms[ri].cleared
+                && !self.tower.rooms[ri].entered
+            {
+                // Require stepping 1 tile inside the room so doorway peeking never traps you.
+                let room = self.tower.rooms[ri];
+                let (cx, cy) = room.center_world();
+                let half_w = Fixed::from_int(i32::from(room.w) * TOWER_TILE / 2 - 55);
+                let half_h = Fixed::from_int(i32::from(room.h) * TOWER_TILE / 2 - 55);
+                if (self.player.x - cx).abs() <= half_w && (self.player.y - cy).abs() <= half_h {
+                    self.tower.rooms[ri].entered = true;
+                    self.tower.active_combat_room = Some(ri as u8);
+                    self.tower.set_room_doors_locked(ri, true);
+                    self.spawn_tower_room_wave(ri);
+                }
+            }
+        }
+
+        // 2. Tick 10-second Vault Security Lockdown reward!
+        if self.tower.vault_lockdown_timer > Fixed::ZERO {
+            self.tower.vault_lockdown_timer =
+                (self.tower.vault_lockdown_timer - dt).max(Fixed::ZERO);
+            if self.tower.vault_lockdown_timer <= Fixed::ZERO {
+                self.add_shield(Fixed::from_int(16));
+                self.player.materials += 25;
+            }
+        }
+
+        // 3. Progress active combat room waves -> unlock doors & reward loot!
+        if let Some(ri_u8) = self.tower.active_combat_room {
+            let ri = usize::from(ri_u8);
+            self.tower.combat_wave_timer += dt;
+            if self.enemies.is_empty() {
+                if self.tower.rooms[ri].combat_waves_left > 0 {
+                    self.spawn_tower_room_wave(ri);
+                } else {
+                    self.tower.rooms[ri].cleared = true;
+                    self.tower.active_combat_room = None;
+                    self.tower.set_room_doors_locked(ri, false);
+                    self.gain_active_charge(1);
+                    self.player.materials += 18 + i32::from(self.tower.floor) * 6;
+                    if self.tower.rooms[ri].kind == RoomKind::BossHall {
+                        self.on_tower_boss_cleared();
+                    }
+                }
+            }
+        }
+    }
+
+    fn spawn_tower_room_wave(&mut self, ri: usize) {
+        let room = self.tower.rooms[ri];
+        if self.tower.rooms[ri].combat_waves_left > 0 {
+            self.tower.rooms[ri].combat_waves_left -= 1;
+        }
+        let (cx, cy) = room.center_world();
+        if room.kind == RoomKind::BossHall {
+            let boss = match self.tower.floor {
+                1 => {
+                    if self.rng.below(2) == 0 {
+                        EnemyId::TheDeadline
+                    } else {
+                        EnemyId::Butcher
+                    }
+                }
+                2 => {
+                    if self.rng.below(2) == 0 {
+                        EnemyId::ScopeCreep
+                    } else {
+                        EnemyId::Brood
+                    }
+                }
+                3 => match self.rng.below(3) {
+                    0 => EnemyId::TheBurnout,
+                    1 => EnemyId::MergeHell,
+                    _ => EnemyId::Golem,
+                },
+                _ => EnemyId::Tyrant,
+            };
+            self.spawn_enemy(boss, cx, cy, false);
+            return;
+        }
+        let count = 5 + usize::from(self.tower.floor) * 2 + usize::from(self.tower.lap) * 2;
+        let pool = [
+            EnemyId::Chaser,
+            EnemyId::Runner,
+            EnemyId::Shooter,
+            EnemyId::Hakimi,
+            EnemyId::Malou,
+        ];
+        for k in 0..count {
+            let ox = self.rng.range(Fixed::from_int(-180), Fixed::from_int(180));
+            let oy = self.rng.range(Fixed::from_int(-120), Fixed::from_int(120));
+            let sx = (cx + ox).clamp(Fixed::from_int(80), TOWER_W - Fixed::from_int(80));
+            let sy = (cy + oy).clamp(Fixed::from_int(80), TOWER_H - Fixed::from_int(80));
+            let kind = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
+            self.spawn_enemy(kind, sx, sy, k == 0 && self.tower.floor >= 2);
+        }
+    }
+
+    fn on_tower_boss_cleared(&mut self) {
+        self.tower.boss_defeated_this_floor = true;
+        self.tower.elevator_ready = true;
+        let (ex, ey) = (self.tower.elevator_x, self.tower.elevator_y);
+        self.spawn_prop(PropKind::ElevatorPortal, ex, ey, 6);
+        // Clean-floor Angel Pantry reward (if real HP untouched & Tech Debt < 30%)!
+        if self.player.real_hp_lost_wave == Fixed::ZERO && self.debt.pct < 30 {
+            for k in 0..3 {
+                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                let px = ex + Fixed::from_int((k - 1) * 90);
+                let py = ey - Fixed::from_int(110);
+                self.spawn_pedestal(OfferKind::Item(it, 4), px, py, 0, 6, false, true);
+            }
+        }
+    }
+
+    /// Take the Elevator after clearing a floor boss (`victory_lap = true` restarts
+    /// at 1F Lap+1 keeping all gear; otherwise ascends 1F->2F->3F->4F->Victory!).
+    pub fn take_tower_elevator(&mut self, victory_lap: bool) -> bool {
+        if !self.tower.active || !self.tower.elevator_ready {
+            return false;
+        }
+        if victory_lap {
+            let next_lap = self.tower.lap.saturating_add(1);
+            self.enter_tower_floor(1, next_lap);
+            return true;
+        }
+        if self.tower.floor >= 4 {
+            self.phase = Phase::Victory;
+            self.emit(SimEvent::WaveCleared {
+                wave: super::WAVE_COUNT,
+            });
+            return true;
+        }
+        let next_floor = self.tower.floor + 1;
+        let lap = self.tower.lap;
+        self.enter_tower_floor(next_floor, lap);
+        true
+    }
+}

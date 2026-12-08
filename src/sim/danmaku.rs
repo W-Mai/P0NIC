@@ -7,7 +7,7 @@
 use mirui::types::Fixed;
 
 use super::pickups::{Hazard, HazardKind};
-use super::{ARENA_H, ARENA_W, MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim};
+use super::{MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim};
 use crate::data::{MoveKind, SkyKind, WeaponId};
 
 pub const DANMAKU_CAP: usize = 64;
@@ -388,9 +388,10 @@ impl Sim {
         if self.hazards.len() >= MAX_HAZARDS {
             return;
         }
+        let (bw, bh) = self.world_bounds();
         self.hazards.push(Hazard {
-            x: x.clamp(Fixed::ZERO, ARENA_W),
-            y: y.clamp(Fixed::ZERO, ARENA_H),
+            x: x.clamp(Fixed::ZERO, bw),
+            y: y.clamp(Fixed::ZERO, bh),
             radius,
             delay,
             total: delay,

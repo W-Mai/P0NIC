@@ -5,7 +5,7 @@ use mirui::types::Fixed;
 use super::boss_ai::BossRole;
 use super::pickups::{Hazard, HazardKind};
 use super::projectiles::ProjStyle;
-use super::{ARENA_H, ARENA_W, MAX_ENEMIES, Sim, SimEvent, dist};
+use super::{MAX_ENEMIES, Sim, SimEvent, dist};
 use crate::data::{EnemyBehavior, EnemyId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -343,13 +343,14 @@ impl Sim {
                                 vx = dirx * speed * Fixed::from_ratio(6, 5);
                                 vy = diry * speed * Fixed::from_ratio(6, 5);
                                 if self.enemies[i].state_time >= Fixed::from_ratio(3, 2) {
+                                    let (bw, bh) = self.world_bounds();
                                     let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
                                     self.enemies[i].x = (px
                                         + Fixed::cos_rad(ang) * Fixed::from_int(70))
-                                    .clamp(er, ARENA_W - er);
+                                    .clamp(er, bw - er);
                                     self.enemies[i].y = (py
                                         + Fixed::sin_rad(ang) * Fixed::from_int(70))
-                                    .clamp(er, ARENA_H - er);
+                                    .clamp(er, bh - er);
                                     self.enemies[i].state = AiState::Emerge;
                                     self.enemies[i].state_time = Fixed::ZERO;
                                     vx = Fixed::ZERO;
@@ -559,12 +560,13 @@ impl Sim {
                         vx = dirx * speed;
                         vy = diry * speed;
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
+                            let (bw, bh) = self.world_bounds();
                             for _ in 0..3 {
                                 let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
                                 let sx = (ex + Fixed::cos_rad(ang) * Fixed::from_int(40))
-                                    .clamp(Fixed::from_int(10), ARENA_W - Fixed::from_int(10));
+                                    .clamp(Fixed::from_int(10), bw - Fixed::from_int(10));
                                 let sy = (ey + Fixed::sin_rad(ang) * Fixed::from_int(40))
-                                    .clamp(Fixed::from_int(10), ARENA_H - Fixed::from_int(10));
+                                    .clamp(Fixed::from_int(10), bh - Fixed::from_int(10));
                                 self.spawn_enemy(EnemyId::Swarm, sx, sy, false);
                             }
                             self.enemies[i].attack_cd = Fixed::from_int(3);
@@ -635,12 +637,31 @@ impl Sim {
                 }
             }
 
+            let (bw, bh) = self.world_bounds();
+            let old_ex = self.enemies[i].x;
+            let old_ey = self.enemies[i].y;
             self.enemies[i].vx = vx;
             self.enemies[i].vy = vy;
-            let nx = (self.enemies[i].x + vx * dt).clamp(er, ARENA_W - er);
-            let ny = (self.enemies[i].y + vy * dt).clamp(er, ARENA_H - er);
-            self.enemies[i].x = nx;
-            self.enemies[i].y = ny;
+            let nx = (old_ex + vx * dt).clamp(er, bw - er);
+            let ny = (old_ey + vy * dt).clamp(er, bh - er);
+            if self.tower.active {
+                let (tc, tr) = super::tower::TowerState::world_to_tile(nx, ny);
+                if self.tower.tile(tc, tr).walkable() {
+                    self.enemies[i].x = nx;
+                    self.enemies[i].y = ny;
+                } else {
+                    let (cx, ry) = super::tower::TowerState::world_to_tile(nx, old_ey);
+                    let (ox, cy) = super::tower::TowerState::world_to_tile(old_ex, ny);
+                    if self.tower.tile(cx, ry).walkable() {
+                        self.enemies[i].x = nx;
+                    } else if self.tower.tile(ox, cy).walkable() {
+                        self.enemies[i].y = ny;
+                    }
+                }
+            } else {
+                self.enemies[i].x = nx;
+                self.enemies[i].y = ny;
+            }
             self.enemies[i].facing = Fixed::atan2(diry, dirx);
             if contact && d < er + self.player.radius {
                 let dmg = self.enemy_damage(&self.enemies[i]);
@@ -783,12 +804,13 @@ impl Sim {
                 }
                 self.meta.record_enemy_kill(kind, def.boss);
                 if def.behavior == EnemyBehavior::Splitter && radius > Fixed::from_int(10) {
+                    let (bw, bh) = self.world_bounds();
                     for _ in 0..2 {
                         let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
                         let sx = (x + Fixed::cos_rad(ang) * Fixed::from_int(16))
-                            .clamp(Fixed::from_int(8), ARENA_W - Fixed::from_int(8));
+                            .clamp(Fixed::from_int(8), bw - Fixed::from_int(8));
                         let sy = (y + Fixed::sin_rad(ang) * Fixed::from_int(16))
-                            .clamp(Fixed::from_int(8), ARENA_H - Fixed::from_int(8));
+                            .clamp(Fixed::from_int(8), bh - Fixed::from_int(8));
                         self.spawn_splitter_child(sx, sy);
                     }
                 }

@@ -3,6 +3,7 @@
 use mirui::types::Fixed;
 
 use super::pickups::PickupKind;
+use super::props::PropKind;
 use crate::data::{
     ActiveArtifactId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, TransformTag, WeaponId,
 };
@@ -198,5 +199,32 @@ pub enum SimEvent {
         y: Fixed,
         reward: ItemId,
         defeated_total: u8,
+    },
+    /// A destructible 3D office prop shattered.
+    PropDestroyed {
+        kind: PropKind,
+        x: Fixed,
+        y: Fixed,
+    },
+    /// Player claimed a 3D glowing artifact pedestal (free, paid, or Force Shipped on debt).
+    PedestalClaimed {
+        x: Fixed,
+        y: Fixed,
+        with_debt: bool,
+    },
+    /// Tower of Crunch floor (or Victory Lap) entered.
+    FloorEntered {
+        floor: u8,
+        lap: u8,
+    },
+    /// A cracked secret wall was naturally breached (no bombs required!).
+    SecretWallBreached {
+        x: Fixed,
+        y: Fixed,
+    },
+    /// A locked Vault Laser Gate was blasted open, starting the 10s Security Lockdown!
+    VaultBreached {
+        x: Fixed,
+        y: Fixed,
     },
 }

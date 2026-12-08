@@ -14,11 +14,13 @@ pub mod events;
 pub mod pickups;
 pub mod player;
 pub mod projectiles;
+pub mod props;
 pub mod rng;
 pub mod shop;
 pub mod spawner;
 pub mod stats;
 pub mod synergy;
+pub mod tower;
 pub mod upgrades;
 pub mod weapons;
 
@@ -46,6 +48,10 @@ pub use meta::{MetaState, RunCtx, UNLOCKS_SHOWN, Unlock, Unlocks};
 pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;
 pub use projectiles::{ProjStyle, Projectile};
+pub use props::{
+    ElementStimulus, MAX_PATCHES, MAX_PEDESTALS, MAX_PROPS, Pedestal, Prop, PropKind, SurfaceKind,
+    SurfacePatch, WorldPropsState,
+};
 pub use rng::Rng;
 pub use shop::{Offer, OfferKind};
 pub use stats::Stats;
@@ -53,6 +59,10 @@ pub use synergy::{
     AstFlags, BlackHole, CompiledSlot, MAX_BLACK_HOLES, MAX_POINTER_ARCS, MiddlewareInst,
     OOM_ABSORB_COUNT, OOM_DISASTER_FUSION_CAP, PLAYER_PROJ_FUSION_CAP, PointerArc, RingEntry,
     SignalKind,
+};
+pub use tower::{
+    MAX_ROOMS, RoomDef, RoomKind, RunMode, TOWER_CELLS, TOWER_COLS, TOWER_H, TOWER_ROWS,
+    TOWER_TILE, TOWER_W, TileKind, TowerState,
 };
 pub use upgrades::{UpgradeChoice, UpgradeKind};
 pub use weapons::WeaponInst;
@@ -262,6 +272,12 @@ pub struct Sim {
     pub boss_arena: BossArenaState,
     /// Synced from camera rig: enables 3D On-Site sniper bonus (+30% range, +1 pierce) & 3x Boss antenna stagger.
     pub in_third_person: bool,
+    /// Classic 20-Wave Arena vs seamless Tower of Crunch dungeon.
+    pub mode: RunMode,
+    /// 128-slot 3D destructible props, 32-slot elemental surfaces, and 16-slot glowing pedestals.
+    pub world_props: WorldPropsState,
+    /// 48x32 fixed zero-alloc Tower of Crunch floor grid & room state.
+    pub tower: TowerState,
 }
 
 impl Sim {
@@ -388,12 +404,25 @@ impl Sim {
             extra_shield_bonus: Fixed::ZERO,
             boss_arena: BossArenaState::default(),
             in_third_person: false,
+            mode: RunMode::Classic,
+            world_props: WorldPropsState::default(),
+            tower: TowerState::default(),
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
         sim.player.shield = Fixed::ZERO;
         sim.grant_weapon(config.weapon, 1);
         sim.emit(SimEvent::WaveStarted { wave: 1 });
+        sim
+    }
+
+    /// Create a run explicitly configured for either `RunMode::Classic` or `RunMode::Tower`.
+    pub fn new_with_mode(config: RunConfig, mode: RunMode) -> Self {
+        let mut sim = Self::new(config);
+        sim.mode = mode;
+        if mode == RunMode::Tower {
+            sim.enter_tower_floor(1, 0);
+        }
         sim
     }
 
@@ -416,6 +445,8 @@ impl Sim {
             dt
         };
         self.update_player(dt, input);
+        self.update_world_props(dt);
+        self.update_tower(dt);
         self.update_active(dt);
         self.update_synergy(dt);
         self.meme_tick(dt);
@@ -425,10 +456,16 @@ impl Sim {
         self.update_boss_arena(enemy_dt);
         self.update_hazards(enemy_dt);
         self.update_pickups(dt);
-        self.update_spawner(enemy_dt);
+        if !self.tower.active {
+            self.update_spawner(enemy_dt);
+        }
         self.reap_enemies();
         self.check_player_death();
-        if self.phase == Phase::Arena && !self.cinematic && self.wave_time >= self.wave_len {
+        if self.phase == Phase::Arena
+            && !self.cinematic
+            && !self.tower.active
+            && self.wave_time >= self.wave_len
+        {
             self.end_wave();
         }
     }
@@ -678,6 +715,9 @@ impl Sim {
             amount
         };
         let mut dodge = (Fixed::from_int(self.stat(Stat::Dodge)) / 100).min(DODGE_CAP);
+        if self.world_props.player_steam_dodge {
+            dodge = (dodge + Fixed::from_ratio(25, 100)).min(DODGE_CAP);
+        }
         if self.has_effect(ItemEffect::Hurried)
             && (self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO)
         {
@@ -786,8 +826,12 @@ impl Sim {
     }
 
     fn update_player(&mut self, dt: Fixed, input: MoveInput) {
-        let speed = (BASE_SPEED * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Speed)) / 100))
+        let mut speed = (BASE_SPEED * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Speed)) / 100))
             .max(Fixed::from_int(20));
+        if self.world_props.player_cryo_skate || self.world_props.player_iced_americano {
+            speed = speed * Fixed::from_ratio(5, 4);
+        }
+        let (old_x, old_y) = (self.player.x, self.player.y);
         if self.dash.timer > Fixed::ZERO {
             self.dash.timer = (self.dash.timer - dt).max(Fixed::ZERO);
             let dash_speed = (speed * Fixed::from_ratio(31, 10)).max(Fixed::from_int(460));
@@ -810,10 +854,12 @@ impl Sim {
                 self.player.walk_cycle += speed * dt * Fixed::from_ratio(1, 20);
             }
         }
+        let (bw, bh) = self.world_bounds();
         self.player.x = (self.player.x + self.player.vx * dt)
-            .clamp(self.player.radius, ARENA_W - self.player.radius);
+            .clamp(self.player.radius, bw - self.player.radius);
         self.player.y = (self.player.y + self.player.vy * dt)
-            .clamp(self.player.radius, ARENA_H - self.player.radius);
+            .clamp(self.player.radius, bh - self.player.radius);
+        self.clamp_player_to_tower(old_x, old_y);
         let mut regen = Fixed::from_int(self.stat(Stat::HpRegen)) / 5;
         // 摸鱼 / 躺平: standing still sips tea; overflow HP converts into blue Slack Shield!
         let slack_still = (self.has_effect(ItemEffect::SlackRegen)
@@ -846,6 +892,10 @@ impl Sim {
     ) {
         let r = radius * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Explosion)) / 100);
         self.emit(SimEvent::Explosion { x, y, radius: r });
+        // Natural bomb-free physics: explosions breach nearby props, cracked walls, vault gates & ignite oil!
+        self.hit_world_prop(x, y, r, damage, true);
+        self.damage_tower_wall(x, y, r, damage, true);
+        self.react_surface_at(x, y, ElementStimulus::Fire, damage);
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive {
                 continue;

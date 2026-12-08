@@ -52,9 +52,14 @@ pub fn proj_style(id: WeaponId) -> ProjStyle {
 impl Sim {
     pub(crate) fn update_weapons(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
-        let as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
+        let mut as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
             .max(Fixed::from_ratio(1, 5))
             * self.meme_as_mult();
+        if self.world_props.player_iced_americano {
+            as_mult = as_mult * Fixed::from_ratio(6, 5);
+        } else if self.world_props.player_coffee_haste {
+            as_mult = as_mult * Fixed::from_ratio(112, 100);
+        }
         let range_bonus = Fixed::from_int(self.stat(Stat::Range));
         for slot in 0..self.weapons.len() {
             let rslot = usize::from(self.weapons[slot].ring_slot).min(MAX_WEAPONS - 1);
@@ -236,10 +241,13 @@ impl Sim {
         if thermal_bonus {
             self.ring_thermal_ready[rslot] = Fixed::ZERO;
         }
-        // Melee sweeps also damage shootable Boss Arena Nodes (AlarmNode, StickyNote, BugEgg, CryoCooler, BillDrone).
+        // Melee sweeps also damage shootable Boss Arena Nodes, destructible 3D props, and cracked walls!
         let sweep_x = px + cos * (range * Fixed::HALF);
         let sweep_y = py + sin * (range * Fixed::HALF);
         self.hit_boss_node(sweep_x, sweep_y, range * Fixed::HALF, base);
+        let breach = spec.flags.contains(AstFlags::BREACH_FORCE);
+        self.hit_world_prop(sweep_x, sweep_y, range * Fixed::HALF, base, breach);
+        self.damage_tower_wall(sweep_x, sweep_y, range * Fixed::HALF, base, breach);
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].state == AiState::Burrowed {
                 continue;
@@ -495,11 +503,12 @@ impl Sim {
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
         if knockback > Fixed::ZERO {
+            let (bw, bh) = self.world_bounds();
             let d = dist(from_x, from_y, x, y).max(Fixed::ONE);
             let push =
                 knockback * (Fixed::ONE - kb_resist).max(Fixed::ZERO) * Fixed::from_ratio(3, 50);
-            self.enemies[idx].x = (x + (x - from_x) / d * push).clamp(Fixed::ZERO, super::ARENA_W);
-            self.enemies[idx].y = (y + (y - from_y) / d * push).clamp(Fixed::ZERO, super::ARENA_H);
+            self.enemies[idx].x = (x + (x - from_x) / d * push).clamp(Fixed::ZERO, bw);
+            self.enemies[idx].y = (y + (y - from_y) / d * push).clamp(Fixed::ZERO, bh);
         }
         let burn = burn
             + if self.has_effect(ItemEffect::BurnOnHit) {

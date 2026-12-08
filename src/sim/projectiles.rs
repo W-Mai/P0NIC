@@ -3,8 +3,10 @@
 use mirui::types::Fixed;
 
 use super::enemies::AiState;
+use super::props::{ElementStimulus, SurfaceKind};
 use super::synergy::{AstFlags, SignalKind};
-use super::{ARENA_H, ARENA_W, Sim, SimEvent, dist};
+use super::tower::TowerState;
+use super::{Sim, SimEvent, dist};
 use crate::data::WeaponId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -158,6 +160,7 @@ impl Sim {
                 self.projectiles[i].x += vx2 * dt;
                 self.projectiles[i].y += vy2 * dt;
             }
+            let (bw, bh) = self.world_bounds();
             // Wall bounce for `WALL_BOUNCE` / `MEMORY_LEAK` player shots.
             if self.projectiles[i].from_player && self.projectiles[i].bounce_left > 0 {
                 let mut bounced = false;
@@ -167,10 +170,10 @@ impl Sim {
                     self.projectiles[i].x = Fixed::from_int(16);
                     self.projectiles[i].vx = -self.projectiles[i].vx;
                     bounced = true;
-                } else if self.projectiles[i].x > ARENA_W - Fixed::from_int(16)
+                } else if self.projectiles[i].x > bw - Fixed::from_int(16)
                     && self.projectiles[i].vx > Fixed::ZERO
                 {
-                    self.projectiles[i].x = ARENA_W - Fixed::from_int(16);
+                    self.projectiles[i].x = bw - Fixed::from_int(16);
                     self.projectiles[i].vx = -self.projectiles[i].vx;
                     bounced = true;
                 }
@@ -180,10 +183,10 @@ impl Sim {
                     self.projectiles[i].y = Fixed::from_int(16);
                     self.projectiles[i].vy = -self.projectiles[i].vy;
                     bounced = true;
-                } else if self.projectiles[i].y > ARENA_H - Fixed::from_int(16)
+                } else if self.projectiles[i].y > bh - Fixed::from_int(16)
                     && self.projectiles[i].vy > Fixed::ZERO
                 {
-                    self.projectiles[i].y = ARENA_H - Fixed::from_int(16);
+                    self.projectiles[i].y = bh - Fixed::from_int(16);
                     self.projectiles[i].vy = -self.projectiles[i].vy;
                     bounced = true;
                 }
@@ -213,16 +216,29 @@ impl Sim {
                 self.projectiles[i].radius,
                 self.projectiles[i].life,
             );
+            // Tower tile wall impact & natural bomb-free wall breaching!
+            let hit_tower_wall = if self.tower.active {
+                let (tc, tr) = TowerState::world_to_tile(x, y);
+                self.tower.tile(tc, tr).blocks_shot()
+            } else {
+                false
+            };
             let out = x < -Fixed::from_int(60)
-                || x > ARENA_W + Fixed::from_int(60)
+                || x > bw + Fixed::from_int(60)
                 || y < -Fixed::from_int(60)
-                || y > ARENA_H + Fixed::from_int(60);
-            if life <= Fixed::ZERO || out {
+                || y > bh + Fixed::from_int(60);
+            if life <= Fixed::ZERO || out || hit_tower_wall {
                 let from_player = self.projectiles[i].from_player;
                 let explosion = self.projectiles[i].explosion;
                 let ast = self.projectiles[i].ast;
                 let damage = self.projectiles[i].damage;
                 let weapon = self.projectiles[i].weapon;
+                if hit_tower_wall && from_player {
+                    let breach = explosion > Fixed::ZERO
+                        || ast.contains(AstFlags::BREACH_FORCE)
+                        || ast.contains(AstFlags::OIL_IGNITE);
+                    self.damage_tower_wall(x, y, radius + Fixed::from_int(10), damage, breach);
+                }
                 if from_player && explosion > Fixed::ZERO {
                     self.explode(x, y, explosion, damage * Fixed::from_ratio(3, 5), weapon);
                 }
@@ -245,9 +261,15 @@ impl Sim {
                 let last_hit = self.projectiles[i].last_hit;
                 let ast = self.projectiles[i].ast;
                 let rslot = usize::from(self.projectiles[i].slot);
-                // Player projectiles can destroy shootable Boss Arena Nodes (Alarm, StickyNote, Egg, Cooler, BillDrone).
-                if self.hit_boss_node(x, y, radius, damage) {
-                    if self.projectiles[i].pierce_left == 0 {
+                let breach = explosion > Fixed::ZERO || ast.contains(AstFlags::BREACH_FORCE);
+                // Player projectiles can destroy shootable Boss Arena Nodes & 3D World Props!
+                if self.hit_boss_node(x, y, radius, damage)
+                    || self.hit_world_prop(x, y, radius, damage, breach)
+                {
+                    if explosion > Fixed::ZERO {
+                        self.explode(x, y, explosion, damage * Fixed::from_ratio(3, 5), weapon);
+                        removed = true;
+                    } else if self.projectiles[i].pierce_left == 0 {
                         removed = true;
                     } else {
                         self.projectiles[i].pierce_left -= 1;
@@ -280,11 +302,35 @@ impl Sim {
                             );
                             if crit {
                                 self.on_player_crit(rslot, x, y, damage);
+                                self.react_surface_at(x, y, ElementStimulus::PhysicalCrit, damage);
                             }
                             if ast.contains(AstFlags::COFFEE_SPLASH) {
                                 self.emit_ring_signal(rslot, SignalKind::Wet);
+                                let covered = self.world_props.patches.iter().any(|p| {
+                                    p.active
+                                        && p.kind == SurfaceKind::Coffee
+                                        && dist(x, y, p.x, p.y) < Fixed::from_int(56)
+                                });
+                                if !covered {
+                                    self.spawn_surface(
+                                        SurfaceKind::Coffee,
+                                        x,
+                                        y,
+                                        Fixed::from_int(72),
+                                    );
+                                }
                             } else if ast.contains(AstFlags::OIL_IGNITE) || burn > Fixed::ZERO {
                                 self.emit_ring_signal(rslot, SignalKind::Ignite);
+                                self.react_surface_at(x, y, ElementStimulus::Fire, damage);
+                            }
+                            if chain > 0
+                                || ast.contains(AstFlags::POINTER_ARC)
+                                || self.projectiles[i].style == ProjStyle::Spark
+                            {
+                                self.react_surface_at(x, y, ElementStimulus::Lightning, damage);
+                            }
+                            if chill > Fixed::ZERO || ast.contains(AstFlags::CRYO_FREEZE) {
+                                self.react_surface_at(x, y, ElementStimulus::Cryo, damage);
                             }
                             self.projectiles[i].last_hit = uid;
                             self.projectiles[i].hit_count =
