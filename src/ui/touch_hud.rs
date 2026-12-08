@@ -87,7 +87,7 @@ pub fn paint_virtual_joystick(
     let rect = paint.rect();
     let transform = paint.transform();
     let st = game.input.stick;
-    let compact = rect.w < Fixed::from_int(560);
+    let compact = crate::ui::widgets::is_compact(rect.w);
 
     let (cx, cy, tx, ty, radius, alpha_pct) = if st.active {
         (

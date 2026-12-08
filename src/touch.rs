@@ -103,21 +103,24 @@ pub fn mark_touch_detected() {
 }
 
 /// Whether the current viewport point lies in the combat playfield where the
-/// floating virtual joystick may spawn (left side, clear of top/bottom HUD).
+/// floating virtual joystick may spawn (left side in landscape, wider thumb
+/// reach in portrait, clear of top/bottom HUD).
 pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
-    let compact = vw < Fixed::from_int(560);
-    let top_clear = Fixed::from_int(if compact { 66 } else { 96 });
-    let bottom_clear = Fixed::from_int(if compact { 56 } else { 72 });
-    x < vw * Fixed::from_ratio(55, 100) && y > top_clear && y < vh - bottom_clear
+    let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
+    let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 52 } else { 72 });
+    let x_frac = if vh > vw { 72 } else { 55 };
+    x < vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
 }
 
 /// Whether the point lies in the right-side playfield (clear of HUD buttons)
 /// for third-person swipe camera rotation.
 pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
-    let compact = vw < Fixed::from_int(560);
-    let top_clear = Fixed::from_int(if compact { 66 } else { 96 });
-    let bottom_clear = Fixed::from_int(if compact { 56 } else { 76 });
-    x >= vw * Fixed::from_ratio(55, 100) && y > top_clear && y < vh - bottom_clear
+    let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
+    let top_clear = Fixed::from_int(if compact { 60 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 52 } else { 76 });
+    let x_frac = if vh > vw { 72 } else { 55 };
+    x >= vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
 }
 
 /// Apply one touch sample to `game`. Returns `true` when claimed by the virtual
@@ -144,7 +147,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
 
     let vw = game.input.viewport[0].max(Fixed::from_int(320));
     let vh = game.input.viewport[1].max(Fixed::from_int(180));
-    let compact = vw < Fixed::from_int(560);
+    let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
     let radius = Fixed::from_int(if compact { RADIUS_COMPACT } else { RADIUS_WIDE });
     let margin = Fixed::from_int(if compact {
         EDGE_MARGIN_COMPACT

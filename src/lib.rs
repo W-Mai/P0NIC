@@ -48,6 +48,9 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     storage: Option<StorageHandle>,
 ) -> GameHandle {
+    let (vp_w, vp_h) = app.viewport().logical_size();
+    ui::widgets::publish_viewport_size(vp_w, vp_h);
+
     app.with_theme(theme::arena());
     app.with_default_widgets().with_default_systems();
 

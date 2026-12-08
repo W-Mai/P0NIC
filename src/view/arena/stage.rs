@@ -138,7 +138,7 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         let cine_relax =
             Fixed::ONE - g.fx.cine_w.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_ratio(45, 100);
         let mut zoom_cam = camera::camera(target);
-        zoom_cam.scale = g.fx.rig.zoom().max(Fixed::ONE);
+        zoom_cam.scale = g.fx.rig.zoom().max(Fixed::ONE) * camera::viewport_fov_scale(rect);
         let half = visible_half(zoom_cam, rect);
         let dt_ms = g.last_step_ms.clamp(1, 50);
         g.fx.follow(

@@ -215,9 +215,11 @@ pub fn paint_ground(
         shadow(&mut p, cam, view, x, y, radius);
     }
 
-    // Edge vignette (four non-overlapping aligned bands so corners never double-darken
-    // and SwRenderer hits the SIMD-vectorized axis-aligned fill path).
-    let band = Fixed::from_int(56);
+    // Edge vignette (four non-overlapping aligned bands scaled proportionally
+    // so narrow mobile viewports never get oversized side curtains).
+    let band = (view.w.min(view.h) / Fixed::from_int(14))
+        .clamp(Fixed::from_int(20), Fixed::from_int(56))
+        .floor();
     let vig = Color::rgba(8, 6, 10, 68);
     let vx = view.x.floor();
     let vy = view.y.floor();

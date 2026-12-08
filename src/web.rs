@@ -26,48 +26,41 @@ pub fn start() {
         .and_then(|document| document.get_element_by_id("mirui"))
         .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
         .expect("a <canvas id=\"mirui\"> element");
-    let dpr = web_sys::window()
-        .map(|window| window.device_pixel_ratio() as f32)
-        .unwrap_or(1.0);
-    let logical =
-        crate::ui::widgets::logical_size_for(canvas.client_width(), canvas.client_height(), dpr);
-    // The page reads this back and fits the canvas to the window at the same
-    // shape, so the frame is scaled, not stretched.
-    let _ = canvas.set_attribute(
-        "data-potato-logical",
-        &format!("{}x{}", logical.0, logical.1),
-    );
+    // Leave logical_size unset so WebCanvasSurface tracks the live CSS viewport
+    // every frame — portrait <-> landscape rotations and browser resizes reflow
+    // the UI and arena camera immediately without stale aspect locks.
+    // Publish the live viewport before install() mounts the UI tree so initial
+    // `@width` responsive bindings see short mobile landscape heights on frame 0.
+    let init_w = canvas.client_width().clamp(1, i32::from(u16::MAX)) as u16;
+    let init_h = canvas.client_height().clamp(1, i32::from(u16::MAX)) as u16;
+    crate::ui::widgets::publish_viewport_size(init_w, init_h);
     let surface = WebCanvasSurface::new(canvas.clone());
-    surface.set_logical_size(Some(logical));
     let mut app = App::with_factory(surface, WebCanvasRendererFactory::new());
     // Registered before install, so the restored save reaches the canvas.
     crate::settings::set_render_sink(apply_render_choice);
     let game = crate::install_with_storage(&mut app, crate::save::open_storage());
-    attach_touch_listeners(&canvas, logical, game);
+    attach_touch_listeners(&canvas, game);
     app.prepare_text_layout()
         .expect("prepare text layout capacity");
     app.into_runner().start_animation_frame();
 }
 
-/// Maps a client-space touch point onto the canvas's logical coordinate space.
-fn client_to_logical(
-    canvas: &HtmlCanvasElement,
-    logical: (u16, u16),
-    cx: f64,
-    cy: f64,
-) -> (Fixed, Fixed) {
+/// Maps a client-space touch point onto the canvas's live logical coordinate space.
+fn client_to_logical(canvas: &HtmlCanvasElement, cx: f64, cy: f64) -> (Fixed, Fixed) {
     let rect = canvas.get_bounding_client_rect();
     let w = rect.width().max(1.0);
     let h = rect.height().max(1.0);
-    let lx = ((cx - rect.left()) / w * f64::from(logical.0)) as f32;
-    let ly = ((cy - rect.top()) / h * f64::from(logical.1)) as f32;
+    let lw = f64::from(canvas.client_width().max(1));
+    let lh = f64::from(canvas.client_height().max(1));
+    let lx = ((cx - rect.left()) / w * lw) as f32;
+    let ly = ((cy - rect.top()) / h * lh) as f32;
     (Fixed::from_f32(lx), Fixed::from_f32(ly))
 }
 
 /// Attaches multi-touch listeners on `<canvas id="mirui">` so touch devices
 /// automatically reveal the floating virtual joystick in combat while keeping
 /// menu and HUD taps passing cleanly into mirui.
-fn attach_touch_listeners(canvas: &HtmlCanvasElement, logical: (u16, u16), game: GameHandle) {
+fn attach_touch_listeners(canvas: &HtmlCanvasElement, game: GameHandle) {
     let register = |event_name: &str, phase: TouchPhase| {
         let canvas_cl = canvas.clone();
         let game_cl = game.clone();
@@ -78,12 +71,8 @@ fn attach_touch_listeners(canvas: &HtmlCanvasElement, logical: (u16, u16), game:
                 let Some(t) = list.item(i) else {
                     continue;
                 };
-                let (lx, ly) = client_to_logical(
-                    &canvas_cl,
-                    logical,
-                    f64::from(t.client_x()),
-                    f64::from(t.client_y()),
-                );
+                let (lx, ly) =
+                    client_to_logical(&canvas_cl, f64::from(t.client_x()), f64::from(t.client_y()));
                 if phase == TouchPhase::Down {
                     let claim = game_cl.read(|g| touch::should_capture_combat_touch(g, lx, ly));
                     captured |= claim;

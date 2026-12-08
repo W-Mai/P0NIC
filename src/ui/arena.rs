@@ -129,9 +129,9 @@ pub fn arena(game: model!(Game)) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                padding: Padding::px(HUD_EDGE),
-                row_gap: theme::GAP_SM,
-                column_gap: theme::GAP_SM,
+                padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
+                row_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
+                column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
                 container: true
             ) [IgnoreHitTest] {
                 hud_top (game.clone())
@@ -163,8 +163,15 @@ fn hud_top(game: model!(Game)) -> Entity {
             shrink: 0
         ) [IgnoreHitTest] {
             View (
-                padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-                gap: theme::GAP_LG,
+                padding: @width {
+                    Padding {
+                        top: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                        right: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                        bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                        left: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                    }
+                },
+                column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
                 align: AlignItems::Center
             ) [
                 Surface { skin: Skin::Plate, accent: ColorToken::Primary },
@@ -184,8 +191,15 @@ fn hud_top(game: model!(Game)) -> Entity {
             }
             Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                 View (
-                    padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-                    gap: theme::GAP_LG,
+                    padding: @width {
+                        Padding {
+                            top: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                            right: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                            bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                            left: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                        }
+                    },
+                    column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
                     align: AlignItems::Center
                 ) [
                     Surface { skin: Skin::Plate, accent: ColorToken::Primary },
@@ -194,8 +208,15 @@ fn hud_top(game: model!(Game)) -> Entity {
                 }
                 Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
                     View (
-                        height: @width { pick(width, 24, 28) },
-                        padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+                        height: @width { pick(width, 22, 28) },
+                        padding: @width {
+                            Padding {
+                                top: Dimension::px(0),
+                                right: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                bottom: Dimension::px(0),
+                                left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                            }
+                        },
                         gap: theme::GAP_XS,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
@@ -214,8 +235,15 @@ fn hud_top(game: model!(Game)) -> Entity {
                         }
                     }
                     View (
-                        height: @width { pick(width, 24, 28) },
-                        padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+                        height: @width { pick(width, 22, 28) },
+                        padding: @width {
+                            Padding {
+                                top: Dimension::px(0),
+                                right: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                bottom: Dimension::px(0),
+                                left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                            }
+                        },
                         gap: theme::GAP_XS,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
@@ -244,7 +272,7 @@ fn hud_top(game: model!(Game)) -> Entity {
 #[compose]
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
-        Column (style: METER, width: @width { pick(width, 132, 280) }) [IgnoreHitTest] {
+        Column (style: METER, width: @width { pick(width, 108, 280) }) [IgnoreHitTest] {
             Row (width: Dimension::FULL, align: AlignItems::Center) {
                 Text (
                     style: CAPTION_START,
@@ -301,7 +329,7 @@ fn vitals(game: model!(Game)) -> Entity {
 #[compose]
 fn run_state(game: model!(Game)) -> Entity {
     ui! {
-        Row (gap: theme::GAP_SM, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (column_gap: @width { pick(width, 6, theme::GAP_SM) }, align: AlignItems::Center) [IgnoreHitTest] {
             Column (gap: 0, align: AlignItems::Center) {
                 Text (
                     style: CAPTION,
@@ -310,8 +338,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text: ${ format_args!("{}", game.hud().wave) },
                     capacity: 8
                 )
@@ -324,8 +352,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text: ${
                         format_args!(
                             "{}.{}",
@@ -344,7 +372,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_TITLE))) },
                     text_color: theme::COIN,
                     text: ${ format_args!("{}", game.hud().materials) },
                     capacity: 12
@@ -829,7 +858,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
 fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
-            width: @width { pick(width, 48, 88) },
+            width: @width { pick(width, 42, 88) },
             gap: theme::GAP_XS,
             padding: Padding::px(theme::GAP_XS),
             visible: ${ (slot as u32) < game.weapon_count() }

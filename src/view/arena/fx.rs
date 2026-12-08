@@ -529,7 +529,10 @@ impl Fx {
         let tau = Fixed::PI * 2;
         let ox = mag * Fixed::sin_rad(tau * t) * Fixed::from_ratio(3, 2);
         let oz = mag * Fixed::sin_rad(tau * t * 2 + Fixed::ONE);
-        super::camera::rig_camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz], &self.rig)
+        let mut cam =
+            super::camera::rig_camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz], &self.rig);
+        cam.scale = cam.scale * super::camera::viewport_fov_scale(self.view_rect);
+        cam
     }
 
     /// (centre, life fraction) for keycap press rebounds.

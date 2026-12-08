@@ -536,3 +536,61 @@ fn boss_cine_monotonic_skip_death_focus_and_endings() {
     let decoded = MetaState::decode(&encoded).expect("MetaState v3 decode");
     assert_eq!(decoded.endings, meta.endings);
 }
+
+#[test]
+fn mobile_fov_and_orientation_layout() {
+    use p0nic::ui::widgets::{is_compact, publish_viewport_size};
+    use p0nic::view::arena::camera::{camera, resolution, viewport_fov_scale, visible_half};
+
+    // Desktop 1280x720 keeps exact 1.0 zoom and wide layout.
+    let desktop = Rect::new(0, 0, 1280, 720);
+    assert_eq!(viewport_fov_scale(desktop), Fixed::ONE);
+    publish_viewport_size(1280, 720);
+    assert!(!is_compact(Fixed::from_int(1280)));
+
+    // Mobile landscape 844x390 zooms out smoothly so visible world span matches
+    // desktop, and switches to compact vertical layout despite wide width.
+    let landscape = Rect::new(0, 0, 844, 390);
+    let land_fov = viewport_fov_scale(landscape);
+    assert!(
+        land_fov < Fixed::from_ratio(65, 100) && land_fov >= Fixed::from_ratio(52, 100),
+        "landscape mobile fov should zoom out cleanly: {land_fov:?}"
+    );
+    let mut land_cam = camera([Fixed::ZERO; 3]);
+    land_cam.scale = land_cam.scale * land_fov;
+    let land_half = visible_half(land_cam, landscape);
+    assert!(
+        land_half[0] >= Fixed::from_int(300) && land_half[1] >= Fixed::from_int(180),
+        "landscape mobile visible half too small: {land_half:?}"
+    );
+    publish_viewport_size(844, 390);
+    assert!(
+        is_compact(Fixed::from_int(844)),
+        "844x390 landscape phone must use compact vertical UI"
+    );
+
+    // Mobile portrait 390x844 fits edge-to-edge without overscaling/cropping
+    // and maintains wide horizontal dodge room.
+    let portrait = Rect::new(0, 0, 390, 844);
+    let fit = resolution().fit([390, 844]);
+    let scale = fit.integer_scale().unwrap().get();
+    assert_eq!(scale, 2, "portrait should not jump to 3x overscale");
+    assert!(
+        fit.pixels()[0] * scale <= 392,
+        "portrait fitted width should not crop horizontally: {:?}",
+        fit.pixels()
+    );
+    let port_fov = viewport_fov_scale(portrait);
+    let mut port_cam = camera([Fixed::ZERO; 3]);
+    port_cam.scale = port_cam.scale * port_fov;
+    let port_half = visible_half(port_cam, portrait);
+    assert!(
+        port_half[0] >= Fixed::from_int(160),
+        "portrait visible horizontal half should give dodge room: {port_half:?}"
+    );
+    publish_viewport_size(390, 844);
+    assert!(is_compact(Fixed::from_int(390)));
+
+    // Restore desktop viewport height for sibling tests on the same thread.
+    publish_viewport_size(1280, 720);
+}

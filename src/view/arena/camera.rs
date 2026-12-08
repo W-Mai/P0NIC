@@ -59,13 +59,32 @@ pub struct Threat {
     pub heading: Fixed,
 }
 
-/// Integer pixel-art resolution: a 640×360 frame blitted at 2× into 1280×720.
+/// Integer pixel-art resolution: a 640×360 frame at 2× on 1280×720 desktop,
+/// while square `640×640` limits and low `160×112` minimums prevent portrait
+/// (`390×844`) and landscape (`844×390`) phones from overscaling or cropping.
 pub fn resolution() -> Resolution {
     Resolution::Integer {
-        limit: [NonZeroU16::new(640).unwrap(), NonZeroU16::new(360).unwrap()],
-        minimum: [320, 180],
+        limit: [NonZeroU16::new(640).unwrap(), NonZeroU16::new(640).unwrap()],
+        minimum: [160, 112],
         scale: NonZeroU16::new(2).unwrap(),
     }
+}
+
+/// Adaptive FOV zoom multiplier for small / mobile viewports: returns `1.0` on
+/// desktop (`>= 620×340` fitted frame) and zooms out smoothly down to `0.52×`
+/// on compact portrait/landscape phones so players keep a wide dodgeable view.
+pub fn viewport_fov_scale(viewport: Rect) -> Fixed {
+    if viewport.w <= Fixed::ZERO || viewport.h <= Fixed::ZERO {
+        return Fixed::ONE;
+    }
+    let (_, _, _, pixels) = placement(viewport);
+    let short = i32::from(pixels[0].min(pixels[1])).max(1);
+    let long = i32::from(pixels[0].max(pixels[1])).max(1);
+    let s_ratio = Fixed::from_ratio(short, 340);
+    let l_ratio = Fixed::from_ratio(long, 620);
+    s_ratio
+        .min(l_ratio)
+        .clamp(Fixed::from_ratio(52, 100), Fixed::ONE)
 }
 
 /// Damped spring on a scalar; `value` chases `goal`.

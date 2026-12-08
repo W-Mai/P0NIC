@@ -42,13 +42,34 @@ pub const DIM: Color = theme::SCRIM;
 /// Viewport width below which a screen switches to its compact layout. The
 /// headless tests drive the app at 400x225; desktop windows are far wider.
 pub const COMPACT_WIDTH: i32 = 560;
+/// Viewport height below which a screen also switches to compact layout (e.g.
+/// mobile landscape 844×390 where width is wide but vertical room is short).
+pub const COMPACT_HEIGHT: i32 = 540;
+
+thread_local! {
+    static VIEWPORT_HEIGHT: std::cell::Cell<i32> = const { std::cell::Cell::new(720) };
+}
+
+/// Publish the live logical viewport size so responsive compact checks adapt
+/// immediately to mobile portrait <-> landscape rotations.
+pub fn publish_viewport_size(_width: u16, height: u16) {
+    if height > 0 {
+        VIEWPORT_HEIGHT.with(|h| h.set(i32::from(height)));
+    }
+}
+
+/// `true` while the live viewport is vertically short (landscape phones).
+pub fn viewport_is_short() -> bool {
+    VIEWPORT_HEIGHT.with(|h| h.get() < COMPACT_HEIGHT)
+}
 
 /// Gap between cards in a wrapping grid.
 pub const GRID_GAP: i32 = theme::GAP_SM;
 
-/// `true` while the nearest container is narrower than [`COMPACT_WIDTH`].
+/// `true` while the nearest container is narrower than [`COMPACT_WIDTH`] or
+/// the live viewport is shorter than [`COMPACT_HEIGHT`] (mobile landscape).
 pub fn is_compact(width: Fixed) -> bool {
-    width < Fixed::from_int(COMPACT_WIDTH)
+    width < Fixed::from_int(COMPACT_WIDTH) || viewport_is_short()
 }
 
 /// `compact` on the headless size, `wide` on a desktop viewport.

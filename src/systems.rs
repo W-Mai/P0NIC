@@ -27,6 +27,7 @@ pub fn step_game(
     game.update(|state| {
         if let Some(vp) = viewport.as_deref() {
             let (w, h) = vp.logical_size();
+            crate::ui::widgets::publish_viewport_size(w, h);
             state.input.viewport = [Fixed::from_int(i32::from(w)), Fixed::from_int(i32::from(h))];
         }
         crate::touch::drain_into(state, now);

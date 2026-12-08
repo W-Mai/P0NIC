@@ -16,7 +16,7 @@ use crate::model::{Cine, Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
-use crate::ui::widgets::{CAPTION, LABEL, line_box};
+use crate::ui::widgets::{CAPTION, LABEL, line_box, pick};
 
 /// Bar height as a share of the viewport, in percent.
 const BAR_PCT: i32 = 10;
@@ -209,18 +209,19 @@ pub fn cine(game: model!(Game)) -> Entity {
             Column (
                 visible: ${ matches!(game.cine(), Cine::StoryBeat { .. }) },
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(14)) },
+                top: @width { Dimension::px(pick(width, 64, 96)) },
                 left: 0,
                 width: Dimension::FULL,
+                padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
             ) [IgnoreHitTest] {
                 Column (
-                    width: Dimension::px(520),
-                    padding: (Dimension::px(18), Dimension::px(10)),
+                    width: @width { pick(width, Dimension::FULL, Dimension::px(540)) },
+                    padding: (Dimension::px(12), Dimension::px(8)),
                     align: AlignItems::Center,
-                    row_gap: 4,
-                    column_gap: 4
+                    row_gap: 3,
+                    column_gap: 3
                 ) [
                     Surface { skin: Skin::Panel, accent: ColorToken::Primary },
                 ] on Tap { game.update(|g| { g.skip_cine(); }); } {
@@ -233,8 +234,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                     )
                     Text (
                         style: LABEL,
-                        font_size: theme::TEXT_BODY,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurface,
                         text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
@@ -249,12 +250,13 @@ pub fn cine(game: model!(Game)) -> Entity {
                 top: ${ Dimension::Percent(Fixed::from_int(24)) },
                 left: 0,
                 width: Dimension::FULL,
+                padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
             ) [IgnoreHitTest] {
                 Column (
-                    width: Dimension::px(380),
-                    padding: (Dimension::px(22), Dimension::px(8)),
+                    width: @width { pick(width, Dimension::px(280), Dimension::px(380)) },
+                    padding: (Dimension::px(16), Dimension::px(6)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -263,8 +265,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: theme::TEXT_HEADLINE,
-                        height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Error,
                         text: ${ warn_text(game.cine(), game.lang()) },
                         capacity: 48
@@ -277,14 +279,15 @@ pub fn cine(game: model!(Game)) -> Entity {
             Column (
                 visible: ${ matches!(game.cine(), Cine::BossIntro { .. }) },
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(56)) },
+                top: @width { Dimension::Percent(Fixed::from_int(pick(width, 46, 56))) },
                 left: 0,
                 width: Dimension::FULL,
+                padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
             ) [IgnoreHitTest] {
                 Column (
-                    padding: (Dimension::px(28), Dimension::px(12)),
+                    padding: (Dimension::px(18), Dimension::px(10)),
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
@@ -304,16 +307,16 @@ pub fn cine(game: model!(Game)) -> Entity {
                         }
                     )
                     Text (
-                        font_size: theme::TEXT_DISPLAY,
-                        height: Dimension::px(line_box(theme::TEXT_DISPLAY)),
+                        font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY))) },
                         text_color: ColorToken::OnSurface,
                         text: ${ name_of(game.cine(), game.lang()) },
                         capacity: 48
                     )
                     Text (
                         style: LABEL,
-                        font_size: theme::TEXT_TITLE,
-                        height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
@@ -335,12 +338,13 @@ pub fn cine(game: model!(Game)) -> Entity {
                 top: ${ Dimension::Percent(Fixed::from_int(25)) },
                 left: 0,
                 width: Dimension::FULL,
+                padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
             ) [IgnoreHitTest] {
                 Column (
-                    width: Dimension::px(300),
-                    padding: (Dimension::px(20), Dimension::px(6)),
+                    width: @width { pick(width, Dimension::px(240), Dimension::px(300)) },
+                    padding: (Dimension::px(16), Dimension::px(6)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
@@ -349,8 +353,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: theme::TEXT_HEADLINE,
-                        height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Primary,
                         text: ${ card_name_of(game.cine(), game.lang()) },
                         capacity: 48
