@@ -93,6 +93,7 @@ impl Sim {
                     Fixed::ONE
                 }
         };
+        let (x, y) = self.snap_spawn_to_tower_room(x, y);
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -862,6 +863,7 @@ impl Sim {
         let hp = Fixed::from_int(8)
             * wdef.hp_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 4));
+        let (x, y) = self.snap_spawn_to_tower_room(x, y);
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {

@@ -457,7 +457,14 @@ impl Sim {
     }
 
     pub fn next_wave(&mut self) -> bool {
-        if self.phase != Phase::Shop || self.wave >= WAVE_COUNT {
+        if self.phase != Phase::Shop {
+            return false;
+        }
+        if self.tower.active {
+            self.phase = Phase::Arena;
+            return true;
+        }
+        if self.wave >= WAVE_COUNT {
             return false;
         }
         self.wave += 1;

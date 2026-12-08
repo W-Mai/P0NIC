@@ -485,6 +485,12 @@ impl Sim {
             if dist(x, y, prop.x, prop.y) <= r + prop.radius {
                 hit_any = true;
                 if prop.kind == PropKind::Shopkeeper {
+                    // Shopkeeper ducks behind the counter during Atrium combat
+                    // (e.g. Vault Lockdown / Debt Collector) so stray AoE never
+                    // triggers an accidental robbery.
+                    if !self.enemies.is_empty() || self.tower.vault_lockdown_timer > Fixed::ZERO {
+                        continue;
+                    }
                     prop.hits = prop.hits.saturating_add(1);
                     if prop.hits >= 3 && !self.world_props.shop_robbed {
                         prop.active = false;
@@ -737,6 +743,7 @@ impl Sim {
                         let push = min_d - d;
                         self.player.x += (px - prop.x) / d * push;
                         self.player.y += (py - prop.y) / d * push;
+                        self.clamp_player_to_tower(px, py);
                     }
                 }
             }

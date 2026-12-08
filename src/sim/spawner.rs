@@ -134,14 +134,17 @@ impl Sim {
                     if !self.cinematic && d <= h.radius + self.player.radius {
                         self.hurt_player(h.damage, h.x, h.y);
                         // The laugh shockwave shoves the player away from the frog.
+                        let (bw, bh) = self.world_bounds();
+                        let (old_x, old_y) = (self.player.x, self.player.y);
                         let dd = d.max(Fixed::from_ratio(1, 4));
                         let push = Fixed::from_int(12);
-                        let kx = (self.player.x - h.x) / dd * push;
-                        let ky = (self.player.y - h.y) / dd * push;
-                        self.player.x = (self.player.x + kx)
-                            .clamp(self.player.radius, ARENA_W - self.player.radius);
-                        self.player.y = (self.player.y + ky)
-                            .clamp(self.player.radius, ARENA_H - self.player.radius);
+                        let kx = (old_x - h.x) / dd * push;
+                        let ky = (old_y - h.y) / dd * push;
+                        self.player.x =
+                            (old_x + kx).clamp(self.player.radius, bw - self.player.radius);
+                        self.player.y =
+                            (old_y + ky).clamp(self.player.radius, bh - self.player.radius);
+                        self.clamp_player_to_tower(old_x, old_y);
                     }
                     self.emit(SimEvent::Explosion {
                         x: h.x,
@@ -154,14 +157,17 @@ impl Sim {
                     if !self.cinematic && d <= h.radius + self.player.radius {
                         self.hurt_player(h.damage, h.x, h.y);
                         if h.palm {
+                            let (bw, bh) = self.world_bounds();
+                            let (old_x, old_y) = (self.player.x, self.player.y);
                             let dd = d.max(Fixed::from_ratio(1, 4));
                             let pull = Fixed::from_int(6);
-                            let kx = (h.x - self.player.x) / dd * pull;
-                            let ky = (h.y - self.player.y) / dd * pull;
-                            self.player.x = (self.player.x + kx)
-                                .clamp(self.player.radius, ARENA_W - self.player.radius);
-                            self.player.y = (self.player.y + ky)
-                                .clamp(self.player.radius, ARENA_H - self.player.radius);
+                            let kx = (h.x - old_x) / dd * pull;
+                            let ky = (h.y - old_y) / dd * pull;
+                            self.player.x =
+                                (old_x + kx).clamp(self.player.radius, bw - self.player.radius);
+                            self.player.y =
+                                (old_y + ky).clamp(self.player.radius, bh - self.player.radius);
+                            self.clamp_player_to_tower(old_x, old_y);
                         }
                     }
                     self.emit(SimEvent::Explosion {

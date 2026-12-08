@@ -101,12 +101,17 @@ impl Sim {
                 } else {
                     self.nearest_enemy(px, py, range)
                 };
-                let Some(ti) = ti else {
+                if let Some(ti) = ti {
+                    let (ex, ey) = (self.enemies[ti].x, self.enemies[ti].y);
+                    (Fixed::atan2(ey - py, ex - px), ex, ey)
+                } else if let Some((tx, ty)) =
+                    self.nearest_tower_auto_target(range.min(Fixed::from_int(180)))
+                {
+                    (Fixed::atan2(ty - py, tx - px), tx, ty)
+                } else {
                     self.weapons[slot].cooldown = Fixed::ZERO;
                     continue;
-                };
-                let (ex, ey) = (self.enemies[ti].x, self.enemies[ti].y);
-                (Fixed::atan2(ey - py, ex - px), ex, ey)
+                }
             };
             self.weapons[slot].aim = aim;
             let root_mult = if self.active.root_mode_timer > Fixed::ZERO {
@@ -519,8 +524,11 @@ impl Sim {
             let d = dist(from_x, from_y, x, y).max(Fixed::ONE);
             let push =
                 knockback * (Fixed::ONE - kb_resist).max(Fixed::ZERO) * Fixed::from_ratio(3, 50);
-            self.enemies[idx].x = (x + (x - from_x) / d * push).clamp(Fixed::ZERO, bw);
-            self.enemies[idx].y = (y + (y - from_y) / d * push).clamp(Fixed::ZERO, bh);
+            let nx = (x + (x - from_x) / d * push).clamp(Fixed::ZERO, bw);
+            let ny = (y + (y - from_y) / d * push).clamp(Fixed::ZERO, bh);
+            let (cx, cy) = self.clamp_pos_to_tower_walkable(x, y, nx, ny);
+            self.enemies[idx].x = cx;
+            self.enemies[idx].y = cy;
         }
         let burn = burn
             + if self.has_effect(ItemEffect::BurnOnHit) {

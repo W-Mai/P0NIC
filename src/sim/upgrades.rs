@@ -95,6 +95,8 @@ impl Sim {
         self.pending_levelups = self.pending_levelups.saturating_sub(1);
         if self.pending_levelups > 0 {
             self.gen_choices();
+        } else if self.tower.active {
+            self.phase = Phase::Arena;
         } else {
             self.enter_shop();
         }

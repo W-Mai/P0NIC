@@ -148,6 +148,8 @@ pub struct TowerState {
     pub can_enter_nasdaq_5f: bool,
     pub can_enter_void_404: bool,
     pub void_404_defeated: bool,
+    /// True once the Atrium Shopkeeper workbench has rolled its 4 floor offers.
+    pub workbench_opened: bool,
 }
 
 impl Default for TowerState {
@@ -176,6 +178,7 @@ impl Default for TowerState {
             can_enter_nasdaq_5f: false,
             can_enter_void_404: false,
             void_404_defeated: false,
+            workbench_opened: false,
         }
     }
 }
@@ -380,6 +383,7 @@ impl Sim {
         self.pickups.clear();
         self.boss_arena.clear_arena();
         self.boss_uid = None;
+        self.active.revert_ring = [super::active::RevertSnapshot::default(); 5];
         self.wave = u32::from(floor) * 4;
         self.wave_time = Fixed::ZERO;
         // Tower floors are exploration-driven (no wave timeout auto-end).
@@ -403,8 +407,9 @@ impl Sim {
             let (cx, cy) = room.center_world();
             match room.kind {
                 RoomKind::Atrium => {
-                    // Atrium Shopkeeper + 2 affordable/debt-eligible 3D shop pedestals!
-                    self.spawn_prop(PropKind::Shopkeeper, cx, cy - Fixed::from_int(110), room.id);
+                    // Atrium Shopkeeper Workbench (south-center, clear of Vault Laser Gate!)
+                    // + 2 affordable/debt-eligible 3D shop pedestals flanking left & right.
+                    self.spawn_prop(PropKind::Shopkeeper, cx, cy + Fixed::from_int(75), room.id);
                     let w = self.meta_pick_weapon();
                     let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                     let tier = (floor.clamp(1, 3) + self.tower.lap).clamp(1, 4);
@@ -412,8 +417,8 @@ impl Sim {
                     let ip = it.def().price[(tier - 1) as usize];
                     self.spawn_pedestal(
                         OfferKind::Weapon(w, tier),
-                        cx - Fixed::from_int(120),
-                        cy - Fixed::from_int(80),
+                        cx - Fixed::from_int(140),
+                        cy - Fixed::from_int(20),
                         if self.world_props.shop_robbed { 0 } else { wp },
                         room.id,
                         false,
@@ -421,8 +426,8 @@ impl Sim {
                     );
                     self.spawn_pedestal(
                         OfferKind::Item(it, tier),
-                        cx + Fixed::from_int(120),
-                        cy - Fixed::from_int(80),
+                        cx + Fixed::from_int(140),
+                        cy - Fixed::from_int(20),
                         if self.world_props.shop_robbed { 0 } else { ip },
                         room.id,
                         false,
@@ -598,7 +603,8 @@ impl Sim {
         if !self.tower.active || self.tower.vault_unlocked {
             return false;
         }
-        let (pc, pr) = TowerState::world_to_tile(self.player.x, self.player.y);
+        let (px, py) = (self.player.x, self.player.y);
+        let (pc, pr) = TowerState::world_to_tile(px, py);
         let r0 = pr.saturating_sub(2);
         let r1 = (pr + 2).min(TOWER_ROWS - 1);
         let c0 = pc.saturating_sub(2);
@@ -606,7 +612,11 @@ impl Sim {
         for r in r0..=r1 {
             for c in c0..=c1 {
                 if self.tower.tile(c, r) == TileKind::DoorVault {
-                    return true;
+                    let tx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    let ty = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    if super::dist(px, py, tx, ty) <= Fixed::from_int(125) {
+                        return true;
+                    }
                 }
             }
         }
@@ -655,6 +665,150 @@ impl Sim {
         let lap = self.tower.lap;
         self.enter_tower_floor(target_floor, lap);
         true
+    }
+
+    /// True while the player stands close to the non-robbed Atrium Shopkeeper Workbench
+    /// and no room combat lockout is active.
+    pub fn near_shop_workbench(&self) -> bool {
+        if !self.tower.active
+            || self.tower.active_combat_room.is_some()
+            || self.world_props.shop_robbed
+        {
+            return false;
+        }
+        let (px, py) = (self.player.x, self.player.y);
+        self.world_props.props.iter().any(|p| {
+            p.active
+                && p.kind == PropKind::Shopkeeper
+                && super::dist(px, py, p.x, p.y) <= Fixed::from_int(105)
+        })
+    }
+
+    /// Open the 6-Ring & Refactor Workbench shop inside Tower of Crunch.
+    /// Rolls 4 floor offers on the first visit per floor; reopening on the same
+    /// floor preserves offers so there is no infinite free-reroll exploit.
+    pub fn open_tower_workbench(&mut self) -> bool {
+        if !self.tower.active
+            || self.phase != Phase::Arena
+            || self.tower.active_combat_room.is_some()
+            || self.world_props.shop_robbed
+        {
+            return false;
+        }
+        if !self.tower.workbench_opened {
+            self.tower.workbench_opened = true;
+            self.enter_shop();
+        } else {
+            self.phase = Phase::Shop;
+        }
+        true
+    }
+
+    /// Clamp a displaced actor position `(nx, ny)` so knockback, bowling, or
+    /// black-hole pulls can NEVER shove an enemy through Tower walls or into Void.
+    pub(crate) fn clamp_pos_to_tower_walkable(
+        &self,
+        from_x: Fixed,
+        from_y: Fixed,
+        nx: Fixed,
+        ny: Fixed,
+    ) -> (Fixed, Fixed) {
+        if !self.tower.active {
+            return (nx, ny);
+        }
+        let (tc, tr) = TowerState::world_to_tile(nx, ny);
+        if self.tower.tile(tc, tr).walkable() {
+            return (nx, ny);
+        }
+        let (cx, ry) = TowerState::world_to_tile(nx, from_y);
+        if self.tower.tile(cx, ry).walkable() {
+            return (nx, from_y);
+        }
+        let (ox, cy) = TowerState::world_to_tile(from_x, ny);
+        if self.tower.tile(ox, cy).walkable() {
+            return (from_x, ny);
+        }
+        let (fc, fr) = TowerState::world_to_tile(from_x, from_y);
+        if self.tower.tile(fc, fr).walkable() {
+            return (from_x, from_y);
+        }
+        let ri = usize::from(
+            self.tower
+                .active_combat_room
+                .unwrap_or(self.tower.current_room),
+        )
+        .min(usize::from(self.tower.room_count).saturating_sub(1));
+        self.tower.rooms[ri].center_world()
+    }
+
+    /// Snap an enemy spawn point `(x, y)` onto a guaranteed walkable tile inside
+    /// the active locked combat room (or the player's current room) in Tower mode.
+    pub(crate) fn snap_spawn_to_tower_room(&self, x: Fixed, y: Fixed) -> (Fixed, Fixed) {
+        if !self.tower.active {
+            return (x, y);
+        }
+        let room_idx = self
+            .tower
+            .active_combat_room
+            .map(usize::from)
+            .unwrap_or_else(|| usize::from(self.tower.current_room))
+            .min(usize::from(self.tower.room_count).saturating_sub(1));
+        let room = self.tower.rooms[room_idx];
+        let min_x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE + 24);
+        let max_x = Fixed::from_int((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 24);
+        let min_y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 24);
+        let max_y = Fixed::from_int((i32::from(room.y0 + room.h) - 1) * TOWER_TILE - 24);
+        let cx = x.clamp(min_x, max_x.max(min_x));
+        let cy = y.clamp(min_y, max_y.max(min_y));
+        let (tc, tr) = TowerState::world_to_tile(cx, cy);
+        if self.tower.tile(tc, tr).walkable() {
+            (cx, cy)
+        } else {
+            room.center_world()
+        }
+    }
+
+    /// Find the nearest destructible loot/hazard prop or `WallCracked` tile within
+    /// `max_range` in Tower mode so default Auto-Aim can naturally breach secret
+    /// walls and smash office props when no enemies are alive.
+    pub(crate) fn nearest_tower_auto_target(&self, max_range: Fixed) -> Option<(Fixed, Fixed)> {
+        if !self.tower.active {
+            return None;
+        }
+        let (px, py) = (self.player.x, self.player.y);
+        let mut best: Option<(Fixed, Fixed)> = None;
+        let mut best_d = max_range;
+        for prop in &self.world_props.props {
+            if !prop.destructible()
+                || matches!(prop.kind, PropKind::Shopkeeper | PropKind::StonePillar)
+            {
+                continue;
+            }
+            let d = super::dist(px, py, prop.x, prop.y);
+            if d <= best_d {
+                best_d = d;
+                best = Some((prop.x, prop.y));
+            }
+        }
+        let (pc, pr) = TowerState::world_to_tile(px, py);
+        let r0 = pr.saturating_sub(3);
+        let r1 = (pr + 3).min(TOWER_ROWS - 1);
+        let c0 = pc.saturating_sub(3);
+        let c1 = (pc + 3).min(TOWER_COLS - 1);
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if self.tower.tile(c, r) == TileKind::WallCracked {
+                    let tx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    let ty = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    let d = super::dist(px, py, tx, ty);
+                    if d <= best_d {
+                        best_d = d;
+                        best = Some((tx, ty));
+                    }
+                }
+            }
+        }
+        best
     }
 
     /// Path A: Pay materials to drop the Vault Laser Gate silently.
@@ -761,14 +915,15 @@ impl Sim {
             // Path C: Blasting the Vault Laser Gate triggers 10-second Security Lockdown!
             self.unlock_vault_doors();
             self.tower.vault_lockdown_timer = Fixed::from_int(10);
-            let (px, py) = (self.player.x, self.player.y);
-            for k in 0..4 {
-                let a = Fixed::from_int(k) * (Fixed::PI / 2);
-                let sx = (px + Fixed::cos_rad(a) * Fixed::from_int(140))
-                    .clamp(Fixed::from_int(80), TOWER_W - Fixed::from_int(80));
-                let sy = (py + Fixed::sin_rad(a) * Fixed::from_int(140))
-                    .clamp(Fixed::from_int(80), TOWER_H - Fixed::from_int(80));
-                self.spawn_enemy(EnemyId::Shooter, sx, sy, k == 0);
+            let (ax, ay) = self.tower.rooms[0].center_world();
+            let offsets = [
+                (Fixed::from_int(-130), Fixed::from_int(-45)),
+                (Fixed::from_int(130), Fixed::from_int(-45)),
+                (Fixed::from_int(-130), Fixed::from_int(45)),
+                (Fixed::from_int(130), Fixed::from_int(45)),
+            ];
+            for (k, (ox, oy)) in offsets.into_iter().enumerate() {
+                self.spawn_enemy(EnemyId::Shooter, ax + ox, ay + oy, k == 0);
             }
             self.emit(SimEvent::VaultBreached { x, y });
         }
@@ -804,8 +959,19 @@ impl Sim {
                 } else if self.tower.tile(ox, cy).walkable() {
                     self.player.x = old_x;
                 } else {
-                    self.player.x = old_x;
-                    self.player.y = old_y;
+                    let (oc, or) = TowerState::world_to_tile(old_x, old_y);
+                    if self.tower.tile(oc, or).walkable() {
+                        self.player.x = old_x;
+                        self.player.y = old_y;
+                    } else {
+                        // Safety unstuck: if a door/prop ever overlapped the player,
+                        // pull smoothly onto the current room's walkable floor center.
+                        let ri = usize::from(self.tower.current_room)
+                            .min(usize::from(self.tower.room_count).saturating_sub(1));
+                        let (rx, ry) = self.tower.rooms[ri].center_world();
+                        self.player.x = rx;
+                        self.player.y = ry;
+                    }
                 }
             }
         }
@@ -827,11 +993,13 @@ impl Sim {
                 && !self.tower.rooms[ri].cleared
                 && !self.tower.rooms[ri].entered
             {
-                // Require stepping 1 tile inside the room so doorway peeking never traps you.
+                // Require stepping cleanly past the 80-unit doorway tile into the
+                // walkable interior so DoorLaser can never snap shut on the player.
                 let room = self.tower.rooms[ri];
                 let (cx, cy) = room.center_world();
-                let half_w = Fixed::from_int(i32::from(room.w) * TOWER_TILE / 2 - 55);
-                let half_h = Fixed::from_int(i32::from(room.h) * TOWER_TILE / 2 - 55);
+                let inset = TOWER_TILE + 16;
+                let half_w = Fixed::from_int((i32::from(room.w) * TOWER_TILE / 2 - inset).max(20));
+                let half_h = Fixed::from_int((i32::from(room.h) * TOWER_TILE / 2 - inset).max(20));
                 if (self.player.x - cx).abs() <= half_w && (self.player.y - cy).abs() <= half_h {
                     self.tower.rooms[ri].entered = true;
                     self.tower.active_combat_room = Some(ri as u8);
@@ -855,6 +1023,24 @@ impl Sim {
         if let Some(ri_u8) = self.tower.active_combat_room {
             let ri = usize::from(ri_u8);
             self.tower.combat_wave_timer += dt;
+            // Anti-softlock invariant: keep every alive enemy inside the locked
+            // room's walkable interior so no foe can ever hide behind walls/void.
+            let room = self.tower.rooms[ri];
+            let min_x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE + 16);
+            let max_x = Fixed::from_int((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 16);
+            let min_y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 16);
+            let max_y = Fixed::from_int((i32::from(room.y0 + room.h) - 1) * TOWER_TILE - 16);
+            for e in &mut self.enemies {
+                if !e.alive {
+                    continue;
+                }
+                let (ec, er) = TowerState::world_to_tile(e.x, e.y);
+                let out_of_room = e.x < min_x || e.x > max_x || e.y < min_y || e.y > max_y;
+                if out_of_room || !self.tower.tile(ec, er).walkable() {
+                    e.x = e.x.clamp(min_x, max_x.max(min_x));
+                    e.y = e.y.clamp(min_y, max_y.max(min_y));
+                }
+            }
             if self.enemies.is_empty() {
                 if self.tower.rooms[ri].combat_waves_left > 0 {
                     self.spawn_tower_room_wave(ri);
@@ -867,6 +1053,10 @@ impl Sim {
                     self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
                         self.on_tower_boss_cleared();
+                    }
+                    if self.pending_levelups > 0 && self.phase == Phase::Arena {
+                        self.phase = Phase::LevelUp;
+                        self.gen_choices();
                     }
                 }
             }

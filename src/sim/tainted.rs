@@ -166,6 +166,7 @@ impl Sim {
             (ex + (ex - from_x) / d * push).clamp(Fixed::from_int(16), bw - Fixed::from_int(16));
         let ny =
             (ey + (ey - from_y) / d * push).clamp(Fixed::from_int(16), bh - Fixed::from_int(16));
+        let (nx, ny) = self.clamp_pos_to_tower_walkable(ex, ey, nx, ny);
         if self.enemies[idx].kind.def().knockback_resist < Fixed::ONE {
             self.enemies[idx].x = nx;
             self.enemies[idx].y = ny;

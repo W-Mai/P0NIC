@@ -759,16 +759,23 @@ impl Sim {
                 self.black_holes[bi].y,
                 self.black_holes[bi].radius,
             );
-            // Pull non-boss enemies inward.
-            for e in &mut self.enemies {
-                if !e.alive || e.state == AiState::Burrowed || e.kind.def().boss {
+            // Pull non-boss enemies inward (clamped to walkable tiles in Tower mode).
+            for ei in 0..self.enemies.len() {
+                if !self.enemies[ei].alive
+                    || self.enemies[ei].state == AiState::Burrowed
+                    || self.enemies[ei].kind.def().boss
+                {
                     continue;
                 }
-                let d = dist(bx, by, e.x, e.y);
+                let (ex, ey) = (self.enemies[ei].x, self.enemies[ei].y);
+                let d = dist(bx, by, ex, ey);
                 if d > Fixed::from_int(6) && d <= br {
                     let pull = Fixed::from_int(150) * dt;
-                    e.x += (bx - e.x) / d * pull;
-                    e.y += (by - e.y) / d * pull;
+                    let nx = ex + (bx - ex) / d * pull;
+                    let ny = ey + (by - ey) / d * pull;
+                    let (cx, cy) = self.clamp_pos_to_tower_walkable(ex, ey, nx, ny);
+                    self.enemies[ei].x = cx;
+                    self.enemies[ei].y = cy;
                 }
             }
             // Swallow enemy bullets within radius.

@@ -203,7 +203,13 @@ impl Sim {
     /// in Classic mode, or the BossHall room interior in Tower mode.
     pub fn boss_arena_rect(&self) -> (Fixed, Fixed, Fixed, Fixed) {
         if self.tower.active {
-            let room = self.tower.rooms[6];
+            let cur = usize::from(self.tower.current_room)
+                .min(usize::from(self.tower.room_count).saturating_sub(1));
+            let room = if self.tower.rooms[cur].active {
+                self.tower.rooms[cur]
+            } else {
+                self.tower.rooms[6]
+            };
             if room.active {
                 let t = super::tower::TOWER_TILE;
                 let x0 = Fixed::from_int((i32::from(room.x0) + 1) * t);
@@ -241,6 +247,7 @@ impl Sim {
             (px - Fixed::from_int(220)).max(Fixed::from_int(80))
         };
         let sy = py.clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
+        let (sx, sy) = self.snap_spawn_to_tower_room(sx, sy);
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {

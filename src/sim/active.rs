@@ -332,8 +332,17 @@ impl Sim {
                         .unwrap_or_default()
                 };
                 if snap.valid {
-                    self.player.x = snap.x;
-                    self.player.y = snap.y;
+                    let allow_pos = if self.tower.active {
+                        let (sc, sr) = super::tower::TowerState::world_to_tile(snap.x, snap.y);
+                        self.tower.active_combat_room.is_none()
+                            && self.tower.tile(sc, sr).walkable()
+                    } else {
+                        true
+                    };
+                    if allow_pos {
+                        self.player.x = snap.x;
+                        self.player.y = snap.y;
+                    }
                     self.player.hp = snap.hp.clamp(Fixed::ONE, self.player.max_hp);
                     self.player.shield = snap.shield.clamp(Fixed::ZERO, self.player.max_shield);
                     self.debt.pct = snap.debt_pct;
@@ -362,6 +371,8 @@ impl Sim {
                         pi += 1;
                     }
                 }
+                self.hit_world_prop(px, py, Fixed::from_int(320), Fixed::from_int(200), true);
+                self.damage_tower_wall(px, py, Fixed::from_int(320), Fixed::from_int(200), true);
                 self.emit(SimEvent::Explosion {
                     x: px,
                     y: py,
@@ -459,8 +470,15 @@ impl Sim {
                 }
             }
             HotfixMacroId::Chmod777 => {
-                // Unlock all Vault laser gates on the floor + spawn bonus materials / crate!
+                // Unlock all Vault laser gates on the floor, reveal Secret Room, + bonus materials / crate!
                 self.unlock_vault_doors();
+                if self.tower.active {
+                    for room in &mut self.tower.rooms {
+                        if room.active && room.kind == super::tower::RoomKind::Secret {
+                            room.discovered = true;
+                        }
+                    }
+                }
                 self.player.materials += 20;
                 if !self.tower.active && self.pickups.len() < MAX_PICKUPS {
                     self.pickups.push(Pickup {
