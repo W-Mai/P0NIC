@@ -211,6 +211,16 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         // A graze arrives several times a frame in a dense pattern, so it
         // goes through the gate.
         SimEvent::Graze { .. } => return graze_cue(now_ms),
+        SimEvent::JustDodge { .. } => CRIT,
+        SimEvent::OomFusion { .. } => BOSS_SPAWN,
+        SimEvent::TransformationUnlocked { .. } => LEVEL_UP,
+        SimEvent::TechDebtOverflow => BOSS_SPAWN,
+        SimEvent::HotfixRevive { .. } => LEVEL_UP,
+        SimEvent::ActiveUsed { .. } | SimEvent::MacroUsed { .. } => SHOP_BUY,
+        SimEvent::MiddlewareInstalled { .. } => SHOP_BUY,
+        SimEvent::RingSwapped { .. } => UI_MOVE,
+        SimEvent::ShieldBroken { .. } => PLAYER_HURT,
+        SimEvent::BlackHoleBurst { .. } => CRIT,
         _ => return None,
     })
 }

@@ -32,6 +32,7 @@ pub fn paint_effects(
     let mut p = ArenaPainter::new(paint);
 
     hazards(&mut p, cam, view, &game.sim);
+    synergy_world_fx(&mut p, cam, view, &game.sim);
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
     deaths(&mut p, cam, view, &game.fx);
@@ -73,6 +74,117 @@ fn on_screen(view: Rect, pt: Point) -> bool {
         && pt.x <= view.x + view.w + m
         && pt.y >= view.y - m
         && pt.y <= view.y + view.h + m
+}
+
+fn synergy_world_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    // 1. Panic Dash golden afterimages.
+    for &(ax, ay, life) in &sim.dash.afterimages {
+        if life <= Fixed::ZERO {
+            continue;
+        }
+        let base = [fixed(ax), fixed(8.0), fixed(ay)];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, Fixed::from_int(14));
+            let alpha = ((life * Fixed::from_int(400)).to_int()).clamp(30, 180) as u8;
+            p.soft_ring(c, r, Color::rgba(255, 214, 88, alpha), Fixed::from_int(2));
+            p.disc(
+                c,
+                r * Fixed::from_ratio(6, 10),
+                Color::rgba(255, 194, 62, alpha / 2),
+            );
+        }
+    }
+
+    // 2. Rollback Shield omni-reflect field & Zen Capybara Lotus aura.
+    let pbase = [fixed(sim.player.x), fixed(4.0), fixed(sim.player.y)];
+    if let Some(pc) = project(cam, view, pbase) {
+        if sim.active.rollback_shield_timer > Fixed::ZERO {
+            let r = radius_px(cam, view, pbase, Fixed::from_int(92));
+            p.soft_ring(pc, r, Color::rgba(98, 224, 255, 210), Fixed::from_int(3));
+            p.disc(pc, r, Color::rgba(72, 188, 255, 28));
+        }
+        if sim.has_transformation(crate::data::TransformTag::SlackHeal)
+            && sim.player.vx == Fixed::ZERO
+            && sim.player.vy == Fixed::ZERO
+        {
+            let r = radius_px(cam, view, pbase, Fixed::from_int(68));
+            p.soft_ring(pc, r, Color::rgba(250, 210, 86, 170), Fixed::from_int(2));
+        }
+        if sim.active.root_mode_timer > Fixed::ZERO {
+            let r = radius_px(cam, view, pbase, Fixed::from_int(42));
+            p.soft_ring(pc, r, Color::rgba(244, 88, 128, 200), Fixed::from_int(2));
+        }
+    }
+
+    // 3. Punch-In Decoy dummy.
+    if sim.active.decoy.active {
+        let base = [
+            fixed(sim.active.decoy.x),
+            fixed(8.0),
+            fixed(sim.active.decoy.y),
+        ];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, Fixed::from_int(18));
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(3, 2),
+                Color::rgba(116, 226, 152, 165),
+                Fixed::from_int(2),
+            );
+            p.disc(c, r, Color::rgba(116, 226, 152, 190));
+        }
+    }
+
+    // 4. Docker-compose worker turrets.
+    for t in &sim.active.turrets {
+        if !t.active {
+            continue;
+        }
+        let base = [fixed(t.x), fixed(8.0), fixed(t.y)];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, Fixed::from_int(12));
+            p.soft_ring(c, r, Color::rgba(98, 196, 255, 220), Fixed::from_int(2));
+            p.disc(
+                c,
+                r * Fixed::from_ratio(6, 10),
+                Color::rgba(236, 244, 255, 220),
+            );
+        }
+    }
+
+    // 5. GC Singularity black holes.
+    for bh in &sim.black_holes {
+        if !bh.active {
+            continue;
+        }
+        let base = [fixed(bh.x), fixed(6.0), fixed(bh.y)];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let outer = radius_px(cam, view, base, fixed(bh.radius));
+            let core = radius_px(cam, view, base, Fixed::from_int(22));
+            p.soft_ring(c, outer, Color::rgba(182, 92, 255, 165), Fixed::from_int(2));
+            p.disc(c, outer, Color::rgba(36, 10, 64, 42));
+            p.disc(c, core, Color::rgba(12, 6, 22, 235));
+            p.soft_ring(c, core, Color::rgba(248, 196, 78, 210), Fixed::from_int(2));
+        }
+    }
+
+    // 6. Pointer Bus high-voltage arcs between live bullets (O(16) bounded).
+    for arc in &sim.pointer_arcs[..sim.pointer_arc_n] {
+        let p0 = project(cam, view, [fixed(arc.x0), fixed(6.0), fixed(arc.y0)]);
+        let p1 = project(cam, view, [fixed(arc.x1), fixed(6.0), fixed(arc.y1)]);
+        if let (Some(a), Some(b)) = (p0, p1) {
+            p.line(a, b, Color::rgba(104, 234, 255, 210), Fixed::from_int(2));
+            p.line(a, b, Color::rgba(242, 252, 255, 230), Fixed::ONE);
+        }
+    }
 }
 
 fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
@@ -669,6 +781,9 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
         ProjStyle::BigOrb => Color::rgb(255, 90, 90),
         ProjStyle::Laser => Color::rgb(120, 200, 255),
         ProjStyle::CurveLaser => Color::rgb(255, 120, 220),
+        ProjStyle::OomSupernova => Color::rgb(218, 96, 255),
+        ProjStyle::MiniCat => Color::rgb(255, 198, 72),
+        ProjStyle::ReflectedBolt => Color::rgb(98, 240, 255),
         _ => Color::rgb(255, 235, 170),
     }
 }
@@ -723,7 +838,7 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
         // collapse to one rotated quad plus a bright core.
         let lod_exempt = matches!(
             proj.style,
-            ProjStyle::Laser | ProjStyle::CurveLaser | ProjStyle::BigOrb
+            ProjStyle::Laser | ProjStyle::CurveLaser | ProjStyle::BigOrb | ProjStyle::OomSupernova
         );
         if !lod_exempt && (r < Fixed::from_int(4) || full >= 96) {
             let (sn, cs) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
@@ -774,6 +889,24 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
         }
         let perp = [-dir[1], dir[0]];
         match proj.style {
+            ProjStyle::OomSupernova => {
+                // Pulsing violet-gold OOM Supernova core with outer shock rings.
+                let pulse = (Fixed::sin_rad(proj.life * 16) + Fixed::ONE) * Fixed::HALF;
+                let outer_r =
+                    r * (Fixed::from_ratio(115, 100) + pulse * Fixed::from_ratio(25, 100));
+                p.soft_ring(
+                    center,
+                    outer_r,
+                    Color::rgba(248, 198, 76, 220),
+                    Fixed::from_int(3),
+                );
+                p.disc(center, r, Color::rgba(176, 68, 255, 210));
+                p.disc(
+                    center,
+                    r * Fixed::from_ratio(55, 100),
+                    Color::rgb(255, 242, 196),
+                );
+            }
             ProjStyle::Fireball => {
                 // Tapering flame trail plus two embers.
                 for i in 1..=3 {
