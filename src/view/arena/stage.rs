@@ -31,6 +31,7 @@ use mirui_sprite_stack::{
 use crate::data::CharacterId;
 use crate::model::{Game, GameHandle, fixed};
 use crate::sim::MAX_ENEMIES;
+use crate::sim::props::{MAX_PEDESTALS, MAX_PROPS, PropKind};
 use crate::view::arena::camera::{self, project, visible_half};
 use crate::view::arena::ground::ArenaGround;
 use crate::view::models::{self, ModelKind};
@@ -43,7 +44,17 @@ pub const PLAYER_UID: u32 = u32::MAX;
 /// this uid, so the stage keeps the hero's shadow to itself.
 pub const MUTATED_UID: u32 = u32::MAX - 1;
 /// The hero's parts ride the same list under uids nothing else answers to.
-const PART_UID_BASE: u32 = MUTATED_UID - PART_SLOTS as u32;
+pub(crate) const PART_UID_BASE: u32 = MUTATED_UID - PART_SLOTS as u32;
+/// Sentinel uids for active 3D world props (`sim.world_props.props[slot]`).
+pub const PROP_UID_BASE: u32 = PART_UID_BASE - MAX_PROPS as u32;
+/// Sentinel uids for 3D pedestal plinths (`sim.world_props.pedestals[slot]`).
+pub const PEDESTAL_PLINTH_UID_BASE: u32 = PROP_UID_BASE - MAX_PEDESTALS as u32;
+/// Sentinel uids for floating 3D pedestal rewards (`sim.world_props.pedestals[slot]`).
+pub const PEDESTAL_REWARD_UID_BASE: u32 = PEDESTAL_PLINTH_UID_BASE - MAX_PEDESTALS as u32;
+/// Maximum visible 3D world props mounted concurrently inside `CAP`.
+const MAX_VISIBLE_PROPS: usize = 24;
+/// Maximum visible 3D pedestals mounted concurrently (2 members each: plinth + reward).
+const MAX_VISIBLE_PEDESTALS: usize = 8;
 /// Maximum simultaneous stage members (player + nearest enemies + the hero's parts).
 pub const CAP: usize = 128;
 /// The hero's own stage members: shadow, head, back, three orbiters, six aura
@@ -340,16 +351,108 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         }
         candidates[j] = key;
     }
+    // Gather nearest on-screen 3D room props and pedestals first so we know
+    // exactly how many stage slots remain for enemies inside `ACTOR_CAP`.
+    let mut prop_cands = [(0u32, Fixed::MAX); MAX_PROPS];
+    let mut prop_n = 0;
+    for (idx, prop) in game.sim.world_props.props.iter().enumerate() {
+        if !prop.active {
+            continue;
+        }
+        let ex = fixed(prop.x);
+        let ez = fixed(prop.y);
+        if flat {
+            let margin = Fixed::from_int(84);
+            if (ex - cam.center[0]).abs() > half[0] + margin
+                || (ez - cam.center[2]).abs() > half[1] + margin
+            {
+                continue;
+            }
+        } else {
+            let model = models::prop_model(prop.kind);
+            let head = Fixed::from_int(i32::from(model.layers))
+                * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+            if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
+                continue;
+            }
+        }
+        let dx = ex - px;
+        let dz = ez - pz;
+        prop_cands[prop_n] = (PROP_UID_BASE + idx as u32, dx * dx + dz * dz);
+        prop_n += 1;
+    }
+    for i in 1..prop_n {
+        let key = prop_cands[i];
+        let mut j = i;
+        while j > 0 && prop_cands[j - 1].1 > key.1 {
+            prop_cands[j] = prop_cands[j - 1];
+            j -= 1;
+        }
+        prop_cands[j] = key;
+    }
+    let keep_props = prop_n.min(MAX_VISIBLE_PROPS);
+
+    let mut ped_cands = [(0usize, Fixed::MAX); MAX_PEDESTALS];
+    let mut ped_n = 0;
+    for (idx, ped) in game.sim.world_props.pedestals.iter().enumerate() {
+        if !ped.active {
+            continue;
+        }
+        let ex = fixed(ped.x);
+        let ez = fixed(ped.y);
+        if flat {
+            let margin = Fixed::from_int(84);
+            if (ex - cam.center[0]).abs() > half[0] + margin
+                || (ez - cam.center[2]).abs() > half[1] + margin
+            {
+                continue;
+            }
+        } else if !actor_in_view(cam, game.fx.view_rect, ex, ez, Fixed::from_int(44)) {
+            continue;
+        }
+        let dx = ex - px;
+        let dz = ez - pz;
+        ped_cands[ped_n] = (idx, dx * dx + dz * dz);
+        ped_n += 1;
+    }
+    for i in 1..ped_n {
+        let key = ped_cands[i];
+        let mut j = i;
+        while j > 0 && ped_cands[j - 1].1 > key.1 {
+            ped_cands[j] = ped_cands[j - 1];
+            j -= 1;
+        }
+        ped_cands[j] = key;
+    }
+    let keep_peds = ped_n.min(MAX_VISIBLE_PEDESTALS);
+    let prop_slots = keep_props + keep_peds * 2;
+    let enemy_budget = ACTOR_CAP.saturating_sub(prop_slots);
+
     for &(uid, _) in &candidates[..n] {
+        if count >= enemy_budget {
+            break;
+        }
+        out[count] = uid;
+        count += 1;
+    }
+    for &(uid, _) in &prop_cands[..keep_props] {
         if count >= ACTOR_CAP {
             break;
         }
         out[count] = uid;
         count += 1;
     }
+    for &(idx, _) in &ped_cands[..keep_peds] {
+        if count + 2 > ACTOR_CAP {
+            break;
+        }
+        out[count] = PEDESTAL_PLINTH_UID_BASE + idx as u32;
+        out[count + 1] = PEDESTAL_REWARD_UID_BASE + idx as u32;
+        count += 2;
+    }
     // The hero's parts are members too, and every member has a uid in the list
     // the ground and the effects read.
-    if count > 0 {
+    if game.sim.player.alive {
         let wanted = wanted_parts(game);
         for slot in 0..PART_SLOTS {
             if wanted & (1 << slot) != 0 && count < CAP {
@@ -383,27 +486,27 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
 }
 
 fn actor_visual(game: &Game, uid: u32) -> StackVisual {
-    let (kind, x, y, facing, flash, cycle, laughing) =
-        match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
-            Some(e) => (
-                ModelKind::Enemy(e.kind),
-                e.x,
-                e.y,
-                e.facing,
-                e.hit_flash,
-                e.anim,
-                e.state == crate::sim::AiState::Laugh,
-            ),
-            None => (
-                ModelKind::Player(CharacterId::ALL[0]),
-                Fixed::ZERO,
-                Fixed::ZERO,
-                Fixed::ZERO,
-                Fixed::ZERO,
-                Fixed::ZERO,
-                false,
-            ),
-        };
+    if (PROP_UID_BASE..PART_UID_BASE).contains(&uid) {
+        return world_prop_visual(game, (uid - PROP_UID_BASE) as usize);
+    }
+    if (PEDESTAL_PLINTH_UID_BASE..PROP_UID_BASE).contains(&uid) {
+        return pedestal_plinth_visual(game, (uid - PEDESTAL_PLINTH_UID_BASE) as usize);
+    }
+    if (PEDESTAL_REWARD_UID_BASE..PEDESTAL_PLINTH_UID_BASE).contains(&uid) {
+        return pedestal_reward_visual(game, (uid - PEDESTAL_REWARD_UID_BASE) as usize);
+    }
+    let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
+        return retired_part_visual(0);
+    };
+    let (kind, x, y, facing, flash, cycle, laughing) = (
+        ModelKind::Enemy(e.kind),
+        e.x,
+        e.y,
+        e.facing,
+        e.hit_flash,
+        e.anim,
+        e.state == crate::sim::AiState::Laugh,
+    );
     let model = models::model(kind);
     let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
     // The sim grows boss collision radius ~1.5x; the voxel pose follows so the
@@ -426,6 +529,106 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
             roll,
         })
         .with_flash(fixed(flash).clamp(Fixed::ZERO, Fixed::ONE))
+}
+
+/// One interactive 3D voxel room prop (desk, server rack, battery, coffee
+/// machine, pillar, shopkeeper counter, elevator portal, glitch rift, closet).
+fn world_prop_visual(game: &Game, slot: usize) -> StackVisual {
+    let Some(prop) = game.sim.world_props.props.get(slot).filter(|p| p.active) else {
+        return retired_part_visual(0);
+    };
+    let model = models::prop_model(prop.kind);
+    let mut x = fixed(prop.x);
+    let mut y = Fixed::ZERO;
+    let z = fixed(prop.y);
+    let mut yaw = Fixed::ZERO;
+    let mut flash = Fixed::ZERO;
+
+    match prop.kind {
+        PropKind::ExplosiveBattery if prop.timer > Fixed::ZERO => {
+            // Primed lithium battery rattles and flashes brightly before blast!
+            let phase = (game.clock_ms / 55) as i32;
+            let jitter = if phase % 2 == 0 {
+                Fixed::from_int(2)
+            } else {
+                Fixed::from_int(-2)
+            };
+            x += jitter;
+            y = Fixed::from_int((phase.abs() % 2) * 2);
+            if (game.clock_ms / 85).is_multiple_of(2) {
+                flash = Fixed::from_ratio(85, 100);
+            }
+        }
+        PropKind::GlitchRift => {
+            // Hidden 5F/404 crystal rift hovers and slowly rotates in place.
+            let spin = Fixed::from_int(((game.clock_ms / 16) as i32 + slot as i32 * 40) % 360);
+            y = Fixed::from_int(4) + Fixed::sin_deg(spin * 2) * Fixed::from_int(3);
+            yaw = spin;
+        }
+        PropKind::Shopkeeper => {
+            // Subtle idle bob + flash when the player hits him during robbery.
+            let breath = Fixed::from_int((game.clock_ms / 14) as i32 % 360);
+            y = Fixed::sin_deg(breath).abs() * Fixed::from_ratio(3, 2);
+            if prop.hits > 0 && (game.clock_ms / 120).is_multiple_of(4) {
+                flash = Fixed::from_ratio(35, 100);
+            }
+        }
+        _ => {}
+    }
+
+    StackVisual::new(Geometry::Sampled(model.stack))
+        .at(Pose {
+            position: [x, y, z],
+            yaw,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+        })
+        .with_flash(flash)
+}
+
+/// 3D obsidian & neon altar plinth under an active world pedestal.
+fn pedestal_plinth_visual(game: &Game, slot: usize) -> StackVisual {
+    let Some(ped) = game
+        .sim
+        .world_props
+        .pedestals
+        .get(slot)
+        .filter(|p| p.active)
+    else {
+        return retired_part_visual(0);
+    };
+    StackVisual::new(Geometry::Sampled(models::pedestal_model().stack)).at(Pose {
+        position: [fixed(ped.x), Fixed::ZERO, fixed(ped.y)],
+        yaw: Fixed::ZERO,
+        pitch: Fixed::ZERO,
+        roll: Fixed::ZERO,
+    })
+}
+
+/// Levitating, rotating 3D reward model hovering above its pedestal plinth.
+fn pedestal_reward_visual(game: &Game, slot: usize) -> StackVisual {
+    let Some(ped) = game
+        .sim
+        .world_props
+        .pedestals
+        .get(slot)
+        .filter(|p| p.active)
+    else {
+        return retired_part_visual(0);
+    };
+    let prop = models::offer_prop(ped.kind);
+    let phase = ((game.clock_ms / 8) as i32 + slot as i32 * 53) % 360;
+    let bob = Fixed::sin_deg(Fixed::from_int(phase * 2 % 360)) * Fixed::from_int(3);
+    let mut visual = StackVisual::new(Geometry::Sampled(prop.model.stack)).at(Pose {
+        position: [fixed(ped.x), Fixed::from_int(21) + bob, fixed(ped.y)],
+        yaw: Fixed::from_int(phase),
+        pitch: Fixed::ZERO,
+        roll: Fixed::ZERO,
+    });
+    if let Some(palette) = prop.palette {
+        visual = visual.with_palette(palette);
+    }
+    visual
 }
 
 /// Where the hero stands this frame and what it wears: everything the body and

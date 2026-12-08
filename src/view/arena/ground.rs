@@ -204,8 +204,46 @@ pub fn paint_ground(
         decor(&mut p, cam, view);
     }
 
-    // Actor shadows for exactly the visible set the stage renders (no floaters).
+    // Actor & 3D furniture shadows for exactly the visible set the stage renders (no floaters).
     for &uid in &game.fx.visible[..game.fx.visible_count] {
+        if (crate::view::arena::stage::PROP_UID_BASE..crate::view::arena::stage::PART_UID_BASE)
+            .contains(&uid)
+        {
+            let slot = (uid - crate::view::arena::stage::PROP_UID_BASE) as usize;
+            if let Some(prop) = game.sim.world_props.props.get(slot).filter(|p| p.active) {
+                shadow(
+                    &mut p,
+                    cam,
+                    view,
+                    prop.x,
+                    prop.y,
+                    prop.radius * Fixed::from_ratio(11, 10),
+                );
+            }
+            continue;
+        }
+        if (crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE
+            ..crate::view::arena::stage::PROP_UID_BASE)
+            .contains(&uid)
+        {
+            let slot = (uid - crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE) as usize;
+            if let Some(ped) = game
+                .sim
+                .world_props
+                .pedestals
+                .get(slot)
+                .filter(|p| p.active)
+            {
+                shadow(&mut p, cam, view, ped.x, ped.y, Fixed::from_int(26));
+            }
+            continue;
+        }
+        if (crate::view::arena::stage::PEDESTAL_REWARD_UID_BASE
+            ..crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE)
+            .contains(&uid)
+        {
+            continue;
+        }
         let (x, y, radius, kind) = if uid == crate::view::arena::stage::PLAYER_UID {
             (
                 game.sim.player.x,
@@ -286,10 +324,28 @@ fn tower_floor_overlay(
 
     let pulse = ((clock_ms / 18) % 60) as i32;
     let glow_a = (150 + (30 - (pulse - 30).abs()) * 3).clamp(130, 240) as u8;
+    // Top-down uses a 55° camera tilt so a 24u wall extrusion aligns
+    // mathematically with 3D voxel furniture without obscuring actors behind it;
+    // third-person lifts walls to full 44u corporate partitions.
     let wall_h = if blueprint_2d {
-        Fixed::ZERO
+        Fixed::from_int(24)
     } else {
-        Fixed::from_int(42)
+        Fixed::from_int(44)
+    };
+    let stripe_h = wall_h * Fixed::from_ratio(45, 100);
+    let floor_wall_accent = match tower.floor {
+        1 => Color::rgba(86, 152, 232, 165),
+        2 => Color::rgba(72, 224, 178, 175),
+        3 => Color::rgba(176, 112, 248, 175),
+        4 => Color::rgba(238, 188, 86, 185),
+        5 => Color::rgba(255, 114, 72, 200),
+        _ => Color::rgba(232, 76, 255, 205),
+    };
+    let is_solid_wall = |col: usize, row: usize| -> bool {
+        matches!(
+            tower.tile(col, row),
+            TileKind::WallSolid | TileKind::WallCracked
+        )
     };
 
     for r in r0..=r1 {
@@ -313,7 +369,7 @@ fn tower_floor_overlay(
             };
             match tk {
                 TileKind::Void => {
-                    p.quad([q0, q1, q2, q3], Color::rgba(10, 12, 22, 232));
+                    p.quad([q0, q1, q2, q3], Color::rgba(10, 12, 22, 236));
                 }
                 TileKind::Floor | TileKind::DoorOpen => {
                     // Per-floor atmosphere tint + room-themed floor tint so 1F..4F + 5F + 404 read distinctly!
@@ -352,86 +408,155 @@ fn tower_floor_overlay(
                     if let Some(tint) = room_tint {
                         p.quad([q0, q1, q2, q3], tint);
                     }
+                    // Grounded soft shadow cast immediately south of solid walls.
+                    if r > 0 && is_solid_wall(c, r - 1) {
+                        let sh = Fixed::from_int(14);
+                        if let (Some(s2), Some(s3)) = (
+                            project(cam, view, [wx1, Fixed::ZERO, wz0 + sh]),
+                            project(cam, view, [wx0, Fixed::ZERO, wz0 + sh]),
+                        ) {
+                            p.quad([q0, q1, s2, s3], Color::rgba(6, 8, 16, 95));
+                        }
+                    }
                     if tk == TileKind::DoorOpen {
-                        p.line(q0, q2, Color::rgba(118, 238, 198, 92), Fixed::from_int(2));
+                        // Recessed chrome doorway threshold strip
+                        p.quad([q0, q1, q2, q3], Color::rgba(86, 224, 198, 38));
+                        p.line(q0, q1, Color::rgba(118, 238, 198, 128), Fixed::from_int(2));
+                        p.line(q3, q2, Color::rgba(118, 238, 198, 128), Fixed::from_int(2));
                     }
                 }
                 TileKind::WallSolid => {
-                    p.quad([q0, q1, q2, q3], Color::rgba(22, 24, 42, 248));
-                    if wall_h > Fixed::ZERO
-                        && let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
-                            project(cam, view, [wx0, wall_h, wz0]),
-                            project(cam, view, [wx1, wall_h, wz0]),
-                            project(cam, view, [wx1, wall_h, wz1]),
-                            project(cam, view, [wx0, wall_h, wz1]),
-                        )
-                    {
-                        p.quad([t0, t1, t2, t3], Color::rgba(42, 46, 76, 244));
-                        p.line(t0, t1, Color::rgba(84, 96, 146, 175), Fixed::ONE);
-                        p.line(t3, t2, Color::rgba(84, 96, 146, 175), Fixed::ONE);
-                    } else {
-                        p.line(q0, q1, Color::rgba(72, 82, 128, 160), Fixed::from_int(2));
-                        p.line(q3, q2, Color::rgba(72, 82, 128, 160), Fixed::from_int(2));
+                    p.quad([q0, q1, q2, q3], Color::rgba(18, 20, 36, 248));
+                    if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
+                        project(cam, view, [wx0, wall_h, wz0]),
+                        project(cam, view, [wx1, wall_h, wz0]),
+                        project(cam, view, [wx1, wall_h, wz1]),
+                        project(cam, view, [wx0, wall_h, wz1]),
+                    ) {
+                        let south_open = r + 1 >= TOWER_ROWS || !is_solid_wall(c, r + 1);
+                        let east_open = c + 1 >= TOWER_COLS || !is_solid_wall(c + 1, r);
+                        let west_open = c == 0 || !is_solid_wall(c - 1, r);
+                        // Side facades for true 3D depth in third-person + angled views
+                        if !blueprint_2d {
+                            if east_open {
+                                p.quad([q1, q2, t2, t1], Color::rgba(28, 32, 54, 246));
+                            }
+                            if west_open {
+                                p.quad([q0, q3, t3, t0], Color::rgba(34, 38, 64, 246));
+                            }
+                        }
+                        // Prominent south-facing architectural wall facade + floor neon dado stripe
+                        if south_open {
+                            p.quad([q3, q2, t2, t3], Color::rgba(30, 34, 58, 250));
+                            if let (Some(sl), Some(sr)) = (
+                                project(cam, view, [wx0, stripe_h, wz1]),
+                                project(cam, view, [wx1, stripe_h, wz1]),
+                            ) {
+                                p.line(sl, sr, floor_wall_accent, Fixed::from_int(2));
+                            }
+                            p.line(q3, q2, Color::rgba(14, 16, 28, 230), Fixed::from_int(2));
+                        }
+                        // Elevated beveled roof cap
+                        p.quad([t0, t1, t2, t3], Color::rgba(46, 52, 84, 248));
+                        p.line(t0, t1, Color::rgba(92, 106, 158, 175), Fixed::ONE);
+                        p.line(t3, t2, Color::rgba(116, 134, 192, 195), Fixed::from_int(2));
                     }
                 }
                 TileKind::WallGlass => {
-                    // Translucent cyan glass partition: Vault pedestals glow right through!
-                    p.quad([q0, q1, q2, q3], Color::rgba(84, 224, 255, 86));
-                    p.line(q0, q1, Color::rgba(148, 244, 255, 220), Fixed::from_int(2));
-                    p.line(q3, q2, Color::rgba(148, 244, 255, 220), Fixed::from_int(2));
-                    p.line(q0, q2, Color::rgba(220, 252, 255, 110), Fixed::ONE);
+                    // Extruded translucent cyan glass wall partition: Vault pedestals glow right through!
+                    p.quad([q0, q1, q2, q3], Color::rgba(62, 196, 238, 54));
+                    if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
+                        project(cam, view, [wx0, wall_h, wz0]),
+                        project(cam, view, [wx1, wall_h, wz0]),
+                        project(cam, view, [wx1, wall_h, wz1]),
+                        project(cam, view, [wx0, wall_h, wz1]),
+                    ) {
+                        // Translucent vertical glass pane with specular diagonal streaks
+                        p.quad([q3, q2, t2, t3], Color::rgba(76, 224, 255, 84));
+                        p.line(q3, t2, Color::rgba(220, 252, 255, 130), Fixed::ONE);
+                        p.line(q3, t3, Color::rgba(154, 242, 255, 200), Fixed::from_int(2));
+                        p.line(q2, t2, Color::rgba(154, 242, 255, 200), Fixed::from_int(2));
+                        // Sleek chrome top glass rail
+                        p.quad([t0, t1, t2, t3], Color::rgba(128, 238, 255, 118));
+                        p.line(t0, t1, Color::rgba(206, 252, 255, 225), Fixed::from_int(2));
+                        p.line(t3, t2, Color::rgba(206, 252, 255, 235), Fixed::from_int(2));
+                    }
                 }
                 TileKind::WallCracked => {
-                    // Breachable violet-neon cracked wall leading to Secret Room!
-                    p.quad([q0, q1, q2, q3], Color::rgba(56, 36, 92, 236));
-                    p.line(
-                        q0,
-                        q2,
-                        Color::rgba(186, 122, 255, glow_a),
-                        Fixed::from_int(3),
-                    );
-                    p.line(
-                        q1,
-                        q3,
-                        Color::rgba(232, 186, 255, glow_a),
-                        Fixed::from_int(2),
-                    );
+                    // Extruded breachable violet-amber cracked secret wall!
+                    p.quad([q0, q1, q2, q3], Color::rgba(46, 28, 76, 242));
+                    if let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
+                        project(cam, view, [wx0, wall_h, wz0]),
+                        project(cam, view, [wx1, wall_h, wz0]),
+                        project(cam, view, [wx1, wall_h, wz1]),
+                        project(cam, view, [wx0, wall_h, wz1]),
+                    ) {
+                        // Cracked south facade with glowing fracture veins
+                        p.quad([q3, q2, t2, t3], Color::rgba(56, 34, 92, 248));
+                        p.line(
+                            q3,
+                            t2,
+                            Color::rgba(218, 144, 255, glow_a),
+                            Fixed::from_int(3),
+                        );
+                        p.line(
+                            q2,
+                            t3,
+                            Color::rgba(255, 214, 118, glow_a),
+                            Fixed::from_int(2),
+                        );
+                        // Fractured roof cap
+                        p.quad([t0, t1, t2, t3], Color::rgba(74, 46, 118, 248));
+                        p.line(
+                            t0,
+                            t2,
+                            Color::rgba(202, 134, 255, glow_a),
+                            Fixed::from_int(3),
+                        );
+                        p.line(
+                            t1,
+                            t3,
+                            Color::rgba(255, 224, 148, glow_a),
+                            Fixed::from_int(2),
+                        );
+                    }
                 }
-                TileKind::DoorLaser => {
-                    p.quad([q0, q1, q2, q3], Color::rgba(238, 52, 76, 125));
-                    p.line(
-                        q0,
-                        q2,
-                        Color::rgba(255, 116, 132, glow_a),
-                        Fixed::from_int(3),
-                    );
-                    p.line(
-                        q1,
-                        q3,
-                        Color::rgba(255, 116, 132, glow_a),
-                        Fixed::from_int(3),
-                    );
-                }
-                TileKind::DoorVault => {
-                    p.quad([q0, q1, q2, q3], Color::rgba(168, 42, 68, 195));
-                    p.line(
-                        q0,
-                        q1,
-                        Color::rgba(255, 214, 92, glow_a),
-                        Fixed::from_int(3),
-                    );
-                    p.line(
-                        q3,
-                        q2,
-                        Color::rgba(255, 214, 92, glow_a),
-                        Fixed::from_int(3),
-                    );
-                    p.line(
-                        q0,
-                        q2,
-                        Color::rgba(255, 96, 118, glow_a),
-                        Fixed::from_int(2),
-                    );
+                TileKind::DoorLaser | TileKind::DoorVault => {
+                    let is_vault = tk == TileKind::DoorVault;
+                    let beam_col = if is_vault {
+                        Color::rgba(255, 212, 86, glow_a)
+                    } else {
+                        Color::rgba(255, 92, 118, glow_a)
+                    };
+                    let wash_col = if is_vault {
+                        Color::rgba(196, 54, 78, 135)
+                    } else {
+                        Color::rgba(238, 48, 76, 108)
+                    };
+                    p.quad([q0, q1, q2, q3], wash_col);
+                    // Twin metallic emitter pylons + 3 stacked glowing laser beams
+                    for frac in [25, 55, 85] {
+                        let bh = wall_h * Fixed::from_ratio(frac, 100);
+                        if let (Some(l), Some(r_pt)) = (
+                            project(cam, view, [wx0, bh, (wz0 + wz1) / 2]),
+                            project(cam, view, [wx1, bh, (wz0 + wz1) / 2]),
+                        ) {
+                            p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                        }
+                        if let (Some(n_pt), Some(s_pt)) = (
+                            project(cam, view, [(wx0 + wx1) / 2, bh, wz0]),
+                            project(cam, view, [(wx0 + wx1) / 2, bh, wz1]),
+                        ) {
+                            p.line(n_pt, s_pt, beam_col, Fixed::from_int(2));
+                        }
+                    }
+                    if let (Some(tl), Some(tr)) = (
+                        project(cam, view, [wx0, wall_h, wz1]),
+                        project(cam, view, [wx1, wall_h, wz1]),
+                    ) {
+                        p.line(q3, tl, Color::rgba(148, 162, 206, 225), Fixed::from_int(3));
+                        p.line(q2, tr, Color::rgba(148, 162, 206, 225), Fixed::from_int(3));
+                    }
                 }
             }
         }

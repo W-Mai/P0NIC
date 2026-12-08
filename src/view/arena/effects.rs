@@ -145,12 +145,13 @@ fn world_props_fx(
         }
     }
 
-    // 2. Destructible & interactive 3D world props.
+    // 2. Subtle aura rings, hazard telegraphs & damage micro-bars complementing the
+    //    3D voxel furniture mounted on the arena stage (no opaque 2D blobs!).
     for prop in &sim.world_props.props {
         if !prop.active {
             continue;
         }
-        let base = [fixed(prop.x), fixed(8.0), fixed(prop.y)];
+        let base = [fixed(prop.x), Fixed::from_int(2), fixed(prop.y)];
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -159,181 +160,128 @@ fn world_props_fx(
         }
         let r = radius_px(cam, view, base, fixed(prop.radius));
         match prop.kind {
-            PropKind::CubicleDesk => {
-                p.fill(
-                    Rect::new(
-                        c.x - r,
-                        c.y - r * Fixed::from_ratio(7, 10),
-                        r * 2,
-                        r * Fixed::from_ratio(14, 10),
-                    ),
-                    Color::rgba(136, 104, 78, 235),
-                    Fixed::from_int(3),
-                );
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(6, 10),
-                        c.y - r * Fixed::from_ratio(4, 10),
-                        r * Fixed::from_ratio(12, 10),
-                        r * Fixed::from_ratio(6, 10),
-                    ),
-                    Color::rgba(82, 196, 244, 220),
+            PropKind::ExplosiveBattery => {
+                if prop.timer > Fixed::ZERO {
+                    // Pulsing crimson blast-radius warning ring while fusing!
+                    let blast_r = radius_px(cam, view, base, Fixed::from_int(128));
+                    p.soft_ring(
+                        c,
+                        blast_r,
+                        Color::rgba(255, 76, 62, 195),
+                        Fixed::from_int(3),
+                    );
+                    p.soft_ring(
+                        c,
+                        r * Fixed::from_ratio(13, 10) + bob,
+                        Color::rgba(255, 224, 88, 240),
+                        Fixed::from_int(3),
+                    );
+                } else {
+                    p.soft_ring(
+                        c,
+                        r * Fixed::from_ratio(11, 10),
+                        Color::rgba(255, 168, 62, 115),
+                        Fixed::from_int(2),
+                    );
+                }
+            }
+            PropKind::LootServerBlue => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(11, 10),
+                    Color::rgba(92, 228, 255, 130),
                     Fixed::from_int(2),
                 );
             }
-            PropKind::LootServerBlue => {
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(7, 10),
-                        c.y - r,
-                        r * Fixed::from_ratio(14, 10),
-                        r * 2,
-                    ),
-                    Color::rgba(46, 98, 178, 240),
-                    Fixed::from_int(3),
-                );
-                p.soft_ring(c, r, Color::rgba(112, 228, 255, 230), Fixed::from_int(2));
-            }
-            PropKind::ExplosiveBattery => {
-                let fusing = prop.timer > Fixed::ZERO;
-                let body = if fusing {
-                    Color::rgba(255, 72, 62, 250)
-                } else {
-                    Color::rgba(224, 92, 48, 238)
-                };
-                p.disc(c, r, body);
+            PropKind::VendingShredder => {
                 p.soft_ring(
                     c,
-                    if fusing {
-                        r * Fixed::from_ratio(8, 5)
-                    } else {
-                        r
-                    },
-                    Color::rgba(255, 224, 88, 240),
-                    Fixed::from_int(3),
+                    r * Fixed::from_ratio(11, 10),
+                    Color::rgba(222, 138, 255, 135),
+                    Fixed::from_int(2),
                 );
-            }
-            PropKind::CoffeeMachine => {
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(7, 10),
-                        c.y - r * Fixed::from_ratio(9, 10),
-                        r * Fixed::from_ratio(14, 10),
-                        r * Fixed::from_ratio(18, 10),
-                    ),
-                    Color::rgba(118, 72, 46, 240),
-                    Fixed::from_int(3),
-                );
-                p.disc(
-                    c,
-                    r * Fixed::from_ratio(45, 100),
-                    Color::rgba(232, 168, 92, 235),
-                );
-            }
-            PropKind::OilDrum => {
-                p.disc(c, r, Color::rgba(62, 52, 78, 242));
-                p.soft_ring(c, r, Color::rgba(186, 134, 226, 220), Fixed::from_int(2));
-            }
-            PropKind::CryoTank => {
-                p.disc(c, r, Color::rgba(92, 198, 245, 236));
-                p.soft_ring(c, r, Color::rgba(214, 248, 255, 240), Fixed::from_int(3));
-            }
-            PropKind::StonePillar => {
-                p.disc(c, r, Color::rgba(104, 110, 132, 242));
-                p.soft_ring(c, r, Color::rgba(196, 206, 232, 220), Fixed::from_int(3));
-            }
-            PropKind::VendingShredder => {
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(8, 10),
-                        c.y - r,
-                        r * Fixed::from_ratio(16, 10),
-                        r * 2,
-                    ),
-                    Color::rgba(162, 76, 198, 235),
-                    Fixed::from_int(4),
-                );
-                p.soft_ring(c, r, Color::rgba(242, 184, 255, 220), Fixed::from_int(2));
             }
             PropKind::Shopkeeper => {
                 p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(6, 5),
-                    Color::rgba(92, 236, 224, 210),
+                    r * Fixed::from_ratio(13, 10),
+                    Color::rgba(92, 236, 224, 165),
                     Fixed::from_int(2),
-                );
-                p.disc(
-                    c,
-                    r * Fixed::from_ratio(8, 10),
-                    Color::rgba(42, 136, 152, 238),
-                );
-                p.disc(
-                    Point::new(c.x, c.y - r * Fixed::from_ratio(3, 10)),
-                    r * Fixed::from_ratio(4, 10),
-                    Color::rgba(255, 228, 148, 245),
                 );
             }
             PropKind::GlitchRift => {
                 p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(11, 10),
-                    Color::rgba(198, 86, 255, 240),
+                    r * Fixed::from_ratio(13, 10) + bob,
+                    Color::rgba(198, 86, 255, 215),
                     Fixed::from_int(3),
                 );
-                p.disc(
+                p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(7, 10),
-                    Color::rgba(28, 14, 52, 235),
+                    r * Fixed::from_ratio(8, 10),
+                    Color::rgba(82, 242, 255, 185),
+                    Fixed::from_int(2),
                 );
             }
             PropKind::ElevatorPortal => {
                 p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(13, 10) + bob,
-                    Color::rgba(255, 214, 78, 245),
-                    Fixed::from_int(4),
+                    r * Fixed::from_ratio(14, 10) + bob,
+                    Color::rgba(255, 214, 78, 235),
+                    Fixed::from_int(3),
                 );
-                p.disc(c, r, Color::rgba(72, 234, 186, 145));
                 p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(6, 10),
-                    Color::rgba(255, 248, 196, 240),
+                    r * Fixed::from_ratio(9, 10),
+                    Color::rgba(76, 238, 186, 185),
                     Fixed::from_int(2),
                 );
             }
             PropKind::TaintedCloset => {
                 p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(13, 10) + bob,
-                    Color::rgba(238, 62, 138, 240),
+                    r * Fixed::from_ratio(14, 10) + bob,
+                    Color::rgba(248, 66, 156, 225),
                     Fixed::from_int(3),
                 );
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(7, 10),
-                        c.y - r,
-                        r * Fixed::from_ratio(14, 10),
-                        r * 2,
-                    ),
-                    Color::rgba(32, 14, 48, 242),
-                    Fixed::from_int(4),
-                );
-                p.disc(
-                    c,
-                    r * Fixed::from_ratio(4, 10),
-                    Color::rgba(196, 98, 255, 240),
-                );
             }
+            _ => {}
+        }
+        // Compact HP micro-bar above damaged destructible furniture
+        if prop.destructible()
+            && prop.max_hp > Fixed::ZERO
+            && prop.hp < prop.max_hp
+            && prop.kind != PropKind::Shopkeeper
+            && let Some(top) = project(
+                cam,
+                view,
+                [fixed(prop.x), Fixed::from_int(38), fixed(prop.y)],
+            )
+        {
+            let bw = Fixed::from_int(28);
+            let bh = Fixed::from_int(4);
+            let frac = (prop.hp / prop.max_hp).clamp(Fixed::ZERO, Fixed::ONE);
+            p.fill(
+                Rect::new(top.x - bw / 2, top.y - bh, bw, bh),
+                Color::rgba(14, 16, 28, 210),
+                Fixed::ONE,
+            );
+            p.fill(
+                Rect::new(top.x - bw / 2, top.y - bh, bw * frac, bh),
+                Color::rgba(255, 186, 78, 235),
+                Fixed::ONE,
+            );
         }
     }
 
-    // 3. Glowing 3D Artifact / Weapon / Middleware Pedestals.
+    // 3. Rarity aura rings & focus indicator for 3D Pedestals (the 3D voxel plinth
+    //    and rotating 3D reward model are rendered on the arena stage!).
     let nearest = sim.nearest_pedestal();
     for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
         if !ped.active {
             continue;
         }
-        let base = [fixed(ped.x), fixed(6.0), fixed(ped.y)];
+        let base = [fixed(ped.x), Fixed::from_int(2), fixed(ped.y)];
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -342,39 +290,32 @@ fn world_props_fx(
         }
         let r = radius_px(cam, view, base, Fixed::from_int(24));
         let glow = if ped.is_angel {
-            Color::rgba(255, 242, 158, 245)
+            Color::rgba(255, 242, 158, 240)
         } else if ped.is_vault {
-            Color::rgba(255, 196, 68, 245)
+            Color::rgba(255, 196, 68, 240)
         } else {
             match ped.kind {
-                OfferKind::Middleware(_, _) => Color::rgba(186, 126, 255, 240),
-                OfferKind::ActiveArtifact(_) => Color::rgba(92, 236, 255, 240),
+                OfferKind::Middleware(_, _) => Color::rgba(186, 126, 255, 235),
+                OfferKind::ActiveArtifact(_) => Color::rgba(92, 236, 255, 235),
                 OfferKind::Weapon(_, t) | OfferKind::Item(_, t) if t >= 4 => {
-                    Color::rgba(255, 192, 62, 240)
+                    Color::rgba(255, 192, 62, 235)
                 }
-                OfferKind::Weapon(_, 3) | OfferKind::Item(_, 3) => Color::rgba(176, 118, 255, 235),
-                OfferKind::Weapon(_, 2) | OfferKind::Item(_, 2) => Color::rgba(92, 186, 255, 235),
-                _ => Color::rgba(116, 232, 156, 230),
+                OfferKind::Weapon(_, 3) | OfferKind::Item(_, 3) => Color::rgba(176, 118, 255, 230),
+                OfferKind::Weapon(_, 2) | OfferKind::Item(_, 2) => Color::rgba(92, 186, 255, 230),
+                _ => Color::rgba(116, 232, 156, 225),
             }
         };
-        // Stone tech plinth + vertical aura beam + hovering item orb.
-        p.disc(c, r, Color::rgba(36, 40, 62, 238));
-        p.soft_ring(c, r, glow, Fixed::from_int(3));
-        p.line(
-            c,
-            Point::new(c.x, c.y - r * 2 - bob),
-            Color { a: 120, ..glow },
-            Fixed::from_int(6),
-        );
-        p.disc(
-            Point::new(c.x, c.y - r - bob),
-            r * Fixed::from_ratio(55, 100),
-            glow,
-        );
+        // Subtle base aura halo + translucent vertical hologram beam behind the floating 3D item.
+        p.soft_ring(c, r * Fixed::from_ratio(11, 10), glow, Fixed::from_int(2));
+        if let Some(beam_top) =
+            project(cam, view, [fixed(ped.x), Fixed::from_int(42), fixed(ped.y)])
+        {
+            p.line(c, beam_top, Color { a: 58, ..glow }, Fixed::from_int(8));
+        }
         if nearest == Some(pi) {
             p.soft_ring(
                 c,
-                r * Fixed::from_ratio(16, 10) + bob,
+                r * Fixed::from_ratio(15, 10) + bob,
                 Color::rgba(255, 248, 178, 245),
                 Fixed::from_int(3),
             );
