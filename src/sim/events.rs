@@ -180,4 +180,23 @@ pub enum SimEvent {
         y: Fixed,
         count: u8,
     },
+    /// Boss golden posture bar hit 100% -> 3.5s BSOD Stagger (1.6x vuln, dampener lifted).
+    BossStaggered {
+        uid: u32,
+        x: Fixed,
+        y: Fixed,
+    },
+    /// Tech Debt hit 100% OVERFLOW and The Debt Collector broke into the arena.
+    CollectorSpawned {
+        uid: u32,
+        x: Fixed,
+        y: Fixed,
+    },
+    /// Player slew The Debt Collector -> Tech Debt wiped to 0% & Tier 4 RuleBreaker dropped!
+    CollectorDefeated {
+        x: Fixed,
+        y: Fixed,
+        reward: ItemId,
+        defeated_total: u8,
+    },
 }

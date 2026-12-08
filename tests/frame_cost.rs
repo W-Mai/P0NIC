@@ -116,6 +116,12 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
                 dash_x: Fixed::ZERO,
                 dash_y: Fixed::ZERO,
                 alive: true,
+                boss_role: p0nic::sim::BossRole::Standard,
+                posture: Fixed::ZERO,
+                stagger_timer: Fixed::ZERO,
+                stagger_count: 0,
+                dps_window: Fixed::ZERO,
+                phase_invuln: Fixed::ZERO,
             });
         }
         let styles = [

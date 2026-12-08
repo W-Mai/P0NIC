@@ -70,6 +70,9 @@ impl Sim {
             if self.weapons[slot].cooldown > Fixed::ZERO {
                 continue;
             }
+            if self.boss_arena.locked_ring_slot == Some(rslot as u8) {
+                continue;
+            }
             if !self.meme_can_attack() {
                 self.weapons[slot].cooldown = Fixed::ZERO;
                 continue;
@@ -77,7 +80,13 @@ impl Sim {
             let id = self.weapons[slot].def;
             let tier = self.weapons[slot].tier;
             let def = id.def();
-            let range = def.range + range_bonus;
+            // 3D On-Site Dimensional Shift sniper advantage: +30% range!
+            let range = (def.range + range_bonus)
+                * if self.in_third_person {
+                    Fixed::from_ratio(13, 10)
+                } else {
+                    Fixed::ONE
+                };
             let (aim, tx, ty) = if self.active.aim_mode == AimMode::Manual {
                 let (mx, my) = (self.active.manual_aim_x, self.active.manual_aim_y);
                 (Fixed::atan2(my - py, mx - px), mx, my)
@@ -227,6 +236,10 @@ impl Sim {
         if thermal_bonus {
             self.ring_thermal_ready[rslot] = Fixed::ZERO;
         }
+        // Melee sweeps also damage shootable Boss Arena Nodes (AlarmNode, StickyNote, BugEgg, CryoCooler, BillDrone).
+        let sweep_x = px + cos * (range * Fixed::HALF);
+        let sweep_y = py + sin * (range * Fixed::HALF);
+        self.hit_boss_node(sweep_x, sweep_y, range * Fixed::HALF, base);
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].state == AiState::Burrowed {
                 continue;
@@ -314,6 +327,10 @@ impl Sim {
             pellets = pellets.saturating_add(1);
         }
         let mut pierce = def.pierce;
+        // 3D On-Site Dimensional Shift sniper advantage: +1 pierce!
+        if self.in_third_person {
+            pierce = pierce.saturating_add(1);
+        }
         // 死循环: shots keep looping through extra foes.
         if self.has_effect(ItemEffect::LoopPierce) {
             pierce = pierce.saturating_add(2);
@@ -449,7 +466,10 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
         }
-        let armor = self.enemies[idx].kind.def().armor;
+        let mut armor = self.enemies[idx].kind.def().armor;
+        if self.enemies[idx].kind == crate::data::EnemyId::Brood {
+            armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
+        }
         let dmg = amount * armor_multiplier(armor);
         let (x, y, uid, kb_resist) = (
             self.enemies[idx].x,
@@ -462,6 +482,15 @@ impl Sim {
         } else {
             dmg
         };
+        let weakpoint_3d = self.in_third_person
+            || (usize::from(self.last_hit_slot) < MAX_WEAPONS
+                && self.compiled_ring[usize::from(self.last_hit_slot)]
+                    .flags
+                    .contains(AstFlags::HOT_RELOAD_RAY));
+        let dmg = self.apply_boss_damage_rules(idx, dmg, weakpoint_3d);
+        if dmg <= Fixed::ZERO {
+            return;
+        }
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;

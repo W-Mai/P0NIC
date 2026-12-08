@@ -1,0 +1,1358 @@
+//! Boss durability guardrails, golden BSOD Stagger posture bar, all 9 unique
+//! boss arena gimmicks, and the 100% Tech Debt Overflow "Debt Collector" boss.
+//! Pure fixed-point, zero heap allocation.
+
+use mirui::types::Fixed;
+
+use super::enemies::{AiState, Enemy};
+use super::pickups::{Hazard, HazardKind};
+use super::{ARENA_H, ARENA_W, MAX_ENEMIES, MAX_WEAPONS, Sim, SimEvent, dist};
+use crate::data::{EnemyId, ItemPool, SkyKind};
+
+pub const MAX_BOSS_NODES: usize = 12;
+pub const BOSS_STAGGER_DURATION: Fixed = Fixed::from_ratio(7, 2); // 3.5s
+pub const BOSS_PHASE_INVULN: Fixed = Fixed::from_ratio(3, 4); // 0.75s
+pub const BOSS_DPS_CAP_PCT: i32 = 18; // 18% max HP per second before 35% soft dampener
+
+/// Distinguishes standard bosses from special dual-branch / overflow / secret encounters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BossRole {
+    #[default]
+    Standard,
+    /// Tech Debt 100% OVERFLOW Debt Collector (reuses Tyrant/Golem voxel hull with crimson audit aura).
+    DebtCollector,
+    /// MergeHell Phase 2 blue `incoming` branch twin (5s git rebase sync-kill).
+    MergeIncoming,
+    /// 404 Secret Floor boss (`Undefined Behavior`).
+    Undefined404,
+}
+
+/// Interactive arena objects spawned by the 9 bosses & Debt Collector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BossNodeKind {
+    #[default]
+    None,
+    /// TheDeadline P1/P3: green safe circle shielding from deadline sweep.
+    ApprovalZone,
+    /// TheDeadline P2: shoot/touch all 3 to trigger instant BSOD Stagger.
+    AlarmNode,
+    /// Butcher P2: bait Butcher's charge into this pillar to shatter & BSOD Stagger!
+    SupportPillar,
+    /// ScopeCreep P1: obstacle sticky note granting boss +2 armor.
+    StickyNote,
+    /// ScopeCreep P2: shoot to chain-detonate all notes, chunk boss 10% & +45 posture!
+    GoldStickyNote,
+    /// Brood P1/P2: timed egg with violet coupling beam; pop to shred armor & +35 posture!
+    BugEgg,
+    /// TheBurnout P1/P2: Iced Americano cooling ring (orbits boss in P2).
+    CoolZone,
+    /// TheBurnout P2: smash to extinguish arena heat & instant BSOD Stagger!
+    CryoCooler,
+    /// Golem P1-P3: solid boulder that physically blocks Golem's 360° Core Meltdown laser!
+    StonePillar,
+    /// ProdOutage P1/P2: stand within 84u for 1.5s to Emergency Rollback (-10% boss HP; 3/3 ends blackout + 4s stagger).
+    ServerRack,
+    /// Tyrant P3: step onto pack for 100% shield refill + 5s ring overclock!
+    PayRaisePack,
+    /// DebtCollector: shoot to unlock ring slot & +35 posture!
+    BillDrone,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BossNode {
+    pub active: bool,
+    pub kind: BossNodeKind,
+    pub x: Fixed,
+    pub y: Fixed,
+    pub radius: Fixed,
+    pub hp: Fixed,
+    pub max_hp: Fixed,
+    /// Timer / hatch countdown / rollback progress (`0..1.5s` for ServerRack).
+    pub timer: Fixed,
+    /// Orbit phase for P2 Burnout CoolZones or completed flag (`>= 1` for repaired ServerRack).
+    pub aux: Fixed,
+}
+
+impl BossNode {
+    pub const fn shootable(self) -> bool {
+        self.active
+            && matches!(
+                self.kind,
+                BossNodeKind::AlarmNode
+                    | BossNodeKind::StickyNote
+                    | BossNodeKind::GoldStickyNote
+                    | BossNodeKind::BugEgg
+                    | BossNodeKind::CryoCooler
+                    | BossNodeKind::BillDrone
+            )
+    }
+}
+
+/// Active rotating Core Meltdown / Gantt Sweep laser with boulder shadow occlusion.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BossLaser {
+    pub active: bool,
+    pub origin_x: Fixed,
+    pub origin_y: Fixed,
+    pub angle: Fixed,
+    pub angular_vel: Fixed,
+    pub charge_timer: Fixed,
+    pub active_timer: Fixed,
+    pub length: Fixed,
+    pub width: Fixed,
+    pub tick_cd: Fixed,
+}
+
+/// Tyrant P2 4x3 KPI Judgment Checkerboard state.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BossCheckerboard {
+    pub active: bool,
+    pub parity: u8,
+    pub warn_timer: Fixed,
+    pub fire_flash: Fixed,
+}
+
+/// Consolidated zero-alloc arena state for whichever boss fight is live.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BossArenaState {
+    pub nodes: [BossNode; MAX_BOSS_NODES],
+    pub laser: BossLaser,
+    pub board: BossCheckerboard,
+    pub gimmick_timer: Fixed,
+    /// ProdOutage arena blackout active (flashlight radius 260 around hero).
+    pub blackout: bool,
+    /// Burnout arena heat gauge (`0..=100`).
+    pub heat_pct: Fixed,
+    /// Armor shred applied to Brood by popping BugEggs.
+    pub armor_shred: Fixed,
+    /// DebtCollector Interest Chain locked ring slot (`0..6`) & remaining duration.
+    pub locked_ring_slot: Option<u8>,
+    pub locked_slot_timer: Fixed,
+    /// MergeHell P2 5-second `git rebase` sync-kill countdown while one twin is downed.
+    pub merge_rebase_timer: Fixed,
+    pub merge_split_done: bool,
+    /// Countdown from hitting 100% Tech Debt until Debt Collector breaks through the wall.
+    pub collector_countdown: Fixed,
+    /// Total bosses defeated this run (used for Tyrant P3 phantom & 404 memory shift).
+    pub defeated_mask: u16,
+    /// Deferred flag set when Phase Gate triggers inside `update_projectiles` so
+    /// enemy bullets are cleared safely right after the projectile loop.
+    pub pending_clear_bullets: bool,
+}
+
+impl Default for BossArenaState {
+    fn default() -> Self {
+        Self {
+            nodes: [BossNode::default(); MAX_BOSS_NODES],
+            laser: BossLaser::default(),
+            board: BossCheckerboard::default(),
+            gimmick_timer: Fixed::from_int(2),
+            blackout: false,
+            heat_pct: Fixed::ZERO,
+            armor_shred: Fixed::ZERO,
+            locked_ring_slot: None,
+            locked_slot_timer: Fixed::ZERO,
+            merge_rebase_timer: Fixed::ZERO,
+            merge_split_done: false,
+            collector_countdown: Fixed::ZERO,
+            defeated_mask: 0,
+            pending_clear_bullets: false,
+        }
+    }
+}
+
+impl BossArenaState {
+    pub fn clear_arena(&mut self) {
+        self.nodes = [BossNode::default(); MAX_BOSS_NODES];
+        self.laser = BossLaser::default();
+        self.board = BossCheckerboard::default();
+        self.gimmick_timer = Fixed::from_int(2);
+        self.blackout = false;
+        self.heat_pct = Fixed::ZERO;
+        self.armor_shred = Fixed::ZERO;
+        self.locked_ring_slot = None;
+        self.locked_slot_timer = Fixed::ZERO;
+        self.merge_rebase_timer = Fixed::ZERO;
+        self.merge_split_done = false;
+        self.pending_clear_bullets = false;
+    }
+}
+
+impl Sim {
+    /// Gear-aware boss HP factor clamped strictly in `[0.90, 1.45]` so high-tier
+    /// loadouts still feel meaningfully stronger without deleting bosses in 2s.
+    pub(crate) fn boss_gear_factor(&self) -> Fixed {
+        let mut total_tiers = 0i32;
+        for w in &self.weapons {
+            total_tiers += i32::from(w.tier.max(1));
+        }
+        for m in self.middlewares.iter().flatten() {
+            total_tiers += i32::from(m.tier.max(1));
+        }
+        // Baseline ~4 tiers = 1.00; 24 tiers (six T4s) = 1.45.
+        let pct = (90 + total_tiers * 23 / 10).clamp(90, 145);
+        Fixed::from_ratio(pct, 100)
+    }
+
+    /// Spawn the 100% Tech Debt Overflow Debt Collector boss right into the arena!
+    pub fn spawn_debt_collector(&mut self) -> u32 {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return 0;
+        }
+        if self
+            .enemies
+            .iter()
+            .any(|e| e.alive && e.boss_role == BossRole::DebtCollector)
+        {
+            return 0;
+        }
+        let wave_scale = Fixed::from_int((self.wave.max(1) as i32 + 3) / 4).max(Fixed::ONE);
+        let repeat_scale =
+            Fixed::ONE + Fixed::from_ratio(55 * i32::from(self.debt.collectors_defeated), 100);
+        let hp = (Fixed::from_int(1600) * wave_scale * repeat_scale)
+            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
+        let (px, py) = (self.player.x, self.player.y);
+        let sx = if px < ARENA_W * Fixed::HALF {
+            (px + Fixed::from_int(320)).min(ARENA_W - Fixed::from_int(80))
+        } else {
+            (px - Fixed::from_int(320)).max(Fixed::from_int(80))
+        };
+        let sy = py.clamp(Fixed::from_int(80), ARENA_H - Fixed::from_int(80));
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.enemies.push(Enemy {
+            uid,
+            kind: EnemyId::Tyrant,
+            x: sx,
+            y: sy,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(56),
+            facing: Fixed::ZERO,
+            elite: true,
+            state: AiState::Spawning,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::from_int(1),
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 0,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+            boss_role: BossRole::DebtCollector,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
+        });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::ZERO;
+        self.boss_uid = Some(uid);
+        self.debt.collector_active = true;
+        self.emit(SimEvent::EnemySpawned {
+            uid,
+            kind: EnemyId::Tyrant,
+            x: sx,
+            y: sy,
+        });
+        self.emit(SimEvent::BossSpawned {
+            kind: EnemyId::Tyrant,
+        });
+        self.emit(SimEvent::CollectorSpawned { uid, x: sx, y: sy });
+        uid
+    }
+
+    /// Filter incoming damage to a boss through Phase Gate (66%/33%), Soft DPS
+    /// Dampener (18%/s -> 35% overflow), and BSOD Stagger (1.6x vuln + dampener lifted).
+    /// Returns the final damage actually deducted from HP.
+    pub(crate) fn apply_boss_damage_rules(
+        &mut self,
+        idx: usize,
+        raw_dmg: Fixed,
+        weakpoint_3d: bool,
+    ) -> Fixed {
+        if idx >= self.enemies.len() || !self.enemies[idx].alive || raw_dmg <= Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        let is_boss =
+            self.enemies[idx].kind.def().boss || self.enemies[idx].boss_role != BossRole::Standard;
+        if !is_boss {
+            return raw_dmg;
+        }
+        // 1. Phase transition brief invuln shield (0.75s).
+        if self.enemies[idx].phase_invuln > Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        let max_hp = self.enemies[idx].max_hp.max(Fixed::ONE);
+        let staggered = self.enemies[idx].stagger_timer > Fixed::ZERO;
+
+        // 2. BSOD Stagger 1.6x vulnerability OR Soft DPS Dampener (18% max_hp/s -> 35%).
+        let mut eff = if staggered {
+            raw_dmg * 8 / 5
+        } else {
+            let cap = max_hp * BOSS_DPS_CAP_PCT / 100;
+            let room = (cap - self.enemies[idx].dps_window).max(Fixed::ZERO);
+            let damped = if raw_dmg <= room {
+                raw_dmg
+            } else {
+                room + (raw_dmg - room) * Fixed::from_ratio(35, 100)
+            };
+            self.enemies[idx].dps_window += damped;
+            damped
+        };
+
+        // 3. ScopeCreep extra armor from active sticky notes.
+        if self.enemies[idx].kind == EnemyId::ScopeCreep {
+            let note_count = self
+                .boss_arena
+                .nodes
+                .iter()
+                .filter(|n| n.active && n.kind == BossNodeKind::StickyNote)
+                .count() as i32;
+            if note_count > 0 {
+                let extra_mit = Fixed::from_int(100) / Fixed::from_int(100 + note_count * 12);
+                eff = eff * extra_mit;
+            }
+        }
+
+        // 4. MergeHell P2 twin sync-kill guard: while the other twin is still > 1 HP,
+        // dropping a twin to 0 clamps it to 1 HP and starts the 5s git rebase countdown!
+        if self.enemies[idx].kind == EnemyId::MergeHell && self.enemies[idx].phase == 1 {
+            let other_alive_above_one = self.enemies.iter().enumerate().any(|(j, e)| {
+                j != idx && e.alive && e.kind == EnemyId::MergeHell && e.hp > Fixed::ONE
+            });
+            if other_alive_above_one && self.enemies[idx].hp - eff <= Fixed::ONE {
+                eff = (self.enemies[idx].hp - Fixed::ONE).max(Fixed::ZERO);
+                if self.boss_arena.merge_rebase_timer <= Fixed::ZERO {
+                    self.boss_arena.merge_rebase_timer = Fixed::from_int(5);
+                }
+            }
+        }
+
+        // 5. Phase Gate (66% -> phase 1, 33% -> phase 2): a single burst NEVER skips a phase!
+        let cur_phase = self.enemies[idx].phase;
+        let gate_hp = match cur_phase {
+            0 => Some(max_hp * Fixed::from_ratio(66, 100)),
+            1 => Some(max_hp * Fixed::from_ratio(33, 100)),
+            _ => None,
+        };
+        if let Some(gate) = gate_hp
+            && self.enemies[idx].hp > gate
+            && self.enemies[idx].hp - eff <= gate
+        {
+            eff = (self.enemies[idx].hp - gate).max(Fixed::ZERO);
+            let next_phase = cur_phase + 1;
+            self.enemies[idx].phase = next_phase;
+            self.enemies[idx].phase_invuln = BOSS_PHASE_INVULN;
+            self.enemies[idx].dps_window = Fixed::ZERO;
+            self.boss_arena.pending_clear_bullets = true;
+            let kind = self.enemies[idx].kind;
+            self.emit(SimEvent::BossPhase {
+                kind,
+                phase: next_phase,
+            });
+            self.on_boss_phase_enter(idx, next_phase);
+        }
+
+        // 6. Build golden BSOD Stagger posture bar (3x rate when hitting 3D weakpoint!).
+        if !staggered && eff > Fixed::ZERO {
+            let hp_pct = eff * 100 / max_hp;
+            let base_gain = hp_pct * Fixed::from_ratio(3, 5);
+            let gain = if weakpoint_3d {
+                (base_gain * 3).max(Fixed::from_int(18))
+            } else {
+                base_gain
+            };
+            self.add_boss_posture(idx, gain);
+        }
+        eff
+    }
+
+    /// Add posture buildup to boss `idx` (handles repeat-stagger resistance and 100% BSOD trigger).
+    pub fn add_boss_posture(&mut self, idx: usize, raw_gain: Fixed) {
+        if idx >= self.enemies.len() || !self.enemies[idx].alive || raw_gain <= Fixed::ZERO {
+            return;
+        }
+        if self.enemies[idx].stagger_timer > Fixed::ZERO {
+            return;
+        }
+        let resist = Fixed::from_int(100)
+            / Fixed::from_int(100 + i32::from(self.enemies[idx].stagger_count) * 15);
+        self.enemies[idx].posture =
+            (self.enemies[idx].posture + raw_gain * resist).min(Fixed::from_int(100));
+        if self.enemies[idx].posture >= Fixed::from_int(100) {
+            self.trigger_boss_stagger(idx, BOSS_STAGGER_DURATION);
+        }
+    }
+
+    /// Add posture to the primary live boss (used by Just Dodge `+12%` & `kill -9`).
+    pub(crate) fn add_live_boss_posture(&mut self, gain: Fixed) {
+        if let Some(uid) = self.boss_uid
+            && let Some(idx) = self.enemies.iter().position(|e| e.alive && e.uid == uid)
+        {
+            self.add_boss_posture(idx, gain);
+        }
+    }
+
+    /// Trigger golden BSOD Stagger (`3.5s` freeze, cancels lasers/charges, lifts DPS dampener, 1.6x vuln).
+    pub fn trigger_boss_stagger(&mut self, idx: usize, duration: Fixed) {
+        if idx >= self.enemies.len() || !self.enemies[idx].alive {
+            return;
+        }
+        self.enemies[idx].posture = Fixed::ZERO;
+        self.enemies[idx].stagger_timer = duration;
+        self.enemies[idx].stagger_count = self.enemies[idx].stagger_count.saturating_add(1);
+        self.enemies[idx].dps_window = Fixed::ZERO;
+        self.enemies[idx].state = AiState::Recover;
+        self.enemies[idx].state_time = Fixed::ZERO;
+        self.boss_arena.laser.active = false;
+        let (uid, x, y) = (
+            self.enemies[idx].uid,
+            self.enemies[idx].x,
+            self.enemies[idx].y,
+        );
+        self.emit(SimEvent::BossStaggered { uid, x, y });
+    }
+
+    pub(crate) fn clear_enemy_bullets(&mut self) {
+        let mut pi = 0;
+        while pi < self.projectiles.len() {
+            if !self.projectiles[pi].from_player {
+                self.projectiles.swap_remove(pi);
+            } else {
+                pi += 1;
+            }
+        }
+        self.boss_arena.pending_clear_bullets = false;
+    }
+
+    fn spawn_boss_node(&mut self, node: BossNode) {
+        if let Some(slot) = self.boss_arena.nodes.iter_mut().find(|n| !n.active) {
+            *slot = node;
+        }
+    }
+
+    /// Called when a boss enters Phase 1 (`66%`) or Phase 2 (`33%`) to set up
+    /// its signature arena props immediately!
+    pub(crate) fn on_boss_phase_enter(&mut self, idx: usize, phase: u8) {
+        if idx >= self.enemies.len() {
+            return;
+        }
+        let kind = self.enemies[idx].kind;
+        let role = self.enemies[idx].boss_role;
+        let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
+
+        if role == BossRole::DebtCollector {
+            self.spawn_bill_drone(bx, by);
+            return;
+        }
+
+        match (kind, phase) {
+            (EnemyId::TheDeadline, 1) => {
+                // Spawn 3 Red Alarm Clock nodes around the arena; smashing all 3 staggers Boss!
+                for k in 0..3 {
+                    let a = Fixed::from_int(k * 2) * Fixed::PI / 3;
+                    let nx = (ARENA_W * Fixed::HALF + Fixed::cos_rad(a) * Fixed::from_int(260))
+                        .clamp(Fixed::from_int(80), ARENA_W - Fixed::from_int(80));
+                    let ny = (ARENA_H * Fixed::HALF + Fixed::sin_rad(a) * Fixed::from_int(200))
+                        .clamp(Fixed::from_int(80), ARENA_H - Fixed::from_int(80));
+                    self.spawn_boss_node(BossNode {
+                        active: true,
+                        kind: BossNodeKind::AlarmNode,
+                        x: nx,
+                        y: ny,
+                        radius: Fixed::from_int(22),
+                        hp: Fixed::from_int(45),
+                        max_hp: Fixed::from_int(45),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    });
+                }
+            }
+            (EnemyId::Butcher, 1) => {
+                // Erect 4 3D office support pillars for Butcher dash-crash counterplay!
+                let offsets = [(-220, -150), (220, -150), (-220, 150), (220, 150)];
+                for (ox, oy) in offsets {
+                    self.spawn_boss_node(BossNode {
+                        active: true,
+                        kind: BossNodeKind::SupportPillar,
+                        x: ARENA_W * Fixed::HALF + Fixed::from_int(ox),
+                        y: ARENA_H * Fixed::HALF + Fixed::from_int(oy),
+                        radius: Fixed::from_int(30),
+                        hp: Fixed::from_int(999),
+                        max_hp: Fixed::from_int(999),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    });
+                }
+            }
+            (EnemyId::ScopeCreep, 1) => {
+                // Drop a glowing Golden P0 Urgent Sticky Note!
+                let gx = (bx + Fixed::from_int(180)).min(ARENA_W - Fixed::from_int(120));
+                let gy = (by + Fixed::from_int(90)).min(ARENA_H - Fixed::from_int(120));
+                self.spawn_boss_node(BossNode {
+                    active: true,
+                    kind: BossNodeKind::GoldStickyNote,
+                    x: gx,
+                    y: gy,
+                    radius: Fixed::from_int(24),
+                    hp: Fixed::from_int(55),
+                    max_hp: Fixed::from_int(55),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                });
+            }
+            (EnemyId::TheBurnout, 1) => {
+                // Spawn Cryo Cooler counterplay object!
+                let cx = (ARENA_W * Fixed::HALF + Fixed::from_int(200))
+                    .min(ARENA_W - Fixed::from_int(120));
+                let cy = ARENA_H * Fixed::HALF;
+                self.spawn_boss_node(BossNode {
+                    active: true,
+                    kind: BossNodeKind::CryoCooler,
+                    x: cx,
+                    y: cy,
+                    radius: Fixed::from_int(24),
+                    hp: Fixed::from_int(60),
+                    max_hp: Fixed::from_int(60),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                });
+            }
+            (EnemyId::MergeHell, 1) if !self.boss_arena.merge_split_done => {
+                // Split into HEAD (red) + incoming (blue) twin!
+                self.boss_arena.merge_split_done = true;
+                self.spawn_merge_incoming_twin(bx, by);
+            }
+            (EnemyId::Golem, 1) => {
+                // Ensure 3 Stone Pillars exist and charge the 360° Core Meltdown laser!
+                let existing = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+                    .count();
+                if existing < 3 {
+                    self.spawn_golem_boulders(bx, by);
+                }
+                self.start_golem_laser(bx, by);
+            }
+            (EnemyId::ProdOutage, 1) => {
+                // Ensure 3 burning Server Racks exist for Emergency Rollback!
+                let existing = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::ServerRack)
+                    .count();
+                if existing == 0 {
+                    self.spawn_server_racks();
+                }
+                self.boss_arena.blackout = true;
+            }
+            (EnemyId::Tyrant, 1) => {
+                // Activate 4x3 KPI Judgment Checkerboard!
+                self.boss_arena.board = BossCheckerboard {
+                    active: true,
+                    parity: 0,
+                    warn_timer: Fixed::from_ratio(11, 10),
+                    fire_flash: Fixed::ZERO,
+                };
+            }
+            (EnemyId::Tyrant, 2) => {
+                // Final Verdict: disable checkerboard and drop a Pay Raise Pack!
+                self.boss_arena.board.active = false;
+                self.spawn_boss_node(BossNode {
+                    active: true,
+                    kind: BossNodeKind::PayRaisePack,
+                    x: ARENA_W * Fixed::HALF,
+                    y: ARENA_H * Fixed::HALF,
+                    radius: Fixed::from_int(26),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: Fixed::from_int(10),
+                    aux: Fixed::ZERO,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    fn spawn_merge_incoming_twin(&mut self, bx: Fixed, by: Fixed) {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return;
+        }
+        let hp = Fixed::from_int(1250) * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        let tx = (bx + Fixed::from_int(140)).min(ARENA_W - Fixed::from_int(80));
+        self.enemies.push(Enemy {
+            uid,
+            kind: EnemyId::MergeHell,
+            x: tx,
+            y: by,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(44),
+            facing: Fixed::ZERO,
+            elite: true,
+            state: AiState::Chase,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::from_int(1),
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 1,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+            boss_role: BossRole::MergeIncoming,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::from_ratio(1, 2),
+        });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::from_int(2);
+    }
+
+    fn spawn_golem_boulders(&mut self, bx: Fixed, by: Fixed) {
+        for k in 0..3 {
+            let a = Fixed::from_int(k * 2) * Fixed::PI / 3 + Fixed::from_ratio(1, 2);
+            let rx = (bx + Fixed::cos_rad(a) * Fixed::from_int(190))
+                .clamp(Fixed::from_int(110), ARENA_W - Fixed::from_int(110));
+            let ry = (by + Fixed::sin_rad(a) * Fixed::from_int(160))
+                .clamp(Fixed::from_int(110), ARENA_H - Fixed::from_int(110));
+            self.spawn_boss_node(BossNode {
+                active: true,
+                kind: BossNodeKind::StonePillar,
+                x: rx,
+                y: ry,
+                radius: Fixed::from_int(34),
+                hp: Fixed::from_int(999),
+                max_hp: Fixed::from_int(999),
+                timer: Fixed::ZERO,
+                aux: Fixed::ZERO,
+            });
+        }
+    }
+
+    fn start_golem_laser(&mut self, bx: Fixed, by: Fixed) {
+        let aim = Fixed::atan2(self.player.y - by, self.player.x - bx) - Fixed::from_ratio(4, 5);
+        self.boss_arena.laser = BossLaser {
+            active: true,
+            origin_x: bx,
+            origin_y: by,
+            angle: aim,
+            angular_vel: Fixed::from_ratio(11, 10),
+            charge_timer: Fixed::from_ratio(8, 5), // 1.6s charge-up warning!
+            active_timer: Fixed::from_ratio(9, 2), // 4.5s rotating sweep
+            length: Fixed::from_int(950),
+            width: Fixed::from_int(22),
+            tick_cd: Fixed::ZERO,
+        };
+    }
+
+    fn spawn_server_racks(&mut self) {
+        let spots = [
+            (
+                ARENA_W * Fixed::from_ratio(1, 4),
+                ARENA_H * Fixed::from_ratio(3, 10),
+            ),
+            (
+                ARENA_W * Fixed::from_ratio(3, 4),
+                ARENA_H * Fixed::from_ratio(3, 10),
+            ),
+            (ARENA_W * Fixed::HALF, ARENA_H * Fixed::from_ratio(3, 4)),
+        ];
+        for (rx, ry) in spots {
+            self.spawn_boss_node(BossNode {
+                active: true,
+                kind: BossNodeKind::ServerRack,
+                x: rx,
+                y: ry,
+                radius: Fixed::from_int(26),
+                hp: Fixed::from_int(999),
+                max_hp: Fixed::from_int(999),
+                timer: Fixed::ZERO,
+                aux: Fixed::ZERO, // 0 = burning, 1 = repaired
+            });
+        }
+    }
+
+    fn spawn_bill_drone(&mut self, bx: Fixed, by: Fixed) {
+        let dx = (bx + Fixed::from_int(110)).min(ARENA_W - Fixed::from_int(80));
+        let dy = (by - Fixed::from_int(70)).max(Fixed::from_int(80));
+        self.spawn_boss_node(BossNode {
+            active: true,
+            kind: BossNodeKind::BillDrone,
+            x: dx,
+            y: dy,
+            radius: Fixed::from_int(20),
+            hp: Fixed::from_int(50),
+            max_hp: Fixed::from_int(50),
+            timer: Fixed::ZERO,
+            aux: Fixed::ZERO,
+        });
+    }
+
+    /// Damage shootable Boss arena nodes (AlarmNode, StickyNote, GoldStickyNote,
+    /// BugEgg, CryoCooler, BillDrone). Returns `true` if a node absorbed the hit!
+    pub(crate) fn hit_boss_node(&mut self, x: Fixed, y: Fixed, r: Fixed, dmg: Fixed) -> bool {
+        let mut destroyed: Option<(BossNodeKind, Fixed, Fixed)> = None;
+        for node in &mut self.boss_arena.nodes {
+            if !node.shootable() {
+                continue;
+            }
+            if dist(x, y, node.x, node.y) <= r + node.radius {
+                node.hp -= dmg;
+                if node.hp <= Fixed::ZERO {
+                    node.active = false;
+                    destroyed = Some((node.kind, node.x, node.y));
+                }
+                break;
+            }
+        }
+        if let Some((kind, nx, ny)) = destroyed {
+            self.on_boss_node_destroyed(kind, nx, ny);
+            return true;
+        }
+        false
+    }
+
+    fn on_boss_node_destroyed(&mut self, kind: BossNodeKind, nx: Fixed, ny: Fixed) {
+        self.emit(SimEvent::Explosion {
+            x: nx,
+            y: ny,
+            radius: Fixed::from_int(75),
+        });
+        let boss_idx = self
+            .boss_uid
+            .and_then(|uid| self.enemies.iter().position(|e| e.alive && e.uid == uid));
+        match kind {
+            BossNodeKind::AlarmNode => {
+                // Smashing all 3 Alarm Nodes triggers instant BSOD Stagger!
+                let remaining = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::AlarmNode)
+                    .count();
+                if let Some(bi) = boss_idx {
+                    if remaining == 0 {
+                        self.trigger_boss_stagger(bi, BOSS_STAGGER_DURATION);
+                    } else {
+                        self.add_boss_posture(bi, Fixed::from_int(35));
+                    }
+                }
+            }
+            BossNodeKind::GoldStickyNote => {
+                // Chain-detonate ALL active sticky notes, chunk Boss 10% HP, +45 posture!
+                for node in &mut self.boss_arena.nodes {
+                    if node.active && node.kind == BossNodeKind::StickyNote {
+                        node.active = false;
+                    }
+                }
+                if let Some(bi) = boss_idx {
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
+                    self.apply_direct_damage(bi, chunk, true, None);
+                    self.add_boss_posture(bi, Fixed::from_int(45));
+                }
+            }
+            BossNodeKind::BugEgg => {
+                // Popping a BugEgg shreds Brood armor & injects +35 posture!
+                self.boss_arena.armor_shred += Fixed::from_int(2);
+                if let Some(bi) = boss_idx {
+                    self.add_boss_posture(bi, Fixed::from_int(35));
+                }
+            }
+            BossNodeKind::CryoCooler => {
+                // Extinguish Burnout heat & instant BSOD Stagger!
+                self.boss_arena.heat_pct = Fixed::ZERO;
+                if let Some(bi) = boss_idx {
+                    self.trigger_boss_stagger(bi, BOSS_STAGGER_DURATION);
+                }
+            }
+            BossNodeKind::BillDrone => {
+                // Unlock Collector's chained ring slot & +35 posture!
+                self.boss_arena.locked_ring_slot = None;
+                self.boss_arena.locked_slot_timer = Fixed::ZERO;
+                if let Some(bi) = boss_idx {
+                    self.add_boss_posture(bi, Fixed::from_int(35));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Compute the distance along a ray from `(ox, oy)` at `angle` until blocked
+    /// by the nearest `StonePillar` (returns `max_len` if unobstructed).
+    pub fn laser_occluded_length(
+        &self,
+        ox: Fixed,
+        oy: Fixed,
+        angle: Fixed,
+        max_len: Fixed,
+    ) -> Fixed {
+        let (dx, dy) = (Fixed::cos_rad(angle), Fixed::sin_rad(angle));
+        let mut best = max_len;
+        for node in &self.boss_arena.nodes {
+            if !node.active || node.kind != BossNodeKind::StonePillar {
+                continue;
+            }
+            let rx = node.x - ox;
+            let ry = node.y - oy;
+            let proj = rx * dx + ry * dy;
+            if proj <= Fixed::ZERO || proj >= best {
+                continue;
+            }
+            let perp = (rx * dy - ry * dx).abs();
+            if perp <= node.radius + Fixed::from_int(6) {
+                best = proj.max(Fixed::from_int(24));
+            }
+        }
+        best
+    }
+
+    /// Per-frame Boss arena tick: Debt Collector overflow timer, DPS window decay,
+    /// BSOD Stagger countdown, Butcher pillar-crash counterplay, Golem occluded
+    /// laser, ProdOutage blackout & server rollback, Burnout heat, Tyrant KPI
+    /// checkerboard, MergeHell 5s rebase sync-kill, and Collector Interest Chain.
+    pub(crate) fn update_boss_arena(&mut self, dt: Fixed) {
+        if self.boss_arena.pending_clear_bullets {
+            self.clear_enemy_bullets();
+        }
+        // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
+        if self.debt.pct >= 100 && !self.cinematic {
+            let live_collector = self
+                .enemies
+                .iter()
+                .any(|e| e.alive && e.boss_role == BossRole::DebtCollector);
+            if !live_collector {
+                self.boss_arena.collector_countdown += dt;
+                if self.boss_arena.collector_countdown >= Fixed::from_int(3) {
+                    self.boss_arena.collector_countdown = Fixed::ZERO;
+                    self.spawn_debt_collector();
+                }
+            }
+        } else {
+            self.boss_arena.collector_countdown = Fixed::ZERO;
+        }
+
+        // 2. Decay ring slot lock from Debt Collector Interest Chain.
+        if self.boss_arena.locked_slot_timer > Fixed::ZERO {
+            self.boss_arena.locked_slot_timer =
+                (self.boss_arena.locked_slot_timer - dt).max(Fixed::ZERO);
+            if self.boss_arena.locked_slot_timer <= Fixed::ZERO {
+                self.boss_arena.locked_ring_slot = None;
+            }
+        }
+
+        // 3. Per-boss timers: phase_invuln, stagger_timer, sliding DPS window decay.
+        let mut live_boss_idx: Option<usize> = None;
+        for i in 0..self.enemies.len() {
+            if !self.enemies[i].alive {
+                continue;
+            }
+            let is_boss =
+                self.enemies[i].kind.def().boss || self.enemies[i].boss_role != BossRole::Standard;
+            if !is_boss {
+                continue;
+            }
+            if self.boss_uid == Some(self.enemies[i].uid) || live_boss_idx.is_none() {
+                live_boss_idx = Some(i);
+            }
+            if self.enemies[i].phase_invuln > Fixed::ZERO {
+                self.enemies[i].phase_invuln = (self.enemies[i].phase_invuln - dt).max(Fixed::ZERO);
+            }
+            if self.enemies[i].stagger_timer > Fixed::ZERO {
+                self.enemies[i].stagger_timer =
+                    (self.enemies[i].stagger_timer - dt).max(Fixed::ZERO);
+            }
+            let decay = self.enemies[i].max_hp * BOSS_DPS_CAP_PCT / 100 * dt;
+            self.enemies[i].dps_window = (self.enemies[i].dps_window - decay).max(Fixed::ZERO);
+
+            // Butcher P2 counterplay: if Butcher dashes into a SupportPillar -> shatter & BSOD Stagger!
+            if self.enemies[i].kind == EnemyId::Butcher && self.enemies[i].state == AiState::Dash {
+                let (bx, by, br) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
+                let mut crashed = None;
+                for n in &mut self.boss_arena.nodes {
+                    if n.active
+                        && n.kind == BossNodeKind::SupportPillar
+                        && dist(bx, by, n.x, n.y) <= br + n.radius
+                    {
+                        n.active = false;
+                        crashed = Some((n.x, n.y));
+                        break;
+                    }
+                }
+                if let Some((px, py)) = crashed {
+                    self.emit(SimEvent::Explosion {
+                        x: px,
+                        y: py,
+                        radius: Fixed::from_int(110),
+                    });
+                    self.trigger_boss_stagger(i, BOSS_STAGGER_DURATION);
+                }
+            }
+        }
+
+        let Some(bi) = live_boss_idx else {
+            if self.boss_arena.blackout
+                || self.boss_arena.laser.active
+                || self.boss_arena.board.active
+            {
+                self.boss_arena.clear_arena();
+            }
+            return;
+        };
+
+        if self.cinematic {
+            return;
+        }
+
+        // 4. Periodic signature gimmick spawning per live boss.
+        let kind = self.enemies[bi].kind;
+        let role = self.enemies[bi].boss_role;
+        let phase = self.enemies[bi].phase;
+        let (bx, by) = (self.enemies[bi].x, self.enemies[bi].y);
+        let staggered = self.enemies[bi].stagger_timer > Fixed::ZERO;
+
+        self.boss_arena.gimmick_timer -= dt;
+        if !staggered && self.boss_arena.gimmick_timer <= Fixed::ZERO {
+            if role == BossRole::DebtCollector {
+                self.boss_arena.gimmick_timer = Fixed::from_int(6);
+                // Lock 1 random ring slot for 3s & spawn a BillDrone to smash!
+                if !self.weapons.is_empty() {
+                    let pick = self.rng.below(MAX_WEAPONS as u32) as u8;
+                    self.boss_arena.locked_ring_slot = Some(pick);
+                    self.boss_arena.locked_slot_timer = Fixed::from_int(3);
+                }
+                self.spawn_bill_drone(bx, by);
+            } else {
+                match kind {
+                    EnemyId::TheDeadline => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(6);
+                        // Refresh 1 Approval Safe Zone near arena center.
+                        let ax = (ARENA_W * Fixed::HALF
+                            + self.rng.range(Fixed::from_int(-260), Fixed::from_int(260)))
+                        .clamp(Fixed::from_int(120), ARENA_W - Fixed::from_int(120));
+                        let ay = (ARENA_H * Fixed::HALF
+                            + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
+                        .clamp(Fixed::from_int(120), ARENA_H - Fixed::from_int(120));
+                        self.spawn_boss_node(BossNode {
+                            active: true,
+                            kind: BossNodeKind::ApprovalZone,
+                            x: ax,
+                            y: ay,
+                            radius: Fixed::from_int(72),
+                            hp: Fixed::ONE,
+                            max_hp: Fixed::ONE,
+                            timer: Fixed::from_int(5),
+                            aux: Fixed::ZERO,
+                        });
+                    }
+                    EnemyId::ScopeCreep => {
+                        self.boss_arena.gimmick_timer = Fixed::from_ratio(9, 2);
+                        let nx = (bx + self.rng.range(Fixed::from_int(-200), Fixed::from_int(200)))
+                            .clamp(Fixed::from_int(90), ARENA_W - Fixed::from_int(90));
+                        let ny = (by + self.rng.range(Fixed::from_int(-160), Fixed::from_int(160)))
+                            .clamp(Fixed::from_int(90), ARENA_H - Fixed::from_int(90));
+                        self.spawn_boss_node(BossNode {
+                            active: true,
+                            kind: BossNodeKind::StickyNote,
+                            x: nx,
+                            y: ny,
+                            radius: Fixed::from_int(22),
+                            hp: Fixed::from_int(38),
+                            max_hp: Fixed::from_int(38),
+                            timer: Fixed::ZERO,
+                            aux: Fixed::ZERO,
+                        });
+                    }
+                    EnemyId::Brood => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(7);
+                        let ex = (bx + self.rng.range(Fixed::from_int(-220), Fixed::from_int(220)))
+                            .clamp(Fixed::from_int(90), ARENA_W - Fixed::from_int(90));
+                        let ey = (by + self.rng.range(Fixed::from_int(-170), Fixed::from_int(170)))
+                            .clamp(Fixed::from_int(90), ARENA_H - Fixed::from_int(90));
+                        self.spawn_boss_node(BossNode {
+                            active: true,
+                            kind: BossNodeKind::BugEgg,
+                            x: ex,
+                            y: ey,
+                            radius: Fixed::from_int(20),
+                            hp: Fixed::from_int(40),
+                            max_hp: Fixed::from_int(40),
+                            timer: Fixed::from_int(10),
+                            aux: Fixed::ZERO,
+                        });
+                    }
+                    EnemyId::TheBurnout => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(7);
+                        let cool_n = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::CoolZone)
+                            .count();
+                        if cool_n < 2 {
+                            self.spawn_boss_node(BossNode {
+                                active: true,
+                                kind: BossNodeKind::CoolZone,
+                                x: (bx + Fixed::from_int(140)).min(ARENA_W - Fixed::from_int(100)),
+                                y: by,
+                                radius: Fixed::from_int(68),
+                                hp: Fixed::ONE,
+                                max_hp: Fixed::ONE,
+                                timer: Fixed::from_int(12),
+                                aux: Fixed::from_int(cool_n as i32) * Fixed::PI,
+                            });
+                        }
+                    }
+                    EnemyId::Golem => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(9);
+                        let pillars = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+                            .count();
+                        if pillars < 3 {
+                            self.spawn_golem_boulders(bx, by);
+                        } else if phase >= 1 && !self.boss_arena.laser.active {
+                            self.start_golem_laser(bx, by);
+                        }
+                    }
+                    EnemyId::ProdOutage => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(8);
+                        let racks = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::ServerRack)
+                            .count();
+                        if racks == 0 {
+                            self.boss_arena.blackout = true;
+                            self.spawn_server_racks();
+                        }
+                    }
+                    EnemyId::Tyrant if phase >= 2 => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(8);
+                        let ax = (ARENA_W * Fixed::HALF
+                            + self.rng.range(Fixed::from_int(-220), Fixed::from_int(220)))
+                        .clamp(Fixed::from_int(120), ARENA_W - Fixed::from_int(120));
+                        let ay = (ARENA_H * Fixed::HALF
+                            + self.rng.range(Fixed::from_int(-150), Fixed::from_int(150)))
+                        .clamp(Fixed::from_int(120), ARENA_H - Fixed::from_int(120));
+                        self.spawn_boss_node(BossNode {
+                            active: true,
+                            kind: BossNodeKind::PayRaisePack,
+                            x: ax,
+                            y: ay,
+                            radius: Fixed::from_int(26),
+                            hp: Fixed::ONE,
+                            max_hp: Fixed::ONE,
+                            timer: Fixed::from_int(9),
+                            aux: Fixed::ZERO,
+                        });
+                    }
+                    _ => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(5);
+                    }
+                }
+            }
+        }
+
+        // 5. Update active BossNodes (BugEgg hatches, Burnout CoolZones, ProdOutage ServerRack rollback, PayRaisePack).
+        let (px, py) = (self.player.x, self.player.y);
+        let mut in_cool_zone = false;
+        let mut repaired_all_racks = false;
+        let mut repaired_rack_idx = false;
+        for ni in 0..MAX_BOSS_NODES {
+            if !self.boss_arena.nodes[ni].active {
+                continue;
+            }
+            match self.boss_arena.nodes[ni].kind {
+                BossNodeKind::ApprovalZone => {
+                    self.boss_arena.nodes[ni].timer -= dt;
+                    if self.boss_arena.nodes[ni].timer <= Fixed::ZERO {
+                        self.boss_arena.nodes[ni].active = false;
+                    }
+                }
+                BossNodeKind::BugEgg => {
+                    self.boss_arena.nodes[ni].timer -= dt;
+                    if self.boss_arena.nodes[ni].timer <= Fixed::ZERO {
+                        let (ex, ey) = (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
+                        self.boss_arena.nodes[ni].active = false;
+                        self.spawn_enemy(EnemyId::Runner, ex, ey, true);
+                    }
+                }
+                BossNodeKind::CoolZone => {
+                    if phase >= 1 {
+                        // Orbit Boss at 140u in P2+!
+                        self.boss_arena.nodes[ni].aux += Fixed::from_ratio(9, 10) * dt;
+                        let a = self.boss_arena.nodes[ni].aux;
+                        self.boss_arena.nodes[ni].x = (bx
+                            + Fixed::cos_rad(a) * Fixed::from_int(140))
+                        .clamp(Fixed::from_int(60), ARENA_W - Fixed::from_int(60));
+                        self.boss_arena.nodes[ni].y = (by
+                            + Fixed::sin_rad(a) * Fixed::from_int(140))
+                        .clamp(Fixed::from_int(60), ARENA_H - Fixed::from_int(60));
+                    }
+                    if dist(
+                        px,
+                        py,
+                        self.boss_arena.nodes[ni].x,
+                        self.boss_arena.nodes[ni].y,
+                    ) <= self.boss_arena.nodes[ni].radius
+                    {
+                        in_cool_zone = true;
+                    }
+                }
+                BossNodeKind::ServerRack => {
+                    if self.boss_arena.nodes[ni].aux < Fixed::ONE {
+                        if dist(
+                            px,
+                            py,
+                            self.boss_arena.nodes[ni].x,
+                            self.boss_arena.nodes[ni].y,
+                        ) <= Fixed::from_int(84)
+                        {
+                            self.boss_arena.nodes[ni].timer += dt;
+                            if self.boss_arena.nodes[ni].timer >= Fixed::from_ratio(3, 2) {
+                                self.boss_arena.nodes[ni].aux = Fixed::ONE;
+                                repaired_rack_idx = true;
+                            }
+                        } else {
+                            self.boss_arena.nodes[ni].timer = (self.boss_arena.nodes[ni].timer
+                                - dt * Fixed::HALF)
+                                .max(Fixed::ZERO);
+                        }
+                    }
+                }
+                BossNodeKind::PayRaisePack => {
+                    self.boss_arena.nodes[ni].timer -= dt;
+                    if dist(
+                        px,
+                        py,
+                        self.boss_arena.nodes[ni].x,
+                        self.boss_arena.nodes[ni].y,
+                    ) <= self.boss_arena.nodes[ni].radius + self.player.radius
+                    {
+                        self.boss_arena.nodes[ni].active = false;
+                        self.player.shield = self.player.max_shield;
+                        self.active.root_mode_timer = Fixed::from_int(5);
+                    } else if self.boss_arena.nodes[ni].timer <= Fixed::ZERO {
+                        self.boss_arena.nodes[ni].active = false;
+                    }
+                }
+                BossNodeKind::AlarmNode
+                    if dist(
+                        px,
+                        py,
+                        self.boss_arena.nodes[ni].x,
+                        self.boss_arena.nodes[ni].y,
+                    ) <= self.boss_arena.nodes[ni].radius + self.player.radius =>
+                {
+                    let (nx, ny) = (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
+                    self.boss_arena.nodes[ni].active = false;
+                    self.on_boss_node_destroyed(BossNodeKind::AlarmNode, nx, ny);
+                }
+                _ => {}
+            }
+        }
+        if repaired_rack_idx {
+            let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
+            self.apply_direct_damage(bi, chunk, true, None);
+            let unfixed = self
+                .boss_arena
+                .nodes
+                .iter()
+                .filter(|n| n.active && n.kind == BossNodeKind::ServerRack && n.aux < Fixed::ONE)
+                .count();
+            if unfixed == 0 {
+                repaired_all_racks = true;
+            }
+        }
+        if repaired_all_racks {
+            self.boss_arena.blackout = false;
+            self.trigger_boss_stagger(bi, Fixed::from_int(4));
+        }
+
+        // 6. TheBurnout heat buildup / cooling.
+        if kind == EnemyId::TheBurnout && role == BossRole::Standard {
+            if in_cool_zone {
+                self.boss_arena.heat_pct =
+                    (self.boss_arena.heat_pct - Fixed::from_int(35) * dt).max(Fixed::ZERO);
+            } else {
+                self.boss_arena.heat_pct =
+                    (self.boss_arena.heat_pct + Fixed::from_int(10) * dt).min(Fixed::from_int(100));
+                if self.boss_arena.heat_pct >= Fixed::from_int(100) {
+                    self.boss_arena.heat_pct = Fixed::from_int(75);
+                    self.hurt_player(Fixed::from_int(5), px, py);
+                }
+            }
+        }
+
+        // 7. Golem 360° Core Meltdown laser (occluded by StonePillars!).
+        if self.boss_arena.laser.active {
+            self.boss_arena.laser.origin_x = bx;
+            self.boss_arena.laser.origin_y = by;
+            if self.boss_arena.laser.charge_timer > Fixed::ZERO {
+                self.boss_arena.laser.charge_timer =
+                    (self.boss_arena.laser.charge_timer - dt).max(Fixed::ZERO);
+            } else {
+                self.boss_arena.laser.active_timer -= dt;
+                self.boss_arena.laser.angle += self.boss_arena.laser.angular_vel * dt;
+                self.boss_arena.laser.tick_cd =
+                    (self.boss_arena.laser.tick_cd - dt).max(Fixed::ZERO);
+                if self.boss_arena.laser.active_timer <= Fixed::ZERO {
+                    self.boss_arena.laser.active = false;
+                } else if self.boss_arena.laser.tick_cd <= Fixed::ZERO {
+                    let occ_len = self.laser_occluded_length(
+                        bx,
+                        by,
+                        self.boss_arena.laser.angle,
+                        self.boss_arena.laser.length,
+                    );
+                    let dx = Fixed::cos_rad(self.boss_arena.laser.angle);
+                    let dy = Fixed::sin_rad(self.boss_arena.laser.angle);
+                    let rx = px - bx;
+                    let ry = py - by;
+                    let proj = rx * dx + ry * dy;
+                    let perp = (rx * dy - ry * dx).abs();
+                    if proj > Fixed::ZERO
+                        && proj <= occ_len
+                        && perp <= self.boss_arena.laser.width + self.player.radius
+                    {
+                        self.boss_arena.laser.tick_cd = Fixed::from_ratio(1, 3);
+                        self.hurt_player(Fixed::from_int(18), px, py);
+                    }
+                }
+            }
+        }
+
+        // 8. Tyrant P2 4x3 KPI Judgment Checkerboard.
+        if self.boss_arena.board.active {
+            self.boss_arena.board.fire_flash =
+                (self.boss_arena.board.fire_flash - dt).max(Fixed::ZERO);
+            self.boss_arena.board.warn_timer -= dt;
+            if self.boss_arena.board.warn_timer <= Fixed::ZERO {
+                let col = ((px * 4 / ARENA_W).to_int()).clamp(0, 3) as u8;
+                let row = ((py * 3 / ARENA_H).to_int()).clamp(0, 2) as u8;
+                if (col + row) % 2 == self.boss_arena.board.parity {
+                    self.hurt_player(Fixed::from_int(16), px, py);
+                }
+                self.boss_arena.board.parity ^= 1;
+                self.boss_arena.board.warn_timer = Fixed::from_ratio(11, 10);
+                self.boss_arena.board.fire_flash = Fixed::from_ratio(3, 10);
+            }
+        }
+
+        // 9. MergeHell P2 5-second `git rebase` sync-kill resolution!
+        if self.boss_arena.merge_rebase_timer > Fixed::ZERO {
+            let mut down_idx = None;
+            let mut other_alive = false;
+            for (j, e) in self.enemies.iter().enumerate() {
+                if !e.alive || e.kind != EnemyId::MergeHell {
+                    continue;
+                }
+                if e.hp <= Fixed::ONE {
+                    down_idx = Some(j);
+                } else {
+                    other_alive = true;
+                }
+            }
+            if !other_alive {
+                // Both twins dropped within 5s -> Merge Resolved!
+                self.boss_arena.merge_rebase_timer = Fixed::ZERO;
+                for j in 0..self.enemies.len() {
+                    if self.enemies[j].alive && self.enemies[j].boss_role == BossRole::MergeIncoming
+                    {
+                        self.enemies[j].hp = Fixed::ZERO;
+                    }
+                }
+                if let Some(primary) = self.enemies.iter().position(|e| {
+                    e.alive && e.kind == EnemyId::MergeHell && e.boss_role == BossRole::Standard
+                }) {
+                    self.enemies[primary].phase = 2;
+                    self.trigger_boss_stagger(primary, BOSS_STAGGER_DURATION);
+                }
+            } else {
+                self.boss_arena.merge_rebase_timer -= dt;
+                if self.boss_arena.merge_rebase_timer <= Fixed::ZERO
+                    && let Some(di) = down_idx
+                {
+                    // Failed to sync-kill in 5s: fallen branch rebases back to 40% HP!
+                    self.enemies[di].hp = self.enemies[di].max_hp * Fixed::from_ratio(2, 5);
+                }
+            }
+        }
+    }
+
+    /// Called when a boss dies in `reap_enemies`: clears arena gimmicks, and if
+    /// it was the Debt Collector, wipes Tech Debt `100% -> 0%`, keeps all
+    /// borrowed gear, and drops a guaranteed Tier-4 RuleBreaker item!
+    pub(crate) fn on_boss_killed(&mut self, kind: EnemyId, role: BossRole, x: Fixed, y: Fixed) {
+        if role == BossRole::MergeIncoming {
+            return;
+        }
+        self.boss_arena.clear_arena();
+        if role == BossRole::DebtCollector {
+            self.debt.pct = 0;
+            self.debt.collector_active = false;
+            self.debt.collectors_defeated = self.debt.collectors_defeated.saturating_add(1);
+            // Award a guaranteed Tier 4 RuleBreaker item ("Disclaimer / 免责声明" flavor reward)!
+            let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+            self.grant_item(reward, 4);
+            self.emit(SimEvent::CollectorDefeated {
+                x,
+                y,
+                reward,
+                defeated_total: self.debt.collectors_defeated,
+            });
+        } else {
+            let bit = match kind {
+                EnemyId::TheDeadline => 0,
+                EnemyId::Butcher => 1,
+                EnemyId::ScopeCreep => 2,
+                EnemyId::Brood => 3,
+                EnemyId::TheBurnout => 4,
+                EnemyId::MergeHell => 5,
+                EnemyId::Golem => 6,
+                EnemyId::ProdOutage => 7,
+                EnemyId::Tyrant => 8,
+                _ => 9,
+            };
+            self.boss_arena.defeated_mask |= 1u16 << bit;
+        }
+    }
+
+    /// Helper: keep `SkyKind` & `Hazard` referenced for boss-specific sky drops.
+    #[allow(dead_code)]
+    pub(crate) fn spawn_boss_stamp_hazard(&mut self, x: Fixed, y: Fixed, dmg: Fixed) {
+        self.add_hazard(Hazard {
+            x,
+            y,
+            radius: Fixed::from_int(96),
+            delay: Fixed::from_ratio(4, 5),
+            total: Fixed::from_ratio(4, 5),
+            damage: dmg,
+            kind: HazardKind::BossRing,
+            sky: Some(SkyKind::Calendar),
+            palm: false,
+        });
+    }
+}

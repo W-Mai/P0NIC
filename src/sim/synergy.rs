@@ -941,7 +941,6 @@ impl Sim {
                 orbit_angle: Fixed::ZERO,
             });
         }
-        self.check_oom_fusion();
     }
 
     /// Triggered when any player attack lands a crit: drives Cyber Cat God
@@ -990,7 +989,6 @@ impl Sim {
                     orbit_timer: Fixed::ZERO,
                     orbit_angle: Fixed::ZERO,
                 });
-                self.check_oom_fusion();
             }
         }
         if self.has_transformation(TransformTag::AiCode) {

@@ -521,6 +521,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         dash_x: Fixed::ZERO,
                         dash_y: Fixed::ZERO,
                         alive: true,
+                        boss_role: p0nic::sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
                     });
                 }
             });
@@ -629,6 +635,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     dash_x: Fixed::ZERO,
                     dash_y: Fixed::ZERO,
                     alive: true,
+                    boss_role: p0nic::sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
                 });
             });
             let styles = [
@@ -774,6 +786,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         dash_x: Fixed::ZERO,
                         dash_y: Fixed::ZERO,
                         alive: true,
+                        boss_role: p0nic::sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
                     });
                 }
                 let skies = [
@@ -1057,6 +1075,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     dash_x: Fixed::ZERO,
                     dash_y: Fixed::ZERO,
                     alive: true,
+                    boss_role: p0nic::sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
                 });
                 state.sim.boss_uid = Some(900_001);
             });
@@ -1175,6 +1199,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     dash_x: Fixed::ZERO,
                     dash_y: Fixed::ZERO,
                     alive: true,
+                    boss_role: p0nic::sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
                 });
                 state.sim.boss_uid = Some(900_002);
             });
@@ -1253,6 +1283,12 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     dash_x: Fixed::ZERO,
                     dash_y: Fixed::ZERO,
                     alive: true,
+                    boss_role: p0nic::sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
                 });
                 state.sim.boss_uid = Some(900_888);
 
@@ -1528,6 +1564,12 @@ fn stage_meme_arsenal(game: &GameHandle) -> [(Fixed, Fixed); 9] {
                 dash_x: Fixed::ZERO,
                 dash_y: Fixed::ZERO,
                 alive: true,
+                boss_role: p0nic::sim::BossRole::Standard,
+                posture: Fixed::ZERO,
+                stagger_timer: Fixed::ZERO,
+                stagger_count: 0,
+                dps_window: Fixed::ZERO,
+                phase_invuln: Fixed::ZERO,
             });
         }
     });

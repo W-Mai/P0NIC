@@ -266,9 +266,10 @@ impl Sim {
         for w in &mut self.weapons {
             w.cooldown = (w.cooldown * Fixed::HALF).max(Fixed::ZERO);
         }
-        // 3. +4 blue Slack Shield and +1 Active Artifact charge.
+        // 3. +4 blue Slack Shield, +1 Active Artifact charge, and +12% live Boss posture!
         self.add_shield(Fixed::from_int(4));
         self.gain_active_charge(1);
+        self.add_live_boss_posture(Fixed::from_int(12));
         // Stamp bright afterimages.
         self.dash.afterimages[1] = (self.player.x, self.player.y, Fixed::from_ratio(45, 100));
         self.dash.afterimages[2] = (
@@ -438,6 +439,7 @@ impl Sim {
                     let dmg = (self.enemies[bi].max_hp * Fixed::from_ratio(12, 100))
                         .max(Fixed::from_int(80));
                     self.apply_direct_damage(bi, dmg, true, None);
+                    self.add_boss_posture(bi, Fixed::from_int(35));
                     self.enemies[bi].chill = Fixed::from_ratio(3, 2);
                 }
             }

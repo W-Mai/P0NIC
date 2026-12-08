@@ -7,6 +7,7 @@
 use mirui::types::{Fixed, Fixed64};
 
 pub mod active;
+pub mod boss_ai;
 pub mod bot;
 pub mod enemies;
 pub mod events;
@@ -32,6 +33,10 @@ pub use crate::data::SkyKind;
 pub use active::{
     ActiveState, AimMode, CherryGhost, DashState, DecoyState, RevertSnapshot, TechDebtState,
     WorkerTurret,
+};
+pub use boss_ai::{
+    BOSS_DPS_CAP_PCT, BOSS_PHASE_INVULN, BOSS_STAGGER_DURATION, BossArenaState, BossCheckerboard,
+    BossLaser, BossNode, BossNodeKind, BossRole, MAX_BOSS_NODES,
 };
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
@@ -253,6 +258,10 @@ pub struct Sim {
     pub active: ActiveState,
     pub(crate) last_hit_slot: u8,
     pub(crate) extra_shield_bonus: Fixed,
+    /// Boss arena gimmicks, rotating occluded laser, KPI checkerboard, blackout & Debt Collector state.
+    pub boss_arena: BossArenaState,
+    /// Synced from camera rig: enables 3D On-Site sniper bonus (+30% range, +1 pierce) & 3x Boss antenna stagger.
+    pub in_third_person: bool,
 }
 
 impl Sim {
@@ -377,6 +386,8 @@ impl Sim {
             active: ActiveState::default(),
             last_hit_slot: 0,
             extra_shield_bonus: Fixed::ZERO,
+            boss_arena: BossArenaState::default(),
+            in_third_person: false,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -411,6 +422,7 @@ impl Sim {
         self.update_weapons(dt);
         self.update_projectiles(dt);
         self.update_enemies(enemy_dt);
+        self.update_boss_arena(enemy_dt);
         self.update_hazards(enemy_dt);
         self.update_pickups(dt);
         self.update_spawner(enemy_dt);
@@ -859,7 +871,10 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
         }
-        let armor = self.enemies[idx].kind.def().armor;
+        let mut armor = self.enemies[idx].kind.def().armor;
+        if self.enemies[idx].kind == crate::data::EnemyId::Brood {
+            armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
+        }
         let dmg = amount * armor_multiplier(armor);
         let (x, y, uid) = (
             self.enemies[idx].x,
@@ -871,6 +886,10 @@ impl Sim {
         } else {
             dmg
         };
+        let dmg = self.apply_boss_damage_rules(idx, dmg, false);
+        if dmg <= Fixed::ZERO {
+            return;
+        }
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
@@ -898,9 +917,10 @@ impl Sim {
         self.wave_damage_taken = Fixed::ZERO;
         self.player.real_hp_lost_wave = Fixed::ZERO;
         self.debt.buck_pass_used = false;
-        // Clear black holes between waves.
+        // Clear black holes and boss arena gimmicks between waves.
         self.black_holes = [BlackHole::default(); MAX_BLACK_HOLES];
         self.pointer_arc_n = 0;
+        self.boss_arena.clear_arena();
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
         self.enemies.clear();
         self.boss_uid = None;

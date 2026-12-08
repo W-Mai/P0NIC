@@ -2,6 +2,7 @@
 
 use mirui::types::Fixed;
 
+use super::boss_ai::BossRole;
 use super::pickups::{Hazard, HazardKind};
 use super::projectiles::ProjStyle;
 use super::{ARENA_H, ARENA_W, MAX_ENEMIES, Sim, SimEvent, dist};
@@ -47,6 +48,18 @@ pub struct Enemy {
     pub dash_x: Fixed,
     pub dash_y: Fixed,
     pub alive: bool,
+    /// Special encounter role (Standard, DebtCollector, MergeIncoming, Undefined404).
+    pub boss_role: BossRole,
+    /// Golden BSOD Stagger posture buildup (`0..=100`).
+    pub posture: Fixed,
+    /// Remaining BSOD Stagger freeze duration (`> 0` lifts DPS dampener & applies 1.6x vuln).
+    pub stagger_timer: Fixed,
+    /// Number of times this boss has already been staggered (scales next threshold +15%).
+    pub stagger_count: u8,
+    /// Sliding 1s absorbed damage window for the 18%/s Soft Anti-One-Shot DPS Dampener.
+    pub dps_window: Fixed,
+    /// Brief 0.75s phase-gate invulnerability window on crossing 66% / 33%.
+    pub phase_invuln: Fixed,
 }
 
 impl Sim {
@@ -59,14 +72,18 @@ impl Sim {
         let def = kind.def();
         let wdef = self.wave_def();
         let danger = self.danger();
-        let hp = def.hp
-            * wdef.hp_mult
-            * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
-            * if elite {
-                Fixed::from_ratio(5, 2)
-            } else {
-                Fixed::ONE
-            };
+        let hp = if def.boss {
+            def.hp * (Fixed::ONE + danger * Fixed::from_ratio(22, 100)) * self.boss_gear_factor()
+        } else {
+            def.hp
+                * wdef.hp_mult
+                * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
+                * if elite {
+                    Fixed::from_ratio(5, 2)
+                } else {
+                    Fixed::ONE
+                }
+        };
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -98,11 +115,18 @@ impl Sim {
             dash_x: Fixed::ZERO,
             dash_y: Fixed::ZERO,
             alive: true,
+            boss_role: BossRole::Standard,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
         self.emit(SimEvent::EnemySpawned { uid, kind, x, y });
         if def.boss {
+            self.boss_arena.clear_arena();
             self.boss_uid = Some(uid);
             self.emit(SimEvent::BossSpawned { kind });
         }
@@ -129,7 +153,15 @@ impl Sim {
             if !self.enemies[i].alive {
                 continue;
             }
-            let is_boss = self.enemies[i].kind.def().boss;
+            let is_boss =
+                self.enemies[i].kind.def().boss || self.enemies[i].boss_role != BossRole::Standard;
+            // Frozen completely during BSOD Stagger!
+            if is_boss && self.enemies[i].stagger_timer > Fixed::ZERO {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);
+                continue;
+            }
             if self.cinematic && is_boss {
                 // Freeze boss attack and spell cooldowns completely during cinematics
                 // so a boss can never cast or wind up on frame 1 or during return glide.
@@ -682,6 +714,7 @@ impl Sim {
             self.projectiles.retain(|pr| pr.from_player);
             let kind = self.enemies[i].kind;
             self.emit(SimEvent::BossPhase { kind, phase: p });
+            self.on_boss_phase_enter(i, p);
         }
     }
 
@@ -690,15 +723,17 @@ impl Sim {
         let mut i = 0;
         while i < self.enemies.len() {
             if self.enemies[i].alive && self.enemies[i].hp <= Fixed::ZERO {
-                let (uid, kind, x, y, elite, radius) = (
+                let (uid, kind, x, y, elite, radius, role) = (
                     self.enemies[i].uid,
                     self.enemies[i].kind,
                     self.enemies[i].x,
                     self.enemies[i].y,
                     self.enemies[i].elite,
                     self.enemies[i].radius,
+                    self.enemies[i].boss_role,
                 );
                 let def = kind.def();
+                let is_boss_entity = def.boss || role != BossRole::Standard;
                 self.enemies[i].alive = false;
                 self.kills += 1;
                 self.emit(SimEvent::EnemyKilled {
@@ -706,10 +741,13 @@ impl Sim {
                     kind,
                     x,
                     y,
-                    boss: def.boss,
+                    boss: is_boss_entity,
                 });
                 if self.boss_uid == Some(uid) {
                     self.boss_uid = None;
+                }
+                if is_boss_entity {
+                    self.on_boss_killed(kind, role, x, y);
                 }
                 if !(self.has_effect(crate::data::ItemEffect::MemLeak)
                     && self.rng.chance(Fixed::HALF))
@@ -798,6 +836,12 @@ impl Sim {
             dash_x: Fixed::ZERO,
             dash_y: Fixed::ZERO,
             alive: true,
+            boss_role: BossRole::Standard,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;

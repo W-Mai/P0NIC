@@ -42,6 +42,12 @@ fn push_enemy(sim: &mut Sim, kind: EnemyId, x: Fixed, y: Fixed, hp: Fixed) {
         dash_x: Fixed::ZERO,
         dash_y: Fixed::ZERO,
         alive: true,
+        boss_role: BossRole::Standard,
+        posture: Fixed::ZERO,
+        stagger_timer: Fixed::ZERO,
+        stagger_count: 0,
+        dps_window: Fixed::ZERO,
+        phase_invuln: Fixed::ZERO,
     });
 }
 
@@ -862,4 +868,208 @@ fn blue_shield_absorbs_hits_before_real_hp() {
     assert_eq!(sim.player.hp, hp_start, "shield should absorb full hit");
     assert_eq!(sim.player.real_hp_lost_wave, Fixed::ZERO);
     assert!(sim.player.shield < Fixed::from_int(15));
+}
+
+// ---- Boss durability, Phase Gate, Soft DPS Dampener, BSOD Stagger, Gimmicks & Debt Collector ----
+
+#[test]
+fn boss_phase_gate_blocks_single_frame_one_shot_and_emits_phase() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let uid = sim.spawn_enemy(
+        EnemyId::Butcher,
+        Fixed::from_int(600),
+        Fixed::from_int(500),
+        false,
+    );
+    assert_ne!(uid, 0);
+    let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    let max_hp = sim.enemies[idx].max_hp;
+    // A massive 10,000-damage hit MUST clamp at the 66% Phase Gate!
+    sim.apply_direct_damage(idx, Fixed::from_int(10_000), true, None);
+    let gate = max_hp * Fixed::from_ratio(66, 100);
+    assert!(
+        sim.enemies[idx].hp >= gate - Fixed::ONE,
+        "10,000 dmg must clamp at 66% gate, got hp={} vs gate={}",
+        sim.enemies[idx].hp,
+        gate
+    );
+    assert_eq!(sim.enemies[idx].phase, 1);
+    assert!(sim.enemies[idx].phase_invuln > Fixed::ZERO);
+    assert!(sim.drain_events().any(|e| matches!(
+        e,
+        SimEvent::BossPhase {
+            kind: EnemyId::Butcher,
+            phase: 1
+        }
+    )));
+    // Butcher P2 immediately erects 4 support pillars!
+    let pillars = sim
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::SupportPillar)
+        .count();
+    assert_eq!(pillars, 4);
+}
+
+#[test]
+fn boss_bsod_stagger_lifts_dampener_and_applies_160_pct_vuln() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let uid = sim.spawn_enemy(
+        EnemyId::Golem,
+        Fixed::from_int(600),
+        Fixed::from_int(500),
+        false,
+    );
+    let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    // Fill posture to 100% -> triggers 3.5s BSOD Stagger.
+    sim.add_boss_posture(idx, Fixed::from_int(100));
+    assert!(sim.enemies[idx].stagger_timer >= BOSS_STAGGER_DURATION - Fixed::from_ratio(1, 10));
+    assert!(
+        sim.drain_events()
+            .any(|e| matches!(e, SimEvent::BossStaggered { uid: u, .. } if u == uid))
+    );
+    // Staggered boss takes 1.6x damage without soft DPS dampener.
+    let before = sim.enemies[idx].hp;
+    let raw = Fixed::from_int(100);
+    let dealt = sim.apply_boss_damage_rules(idx, raw, false);
+    assert_eq!(dealt, Fixed::from_int(160));
+    assert_eq!(sim.enemies[idx].hp, before);
+}
+
+#[test]
+fn golem_core_laser_is_occluded_by_stone_pillar() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let uid = sim.spawn_enemy(
+        EnemyId::Golem,
+        Fixed::from_int(500),
+        Fixed::from_int(500),
+        false,
+    );
+    let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    // Place a StonePillar directly along +X at distance 200.
+    sim.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::StonePillar,
+        x: Fixed::from_int(700),
+        y: Fixed::from_int(500),
+        radius: Fixed::from_int(34),
+        hp: Fixed::from_int(999),
+        max_hp: Fixed::from_int(999),
+        timer: Fixed::ZERO,
+        aux: Fixed::ZERO,
+    };
+    let occ = sim.laser_occluded_length(
+        sim.enemies[idx].x,
+        sim.enemies[idx].y,
+        Fixed::ZERO,
+        Fixed::from_int(900),
+    );
+    assert!(
+        occ <= Fixed::from_int(210),
+        "laser must stop at the StonePillar (200u), got {occ}"
+    );
+}
+
+#[test]
+fn prod_outage_server_rack_rollback_ends_blackout_and_staggers() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let uid = sim.spawn_enemy(
+        EnemyId::ProdOutage,
+        Fixed::from_int(400),
+        Fixed::from_int(400),
+        false,
+    );
+    let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    sim.on_boss_phase_enter(idx, 1);
+    assert!(sim.boss_arena.blackout);
+    // Mark first two racks repaired, stand beside the 3rd for 1.6s.
+    let mut racks = [0usize; 3];
+    let mut rn = 0;
+    for (ni, n) in sim.boss_arena.nodes.iter().enumerate() {
+        if n.active && n.kind == BossNodeKind::ServerRack && rn < 3 {
+            racks[rn] = ni;
+            rn += 1;
+        }
+    }
+    assert_eq!(rn, 3);
+    sim.boss_arena.nodes[racks[0]].aux = Fixed::ONE;
+    sim.boss_arena.nodes[racks[1]].aux = Fixed::ONE;
+    sim.player.x = sim.boss_arena.nodes[racks[2]].x;
+    sim.player.y = sim.boss_arena.nodes[racks[2]].y;
+    for _ in 0..100 {
+        sim.update_boss_arena(FIXED_DT);
+    }
+    assert!(
+        !sim.boss_arena.blackout,
+        "repairing 3/3 racks ends blackout"
+    );
+    assert!(
+        sim.enemies[idx].stagger_timer > Fixed::ZERO,
+        "repairing 3/3 triggers super BSOD stagger"
+    );
+}
+
+#[test]
+fn debt_collector_spawns_at_100_pct_and_kill_wipes_debt_to_zero() {
+    use crate::data::{ItemPool, item_pool};
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    sim.add_tech_debt(100, false);
+    assert_eq!(sim.debt.pct, 100);
+    // Advance > 3.0s in Q24.8 ticks (1/60 rounds to 1/64, so 200 ticks = 3.125s) -> Debt Collector breaks into the arena!
+    for _ in 0..200 {
+        sim.update_boss_arena(FIXED_DT);
+    }
+    let ci = sim
+        .enemies
+        .iter()
+        .position(|e| e.alive && e.boss_role == BossRole::DebtCollector)
+        .expect("Debt Collector should spawn after 3s at 100% Tech Debt");
+    let items_before = sim.items.len();
+    // Slay Debt Collector -> debt resets to 0%, borrowed gear kept, T4 RuleBreaker dropped!
+    sim.enemies[ci].hp = Fixed::ZERO;
+    sim.reap_enemies();
+    assert_eq!(sim.debt.pct, 0);
+    assert!(!sim.debt.collector_active);
+    assert_eq!(sim.debt.collectors_defeated, 1);
+    assert_eq!(sim.items.len(), items_before + 1);
+    let drop = sim.items.last().unwrap();
+    assert_eq!(drop.tier, 4);
+    assert_eq!(item_pool(drop.def), ItemPool::RuleBreaker);
+}
+
+#[test]
+fn all_nine_bosses_have_knockback_immunity_and_survive_phase_entries() {
+    let bosses = [
+        EnemyId::TheDeadline,
+        EnemyId::Butcher,
+        EnemyId::ScopeCreep,
+        EnemyId::Brood,
+        EnemyId::TheBurnout,
+        EnemyId::MergeHell,
+        EnemyId::Golem,
+        EnemyId::ProdOutage,
+        EnemyId::Tyrant,
+    ];
+    for kind in bosses {
+        assert_eq!(
+            kind.def().knockback_resist,
+            Fixed::ONE,
+            "{kind:?} knockback resist"
+        );
+        let mut sim = Sim::new(cfg(WeaponId::Missile));
+        let uid = sim.spawn_enemy(kind, Fixed::from_int(700), Fixed::from_int(500), false);
+        let idx = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+        sim.on_boss_phase_enter(idx, 1);
+        sim.on_boss_phase_enter(idx, 2);
+        for _ in 0..30 {
+            sim.step(
+                FIXED_DT,
+                MoveInput {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                },
+            );
+        }
+    }
 }

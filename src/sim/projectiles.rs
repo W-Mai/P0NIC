@@ -245,60 +245,70 @@ impl Sim {
                 let last_hit = self.projectiles[i].last_hit;
                 let ast = self.projectiles[i].ast;
                 let rslot = usize::from(self.projectiles[i].slot);
-                for j in 0..self.enemies.len() {
-                    if !self.enemies[j].alive || self.enemies[j].state == AiState::Burrowed {
-                        continue;
-                    }
-                    let uid = self.enemies[j].uid;
-                    if uid == last_hit {
-                        continue;
-                    }
-                    let er = self.enemies[j].radius;
-                    if dist(x, y, self.enemies[j].x, self.enemies[j].y) <= radius + er {
-                        self.last_hit_slot = rslot as u8;
-                        self.damage_enemy(
-                            j,
-                            damage,
-                            crit,
-                            weapon,
-                            Fixed::from_int(60),
-                            burn,
-                            chill,
-                            chain,
-                            explosion,
-                            x,
-                            y,
-                        );
-                        if crit {
-                            self.on_player_crit(rslot, x, y, damage);
-                        }
-                        if ast.contains(AstFlags::COFFEE_SPLASH) {
-                            self.emit_ring_signal(rslot, SignalKind::Wet);
-                        } else if ast.contains(AstFlags::OIL_IGNITE) || burn > Fixed::ZERO {
-                            self.emit_ring_signal(rslot, SignalKind::Ignite);
-                        }
-                        self.projectiles[i].last_hit = uid;
-                        self.projectiles[i].hit_count =
-                            self.projectiles[i].hit_count.saturating_add(1);
-                        if self.projectiles[i].style == ProjStyle::Merge {
-                            self.spawn_merge_children(x, y, damage);
-                        }
-                        if ast.contains(AstFlags::RECURSE_SPLIT)
-                            && self.projectiles[i].recurse_depth > 0
-                        {
-                            let snapshot = self.projectiles[i];
-                            self.projectiles[i].recurse_depth = 0;
-                            self.spawn_recurse_children(snapshot, uid);
-                        }
-                        if explosion > Fixed::ZERO {
-                            removed = true;
-                            break;
-                        }
-                        if self.projectiles[i].pierce_left == 0 {
-                            removed = true;
-                            break;
-                        }
+                // Player projectiles can destroy shootable Boss Arena Nodes (Alarm, StickyNote, Egg, Cooler, BillDrone).
+                if self.hit_boss_node(x, y, radius, damage) {
+                    if self.projectiles[i].pierce_left == 0 {
+                        removed = true;
+                    } else {
                         self.projectiles[i].pierce_left -= 1;
+                    }
+                }
+                if !removed {
+                    for j in 0..self.enemies.len() {
+                        if !self.enemies[j].alive || self.enemies[j].state == AiState::Burrowed {
+                            continue;
+                        }
+                        let uid = self.enemies[j].uid;
+                        if uid == last_hit {
+                            continue;
+                        }
+                        let er = self.enemies[j].radius;
+                        if dist(x, y, self.enemies[j].x, self.enemies[j].y) <= radius + er {
+                            self.last_hit_slot = rslot as u8;
+                            self.damage_enemy(
+                                j,
+                                damage,
+                                crit,
+                                weapon,
+                                Fixed::from_int(60),
+                                burn,
+                                chill,
+                                chain,
+                                explosion,
+                                x,
+                                y,
+                            );
+                            if crit {
+                                self.on_player_crit(rslot, x, y, damage);
+                            }
+                            if ast.contains(AstFlags::COFFEE_SPLASH) {
+                                self.emit_ring_signal(rslot, SignalKind::Wet);
+                            } else if ast.contains(AstFlags::OIL_IGNITE) || burn > Fixed::ZERO {
+                                self.emit_ring_signal(rslot, SignalKind::Ignite);
+                            }
+                            self.projectiles[i].last_hit = uid;
+                            self.projectiles[i].hit_count =
+                                self.projectiles[i].hit_count.saturating_add(1);
+                            if self.projectiles[i].style == ProjStyle::Merge {
+                                self.spawn_merge_children(x, y, damage);
+                            }
+                            if ast.contains(AstFlags::RECURSE_SPLIT)
+                                && self.projectiles[i].recurse_depth > 0
+                            {
+                                let snapshot = self.projectiles[i];
+                                self.projectiles[i].recurse_depth = 0;
+                                self.spawn_recurse_children(snapshot, uid);
+                            }
+                            if explosion > Fixed::ZERO {
+                                removed = true;
+                                break;
+                            }
+                            if self.projectiles[i].pierce_left == 0 {
+                                removed = true;
+                                break;
+                            }
+                            self.projectiles[i].pierce_left -= 1;
+                        }
                     }
                 }
             } else {
@@ -326,6 +336,12 @@ impl Sim {
                 i += 1;
             }
         }
+        // Drain deferred Phase-Gate enemy bullet wipes and OOM Supernova fusion
+        // safely outside the indexed projectile loop.
+        if self.boss_arena.pending_clear_bullets {
+            self.clear_enemy_bullets();
+        }
+        self.check_oom_fusion();
     }
 
     /// Spawn a projectile aimed from an enemy at the player.
