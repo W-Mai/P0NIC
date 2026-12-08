@@ -582,18 +582,25 @@ fn run_state(game: model!(Game)) -> Entity {
     }
 }
 
-/// Boss meter, centred under the top edge while a boss is alive.
+/// Boss meter, centred flush under the top edge while a boss is alive.
 #[compose]
 fn boss_meter(game: model!(Game)) -> Entity {
     ui! {
-        Row (
+        Column (
             position: Position::Absolute,
-            top: @width { pick(width, 62, HUD_EDGE) },
+            top: 0,
             left: 0,
             width: Dimension::FULL,
-            justify: JustifyContent::Center,
+            height: Dimension::FULL,
+            padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
+            align: AlignItems::Center,
             visible: ${ game.hud().boss_name.is_some() }
         ) [IgnoreHitTest] {
+            View (
+                visible: @width { is_compact(width) },
+                height: Dimension::px(54),
+                shrink: 0
+            )
             boss_plate (game.clone())
         }
     }
@@ -608,6 +615,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
     ui! {
         View (
             visible: ${ plate_visible(&game) },
+            shrink: 0,
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
             width: @width {
                 if width >= Fixed::from_int(1160) {
@@ -1210,7 +1218,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
 fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
-            width: @width { pick(width, 42, 88) },
+            width: @width { pick(width, 46, 106) },
             gap: theme::GAP_XS,
             padding: Padding::px(theme::GAP_XS),
             visible: ${ game.ring_slots()[slot].kind != RingSlotKind::Empty },

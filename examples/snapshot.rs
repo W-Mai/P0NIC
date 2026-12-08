@@ -140,6 +140,159 @@ fn main() {
             enter_arena(&game);
             game.abandon();
         }
+        "tower1f" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::SudoRmRfTerminal);
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::DockerComposeUp);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 2);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::MemoryLeak, 2);
+            });
+            for _ in 0..45 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "tower3f" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(3, 0);
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::GitRevertHourglass);
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::GitCherryPick);
+                if let Some(rm) = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .take(usize::from(g.sim.tower.room_count))
+                    .find(|rm| matches!(rm.kind, p0nic::sim::RoomKind::CombatCubicles))
+                {
+                    let (cx, cy) = rm.center_world();
+                    g.sim.player.x = cx;
+                    g.sim.player.y = cy;
+                }
+            });
+            for _ in 0..60 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
+        "tower5f" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(5, 0);
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::VoidProjector);
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::SudoSu);
+            });
+            for _ in 0..50 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
+        "tower_boss" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(4, 0);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::CtrlZDice);
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::Chmod777);
+                if let Some(rm) = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .take(usize::from(g.sim.tower.room_count))
+                    .find(|rm| rm.kind == p0nic::sim::RoomKind::BossHall)
+                {
+                    let (cx, cy) = rm.center_world();
+                    g.sim.player.x = cx;
+                    g.sim.player.y = cy + Fixed::from_int(96);
+                }
+            });
+            for _ in 0..140 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.sim.player.hp = g.sim.player.max_hp;
+                });
+            }
+        }
+        "tower_shop" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.player.materials = 450;
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 2);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::PointerBus, 2);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::GcBlackHole, 3);
+            });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            game.interact_primary();
+            game.update(|g| {
+                if g.sim.offers.len() >= 4 {
+                    g.sim.offers[0].kind = p0nic::sim::OfferKind::Middleware(
+                        p0nic::data::MiddlewareId::HotReloadBeam,
+                        2,
+                    );
+                    g.sim.offers[0].sold = false;
+                    g.sim.offers[1].kind = p0nic::sim::OfferKind::ActiveArtifact(
+                        p0nic::data::ActiveArtifactId::SudoRmRfTerminal,
+                    );
+                    g.sim.offers[1].sold = false;
+                    g.sim.offers[2].kind = p0nic::sim::OfferKind::Middleware(
+                        p0nic::data::MiddlewareId::EspressoPump,
+                        2,
+                    );
+                    g.sim.offers[2].sold = false;
+                    g.sim.offers[3].kind =
+                        p0nic::sim::OfferKind::Item(p0nic::data::ItemId::WorksOnMyMachine, 2);
+                    g.sim.offers[3].sold = false;
+                }
+            });
+            game.tap_ring_slot(1);
+            for _ in 0..24 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "results_rich" => {
+            enter_arena(&game);
+            game.update(|g| {
+                let all = p0nic::data::ItemId::ALL;
+                let step = (all.len() / 18).max(1);
+                for slot in 0..18 {
+                    let id = all[(slot * step) % all.len()];
+                    g.sim.items.push(p0nic::sim::ItemInst {
+                        def: id,
+                        tier: ((slot % 4) + 1) as u8,
+                    });
+                }
+            });
+            game.abandon();
+            for _ in 0..24 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         other => panic!("unknown scene {other:?}"),
     }
 
