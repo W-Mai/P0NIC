@@ -1147,7 +1147,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 )
             }
             Text (
-                style: CAPTION,
+                style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
                 visible: ${ entry_met(&game, index) && !is_tech_tab() },
@@ -1164,7 +1164,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 capacity: 48
             )
             Text (
-                style: CAPTION,
+                style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::Primary,
                 visible: ${ entry_met(&game, index) && is_tech_tab() },
@@ -1240,7 +1240,7 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                 )
             }
             Text (
-                style: CAPTION,
+                style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
                 visible: ${ entry_met(&game, index) && !is_tech_tab() },
@@ -1257,7 +1257,7 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                 capacity: 48
             )
             Text (
-                style: CAPTION,
+                style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::Primary,
                 visible: ${ entry_met(&game, index) && is_tech_tab() },

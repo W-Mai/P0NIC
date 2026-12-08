@@ -354,13 +354,17 @@ fn main() {
                 s.tab = 4;
                 s.page = if scene == "codex_tech_p2" { 1 } else { 0 };
             });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
             p0nic::view::menu::pin_card(0);
-            for _ in 0..16 {
+            for _ in 0..8 {
                 mock::advance_ms(16);
                 app.tick();
             }
         }
-        "boss_collector_3d" | "boss_nasdaq_3d" | "boss_404_3d" => {
+        "boss_collector_3d" | "boss_collector_intro" | "boss_nasdaq_3d" | "boss_404_3d" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
@@ -378,7 +382,7 @@ fn main() {
                 let bx = cx;
                 let by = cy + Fixed::from_int(60);
                 match scene.as_str() {
-                    "boss_collector_3d" => {
+                    "boss_collector_3d" | "boss_collector_intro" => {
                         g.sim.debt.pct = 100;
                         g.sim.spawn_debt_collector();
                     }
@@ -401,9 +405,14 @@ fn main() {
                 }
             });
             game.toggle_camera();
-            for _ in 0..75 {
+            for step in 0..75 {
                 mock::advance_ms(16);
                 app.tick();
+                if step == 12 && scene != "boss_collector_intro" {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
+                }
                 game.update(|g| {
                     g.sim.player.hp = g.sim.player.max_hp;
                     if let Some(e) = g

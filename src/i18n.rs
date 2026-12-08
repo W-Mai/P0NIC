@@ -373,6 +373,22 @@ pub const CINE_TAG_MERGE: Phrase =
     Phrase::new("Resolve this if you can.", "九百个冲突等你手动解决。");
 pub const CINE_TAG_OUTAGE: Phrase =
     Phrase::new("Somebody is getting paged.", "线上报警响彻整栋写字楼。");
+pub const CINE_TAG_COLLECTOR: Phrase = Phrase::new(
+    "Tech debt defaulted. Liquidation begins.",
+    "技术债爆仓，终极审计官前来清算。",
+);
+pub const CINE_TAG_NASDAQ: Phrase = Phrase::new(
+    "Valuation bubble critical. Bell tower breaches.",
+    "估值泡沫失控，纳斯达克巨兽降临。",
+);
+pub const CINE_TAG_404: Phrase = Phrase::new(
+    "Runtime collapsed. Undefined behavior manifests.",
+    "代码世界坍塌，404 未定义行为现身。",
+);
+pub const CINE_BADGE_COLLECTOR: Phrase = Phrase::new("DEBT 100% · AUDIT", "技术债 100% · 强行清算");
+pub const CINE_BADGE_NASDAQ: Phrase =
+    Phrase::new("5F HIDDEN · NASDAQ BELL", "5F 隐藏层 · 纳斯达克钟楼");
+pub const CINE_BADGE_404: Phrase = Phrase::new("6F TRUE END · VOID 404", "6F 真结局 · 404 虚空");
 
 // Act narrative beats (5-Act office apocalypse arc).
 pub const ACT_1_TITLE: Phrase = Phrase::new("ACT I · FRIDAY 17:30", "第一幕 · 周五 17:30");

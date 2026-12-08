@@ -13,7 +13,7 @@ use crate::data::EnemyId;
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{Cine, Game, Screen};
-use crate::sim::Phase;
+use crate::sim::{BossRole, Phase};
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{CAPTION, LABEL, line_box, pick};
@@ -73,7 +73,13 @@ fn locale_of(lang: Lang) -> Locale {
     }
 }
 
-fn tagline(boss: EnemyId) -> Phrase {
+fn tagline(boss: EnemyId, role: BossRole) -> Phrase {
+    match role {
+        BossRole::DebtCollector => return i18n::CINE_TAG_COLLECTOR,
+        BossRole::NasdaqBehemoth => return i18n::CINE_TAG_NASDAQ,
+        BossRole::Undefined404 => return i18n::CINE_TAG_404,
+        BossRole::Standard | BossRole::MergeIncoming => {}
+    }
     match boss {
         EnemyId::Butcher => i18n::CINE_TAG_BUTCHER,
         EnemyId::Brood => i18n::CINE_TAG_BROOD,
@@ -87,7 +93,13 @@ fn tagline(boss: EnemyId) -> Phrase {
     }
 }
 
-fn act_badge_for_boss(boss: EnemyId, major: bool) -> Phrase {
+fn act_badge_for_boss(boss: EnemyId, role: BossRole, major: bool) -> Phrase {
+    match role {
+        BossRole::DebtCollector => return i18n::CINE_BADGE_COLLECTOR,
+        BossRole::NasdaqBehemoth => return i18n::CINE_BADGE_NASDAQ,
+        BossRole::Undefined404 => return i18n::CINE_BADGE_404,
+        BossRole::Standard | BossRole::MergeIncoming => {}
+    }
     if !major {
         return i18n::ACT_MID_BADGE;
     }
@@ -99,23 +111,26 @@ fn act_badge_for_boss(boss: EnemyId, major: bool) -> Phrase {
     }
 }
 
-fn name_of(cine: Cine, lang: Lang) -> &'static str {
+fn name_of(cine: Cine, role: BossRole, lang: Lang) -> &'static str {
+    let loc = locale_of(lang);
+    match role {
+        BossRole::DebtCollector => return i18n::DEBT_COLLECTOR.pick(loc),
+        BossRole::NasdaqBehemoth => return i18n::NASDAQ_BEHEMOTH.pick(loc),
+        BossRole::Undefined404 => return i18n::UNDEFINED_404.pick(loc),
+        BossRole::Standard | BossRole::MergeIncoming => {}
+    }
     match boss_of(cine) {
         Some(b) => {
             let (en, zh) = b.def().name;
-            if locale_of(lang) == Locale::ZhCn {
-                zh
-            } else {
-                en
-            }
+            if loc == Locale::ZhCn { zh } else { en }
         }
         None => "",
     }
 }
 
-fn warn_text(cine: Cine, lang: Lang) -> String {
+fn warn_text(cine: Cine, role: BossRole, lang: Lang) -> String {
     let head = i18n::CINE_WARNING.pick(locale_of(lang));
-    let boss = name_of(cine, lang);
+    let boss = name_of(cine, role, lang);
     if boss.is_empty() {
         head.to_string()
     } else {
@@ -125,9 +140,9 @@ fn warn_text(cine: Cine, lang: Lang) -> String {
 
 /// Finish typing by 52% of the intro so the player can read the full quote
 /// cleanly during the hold window before the bars retract.
-fn typed_of(cine: Cine, ms: u32, len: u32, lang: Lang) -> String {
+fn typed_of(cine: Cine, role: BossRole, ms: u32, len: u32, lang: Lang) -> String {
     let text = match cine {
-        Cine::BossIntro { boss, .. } => tagline(boss).pick(locale_of(lang)),
+        Cine::BossIntro { boss, .. } => tagline(boss, role).pick(locale_of(lang)),
         Cine::StoryBeat { .. } => i18n::ACT_1_LINE.pick(locale_of(lang)),
         _ => return String::new(),
     };
@@ -237,7 +252,7 @@ pub fn cine(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurface,
-                        text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        text: ${ typed_of(game.cine(), game.hud().boss_role, game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
                     )
                 }
@@ -268,7 +283,7 @@ pub fn cine(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Error,
-                        text: ${ warn_text(game.cine(), game.lang()) },
+                        text: ${ warn_text(game.cine(), game.hud().boss_role, game.lang()) },
                         capacity: 48
                     )
                 }
@@ -301,7 +316,7 @@ pub fn cine(game: model!(Game)) -> Entity {
                         text_color: ColorToken::Primary,
                         text: ${
                             match game.cine() {
-                                Cine::BossIntro { boss, major } => act_badge_for_boss(boss, major),
+                                Cine::BossIntro { boss, major } => act_badge_for_boss(boss, game.hud().boss_role, major),
                                 _ => i18n::ACT_MID_BADGE,
                             }
                         }
@@ -310,7 +325,7 @@ pub fn cine(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY))) },
                         text_color: ColorToken::OnSurface,
-                        text: ${ name_of(game.cine(), game.lang()) },
+                        text: ${ name_of(game.cine(), game.hud().boss_role, game.lang()) },
                         capacity: 48
                     )
                     Text (
@@ -318,7 +333,7 @@ pub fn cine(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
                         text_color: ColorToken::OnSurfaceVariant,
-                        text: ${ typed_of(game.cine(), game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        text: ${ typed_of(game.cine(), game.hud().boss_role, game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
                     )
                     Text (
