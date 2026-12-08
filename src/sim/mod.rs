@@ -116,7 +116,7 @@ pub struct ItemInst {
     pub tier: u8,
 }
 
-/// Which of the 6 narrative endings a run resolves to.
+/// Which of the 8 narrative endings a run resolves to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 pub enum EndingId {
@@ -126,16 +126,20 @@ pub enum EndingId {
     HostileTakeover = 1,
     /// Special Victory: cleared Wave 20 with Slacking/LieFlat/MentalResign, or >=90% HP & 0 revives.
     ZenSlacker = 2,
-    /// Standard Victory: survived Wave 20.
+    /// Standard Victory: survived Wave 20 or Tower 4F.
     OvertimeLegend = 3,
     /// Endgame Defeat: fell on Wave >= 15.
     FinalBossFall = 4,
     /// Standard Defeat / Abandon: fell before Wave 15.
     PromotedToCustomer = 5,
+    /// Ascension Victory: won on Tower Victory Lap >= 1, or defeated a 100% Debt Collector and won.
+    InfiniteLap = 6,
+    /// Debt Defeat: fell while Tech Debt >= 100% or under active Debt Collector audit.
+    AssetForfeiture = 7,
 }
 
 impl EndingId {
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 8;
     pub const ALL: [Self; Self::COUNT] = [
         Self::DropDbEscape,
         Self::HostileTakeover,
@@ -143,6 +147,8 @@ impl EndingId {
         Self::OvertimeLegend,
         Self::FinalBossFall,
         Self::PromotedToCustomer,
+        Self::InfiniteLap,
+        Self::AssetForfeiture,
     ];
 
     pub const fn bit(self) -> u32 {
@@ -152,7 +158,11 @@ impl EndingId {
     pub const fn is_victory(self) -> bool {
         matches!(
             self,
-            Self::DropDbEscape | Self::HostileTakeover | Self::ZenSlacker | Self::OvertimeLegend
+            Self::DropDbEscape
+                | Self::HostileTakeover
+                | Self::ZenSlacker
+                | Self::OvertimeLegend
+                | Self::InfiniteLap
         )
     }
 }
@@ -487,12 +497,15 @@ impl Sim {
         (self.wave_len - self.wave_time).max(Fixed::ZERO)
     }
 
-    /// Determine which of the 6 narrative endings this run earned.
+    /// Determine which of the 8 narrative endings this run earned.
     pub fn evaluate_ending(&self) -> EndingId {
         if self.phase == Phase::Victory {
             let has_item = |id: ItemId| self.items.iter().any(|it| it.def == id);
             if has_item(ItemId::DropDb) || has_item(ItemId::ShitMountain) {
                 return EndingId::DropDbEscape;
+            }
+            if (self.tower.active && self.tower.lap >= 1) || self.debt.collectors_defeated >= 1 {
+                return EndingId::InfiniteLap;
             }
             if self.config.danger >= 3 {
                 return EndingId::HostileTakeover;
@@ -507,6 +520,8 @@ impl Sim {
                 return EndingId::ZenSlacker;
             }
             EndingId::OvertimeLegend
+        } else if self.debt.pct >= 100 || self.debt.collector_active {
+            EndingId::AssetForfeiture
         } else if self.wave >= 15 {
             EndingId::FinalBossFall
         } else {

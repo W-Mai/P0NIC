@@ -42,6 +42,12 @@ pub struct MetaState {
     pub granted_chars: [u64; CHAR_WORDS],
     /// Bitmask of unlocked `EndingId` values (bit `ending.bit()`).
     pub endings: u64,
+    /// Codec v4 progression counters (Tower of Crunch, Debt Collectors & OOM Supernovas).
+    pub tower_best_floor: u8,
+    pub tower_best_lap: u8,
+    pub collectors_slain_total: u32,
+    pub max_debt_survived: u8,
+    pub oom_fusions_total: u32,
 }
 
 impl Default for MetaState {
@@ -72,6 +78,11 @@ impl Default for MetaState {
             granted_weapons: [0; WEAPON_WORDS],
             granted_chars: [0; CHAR_WORDS],
             endings: 0,
+            tower_best_floor: 0,
+            tower_best_lap: 0,
+            collectors_slain_total: 0,
+            max_debt_survived: 0,
+            oom_fusions_total: 0,
         }
     }
 }
@@ -437,7 +448,7 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(3u8); // version (3 = endings bitmask appended)
+        v.push(4u8); // version (4 = Tower/Debt/OOM progression appended)
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -489,13 +500,18 @@ impl MetaState {
             v.extend_from_slice(&x.to_le_bytes());
         }
         v.extend_from_slice(&self.endings.to_le_bytes());
+        v.push(self.tower_best_floor);
+        v.push(self.tower_best_lap);
+        v.extend_from_slice(&self.collectors_slain_total.to_le_bytes());
+        v.push(self.max_debt_survived);
+        v.extend_from_slice(&self.oom_fusions_total.to_le_bytes());
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if ver != 1 && ver != 2 && ver != 3 {
+        if !(1..=4).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -560,6 +576,13 @@ impl MetaState {
         }
         if ver >= 3 {
             m.endings = cur.u64()?;
+        }
+        if ver >= 4 {
+            m.tower_best_floor = cur.u8()?;
+            m.tower_best_lap = cur.u8()?;
+            m.collectors_slain_total = cur.u32()?;
+            m.max_debt_survived = cur.u8()?;
+            m.oom_fusions_total = cur.u32()?;
         }
         Some(m)
     }
@@ -736,6 +759,21 @@ impl Sim {
             no_dmg: false,
         };
         self.meta.record_run_end(&ctx);
+        if self.tower.active {
+            self.meta.tower_best_floor = self.meta.tower_best_floor.max(self.tower.floor);
+            self.meta.tower_best_lap = self.meta.tower_best_lap.max(self.tower.lap);
+        }
+        self.meta.collectors_slain_total = self
+            .meta
+            .collectors_slain_total
+            .saturating_add(u32::from(self.debt.collectors_defeated));
+        if self.phase == Phase::Victory {
+            self.meta.max_debt_survived = self.meta.max_debt_survived.max(self.debt.pct);
+        }
+        self.meta.oom_fusions_total = self
+            .meta
+            .oom_fusions_total
+            .saturating_add(self.oom_fusions_count);
         let ending = self.evaluate_ending();
         self.meta.record_ending(ending);
         let newly = self.meta.settle_achievements(&ctx);

@@ -91,6 +91,18 @@ fn ending_meta(ending: EndingId) -> (Phrase, Phrase, Phrase, ColorToken) {
             i18n::ENDING_CUSTOMER_DESC,
             ColorToken::Error,
         ),
+        EndingId::InfiniteLap => (
+            i18n::ENDING_TAG_LAP,
+            i18n::ENDING_LAP_NAME,
+            i18n::ENDING_LAP_DESC,
+            ColorToken::Secondary,
+        ),
+        EndingId::AssetForfeiture => (
+            i18n::ENDING_TAG_DEBT,
+            i18n::ENDING_DEBT_NAME,
+            i18n::ENDING_DEBT_DESC,
+            ColorToken::Error,
+        ),
     }
 }
 

@@ -527,13 +527,21 @@ fn boss_cine_monotonic_skip_death_focus_and_endings() {
     let s_cust = make_sim(0, 4, Phase::Defeat);
     assert_eq!(s_cust.evaluate_ending(), EndingId::PromotedToCustomer);
 
+    let mut s_lap = make_sim(0, 20, Phase::Victory);
+    s_lap.debt.collectors_defeated = 1;
+    assert_eq!(s_lap.evaluate_ending(), EndingId::InfiniteLap);
+
+    let mut s_debt = make_sim(0, 8, Phase::Defeat);
+    s_debt.debt.pct = 100;
+    assert_eq!(s_debt.evaluate_ending(), EndingId::AssetForfeiture);
+
     let mut meta = MetaState::default();
     for e in EndingId::ALL {
         meta.record_ending(e);
     }
     assert_eq!(meta.endings_count(), EndingId::COUNT as u8);
     let encoded = meta.encode();
-    let decoded = MetaState::decode(&encoded).expect("MetaState v3 decode");
+    let decoded = MetaState::decode(&encoded).expect("MetaState v4 decode");
     assert_eq!(decoded.endings, meta.endings);
 }
 

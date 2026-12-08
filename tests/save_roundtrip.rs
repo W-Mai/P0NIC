@@ -315,3 +315,38 @@ fn a_legacy_volume_no_longer_moves_the_new_levels() {
     }
     let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
 }
+
+#[test]
+fn meta_codec_v4_roundtrips_and_decodes_legacy_v3_bytes() {
+    let mut meta = MetaState {
+        runs: 12,
+        wins: 4,
+        endings: 0b1111_1111,
+        tower_best_floor: 4,
+        tower_best_lap: 2,
+        collectors_slain_total: 3,
+        max_debt_survived: 85,
+        oom_fusions_total: 19,
+        ..MetaState::default()
+    };
+    meta.record_item(ItemId::LifeStone, 4);
+
+    // 1. Exact v4 roundtrip.
+    let v4 = meta.encode();
+    assert_eq!(v4[0], 4);
+    let dec_v4 = MetaState::decode(&v4).expect("decode v4");
+    assert_eq!(dec_v4, meta);
+
+    // 2. Synthesize a legacy v3 blob by switching version byte to 3 and stripping the 11 trailing v4 bytes.
+    let mut v3 = v4[..v4.len() - 11].to_vec();
+    v3[0] = 3;
+    let dec_v3 = MetaState::decode(&v3).expect("decode v3");
+    assert_eq!(dec_v3.runs, 12);
+    assert_eq!(dec_v3.wins, 4);
+    assert_eq!(dec_v3.endings, 0b1111_1111);
+    assert_eq!(dec_v3.tower_best_floor, 0);
+    assert_eq!(dec_v3.tower_best_lap, 0);
+    assert_eq!(dec_v3.collectors_slain_total, 0);
+    assert_eq!(dec_v3.max_debt_survived, 0);
+    assert_eq!(dec_v3.oom_fusions_total, 0);
+}

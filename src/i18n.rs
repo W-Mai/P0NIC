@@ -396,6 +396,19 @@ pub const ENDING_TAG_SPECIAL: Phrase = Phrase::new("SPECIAL ENDING", "特殊结�
 pub const ENDING_TAG_NORMAL: Phrase = Phrase::new("ENDING", "常规结局");
 pub const ENDING_TAG_FALL: Phrase = Phrase::new("BAD ENDING", "遗憾结局");
 pub const ENDING_TAG_DEFEAT: Phrase = Phrase::new("BAD ENDING", "普通败北");
+pub const ENDING_TAG_LAP: Phrase = Phrase::new("ASCENSION ENDING", "轮回飞升结局");
+pub const ENDING_TAG_DEBT: Phrase = Phrase::new("DEBT ENDING", "技术债结局");
+
+pub const ENDING_LAP_NAME: Phrase = Phrase::new("Infinite Victory Lap", "无限迭代飞升");
+pub const ENDING_LAP_DESC: Phrase = Phrase::new(
+    "You cleared the tower, beat the audit, and looped back stronger. The codebase bows to you.",
+    "你打穿大楼又反杀审计官，带着满身神装开启无限轮回。整座机房从此听你调度。",
+);
+pub const ENDING_DEBT_NAME: Phrase = Phrase::new("Asset Forfeiture", "资不抵债");
+pub const ENDING_DEBT_DESC: Phrase = Phrase::new(
+    "Overdue Tech Debt hit 100% and the collector froze your badge. Next run, pay it back with bullets.",
+    "技术债爆表触发强制清算，工牌被审计官当场冻结。下局把债主反杀平账。",
+);
 
 pub const ENDING_DROPDB_NAME: Phrase = Phrase::new("DROP DATABASE Escape", "删库跑路");
 pub const ENDING_DROPDB_DESC: Phrase = Phrase::new(
