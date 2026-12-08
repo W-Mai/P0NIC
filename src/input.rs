@@ -49,6 +49,10 @@ pub enum UiAction {
     OpenCodex,
     OpenAchievements,
     OpenSettings,
+    Dash,
+    UseActive,
+    UseMacro,
+    ToggleAim,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

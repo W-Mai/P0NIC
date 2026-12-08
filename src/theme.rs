@@ -49,6 +49,10 @@ pub const PLATE: ColorToken = ColorToken::custom("potato.plate");
 pub const TRACK: ColorToken = ColorToken::custom("potato.track");
 /// Fill of the health meter.
 pub const METER_HP: ColorToken = ColorToken::custom("potato.meter-hp");
+/// Fill of the blue Slack Shield meter.
+pub const METER_SHIELD: ColorToken = ColorToken::custom("potato.meter-shield");
+/// Fill of the Tech Debt heat meter.
+pub const METER_DEBT: ColorToken = ColorToken::custom("potato.meter-debt");
 /// Fill of the experience meter.
 pub const METER_XP: ColorToken = ColorToken::custom("potato.meter-xp");
 /// Fill of the boss meter.
@@ -127,6 +131,8 @@ pub fn arena() -> Theme {
         (PLATE, Color::rgba(15, 13, 30, 224)),
         (TRACK, rgb(10, 9, 20)),
         (METER_HP, rgb(98, 222, 136)),
+        (METER_SHIELD, rgb(78, 206, 255)),
+        (METER_DEBT, rgb(236, 72, 128)),
         (METER_XP, rgb(96, 178, 255)),
         (METER_BOSS, rgb(242, 86, 78)),
         (METER_CHARGE, rgb(236, 232, 252)),

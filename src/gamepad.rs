@@ -216,16 +216,28 @@ impl GamepadDriver {
             actions.push(UiAction::ToggleStats);
         }
         if pressed & btn::LB != 0 {
-            actions.push(UiAction::TabPrev);
+            if in_combat {
+                actions.push(UiAction::UseActive);
+            } else {
+                actions.push(UiAction::TabPrev);
+            }
         }
         if pressed & btn::RB != 0 {
-            actions.push(UiAction::TabNext);
+            if in_combat {
+                actions.push(UiAction::UseMacro);
+            } else {
+                actions.push(UiAction::TabNext);
+            }
         }
         if pressed & btn::LT != 0 {
             actions.push(UiAction::PagePrev);
         }
         if pressed & btn::RT != 0 {
-            actions.push(UiAction::PageNext);
+            if in_combat {
+                actions.push(UiAction::Dash);
+            } else {
+                actions.push(UiAction::PageNext);
+            }
         }
 
         // Menu navigation with smooth auto-repeat when outside live combat.

@@ -432,3 +432,22 @@ pub const ENDING_CUSTOMER_DESC: Phrase = Phrase::new(
     "Your badge just turned red at the gate. Good news: no more legacy code. One more run?",
     "门禁卡变成刺眼的红色。好消息是不用再改祖传代码了，坏消息是排期还没算完。",
 );
+
+// P0NIC 2.0 HUD, Execution Ring, Tech Debt, Active Controls & Refactor Bench.
+pub const SHIELD: Phrase = Phrase::new("Shield", "蓝盾");
+pub const TECH_DEBT: Phrase = Phrase::new("Debt", "技术债");
+pub const FORCE_SHIP: Phrase = Phrase::new("Debt", "挂账");
+pub const OVERDRAFT_REROLL: Phrase = Phrase::new("Debt Reroll", "透支刷新");
+pub const REFACTOR_DEBT: Phrase = Phrase::new("Refactor -20%", "重构 -20%债");
+pub const REFACTOR_MERGE: Phrase = Phrase::new("3->1 Synth", "3合1升维");
+pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
+pub const RING_SWAP_HINT: Phrase = Phrase::new("Tap 2 slots to swap", "点两格换位");
+pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
+pub const DASH_LABEL: Phrase = Phrase::new("Dash", "闪避");
+pub const ACTIVE_LABEL: Phrase = Phrase::new("Active", "主动");
+pub const MACRO_LABEL: Phrase = Phrase::new("Macro", "宏");
+pub const AIM_AUTO: Phrase = Phrase::new("Auto", "自动");
+pub const AIM_MANUAL: Phrase = Phrase::new("Aim", "手瞄");
+pub const HOTFIX_REVIVE: Phrase = Phrase::new("Hotfix Revive (+35% Debt)", "热修复复活 (+35% 债)");
+pub const MIDDLEWARE_TAG: Phrase = Phrase::new("PLUG", "插件");
+pub const EMPTY_SLOT: Phrase = Phrase::new("Empty", "空槽");

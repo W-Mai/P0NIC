@@ -386,6 +386,25 @@ fn panel(game: model!(Game)) -> Entity {
                             }
                         }
                     }
+                    // Explicit Hotfix Revive (+35% Tech Debt) on Defeat while debt < 100%!
+                    View (
+                        visible: ${ !game.summary().map(|s| s.victory).unwrap_or(true) && game.hud().debt_pct < 100 },
+                        height: @width { control_height(width) },
+                        padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                        InteractionFeedback,
+                    ] on Tap { game.hotfix_revive(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ColorToken::Error,
+                            text: ${ i18n::HOTFIX_REVIVE }
+                        )
+                    }
                     View (
                         height: @width { control_height(width) },
                         padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),

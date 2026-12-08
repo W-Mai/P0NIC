@@ -15,7 +15,9 @@ use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::Phase;
+use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier};
 use crate::theme;
+use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
@@ -52,9 +54,6 @@ const ITEMS_PER_ROW_WIDE: usize = 8;
 const ITEMS_WIDE: usize = 16;
 const ITEMS_PER_ROW_COMPACT: usize = 3;
 const ITEMS_COMPACT: usize = 5;
-/// Weapon slots, and how many of them share a row at the headless size.
-const WEAPON_SLOTS: usize = 6;
-const WEAPONS_PER_ROW_COMPACT: usize = 3;
 /// Footer buttons. The two are equal on a desktop viewport, so the hint
 /// between them sits on the panel's axis.
 const REROLL_W_COMPACT: i32 = 100;
@@ -95,6 +94,8 @@ fn offer_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let kind = match offer.kind {
         crate::sim::OfferKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
         crate::sim::OfferKind::Item(item, _) => EntryKind::Item(item),
+        crate::sim::OfferKind::Middleware(_, _) => EntryKind::Item(crate::data::ItemId::Overclock),
+        crate::sim::OfferKind::ActiveArtifact(_) => EntryKind::Item(crate::data::ItemId::UndoCtrlZ),
     };
     Some(SlotEntryData {
         kind,
@@ -152,12 +153,74 @@ pub fn shop(game: model!(Game)) -> Entity {
                     justify: JustifyContent::SpaceBetween,
                     visible: @width { !is_compact(width) }
                 ) {
-                    Text (
-                        style: TITLE,
-                        font_size: @width { title_size(width) },
-                        height: @width { Dimension::px(line_box(title_size(width))) },
-                        text: ${ i18n::SHOP }
-                    )
+                    Row (gap: theme::GAP_MD, align: AlignItems::Center) {
+                        Text (
+                            style: TITLE,
+                            font_size: @width { title_size(width) },
+                            height: @width { Dimension::px(line_box(title_size(width))) },
+                            text: ${ i18n::SHOP }
+                        )
+                        // Tech Debt badge + Refactor controls.
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_BODY,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ${
+                                if game.hud().debt_pct >= 70 {
+                                    ColorToken::Error
+                                } else if game.hud().debt_pct >= 30 {
+                                    theme::METER_DEBT
+                                } else {
+                                    ColorToken::Secondary
+                                }
+                            },
+                            text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
+                            capacity: 24
+                        )
+                        View (
+                            visible: ${ game.hud().debt_pct > 0 },
+                            height: Dimension::px(26),
+                            padding: (Dimension::px(8), Dimension::px(0)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                            InteractionFeedback,
+                        ] on Tap { game.refactor_debt(); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if game.hud().materials >= game.hud().refactor_cost {
+                                        ColorToken::Secondary
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
+                                text: ${ format_args!("{} ({})", i18n::REFACTOR_DEBT.get(), game.hud().refactor_cost) },
+                                capacity: 28
+                            )
+                        }
+                        View (
+                            visible: ${ game.hud().refactor_merge_ready },
+                            height: Dimension::px(26),
+                            padding: (Dimension::px(8), Dimension::px(0)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.refactor_merge_three(); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ i18n::REFACTOR_MERGE }
+                            )
+                        }
+                    }
                     purse (game.clone())
                 }
                 Row (
@@ -171,37 +234,7 @@ pub fn shop(game: model!(Game)) -> Entity {
                         offer_card (game.clone(), index)
                     }
                 }
-                Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
-                    Text (
-                        style: SECTION_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::WEAPON }
-                    )
-                    Column (
-                        grow: 1,
-                        min_width: 0,
-                        row_gap: theme::GAP_XS,
-                        column_gap: theme::GAP_XS,
-                        visible: @width { !is_compact(width) }
-                    ) {
-                        weapon_chip_row (game.clone(), 0, WEAPON_SLOTS)
-                    }
-                    Column (
-                        grow: 1,
-                        min_width: 0,
-                        row_gap: theme::GAP_XS,
-                        column_gap: theme::GAP_XS,
-                        visible: @width { is_compact(width) }
-                    ) {
-                        weapon_chip_row (game.clone(), 0, WEAPONS_PER_ROW_COMPACT)
-                        weapon_chip_row (game.clone(), WEAPONS_PER_ROW_COMPACT, WEAPON_SLOTS)
-                    }
-                    Text (
-                        style: SECTION_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::SELL }
-                    )
-                }
+                execution_ring_strip (game.clone())
                 Row (
                     width: Dimension::FULL,
                     gap: theme::GAP_XS,
@@ -456,12 +489,38 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
-                ] on Tap { game.buy(index); } {
+                ] on Tap {
+                    let o = game.offers()[index];
+                    if !o.sold && game.hud().materials < o.price && game.hud().debt_pct < 100 {
+                        game.buy_with_debt(index);
+                    } else {
+                        game.buy(index);
+                    }
+                } {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ if game.offers()[index].sold { i18n::SOLD } else { i18n::BUY } }
+                        text_color: ${
+                            let o = game.offers()[index];
+                            if !o.sold && game.hud().materials < o.price && game.hud().debt_pct < 100 {
+                                ColorToken::Error
+                            } else {
+                                ColorToken::OnSurface
+                            }
+                        },
+                        text: ${
+                            let o = game.offers()[index];
+                            if o.sold {
+                                i18n::SOLD.get().to_string()
+                            } else if game.hud().materials < o.price && game.hud().debt_pct < 100 {
+                                let dc = debt_cost_for_tier(offer_effective_tier(o.kind));
+                                format!("{}+{}%", i18n::FORCE_SHIP.get(), dc)
+                            } else {
+                                i18n::BUY.get().to_string()
+                            }
+                        },
+                        capacity: 20
                     )
                 }
                 // Locked and unlocked share one box; the locked state carries
@@ -582,23 +641,6 @@ fn price(game: model!(Game), index: usize) -> Entity {
     }
 }
 
-/// One row of owned weapons, `start..end` of the loadout.
-#[compose]
-fn weapon_chip_row(game: model!(Game), start: usize, end: usize) -> Entity {
-    ui! {
-        Row (
-            gap: theme::GAP_XS,
-            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, theme::CONTROL_H_QUIET)) },
-            align: AlignItems::Center,
-            visible: ${ game.weapon_count() as usize > start }
-        ) {
-            walk ${ start..end.min(game.weapon_count() as usize) } with slot by slot {
-                sell_weapon_chip (game.clone(), slot)
-            }
-        }
-    }
-}
-
 /// One row of owned items, `start..end` of what the model holds. The last row
 /// of a layout closes with the `+N` chip when items are left out; it rides the
 /// walk so it lands after the chips rather than before them.
@@ -653,31 +695,6 @@ fn item_chip_row(game: model!(Game), start: usize, end: usize, last: bool) -> En
     }
 }
 
-/// Loadout weapon chip; tapping it sells the weapon.
-#[compose]
-fn sell_weapon_chip(game: model!(Game), slot: usize) -> Entity {
-    ui! {
-        View (
-            visible: ${ (slot as u32) < game.weapon_count() },
-            width: Dimension::px(CHIP_W),
-            height: Dimension::FULL,
-            padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-            InteractionFeedback,
-        ] on Tap { game.sell_weapon(slot); } {
-            Text (
-                style: CARD_NAME,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::phrase(game.weapons()[slot].def.def().name) }
-            )
-        }
-    }
-}
-
 /// Reroll with its cost. The skin follows the purse: secondary while the cost
 /// is in reach, quiet once it is not.
 #[compose]
@@ -717,9 +734,15 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface { skin: Skin::Quiet, accent: ColorToken::Error },
                 InteractionFeedback,
-            ] on Tap { game.reroll(); } {
+            ] on Tap {
+                if game.hud().debt_pct < 100 {
+                    game.overdraft_reroll();
+                } else {
+                    game.reroll();
+                }
+            } {
                 reroll_label (game.clone())
             }
         }

@@ -6,6 +6,7 @@ pub mod achievements;
 pub mod arena;
 pub mod char_select;
 pub mod cine;
+pub mod circuit;
 pub mod codex;
 pub mod levelup;
 pub mod live;

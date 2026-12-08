@@ -12,12 +12,16 @@ use mirui::types::Fixed64;
 use mirui_sprite_stack::StackStage;
 
 use crate::audio::CueId;
-use crate::data::{CharacterId, EnemyId, ItemId, STAT_COUNT, WeaponId};
+use crate::data::{
+    ActiveArtifactId, CharacterId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, STAT_COUNT,
+    WeaponId,
+};
 use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
 use crate::save::SaveHandle;
 use crate::sim::{
-    MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
+    AimMode, MetaState, OfferKind, Phase, RingEntry, RunConfig, RunSummary, Sim, SimEvent, Unlocks,
+    UpgradeKind,
 };
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
@@ -186,6 +190,21 @@ pub enum Autoplay {
 pub struct HudView {
     pub hp: i32,
     pub max_hp: i32,
+    pub shield: i32,
+    pub max_shield: i32,
+    pub debt_pct: u8,
+    pub debt_tier: u8,
+    pub dash_ready_pct: i32,
+    pub active_artifact: Option<ActiveArtifactId>,
+    pub active_charge: u8,
+    pub active_max_charge: u8,
+    pub macro_slot: Option<HotfixMacroId>,
+    pub aim_manual: bool,
+    pub ring_closed_loop: bool,
+    pub transformations: u8,
+    pub oom_fusions: u32,
+    pub refactor_cost: i32,
+    pub refactor_merge_ready: bool,
     pub level: u32,
     pub xp: i32,
     pub xp_next: i32,
@@ -206,6 +225,21 @@ impl Default for HudView {
         Self {
             hp: 0,
             max_hp: 0,
+            shield: 0,
+            max_shield: 20,
+            debt_pct: 0,
+            debt_tier: 0,
+            dash_ready_pct: 100,
+            active_artifact: None,
+            active_charge: 0,
+            active_max_charge: 0,
+            macro_slot: None,
+            aim_manual: false,
+            ring_closed_loop: false,
+            transformations: 0,
+            oom_fusions: 0,
+            refactor_cost: 30,
+            refactor_merge_ready: false,
             level: 0,
             xp: 0,
             xp_next: 0,
@@ -220,6 +254,25 @@ impl Default for HudView {
             kills: 0,
         }
     }
+}
+
+/// What sits in one clockwise slot (`0..6`) of the 6-Slot Execution Ring.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RingSlotKind {
+    #[default]
+    Empty,
+    Weapon(WeaponId),
+    Middleware(MiddlewareId),
+}
+
+/// UI mirror of one slot on the 6-Slot Execution Ring.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RingSlotView {
+    pub kind: RingSlotKind,
+    pub tier: u8,
+    pub cooldown_pct: i32,
+    pub linked_next: bool,
+    pub pulsed: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -383,6 +436,11 @@ pub struct Game {
     pub weapons: [WeaponView; 6],
     #[observe]
     pub weapon_count: u32,
+    #[observe]
+    pub ring_slots: [RingSlotView; 6],
+    /// Selected ring slot index (`0..6`) while swapping two slots in the shop.
+    #[observe]
+    pub selected_ring_slot: Option<u8>,
     pub items: model!(owned ModelList<ItemView>),
     #[observe]
     pub stats: [i32; STAT_COUNT],
@@ -468,6 +526,8 @@ impl Game {
             offers: [OfferView::default(); 4],
             weapons: [WeaponView::default(); 6],
             weapon_count: 0,
+            ring_slots: [RingSlotView::default(); 6],
+            selected_ring_slot: None,
             items: ModelList::bounded(MAX_ITEMS).into(),
             stats: sim.stats.values,
             reroll_cost: sim.reroll_cost(),
@@ -591,6 +651,16 @@ impl Game {
                 } else {
                     move_input
                 };
+                // Manual aim: map pointer vector around screen centre onto arena world space.
+                if self.sim.active.aim_mode == AimMode::Manual && self.input.pointer_present {
+                    let vw = self.input.viewport[0].max(Fixed::from_int(320));
+                    let vh = self.input.viewport[1].max(Fixed::from_int(180));
+                    let dx = self.input.pointer[0] - vw * Fixed::HALF;
+                    let dy = vh * Fixed::HALF - self.input.pointer[1];
+                    let aim_x = self.sim.player.x + dx * Fixed::from_ratio(3, 2);
+                    let aim_y = self.sim.player.y + dy * Fixed::from_ratio(3, 2);
+                    self.sim.set_manual_aim(aim_x, aim_y);
+                }
                 self.sim.step(dt * self.time_scale(), move_input);
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
@@ -1158,6 +1228,22 @@ impl Game {
                             self.toggle_camera();
                             true
                         }
+                        UiAction::Dash => {
+                            self.dash();
+                            true
+                        }
+                        UiAction::UseActive => {
+                            self.use_active();
+                            true
+                        }
+                        UiAction::UseMacro => {
+                            self.use_macro();
+                            true
+                        }
+                        UiAction::ToggleAim => {
+                            self.toggle_aim();
+                            true
+                        }
                         UiAction::Pause | UiAction::Back => {
                             self.toggle_pause();
                             true
@@ -1300,6 +1386,15 @@ impl Game {
         }
 
         match key {
+            PhysicalKey::ShiftLeft | PhysicalKey::ShiftRight if in_combat => {
+                self.dispatch_action(UiAction::Dash)
+            }
+            PhysicalKey::Space if in_combat => self.dispatch_action(UiAction::UseActive),
+            PhysicalKey::KeyF if in_combat => self.dispatch_action(UiAction::ToggleAim),
+            PhysicalKey::KeyR if in_combat => self.dispatch_action(UiAction::UseMacro),
+            PhysicalKey::KeyQ if in_combat && !self.fx.rig.third_person => {
+                self.dispatch_action(UiAction::UseMacro)
+            }
             PhysicalKey::KeyV => self.dispatch_action(UiAction::ToggleCamera),
             PhysicalKey::KeyR => self.dispatch_action(UiAction::Reroll),
             PhysicalKey::KeyL => self.dispatch_action(UiAction::Secondary),
@@ -1407,12 +1502,143 @@ impl Game {
 
     pub fn buy(&mut self, offer: usize) {
         if self.sim.buy(offer) {
+            self.selected_ring_slot = None;
             self.sync_items();
             self.refresh();
         }
     }
 
+    pub fn buy_with_debt(&mut self, offer: usize) {
+        if self.sim.buy_with_debt(offer) {
+            self.selected_ring_slot = None;
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.sync_items();
+            self.refresh();
+        }
+    }
+
+    pub fn overdraft_reroll(&mut self) {
+        if self.sim.overdraft_reroll() {
+            self.reroll_ms = self.clock_ms;
+            self.cues.push(crate::audio::SHOP_REROLL);
+            self.refresh();
+        }
+    }
+
+    pub fn refactor_debt(&mut self) {
+        if self.sim.refactor_debt() {
+            self.cues.push(crate::audio::SHOP_SELL);
+            self.refresh();
+        }
+    }
+
+    pub fn refactor_merge_three(&mut self) {
+        if self.sim.refactor_merge_three() {
+            self.cues.push(crate::audio::LEVEL_UP);
+            self.sync_items();
+            self.refresh();
+        }
+    }
+
+    pub fn refactor_item_for_debt(&mut self, index: usize) {
+        if self.sim.refactor_item_for_debt(index) {
+            self.cues.push(crate::audio::SHOP_SELL);
+            self.sync_items();
+            self.refresh();
+        }
+    }
+
+    /// Click-to-swap on the 6-Slot Execution Ring: first tap selects a slot,
+    /// second tap on another slot swaps them with zero coin cost!
+    pub fn tap_ring_slot(&mut self, slot: usize) {
+        if slot >= 6 {
+            return;
+        }
+        if let Some(prev) = self.selected_ring_slot {
+            let prev = usize::from(prev);
+            self.selected_ring_slot = None;
+            if prev != slot && self.sim.swap_ring_slots(prev, slot) {
+                self.cues.push(crate::audio::UI_MOVE);
+                self.refresh();
+            }
+        } else {
+            self.selected_ring_slot = Some(slot as u8);
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    pub fn sell_ring_slot(&mut self, slot: usize) {
+        self.selected_ring_slot = None;
+        if self.sim.sell_ring_slot(slot) {
+            self.cues.push(crate::audio::SHOP_SELL);
+            self.refresh();
+        }
+    }
+
+    pub fn dash(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+            return;
+        }
+        let raw = self.input.move_input();
+        let dir = if self.fx.rig.third_person {
+            Self::camera_relative(raw, self.fx.rig.yaw())
+        } else {
+            raw
+        };
+        if self.sim.trigger_dash(dir) {
+            self.cues.push(crate::audio::UI_MOVE);
+            self.refresh();
+        }
+    }
+
+    pub fn use_active(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+            return;
+        }
+        if self.sim.trigger_active_artifact() {
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.sync_items();
+            self.refresh();
+        }
+    }
+
+    pub fn use_macro(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+            return;
+        }
+        if self.sim.trigger_hotfix_macro() {
+            self.cues.push(crate::audio::LEVEL_UP);
+            self.refresh();
+        }
+    }
+
+    pub fn toggle_aim(&mut self) {
+        if self.screen != Screen::Arena || self.paused {
+            return;
+        }
+        self.sim.toggle_aim_mode();
+        self.cues.push(crate::audio::UI_MOVE);
+        self.refresh();
+    }
+
+    /// Explicit Hotfix Revive (+35% Tech Debt) from the Defeat results screen.
+    pub fn hotfix_revive(&mut self) {
+        if self.screen != Screen::Results {
+            return;
+        }
+        if self.sim.hotfix_revive() {
+            self.summary = None;
+            self.screen = Screen::Arena;
+            self.paused = false;
+            self.input.clear();
+            self.last_ms = clock_now_ns() / 1_000_000;
+            self.cues.push(crate::audio::LEVEL_UP);
+            self.refresh();
+        }
+    }
+
     pub fn sell_weapon(&mut self, slot: usize) {
+        self.selected_ring_slot = None;
         if self.sim.sell_weapon(slot) {
             self.refresh();
         }
@@ -1910,9 +2136,34 @@ impl Game {
             self.phase_ms = self.clock_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
         }
+        let dash_ready_pct = if self.sim.dash.cooldown_max > Fixed::ZERO {
+            ((Fixed::ONE
+                - (self.sim.dash.cooldown / self.sim.dash.cooldown_max)
+                    .clamp(Fixed::ZERO, Fixed::ONE))
+                * 100)
+                .round()
+                .to_int()
+        } else {
+            100
+        };
         self.hud = HudView {
             hp: player.hp.round().to_int(),
             max_hp: player.max_hp.round().to_int(),
+            shield: player.shield.round().to_int(),
+            max_shield: player.max_shield.round().to_int(),
+            debt_pct: self.sim.debt.pct,
+            debt_tier: self.sim.debt.tier(),
+            dash_ready_pct,
+            active_artifact: self.sim.active.artifact,
+            active_charge: self.sim.active.charge,
+            active_max_charge: self.sim.active.max_charge,
+            macro_slot: self.sim.active.macro_slot,
+            aim_manual: self.sim.active.aim_mode == AimMode::Manual,
+            ring_closed_loop: self.sim.ring_closed_loop,
+            transformations: self.sim.transformations,
+            oom_fusions: self.sim.oom_fusions_count,
+            refactor_cost: self.sim.refactor_debt_cost(),
+            refactor_merge_ready: self.sim.refactor_merge_ready(),
             level: player.level,
             xp: player.xp,
             xp_next: player.xp_next,
@@ -1973,6 +2224,44 @@ impl Game {
         }
         self.weapons = weapons;
         self.weapon_count = self.sim.weapons.len() as u32;
+
+        let mut ring_slots = [RingSlotView::default(); 6];
+        for (slot, dst) in ring_slots.iter_mut().enumerate() {
+            let compiled = self.sim.compiled_ring[slot];
+            let pulsed = self.sim.ring_pulse[slot] > Fixed::ZERO;
+            *dst = match self.sim.ring_entry(slot) {
+                RingEntry::Empty => RingSlotView {
+                    kind: RingSlotKind::Empty,
+                    tier: 0,
+                    cooldown_pct: 0,
+                    linked_next: false,
+                    pulsed: false,
+                },
+                RingEntry::Weapon(wi) => {
+                    let w = self.sim.weapons[wi];
+                    let cd_pct = if w.cooldown_total > Fixed::ZERO {
+                        (w.cooldown / w.cooldown_total * 100).round().to_int()
+                    } else {
+                        0
+                    };
+                    RingSlotView {
+                        kind: RingSlotKind::Weapon(w.def),
+                        tier: w.tier,
+                        cooldown_pct: cd_pct,
+                        linked_next: compiled.linked_next,
+                        pulsed,
+                    }
+                }
+                RingEntry::Middleware(m) => RingSlotView {
+                    kind: RingSlotKind::Middleware(m.id),
+                    tier: m.tier,
+                    cooldown_pct: 0,
+                    linked_next: compiled.linked_next,
+                    pulsed,
+                },
+            };
+        }
+        self.ring_slots = ring_slots;
         self.stats = self.sim.stats.values;
         self.reroll_cost = self.sim.reroll_cost();
     }

@@ -861,6 +861,8 @@ pub fn offer_phrase(offer: OfferView) -> Phrase {
     match offer.kind {
         OfferKind::Weapon(id, _) => i18n::phrase(id.def().name),
         OfferKind::Item(id, _) => i18n::phrase(id.def().name),
+        OfferKind::Middleware(id, _) => i18n::phrase(id.def().name),
+        OfferKind::ActiveArtifact(id) => i18n::phrase(id.def().name),
     }
 }
 
@@ -877,13 +879,18 @@ pub fn offer_note(offer: OfferView) -> Phrase {
     match offer.kind {
         OfferKind::Weapon(id, _) => i18n::phrase(id.def().desc),
         OfferKind::Item(id, _) => i18n::phrase(id.def().desc),
+        OfferKind::Middleware(id, _) => i18n::phrase(id.def().desc),
+        OfferKind::ActiveArtifact(id) => i18n::phrase(id.def().desc),
     }
 }
 
 /// Tier a shop offer sells at.
 pub fn offer_tier(offer: OfferView) -> u8 {
     match offer.kind {
-        OfferKind::Weapon(_, tier) | OfferKind::Item(_, tier) => tier,
+        OfferKind::Weapon(_, tier) | OfferKind::Item(_, tier) | OfferKind::Middleware(_, tier) => {
+            tier
+        }
+        OfferKind::ActiveArtifact(_) => 3,
     }
 }
 
@@ -951,6 +958,7 @@ pub fn offer_grant(offer: OfferView, n: usize) -> Option<(Stat, i32)> {
             _ => None,
         },
         OfferKind::Item(id, tier) => item_mod(id.def(), tier, n),
+        OfferKind::Middleware(_, _) | OfferKind::ActiveArtifact(_) => None,
     }
 }
 

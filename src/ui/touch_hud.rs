@@ -10,12 +10,16 @@
 
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
-use mirui::ui::IgnoreHitTest;
+use mirui::ui::widgets::Text;
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
+use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
+use crate::ui::surface::{Skin, Surface};
+use crate::ui::widgets::{CAPTION, LABEL, line_box, pick};
 
 const FADE_MS: u64 = 240;
 
@@ -267,6 +271,124 @@ pub fn virtual_joystick(game: model!(Game)) -> Entity {
             VirtualJoystick { game: game.clone() },
             IgnoreHitTest,
         ]
+    }
+}
+
+/// Right-hand ergonomic Touch Action Arc (visible ONLY in `InputMode::Touch`
+/// during live combat): 1 large primary Dash button + up to 2 satellite buttons
+/// (Active Artifact + Hotfix Macro, auto-hidden when empty) so 75%+ of the
+/// viewport stays completely open on portrait & landscape phones.
+#[compose]
+pub fn touch_action_arc(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::FlexEnd,
+            justify: JustifyContent::FlexEnd,
+            padding: @width {
+                Padding {
+                    top: Dimension::px(0),
+                    right: Dimension::px(pick(width, 10, 20)),
+                    bottom: Dimension::px(pick(width, 54, 72)),
+                    left: Dimension::px(0),
+                }
+            },
+            visible: ${
+                game.input_mode() == InputMode::Touch
+                    && game.screen() == Screen::Arena
+                    && game.hud().phase == Phase::Arena
+                    && !game.paused()
+            }
+        ) [IgnoreHitTest] {
+            Row (gap: theme::GAP_SM, align: AlignItems::FlexEnd) {
+                // Satellite #2: Single-use Hotfix Macro (auto-hidden when empty).
+                View (
+                    visible: ${ game.hud().macro_slot.is_some() },
+                    width: @width { pick(width, 46, 56) },
+                    height: @width { pick(width, 46, 56) },
+                    border_radius: 28,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                    InteractionFeedback,
+                ] on Tap { game.use_macro(); } {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Tertiary,
+                        text: ${ i18n::MACRO_LABEL }
+                    )
+                }
+                Column (row_gap: theme::GAP_SM, column_gap: theme::GAP_SM, align: AlignItems::FlexEnd) {
+                    // Satellite #1: Chargeable Active Artifact (only shown when equipped).
+                    View (
+                        visible: ${ game.hud().active_artifact.is_some() },
+                        width: @width { pick(width, 48, 58) },
+                        height: @width { pick(width, 48, 58) },
+                        border_radius: 29,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.use_active(); } {
+                        Column (align: AlignItems::Center, row_gap: 0, column_gap: 0) [IgnoreHitTest] {
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                        theme::COIN
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
+                                text: ${ i18n::ACTIVE_LABEL }
+                            )
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ format_args!("{}/{}", game.hud().active_charge, game.hud().active_max_charge) },
+                                capacity: 8
+                            )
+                        }
+                    }
+                    // Primary large Panic Dash circular button.
+                    View (
+                        width: @width { pick(width, 62, 74) },
+                        height: @width { pick(width, 62, 74) },
+                        border_radius: 37,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.dash(); } {
+                        Column (align: AlignItems::Center, row_gap: 0, column_gap: 0) [IgnoreHitTest] {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnPrimary,
+                                text: ${ i18n::DASH_LABEL }
+                            )
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnPrimary,
+                                text: ${ format_args!("{}%", game.hud().dash_ready_pct) },
+                                capacity: 8
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
