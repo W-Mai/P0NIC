@@ -389,51 +389,9 @@ pub(super) fn alpha(color: Color, a: u8) -> Color {
     Color { a, ..color }
 }
 
-/// Pre-baked 256×128 fine brushed-slate / anodized-metal micro-grain texture
-/// with softly feathered edges so it blits cleanly with `radius: Fixed::ZERO`
-/// on every renderer backend without chunky texels or corner overflow.
-fn bake_slate_grain() -> Option<Texture<'static>> {
-    const W: usize = 256;
-    const H: usize = 128;
-    let mut px = vec![0u8; W * H * 4];
-    for y in 0..H {
-        // Ultra-fine horizontal anodized-metal brushed scanline variation.
-        let h = ((y as u32).wrapping_mul(2_654_435_761) >> 24) as i32;
-        let row_bias = (h % 5) - 2;
-        // Softly feather 4 px from top/bottom edges.
-        let ey = y.min(H - 1 - y).min(4) as i32;
-        for x in 0..W {
-            let ex = x.min(W - 1 - x).min(4) as i32;
-            let edge_w = (ex * ey).min(16);
-            let mut seed = (x as u32).wrapping_mul(374_761_393)
-                ^ (y as u32).wrapping_mul(668_265_263)
-                ^ 0x51A7_E001;
-            seed = (seed ^ (seed >> 13)).wrapping_mul(1_274_126_177);
-            let grain = ((seed >> 24) as i32 % 11) - 5;
-            // Subtle vertical lighting falloff (brighter upper half, darker base).
-            let v_grad = 3 - (y as i32 * 6 / H as i32);
-            let v = row_bias + grain + v_grad;
-            let i = (y * W + x) * 4;
-            if v >= 0 {
-                px[i] = 236;
-                px[i + 1] = 232;
-                px[i + 2] = 255;
-                px[i + 3] = ((v * 5 * edge_w) / 48).clamp(0, 12) as u8;
-            } else {
-                px[i] = 6;
-                px[i + 1] = 4;
-                px[i + 2] = 14;
-                px[i + 3] = (((-v) * 6 * edge_w) / 48).clamp(0, 14) as u8;
-            }
-        }
-    }
-    Texture::from_vec(px, W as u16, H as u16, ColorFormat::RGBA8888).ok()
-}
-
-thread_local! {
-    static SLATE_GRAIN: RefCell<Option<Texture<'static>>> = const { RefCell::new(None) };
-}
-
+/// Blit the baked brushed-gunmetal UI surface micro-texture (`128x64`) inside
+/// the surface's rounded inset so every panel, card and plate wears authentic
+/// satin metallic grain with zero per-frame allocation.
 fn blit_slate_grain(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
@@ -444,22 +402,13 @@ fn blit_slate_grain(
     if opa == 0 || body.w < Fixed::from_int(16) || body.h < Fixed::from_int(16) {
         return;
     }
-    // Inset slightly past the border and corner arc so `radius: Fixed::ZERO`
-    // stays cleanly inside rounded surfaces across all renderer backends.
     let inset = (radius * Fixed::from_ratio(30, 100)).max(Fixed::from_int(2));
     let w = body.w - inset * 2;
     let h = body.h - inset * 2;
     if w < Fixed::from_int(8) || h < Fixed::from_int(8) {
         return;
     }
-    SLATE_GRAIN.with(|cell| {
-        let mut slot = cell.borrow_mut();
-        if slot.is_none() {
-            *slot = bake_slate_grain();
-        }
-        let Some(tex) = slot.as_ref() else {
-            return;
-        };
+    crate::materials::with_ui_metal(|tex| {
         paint.draw(&DrawCommand::Blit {
             pos: Point::new(body.x + inset, body.y + inset),
             size: Point::new(w, h),

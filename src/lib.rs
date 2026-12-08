@@ -6,6 +6,7 @@ pub mod data;
 pub mod gamepad;
 pub mod i18n;
 pub mod input;
+pub mod materials;
 pub mod model;
 pub mod save;
 pub mod settings;
@@ -79,6 +80,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
     app.with_widget(ui::title::paint_panic_mark::view());
+    app.with_widget(ui::title::paint_logo_glyph::view());
     app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
 
     app.add_system(systems::step_game::system(game.clone()));

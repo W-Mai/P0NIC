@@ -12,6 +12,7 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
+use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::ui::widgets::{
     ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
 };
@@ -21,17 +22,18 @@ use crate::audio;
 use crate::data::CharacterId;
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
-use crate::model::{Game, Screen};
+use crate::materials;
+use crate::model::{Game, Screen, logo_lift_at};
 use crate::save::Save;
 use crate::theme;
 use crate::ui::codex::meta_ui;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::settings::{settings_entry, settings_key, settings_ui};
-use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill};
+use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill, fill_linear};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, PROMPT_ACHIEVEMENTS, PROMPT_CODEX, PROMPT_CONFIRM,
-    PromptKind, SUBTITLE, TITLE, gap, is_compact, line_box, pad, pick, prompt_cap,
-    prompt_cap_on_primary, ratio,
+    PromptKind, TITLE, gap, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
+    ratio,
 };
 use crate::view::menu::menu_stage;
 
@@ -60,10 +62,111 @@ const TILE_LABEL: StylePreset<Text> = style! {
         .with_overflow(TextOverflow::Ellipsis),
 };
 /// Width of the language switch's segments, and the gap between them.
-const SEGMENT_W: i32 = 96;
+const SEGMENT_W: i32 = 66;
 const SEGMENT_GAP: i32 = 3;
 /// Room above the logo's letters for their wave and hop, in pixels.
-const LOGO_HEADROOM: i32 = 8;
+const LOGO_HEADROOM: i32 = 16;
+/// Display height of the baked 3D pixel-extruded logo on desktop vs compact.
+const LOGO_H_WIDE: i32 = 132;
+const LOGO_H_COMPACT: i32 = 50;
+
+/// Width of baked logo glyph `index` at target height `h`.
+fn glyph_width(index: usize, h: i32) -> i32 {
+    let (w, gh) = materials::logo_glyph_size(index);
+    (i32::from(w) * h / i32::from(gh).max(1)).max(12)
+}
+
+/// One baked 3D pixel-extruded glyph of the `P⊗NIC` emblem.
+#[component]
+pub struct LogoGlyph {
+    pub game: model!(Game),
+    pub index: usize,
+}
+
+#[view(component = LogoGlyph, name = "LogoGlyph", priority = 62)]
+pub fn paint_logo_glyph(
+    glyph: component!(),
+    game: model!(component.game, watch(revision)),
+    paint: paint!(),
+) {
+    let rect = paint.rect();
+    let transform = paint.transform();
+    let clock = game.clock_ms;
+
+    // Behind the crimson warning badge (slot 1), render a pulsing alarm halo
+    // and drifting amber/crimson pixel sparks, and pulse the badge's own I4
+    // palette directly via zero-copy palette swapping.
+    let mut palette_boost = 0i32;
+    if glyph.index == PANIC_MARK_INDEX {
+        let phase = Fixed::from_ratio((clock % 1_200) as i32, 1_200);
+        let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
+        palette_boost = (pulse * Fixed::from_int(100)).to_int().clamp(0, 100);
+        let cx = rect.x + rect.w / 2;
+        let cy = rect.y + rect.h / 2;
+        let base_r = (rect.w.max(rect.h) / 2).max(Fixed::from_int(16));
+        for (mul, lo, hi) in [(130i32, 10i32, 24i32), (105, 18, 42), (78, 28, 60)] {
+            let r = base_r * Fixed::from_ratio(mul, 100);
+            let a = (Fixed::from_int(lo) + Fixed::from_int(hi - lo) * pulse)
+                .to_int()
+                .clamp(0, 255) as u8;
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(cx - r, cy - r, r * 2, r * 2),
+                Color::rgba(244, 58, 72, a),
+                r,
+            );
+        }
+        // Subtle drifting pixel sparks around the badge.
+        let wide = rect.h >= Fixed::from_int(90);
+        if wide {
+            for i in 0..6i32 {
+                let p = Fixed::from_ratio(((clock + i as u64 * 230) % 1600) as i32, 1600);
+                let rise = p * Fixed::from_int(26);
+                let sx = cx + Fixed::from_int((i * 41 - 102) % 90);
+                let sy = rect.y + Fixed::from_int(14 - (i % 3) * 10) - rise;
+                let fade = ((Fixed::ONE - p) * Fixed::from_int(220))
+                    .to_int()
+                    .clamp(0, 255) as u8;
+                let sz = if i % 2 == 0 {
+                    Fixed::from_int(4)
+                } else {
+                    Fixed::from_int(3)
+                };
+                let col = if i % 2 == 0 {
+                    Color::rgba(255, 198, 86, fade)
+                } else {
+                    Color::rgba(255, 86, 98, fade)
+                };
+                fill_linear(
+                    &mut *paint,
+                    transform,
+                    Rect::new(sx, sy, sz, sz),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+
+    let blit = |tex: &mirui::render::texture::Texture<'_>| {
+        paint.draw(&DrawCommand::Blit {
+            pos: Point::new(rect.x, rect.y),
+            size: Point::new(rect.w, rect.h),
+            transform,
+            quad: None,
+            texture: tex,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
+        });
+    };
+    if palette_boost > 0 {
+        materials::with_logo_glyph_pulsed(glyph.index, palette_boost, blit);
+    } else {
+        materials::with_logo_glyph(glyph.index, blit);
+    }
+}
 
 /// The two collection screens the title opens.
 const CODEX_ENTRY: Phrase = Phrase::new("Codex", "图鉴");
@@ -255,112 +358,186 @@ pub fn title(game: model!(Game)) -> Entity {
                     menu_stage (game.clone())
                 }
             }
+            // Center stage: hero + optional saved-records shelf, vertically
+            // centered with symmetrical breathing room in both states.
             Column (
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                padding: @width { pad(width, 6, 24) },
-                row_gap: @width { gap(width, 6, 14) },
-                column_gap: @width { gap(width, 6, 14) },
+                padding: @width { pad(width, 6, 16) },
+                row_gap: @width { gap(width, 4, 14) },
+                column_gap: @width { gap(width, 4, 14) },
                 container: true
             ) {
                 hero (game.clone())
-                language_switch (game.clone())
                 records (game.read(|state| state.save.clone()))
+                Row (
+                    width: Dimension::FULL,
+                    justify: JustifyContent::Center,
+                    visible: @width { is_compact(width) }
+                ) {
+                    language_switch (game.clone())
+                }
+            }
+            // Top-right corner: language switch out of flow so it never pushes
+            // the center column off balance.
+            Row (
+                position: Position::Absolute,
+                top: 14,
+                left: 0,
+                width: Dimension::FULL,
+                padding: (Dimension::px(18), Dimension::px(0)),
+                justify: JustifyContent::FlexEnd,
+                align: AlignItems::Center,
+                visible: @width { !is_compact(width) }
+            ) [IgnoreHitTest] {
+                language_switch (game.clone())
+            }
+            // Bottom flavor ticker (wide, out of flow, hidden while records
+            // shelf is visible).
+            Column (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: (Dimension::px(18), Dimension::px(14)),
+                visible: @width { !is_compact(width) },
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexEnd
+            ) [IgnoreHitTest] {
+                View (
+                    visible: ${ game.read(|state| state.save.runs()) == 0 },
+                    width: Dimension::px(580),
+                    padding: (Dimension::px(16), Dimension::px(6)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ meme_line(game.clock_ms()) },
+                        capacity: 96
+                    )
+                }
             }
         }
     }
 }
 
-/// The hero: accent rule, the logo, tagline, and the start button with its key
-/// cap inside, so the button stays on the panel's axis.
+/// Open center stage: giant 3D pixel-extruded `P⊗NIC` emblem, riveted gunmetal
+/// subtitle plate, and floating arcade action buttons (no bulky opaque box).
 #[compose]
 fn hero(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            width: @width { pick(width, Dimension::FULL, Dimension::px(600)) },
-            padding: @width { pad(width, 10, 32) },
+            width: @width { pick(width, Dimension::FULL, Dimension::px(640)) },
             align: AlignItems::Center,
-            row_gap: @width { gap(width, 6, 10) },
-            column_gap: @width { gap(width, 6, 10) },
+            row_gap: @width { gap(width, 4, 10) },
+            column_gap: @width { gap(width, 4, 10) },
             container: true
-        ) [
-            Surface { skin: Skin::Hero, accent: ColorToken::Primary },
-            Glint { game: game.clone(), period_ms: 5200 },
-        ] {
-            View (
-                width: Dimension::px(64),
-                height: Dimension::px(4),
-                border_radius: 2,
-                bg_color: ColorToken::Primary
-            )
+        ) {
             View (
                 width: Dimension::FULL,
                 height: @width {
                     pick(
                         width,
-                        Dimension::px(line_box(theme::TEXT_TITLE) + LOGO_HEADROOM),
-                        Dimension::px(line_box(theme::TEXT_DISPLAY) + LOGO_HEADROOM)
+                        Dimension::px(LOGO_H_COMPACT + LOGO_HEADROOM),
+                        Dimension::px(LOGO_H_WIDE + LOGO_HEADROOM)
                     )
                 },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.kick_logo(); } {
-                Row (align: AlignItems::FlexStart) {
+                Row (
+                    row_gap: @width { gap(width, 4, 12) },
+                    column_gap: @width { gap(width, 4, 12) },
+                    align: AlignItems::FlexStart
+                ) {
                     walk ${ 0..LOGO.len() } with index by index {
                         logo_letter (game.clone(), index)
                     }
                 }
             }
-            Text (
-                style: SUBTITLE,
-                visible: @width { !is_compact(width) },
-                height: Dimension::px(line_box(theme::TEXT_BODY)),
-                text: ${ i18n::TAGLINE }
-            )
-            Text (
-                style: CAPTION,
-                visible: @width { !is_compact(width) },
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ meme_line(game.clock_ms()) },
-                capacity: 96
-            )
+            // Riveted dark-gunmetal subtitle plate directly beneath the giant logo.
             View (
-                width: @width { pick(width, 140, 260) },
-                height: @width { pick(width, 30, 48) },
+                visible: @width { !is_compact(width) },
+                width: Dimension::px(480),
+                height: Dimension::px(42),
+                padding: (Dimension::px(20), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
-                Glint { game: game.clone(), period_ms: 3200 },
-                InteractionFeedback,
-            ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
-                Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                    View (width: Dimension::px(46), height: Dimension::px(1))
-                    Text (
-                        grow: 1,
-                        style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ColorToken::OnPrimary,
-                        text: ${ i18n::START }
-                    )
-                    View (
-                        width: Dimension::px(46),
-                        height: Dimension::px(20),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) {
-                        prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                Glint { game: game.clone(), period_ms: 4800 },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    position: Position::Absolute,
+                    top: 9,
+                    left: 0,
+                    width: Dimension::FULL,
+                    style: TITLE,
+                    font_size: theme::TEXT_HEADLINE,
+                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                    text_color: theme::INK_SHADOW,
+                    text: ${ i18n::TAGLINE }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: theme::TEXT_HEADLINE,
+                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                    text_color: ColorToken::OnSurface,
+                    text: ${ i18n::TAGLINE }
+                )
+            }
+            // Floating action cluster with clean breathing room below the subtitle plate.
+            Column (
+                padding: @width { Padding { top: Dimension::px(pick(width, 2, 6)), right: Dimension::px(0), bottom: Dimension::px(0), left: Dimension::px(0) } },
+                align: AlignItems::Center,
+                row_gap: @width { gap(width, 4, 8) },
+                column_gap: @width { gap(width, 4, 8) }
+            ) {
+                View (
+                    width: @width { pick(width, 156, 272) },
+                    height: @width { pick(width, 32, 48) },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
+                    Glint { game: game.clone(), period_ms: 3200 },
+                    InteractionFeedback,
+                ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
+                    Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
+                        View (width: Dimension::px(52), height: Dimension::px(1))
+                        Text (
+                            grow: 1,
+                            style: LABEL,
+                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
+                            height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                            text_color: ColorToken::OnPrimary,
+                            text: ${ i18n::START }
+                        )
+                        View (
+                            width: Dimension::px(52),
+                            height: Dimension::px(22),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) {
+                            prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                        }
                     }
                 }
-            }
-            Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-                meta_entry (game.clone(), false, CODEX_ENTRY, PROMPT_CODEX, 1)
-                meta_entry (game.clone(), true, ACHIEVEMENTS_ENTRY, PROMPT_ACHIEVEMENTS, 2)
-                settings_entry (game.clone())
+                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    meta_entry (game.clone(), false, CODEX_ENTRY, PROMPT_CODEX, 1)
+                    meta_entry (game.clone(), true, ACHIEVEMENTS_ENTRY, PROMPT_ACHIEVEMENTS, 2)
+                    settings_entry (game.clone())
+                }
             }
         }
     }
@@ -434,70 +611,39 @@ fn meta_entry(
     }
 }
 
-/// One logo letter: rides a wave and hops when the logo is kicked. Slot 1
-/// (`A`/`0` in `PANIC`) is drawn as a crimson crossed-circle warning badge
-/// instead of a plain glyph.
+/// One logo letter: rides the idle wave and hops when kicked, painted from the
+/// baked 3D pixel-extruded emblem sprites (`P`, `⊗`, `N`, `I`, `C`).
 #[compose]
 fn logo_letter(game: model!(Game), index: usize) -> Entity {
+    let w_compact = glyph_width(index, LOGO_H_COMPACT);
+    let w_wide = glyph_width(index, LOGO_H_WIDE);
     ui! {
         Column (
             align: AlignItems::Center,
             row_gap: 0,
             column_gap: 0,
-            translate_y: ${ game.logo_lift(index) }
+            translate_y: ${ logo_lift_at(game.clock_ms(), game.logo_kick_ms(), index) }
         ) {
             View (
                 width: Dimension::px(1),
                 height: Dimension::px(LOGO_HEADROOM)
             )
             View (
-                visible: ${ index == PANIC_MARK_INDEX },
-                width: @width {
-                    pick(
-                        width,
-                        Dimension::px(14),
-                        Dimension::px(36)
-                    )
-                },
-                height: @width {
-                    pick(
-                        width,
-                        Dimension::px(line_box(theme::TEXT_TITLE)),
-                        Dimension::px(line_box(theme::TEXT_DISPLAY))
-                    )
-                }
+                visible: @width { !is_compact(width) },
+                width: Dimension::px(w_wide),
+                height: Dimension::px(LOGO_H_WIDE)
             ) [
-                PanicMark { game: game.clone() },
+                LogoGlyph { game: game.clone(), index },
+                IgnoreHitTest,
             ]
-            View (visible: ${ index != PANIC_MARK_INDEX }) {
-                Text (
-                    position: Position::Absolute,
-                    top: 3,
-                    style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
-                    height: @width {
-                        pick(
-                            width,
-                            Dimension::px(line_box(theme::TEXT_TITLE)),
-                            Dimension::px(line_box(theme::TEXT_DISPLAY))
-                        )
-                    },
-                    text_color: theme::INK_SHADOW,
-                    text: ${ LOGO[index] }
-                )
-                Text (
-                    style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_DISPLAY) },
-                    height: @width {
-                        pick(
-                            width,
-                            Dimension::px(line_box(theme::TEXT_TITLE)),
-                            Dimension::px(line_box(theme::TEXT_DISPLAY))
-                        )
-                    },
-                    text: ${ LOGO[index] }
-                )
-            }
+            View (
+                visible: @width { is_compact(width) },
+                width: Dimension::px(w_compact),
+                height: Dimension::px(LOGO_H_COMPACT)
+            ) [
+                LogoGlyph { game: game.clone(), index },
+                IgnoreHitTest,
+            ]
         }
     }
 }
@@ -590,9 +736,16 @@ fn records(save: model!(Save)) -> Entity {
         Column (
             visible: ${ save.runs() > 0 },
             width: @width { pick(width, Dimension::FULL, Dimension::px(600)) },
-            padding: @width { pad(width, 6, 16) },
-            row_gap: @width { gap(width, 6, 10) },
-            column_gap: @width { gap(width, 6, 10) },
+            padding: @width {
+                Padding {
+                    top: Dimension::px(pick(width, 6, 10)),
+                    right: Dimension::px(pick(width, 6, 14)),
+                    bottom: Dimension::px(pick(width, 6, 10)),
+                    left: Dimension::px(pick(width, 6, 14)),
+                }
+            },
+            row_gap: @width { gap(width, 4, 6) },
+            column_gap: @width { gap(width, 4, 6) },
             align: AlignItems::Stretch,
             container: true
         ) [
@@ -631,7 +784,7 @@ fn best_wave_tile(save: model!(Save), character: CharacterId) -> Entity {
         Column (
             grow: 1,
             max_width: 104,
-            padding: (Dimension::px(8), Dimension::px(6)),
+            padding: (Dimension::px(6), Dimension::px(4)),
             align: AlignItems::Stretch,
             row_gap: 2,
             column_gap: 2

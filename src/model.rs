@@ -106,6 +106,25 @@ pub fn fixed<T: Into<Fixed>>(value: T) -> Fixed {
     value.into()
 }
 
+/// Pure vertical wave + kick-hop offset for title logo glyph `index`, in
+/// logical pixels. Exposed as a free function so reactive `ui!` bindings can
+/// pass `game.clock_ms()` and `game.logo_kick_ms()` directly and subscribe to
+/// those `#[observe]` signals on every frame.
+pub fn logo_lift_at(clock_ms: u64, logo_kick_ms: u64, index: usize) -> Fixed {
+    let wave = Fixed::sin_rad(
+        Fixed::PI * 2 * Fixed::from_ratio((clock_ms % 1_800) as i32, 1_800)
+            + Fixed::from_ratio(index as i32 * 9, 10),
+    ) * Fixed::from_int(7);
+    let since = clock_ms.saturating_sub(logo_kick_ms);
+    let hop = if logo_kick_ms > 0 && since < 720 {
+        let t = Fixed::from_ratio(since as i32, 720);
+        Fixed::sin_rad(t * Fixed::PI * 3) * (Fixed::ONE - t) * Fixed::from_int(12)
+    } else {
+        Fixed::ZERO
+    };
+    wave - hop
+}
+
 /// Sound cues raised by one tick, drained by the step system.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CueQueue {
@@ -1354,24 +1373,12 @@ impl Game {
     /// Vertical offset of the logo's `index`-th letter in pixels: an idle
     /// wave, plus a damped hop for a moment after the logo is kicked.
     pub fn logo_lift(&self, index: usize) -> Fixed {
-        let _ = self.revision;
-        let wave = Fixed::sin_rad(
-            Fixed::PI * 2 * Fixed::from_ratio((self.clock_ms % 1800) as i32, 1800)
-                + Fixed::from_ratio(index as i32 * 9, 10),
-        ) * Fixed::from_int(4);
-        let since = self.clock_ms.saturating_sub(self.logo_kick_ms);
-        let hop = if since < 720 {
-            let t = Fixed::from_ratio(since as i32, 720);
-            Fixed::sin_rad(t * Fixed::PI * 3) * (Fixed::ONE - t) * Fixed::from_int(8)
-        } else {
-            Fixed::ZERO
-        };
-        wave - hop
+        logo_lift_at(self.clock_ms, self.logo_kick_ms, index)
     }
 
     /// Kick the logo: its letters hop for a moment.
     pub fn kick_logo(&mut self) {
-        self.logo_kick_ms = self.clock_ms;
+        self.logo_kick_ms = self.clock_ms.max(1);
     }
 
     pub fn set_lang(&mut self, lang: Lang) {

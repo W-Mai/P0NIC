@@ -218,3 +218,149 @@ fn gamepad_and_touch_switch_input_mode_and_drive_combat() {
     let nav_list: Vec<UiAction> = nav_actions.iter().collect();
     assert_eq!(nav_list, vec![UiAction::Nav(NavDir::Left)]);
 }
+
+#[test]
+fn mirx_materials_load_and_swap_palettes() {
+    use p0nic::materials;
+
+    for i in 0..materials::LOGO_GLYPH_COUNT {
+        let (w, h) = materials::logo_glyph_size(i);
+        assert!(w >= 16 && h == 56, "glyph {i} size {w}x{h}");
+        let mut seen = false;
+        materials::with_logo_glyph(i, |tex| {
+            assert_eq!(tex.width(), w);
+            assert_eq!(tex.height(), h);
+            seen = true;
+        });
+        assert!(seen, "logo glyph {i} failed to load from .mirx");
+    }
+
+    // Zero-copy palette pulse shifts the crimson badge palette cleanly.
+    let mut base_r = 0u32;
+    let mut pulsed_r = 0u32;
+    materials::with_logo_glyph(1, |tex| {
+        if let Some(table) = tex.indexed_color_table() {
+            base_r = table
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from(c[0]))
+                .sum();
+        }
+    });
+    materials::with_logo_glyph_pulsed(1, 100, |tex| {
+        if let Some(table) = tex.indexed_color_table() {
+            pulsed_r = table
+                .as_bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| u32::from(c[0]))
+                .sum();
+        }
+    });
+    assert!(
+        pulsed_r > base_r,
+        "pulsed palette should brighten crimson badge"
+    );
+
+    // Floor tiles borrow I4 slices and swap wave palettes without decoding pixels.
+    let mut base_tile = [0u8; 4];
+    let mut boss_tile = [0u8; 4];
+    materials::with_floor_tile(0, (74, 68, 112), |tex| {
+        let px = tex.read_pixels().unwrap();
+        let c = px.get_pixel(10, 10);
+        base_tile = [c.r, c.g, c.b, c.a];
+    });
+    materials::with_floor_tile(0, (140, 62, 72), |tex| {
+        let px = tex.read_pixels().unwrap();
+        let c = px.get_pixel(10, 10);
+        boss_tile = [c.r, c.g, c.b, c.a];
+    });
+    assert_ne!(
+        base_tile, boss_tile,
+        "floor tile palette swap should change tinted colors"
+    );
+
+    // UI brushed gunmetal loads cleanly from .mirx.
+    let mut metal_ok = false;
+    materials::with_ui_metal(|tex| {
+        assert_eq!((tex.width(), tex.height()), (128, 64));
+        metal_ok = true;
+    });
+    assert!(metal_ok);
+}
+
+#[test]
+fn title_logo_wave_animates_across_frames() {
+    use std::cell::RefCell;
+
+    const W: usize = 1280;
+    const H: usize = 720;
+
+    thread_local! {
+        static FB: RefCell<Vec<u8>> = RefCell::new(vec![0u8; W * H * 4]);
+    }
+
+    fn capture(buf: &[u8], area: PhysicalRect) {
+        FB.with(|cell| {
+            let mut fb = cell.borrow_mut();
+            let aw = usize::from(area.width());
+            let ah = usize::from(area.height());
+            let ax = area.x() as usize;
+            let ay = area.y() as usize;
+            for row in 0..ah {
+                let dst = ((ay + row) * W + ax) * 4;
+                let src = row * aw * 4;
+                if dst + aw * 4 <= fb.len() && src + aw * 4 <= buf.len() {
+                    fb[dst..dst + aw * 4].copy_from_slice(&buf[src..src + aw * 4]);
+                }
+            }
+        });
+    }
+
+    let mut app = App::new(FramebufSurface::with_scale(
+        W as u16,
+        H as u16,
+        Fixed::ONE,
+        capture as Flush,
+    ));
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let _game = install(&mut app);
+
+    let tick_ms = |app: &mut App<_>, ms: u64| {
+        mock::advance_ms(ms);
+        app.tick();
+    };
+
+    tick_ms(&mut app, 60);
+    tick_ms(&mut app, 60);
+    let frame_a = FB.with(|cell| cell.borrow().clone());
+
+    // Advance 450 ms (~1/4 of the 1800 ms wave period) so letters shift vertically.
+    for _ in 0..9 {
+        tick_ms(&mut app, 50);
+    }
+    let frame_b = FB.with(|cell| cell.borrow().clone());
+
+    // Sample the 'P' glyph column band (x = 370..470, y = 40..280) — away from
+    // the pulsing center badge — to prove the wave transform genuinely moves pixels.
+    let mut diff_px = 0usize;
+    for y in 40..280 {
+        for x in 370..470 {
+            let i = (y * W + x) * 4;
+            let dr = frame_a[i].abs_diff(frame_b[i]);
+            let dg = frame_a[i + 1].abs_diff(frame_b[i + 1]);
+            let db = frame_a[i + 2].abs_diff(frame_b[i + 2]);
+            if dr > 8 || dg > 8 || db > 8 {
+                diff_px += 1;
+            }
+        }
+    }
+    assert!(
+        diff_px > 500,
+        "expected logo 'P' glyph to move visibly across frames, only {diff_px} pixels changed"
+    );
+}
