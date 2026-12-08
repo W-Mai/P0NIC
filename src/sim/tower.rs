@@ -570,6 +570,39 @@ impl Sim {
         45 + i32::from(self.tower.floor) * 10
     }
 
+    /// True while the player stands close enough to interact with a locked `DoorVault`.
+    pub fn near_vault_door(&self) -> bool {
+        if !self.tower.active || self.tower.vault_unlocked {
+            return false;
+        }
+        let (pc, pr) = TowerState::world_to_tile(self.player.x, self.player.y);
+        let r0 = pr.saturating_sub(2);
+        let r1 = (pr + 2).min(TOWER_ROWS - 1);
+        let c0 = pc.saturating_sub(2);
+        let c1 = (pc + 2).min(TOWER_COLS - 1);
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                if self.tower.tile(c, r) == TileKind::DoorVault {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// True while the player stands close to the unlocked Boss Hall Elevator Portal.
+    pub fn near_elevator(&self) -> bool {
+        if !self.tower.active || !self.tower.elevator_ready {
+            return false;
+        }
+        super::dist(
+            self.player.x,
+            self.player.y,
+            self.tower.elevator_x,
+            self.tower.elevator_y,
+        ) <= Fixed::from_int(110)
+    }
+
     /// Path A: Pay materials to drop the Vault Laser Gate silently.
     pub fn open_vault_pay(&mut self) -> bool {
         if !self.tower.active || self.tower.vault_unlocked {

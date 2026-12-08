@@ -1238,3 +1238,35 @@ fn tower_natural_wall_breach_vault_three_paths_and_pedestal_pickup() {
     assert!(sim_c.interact_nearest_pedestal(true));
     assert!(sim_c.debt.pct > debt_pre);
 }
+
+#[test]
+fn classic_route_forks_roll_apply_and_pay_rewards() {
+    use super::route_fork::RouteForkKind;
+
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.wave = 2;
+    sim.enter_shop();
+    assert_eq!(sim.route_fork.choices[0], RouteForkKind::StandardSprint);
+    assert_ne!(sim.route_fork.choices[1], sim.route_fork.choices[2]);
+
+    // Pick CapitalGamble explicitly and verify +100 materials, -25% debt & 30% discount reward!
+    sim.route_fork.choices[1] = RouteForkKind::CapitalGamble;
+    assert!(sim.select_route_fork(1));
+    assert!(sim.next_wave());
+    assert_eq!(sim.wave, 3);
+    assert_eq!(sim.route_fork.active, RouteForkKind::CapitalGamble);
+
+    sim.add_tech_debt(40, false);
+    let mat_before = sim.player.materials;
+    let debt_before = sim.debt.pct;
+    sim.apply_active_route_fork_reward();
+    assert_eq!(sim.player.materials, mat_before + 100);
+    assert_eq!(sim.debt.pct, debt_before - 25);
+    assert_eq!(sim.route_fork.shop_discount_pct, 30);
+
+    // ServerAnomaly doubles XP gain!
+    sim.route_fork.active = RouteForkKind::ServerAnomaly;
+    let xp_before = sim.player.xp;
+    sim.gain_xp(2);
+    assert_eq!(sim.player.xp, xp_before + 4);
+}

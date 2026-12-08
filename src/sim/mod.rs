@@ -16,6 +16,7 @@ pub mod player;
 pub mod projectiles;
 pub mod props;
 pub mod rng;
+pub mod route_fork;
 pub mod shop;
 pub mod spawner;
 pub mod stats;
@@ -53,6 +54,7 @@ pub use props::{
     SurfacePatch, WorldPropsState,
 };
 pub use rng::Rng;
+pub use route_fork::{RouteForkKind, RouteForkState};
 pub use shop::{Offer, OfferKind};
 pub use stats::Stats;
 pub use synergy::{
@@ -278,6 +280,8 @@ pub struct Sim {
     pub world_props: WorldPropsState,
     /// 48x32 fixed zero-alloc Tower of Crunch floor grid & room state.
     pub tower: TowerState,
+    /// Classic 20-Wave Arena next-wave 3-choice Route Fork state.
+    pub route_fork: RouteForkState,
 }
 
 impl Sim {
@@ -407,6 +411,7 @@ impl Sim {
             mode: RunMode::Classic,
             world_props: WorldPropsState::default(),
             tower: TowerState::default(),
+            route_fork: RouteForkState::default(),
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -680,7 +685,15 @@ impl Sim {
         if value <= 0 {
             return;
         }
-        self.player.xp += value;
+        let mult = if !self.tower.active
+            && self.wave >= 3
+            && self.route_fork.active == RouteForkKind::ServerAnomaly
+        {
+            2
+        } else {
+            1
+        };
+        self.player.xp += value * mult;
         while self.player.xp >= self.player.xp_next {
             self.player.xp -= self.player.xp_next;
             self.player.level += 1;
@@ -1010,6 +1023,7 @@ impl Sim {
         if income > 0 {
             self.player.materials += income;
         }
+        self.apply_active_route_fork_reward();
         self.emit(SimEvent::WaveCleared { wave: self.wave });
         if self.wave >= WAVE_COUNT {
             self.phase = Phase::Victory;
@@ -1025,6 +1039,9 @@ impl Sim {
         self.phase = Phase::Shop;
         self.reroll_count = 0;
         self.gen_offers();
+        if !self.tower.active {
+            self.roll_route_forks();
+        }
     }
 }
 

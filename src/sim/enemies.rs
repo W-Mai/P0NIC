@@ -72,11 +72,20 @@ impl Sim {
         let def = kind.def();
         let wdef = self.wave_def();
         let danger = self.danger();
+        let gamble_hp = if !self.tower.active
+            && self.wave >= 3
+            && self.route_fork.active == super::RouteForkKind::CapitalGamble
+        {
+            Fixed::from_ratio(13, 10)
+        } else {
+            Fixed::ONE
+        };
         let hp = if def.boss {
             def.hp * (Fixed::ONE + danger * Fixed::from_ratio(22, 100)) * self.boss_gear_factor()
         } else {
             def.hp
                 * wdef.hp_mult
+                * gamble_hp
                 * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
                 * if elite {
                     Fixed::from_ratio(5, 2)
@@ -213,7 +222,16 @@ impl Sim {
             {
                 self.enemies[i].hp = Fixed::ZERO;
             }
+            let gamble_speed = if !self.tower.active
+                && self.wave >= 3
+                && self.route_fork.active == super::RouteForkKind::CapitalGamble
+            {
+                Fixed::from_ratio(5, 4)
+            } else {
+                Fixed::ONE
+            };
             let speed = def.speed
+                * gamble_speed
                 * if self.enemies[i].chill > Fixed::ZERO {
                     Fixed::HALF
                 } else {

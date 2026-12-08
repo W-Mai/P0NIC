@@ -74,6 +74,15 @@ impl Sim {
         }
     }
 
+    fn apply_shop_discount(&self, price: i32) -> i32 {
+        let disc = i32::from(self.route_fork.shop_discount_pct).clamp(0, 75);
+        if disc > 0 {
+            (price * (100 - disc) / 100).max(1)
+        } else {
+            price
+        }
+    }
+
     fn roll_offer(&mut self) -> (OfferKind, i32) {
         let early = self.wave < 6;
         // Starting wave 2+, 14% chance for a 6-Slot Execution Ring Middleware plugin,
@@ -82,13 +91,17 @@ impl Sim {
             let idx = self.rng.below(MiddlewareId::COUNT as u32) as usize;
             let id = MiddlewareId::ALL[idx];
             let tier = self.roll_tier().max(id.def().rarity.min(2));
-            let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
+            let price =
+                self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
             return (OfferKind::Middleware(id, tier), price);
         }
         if self.wave >= 3 && self.rng.chance(Fixed::from_ratio(5, 100)) {
             let idx = self.rng.below(ActiveArtifactId::COUNT as u32) as usize;
             let id = ActiveArtifactId::ALL[idx];
-            return (OfferKind::ActiveArtifact(id), id.def().price);
+            return (
+                OfferKind::ActiveArtifact(id),
+                self.apply_shop_discount(id.def().price),
+            );
         }
         if self.rng.chance(Fixed::from_ratio(9, 20)) {
             let id = if early {
@@ -97,7 +110,8 @@ impl Sim {
                 self.meta_pick_weapon()
             };
             let tier = self.roll_tier();
-            let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
+            let price =
+                self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
             (OfferKind::Weapon(id, tier), price)
         } else {
             // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods!
@@ -110,7 +124,8 @@ impl Sim {
                 self.meta_pick_item_pool(ItemPool::CoreUtility)
             };
             let tier = self.roll_tier();
-            let price = id.def().price[(tier.saturating_sub(1) as usize).min(3)];
+            let price =
+                self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
             (OfferKind::Item(id, tier), price)
         }
     }
@@ -455,11 +470,7 @@ impl Sim {
         self.undo_used = false;
         self.free_reroll_used = false;
         self.meme_on_wave_start();
-        if !self.tower.active && self.wave >= 3 {
-            self.spawn_classic_wave_props();
-        } else if !self.tower.active {
-            self.world_props.clear();
-        }
+        self.apply_active_route_fork_start();
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true
