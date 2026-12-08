@@ -34,7 +34,17 @@ fi
 "$cargo_bin" build --release --lib --target wasm32-unknown-unknown
 "$bindgen" --target web --out-dir web-dist \
     target/wasm32-unknown-unknown/release/p0nic.wasm
-cp index.html web-dist/index.html
+
+# Compute a deterministic content hash of the JS glue + WASM binary so index.html
+# always fetches a matching pair and never hits stale-cache LinkErrors on deploy.
+if command -v sha256sum >/dev/null 2>&1; then
+    build_ver="$(cat web-dist/p0nic.js web-dist/p0nic_bg.wasm | sha256sum | cut -c1-12)"
+else
+    build_ver="$(cat web-dist/p0nic.js web-dist/p0nic_bg.wasm | shasum -a 256 | cut -c1-12)"
+fi
+sed "s/__P0NIC_BUILD__/${build_ver}/g" index.html > web-dist/index.html
+echo "Stamped web-dist/index.html with build ${build_ver}"
+
 cp docs/assets/favicon.svg web-dist/favicon.svg
 cp docs/assets/hero_zh.png web-dist/og-cover.png
 cp docs/assets/robots.txt web-dist/robots.txt

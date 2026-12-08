@@ -27,6 +27,9 @@
     />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
     <title>P0NIC — 公司修罗场生存 | Office Crucible Survivor</title>
     <meta
       name="description"
@@ -131,6 +134,170 @@
         outline: none;
         touch-action: none;
       }
+      #boot-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background:
+          radial-gradient(circle at 50% 42%, rgba(244, 184, 68, 0.14), transparent 56%),
+          radial-gradient(circle at 50% 42%, rgba(232, 42, 58, 0.12), transparent 36%),
+          #0e0b1b;
+        color: #f3effd;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", sans-serif;
+        transition: opacity 240ms ease-out;
+      }
+      #boot-overlay.boot-done {
+        opacity: 0;
+        pointer-events: none;
+      }
+      .boot-card {
+        width: min(420px, 92vw);
+        padding: 26px 24px 22px;
+        border-radius: 14px;
+        background: linear-gradient(180deg, rgba(34, 29, 58, 0.94), rgba(20, 17, 36, 0.96));
+        border: 2px solid rgba(138, 126, 204, 0.45);
+        box-shadow:
+          0 16px 48px rgba(0, 0, 0, 0.65),
+          inset 0 1px 0 rgba(255, 250, 236, 0.18);
+        text-align: center;
+      }
+      .boot-logo {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        font-size: 40px;
+        font-weight: 900;
+        letter-spacing: 3px;
+        line-height: 1;
+        margin-bottom: 8px;
+        color: #f4b844;
+        text-shadow: 0 4px 0 #5b3812, 0 0 22px rgba(244, 184, 68, 0.35);
+      }
+      .boot-mark {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: 8px;
+        background: linear-gradient(180deg, #ff4d5c, #b91c2c);
+        border: 2px solid #ff9aa2;
+        color: #fff2ea;
+        font-size: 26px;
+        box-shadow: 0 4px 0 #4d0a12, 0 0 20px rgba(232, 42, 58, 0.55);
+        animation: boot-pulse 1.15s ease-in-out infinite;
+      }
+      @keyframes boot-pulse {
+        0%, 100% { transform: translateY(0) scale(1); filter: brightness(1); }
+        50% { transform: translateY(-3px) scale(1.05); filter: brightness(1.18); }
+      }
+      .boot-sub {
+        font-size: 13px;
+        color: #b7b0d6;
+        letter-spacing: 1px;
+        margin-bottom: 18px;
+      }
+      .boot-track {
+        width: 100%;
+        height: 12px;
+        border-radius: 999px;
+        background: rgba(10, 8, 22, 0.9);
+        border: 1px solid rgba(138, 126, 204, 0.35);
+        overflow: hidden;
+        padding: 2px;
+        box-sizing: border-box;
+      }
+      .boot-bar {
+        width: 6%;
+        height: 100%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #e84452, #f4b844 65%, #ffe28a);
+        box-shadow: 0 0 12px rgba(244, 184, 68, 0.45);
+        transition: width 140ms ease-out;
+      }
+      .boot-status {
+        margin-top: 10px;
+        font-size: 12px;
+        color: #e4dff8;
+        font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+        min-height: 18px;
+      }
+      .boot-tip {
+        margin-top: 12px;
+        font-size: 12px;
+        color: #8f87b4;
+        line-height: 1.5;
+        min-height: 18px;
+      }
+      .boot-error {
+        display: none;
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid rgba(232, 42, 58, 0.35);
+      }
+      .boot-error.show {
+        display: block;
+      }
+      .boot-err-msg {
+        font-size: 13px;
+        color: #ffb4ad;
+        margin-bottom: 12px;
+        line-height: 1.5;
+      }
+      .boot-actions {
+        display: flex;
+        gap: 10px;
+        justify-content: center;
+        flex-wrap: wrap;
+      }
+      .boot-btn {
+        cursor: pointer;
+        border: 0;
+        border-radius: 8px;
+        padding: 9px 16px;
+        font-size: 13px;
+        font-weight: 700;
+        color: #161124;
+        background: linear-gradient(180deg, #ffd166, #eba634);
+        box-shadow: 0 3px 0 #7b4e10;
+      }
+      .boot-btn:active {
+        transform: translateY(2px);
+        box-shadow: 0 1px 0 #7b4e10;
+      }
+      .boot-btn.secondary {
+        color: #e4dff8;
+        background: rgba(58, 50, 96, 0.9);
+        border: 1px solid rgba(154, 142, 214, 0.45);
+        box-shadow: 0 3px 0 #1c1733;
+      }
+      .boot-detail {
+        margin-top: 10px;
+        text-align: left;
+      }
+      .boot-detail summary {
+        cursor: pointer;
+        font-size: 11px;
+        color: #9e96c2;
+      }
+      .boot-detail pre {
+        margin: 6px 0 0;
+        padding: 8px;
+        max-height: 120px;
+        overflow: auto;
+        border-radius: 6px;
+        background: rgba(8, 6, 18, 0.85);
+        color: #f2c9c0;
+        font: 11px/1.4 ui-monospace, monospace;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
     </style>
   </head>
   <body>
@@ -139,14 +306,102 @@
       focusable and focused for keys to reach the game.
     -->
     <canvas id="mirui" tabindex="0"></canvas>
+
     <!--
-      wasm-bindgen's `--target web` module only exports its initialiser, so the
-      page has to call it. A failure is printed over the canvas instead of
-      leaving a black page.
+      Branded boot screen visible immediately during JS/WASM network download
+      and WebAssembly compilation, with live progress and cache-busting retry.
     -->
+    <div id="boot-overlay" role="status" aria-live="polite">
+      <div class="boot-card">
+        <div class="boot-logo" aria-label="P0NIC">
+          <span>P</span><span class="boot-mark">×</span><span>N</span><span>I</span><span>C</span>
+        </div>
+        <div id="boot-sub" class="boot-sub">公司修罗场生存 · OFFICE CRUCIBLE</div>
+        <div class="boot-track">
+          <div id="boot-bar" class="boot-bar"></div>
+        </div>
+        <div id="boot-status" class="boot-status">正在连接引擎模块...</div>
+        <div id="boot-tip" class="boot-tip"></div>
+        <div id="boot-error" class="boot-error">
+          <div id="boot-err-msg" class="boot-err-msg"></div>
+          <div class="boot-actions">
+            <button id="boot-retry" class="boot-btn" type="button">重试加载</button>
+            <button id="boot-hard-reload" class="boot-btn secondary" type="button">清缓存刷新</button>
+          </div>
+          <details class="boot-detail">
+            <summary id="boot-detail-label">技术详情</summary>
+            <pre id="boot-detail-log"></pre>
+          </details>
+        </div>
+      </div>
+    </div>
+
     <script type="module">
-      import init from "./p0nic.js";
+      const BUILD_VER = "__P0NIC_BUILD__";
+      const isZh = (navigator.language || "zh").toLowerCase().startsWith("zh");
       const canvas = document.getElementById("mirui");
+      const overlay = document.getElementById("boot-overlay");
+      const barEl = document.getElementById("boot-bar");
+      const statusEl = document.getElementById("boot-status");
+      const tipEl = document.getElementById("boot-tip");
+      const errBox = document.getElementById("boot-error");
+      const errMsgEl = document.getElementById("boot-err-msg");
+      const detailLabel = document.getElementById("boot-detail-label");
+      const detailLog = document.getElementById("boot-detail-log");
+      const retryBtn = document.getElementById("boot-retry");
+      const hardReloadBtn = document.getElementById("boot-hard-reload");
+
+      const copy = isZh
+        ? {
+            sub: "公司修罗场生存 · OFFICE CRUCIBLE",
+            connecting: "1/3 正在连接引擎脚本...",
+            downloading: "2/3 正在下载 WebAssembly 核心",
+            compiling: "3/3 正在编译并初始化修罗场...",
+            retrying: "检测到缓存或网络波动，正在跳过缓存自动重试...",
+            errTitle: "加载核心引擎失败（可能是旧版本缓存冲突或网络中断）",
+            retry: "重试加载",
+            hardReload: "清缓存强制刷新",
+            detail: "查看错误详情",
+            tips: [
+              "提示：手机端支持竖屏 / 横屏随时旋转切换",
+              "提示：战斗中可随时切换 2D 俯视 / 3D 越肩视角",
+              "提示：首次加载后浏览器将自动缓存当前版本核心包",
+              "提示：左半屏滑动移动，右半屏在 3D 视角可旋转镜头",
+            ],
+          }
+        : {
+            sub: "OFFICE CRUCIBLE SURVIVOR",
+            connecting: "1/3 Connecting to runtime module...",
+            downloading: "2/3 Downloading WebAssembly core",
+            compiling: "3/3 Compiling & booting arena...",
+            retrying: "Cache mismatch or network hiccup detected — retrying fresh...",
+            errTitle: "Failed to load engine (stale browser cache or network drop).",
+            retry: "Retry",
+            hardReload: "Clear Cache & Reload",
+            detail: "Technical details",
+            tips: [
+              "Tip: Rotate freely between portrait and landscape on mobile.",
+              "Tip: Press V or tap the camera button to toggle 2D / 3D view.",
+              "Tip: Left half drags to move; right half turns camera in 3D.",
+              "Tip: Subsequent launches load instantly from versioned cache.",
+            ],
+          };
+
+      document.getElementById("boot-sub").textContent = copy.sub;
+      retryBtn.textContent = copy.retry;
+      hardReloadBtn.textContent = copy.hardReload;
+      detailLabel.textContent = copy.detail;
+      let tipIndex = Math.floor(Math.random() * copy.tips.length);
+      tipEl.textContent = copy.tips[tipIndex];
+      const tipTimer = setInterval(() => {
+        tipIndex = (tipIndex + 1) % copy.tips.length;
+        tipEl.textContent = copy.tips[tipIndex];
+      }, 2800);
+
+      function setProgress(pct, text) {
+        barEl.style.width = `${Math.max(4, Math.min(100, pct))}%`;
+        if (text) statusEl.textContent = text;
+      }
 
       // WebCanvas queues input events and flushes them inside the next
       // requestAnimationFrame tick, which Chrome no longer counts as a live
@@ -183,55 +438,155 @@
         }
       }
 
-      // The game picks the logical size it lays out at from the window and
-      // publishes it as `data-potato-logical`; the canvas is fitted to the
-      // window at that shape, so the frame is scaled and never stretched.
-      // `data-potato-scale` is the render resolution as a share of the
-      // window's: the canvas is laid out that much smaller and scaled back
-      // up, so fewer pixels are rasterized and the browser upscales them.
+      // Live full-viewport canvas fitting: tracks visualViewport across desktop
+      // resizes and mobile portrait <-> landscape rotations so WebCanvasSurface
+      // always sees the true live logical dimensions with zero clipping.
       function fit() {
-        const spec = canvas.dataset.potatoLogical;
-        if (!spec) return;
-        const [logicalWidth, logicalHeight] = spec.split("x").map(Number);
         const vv = window.visualViewport;
-        const vw = vv ? vv.width : window.innerWidth;
-        const vh = vv ? vv.height : window.innerHeight;
-        const scale = Math.min(vw / logicalWidth, vh / logicalHeight);
-        const render = Math.min(
-          1,
-          Math.max(0.1, Number(canvas.dataset.potatoScale) || 1),
-        );
-        const width = Math.max(1, Math.floor(logicalWidth * scale));
-        const height = Math.max(1, Math.floor(logicalHeight * scale));
-        canvas.style.width = `${width * render}px`;
-        canvas.style.height = `${height * render}px`;
-        canvas.style.transformOrigin = "0 0";
-        canvas.style.transform = `scale(${1 / render})`;
-        canvas.style.imageRendering = render < 1 ? "pixelated" : "auto";
-        canvas.style.left = `${Math.floor((vw - width) / 2)}px`;
-        canvas.style.top = `${Math.floor((vh - height) / 2)}px`;
+        const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+        const vh = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
+        const left = Math.round(vv ? vv.offsetLeft : 0);
+        const top = Math.round(vv ? vv.offsetTop : 0);
+        canvas.style.left = `${left}px`;
+        canvas.style.top = `${top}px`;
+        canvas.style.width = `${vw}px`;
+        canvas.style.height = `${vh}px`;
+        canvas.style.transform = "";
+        canvas.style.imageRendering = "auto";
       }
+      fit();
       window.addEventListener("resize", fit);
-      window.addEventListener("orientationchange", () => setTimeout(fit, 80));
+      window.addEventListener("orientationchange", () => {
+        fit();
+        setTimeout(fit, 120);
+        setTimeout(fit, 340);
+      });
       if (window.visualViewport) {
         window.visualViewport.addEventListener("resize", fit);
+        window.visualViewport.addEventListener("scroll", fit);
+      }
+      canvas.addEventListener("pointerdown", () => canvas.focus());
+
+      async function fetchWasmWithProgress(url, cacheMode) {
+        const resp = await fetch(url, { cache: cacheMode });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status} while fetching ${url}`);
+        }
+        const total = Number(resp.headers.get("Content-Length") || 0);
+        if (!resp.body || !resp.body.getReader) {
+          setProgress(70, `${copy.downloading}...`);
+          return await resp.arrayBuffer();
+        }
+        const reader = resp.body.getReader();
+        const chunks = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          chunks.push(value);
+          loaded += value.byteLength;
+          const mb = (loaded / (1024 * 1024)).toFixed(2);
+          if (total > 0 && loaded <= total) {
+            const frac = loaded / total;
+            const totalMb = (total / (1024 * 1024)).toFixed(2);
+            const pct = Math.round(frac * 100);
+            setProgress(
+              14 + frac * 72,
+              `${copy.downloading} ${pct}% (${mb} / ${totalMb} MB)`,
+            );
+          } else {
+            // Compressed transfer where decompressed bytes exceed Content-Length
+            // or chunked encoding without Content-Length: smooth asymptotic bar.
+            const est = 1 - Math.exp(-loaded / (3.2 * 1024 * 1024));
+            setProgress(14 + est * 70, `${copy.downloading} (${mb} MB)...`);
+          }
+        }
+        const out = new Uint8Array(loaded);
+        let offset = 0;
+        for (const chunk of chunks) {
+          out.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        return out.buffer;
       }
 
-      canvas.addEventListener("pointerdown", () => canvas.focus());
-      init()
-        .then(() => {
-          fit();
-          canvas.focus();
-        })
-        .catch((error) => {
-          console.error(error);
-          const note = document.createElement("pre");
-          note.style.cssText =
-            "position:fixed;inset:0;margin:0;padding:24px;color:#f2c9c0;" +
-            "font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap";
-          note.textContent = `p0nic failed to start:\n${error && error.stack ? error.stack : error}`;
-          document.body.append(note);
+      async function boot(forceFresh) {
+        errBox.classList.remove("show");
+        const ver =
+          BUILD_VER && !BUILD_VER.includes("P0NIC_BUILD") ? BUILD_VER : "dev";
+        const suffix = forceFresh ? `v=${ver}&t=${Date.now()}` : `v=${ver}`;
+        const cacheMode = forceFresh ? "reload" : "default";
+
+        setProgress(10, copy.connecting);
+        const mod = await import(`./p0nic.js?${suffix}`);
+        const init = mod.default;
+
+        const wasmBytes = await fetchWasmWithProgress(
+          `./p0nic_bg.wasm?${suffix}`,
+          cacheMode,
+        );
+
+        setProgress(92, copy.compiling);
+        await init({ module_or_path: wasmBytes });
+        setProgress(100, copy.compiling);
+        fit();
+        canvas.focus();
+
+        clearInterval(tipTimer);
+        requestAnimationFrame(() => {
+          overlay.classList.add("boot-done");
+          setTimeout(() => overlay.remove(), 280);
         });
+      }
+
+      async function startWithAutoRetry(manualForce) {
+        try {
+          await boot(manualForce);
+        } catch (firstErr) {
+          console.warn("p0nic initial boot failed, retrying fresh:", firstErr);
+          if (!manualForce) {
+            try {
+              setProgress(12, copy.retrying);
+              await boot(true);
+              return;
+            } catch (secondErr) {
+              showError(secondErr);
+              return;
+            }
+          }
+          showError(firstErr);
+        }
+      }
+
+      function showError(error) {
+        clearInterval(tipTimer);
+        console.error(error);
+        errMsgEl.textContent = copy.errTitle;
+        detailLog.textContent =
+          error && error.stack ? error.stack : String(error);
+        errBox.classList.add("show");
+      }
+
+      retryBtn.addEventListener("click", () => {
+        startWithAutoRetry(true);
+      });
+      hardReloadBtn.addEventListener("click", async () => {
+        try {
+          if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+          if (navigator.serviceWorker) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.unregister()));
+          }
+        } catch (_) {}
+        const url = new URL(window.location.href);
+        url.searchParams.set("_r", String(Date.now()));
+        window.location.replace(url.toString());
+      });
+
+      startWithAutoRetry(false);
     </script>
   </body>
 </html>
