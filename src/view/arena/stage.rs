@@ -1168,11 +1168,15 @@ pub fn portrait_camera(game: &GameHandle, size: i32) -> Camera {
         let model = models::model(ModelKind::Player(g.sim.config.character));
         let spacing = Fixed::from_ratio(model.stack.spacing_q8(), 256);
         let height = Fixed::from_int(i32::from(model.layers)) * spacing * look.scale;
-        // The orbiters and the aura ring reach past the body, so the frame
-        // takes the wider of the two half-extents. The plate clips, so the
-        // ring may sit on its edge: the hero itself stays the subject.
-        let reach =
-            (model.radius * look.scale + Fixed::from_int(10)).max(height / 2 + Fixed::from_int(6));
+        // Leave generous headroom so 3-piece transformation wings, horns, and
+        // orbiters frame cleanly inside the portrait plate without edge clipping.
+        let extra = if g.sim.transformations != 0 {
+            Fixed::from_int(8)
+        } else {
+            Fixed::ZERO
+        };
+        let reach = (model.radius * look.scale + Fixed::from_int(15) + extra)
+            .max(height / 2 + Fixed::from_int(12) + extra);
         Camera {
             center: [Fixed::ZERO, height / 2, Fixed::ZERO],
             yaw: Fixed::ZERO,

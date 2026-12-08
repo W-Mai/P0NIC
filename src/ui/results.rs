@@ -33,20 +33,21 @@ use crate::view::models::EntryKind;
 /// Card slots the results screen fills: the weapon slots, then the items.
 const WEAPON_SLOTS: usize = 6;
 const ITEM_SLOTS: usize = 18;
-/// Item cells per row on a desktop viewport, and the rows they fill.
-const ITEM_COLUMNS: i32 = 6;
-const ITEM_ROWS: i32 = 3;
+/// Item cells per row on a desktop viewport, and the rows they fill (9x2 = 18
+/// keeps the panel compact vertically so it never collides with top banners).
+const ITEM_COLUMNS: i32 = 9;
+const ITEM_ROWS: i32 = 2;
 /// Item cells the headless size shows; the rest are counted in a `+N`.
 const COMPACT_ITEM_CELLS: usize = 6;
 /// Cells per row and the cell size at each viewport width.
-const WIDE_CELL: i32 = 52;
-const WIDE_CELL_GAP: i32 = 6;
+const WIDE_CELL: i32 = 46;
+const WIDE_CELL_GAP: i32 = 5;
 const COMPACT_CELL: i32 = 22;
 const COMPACT_CELL_GAP: i32 = 2;
 /// The portrait's square at each width, and the desktop panel's width.
 const WIDE_PORTRAIT: i32 = 300;
 const COMPACT_PORTRAIT: i32 = 104;
-const WIDE_PANEL: i32 = 520;
+const WIDE_PANEL: i32 = 580;
 
 /// Shown in place of a name while no collected cell is focused.
 const HOVER_HINT: Phrase = Phrase::new("Hover or tap a cell to read it", "悬停或点击格子查看");
@@ -202,9 +203,9 @@ fn panel(game: model!(Game)) -> Entity {
             grow: 1,
             min_width: 0,
             width: @width { pick(width, Dimension::Auto, Dimension::px(WIDE_PANEL)) },
-            padding: @width { pad(width, 6, 20) },
-            row_gap: @width { gap(width, 3, 8) },
-            column_gap: @width { gap(width, 3, 8) },
+            padding: @width { pad(width, 6, 16) },
+            row_gap: @width { gap(width, 3, 6) },
+            column_gap: @width { gap(width, 3, 6) },
             align: AlignItems::Center
         ) [
             Surface { skin: Skin::Panel, accent: ColorToken::Primary },
@@ -329,14 +330,8 @@ fn panel(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{} · {} {}", game.summary().map(|s| i18n::phrase(s.character.def().name)).unwrap_or(i18n::CHARACTER), i18n::WAVE.get(), game.summary().and_then(|s| game.read(|g| g.save.best_waves().get(s.character as usize).copied())).unwrap_or(0)) },
-                    capacity: 48
-                )
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{} {} · {} {} · {} {}", i18n::TOTAL_KILLS.get(), game.read(|g| g.save.total_kills()), i18n::RUNS, game.read(|g| g.save.runs()), i18n::VICTORY.get(), game.read(|g| g.save.victories())) },
-                    capacity: 96
+                    text: ${ format_args!("{} · {} {} · {} {} · {} {} · {} {}", game.summary().map(|s| i18n::phrase(s.character.def().name)).unwrap_or(i18n::CHARACTER), i18n::WAVE.get(), game.summary().and_then(|s| game.read(|g| g.save.best_waves().get(s.character as usize).copied())).unwrap_or(0), i18n::TOTAL_KILLS.get(), game.read(|g| g.save.total_kills()), i18n::RUNS, game.read(|g| g.save.runs()), i18n::VICTORY.get(), game.read(|g| g.save.victories())) },
+                    capacity: 128
                 )
                 Row (
                     visible: ${ game.unlocks().total > 0 },
@@ -362,6 +357,27 @@ fn panel(game: model!(Game)) -> Entity {
                     )
                 }
                 collected (game.clone())
+                // Dedicated full-width crimson Hotfix Revive row on Defeat while debt < 100%,
+                // so the primary Restart / Back-to-Title row below never crowds or wraps.
+                View (
+                    visible: ${ !game.summary().map(|s| s.victory).unwrap_or(true) && game.hud().debt_pct < 100 },
+                    width: @width { pick(width, Dimension::FULL, Dimension::px(448)) },
+                    height: @width { Dimension::px(pick(width, 24, 34)) },
+                    padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                    InteractionFeedback,
+                ] on Tap { game.hotfix_revive(); } {
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::Error,
+                        text: ${ i18n::HOTFIX_REVIVE }
+                    )
+                }
                 Row (
                     width: Dimension::FULL,
                     gap: theme::GAP_SM,
@@ -369,7 +385,7 @@ fn panel(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) {
                     View (
-                        width: @width { pick(width, 116, 200) },
+                        width: @width { pick(width, 112, 220) },
                         height: @width { control_height(width) },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
@@ -392,34 +408,17 @@ fn panel(game: model!(Game)) -> Entity {
                                 width: @width { pick(width, 42, 46) },
                                 height: Dimension::px(20),
                                 align: AlignItems::Center,
-                                justify: JustifyContent::Center
+                                justify: JustifyContent::Center,
+                                shrink: 0
                             ) {
                                 prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                             }
                         }
                     }
-                    // Explicit Hotfix Revive (+35% Tech Debt) on Defeat while debt < 100%!
                     View (
-                        visible: ${ !game.summary().map(|s| s.victory).unwrap_or(true) && game.hud().debt_pct < 100 },
+                        width: @width { pick(width, 100, 220) },
                         height: @width { control_height(width) },
-                        padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Error },
-                        InteractionFeedback,
-                    ] on Tap { game.hotfix_revive(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                            height: Dimension::px(line_box(theme::TEXT_BODY)),
-                            text_color: ColorToken::Error,
-                            text: ${ i18n::HOTFIX_REVIVE }
-                        )
-                    }
-                    View (
-                        height: @width { control_height(width) },
-                        padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
+                        padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
@@ -437,14 +436,21 @@ fn panel(game: model!(Game)) -> Entity {
                             Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
                             IgnoreHitTest,
                         ]
-                        Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                        Row (
+                            gap: theme::GAP_SM,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) {
                             Text (
                                 style: LABEL,
+                                shrink: 0,
                                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                                 height: Dimension::px(line_box(theme::TEXT_BODY)),
                                 text: ${ i18n::TO_TITLE }
                             )
-                            prompt_cap (game.clone(), PROMPT_BACK)
+                            View (shrink: 0) {
+                                prompt_cap (game.clone(), PROMPT_BACK)
+                            }
                         }
                     }
                 }
@@ -727,7 +733,7 @@ fn stat_tile(
     ui! {
         Column (
             grow: 1,
-            padding: (Dimension::px(theme::GAP_SM), Dimension::px(6)),
+            padding: (Dimension::px(theme::GAP_SM), Dimension::px(8)),
             align: AlignItems::Center,
             row_gap: 2,
             column_gap: 2
@@ -736,7 +742,8 @@ fn stat_tile(
         ] {
             Text (
                 style: FIGURE,
-                height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                font_size: theme::TEXT_TITLE,
+                height: Dimension::px(line_box(theme::TEXT_TITLE) + 4),
                 text_color: ${ ink.get() },
                 text: ${ format_args!("{}", rolled(value.get(), game.clock_ms().saturating_sub(game.screen_ms()))) },
                 capacity: 16
