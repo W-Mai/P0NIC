@@ -21,7 +21,12 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
     <title>P0NIC — 公司修罗场生存 | Office Crucible Survivor</title>
     <meta
       name="description"
@@ -103,18 +108,28 @@
       html,
       body {
         margin: 0;
+        width: 100%;
         height: 100%;
         overflow: hidden;
-        background: #14110f;
+        background: #0e0b1b;
+        overscroll-behavior: none;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        -webkit-tap-highlight-color: transparent;
       }
       #mirui {
-        position: absolute;
+        position: fixed;
         left: 0;
         top: 0;
         display: block;
         width: 100vw;
         height: 100vh;
+        width: 100dvw;
+        height: 100dvh;
         outline: none;
+        touch-action: none;
       }
     </style>
   </head>
@@ -150,6 +165,7 @@
           }
         };
         window.addEventListener("pointerdown", unlockAll, { passive: true });
+        window.addEventListener("touchstart", unlockAll, { passive: true });
         window.addEventListener("keydown", unlockAll, { passive: true });
         const WrappedAudioCtx = function (...args) {
           const ctx = new NativeAudioCtx(...args);
@@ -177,10 +193,10 @@
         const spec = canvas.dataset.potatoLogical;
         if (!spec) return;
         const [logicalWidth, logicalHeight] = spec.split("x").map(Number);
-        const scale = Math.min(
-          window.innerWidth / logicalWidth,
-          window.innerHeight / logicalHeight,
-        );
+        const vv = window.visualViewport;
+        const vw = vv ? vv.width : window.innerWidth;
+        const vh = vv ? vv.height : window.innerHeight;
+        const scale = Math.min(vw / logicalWidth, vh / logicalHeight);
         const render = Math.min(
           1,
           Math.max(0.1, Number(canvas.dataset.potatoScale) || 1),
@@ -192,10 +208,14 @@
         canvas.style.transformOrigin = "0 0";
         canvas.style.transform = `scale(${1 / render})`;
         canvas.style.imageRendering = render < 1 ? "pixelated" : "auto";
-        canvas.style.left = `${Math.floor((window.innerWidth - width) / 2)}px`;
-        canvas.style.top = `${Math.floor((window.innerHeight - height) / 2)}px`;
+        canvas.style.left = `${Math.floor((vw - width) / 2)}px`;
+        canvas.style.top = `${Math.floor((vh - height) / 2)}px`;
       }
       window.addEventListener("resize", fit);
+      window.addEventListener("orientationchange", () => setTimeout(fit, 80));
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", fit);
+      }
 
       canvas.addEventListener("pointerdown", () => canvas.focus());
       init()
