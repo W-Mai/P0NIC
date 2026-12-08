@@ -10,6 +10,7 @@ use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
+use crate::data::{MiddlewareScope, weapon_transform_tag};
 use crate::i18n;
 use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
 use crate::theme;
@@ -59,6 +60,78 @@ fn selected_can_sell(game: &GameHandle) -> bool {
     }
 }
 
+fn selected_slot(game: &GameHandle) -> Option<RingSlotView> {
+    let sel = usize::from(game.selected_ring_slot()?);
+    game.ring_slots().get(sel).copied()
+}
+
+fn selected_slot_occupied(game: &GameHandle) -> bool {
+    selected_slot(game).is_some_and(slot_occupied)
+}
+
+fn selected_can_unsafe_cast(game: &GameHandle) -> bool {
+    if game.hud().debt_pct >= 100 {
+        return false;
+    }
+    let Some(sel) = game.selected_ring_slot() else {
+        return false;
+    };
+    let s = usize::from(sel);
+    if s >= 6 {
+        return false;
+    }
+    let slots = game.ring_slots();
+    let RingSlotKind::Weapon(_) = slots[s].kind else {
+        return false;
+    };
+    let tier = slots[s].tier;
+    if tier == 0 || tier >= 4 {
+        return false;
+    }
+    (0..6).any(|i| {
+        i != s && matches!(slots[i].kind, RingSlotKind::Weapon(_)) && slots[i].tier == tier
+    })
+}
+
+fn selected_tag_phrase(game: &GameHandle) -> Phrase {
+    match selected_slot(game).map(|s| s.kind) {
+        Some(RingSlotKind::Middleware(id)) => i18n::phrase(id.def().tag.def().short),
+        Some(RingSlotKind::Weapon(id)) => i18n::phrase(weapon_transform_tag(id).def().short),
+        _ => i18n::EMPTY_SLOT,
+    }
+}
+
+fn selected_scope_phrase(game: &GameHandle) -> Phrase {
+    match selected_slot(game).map(|s| s.kind) {
+        Some(RingSlotKind::Middleware(id)) => match id.def().scope {
+            MiddlewareScope::Downstream => i18n::SCOPE_DOWNSTREAM,
+            MiddlewareScope::BothNeighbors => i18n::SCOPE_BOTH,
+        },
+        _ => i18n::MIDDLEWARE_TAG,
+    }
+}
+
+fn selected_is_middleware(game: &GameHandle) -> bool {
+    matches!(
+        selected_slot(game).map(|s| s.kind),
+        Some(RingSlotKind::Middleware(_))
+    )
+}
+
+fn selected_desc_phrase(game: &GameHandle) -> Phrase {
+    match selected_slot(game).map(|s| s.kind) {
+        Some(RingSlotKind::Middleware(id)) => i18n::phrase(id.def().desc),
+        Some(RingSlotKind::Weapon(_)) => {
+            if selected_can_unsafe_cast(game) {
+                i18n::RING_INSPECT_CAST_HINT
+            } else {
+                i18n::RING_INSPECT_WEAPON_HINT
+            }
+        }
+        _ => i18n::RING_SWAP_HINT,
+    }
+}
+
 /// Interactive 6-slot clockwise Execution Ring strip inside the Shop panel.
 #[compose]
 pub fn execution_ring_strip(game: model!(Game)) -> Entity {
@@ -105,27 +178,47 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                         )
                     }
                 }
-                View (
-                    visible: ${ selected_can_sell(&game) },
-                    height: Dimension::px(22),
-                    padding: (Dimension::px(8), Dimension::px(0)),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Error },
-                    InteractionFeedback,
-                ] on Tap {
-                    if let Some(sel) = game.selected_ring_slot() {
-                        game.sell_ring_slot(usize::from(sel));
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    View (
+                        visible: ${ selected_can_unsafe_cast(&game) },
+                        height: Dimension::px(22),
+                        padding: (Dimension::px(8), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.unsafe_cast_selected(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::UNSAFE_CAST_BTN }
+                        )
                     }
-                } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Error,
-                        text: ${ i18n::SELL }
-                    )
+                    View (
+                        visible: ${ selected_can_sell(&game) },
+                        height: Dimension::px(22),
+                        padding: (Dimension::px(8), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                        InteractionFeedback,
+                    ] on Tap {
+                        if let Some(sel) = game.selected_ring_slot() {
+                            game.sell_ring_slot(usize::from(sel));
+                        }
+                    } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Error,
+                            text: ${ i18n::SELL }
+                        )
+                    }
                 }
             }
             // Wide desktop layout: all 6 clockwise slots in one connected row.
@@ -156,6 +249,41 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                         ring_node_compact (game.clone(), slot)
                     }
                 }
+            }
+            // Live 6-Ring Slot Inspector: shows tag, scope & full effect of the selected slot.
+            Row (
+                visible: ${ selected_slot_occupied(&game) },
+                width: Dimension::FULL,
+                padding: (Dimension::px(8), Dimension::px(3)),
+                gap: theme::GAP_SM,
+                align: AlignItems::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ selected_tag_phrase(&game) }
+                )
+                Text (
+                    visible: ${ selected_is_middleware(&game) },
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::TIER[2],
+                    text: ${ selected_scope_phrase(&game) }
+                )
+                Text (
+                    grow: 1,
+                    min_width: 0,
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurface,
+                    text: ${ selected_desc_phrase(&game) }
+                )
             }
         }
     }

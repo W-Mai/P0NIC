@@ -1692,6 +1692,36 @@ impl Game {
         }
     }
 
+    /// Unsafe Cast (`强行硬合`, +20% Tech Debt): fuse the selected T1-T3 weapon
+    /// slot with another same-tier weapon slot on the 6-Ring into a T+1 weapon.
+    pub fn unsafe_cast_selected(&mut self) {
+        let Some(sel) = self.selected_ring_slot else {
+            return;
+        };
+        let s = usize::from(sel);
+        let RingEntry::Weapon(wi) = self.sim.ring_entry(s) else {
+            return;
+        };
+        let tier = self.sim.weapons[wi].tier;
+        if tier >= 4 {
+            return;
+        }
+        let partner = (0..6).find(|&i| {
+            i != s
+                && matches!(
+                    self.sim.ring_entry(i),
+                    RingEntry::Weapon(wj) if self.sim.weapons[wj].tier == tier
+                )
+        });
+        if let Some(p) = partner
+            && self.sim.unsafe_cast_weapons(s, p)
+        {
+            self.selected_ring_slot = None;
+            self.cues.push(crate::audio::LEVEL_UP);
+            self.refresh();
+        }
+    }
+
     pub fn set_mode(&mut self, mode: RunMode) {
         if self.selected_mode != mode {
             self.selected_mode = mode;

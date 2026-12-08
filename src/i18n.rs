@@ -456,6 +456,17 @@ pub const REFACTOR_MERGE: Phrase = Phrase::new("3->1 Synth", "3合1升维");
 pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
 pub const RING_SWAP_HINT: Phrase = Phrase::new("Tap 2 slots to swap", "点两格换位");
 pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
+pub const UNSAFE_CAST_BTN: Phrase = Phrase::new("Unsafe Cast +20%", "强行硬合 +20%债");
+pub const SCOPE_DOWNSTREAM: Phrase = Phrase::new("Next ->", "下游 ->");
+pub const SCOPE_BOTH: Phrase = Phrase::new("<- Both ->", "两邻 <->");
+pub const RING_INSPECT_WEAPON_HINT: Phrase = Phrase::new(
+    "Tap another slot to swap position on the 6-Ring.",
+    "点另一格无损换位，将插件排在武器左侧激活联动。",
+);
+pub const RING_INSPECT_CAST_HINT: Phrase = Phrase::new(
+    "Same-tier weapon found! Tap Unsafe Cast to fuse +1 tier.",
+    "发现同阶武器：点右上强行硬合，+20%债升阶随机武器。",
+);
 pub const DASH_LABEL: Phrase = Phrase::new("Dash", "闪避");
 pub const ACTIVE_LABEL: Phrase = Phrase::new("Active", "主动");
 pub const MACRO_LABEL: Phrase = Phrase::new("Macro", "宏");
