@@ -157,8 +157,19 @@ impl Sim {
                     }
                 }
                 let (vx2, vy2) = (self.projectiles[i].vx, self.projectiles[i].vy);
-                self.projectiles[i].x += vx2 * dt;
-                self.projectiles[i].y += vy2 * dt;
+                let move_dt = if !self.projectiles[i].from_player {
+                    if self.active.hitstop_timer > Fixed::ZERO {
+                        dt * Fixed::from_ratio(15, 100)
+                    } else if self.cam_shift_slow > Fixed::ZERO {
+                        dt * Fixed::from_ratio(45, 100)
+                    } else {
+                        dt
+                    }
+                } else {
+                    dt
+                };
+                self.projectiles[i].x += vx2 * move_dt;
+                self.projectiles[i].y += vy2 * move_dt;
             }
             let (bw, bh) = self.world_bounds();
             // Wall bounce for `WALL_BOUNCE` / `MEMORY_LEAK` player shots.
@@ -202,13 +213,18 @@ impl Sim {
                 self.projectiles[i].x += -vy / sp * s;
                 self.projectiles[i].y += vx / sp * s;
             }
-            // During Just Dodge hitstop, enemy bullets decay slower to stay readable.
-            let proj_dt =
-                if !self.projectiles[i].from_player && self.active.hitstop_timer > Fixed::ZERO {
+            // During Just Dodge hitstop or 2D<->3D shift, enemy bullets decay slower to stay readable.
+            let proj_dt = if !self.projectiles[i].from_player {
+                if self.active.hitstop_timer > Fixed::ZERO {
                     dt * Fixed::from_ratio(15, 100)
+                } else if self.cam_shift_slow > Fixed::ZERO {
+                    dt * Fixed::from_ratio(45, 100)
                 } else {
                     dt
-                };
+                }
+            } else {
+                dt
+            };
             self.projectiles[i].life -= proj_dt;
             let (x, y, radius, life) = (
                 self.projectiles[i].x,

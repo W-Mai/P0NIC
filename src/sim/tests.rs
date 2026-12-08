@@ -1469,3 +1469,54 @@ fn meme_items_synergize_with_six_ring_and_unsafe_cast_fuses_weapons() {
     assert_eq!(shop_sim.weapons[0].tier, 2);
     assert_eq!(shop_sim.debt.pct, debt_before + 20);
 }
+
+#[test]
+fn cam_shift_slow_slows_enemy_bullets_and_decays() {
+    let mut normal = Sim::new(cfg(WeaponId::Missile));
+    let mut shifted = Sim::new(cfg(WeaponId::Missile));
+    let start_x = Fixed::from_int(300);
+    let start_y = Fixed::from_int(300);
+    normal.spawn_enemy_shot(
+        start_x,
+        start_y,
+        Fixed::ZERO,
+        Fixed::from_int(200),
+        Fixed::from_int(5),
+        ProjStyle::Bullet,
+    );
+    shifted.spawn_enemy_shot(
+        start_x,
+        start_y,
+        Fixed::ZERO,
+        Fixed::from_int(200),
+        Fixed::from_int(5),
+        ProjStyle::Bullet,
+    );
+    shifted.cam_shift_slow = Fixed::from_ratio(35, 100);
+
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    let dt = Fixed::from_ratio(1, 60);
+    for _ in 0..10 {
+        normal.step(dt, idle);
+        shifted.step(dt, idle);
+    }
+    let dx_normal = normal.projectiles[0].x - start_x;
+    let dx_shifted = shifted.projectiles[0].x - start_x;
+    assert!(
+        dx_shifted < dx_normal * Fixed::from_ratio(6, 10),
+        "enemy bullet must travel substantially slower during cam_shift_slow (normal={dx_normal:?}, shifted={dx_shifted:?})"
+    );
+    assert!(shifted.cam_shift_slow > Fixed::ZERO);
+
+    for _ in 0..30 {
+        shifted.step(dt, idle);
+    }
+    assert_eq!(
+        shifted.cam_shift_slow,
+        Fixed::ZERO,
+        "cam_shift_slow must decay cleanly to zero"
+    );
+}

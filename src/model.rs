@@ -852,6 +852,9 @@ impl Game {
     pub fn toggle_camera(&mut self) {
         let facing = self.sim.player.facing * Fixed::from_int(180) / Fixed::PI;
         self.fx.rig.toggle(facing);
+        if self.screen == Screen::Arena && self.sim.phase == Phase::Arena && !self.paused {
+            self.sim.cam_shift_slow = Fixed::from_ratio(35, 100);
+        }
         self.cues.push(crate::audio::UI_MOVE);
     }
 

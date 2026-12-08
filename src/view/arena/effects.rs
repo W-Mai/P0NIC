@@ -41,6 +41,9 @@ pub fn paint_effects(
         game.clock_ms,
     );
     boss_arena_fx(&mut p, cam, view, &game.sim, game.fx.rig.third_person);
+    if !game.fx.rig.third_person {
+        blueprint_graze_ring(&mut p, cam, view, &game.sim);
+    }
     synergy_world_fx(&mut p, cam, view, &game.sim);
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
@@ -678,16 +681,54 @@ fn boss_arena_fx(
             );
             p.disc(c, r, Color::rgba(62, 148, 255, 64));
         } else if third_person
-            && let Some(ant) = project(cam, view, [fixed(e.x), fixed(68.0), fixed(e.y)])
+            && let Some(ant) = project(cam, view, [fixed(e.x), fixed(70.0), fixed(e.y)])
         {
-            // 3D On-Site weakpoint antenna target reticle (3x BSOD stagger buildup!).
-            p.soft_ring(
-                ant,
-                Fixed::from_int(14),
-                Color::rgba(78, 238, 255, 235),
+            // 3D On-Site weakpoint antenna target reticle (3x BSOD stagger buildup!):
+            // vertical energy stalk + cyan diamond lock-on + 4 crosshair ticks.
+            if let Some(crown) = project(cam, view, [fixed(e.x), fixed(46.0), fixed(e.y)]) {
+                p.line(
+                    crown,
+                    ant,
+                    Color::rgba(78, 238, 255, 165),
+                    Fixed::from_int(2),
+                );
+            }
+            let d = Fixed::from_int(14);
+            let tick = Fixed::from_int(5);
+            let col = Color::rgba(82, 244, 255, 240);
+            let top = Point::new(ant.x, ant.y - d);
+            let right = Point::new(ant.x + d, ant.y);
+            let bot = Point::new(ant.x, ant.y + d);
+            let left = Point::new(ant.x - d, ant.y);
+            p.line(top, right, col, Fixed::from_int(2));
+            p.line(right, bot, col, Fixed::from_int(2));
+            p.line(bot, left, col, Fixed::from_int(2));
+            p.line(left, top, col, Fixed::from_int(2));
+            p.line(
+                Point::new(ant.x, ant.y - d - tick),
+                top,
+                col,
                 Fixed::from_int(2),
             );
-            p.disc(ant, Fixed::from_int(4), Color::rgba(255, 248, 180, 245));
+            p.line(
+                Point::new(ant.x, ant.y + d + tick),
+                bot,
+                col,
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(ant.x - d - tick, ant.y),
+                left,
+                col,
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(ant.x + d + tick, ant.y),
+                right,
+                col,
+                Fixed::from_int(2),
+            );
+            p.disc(ant, Fixed::from_int(4), Color::rgba(255, 248, 178, 250));
         }
     }
 
@@ -729,6 +770,47 @@ fn boss_arena_fx(
         }
         p.soft_ring(pc, rad, Color::rgba(255, 224, 152, 96), Fixed::from_int(3));
     }
+}
+
+/// 2D Blueprint Mode passive: subtle graze-perception ring around the player's
+/// feet during active combat that lights up warm gold whenever an enemy shot
+/// enters the Just Dodge window.
+fn blueprint_graze_ring(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+) {
+    if !sim.player.alive {
+        return;
+    }
+    let has_enemy_shot = sim.projectiles.iter().any(|pr| !pr.from_player);
+    if !has_enemy_shot {
+        return;
+    }
+    let px = sim.player.x;
+    let py = sim.player.y;
+    let base = [fixed(px), Fixed::from_int(2), fixed(py)];
+    let Some(center) = project(cam, view, base) else {
+        return;
+    };
+    let world_r = sim.player.radius + Fixed::from_int(26);
+    let alert_r = world_r + Fixed::from_int(16);
+    let hot = sim.projectiles.iter().any(|pr| {
+        if pr.from_player {
+            return false;
+        }
+        let dx = pr.x - px;
+        let dy = pr.y - py;
+        dx * dx + dy * dy <= alert_r * alert_r
+    });
+    let r = radius_px(cam, view, base, fixed(world_r));
+    let color = if hot {
+        Color::rgba(255, 224, 96, 195)
+    } else {
+        Color::rgba(92, 224, 248, 54)
+    };
+    p.soft_ring(center, r, color, Fixed::from_int(if hot { 2 } else { 1 }));
 }
 
 fn synergy_world_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {

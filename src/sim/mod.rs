@@ -286,6 +286,8 @@ pub struct Sim {
     pub boss_arena: BossArenaState,
     /// Synced from camera rig: enables 3D On-Site sniper bonus (+30% range, +1 pierce) & 3x Boss antenna stagger.
     pub in_third_person: bool,
+    /// Brief enemy-bullet slow buffer (`0.35s`) when toggling 2D ⇄ 3D mid-combat so perspective transitions stay fair.
+    pub cam_shift_slow: Fixed,
     /// Classic 20-Wave Arena vs seamless Tower of Crunch dungeon.
     pub mode: RunMode,
     /// 128-slot 3D destructible props, 32-slot elemental surfaces, and 16-slot glowing pedestals.
@@ -424,6 +426,7 @@ impl Sim {
             extra_shield_bonus: Fixed::ZERO,
             boss_arena: BossArenaState::default(),
             in_third_person: false,
+            cam_shift_slow: Fixed::ZERO,
             mode: RunMode::Classic,
             world_props: WorldPropsState::default(),
             tower: TowerState::default(),
@@ -472,9 +475,15 @@ impl Sim {
         if !self.cinematic {
             self.wave_time += dt;
         }
-        // Just Dodge micro-hitstop slows enemies & hazards while player keeps full responsiveness.
+        if self.cam_shift_slow > Fixed::ZERO {
+            self.cam_shift_slow = (self.cam_shift_slow - dt).max(Fixed::ZERO);
+        }
+        // Just Dodge micro-hitstop or 2D<->3D camera shift slows enemies & enemy bullets
+        // while player keeps full responsiveness.
         let enemy_dt = if self.active.hitstop_timer > Fixed::ZERO {
             dt * Fixed::from_ratio(15, 100)
+        } else if self.cam_shift_slow > Fixed::ZERO {
+            dt * Fixed::from_ratio(45, 100)
         } else {
             dt
         };
