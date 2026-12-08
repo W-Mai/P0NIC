@@ -1,0 +1,191 @@
+name: Release Portable Bundles
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag to publish (leave empty for CI artifact-only build)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    name: macOS Portable .app (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            target: aarch64-apple-darwin
+            label: apple-silicon
+            archive: P0NIC-macos-aarch64.app.zip
+          - os: macos-14
+            target: x86_64-apple-darwin
+            label: intel
+            archive: P0NIC-macos-x86_64.app.zip
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Download & extract universal SDL2.framework (no Homebrew dependency)
+        run: |
+          curl -fsSL https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-2.30.10.dmg -o /tmp/SDL2.dmg
+          hdiutil attach /tmp/SDL2.dmg -mountpoint /Volumes/SDL2 -nobrowse -quiet
+          mkdir -p "$RUNNER_TEMP/sdl2/lib"
+          cp /Volumes/SDL2/SDL2.framework/Versions/A/SDL2 "$RUNNER_TEMP/sdl2/lib/libSDL2.dylib"
+          cp /Volumes/SDL2/SDL2.framework/Versions/A/SDL2 "$RUNNER_TEMP/sdl2/lib/libSDL2-2.0.0.dylib"
+          install_name_tool -id "@executable_path/../Frameworks/libSDL2-2.0.0.dylib" "$RUNNER_TEMP/sdl2/lib/libSDL2.dylib"
+          install_name_tool -id "@executable_path/../Frameworks/libSDL2-2.0.0.dylib" "$RUNNER_TEMP/sdl2/lib/libSDL2-2.0.0.dylib"
+          hdiutil detach /Volumes/SDL2 -quiet || true
+      - name: Build & bundle P0NIC.app
+        env:
+          RUSTFLAGS: "-L $RUNNER_TEMP/sdl2/lib"
+        run: |
+          sh tools/package_macos_app.sh "${{ matrix.target }}"
+          if [ ! -f "dist/P0NIC.app/Contents/Frameworks/libSDL2-2.0.0.dylib" ]; then
+            cp "$RUNNER_TEMP/sdl2/lib/libSDL2-2.0.0.dylib" "dist/P0NIC.app/Contents/Frameworks/libSDL2-2.0.0.dylib"
+            chmod 755 "dist/P0NIC.app/Contents/Frameworks/libSDL2-2.0.0.dylib"
+            codesign --force --deep --sign - "dist/P0NIC.app"
+            rm -f "dist/${{ matrix.archive }}"
+            ditto -c -k --sequesterRsrc --keepParent "dist/P0NIC.app" "dist/${{ matrix.archive }}"
+          fi
+          otool -L "dist/P0NIC.app/Contents/MacOS/p0nic"
+          ls -lh "dist/${{ matrix.archive }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.archive }}
+          path: dist/${{ matrix.archive }}
+
+  windows:
+    name: Windows x86_64 Portable .zip
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-pc-windows-msvc
+      - name: Download SDL2 VC development package & build portable zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          Invoke-WebRequest -Uri "https://github.com/libsdl-org/SDL/releases/download/release-2.30.10/SDL2-devel-2.30.10-VC.zip" -OutFile "$env:RUNNER_TEMP\sdl2.zip"
+          Expand-Archive -Path "$env:RUNNER_TEMP\sdl2.zip" -DestinationPath "$env:RUNNER_TEMP\sdl2" -Force
+          $libDir = "$env:RUNNER_TEMP\sdl2\SDL2-2.30.10\lib\x64"
+          $env:RUSTFLAGS = "-L native=$libDir"
+          cargo build --release --features desktop --bin p0nic --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force -Path "dist\P0NIC" | Out-Null
+          Copy-Item "target\x86_64-pc-windows-msvc\release\p0nic.exe" "dist\P0NIC\P0NIC.exe"
+          Copy-Item "$libDir\SDL2.dll" "dist\P0NIC\SDL2.dll"
+          Copy-Item "README.md" "dist\P0NIC\README.md"
+          Copy-Item "README.en.md" "dist\P0NIC\README.en.md"
+          Compress-Archive -Path "dist\P0NIC" -DestinationPath "dist\P0NIC-windows-x86_64-portable.zip" -Force
+          Get-Item "dist\P0NIC-windows-x86_64-portable.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P0NIC-windows-x86_64-portable.zip
+          path: dist/P0NIC-windows-x86_64-portable.zip
+
+  linux:
+    name: Linux x86_64 Portable .tar.gz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: x86_64-unknown-linux-gnu
+      - name: Build & bundle portable Linux directory
+        run: |
+          cargo build --release --features desktop --bin p0nic --target x86_64-unknown-linux-gnu
+          mkdir -p dist/P0NIC/lib
+          cp target/x86_64-unknown-linux-gnu/release/p0nic dist/P0NIC/p0nic-bin
+          chmod +x dist/P0NIC/p0nic-bin
+          sdl_so="$(ldd dist/P0NIC/p0nic-bin | awk '/libSDL2-2\.0\.so\.0/ { print $3; exit }')"
+          if [ -n "$sdl_so" ] && [ -f "$sdl_so" ]; then
+            cp -L "$sdl_so" dist/P0NIC/lib/libSDL2-2.0.so.0
+            patchelf --set-rpath '$ORIGIN/lib' dist/P0NIC/p0nic-bin
+          fi
+          cat > dist/P0NIC/P0NIC <<'SH'
+          #!/bin/sh
+          dir="$(cd "$(dirname "$0")" && pwd)"
+          export LD_LIBRARY_PATH="$dir/lib:${LD_LIBRARY_PATH:-}"
+          exec "$dir/p0nic-bin" "$@"
+          SH
+          chmod +x dist/P0NIC/P0NIC
+          cp docs/assets/favicon.svg dist/P0NIC/p0nic.svg
+          cp README.md README.en.md dist/P0NIC/
+          tar -C dist -czf dist/P0NIC-linux-x86_64-portable.tar.gz P0NIC
+          ls -lh dist/P0NIC-linux-x86_64-portable.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P0NIC-linux-x86_64-portable.tar.gz
+          path: dist/P0NIC-linux-x86_64-portable.tar.gz
+
+  web:
+    name: WebAssembly Portable Bundle .zip
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli 0.2.130 & build web bundle
+        run: |
+          curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
+          sh tools/build_web.sh
+          mkdir -p dist
+          (cd web-dist && zip -r ../dist/P0NIC-web-wasm.zip .)
+          ls -lh dist/P0NIC-web-wasm.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P0NIC-web-wasm.zip
+          path: dist/P0NIC-web-wasm.zip
+
+  publish:
+    name: Publish GitHub Release
+    needs: [macos, windows, linux, web]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS & publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REL_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          cd artifacts
+          sha256sum P0NIC-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          if gh release view "$REL_TAG" >/dev/null 2>&1; then
+            gh release upload "$REL_TAG" P0NIC-* SHA256SUMS.txt --clobber
+          else
+            gh release create "$REL_TAG" P0NIC-* SHA256SUMS.txt \
+              --title "P0NIC $REL_TAG" \
+              --generate-notes
+          fi

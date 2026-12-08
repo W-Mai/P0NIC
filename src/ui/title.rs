@@ -105,8 +105,9 @@ pub fn paint_panic_mark(
     let rect = paint.rect();
     let transform = paint.transform();
     let clock = game.clock_ms;
-    let phase = Fixed::from_ratio((clock % 1_400) as i32, 1_400);
+    let phase = Fixed::from_ratio((clock % 1_100) as i32, 1_100);
     let pulse = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
+    let beat = pulse > Fixed::from_ratio(55, 100);
 
     // Match Ark Pixel's cap grid: 4 px per pixel block on wide screens (32×32
     // cap height at 48 pt), 1.5 px per block on compact screens (12×12 cap
@@ -133,27 +134,35 @@ pub fn paint_panic_mark(
         Fixed::from_int(2)
     };
 
-    let ring = Color::rgb(255, 58, 72);
-    let ring_hi = Color::rgb(255, 132, 140);
-    let cross = Color::rgb(255, 188, 180);
+    let ring = if beat {
+        Color::rgb(255, 76, 88)
+    } else {
+        Color::rgb(232, 42, 58)
+    };
+    let ring_hi = Color::rgb(255, 156, 162);
+    let cross = if beat {
+        Color::rgb(255, 224, 212)
+    } else {
+        Color::rgb(255, 168, 160)
+    };
     let well = Color::rgba(44, 8, 16, 238);
 
     // Stepped pixel halo around the chamfered silhouette.
-    let halo_a = (Fixed::from_int(28) + Fixed::from_int(56) * pulse)
+    let halo_a = (Fixed::from_int(36) + Fixed::from_int(110) * pulse)
         .to_int()
         .clamp(0, 255) as u8;
     fill(
         &mut *paint,
         transform,
         Rect::new(x0 - cell, y0, span + cell * 2, span),
-        alpha(ring, halo_a / 2),
+        alpha(ring, halo_a),
         Fixed::ZERO,
     );
     fill(
         &mut *paint,
         transform,
         Rect::new(x0, y0 - cell, span, span + cell * 2),
-        alpha(ring, halo_a / 2),
+        alpha(ring, halo_a),
         Fixed::ZERO,
     );
 
@@ -408,16 +417,21 @@ fn meta_entry(game: model!(Game), achievements: bool, label: Phrase, key: &'stat
     }
 }
 
-/// One logo letter: a spacer of animated height carries it, so the letters
-/// ride a wave and hop when the logo is kicked. Slot 1 (`A`/`0` in `PANIC`) is
-/// drawn as a crimson crossed-circle warning badge instead of a plain glyph.
+/// One logo letter: rides a wave and hops when the logo is kicked. Slot 1
+/// (`A`/`0` in `PANIC`) is drawn as a crimson crossed-circle warning badge
+/// instead of a plain glyph.
 #[compose]
 fn logo_letter(game: model!(Game), index: usize) -> Entity {
     ui! {
-        Column (align: AlignItems::Center, row_gap: 0, column_gap: 0) {
+        Column (
+            align: AlignItems::Center,
+            row_gap: 0,
+            column_gap: 0,
+            translate_y: ${ game.logo_lift(index) }
+        ) {
             View (
                 width: Dimension::px(1),
-                height: ${ Dimension::px(LOGO_HEADROOM + game.read(|state| state.logo_lift(index)).to_int()) }
+                height: Dimension::px(LOGO_HEADROOM)
             )
             View (
                 visible: ${ index == PANIC_MARK_INDEX },

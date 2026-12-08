@@ -433,7 +433,6 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
         mirui::audio::WebAudioSink::new(),
         synth_bank(),
     ));
-    app.add_system(director::direct_music::system());
     // The menu layers start once. The commands wait in the bus until the host
     // output is ready: the browser unlocks Web Audio on the first gesture.
     #[cfg(any(
@@ -449,12 +448,13 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     }
 }
 
-/// `install` with the game handle, so the music follows the scene from the
-/// first tick instead of from the first menu tap.
+/// `install` with the game model, wiring `direct_music` as a standard mirui
+/// `#[system]` that receives `model!(Game)` and `res!(optional AudioHandle)`.
 pub fn install_with_game<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     game: &GameHandle,
 ) {
     install(app);
     director::attach(game);
+    app.add_system(director::direct_music::system(game.clone()));
 }

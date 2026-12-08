@@ -22,7 +22,7 @@ use super::music::{
 };
 use super::{ACHIEVEMENT, BOSS_PHASE, Beat, PAUSE, RESULTS_LOSE, RESULTS_WIN, RESUME, SHOP_ENTER};
 use crate::data::{WAVE_COUNT, WAVES};
-use crate::model::{GameHandle, HudView, Screen, fixed};
+use crate::model::{Game, GameHandle, HudView, Screen, fixed};
 use crate::sim::Phase;
 
 /// How far ahead of the clock a tone is scheduled, so a late frame does not
@@ -557,11 +557,8 @@ pub(super) fn results_cue(screen: Screen, victory: bool) -> Option<super::CueId>
 }
 
 #[system(order = Animation)]
-pub fn direct_music(audio: res!(optional AudioHandle)) {
+pub fn direct_music(game: model!(Game), audio: res!(optional AudioHandle)) {
     if let Some(audio) = audio {
-        let game = DIRECTOR.with(|director| director.borrow().game.clone());
-        if let Some(game) = game {
-            follow(&game, &audio);
-        }
+        follow(game, &audio);
     }
 }

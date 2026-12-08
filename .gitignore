@@ -1,5 +1,6 @@
 # Build output
 /target/
+/dist/
 # The wasm bundle wasm-bindgen writes next to index.html
 /web-dist/
 

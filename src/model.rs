@@ -859,14 +859,15 @@ impl Game {
     /// Vertical offset of the logo's `index`-th letter in pixels: an idle
     /// wave, plus a damped hop for a moment after the logo is kicked.
     pub fn logo_lift(&self, index: usize) -> Fixed {
+        let _ = self.revision;
         let wave = Fixed::sin_rad(
-            Fixed::PI * 2 * Fixed::from_ratio((self.clock_ms % 2600) as i32, 2600)
+            Fixed::PI * 2 * Fixed::from_ratio((self.clock_ms % 1800) as i32, 1800)
                 + Fixed::from_ratio(index as i32 * 9, 10),
-        ) * Fixed::from_ratio(3, 2);
+        ) * Fixed::from_int(4);
         let since = self.clock_ms.saturating_sub(self.logo_kick_ms);
         let hop = if since < 720 {
             let t = Fixed::from_ratio(since as i32, 720);
-            Fixed::sin_rad(t * Fixed::PI * 3) * (Fixed::ONE - t) * Fixed::from_int(6)
+            Fixed::sin_rad(t * Fixed::PI * 3) * (Fixed::ONE - t) * Fixed::from_int(8)
         } else {
             Fixed::ZERO
         };

@@ -216,6 +216,16 @@ fn a_mutated_hero_renders_and_stays_inside_the_member_cap() {
     });
     assert!(!plain, "a mutated hero keeps its own shadow");
     assert!(mutated, "and is still listed as a stage member");
+
+    // Clearing or selling every accessory-granting item while its stage member
+    // is still mounted must not panic when `revision` fires before `reconcile`
+    // despawns the retired part entities.
+    game.update(|g| {
+        g.sim.items.clear();
+        g.sim.weapons.clear();
+    });
+    tick(&mut app, 4);
+    app.render().unwrap();
 }
 
 #[test]

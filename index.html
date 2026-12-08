@@ -133,6 +133,40 @@
       import init from "./p0nic.js";
       const canvas = document.getElementById("mirui");
 
+      // WebCanvas queues input events and flushes them inside the next
+      // requestAnimationFrame tick, which Chrome no longer counts as a live
+      // user-gesture stack for AudioContext. Track created contexts and resume
+      // them directly inside the synchronous pointerdown / keydown gesture.
+      const NativeAudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (NativeAudioCtx) {
+        const contexts = new Set();
+        let gestureUnlocked = false;
+        const unlockAll = () => {
+          gestureUnlocked = true;
+          for (const ctx of contexts) {
+            if (ctx.state === "suspended") {
+              ctx.resume().catch(() => {});
+            }
+          }
+        };
+        window.addEventListener("pointerdown", unlockAll, { passive: true });
+        window.addEventListener("keydown", unlockAll, { passive: true });
+        const WrappedAudioCtx = function (...args) {
+          const ctx = new NativeAudioCtx(...args);
+          contexts.add(ctx);
+          const origResume = ctx.resume.bind(ctx);
+          ctx.resume = () =>
+            gestureUnlocked ? origResume() : Promise.resolve();
+          return ctx;
+        };
+        WrappedAudioCtx.prototype = NativeAudioCtx.prototype;
+        Object.setPrototypeOf(WrappedAudioCtx, NativeAudioCtx);
+        window.AudioContext = WrappedAudioCtx;
+        if (window.webkitAudioContext) {
+          window.webkitAudioContext = WrappedAudioCtx;
+        }
+      }
+
       // The game picks the logical size it lays out at from the window and
       // publishes it as `data-potato-logical`; the canvas is fitted to the
       // window at that shape, so the frame is scaled and never stretched.

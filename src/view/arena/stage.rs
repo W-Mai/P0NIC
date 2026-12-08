@@ -503,10 +503,12 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             look.scale * hero.radius / SHADOW_RADIUS * (Fixed::ONE - lift),
         )
     } else if slot == PART_HEAD || slot == PART_BACK {
-        let part = if slot == PART_HEAD {
-            look.head.expect("head part is wanted")
+        let Some(part) = (if slot == PART_HEAD {
+            look.head
         } else {
-            look.back.expect("back part is wanted")
+            look.back
+        }) else {
+            return retired_part_visual(slot);
         };
         let (up, out) = part.mount();
         (
@@ -526,7 +528,9 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
         )
     } else if slot < PART_AURA {
         let index = slot - PART_ORBIT;
-        let part = look.orbit[usize::from(index)].expect("orbit part is wanted");
+        let Some(part) = look.orbit.get(usize::from(index)).copied().flatten() else {
+            return retired_part_visual(slot);
+        };
         let phase = Fixed::from_int(i32::from(index) * 120) + spin;
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
         let ring = radius + Fixed::from_int(14);
@@ -547,7 +551,9 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
         )
     } else if slot < PART_SPARK {
         let index = slot - PART_AURA;
-        let aura = look.aura.expect("aura is wanted");
+        let Some(aura) = look.aura else {
+            return retired_part_visual(slot);
+        };
         let phase = Fixed::from_int(i32::from(index) * 60) - spin;
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
         let ring = radius + Fixed::from_int(8);
@@ -586,6 +592,21 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
         )
     };
     StackVisual::new(Geometry::Sampled(variant(model, model_slot, scale, None))).at(pose)
+}
+
+/// Off-screen placeholder for a part slot whose item was just sold or replaced
+/// before `reconcile` despawns its entity on the `Normal` system pass.
+fn retired_part_visual(_slot: u8) -> StackVisual {
+    StackVisual::new(Geometry::Sampled(models::sparkle_model().stack)).at(Pose {
+        position: [
+            Fixed::from_int(-10_000),
+            Fixed::from_int(-10_000),
+            Fixed::from_int(-10_000),
+        ],
+        yaw: Fixed::ZERO,
+        pitch: Fixed::ZERO,
+        roll: Fixed::ZERO,
+    })
 }
 
 /// How many accessory and aura models the part slots cover.

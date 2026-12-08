@@ -6,14 +6,14 @@
 
 <p>
   <a href="https://benign.host/P0NIC/"><img src="https://img.shields.io/badge/在线试玩-Play_in_Browser-f6c453?style=flat-square&logo=webassembly&logoColor=181326" alt="Play in Browser" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="https://img.shields.io/github/v/release/W-Mai/P0NIC?include_prereleases&style=flat-square&label=Portable_Releases&color=3fb984" alt="Portable Releases" /></a>
   <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://img.shields.io/github/actions/workflow/status/W-Mai/P0NIC/pages.yml?branch=main&style=flat-square&label=CI%20%26%20Pages" alt="CI & Pages" /></a>
   <a href="https://github.com/W-Mai/mirui"><img src="https://img.shields.io/badge/Engine-mirui_v0.59-8a63d2?style=flat-square" alt="mirui v0.59" /></a>
   <img src="https://img.shields.io/badge/Rust-2024_Edition-d96b43?style=flat-square&logo=rust" alt="Rust 2024" />
-  <img src="https://img.shields.io/badge/Target-SDL2_%2B_WASM-3fb984?style=flat-square" alt="SDL2 + WASM" />
 </p>
 
 <p>
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <a href="https://benign.host/P0NIC/"><strong>立即在浏览器开局 ↗</strong></a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <a href="https://benign.host/P0NIC/"><strong>立即在浏览器开局 ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>下载桌面绿色包 ↗</strong></a>
 </p>
 
 <a href="https://benign.host/P0NIC/">
@@ -49,13 +49,24 @@
 | `C` / `A` / `S` | 标题页打开 **图鉴** / **成就** / **设置** |
 | `Esc` / `P` | 暂停 / 返回 |
 
-## 本地运行
+## 绿色免安装包（Releases）
+
+GitHub Releases 提供全平台开箱即用的绿色包（已内嵌 `SDL2` 动态库，无需安装环境）：
+
+- **macOS（Apple Silicon / Intel）**：解压 `P0NIC-macos-*.app.zip` 得到 **`P0NIC.app`**，直接双击运行。
+- **Windows（x86_64）**：解压 `P0NIC-windows-x86_64-portable.zip`，双击 **`P0NIC.exe`**。
+- **Linux（x86_64）**：解压 `P0NIC-linux-x86_64-portable.tar.gz`，运行 **`./P0NIC/P0NIC`**。
+
+## 本地编译与打包
 
 > **注意**：体素光栅化吃编译优化，桌面端请始终加 `--release` 运行。
 
 ```bash
-# 桌面版（需本机已安装 SDL2）
-cargo run --release --features desktop --example desktop
+# 桌面版直接运行（需本机已安装 SDL2）
+cargo run --release --features desktop --bin p0nic
+
+# 在 macOS 上打包自带图标与 SDL2 dylib 的绿色 P0NIC.app（输出到 dist/P0NIC.app）
+sh tools/package_macos_app.sh
 
 # 构建 WebAssembly 网页包（输出到 web-dist/）
 sh tools/build_web.sh
@@ -65,7 +76,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 桌面版支持命令行调节窗口与内部渲染分辨率：
 
 ```bash
-cargo run --release --features desktop --example desktop -- --res-preset 720p --fps 120
+cargo run --release --features desktop --bin p0nic -- --res-preset 720p --fps 120
 ```
 
 ## 开源许可

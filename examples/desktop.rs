@@ -1,9 +1,9 @@
-//! Desktop entry: SDL surface + the shared install() + run loop.
-//!
-//! `--res` / `--res-preset` pick the internal render resolution; the frame is
-//! upscaled to the window with nearest-neighbour sampling. `--scale` does the
-//! same thing as a divisor of the window size, and `--logical` only changes
-//! how compact the UI is.
+// Desktop entry: SDL surface + the shared install() + run loop.
+//
+// `--res` / `--res-preset` pick the internal render resolution; the frame is
+// upscaled to the window with nearest-neighbour sampling. `--scale` does the
+// same thing as a divisor of the window size, and `--logical` only changes
+// how compact the UI is.
 
 use std::time::{Duration, Instant};
 
