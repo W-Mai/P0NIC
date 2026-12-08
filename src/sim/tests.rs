@@ -1319,3 +1319,76 @@ fn hidden_endgame_floors_5f_nasdaq_and_404_void_boss_shapeshift() {
     sim.reap_enemies();
     assert!(sim.tower.void_404_defeated);
 }
+
+#[test]
+fn five_tainted_heroes_rewrite_rules_and_dark_closet_unlocks_meta() {
+    use super::props::PropKind;
+    use super::tainted::{TAINTED_ARCHITECT_ITEM_CAP, TaintedKind};
+    use super::tower::RunMode;
+    use crate::data::{ActiveArtifactId, CharacterId, ItemId};
+
+    let make = |c: CharacterId, w: WeaponId, mode: RunMode| {
+        Sim::new_with_options(
+            RunConfig {
+                character: c,
+                weapon: w,
+                danger: 0,
+                seed: 77,
+            },
+            mode,
+            true,
+        )
+    };
+
+    // 1. Zero-Margin Intern (Allrounder): 1 HP, 20 Shield, CtrlZDice, shop debt capped at 89%!
+    let mut intern = make(CharacterId::Allrounder, WeaponId::Missile, RunMode::Classic);
+    assert_eq!(intern.tainted_kind(), Some(TaintedKind::ZeroMarginIntern));
+    assert_eq!(intern.player.max_hp, Fixed::ONE);
+    assert_eq!(intern.player.shield, intern.player.max_shield);
+    assert_eq!(intern.active.artifact, Some(ActiveArtifactId::CtrlZDice));
+    intern.add_tech_debt(95, true);
+    assert_eq!(
+        intern.debt.pct, 89,
+        "Zero-Margin Intern shop debt caps at 89%"
+    );
+
+    // 2. Minimalist Architect (Ranger): capped at 8 items + +35% amplified item stats!
+    let mut arch = make(CharacterId::Ranger, WeaponId::Missile, RunMode::Classic);
+    for _ in 0..10 {
+        arch.grant_item(ItemId::LifeStone, 1);
+    }
+    assert_eq!(arch.items.len(), TAINTED_ARCHITECT_ITEM_CAP);
+
+    // 3. Berserk Monk (Warrior): BREACH_FORCE compiled onto ring!
+    let monk = make(CharacterId::Warrior, WeaponId::ShortClub, RunMode::Classic);
+    assert!(
+        monk.compiled_ring[0]
+            .flags
+            .contains(super::synergy::AstFlags::BREACH_FORCE)
+    );
+
+    // 4. Leverage Broker (Engineer): starts 50% Debt + 200 coins!
+    let broker = make(CharacterId::Engineer, WeaponId::Missile, RunMode::Classic);
+    assert_eq!(broker.debt.pct, 50);
+    assert!(broker.player.materials >= 200);
+
+    // 5. Null-Glitch Entity (Mage): rotating non-empty glitch AstFlags on ring!
+    let glitch = make(CharacterId::Mage, WeaponId::Missile, RunMode::Classic);
+    assert!(!glitch.compiled_ring[0].flags.is_empty());
+
+    // 6. Dark Closet in 3F Secret Room unlocks the active hero's Tainted form!
+    let mut tower = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    tower.enter_tower_floor(3, 0);
+    let closet = tower
+        .world_props
+        .props
+        .iter()
+        .copied()
+        .find(|p| p.active && p.kind == PropKind::TaintedCloset)
+        .expect("3F Secret Room must contain TaintedCloset");
+    assert!(!tower.meta.has_tainted(tower.config.character));
+    tower.player.x = closet.x;
+    tower.player.y = closet.y;
+    tower.update_world_props(FIXED_DT);
+    assert!(tower.meta.has_tainted(tower.config.character));
+}

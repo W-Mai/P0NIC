@@ -548,8 +548,18 @@ impl Sim {
         }
         let applied = delta.clamp(1, 100) as u8;
         let prev = self.debt.pct;
-        self.debt.pct = prev.saturating_add(applied).min(100);
+        let cap = if for_purchase
+            && self.tainted_kind() == Some(super::tainted::TaintedKind::ZeroMarginIntern)
+        {
+            89
+        } else {
+            100
+        };
+        self.debt.pct = prev.saturating_add(applied).min(cap);
         let actual = self.debt.pct.saturating_sub(prev);
+        if actual > 0 && self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker) {
+            self.recompute_stats();
+        }
         if actual > 0 {
             self.emit(SimEvent::TechDebtChanged {
                 pct: self.debt.pct,
@@ -570,6 +580,9 @@ impl Sim {
         let actual = prev.saturating_sub(self.debt.pct);
         if self.debt.pct < 100 {
             self.debt.collector_active = false;
+        }
+        if actual > 0 && self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker) {
+            self.recompute_stats();
         }
         if actual > 0 {
             self.emit(SimEvent::TechDebtChanged {

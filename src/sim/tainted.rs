@@ -1,0 +1,193 @@
+//! Tainted Roster (`里·黑化角色`): 5 bespoke rule-rewriting alternate forms
+//! (plus a Dark-Side Overclock kit for the rest of the 18-hero roster), unlocked
+//! by breaching the 3F/4F Secret Room Dark Closet or clearing a run with that hero.
+
+use mirui::types::Fixed;
+
+use super::props::{ElementStimulus, MAX_PEDESTALS};
+use super::synergy::AstFlags;
+use super::{Sim, SimEvent, dist};
+use crate::data::{ActiveArtifactId, CharacterId, HotfixMacroId, ItemPool, MiddlewareId, WeaponId};
+
+pub const TAINTED_ARCHITECT_ITEM_CAP: usize = 8;
+
+/// Which rule-rewriting Tainted kit applies when `sim.tainted == true`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TaintedKind {
+    /// Tainted Allrounder: 1 real HP, +20 auto-refreshing shield, flight, CtrlZDice, debt purchases capped at 89%.
+    ZeroMarginIntern,
+    /// Tainted Ranger: 8-item cap with +35% amplified item stats & cycling 3D pedestals.
+    MinimalistArchitect,
+    /// Tainted Warrior: +60% melee range, +80% melee dmg, 3x bowling knockback & wall/prop shockwaves.
+    BerserkMonk,
+    /// Tainted Engineer: starts 50% Debt + 200 coins, debt scales dmg/crit, elite/boss kills refund 2x coins & -10% debt.
+    LeverageBroker,
+    /// Tainted Mage: every 6-ring weapon mutates random glitch AstFlags each wave/floor.
+    NullGlitchEntity,
+    /// Universal Dark-Side Overclock for the remaining 13 heroes (+25% dmg, -15% max HP, free Hotfix Macro).
+    DarkOverclock,
+}
+
+/// Map any character to its Tainted archetype.
+pub const fn tainted_kind(character: CharacterId) -> TaintedKind {
+    match character {
+        CharacterId::Allrounder => TaintedKind::ZeroMarginIntern,
+        CharacterId::Ranger => TaintedKind::MinimalistArchitect,
+        CharacterId::Warrior => TaintedKind::BerserkMonk,
+        CharacterId::Engineer => TaintedKind::LeverageBroker,
+        CharacterId::Mage => TaintedKind::NullGlitchEntity,
+        _ => TaintedKind::DarkOverclock,
+    }
+}
+
+impl Sim {
+    /// Active Tainted archetype if this run was launched in Tainted mode.
+    pub const fn tainted_kind(&self) -> Option<TaintedKind> {
+        if self.tainted {
+            Some(tainted_kind(self.config.character))
+        } else {
+            None
+        }
+    }
+
+    /// Apply starting run mutations for Tainted Heroes.
+    pub(crate) fn apply_tainted_run_start(&mut self) {
+        let Some(kind) = self.tainted_kind() else {
+            return;
+        };
+        match kind {
+            TaintedKind::ZeroMarginIntern => {
+                self.equip_active_artifact(ActiveArtifactId::CtrlZDice);
+                self.player.max_hp = Fixed::ONE;
+                self.player.hp = Fixed::ONE;
+                self.player.shield = self.player.max_shield;
+            }
+            TaintedKind::LeverageBroker => {
+                self.player.materials += 200;
+                self.add_tech_debt(50, false);
+            }
+            TaintedKind::NullGlitchEntity => {
+                self.tainted_glitch_epoch = 1;
+                self.compile_ring();
+            }
+            TaintedKind::DarkOverclock => {
+                let pick = (self.config.character as usize) % HotfixMacroId::COUNT;
+                self.active.macro_slot = Some(HotfixMacroId::ALL[pick]);
+            }
+            TaintedKind::MinimalistArchitect | TaintedKind::BerserkMonk => {}
+        }
+    }
+
+    /// Triggered on every Classic wave start or Tower floor/room clear.
+    pub(crate) fn tainted_wave_or_room_hook(&mut self) {
+        let Some(kind) = self.tainted_kind() else {
+            return;
+        };
+        match kind {
+            TaintedKind::ZeroMarginIntern => {
+                let top = self.player.max_shield;
+                self.player.shield = top;
+            }
+            TaintedKind::NullGlitchEntity => {
+                self.tainted_glitch_epoch = self.tainted_glitch_epoch.wrapping_add(1);
+                self.compile_ring();
+            }
+            _ => {}
+        }
+    }
+
+    /// Deterministic rotating glitch `AstFlags` for `NullGlitchEntity` slot `slot`.
+    pub(crate) fn tainted_glitch_flags(&self, slot: usize) -> AstFlags {
+        let pool = [
+            AstFlags::RECURSE_SPLIT,
+            AstFlags::HOMING,
+            AstFlags::POINTER_ARC,
+            AstFlags::GC_SINGULARITY,
+            AstFlags::WALL_BOUNCE,
+            AstFlags::COFFEE_SPLASH,
+        ];
+        let h = self
+            .config
+            .seed
+            .wrapping_add(u64::from(self.tainted_glitch_epoch).wrapping_mul(31))
+            .wrapping_add((slot as u64).wrapping_mul(17));
+        let a = pool[(h as usize) % pool.len()];
+        let b = pool[((h >> 3) as usize + 1) % pool.len()];
+        a.union(b)
+    }
+
+    /// Minimalist Architect: every 1.5s cycle active 3D pedestals in Tower between
+    /// high-tier offers so sharp timing snipes dream items!
+    pub(crate) fn update_tainted(&mut self, dt: Fixed) {
+        if self.tainted_kind() != Some(TaintedKind::MinimalistArchitect) {
+            return;
+        }
+        self.tainted_cycle_timer += dt;
+        if self.tainted_cycle_timer < Fixed::from_ratio(3, 2) {
+            return;
+        }
+        self.tainted_cycle_timer = Fixed::ZERO;
+        for pi in 0..MAX_PEDESTALS {
+            if !self.world_props.pedestals[pi].active {
+                continue;
+            }
+            let tier = self.roll_tier().max(2);
+            let next = if self.rng.chance(Fixed::from_ratio(35, 100)) {
+                let m = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                super::shop::OfferKind::Middleware(m, tier)
+            } else if self.rng.chance(Fixed::HALF) {
+                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                super::shop::OfferKind::Item(it, tier)
+            } else {
+                let w = WeaponId::ALL[self.rng.below(WeaponId::COUNT as u32) as usize];
+                super::shop::OfferKind::Weapon(w, tier)
+            };
+            self.world_props.pedestals[pi].kind = next;
+        }
+    }
+
+    /// Berserk Monk: melee strikes bowl enemies at 3x knockback and erupt a 75u
+    /// wall- & prop-shattering kinetic shockwave!
+    pub(crate) fn tainted_melee_bowling(
+        &mut self,
+        idx: usize,
+        from_x: Fixed,
+        from_y: Fixed,
+        dmg: Fixed,
+    ) {
+        if self.tainted_kind() != Some(TaintedKind::BerserkMonk) || idx >= self.enemies.len() {
+            return;
+        }
+        let (ex, ey) = (self.enemies[idx].x, self.enemies[idx].y);
+        let (bw, bh) = self.world_bounds();
+        let d = dist(from_x, from_y, ex, ey).max(Fixed::ONE);
+        let push = Fixed::from_int(72);
+        let nx =
+            (ex + (ex - from_x) / d * push).clamp(Fixed::from_int(16), bw - Fixed::from_int(16));
+        let ny =
+            (ey + (ey - from_y) / d * push).clamp(Fixed::from_int(16), bh - Fixed::from_int(16));
+        if self.enemies[idx].kind.def().knockback_resist < Fixed::ONE {
+            self.enemies[idx].x = nx;
+            self.enemies[idx].y = ny;
+        }
+        let shock_r = Fixed::from_int(75);
+        self.hit_world_prop(nx, ny, shock_r, dmg, true);
+        self.damage_tower_wall(nx, ny, shock_r, dmg, true);
+        self.react_surface_at(nx, ny, ElementStimulus::PhysicalCrit, dmg);
+        self.emit(SimEvent::Explosion {
+            x: nx,
+            y: ny,
+            radius: shock_r,
+        });
+        let splash = dmg * Fixed::HALF;
+        for j in 0..self.enemies.len() {
+            if j != idx
+                && self.enemies[j].alive
+                && dist(nx, ny, self.enemies[j].x, self.enemies[j].y)
+                    <= shock_r + self.enemies[j].radius
+            {
+                self.apply_direct_damage(j, splash, false, None);
+            }
+        }
+    }
+}

@@ -227,4 +227,8 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    /// Dark Closet in 3F/4F Secret Room awakened the current hero's Tainted form!
+    TaintedUnlocked {
+        character: crate::data::CharacterId,
+    },
 }

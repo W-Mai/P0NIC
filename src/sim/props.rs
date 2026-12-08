@@ -33,6 +33,7 @@ pub enum PropKind {
     Shopkeeper = 8,
     GlitchRift = 9,
     ElevatorPortal = 10,
+    TaintedCloset = 11,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -79,6 +80,7 @@ impl Prop {
                     | PropKind::StonePillar
                     | PropKind::VendingShredder
                     | PropKind::Shopkeeper
+                    | PropKind::TaintedCloset
             )
     }
 }
@@ -198,6 +200,7 @@ impl Sim {
             PropKind::GlitchRift | PropKind::ElevatorPortal => {
                 (Fixed::from_int(999), Fixed::from_int(32))
             }
+            PropKind::TaintedCloset => (Fixed::from_int(30), Fixed::from_int(28)),
         };
         *slot = Prop {
             active: true,
@@ -568,6 +571,11 @@ impl Sim {
             PropKind::VendingShredder => {
                 self.reroll_room_pedestals(room_id);
             }
+            PropKind::TaintedCloset => {
+                let ch = self.config.character;
+                self.meta.unlock_tainted(ch);
+                self.emit(SimEvent::TaintedUnlocked { character: ch });
+            }
             _ => {}
         }
         self.emit(SimEvent::PropDestroyed { kind, x, y });
@@ -709,6 +717,14 @@ impl Sim {
                     continue;
                 }
             }
+            // Approaching a 3F/4F Secret Room Dark Closet awakens the hero's Tainted form!
+            if prop.kind == PropKind::TaintedCloset
+                && dist(px, py, prop.x, prop.y) <= pr + prop.radius + Fixed::from_int(28)
+            {
+                self.world_props.props[i].active = false;
+                self.on_prop_destroyed(PropKind::TaintedCloset, prop.x, prop.y, prop.room_id);
+                continue;
+            }
             // Push player cleanly around solid props (or smash them if dash_breach!).
             if prop.blocks_actor() {
                 let d = dist(px, py, prop.x, prop.y);
@@ -734,7 +750,8 @@ impl Sim {
         self.world_props.player_cryo_skate = false;
         self.world_props.player_steam_dodge = false;
         self.world_props.player_iced_americano = false;
-        let flying = self.has_transformation(TransformTag::MemeCat);
+        let flying = self.has_transformation(TransformTag::MemeCat)
+            || self.tainted_kind() == Some(super::tainted::TaintedKind::ZeroMarginIntern);
 
         for pi in 0..MAX_PATCHES {
             if !self.world_props.patches[pi].active {

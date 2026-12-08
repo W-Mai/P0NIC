@@ -21,6 +21,7 @@ pub mod shop;
 pub mod spawner;
 pub mod stats;
 pub mod synergy;
+pub mod tainted;
 pub mod tower;
 pub mod upgrades;
 pub mod weapons;
@@ -62,6 +63,7 @@ pub use synergy::{
     OOM_ABSORB_COUNT, OOM_DISASTER_FUSION_CAP, PLAYER_PROJ_FUSION_CAP, PointerArc, RingEntry,
     SignalKind,
 };
+pub use tainted::{TAINTED_ARCHITECT_ITEM_CAP, TaintedKind, tainted_kind};
 pub use tower::{
     MAX_ROOMS, RoomDef, RoomKind, RunMode, TOWER_CELLS, TOWER_COLS, TOWER_H, TOWER_ROWS,
     TOWER_TILE, TOWER_W, TileKind, TowerState,
@@ -292,6 +294,10 @@ pub struct Sim {
     pub tower: TowerState,
     /// Classic 20-Wave Arena next-wave 3-choice Route Fork state.
     pub route_fork: RouteForkState,
+    /// True when playing the hero's rule-rewriting Tainted (`里世界`) form.
+    pub tainted: bool,
+    pub(crate) tainted_glitch_epoch: u32,
+    pub(crate) tainted_cycle_timer: Fixed,
 }
 
 impl Sim {
@@ -422,6 +428,9 @@ impl Sim {
             world_props: WorldPropsState::default(),
             tower: TowerState::default(),
             route_fork: RouteForkState::default(),
+            tainted: false,
+            tainted_glitch_epoch: 0,
+            tainted_cycle_timer: Fixed::ZERO,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -433,8 +442,18 @@ impl Sim {
 
     /// Create a run explicitly configured for either `RunMode::Classic` or `RunMode::Tower`.
     pub fn new_with_mode(config: RunConfig, mode: RunMode) -> Self {
+        Self::new_with_options(config, mode, false)
+    }
+
+    /// Create a run with explicit `RunMode` and `tainted` (`里世界`) flag.
+    pub fn new_with_options(config: RunConfig, mode: RunMode, tainted: bool) -> Self {
         let mut sim = Self::new(config);
         sim.mode = mode;
+        sim.tainted = tainted;
+        if tainted {
+            sim.recompute_stats();
+            sim.apply_tainted_run_start();
+        }
         if mode == RunMode::Tower {
             sim.enter_tower_floor(1, 0);
         }
@@ -462,6 +481,7 @@ impl Sim {
         self.update_player(dt, input);
         self.update_world_props(dt);
         self.update_tower(dt);
+        self.update_tainted(dt);
         self.update_active(dt);
         self.update_synergy(dt);
         self.meme_tick(dt);
@@ -584,20 +604,41 @@ impl Sim {
         let cdef = self.config.character.def();
         let trait_bonus = cdef.trait_id.bonus();
         let old_max = self.player.max_hp;
+        let architect = self.tainted_kind() == Some(TaintedKind::MinimalistArchitect);
         for i in 0..STAT_COUNT {
             let stat = Stat::ALL[i];
             let mut v = stat.meta().base + cdef.stats[i] + trait_bonus[i] + self.upgrade_bonus[i];
+            let mut item_sum = 0i32;
             for it in &self.items {
                 let tier_idx = (it.tier.saturating_sub(1) as usize).min(3);
                 for spec in it.def.def().effects {
                     if let EffectSpec::StatAdd(s, mods) = spec
                         && *s as usize == i
                     {
-                        v += mods[tier_idx];
+                        item_sum += mods[tier_idx];
                     }
                 }
             }
+            if architect && item_sum > 0 {
+                item_sum = item_sum * 135 / 100;
+            }
+            v += item_sum;
             self.stats.values[i] = clamp_stat(stat, v);
+        }
+        match self.tainted_kind() {
+            Some(TaintedKind::LeverageBroker) => {
+                let tens = i32::from(self.debt.pct / 10);
+                let di = Stat::Damage as usize;
+                let ci = Stat::CritChance as usize;
+                self.stats.values[di] = clamp_stat(Stat::Damage, self.stats.values[di] + tens * 12);
+                self.stats.values[ci] =
+                    clamp_stat(Stat::CritChance, self.stats.values[ci] + tens * 5);
+            }
+            Some(TaintedKind::DarkOverclock) => {
+                let di = Stat::Damage as usize;
+                self.stats.values[di] = clamp_stat(Stat::Damage, self.stats.values[di] + 25);
+            }
+            _ => {}
         }
         // 内卷: attack speed climbs with the wave count.
         if self.has_effect(ItemEffect::Involution) {
@@ -605,7 +646,12 @@ impl Sim {
             let v = self.stats.values[i] + self.wave as i32 * 2;
             self.stats.values[i] = clamp_stat(Stat::AttackSpeed, v);
         }
-        let new_max = Fixed::from_int(self.stat(Stat::MaxHp));
+        let mut new_max = Fixed::from_int(self.stat(Stat::MaxHp));
+        if self.tainted_kind() == Some(TaintedKind::ZeroMarginIntern) {
+            new_max = Fixed::ONE;
+        } else if self.tainted_kind() == Some(TaintedKind::DarkOverclock) {
+            new_max = (new_max * Fixed::from_ratio(85, 100)).max(Fixed::ONE);
+        }
         self.player.max_hp = new_max;
         if new_max > old_max {
             self.player.hp += new_max - old_max;
@@ -674,6 +720,19 @@ impl Sim {
     }
 
     pub(crate) fn grant_item(&mut self, def: ItemId, tier: u8) {
+        if self.tainted_kind() == Some(TaintedKind::MinimalistArchitect)
+            && self.items.len() >= TAINTED_ARCHITECT_ITEM_CAP
+        {
+            if let Some((min_i, min_it)) =
+                self.items.iter().enumerate().min_by_key(|(_, it)| it.tier)
+                && tier > min_it.tier
+            {
+                self.items.swap_remove(min_i);
+            } else {
+                self.player.materials += 15;
+                return;
+            }
+        }
         self.items.push(ItemInst { def, tier });
         self.meta.record_item(def, tier);
         if def.def().effects.contains(&ItemEffect::Revive) {

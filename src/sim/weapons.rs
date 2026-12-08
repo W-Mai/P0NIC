@@ -225,7 +225,16 @@ impl Sim {
     ) {
         let def = id.def();
         let spec = self.compiled_ring[rslot];
-        let base = def.damage[(tier.saturating_sub(1) as usize).min(3)] * spec.dmg_mult;
+        let berserk = self.tainted_kind() == Some(super::tainted::TaintedKind::BerserkMonk);
+        let range = if berserk {
+            range * Fixed::from_ratio(8, 5)
+        } else {
+            range
+        };
+        let mut base = def.damage[(tier.saturating_sub(1) as usize).min(3)] * spec.dmg_mult;
+        if berserk {
+            base = base * Fixed::from_ratio(9, 5);
+        }
         let half_arc = deg_to_rad(def.arc_deg) / 2;
         let (cos, sin) = (Fixed::cos_rad(aim), Fixed::sin_rad(aim));
         let mut any_crit = false;
@@ -307,6 +316,9 @@ impl Sim {
                 px,
                 py,
             );
+            if berserk {
+                self.tainted_melee_bowling(i, px, py, dmg);
+            }
             if spec.flags.contains(AstFlags::COFFEE_SPLASH) {
                 self.emit_ring_signal(rslot, SignalKind::Wet);
             } else if burn > Fixed::ZERO {

@@ -471,6 +471,7 @@ impl Sim {
         self.free_reroll_used = false;
         self.meme_on_wave_start();
         self.apply_active_route_fork_start();
+        self.tainted_wave_or_room_hook();
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true

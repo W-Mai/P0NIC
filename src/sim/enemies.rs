@@ -801,6 +801,12 @@ impl Sim {
                     self.active.charge_kills = 0;
                     self.gain_active_charge(1);
                 }
+                if (elite || def.boss)
+                    && self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker)
+                {
+                    self.player.materials += if def.boss { 60 } else { 20 };
+                    self.reduce_tech_debt(10);
+                }
                 if (elite || def.boss) && self.active.macro_slot.is_none() {
                     let pick = self.rng.below(crate::data::HotfixMacroId::COUNT as u32) as usize;
                     self.active.macro_slot = Some(crate::data::HotfixMacroId::ALL[pick]);

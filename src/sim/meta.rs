@@ -48,6 +48,8 @@ pub struct MetaState {
     pub collectors_slain_total: u32,
     pub max_debt_survived: u8,
     pub oom_fusions_total: u32,
+    /// Codec v5 bitmask of unlocked Tainted Heroes (`1u32 << character as u32`).
+    pub tainted_unlocked: u32,
 }
 
 impl Default for MetaState {
@@ -83,6 +85,7 @@ impl Default for MetaState {
             collectors_slain_total: 0,
             max_debt_survived: 0,
             oom_fusions_total: 0,
+            tainted_unlocked: 0,
         }
     }
 }
@@ -98,6 +101,21 @@ impl MetaState {
 
     pub const fn endings_count(&self) -> u8 {
         self.endings.count_ones() as u8
+    }
+
+    pub const fn has_tainted(&self, character: CharacterId) -> bool {
+        (self.tainted_unlocked & (1u32 << (character as u32))) != 0
+    }
+
+    pub fn unlock_tainted(&mut self, character: CharacterId) -> bool {
+        let bit = 1u32 << (character as u32);
+        let was_locked = (self.tainted_unlocked & bit) == 0;
+        self.tainted_unlocked |= bit;
+        was_locked
+    }
+
+    pub const fn tainted_count(&self) -> u8 {
+        self.tainted_unlocked.count_ones() as u8
     }
 }
 
@@ -448,7 +466,7 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(4u8); // version (4 = Tower/Debt/OOM progression appended)
+        v.push(5u8); // version (5 = tainted_unlocked bitmask appended)
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -505,13 +523,14 @@ impl MetaState {
         v.extend_from_slice(&self.collectors_slain_total.to_le_bytes());
         v.push(self.max_debt_survived);
         v.extend_from_slice(&self.oom_fusions_total.to_le_bytes());
+        v.extend_from_slice(&self.tainted_unlocked.to_le_bytes());
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=4).contains(&ver) {
+        if !(1..=5).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -583,6 +602,9 @@ impl MetaState {
             m.collectors_slain_total = cur.u32()?;
             m.max_debt_survived = cur.u8()?;
             m.oom_fusions_total = cur.u32()?;
+        }
+        if ver >= 5 {
+            m.tainted_unlocked = cur.u32()?;
         }
         Some(m)
     }
@@ -769,6 +791,7 @@ impl Sim {
             .saturating_add(u32::from(self.debt.collectors_defeated));
         if self.phase == Phase::Victory {
             self.meta.max_debt_survived = self.meta.max_debt_survived.max(self.debt.pct);
+            self.meta.unlock_tainted(self.config.character);
         }
         self.meta.oom_fusions_total = self
             .meta

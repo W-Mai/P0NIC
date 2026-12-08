@@ -449,6 +449,27 @@ impl Sim {
                 slot.cd_mult = slot.cd_mult * Fixed::from_ratio(85, 100);
             }
         }
+        // Tainted Hero ring overrides: NullGlitchEntity mutates random glitch AST flags; BerserkMonk gains BREACH_FORCE!
+        match self.tainted_kind() {
+            Some(super::tainted::TaintedKind::NullGlitchEntity) => {
+                for (s, slot) in compiled.iter_mut().enumerate() {
+                    let g = self.tainted_glitch_flags(s);
+                    slot.flags.insert(g);
+                    if g.contains(AstFlags::RECURSE_SPLIT) {
+                        slot.recurse_depth = slot.recurse_depth.max(1);
+                    }
+                    if g.contains(AstFlags::WALL_BOUNCE) {
+                        slot.bounce_left = slot.bounce_left.max(2);
+                    }
+                }
+            }
+            Some(super::tainted::TaintedKind::BerserkMonk) => {
+                for slot in &mut compiled {
+                    slot.flags.insert(AstFlags::BREACH_FORCE);
+                }
+            }
+            _ => {}
+        }
         self.compiled_ring = compiled;
 
         // 4. Recompute 5 Transformation set tag counts across ALL weapons + middlewares + 808 items.

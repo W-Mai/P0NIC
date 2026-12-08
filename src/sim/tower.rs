@@ -390,6 +390,7 @@ impl Sim {
         // Replenish 50% blue Slack Shield on entering a new floor.
         let refill = self.player.max_shield * Fixed::HALF;
         self.add_shield(refill);
+        self.tainted_wave_or_room_hook();
         self.populate_tower_floor_props();
         self.emit(SimEvent::FloorEntered { floor, lap });
     }
@@ -460,6 +461,7 @@ impl Sim {
                 }
                 RoomKind::Secret => {
                     // Hidden room behind WallCracked: free Active Artifact + blue shield server!
+                    // On 3F and 4F, also spawns the Dark Closet that unlocks the active hero's Tainted form!
                     let art = ActiveArtifactId::ALL
                         [self.rng.below(ActiveArtifactId::COUNT as u32) as usize];
                     self.spawn_pedestal(
@@ -477,12 +479,21 @@ impl Sim {
                         cy,
                         room.id,
                     );
-                    self.spawn_prop(
-                        PropKind::LootServerBlue,
-                        cx + Fixed::from_int(90),
-                        cy,
-                        room.id,
-                    );
+                    if floor == 3 || floor == 4 {
+                        self.spawn_prop(
+                            PropKind::TaintedCloset,
+                            cx + Fixed::from_int(90),
+                            cy,
+                            room.id,
+                        );
+                    } else {
+                        self.spawn_prop(
+                            PropKind::LootServerBlue,
+                            cx + Fixed::from_int(90),
+                            cy,
+                            room.id,
+                        );
+                    }
                 }
                 RoomKind::CombatPantry => {
                     self.spawn_prop(
@@ -853,6 +864,7 @@ impl Sim {
                     self.tower.set_room_doors_locked(ri, false);
                     self.gain_active_charge(1);
                     self.player.materials += 18 + i32::from(self.tower.floor) * 6;
+                    self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
                         self.on_tower_boss_cleared();
                     }
