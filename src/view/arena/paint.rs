@@ -3,10 +3,11 @@
 //! size and allocate nothing per frame.
 
 use mirui::prelude::*;
-use mirui::render::command::DrawCommand;
+use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::path::Path;
 use mirui::render::raster::FillRule;
 use mirui::render::scene::Paint;
+use mirui::render::texture::Texture;
 use mirui::types::Transform;
 use mirui::ui::view::PaintCtx;
 
@@ -52,6 +53,24 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             color,
             radius,
             opa: 255,
+        });
+    }
+
+    /// Blit a cached RGBA texture into `area` (`opa: 255`, `radius: 0` for full
+    /// compatibility across software and web-canvas renderers).
+    pub fn blit(&mut self, area: Rect, texture: &Texture<'_>) {
+        if area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
+            return;
+        }
+        self.paint.draw(&DrawCommand::Blit {
+            pos: Point::new(area.x, area.y),
+            size: Point::new(area.w, area.h),
+            transform: self.transform,
+            quad: None,
+            texture,
+            opa: 255,
+            radius: Fixed::ZERO,
+            composite: CompositeMode::SourceOver,
         });
     }
 
