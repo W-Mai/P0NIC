@@ -136,6 +136,38 @@ fn main() {
             enter_arena(&game);
             game.toggle_pause();
         }
+        "stats" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.player.shield = Fixed::from_int(14);
+                g.sim.player.max_shield = Fixed::from_int(24);
+                g.sim.stats.values[p0nic::data::Stat::Damage as usize] = 35;
+                g.sim.stats.values[p0nic::data::Stat::AttackSpeed as usize] = 22;
+                g.sim.stats.values[p0nic::data::Stat::CritChance as usize] = 18;
+                g.sim.stats.values[p0nic::data::Stat::Armor as usize] = 6;
+                g.sim.stats.values[p0nic::data::Stat::Dodge as usize] = 25;
+                g.sim.stats.values[p0nic::data::Stat::Speed as usize] = -8;
+                g.sim.stats.values[p0nic::data::Stat::Luck as usize] = 15;
+                g.sim.items.push(p0nic::sim::ItemInst {
+                    def: p0nic::data::ItemId::Overclock,
+                    tier: 2,
+                });
+                g.sim.items.push(p0nic::sim::ItemInst {
+                    def: p0nic::data::ItemId::BlameShield,
+                    tier: 3,
+                });
+                g.sim.items.push(p0nic::sim::ItemInst {
+                    def: p0nic::data::ItemId::LieFlat,
+                    tier: 2,
+                });
+            });
+            game.toggle_stats();
+            for _ in 0..24 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "results" => {
             enter_arena(&game);
             game.abandon();

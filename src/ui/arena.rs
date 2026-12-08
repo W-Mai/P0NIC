@@ -192,7 +192,6 @@ pub fn arena(game: model!(Game)) -> Entity {
             transform_banner (game.clone())
             wave_feedback (game.clone())
             full_floor_map (game.clone())
-            stats_panel (game.clone())
             levelup (game.clone())
             shop (game.clone())
             pause (game.clone())
@@ -211,32 +210,38 @@ fn hud_top(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween,
             shrink: 0
         ) [IgnoreHitTest] {
-            View (
-                padding: @width {
-                    Padding {
-                        top: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                        right: Dimension::px(pick(width, 6, theme::GAP_MD)),
-                        bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                        left: Dimension::px(pick(width, 6, theme::GAP_MD)),
-                    }
-                },
-                column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
-                align: AlignItems::Center
-            ) [
-                Surface { skin: Skin::Plate, accent: ColorToken::Primary },
-            ] {
+            Column (
+                gap: theme::GAP_SM,
+                align: AlignItems::FlexStart
+            ) [IgnoreHitTest] {
                 View (
-                    position: Position::Absolute,
-                    top: 0,
-                    left: 0,
-                    width: Dimension::FULL,
-                    height: Dimension::FULL,
-                    visible: ${ game.hud().max_hp > 0 && game.hud().hp * 10 < game.hud().max_hp * 3 }
+                    padding: @width {
+                        Padding {
+                            top: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                            right: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                            bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
+                            left: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                        }
+                    },
+                    column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
+                    align: AlignItems::Center
                 ) [
-                    Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 700 },
-                    IgnoreHitTest,
-                ]
-                vitals (game.clone())
+                    Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                ] {
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        visible: ${ game.hud().max_hp > 0 && game.hud().hp * 10 < game.hud().max_hp * 3 }
+                    ) [
+                        Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 700 },
+                        IgnoreHitTest,
+                    ]
+                    vitals (game.clone())
+                }
+                stats_panel (game.clone())
             }
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
@@ -1280,68 +1285,257 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     }
 }
 
+const STATS_OFFENSE: Phrase = Phrase::new("Offense", "输出");
+const STATS_SURVIVAL: Phrase = Phrase::new("Survival", "生存");
+
+const OFFENSE_STATS: [Stat; 7] = [
+    Stat::Damage,
+    Stat::MeleeDamage,
+    Stat::RangedDamage,
+    Stat::AttackSpeed,
+    Stat::CritChance,
+    Stat::Range,
+    Stat::Explosion,
+];
+
+const SURVIVAL_STATS: [Stat; 8] = [
+    Stat::MaxHp,
+    Stat::HpRegen,
+    Stat::LifeSteal,
+    Stat::Armor,
+    Stat::Dodge,
+    Stat::Speed,
+    Stat::Luck,
+    Stat::Harvest,
+];
+
+const COMPACT_STATS: [Stat; 4] = [Stat::MaxHp, Stat::Damage, Stat::AttackSpeed, Stat::Armor];
+
+fn format_stat_value(stat: Stat, value: i32) -> String {
+    let meta = stat.meta();
+    if meta.percent {
+        if meta.min < 0 && value > 0 {
+            format!("+{value}%")
+        } else {
+            format!("{value}%")
+        }
+    } else if stat == Stat::MaxHp {
+        format!("{value}")
+    } else if value > 0 {
+        format!("+{value}")
+    } else {
+        format!("{value}")
+    }
+}
+
+fn stat_value_color(stat: Stat, value: i32) -> ColorToken {
+    let base = stat.meta().base;
+    if stat == Stat::MaxHp {
+        if value > base {
+            ColorToken::Success
+        } else if value < base {
+            ColorToken::Error
+        } else {
+            ColorToken::OnSurface
+        }
+    } else if value > 0 {
+        ColorToken::Success
+    } else if value < 0 {
+        ColorToken::Error
+    } else {
+        ColorToken::OnSurfaceVariant
+    }
+}
+
 #[compose]
 fn stats_panel(game: model!(Game)) -> Entity {
     ui! {
         Column (
             visible: ${ game.stats_panel() },
-            position: Position::Absolute,
-            top: @width { pick(width, 108, 96) },
-            left: HUD_EDGE,
-            width: @width { pick(width, 190, 240) },
+            shrink: 0,
+            width: @width { Dimension::px(pick(width, 196, 304)) },
             padding: @width { pad(width, 6, theme::GAP_MD) },
-            row_gap: @width { pick(width, 2, theme::GAP_XS) },
-            column_gap: @width { pick(width, 2, theme::GAP_XS) }
+            row_gap: @width { pick(width, 4, theme::GAP_SM) },
+            column_gap: @width { pick(width, 4, theme::GAP_SM) },
+            align: AlignItems::Stretch
         ) [
             Surface { skin: Skin::Panel, accent: ColorToken::Primary },
             IgnoreHitTest,
         ] {
-            Text (
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::STATS }
-            )
-            Column (
-                visible: @width { !is_compact(width) },
+            // Header: title + active hero name on left, [Tab] dismiss cap on right.
+            Row (
                 width: Dimension::FULL,
-                row_gap: @width { pick(width, 2, theme::GAP_XS) },
-                column_gap: @width { pick(width, 2, theme::GAP_XS) }
+                gap: theme::GAP_SM,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
             ) {
-                walk ${ Stat::ALL.iter().enumerate() } with entry by entry.0 {
-                    stat_row (game.clone(), *entry.1)
+                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+                        text_color: ColorToken::Primary,
+                        text: ${ i18n::STATS }
+                    )
+                    Text (
+                        visible: @width { !is_compact(width) },
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ i18n::phrase(game.selected_character().def().name) }
+                    )
+                }
+                View (visible: @width { !is_compact(width) }) {
+                    prompt_cap (game.clone(), PROMPT_STATS)
                 }
             }
+            // Hairline separator below header.
+            View (
+                width: Dimension::FULL,
+                height: Dimension::px(1),
+                bg_color: theme::EDGE_SOFT
+            )
+            // Wide desktop layout: balanced 2-column Offense | Survival sheet.
+            Row (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                gap: theme::GAP_SM,
+                align: AlignItems::Stretch
+            ) {
+                Column (
+                    grow: 1,
+                    min_width: 0,
+                    row_gap: 2,
+                    column_gap: 2,
+                    align: AlignItems::Stretch
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ STATS_OFFENSE }
+                    )
+                    walk ${ OFFENSE_STATS.iter().enumerate() } with entry by entry.0 {
+                        stat_row (game.clone(), *entry.1, entry.0)
+                    }
+                }
+                View (
+                    width: Dimension::px(1),
+                    bg_color: theme::EDGE_SOFT
+                )
+                Column (
+                    grow: 1,
+                    min_width: 0,
+                    row_gap: 2,
+                    column_gap: 2,
+                    align: AlignItems::Stretch
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::METER_HP,
+                        text: ${ STATS_SURVIVAL }
+                    )
+                    walk ${ SURVIVAL_STATS.iter().enumerate() } with entry by entry.0 {
+                        stat_row (game.clone(), *entry.1, entry.0)
+                    }
+                }
+            }
+            // Compact layout: 4 core combat attributes.
             Column (
                 visible: @width { is_compact(width) },
                 width: Dimension::FULL,
                 row_gap: 2,
-                column_gap: 2
+                column_gap: 2,
+                align: AlignItems::Stretch
             ) {
-                walk ${ Stat::ALL[..2].iter().enumerate() } with entry by entry.0 {
-                    stat_row (game.clone(), *entry.1)
+                walk ${ COMPACT_STATS.iter().enumerate() } with entry by entry.0 {
+                    stat_row (game.clone(), *entry.1, entry.0)
                 }
+            }
+            // Footer loadout tally on desktop.
+            View (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                height: Dimension::px(1),
+                bg_color: theme::EDGE_SOFT
+            )
+            Row (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                gap: theme::GAP_MD,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Text (
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ format_args!("{} {}/6", i18n::WEAPON.get(), game.weapon_count()) },
+                    capacity: 18
+                )
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::TIER[1],
+                    text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(|g| g.sim.items.len())) },
+                    capacity: 18
+                )
             }
         }
     }
 }
 
 #[compose]
-fn stat_row(game: model!(Game), stat: Stat) -> Entity {
+fn stat_row(game: model!(Game), stat: Stat, row: usize) -> Entity {
     let meta = stat.meta();
+    let striped = row.is_multiple_of(2);
+    if striped {
+        ui! {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                padding: (Dimension::px(5), Dimension::px(2)),
+                border_radius: theme::RADIUS_CHIP,
+                bg_color: ColorToken::SurfaceVariant,
+                align: AlignItems::Center
+            ) [IgnoreHitTest] {
+                stat_row_inner (game.clone(), stat, meta.name)
+            }
+        }
+    } else {
+        ui! {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                padding: (Dimension::px(5), Dimension::px(2)),
+                align: AlignItems::Center
+            ) [IgnoreHitTest] {
+                stat_row_inner (game.clone(), stat, meta.name)
+            }
+        }
+    }
+}
+
+#[compose]
+fn stat_row_inner(game: model!(Game), stat: Stat, name: crate::data::Text) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
             Text (
                 style: CAPTION_START,
                 grow: 1,
+                min_width: 0,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::phrase(meta.name) }
+                text_color: ColorToken::OnSurface,
+                text: ${ i18n::phrase(name) }
             )
             Text (
                 style: LABEL,
                 shrink: 0,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ format_args!("{}", game.stats()[stat as usize]) },
+                text_color: ${ stat_value_color(stat, game.stats()[stat as usize]) },
+                text: ${ format_stat_value(stat, game.stats()[stat as usize]) },
                 capacity: 12
             )
         }
