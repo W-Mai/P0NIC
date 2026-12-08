@@ -173,18 +173,105 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Generate SHA256SUMS & publish release
+      - name: Generate SHA256SUMS, compose rich release notes & publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REL_TAG: ${{ inputs.tag || github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
           cd artifacts
           sha256sum P0NIC-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+          NOTES_FILE="$RUNNER_TEMP/release_notes.md"
+          RAW_BASE="https://raw.githubusercontent.com/${REPO}/${REL_TAG}"
+          DL_BASE="https://github.com/${REPO}/releases/download/${REL_TAG}"
+
+          {
+            echo '<div align="center">'
+            echo ''
+            echo "<a href=\"https://benign.host/P0NIC/\"><img src=\"${RAW_BASE}/docs/assets/release_banner.png\" alt=\"P0NIC ${REL_TAG} Banner\" width=\"100%\" /></a>"
+            echo ''
+            echo "<h3>P0NIC ${REL_TAG} — 公司修罗场生存 · Office Crucible Survivor</h3>"
+            echo ''
+            echo '<p>'
+            echo "  <a href=\"https://benign.host/P0NIC/\"><img src=\"${RAW_BASE}/docs/assets/badge-play-zh.svg\" alt=\"Play in Browser\" height=\"22\" /></a>"
+            echo "  <a href=\"https://github.com/${REPO}/releases/tag/${REL_TAG}\"><img src=\"${RAW_BASE}/docs/assets/badge-releases-zh.svg\" alt=\"Portable Bundles\" height=\"22\" /></a>"
+            echo "  <a href=\"https://github.com/W-Mai/mirui\"><img src=\"${RAW_BASE}/docs/assets/badge-engine.svg\" alt=\"mirui Engine\" height=\"22\" /></a>"
+            echo "  <img src=\"${RAW_BASE}/docs/assets/badge-rust.svg\" alt=\"Rust 2024\" height=\"22\" />"
+            echo '</p>'
+            echo ''
+            echo '</div>'
+            echo ''
+            echo '---'
+            echo ''
+          } > "$NOTES_FILE"
+
+          if [ -f "../docs/releases/${REL_TAG}.md" ]; then
+            cat "../docs/releases/${REL_TAG}.md" >> "$NOTES_FILE"
+            echo '' >> "$NOTES_FILE"
+          fi
+
+          {
+            echo '---'
+            echo ''
+            echo '## 📦 全平台绿色免安装包 · Portable Downloads'
+            echo ''
+            echo '| 平台 · Platform | 架构 · Arch | 下载包 · Package | 运行方式 · Launch |'
+            echo '| :--- | :--- | :--- | :--- |'
+            echo "| 🍎 **macOS** | Apple Silicon (`arm64`) | [`P0NIC-macos-aarch64.app.zip`](${DL_BASE}/P0NIC-macos-aarch64.app.zip) | 解压双击 `P0NIC.app` |"
+            echo "| 🍎 **macOS** | Intel (`x86_64`) | [`P0NIC-macos-x86_64.app.zip`](${DL_BASE}/P0NIC-macos-x86_64.app.zip) | 解压双击 `P0NIC.app` |"
+            echo "| 🪟 **Windows** | `x86_64` | [`P0NIC-windows-x86_64-portable.zip`](${DL_BASE}/P0NIC-windows-x86_64-portable.zip) | 解压运行 `P0NIC.exe` |"
+            echo "| 🐧 **Linux** | `x86_64` | [`P0NIC-linux-x86_64-portable.tar.gz`](${DL_BASE}/P0NIC-linux-x86_64-portable.tar.gz) | 解压运行 `./P0NIC/P0NIC` |"
+            echo "| 🌐 **WebAssembly** | Browser | [`P0NIC-web-wasm.zip`](${DL_BASE}/P0NIC-web-wasm.zip) | 或直接访问 [benign.host/P0NIC](https://benign.host/P0NIC/) |"
+            echo ''
+            echo '> **macOS 首次打开提示「已损坏 / 未验证开发者」**：由于绿色包未做 Apple 付费公证，在终端执行以下一行清除隔离属性并完成本地重签即可打开：'
+            echo '> ```bash'
+            echo '> xattr -cr P0NIC.app && codesign --force --deep --sign - P0NIC.app'
+            echo '> ```'
+            echo ''
+            echo '## 🕹️ 多端统一操作 · Unified Controls'
+            echo ''
+            echo '| 功能 · Action | ⌨️ 键盘 · Keyboard | 🎮 手柄 · Gamepad | 📱 触屏 · Touch |'
+            echo '| :--- | :--- | :--- | :--- |'
+            echo '| 移动 / 导航 · Move / Nav | `WASD` / 方向键 | 左摇杆 / 十字键 | 左半屏浮动虚拟摇杆 |'
+            echo '| 确认 / 开局 · Confirm | `Enter` / `Space` | `A` (South) | 点击按钮 / 卡片 |'
+            echo '| 返回 / 暂停 · Back / Pause | `Esc` / `P` | `B` (East) / `Start` | 顶部暂停按钮 |'
+            echo '| 切换 2D / 3D 视角 · Camera | `V` | `Y` (North) | 右下角视角按钮 |'
+            echo '| 3D 旋转镜头 · Turn Camera | `Q` / `E` | 右摇杆 | 右半屏左右滑动 |'
+            echo '| 商店刷新 / 锁定 · Reroll / Lock | `R` / `L` | `X` / `LB` `RB` | 点击对应按钮 |'
+            echo ''
+          } >> "$NOTES_FILE"
+
+          AUTO_NOTES="$(gh api "repos/${REPO}/releases/generate-notes" -f "tag_name=${REL_TAG}" --jq '.body' 2>/dev/null || true)"
+          if [ -n "$AUTO_NOTES" ]; then
+            {
+              echo '<details>'
+              echo '<summary><strong>📝 完整提交变更记录 · Full Changelog</strong></summary>'
+              echo ''
+              echo "$AUTO_NOTES"
+              echo ''
+              echo '</details>'
+              echo ''
+            } >> "$NOTES_FILE"
+          fi
+
+          {
+            echo '<details>'
+            echo '<summary><strong>🔐 文件校验码 · SHA256SUMS</strong></summary>'
+            echo ''
+            echo '```text'
+            cat SHA256SUMS.txt
+            echo '```'
+            echo ''
+            echo '</details>'
+          } >> "$NOTES_FILE"
+
           if gh release view "$REL_TAG" >/dev/null 2>&1; then
             gh release upload "$REL_TAG" P0NIC-* SHA256SUMS.txt --clobber
+            gh release edit "$REL_TAG" --title "P0NIC ${REL_TAG}" --notes-file "$NOTES_FILE"
           else
             gh release create "$REL_TAG" P0NIC-* SHA256SUMS.txt \
-              --title "P0NIC $REL_TAG" \
-              --generate-notes
+              --title "P0NIC ${REL_TAG}" \
+              --notes-file "$NOTES_FILE"
           fi
