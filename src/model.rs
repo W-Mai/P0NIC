@@ -210,6 +210,7 @@ pub enum ContextPrompt {
         can_nasdaq: bool,
         can_void_404: bool,
     },
+    ShopBench,
 }
 
 /// Plain read-only HUD mirror of the simulation.
@@ -1788,6 +1789,7 @@ impl Game {
                     false
                 }
             }
+            ContextPrompt::ShopBench => self.sim.open_tower_workbench(),
             ContextPrompt::None => false,
         };
         if ok {
@@ -2443,6 +2445,8 @@ impl Game {
                     floor: self.sim.tower.floor,
                     lap: self.sim.tower.lap,
                 }
+            } else if self.sim.near_shop_workbench() {
+                ContextPrompt::ShopBench
             } else {
                 ContextPrompt::None
             }

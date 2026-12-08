@@ -811,7 +811,7 @@ fn next_wave_button(game: model!(Game)) -> Entity {
                     font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                     height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                     text_color: ColorToken::OnPrimary,
-                    text: ${ i18n::NEXT_WAVE }
+                    text: ${ if game.hud().tower_active { i18n::RESUME_FLOOR } else { i18n::NEXT_WAVE } }
                 )
                 View (
                     width: Dimension::px(CAP_SLOT_W),

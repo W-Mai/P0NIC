@@ -157,7 +157,10 @@ if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
 fi
 rm -rf "$work_icon"
 
-cat > "$contents/Info.plist" <<'EOF'
+app_ver="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' "$root/Cargo.toml")"
+app_ver="${app_ver:-0.4.0}"
+
+cat > "$contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -169,9 +172,9 @@ cat > "$contents/Info.plist" <<'EOF'
     <key>CFBundleIdentifier</key>
     <string>host.benign.p0nic</string>
     <key>CFBundleVersion</key>
-    <string>0.1.0</string>
+    <string>${app_ver}</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>${app_ver}</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>

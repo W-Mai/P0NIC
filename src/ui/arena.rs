@@ -1573,6 +1573,7 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_TITLE,
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
+        ContextPrompt::ShopBench => i18n::CTX_BENCH_TITLE,
         ContextPrompt::None => Phrase::new("", ""),
     }
 }
@@ -1594,6 +1595,7 @@ fn context_primary_label(prompt: ContextPrompt) -> String {
             i18n::CTX_RIFT_NASDAQ.get().to_string()
         }
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_VOID.get().to_string(),
+        ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::None => String::new(),
     }
 }
@@ -1606,7 +1608,7 @@ fn context_secondary_label(prompt: ContextPrompt) -> String {
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_DEBT.get().to_string(),
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_LAP.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_VOID.get().to_string(),
-        ContextPrompt::None => String::new(),
+        ContextPrompt::ShopBench | ContextPrompt::None => String::new(),
     }
 }
 
@@ -1619,7 +1621,7 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
             can_nasdaq,
             can_void_404,
         } => can_nasdaq && can_void_404,
-        ContextPrompt::None => false,
+        ContextPrompt::ShopBench | ContextPrompt::None => false,
     }
 }
 

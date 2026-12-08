@@ -521,6 +521,9 @@ pub const CTX_ELEV_TITLE: Phrase = Phrase::new("Floor Elevator", "楼层电梯")
 pub const CTX_ELEV_NEXT: Phrase = Phrase::new("Ascend [G]", "前往上层 [G]");
 pub const CTX_ELEV_CLOCKOUT: Phrase = Phrase::new("Clock Out [G]", "准点下班 [G]");
 pub const CTX_ELEV_LAP: Phrase = Phrase::new("Victory Lap [H]", "二周目轮回 [H]");
+pub const CTX_BENCH_TITLE: Phrase = Phrase::new("Atrium Workbench", "中庭6环重构台");
+pub const CTX_BENCH_OPEN: Phrase = Phrase::new("6-Ring & Shop [G]", "打开6环商店 [G]");
+pub const RESUME_FLOOR: Phrase = Phrase::new("Back to Floor", "返回楼层");
 pub const LOCKDOWN_BADGE: Phrase = Phrase::new("LOCKDOWN", "安保封锁");
 pub const SHOP_DISCOUNT: Phrase = Phrase::new("-30% OFF", "全场7折");
 
