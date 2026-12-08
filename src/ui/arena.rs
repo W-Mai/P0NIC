@@ -59,10 +59,10 @@ use crate::view::models::EntryKind;
 
 /// Vitals and run state share the top edge; the weapon strip takes the bottom.
 const HUD_EDGE: i32 = theme::GAP_MD;
-/// How long the opening wave banner stays up, and its fade ramps.
-const BANNER_MS: u64 = 1400;
-const BANNER_FADE_IN: u64 = 200;
-const BANNER_FADE_OUT: u64 = 300;
+/// How long the opening wave/floor banner stays up, and its fade ramps.
+const BANNER_MS: u64 = 3_800;
+const BANNER_FADE_IN: u64 = 220;
+const BANNER_FADE_OUT: u64 = 450;
 /// The boss portrait's edge, and the card slot whose stage it borrows: the
 /// last one, which no card screen uses while a fight is on.
 const PORTRAIT: i32 = 32;
@@ -1453,6 +1453,82 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     stat_row (game.clone(), *entry.1, entry.0)
                 }
             }
+            // Set Combos & 3-Piece Transformation Inspector (always inspectable via [Tab]).
+            View (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                height: Dimension::px(1),
+                bg_color: theme::EDGE_SOFT
+            )
+            Column (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                row_gap: theme::GAP_XS,
+                column_gap: theme::GAP_XS,
+                align: AlignItems::Stretch
+            ) {
+                Text (
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ i18n::COMBO_SECTION }
+                )
+                Row (
+                    width: Dimension::FULL,
+                    gap: 2,
+                    align: AlignItems::Center
+                ) {
+                    walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
+                        combo_tag_pill (game.clone(), *entry.1)
+                    }
+                }
+                walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
+                    active_combo_row (game.clone(), *entry.1)
+                }
+                Row (
+                    visible: ${ game.hud().ring_closed_loop },
+                    width: Dimension::FULL,
+                    padding: (Dimension::px(6), Dimension::px(2)),
+                    border_radius: theme::RADIUS_CHIP,
+                    bg_color: theme::CARD_SELECTED,
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        grow: 1,
+                        min_width: 0,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ i18n::COMBO_CLOSED_LOOP }
+                    )
+                }
+                Row (
+                    visible: ${ game.hud().oom_disaster_resonance },
+                    width: Dimension::FULL,
+                    padding: (Dimension::px(6), Dimension::px(2)),
+                    border_radius: theme::RADIUS_CHIP,
+                    bg_color: ColorToken::SurfaceVariant,
+                    align: AlignItems::Center
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        grow: 1,
+                        min_width: 0,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::TIER[2],
+                        text: ${ i18n::COMBO_OOM_RESONANCE }
+                    )
+                }
+                Text (
+                    visible: ${ game.hud().transformations == 0
+                        && !game.hud().ring_closed_loop
+                        && !game.hud().oom_disaster_resonance },
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::COMBO_HINT }
+                )
+            }
             // Footer loadout tally on desktop.
             View (
                 visible: @width { !is_compact(width) },
@@ -1482,6 +1558,92 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     capacity: 18
                 )
             }
+        }
+    }
+}
+
+#[compose]
+fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
+    let idx = tag as usize;
+    let bit = tag.bit();
+    let short = i18n::phrase(tag.def().short);
+    ui! {
+        Row (
+            grow: 1,
+            min_width: 0,
+            padding: (Dimension::px(2), Dimension::px(2)),
+            border_radius: theme::RADIUS_CHIP,
+            border_width: 1,
+            border_color: ${
+                let hud = game.hud();
+                if (hud.transformations & bit) != 0 {
+                    theme::COIN
+                } else if hud.tag_counts[idx] > 0 {
+                    theme::TIER[1]
+                } else {
+                    theme::EDGE_SOFT
+                }
+            },
+            bg_color: ${
+                if (game.hud().transformations & bit) != 0 {
+                    theme::CARD_SELECTED
+                } else {
+                    ColorToken::SurfaceVariant
+                }
+            },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [IgnoreHitTest] {
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    let hud = game.hud();
+                    if (hud.transformations & bit) != 0 {
+                        theme::COIN
+                    } else if hud.tag_counts[idx] > 0 {
+                        theme::TIER[1]
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ format_args!("{}{}/3", short.get(), game.hud().tag_counts[idx].min(3)) },
+                capacity: 12
+            )
+        }
+    }
+}
+
+#[compose]
+fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
+    let bit = tag.bit();
+    let (name, desc) = transform_meta(tag);
+    ui! {
+        Column (
+            visible: ${ (game.hud().transformations & bit) != 0 },
+            width: Dimension::FULL,
+            padding: (Dimension::px(6), Dimension::px(3)),
+            row_gap: 1,
+            column_gap: 1,
+            border_radius: theme::RADIUS_CHIP,
+            border_width: 1,
+            border_color: theme::COIN,
+            bg_color: theme::CARD_SELECTED,
+            align: AlignItems::Stretch
+        ) [IgnoreHitTest] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: theme::COIN,
+                text: ${ name }
+            )
+            Text (
+                style: CAPTION_START,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurface,
+                text: ${ desc }
+            )
         }
     }
 }
@@ -1976,7 +2138,7 @@ fn context_hover_card(game: model!(Game)) -> Entity {
     }
 }
 
-const TRANSFORM_BANNER_MS: u64 = 2_600;
+const TRANSFORM_BANNER_MS: u64 = 5_200;
 
 fn transform_meta(tag: TransformTag) -> (Phrase, Phrase) {
     match tag {
@@ -1988,11 +2150,11 @@ fn transform_meta(tag: TransformTag) -> (Phrase, Phrase) {
     }
 }
 
-/// Non-blocking 2.6s golden celebration banner when any 3-Piece Voxel Transformation unlocks.
+/// Non-blocking 5.2s golden celebration banner when any 3-Piece Voxel Transformation unlocks.
 #[compose]
 fn transform_banner(game: model!(Game)) -> Entity {
     ui! {
-        View (
+        Column (
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -2001,7 +2163,7 @@ fn transform_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 118)),
+                top: Dimension::px(pick(width, 64, 156)),
                 right: Dimension::px(12),
                 bottom: Dimension::px(0),
                 left: Dimension::px(12),
@@ -2047,6 +2209,13 @@ fn transform_banner(game: model!(Game)) -> Entity {
                             .map(|t| transform_meta(t).1)
                             .unwrap_or(i18n::XFORM_CAT_DESC)
                     }
+                )
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ i18n::XFORM_INSPECT_HINT }
                 )
             }
         }

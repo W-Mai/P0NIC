@@ -161,6 +161,12 @@ fn main() {
                     def: p0nic::data::ItemId::LieFlat,
                     tier: 2,
                 });
+                g.sim.tag_counts[p0nic::data::TransformTag::AiCode as usize] = 3;
+                g.sim.tag_counts[p0nic::data::TransformTag::MemeCat as usize] = 2;
+                g.sim.tag_counts[p0nic::data::TransformTag::HardwareOps as usize] = 1;
+                g.sim.transformations |= p0nic::data::TransformTag::AiCode.bit();
+                g.sim.ring_closed_loop = true;
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
             });
             game.toggle_stats();
             for _ in 0..24 {

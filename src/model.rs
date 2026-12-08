@@ -230,6 +230,8 @@ pub struct HudView {
     pub aim_manual: bool,
     pub ring_closed_loop: bool,
     pub transformations: u8,
+    pub tag_counts: [u8; TransformTag::COUNT],
+    pub oom_disaster_resonance: bool,
     pub oom_fusions: u32,
     pub refactor_cost: i32,
     pub refactor_merge_ready: bool,
@@ -280,6 +282,8 @@ impl Default for HudView {
             aim_manual: false,
             ring_closed_loop: false,
             transformations: 0,
+            tag_counts: [0; TransformTag::COUNT],
+            oom_disaster_resonance: false,
             oom_fusions: 0,
             refactor_cost: 30,
             refactor_merge_ready: false,
@@ -709,7 +713,7 @@ impl Game {
             {
                 self.boss_warned_wave = self.sim.wave;
                 self.cine_target = Some([hx, hy]);
-                self.start_cine(Cine::BossWarn { boss }, 1_150);
+                self.start_cine(Cine::BossWarn { boss }, 2_200);
             }
             self.sim.cinematic = self.blocks_sim_cine();
             self.sync_cine_camera();
@@ -793,13 +797,13 @@ impl Game {
             // never duplicate or stomp each other.
             if let Some((kind, x, y)) = trig_death {
                 self.cine_target = Some([x, y]);
-                self.start_cine(Cine::BossDeath { boss: kind }, 1_350);
+                self.start_cine(Cine::BossDeath { boss: kind }, 2_600);
             } else if let Some(kind) = trig_intro {
                 self.cine_target = None;
-                let major = matches!(self.sim.wave, 5 | 10 | 15 | 20);
+                let major = self.sim.tower.active || matches!(self.sim.wave, 5 | 10 | 15 | 20);
                 self.start_cine(
                     Cine::BossIntro { boss: kind, major },
-                    if major { 2_400 } else { 1_500 },
+                    if major { 3_800 } else { 2_800 },
                 );
             } else if let Some((kind, phase)) = trig_phase {
                 // `SimEvent::BossPhase` uses 0-based phase (1 = Phase 2, 2 = Phase 3);
@@ -810,7 +814,7 @@ impl Game {
                         boss: kind,
                         phase: beat_phase,
                     },
-                    600,
+                    2_200,
                 );
                 if let Some([bx, by]) = self.cine_focus() {
                     self.fx
@@ -1607,7 +1611,7 @@ impl Game {
         if self.autoplay != Autoplay::All {
             self.cine = Cine::StoryBeat { act: 1 };
             self.cine_ms = 0;
-            self.cine_len_ms = 3_800;
+            self.cine_len_ms = 5_500;
         }
         self.refresh();
     }
@@ -2475,6 +2479,8 @@ impl Game {
             aim_manual: self.sim.active.aim_mode == AimMode::Manual,
             ring_closed_loop: self.sim.ring_closed_loop,
             transformations: self.sim.transformations,
+            tag_counts: self.sim.tag_counts,
+            oom_disaster_resonance: self.sim.has_oom_disaster_resonance(),
             oom_fusions: self.sim.oom_fusions_count,
             refactor_cost: self.sim.refactor_debt_cost(),
             refactor_merge_ready: self.sim.refactor_merge_ready(),

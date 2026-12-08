@@ -10,7 +10,7 @@ use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
-use crate::data::{MiddlewareScope, weapon_transform_tag};
+use crate::data::{MiddlewareScope, TransformTag, weapon_transform_tag};
 use crate::i18n;
 use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
 use crate::theme;
@@ -189,6 +189,16 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                             text: ${ i18n::CLOSED_LOOP }
                         )
                     }
+                    // Live 3-Piece Set Combo progress pills right inside the Shop 6-Ring bar!
+                    Row (
+                        visible: @width { !is_compact(width) },
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Center
+                    ) {
+                        walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
+                            shop_combo_pill (game.clone(), *entry.1)
+                        }
+                    }
                 }
                 Row (gap: theme::GAP_XS, align: AlignItems::Center) {
                     View (
@@ -310,6 +320,50 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                     text: ${ selected_desc_phrase(&game) }
                 )
             }
+        }
+    }
+}
+
+#[compose]
+fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
+    let idx = tag as usize;
+    let bit = tag.bit();
+    let short = i18n::phrase(tag.def().short);
+    ui! {
+        Row (
+            visible: ${ game.hud().tag_counts[idx] > 0 || (game.hud().transformations & bit) != 0 },
+            padding: (Dimension::px(5), Dimension::px(2)),
+            border_radius: theme::RADIUS_CHIP,
+            border_width: 1,
+            border_color: ${
+                if (game.hud().transformations & bit) != 0 {
+                    theme::COIN
+                } else {
+                    theme::EDGE
+                }
+            },
+            bg_color: ${
+                if (game.hud().transformations & bit) != 0 {
+                    theme::CARD_SELECTED
+                } else {
+                    ColorToken::SurfaceVariant
+                }
+            },
+            align: AlignItems::Center
+        ) [IgnoreHitTest] {
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if (game.hud().transformations & bit) != 0 {
+                        theme::COIN
+                    } else {
+                        theme::TIER[1]
+                    }
+                },
+                text: ${ format_args!("{} {}/3", short.get(), game.hud().tag_counts[idx].min(3)) },
+                capacity: 14
+            )
         }
     }
 }

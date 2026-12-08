@@ -54,7 +54,7 @@ const fn grid_h(rows: i32, card: i32, gap: i32) -> i32 {
     rows * card + gap * (rows - 1)
 }
 /// How long the unlock banner stays up.
-const BANNER_MS: u64 = 2_600;
+const BANNER_MS: u64 = 4_500;
 
 const ACHIEVEMENTS_TITLE: Phrase = Phrase::new("Achievements", "成就");
 const UNLOCKED: Phrase = Phrase::new("Achievement unlocked", "成就达成");

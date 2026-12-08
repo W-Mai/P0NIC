@@ -554,6 +554,23 @@ pub const XFORM_REAPER_DESC: Phrase = Phrase::new(
     "+8% Damage per 50 coins + -25% Debt accrual",
     "每50摸鱼币+8%伤害 + 挂账技术债涨幅-25%",
 );
+pub const COMBO_SECTION: Phrase = Phrase::new("Set Combos", "套装组合");
+pub const COMBO_HINT: Phrase = Phrase::new(
+    "Collect 3 matching Weapons/Plugins/Items to unlock",
+    "同系武器/插件/道具集满3件激活蜕变",
+);
+pub const XFORM_INSPECT_HINT: Phrase = Phrase::new(
+    "Press [Tab] anytime to inspect combos",
+    "按 [Tab] 随时查看已激活套装",
+);
+pub const COMBO_CLOSED_LOOP: Phrase = Phrase::new(
+    "6-Ring Closed Loop: All ring slot CD -15%",
+    "6环闭环：全环武器冷却 -15%",
+);
+pub const COMBO_OOM_RESONANCE: Phrase = Phrase::new(
+    "OOM Resonance: Supernova fusion drops to 160",
+    "OOM 共鸣：超新星融合降为 160",
+);
 
 // Hidden endgame floors & secret bosses (5F Nasdaq Bell Tower / 404 Undefined Void).
 pub const NASDAQ_BEHEMOTH: Phrase = Phrase::new("Valuation Behemoth", "估值泡沫巨兽");

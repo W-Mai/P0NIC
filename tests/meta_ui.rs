@@ -22,8 +22,8 @@ type Flush = fn(&[u8], PhysicalRect);
 const FLUSH: Flush = |_buf, _area| {};
 
 const STEP_MS: u64 = 33;
-/// The banner stays up for 2.6 s; step well past it before asserting it fell.
-const BANNER_GONE_TICKS: u32 = 100;
+/// The banner stays up for 4.5 s; step well past it before asserting it fell.
+const BANNER_GONE_TICKS: u32 = 150;
 
 fn key_event(key: PhysicalKey, pressed: bool) -> InputEvent {
     InputEvent::Key {
@@ -219,7 +219,7 @@ fn banner_rises_on_unlock_and_falls_again() {
     for _ in 0..BANNER_GONE_TICKS {
         tick(&mut app);
     }
-    assert_eq!(banner_showing(), None, "the banner comes down after 2.6 s");
+    assert_eq!(banner_showing(), None, "the banner comes down after 4.5 s");
 }
 
 #[test]
