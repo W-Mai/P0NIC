@@ -20,6 +20,7 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 use crate::audio;
 use crate::data::CharacterId;
 use crate::i18n::{self, Lang};
+use crate::input::InputMode;
 use crate::model::{Game, Screen};
 use crate::save::Save;
 use crate::theme;
@@ -28,8 +29,9 @@ use crate::ui::live::{Glint, Pulse};
 use crate::ui::settings::{settings_entry, settings_key, settings_ui};
 use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, LABEL, SUBTITLE, TITLE, gap, is_compact, key_cap,
-    key_cap_on_primary, line_box, pad, pick, ratio,
+    CAPTION, CAPTION_START, FIGURE, LABEL, PROMPT_ACHIEVEMENTS, PROMPT_CODEX, PROMPT_CONFIRM,
+    PromptKind, SUBTITLE, TITLE, gap, is_compact, line_box, pad, pick, prompt_cap,
+    prompt_cap_on_primary, ratio,
 };
 use crate::view::menu::menu_stage;
 
@@ -63,11 +65,9 @@ const SEGMENT_GAP: i32 = 3;
 /// Room above the logo's letters for their wave and hop, in pixels.
 const LOGO_HEADROOM: i32 = 8;
 
-/// The two collection screens the title opens, and the key that opens each.
+/// The two collection screens the title opens.
 const CODEX_ENTRY: Phrase = Phrase::new("Codex", "图鉴");
 const ACHIEVEMENTS_ENTRY: Phrase = Phrase::new("Achievements", "成就");
-const CODEX_KEY: &str = "C";
-const ACHIEVEMENTS_KEY: &str = "A";
 
 const LOGO: [&str; 5] = ["P", "0", "N", "I", "C"];
 /// Index of the warning glyph that replaces the `A`/`0` in `PANIC`.
@@ -353,13 +353,13 @@ fn hero(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) {
-                        key_cap_on_primary ("Enter")
+                        prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                     }
                 }
             }
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-                meta_entry (game.clone(), false, CODEX_ENTRY, CODEX_KEY)
-                meta_entry (game.clone(), true, ACHIEVEMENTS_ENTRY, ACHIEVEMENTS_KEY)
+                meta_entry (game.clone(), false, CODEX_ENTRY, PROMPT_CODEX, 1)
+                meta_entry (game.clone(), true, ACHIEVEMENTS_ENTRY, PROMPT_ACHIEVEMENTS, 2)
                 settings_entry (game.clone())
             }
         }
@@ -389,12 +389,18 @@ pub fn title_key(key: &Key) -> bool {
     true
 }
 
-/// One collection entry: a quiet plate with the key that opens it.
+/// One collection entry: a quiet plate with the adaptive prompt that opens it.
 #[compose]
-fn meta_entry(game: model!(Game), achievements: bool, label: Phrase, key: &'static str) -> Entity {
+fn meta_entry(
+    game: model!(Game),
+    achievements: bool,
+    label: Phrase,
+    prompt: PromptKind,
+    focus_slot: u8,
+) -> Entity {
     ui! {
         View (
-            height: Dimension::px(24),
+            height: Dimension::px(28),
             padding: (Dimension::px(10), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
@@ -406,13 +412,24 @@ fn meta_entry(game: model!(Game), achievements: bool, label: Phrase, key: &'stat
             audio::queue_ui(&game, audio::UI_MOVE);
             meta_ui().update(|state| state.show(achievements));
         } {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                IgnoreHitTest,
+            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ label }
             )
-            key_cap (key)
+            prompt_cap (game.clone(), prompt)
         }
     }
 }

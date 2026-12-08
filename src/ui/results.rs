@@ -14,14 +14,15 @@ use mirui_sprite_stack::{Resolution, StackViewport};
 
 use crate::audio;
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen, fixed};
 use crate::sim::{UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, DIM, FIGURE, LABEL, TITLE, control_height, gap, is_compact, key_cap,
-    key_cap_on_primary, line_box, pad, pick,
+    CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap,
+    is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
 };
 use crate::view::arena::stage::{PortraitPlate, portrait_camera, portrait_stage};
 use crate::view::menu::{
@@ -268,7 +269,7 @@ fn panel(game: model!(Game)) -> Entity {
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center
                             ) {
-                                key_cap_on_primary ("Enter")
+                                prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                             }
                         }
                     }
@@ -281,6 +282,17 @@ fn panel(game: model!(Game)) -> Entity {
                         Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.back_to_title(); } {
+                        View (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            visible: ${ game.focus_index() == 1 && game.input_mode() != InputMode::Touch }
+                        ) [
+                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                            IgnoreHitTest,
+                        ]
                         Row (gap: theme::GAP_XS, align: AlignItems::Center) {
                             Text (
                                 style: LABEL,
@@ -288,7 +300,7 @@ fn panel(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_BODY)),
                                 text: ${ i18n::TO_TITLE }
                             )
-                            key_cap ("Esc")
+                            prompt_cap (game.clone(), PROMPT_BACK)
                         }
                     }
                 }

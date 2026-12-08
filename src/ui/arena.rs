@@ -18,6 +18,7 @@ use mirui::ui::widgets::{
 
 use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat};
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Cine, Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
@@ -26,9 +27,11 @@ use crate::ui::live::{Glint, Pulse};
 use crate::ui::pause::pause;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
+use crate::ui::touch_hud::virtual_joystick;
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, TITLE, is_compact, key_cap, line_box,
-    pad, pick, ratio, tier_pips,
+    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_CAMERA, PROMPT_PAUSE,
+    PROMPT_STATS, PromptKind, TITLE, is_compact, line_box, pad, pick, prompt_cap, prompt_text,
+    ratio, tier_pips,
 };
 use crate::view::arena::layers;
 use crate::view::arena::paint::ArenaPainter;
@@ -134,6 +137,7 @@ pub fn arena(game: model!(Game)) -> Entity {
                 hud_bottom (game.clone())
             }
             boss_arrow (game.clone())
+            virtual_joystick (game.clone())
             wave_banner (game.clone())
             wave_feedback (game.clone())
             stats_panel (game.clone())
@@ -175,14 +179,58 @@ fn hud_top(game: model!(Game)) -> Entity {
                 ]
                 vitals (game.clone())
             }
-            View (
-                padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-                gap: theme::GAP_LG,
-                align: AlignItems::Center
-            ) [
-                Surface { skin: Skin::Plate, accent: ColorToken::Primary },
-            ] {
-                run_state (game.clone())
+            Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
+                View (
+                    padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
+                    gap: theme::GAP_LG,
+                    align: AlignItems::Center
+                ) [
+                    Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                ] {
+                    run_state (game.clone())
+                }
+                Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
+                    View (
+                        height: @width { pick(width, 24, 28) },
+                        padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.toggle_pause(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::PAUSE }
+                        )
+                        View (visible: @width { !is_compact(width) }) {
+                            prompt_cap (game.clone(), PROMPT_PAUSE)
+                        }
+                    }
+                    View (
+                        height: @width { pick(width, 24, 28) },
+                        padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.toggle_stats(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::STATS }
+                        )
+                        View (visible: @width { !is_compact(width) }) {
+                            prompt_cap (game.clone(), PROMPT_STATS)
+                        }
+                    }
+                }
             }
         }
     }
@@ -720,14 +768,15 @@ fn camera_toggle(game: model!(Game)) -> Entity {
         Row (gap: theme::GAP_XS, align: AlignItems::Center) {
             View (visible: @width { !is_compact(width) }) {
                 Text (
-                    visible: ${ { let _ = game.revision(); game.read(|g| g.fx.rig.third_person) } },
+                    visible: ${ { let _ = game.revision(); game.input_mode() != InputMode::Touch && game.read(|g| g.fx.rig.third_person) } },
                     style: CAPTION,
-                    text: "Q / E",
+                    text: ${ prompt_text(game.input_mode(), PromptKind::Turn) },
+                    capacity: 8,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION))
                 ) [IgnoreHitTest]
             }
             View (
-                height: @width { pick(width, 22, 26) },
+                height: @width { pick(width, 24, 28) },
                 padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
@@ -744,7 +793,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 )
             }
             View (visible: @width { !is_compact(width) }) {
-                key_cap ("V")
+                prompt_cap (game.clone(), PROMPT_CAMERA)
             }
         }
     }
@@ -1109,7 +1158,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: @width { pick(width, 70, 92) },
+            top: @width { pick(width, 66, 98) },
             left: 0,
             width: Dimension::FULL,
             padding: (Dimension::px(HUD_EDGE), Dimension::px(0)),
@@ -1118,7 +1167,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
             column_gap: 2,
             visible: ${ game.hud().phase == Phase::Arena }
         ) [IgnoreHitTest] {
-            View (width: @width { pick(width, 96, 132) }) {
+            View (width: @width { pick(width, 136, 268) }) {
                 ProgressBar (
                     style: METER_BAR,
                     height: Dimension::px(theme::METER_H_THIN),

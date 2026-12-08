@@ -18,9 +18,9 @@ use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, TITLE, card_width, character_mod, gap,
-    grid_height, is_compact, key_cap, key_cap_on_primary, line_box, pad, pick, rgb, swatch,
-    title_size,
+    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, PROMPT_BACK, PROMPT_CONFIRM, TITLE,
+    card_width, character_mod, gap, grid_height, is_compact, line_box, pad, pick, prompt_cap,
+    prompt_cap_on_primary, rgb, swatch, title_size,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
 use crate::view::models::EntryKind;
@@ -705,7 +705,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) {
-                        key_cap ("Esc")
+                        prompt_cap (game.clone(), PROMPT_BACK)
                     }
                 }
             }
@@ -732,7 +732,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) {
-                        key_cap_on_primary ("Enter")
+                        prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                     }
                 }
             }

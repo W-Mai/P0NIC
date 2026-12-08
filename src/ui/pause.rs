@@ -8,14 +8,17 @@ use mirui::ui::IgnoreHitTest;
 use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
 
+use crate::audio;
 use crate::i18n::{self, Lang};
+use crate::input::InputMode;
 use crate::model::{Game, Screen};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
+use crate::ui::settings::settings_ui;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    DIM, LABEL, TITLE, control_height, gap, is_compact, key_cap_on_primary, key_hint, line_box,
-    pad, pick, title_size,
+    DIM, LABEL, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap, is_compact, line_box, pad,
+    pick, prompt_cap, prompt_cap_on_primary, title_size,
 };
 
 /// Width of the language switch's segments, and the gap between them.
@@ -28,7 +31,7 @@ const ACTION_W: i32 = 200;
 pub fn pause(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.screen() == Screen::Arena && game.paused() },
+            visible: ${ game.screen() == Screen::Arena && game.paused() && !settings_ui().get().open },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -41,8 +44,8 @@ pub fn pause(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(360)) },
-                padding: @width { pad(width, 8, 20) },
+                width: @width { pick(width, Dimension::FULL, Dimension::px(380)) },
+                padding: @width { pad(width, 8, 22) },
                 row_gap: @width { gap(width, 4, 12) },
                 column_gap: @width { gap(width, 4, 12) },
                 align: AlignItems::Center
@@ -83,7 +86,7 @@ pub fn pause(game: model!(Game)) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) {
-                            key_cap_on_primary ("Esc")
+                            prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                         }
                     }
                 }
@@ -95,7 +98,49 @@ pub fn pause(game: model!(Game)) -> Entity {
                 ) [
                     Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                     InteractionFeedback,
+                ] on Tap {
+                    audio::queue_ui(&game, audio::UI_MOVE);
+                    game.set_focus_index(0);
+                    settings_ui().update(|s| s.open = true);
+                } {
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        visible: ${ game.focus_index() == 1 && game.input_mode() != InputMode::Touch }
+                    ) [
+                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text: ${ i18n::SETTINGS }
+                    )
+                }
+                View (
+                    width: Dimension::px(ACTION_W),
+                    height: @width { control_height(width) },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                    InteractionFeedback,
                 ] on Tap { game.abandon(); } {
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        visible: ${ game.focus_index() == 2 && game.input_mode() != InputMode::Touch }
+                    ) [
+                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: LABEL,
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
@@ -104,11 +149,22 @@ pub fn pause(game: model!(Game)) -> Entity {
                     )
                 }
                 language_switch (game.clone())
-                Row (
-                    justify: JustifyContent::Center,
-                    visible: @width { !is_compact(width) }
-                ) [IgnoreHitTest] {
-                    key_hint ("Esc", ${ i18n::RESUME })
+                View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+                    Row (
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        visible: ${ game.input_mode() != InputMode::Touch }
+                    ) [IgnoreHitTest] {
+                        prompt_cap (game.clone(), PROMPT_BACK)
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::RESUME }
+                        )
+                    }
                 }
             }
         }

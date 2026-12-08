@@ -8,20 +8,21 @@
 //! can push the panel wider or taller than planned.
 
 use mirui::prelude::*;
-use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TITLE,
-    card_width, digit_cap, digit_hint, gap, is_compact, key_cap_on_primary, line_box, offer_grant,
-    offer_grant_stat, offer_grant_value, offer_note, offer_phrase, offer_tier, pad, pick,
-    tier_pips, title_size,
+    CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM, PROMPT_REROLL, SECTION_LABEL,
+    STAT_LABEL, STAT_VALUE, TITLE, card_width, digit_cap, digit_hint, gap, is_compact, line_box,
+    offer_grant, offer_grant_stat, offer_grant_value, offer_note, offer_phrase, offer_tier, pad,
+    pick, prompt_cap, prompt_cap_on_primary, tier_pips, title_size,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
 use crate::view::models::EntryKind;
@@ -249,8 +250,13 @@ pub fn shop(game: model!(Game)) -> Entity {
                         purse (game.clone())
                     }
                     reroll_button (game.clone())
-                    Row (align: AlignItems::Center, visible: @width { !is_compact(width) }) {
-                        digit_hint (${ i18n::BUY })
+                    View (visible: @width { !is_compact(width) }) {
+                        Row (
+                            align: AlignItems::Center,
+                            visible: ${ game.input_mode() == InputMode::Keyboard }
+                        ) {
+                            digit_hint (${ i18n::BUY })
+                        }
                     }
                     next_wave_button (game.clone())
                 }
@@ -350,6 +356,17 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
             ] {
                 offer_body (game.clone(), index)
             }
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                IgnoreHitTest,
+            ]
             // The skins above paint over earlier children, so the model slots
             // come last and sit on top of whichever variant is showing.
             card_model_wide (
@@ -671,6 +688,17 @@ fn reroll_button(game: model!(Game)) -> Entity {
             height: @width { Dimension::px(pick(width, FOOT_H_COMPACT, theme::CONTROL_H)) }
         ) {
             View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == 4 && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                IgnoreHitTest,
+            ]
+            View (
                 visible: ${ game.hud().materials >= game.reroll_cost() },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
@@ -718,6 +746,9 @@ fn reroll_label(game: model!(Game)) -> Entity {
                 text: ${ format_args!("{}", game.reroll_cost()) },
                 capacity: 12
             )
+            View (visible: @width { !is_compact(width) }) {
+                prompt_cap (game.clone(), PROMPT_REROLL)
+            }
         }
     }
 }
@@ -755,7 +786,7 @@ fn next_wave_button(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) {
-                    key_cap_on_primary ("Enter")
+                    prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                 }
             }
         }

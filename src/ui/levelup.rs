@@ -12,10 +12,11 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::Stat;
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::Phase;
 use crate::theme;
-use crate::ui::live::Glint;
+use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, STAT_LABEL, STAT_VALUE, TITLE, card_width,
@@ -145,13 +146,14 @@ pub fn levelup(game: model!(Game)) -> Entity {
                         choice_card (game.clone(), index)
                     }
                 }
-                Row (
-                    width: Dimension::FULL,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center,
-                    visible: @width { !is_compact(width) }
-                ) {
-                    digit_hint (${ i18n::CHOOSE_UPGRADE })
+                View (width: Dimension::FULL, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
+                    Row (
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        visible: ${ game.input_mode() == InputMode::Keyboard }
+                    ) {
+                        digit_hint (${ i18n::CHOOSE_UPGRADE })
+                    }
                 }
             }
         }
@@ -217,6 +219,18 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
             ] on Tap { game.choose_upgrade(index); } {
                 choice_body (game.clone(), index)
             }
+            // Keyboard / gamepad focus halo around the highlighted upgrade card.
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                IgnoreHitTest,
+            ]
             // The skins above paint over earlier children, so the model slots
             // come last and sit on top of whichever variant is showing.
             card_model_wide (
