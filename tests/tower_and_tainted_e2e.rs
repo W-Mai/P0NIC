@@ -1,0 +1,596 @@
+//! Deep automated end-to-end playthrough tests for Tower of Crunch (1F..4F +
+//! 5F Nasdaq + 404 Void), all 5 Tainted Heroes, Atrium Workbench / 6-Ring /
+//! Unsafe Cast, and anti-softlock physics invariants.
+
+use mirui::core::model::ModelHandle;
+use mirui::core::time::mock;
+use mirui::prelude::*;
+use mirui::surface::framebuf::FramebufSurface;
+use mirui::types::{Fixed, PhysicalRect};
+use p0nic::data::{ActiveArtifactId, CharacterId, HotfixMacroId, ItemId, MiddlewareId, WeaponId};
+use p0nic::install;
+use p0nic::model::{ContextPrompt, Screen};
+use p0nic::sim::props::PropKind;
+use p0nic::sim::tower::{RoomKind, RunMode, TOWER_TILE, TileKind, TowerState};
+use p0nic::sim::{FIXED_DT, Hazard, HazardKind, MoveInput, OfferKind, Phase, RunConfig, Sim};
+
+type Flush = fn(&[u8], PhysicalRect);
+const FLUSH: Flush = |_buf, _area| {};
+
+fn zero_input() -> MoveInput {
+    MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    }
+}
+
+/// Grant a weapon or item via a real free 3D pedestal pickup right under the player.
+fn pickup_offer(sim: &mut Sim, kind: OfferKind) {
+    let (px, py) = (sim.player.x, sim.player.y);
+    assert!(sim.spawn_pedestal(kind, px, py, 0, 0, false, false));
+    assert!(sim.interact_nearest_pedestal(false));
+}
+
+fn steer_toward(px: Fixed, py: Fixed, tx: Fixed, ty: Fixed) -> MoveInput {
+    let dx = tx - px;
+    let dy = ty - py;
+    let d = (dx * dx + dy * dy).sqrt();
+    if d <= Fixed::from_int(6) {
+        zero_input()
+    } else {
+        MoveInput {
+            x: (dx / d).clamp(-Fixed::ONE, Fixed::ONE),
+            y: (dy / d).clamp(-Fixed::ONE, Fixed::ONE),
+        }
+    }
+}
+
+fn assert_tower_invariants(sim: &Sim, ctx: &str) {
+    let (pc, pr) = TowerState::world_to_tile(sim.player.x, sim.player.y);
+    assert!(
+        sim.tower.tile(pc, pr).walkable(),
+        "{ctx}: player stuck on non-walkable tile {:?} at ({pc},{pr}) pos=({},{})",
+        sim.tower.tile(pc, pr),
+        sim.player.x.to_int(),
+        sim.player.y.to_int()
+    );
+    if let Some(ri) = sim.tower.active_combat_room {
+        let room = sim.tower.rooms[usize::from(ri)];
+        let min_x = Fixed::from_int(i32::from(room.x0) * TOWER_TILE);
+        let max_x = Fixed::from_int(i32::from(room.x0 + room.w) * TOWER_TILE);
+        let min_y = Fixed::from_int(i32::from(room.y0) * TOWER_TILE);
+        let max_y = Fixed::from_int(i32::from(room.y0 + room.h) * TOWER_TILE);
+        for e in &sim.enemies {
+            if !e.alive {
+                continue;
+            }
+            let (ec, er) = TowerState::world_to_tile(e.x, e.y);
+            assert!(
+                sim.tower.tile(ec, er).walkable(),
+                "{ctx}: enemy {:?} stuck on non-walkable tile {:?} at ({ec},{er})",
+                e.kind,
+                sim.tower.tile(ec, er)
+            );
+            assert!(
+                e.x >= min_x && e.x <= max_x && e.y >= min_y && e.y <= max_y,
+                "{ctx}: enemy {:?} escaped locked room {} (x={}, y={})",
+                e.kind,
+                ri,
+                e.x.to_int(),
+                e.y.to_int()
+            );
+        }
+    }
+}
+
+/// Walk directly to `(tx, ty)` using real simulation physics (handling any
+/// room combat encounter or level-up along the way), asserting zero softlocks.
+fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx: &str) {
+    let mut orbit_tick = 0i32;
+    for step in 0..max_steps {
+        if sim.phase == Phase::LevelUp {
+            while sim.phase == Phase::LevelUp {
+                assert!(sim.choose_upgrade(0), "{ctx}: levelup choice failed");
+            }
+            assert_eq!(
+                sim.phase,
+                Phase::Arena,
+                "{ctx}: Tower levelup must return cleanly to Arena"
+            );
+            continue;
+        }
+        if sim.phase != Phase::Arena {
+            break;
+        }
+        // Keep test harness alive during topology/anti-softlock endurance sweep
+        // (separate mortal balance test below verifies fair survival without heals).
+        sim.player.hp = sim.player.max_hp;
+        if sim.player.shield < sim.player.max_shield * Fixed::HALF {
+            sim.player.shield = sim.player.max_shield;
+        }
+        let input = if let Some(ri) = sim.tower.active_combat_room {
+            orbit_tick += 1;
+            let (cx, cy) = sim.tower.rooms[usize::from(ri)].center_world();
+            let ang = Fixed::from_int(orbit_tick) / Fixed::from_int(30);
+            let gx = cx + Fixed::cos_rad(ang) * Fixed::from_int(90);
+            let gy = cy + Fixed::sin_rad(ang) * Fixed::from_int(60);
+            if step % 150 == 0 {
+                let _ = sim.trigger_dash(steer_toward(sim.player.x, sim.player.y, gx, gy));
+            }
+            steer_toward(sim.player.x, sim.player.y, gx, gy)
+        } else {
+            let dx = (sim.player.x - tx).abs();
+            let dy = (sim.player.y - ty).abs();
+            if dx <= Fixed::from_int(28) && dy <= Fixed::from_int(28) {
+                return;
+            }
+            steer_toward(sim.player.x, sim.player.y, tx, ty)
+        };
+        sim.step(FIXED_DT, input);
+        sim.drain_events().for_each(|_| {});
+        assert_tower_invariants(sim, ctx);
+    }
+    let enemy_dump: Vec<String> = sim
+        .enemies
+        .iter()
+        .map(|e| {
+            format!(
+                "{:?}(hp={},pos=({},{}),state={:?})",
+                e.kind,
+                e.hp.to_int(),
+                e.x.to_int(),
+                e.y.to_int(),
+                e.state
+            )
+        })
+        .collect();
+    panic!(
+        "{ctx}: failed to reach ({},{}) within {max_steps} steps; stuck at ({},{}), active_room={:?}, phase={:?}, enemies={enemy_dump:?}",
+        tx.to_int(),
+        ty.to_int(),
+        sim.player.x.to_int(),
+        sim.player.y.to_int(),
+        sim.tower.active_combat_room,
+        sim.phase,
+    );
+}
+
+#[test]
+fn tower_full_ascent_1f_to_404_zero_softlocks() {
+    // Test 3 seeds covering both mirror_x = false and mirror_x = true!
+    for &seed in &[1u64, 2, 7] {
+        let mut sim = Sim::new_with_mode(
+            RunConfig {
+                character: CharacterId::Allrounder,
+                weapon: WeaponId::Missile,
+                danger: 0,
+                seed,
+            },
+            RunMode::Tower,
+        );
+        pickup_offer(&mut sim, OfferKind::Weapon(WeaponId::CopyPaste, 4));
+        pickup_offer(&mut sim, OfferKind::Weapon(WeaponId::Fireball, 4));
+        sim.grant_middleware(MiddlewareId::HomingRouter, 3);
+        sim.grant_middleware(MiddlewareId::CritCompiler, 3);
+        sim.player.materials = 300;
+
+        for floor in 1u8..=4 {
+            assert_eq!(sim.tower.floor, floor);
+            let ctx = format!("seed={seed} floor={floor}");
+
+            // 1. Test Atrium Workbench (opens Shop once with fresh offers; reopening keeps offers).
+            let sk = sim
+                .world_props
+                .props
+                .iter()
+                .copied()
+                .find(|p| p.active && p.kind == PropKind::Shopkeeper)
+                .expect("atrium shopkeeper");
+            walk_and_fight_to(&mut sim, sk.x, sk.y + Fixed::from_int(40), 600, &ctx);
+            assert!(sim.near_shop_workbench(), "{ctx}: should detect workbench");
+            assert!(sim.open_tower_workbench(), "{ctx}: workbench should open");
+            assert_eq!(sim.phase, Phase::Shop);
+            let first_offers = sim.offers.clone();
+            assert!(sim.swap_ring_slots(0, 1));
+            assert!(sim.next_wave(), "{ctx}: exit workbench back to floor");
+            assert_eq!(sim.phase, Phase::Arena);
+            assert!(sim.open_tower_workbench());
+            assert_eq!(
+                sim.offers, first_offers,
+                "{ctx}: reopening workbench must not grant free reroll"
+            );
+            assert!(sim.next_wave());
+
+            // 2. Test all 3 Vault Laser Gate paths across floors + Chmod777!
+            let (ax, ay) = sim.tower.rooms[0].center_world();
+            walk_and_fight_to(&mut sim, ax, ay - Fixed::from_int(175), 600, &ctx);
+            assert!(sim.near_vault_door(), "{ctx}: near vault door");
+            match floor {
+                1 => assert!(sim.open_vault_pay(), "{ctx}: Path A pay"),
+                2 => assert!(sim.open_vault_debt(), "{ctx}: Path B debt"),
+                3 => {
+                    let (vx, vy) = (ax, Fixed::from_int(8 * TOWER_TILE + 40));
+                    assert!(sim.damage_tower_wall(
+                        vx,
+                        vy,
+                        Fixed::from_int(80),
+                        Fixed::from_int(120),
+                        true
+                    ));
+                    assert!(sim.tower.vault_unlocked);
+                    assert!(sim.tower.vault_lockdown_timer > Fixed::ZERO);
+                    for _ in 0..900 {
+                        if sim.phase == Phase::LevelUp {
+                            while sim.phase == Phase::LevelUp {
+                                sim.choose_upgrade(0);
+                            }
+                            continue;
+                        }
+                        sim.player.hp = sim.player.max_hp;
+                        let inp = sim
+                            .enemies
+                            .first()
+                            .map(|e| steer_toward(sim.player.x, sim.player.y, e.x, e.y))
+                            .unwrap_or_else(zero_input);
+                        sim.step(FIXED_DT, inp);
+                        sim.drain_events().for_each(|_| {});
+                        assert_tower_invariants(&sim, &ctx);
+                        if sim.enemies.is_empty() {
+                            break;
+                        }
+                    }
+                    assert!(
+                        sim.enemies.is_empty(),
+                        "{ctx}: Path C lockdown enemies must all be reachable"
+                    );
+                }
+                _ => {
+                    sim.grant_hotfix_macro(HotfixMacroId::Chmod777);
+                    assert!(sim.trigger_hotfix_macro());
+                    assert!(sim.tower.vault_unlocked);
+                }
+            }
+            let (vx, vy) = sim.tower.rooms[1].center_world();
+            walk_and_fight_to(&mut sim, vx, vy, 800, &ctx);
+            walk_and_fight_to(&mut sim, ax, ay, 800, &ctx);
+
+            // 3. Walk into Meeting room -> fight -> breach WallCracked using DEFAULT AUTO-AIM -> Secret Room!
+            let (mx, my) = sim.tower.rooms[3].center_world();
+            walk_and_fight_to(&mut sim, mx, my, 2400, &ctx);
+            assert!(sim.tower.rooms[3].cleared, "{ctx}: Meeting must clear");
+
+            let (sx, sy) = sim.tower.rooms[4].center_world();
+            let approach_x = if sx > mx {
+                mx + Fixed::from_int(220)
+            } else {
+                mx - Fixed::from_int(220)
+            };
+            walk_and_fight_to(&mut sim, approach_x, sy, 800, &ctx);
+            for _ in 0..480 {
+                sim.step(FIXED_DT, zero_input());
+                sim.drain_events().for_each(|_| {});
+                if sim.tower.secret_breached {
+                    break;
+                }
+            }
+            assert!(
+                sim.tower.secret_breached,
+                "{ctx}: default Auto-Aim must naturally breach Cracked Secret Wall!"
+            );
+            walk_and_fight_to(&mut sim, sx, sy, 800, &ctx);
+            if floor == 3 {
+                let closet_x = sim.tower.rooms[4].center_world().0 + Fixed::from_int(80);
+                walk_and_fight_to(&mut sim, closet_x, sy, 400, &ctx);
+                assert!(
+                    sim.meta.has_tainted(CharacterId::Allrounder),
+                    "{ctx}: walking near 3F TaintedCloset unlocks Tainted form"
+                );
+            }
+            walk_and_fight_to(&mut sim, ax, ay, 1000, &ctx);
+
+            // 4. Walk through Cubicles -> BossHall and defeat Floor Boss!
+            let (cx, cy) = sim.tower.rooms[5].center_world();
+            walk_and_fight_to(&mut sim, cx, cy, 2800, &ctx);
+            assert!(sim.tower.rooms[5].cleared, "{ctx}: Cubicles must clear");
+
+            let (bx, by) = sim.tower.rooms[6].center_world();
+            walk_and_fight_to(&mut sim, bx, by, 5400, &ctx);
+            assert!(
+                sim.tower.boss_defeated_this_floor,
+                "{ctx}: Floor Boss must be defeated cleanly"
+            );
+            assert!(sim.tower.elevator_ready, "{ctx}: Elevator must unlock");
+
+            if floor < 4 {
+                let (ex, ey) = (sim.tower.elevator_x, sim.tower.elevator_y);
+                walk_and_fight_to(&mut sim, ex, ey, 600, &ctx);
+                assert!(sim.near_elevator(), "{ctx}: near elevator");
+                assert!(sim.take_tower_elevator(false), "{ctx}: ascend floor");
+            }
+        }
+
+        // 5. After 4F Boss, Hidden Glitch Rift opens -> clear 5F Nasdaq, then 404 Void!
+        assert!(sim.tower.glitch_rift_ready);
+        assert!(sim.tower.can_enter_nasdaq_5f);
+        assert!(sim.tower.can_enter_void_404);
+        assert!(sim.enter_hidden_floor(false));
+        assert_eq!(sim.tower.floor, 5);
+        let (cx5, cy5) = sim.tower.rooms[5].center_world();
+        walk_and_fight_to(&mut sim, cx5, cy5, 2800, "5F Cubicles");
+        let (bx5, by5) = sim.tower.rooms[6].center_world();
+        walk_and_fight_to(&mut sim, bx5, by5, 6400, "5F Nasdaq Boss");
+        assert!(sim.tower.boss_defeated_this_floor);
+
+        // Also test 404 Undefined Void floor end-to-end!
+        sim.enter_tower_floor(6, 0);
+        let (cx6, cy6) = sim.tower.rooms[5].center_world();
+        walk_and_fight_to(&mut sim, cx6, cy6, 2800, "404 Cubicles");
+        let (bx6, by6) = sim.tower.rooms[6].center_world();
+        walk_and_fight_to(&mut sim, bx6, by6, 6400, "404 Undefined Boss");
+        assert!(sim.tower.void_404_defeated);
+        assert!(sim.take_tower_elevator(false));
+        assert_eq!(sim.phase, Phase::Victory);
+    }
+}
+
+#[test]
+fn all_five_tainted_heroes_playable_in_tower_without_softlocks() {
+    let roster = [
+        (CharacterId::Allrounder, WeaponId::Missile),
+        (CharacterId::Ranger, WeaponId::ShortArrow),
+        (CharacterId::Warrior, WeaponId::ShortClub),
+        (CharacterId::Engineer, WeaponId::Missile),
+        (CharacterId::Mage, WeaponId::Fireball),
+    ];
+    for (ch, w) in roster {
+        let mut sim = Sim::new_with_options(
+            RunConfig {
+                character: ch,
+                weapon: w,
+                danger: 0,
+                seed: 42,
+            },
+            RunMode::Tower,
+            true,
+        );
+        pickup_offer(&mut sim, OfferKind::Weapon(w, 3));
+        let ctx = format!("tainted={ch:?}");
+
+        let (px, py) = sim.tower.rooms[2].center_world();
+        walk_and_fight_to(&mut sim, px, py, 3200, &ctx);
+        assert!(sim.tower.rooms[2].cleared, "{ctx}: Pantry must clear");
+
+        if ch == CharacterId::Engineer {
+            let (ax, ay) = sim.tower.rooms[0].center_world();
+            walk_and_fight_to(&mut sim, ax, ay, 800, &ctx);
+            sim.add_tech_debt(100, false);
+            assert_eq!(sim.debt.pct, 100);
+            for _ in 0..300 {
+                sim.step(FIXED_DT, zero_input());
+                sim.drain_events().for_each(|_| {});
+                assert_tower_invariants(&sim, "LeverageBroker DebtCollector");
+                if sim.debt.collector_active {
+                    break;
+                }
+            }
+            assert!(
+                sim.debt.collector_active,
+                "Debt Collector must spawn inside Tower Atrium"
+            );
+            assert_tower_invariants(&sim, "DebtCollector post-spawn");
+        }
+    }
+}
+
+#[test]
+fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
+    let mut sim = Sim::new_with_mode(
+        RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::Missile,
+            danger: 0,
+            seed: 9,
+        },
+        RunMode::Tower,
+    );
+
+    // 1. GitRevertHourglass inside a locked combat room MUST NOT teleport player out!
+    sim.equip_active_artifact(ActiveArtifactId::GitRevertHourglass);
+    for _ in 0..90 {
+        sim.step(FIXED_DT, zero_input());
+    }
+    let (px, py) = sim.tower.rooms[2].center_world();
+    sim.player.x = px;
+    sim.player.y = py;
+    sim.step(FIXED_DT, zero_input());
+    assert_eq!(sim.tower.active_combat_room, Some(2));
+    assert!(sim.trigger_active_artifact());
+    assert_eq!(
+        sim.tower.room_at(sim.player.x, sim.player.y),
+        Some(2),
+        "GitRevertHourglass must never teleport player out of a locked combat room!"
+    );
+
+    // 2. MilkFrog Laugh push & Boss Palm pull in Tower BossHall (y > 1600) MUST NOT
+    //    clamp player back into Classic ARENA_W x ARENA_H!
+    let (bx, by) = sim.tower.rooms[6].center_world();
+    assert!(by > Fixed::from_int(1600));
+    sim.enemies.clear();
+    sim.tower.active_combat_room = None;
+    sim.player.x = bx;
+    sim.player.y = by;
+    sim.hazards.push(Hazard {
+        x: bx - Fixed::from_int(10),
+        y: by - Fixed::from_int(10),
+        radius: Fixed::from_int(100),
+        delay: Fixed::ZERO,
+        total: Fixed::ZERO,
+        damage: Fixed::from_int(5),
+        kind: HazardKind::Laugh,
+        sky: None,
+        palm: false,
+    });
+    sim.hazards.push(Hazard {
+        x: bx + Fixed::from_int(10),
+        y: by + Fixed::from_int(10),
+        radius: Fixed::from_int(100),
+        delay: Fixed::ZERO,
+        total: Fixed::ZERO,
+        damage: Fixed::from_int(5),
+        kind: HazardKind::Slam,
+        sky: None,
+        palm: true,
+    });
+    sim.step(FIXED_DT, zero_input());
+    assert!(
+        sim.player.y > Fixed::from_int(1600),
+        "Tower BossHall hazard knockback must stay in BossHall, got y={}",
+        sim.player.y.to_int()
+    );
+    assert_tower_invariants(&sim, "BossHall hazard knockback");
+
+    // 3. SudoRmRfTerminal near WallCracked breaches the Secret Wall!
+    let mut cracked_pos = None;
+    for r in 0..32 {
+        for c in 0..48 {
+            if sim.tower.tile(c, r) == TileKind::WallCracked {
+                cracked_pos = Some((
+                    Fixed::from_int(c as i32 * TOWER_TILE),
+                    Fixed::from_int(r as i32 * TOWER_TILE),
+                ));
+                break;
+            }
+        }
+    }
+    let (cx, cy) = cracked_pos.expect("cracked wall exists");
+    sim.player.x = cx - Fixed::from_int(100);
+    sim.player.y = cy;
+    sim.equip_active_artifact(ActiveArtifactId::SudoRmRfTerminal);
+    assert!(sim.trigger_active_artifact());
+    assert!(
+        sim.tower.secret_breached,
+        "sudo rm -rf must breach nearby cracked walls"
+    );
+    assert!(
+        sim.tower.rooms[4].kind == RoomKind::Secret && sim.tower.rooms[4].discovered,
+        "breached Secret Room must become discovered"
+    );
+}
+
+#[test]
+fn game_model_tower_workbench_six_ring_and_unsafe_cast_flow() {
+    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let game = install(&mut app);
+    mock::advance_ms(33);
+    app.tick();
+
+    game.set_mode(RunMode::Tower);
+    game.confirm(); // Title -> CharSelect
+    assert_eq!(game.screen(), Screen::CharSelect);
+    game.confirm(); // CharSelect -> WeaponSelect
+    game.confirm(); // WeaponSelect -> Arena (Tower 1F!)
+    assert_eq!(game.screen(), Screen::Arena);
+    assert!(game.hud().tower_active);
+    assert_eq!(game.hud().tower_floor, 1);
+
+    // Grant a second T1 weapon + middleware + meme item, stand beside Atrium Shopkeeper!
+    game.update(|g| {
+        pickup_offer(&mut g.sim, OfferKind::Weapon(WeaponId::ShortArrow, 1));
+        g.sim.grant_middleware(MiddlewareId::HomingRouter, 2);
+        pickup_offer(&mut g.sim, OfferKind::Item(ItemId::StackOverflow, 2));
+        let sk = g
+            .sim
+            .world_props
+            .props
+            .iter()
+            .copied()
+            .find(|p| p.active && p.kind == PropKind::Shopkeeper)
+            .expect("shopkeeper");
+        g.sim.player.x = sk.x;
+        g.sim.player.y = sk.y + Fixed::from_int(40);
+    });
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.hud().context_prompt, ContextPrompt::ShopBench);
+
+    // Press primary interact ([G]) -> opens Shop workbench and renders full 6-Ring UI!
+    game.interact_primary();
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.hud().phase, Phase::Shop);
+
+    // Select slot 0 (T1 weapon) -> Slot Inspector & Unsafe Cast button render -> execute Unsafe Cast!
+    game.tap_ring_slot(0);
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.selected_ring_slot(), Some(0));
+
+    game.unsafe_cast_selected();
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.selected_ring_slot(), None);
+    assert_eq!(game.weapon_count(), 1);
+    assert_eq!(game.hud().debt_pct, 20);
+
+    // Exit Workbench cleanly back to Tower 1F Arena!
+    game.next_wave();
+    mock::advance_ms(33);
+    app.tick();
+    assert_eq!(game.hud().phase, Phase::Arena);
+    assert_eq!(game.hud().tower_floor, 1);
+}
+
+#[test]
+fn mortal_player_can_clear_tower_1f_combat_room_fairly() {
+    // Zero godmode: fresh Allrounder + T1 Missile walks into 1F Pantry and fights
+    // using real kiting + dash, verifying 1F Tower enemy damage & HP feel fair!
+    let mut sim = Sim::new_with_mode(
+        RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::Missile,
+            danger: 0,
+            seed: 5,
+        },
+        RunMode::Tower,
+    );
+    let (px, py) = sim.tower.rooms[2].center_world();
+    let mut orbit = 0i32;
+    for step in 0..3600 {
+        if sim.phase == Phase::LevelUp {
+            while sim.phase == Phase::LevelUp {
+                sim.choose_upgrade(0);
+            }
+            continue;
+        }
+        assert_eq!(
+            sim.phase,
+            Phase::Arena,
+            "mortal player died unfairly on 1F Pantry at step {step} (hp={}, shield={})",
+            sim.player.hp.to_int(),
+            sim.player.shield.to_int()
+        );
+        let input = if sim.tower.active_combat_room.is_some() {
+            orbit += 1;
+            let ang = Fixed::from_int(orbit) / Fixed::from_int(26);
+            let gx = px + Fixed::cos_rad(ang) * Fixed::from_int(170);
+            let gy = py + Fixed::sin_rad(ang) * Fixed::from_int(110);
+            if step % 150 == 0 {
+                let _ = sim.trigger_dash(steer_toward(sim.player.x, sim.player.y, gx, gy));
+            }
+            steer_toward(sim.player.x, sim.player.y, gx, gy)
+        } else if sim.tower.rooms[2].cleared {
+            break;
+        } else {
+            steer_toward(sim.player.x, sim.player.y, px, py)
+        };
+        sim.step(FIXED_DT, input);
+        sim.drain_events().for_each(|_| {});
+        assert_tower_invariants(&sim, "mortal 1F Pantry");
+    }
+    assert!(
+        sim.tower.rooms[2].cleared,
+        "mortal starter hero must be able to clear 1F Pantry"
+    );
+}
