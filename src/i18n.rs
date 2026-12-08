@@ -451,3 +451,6 @@ pub const AIM_MANUAL: Phrase = Phrase::new("Aim", "手瞄");
 pub const HOTFIX_REVIVE: Phrase = Phrase::new("Hotfix Revive (+35% Debt)", "热修复复活 (+35% 债)");
 pub const MIDDLEWARE_TAG: Phrase = Phrase::new("PLUG", "插件");
 pub const EMPTY_SLOT: Phrase = Phrase::new("Empty", "空槽");
+pub const DEBT_COLLECTOR: Phrase = Phrase::new("Debt Collector", "终极审计官");
+pub const BSOD_STAGGER: Phrase = Phrase::new("BSOD STAGGER x1.6!", "系统蓝屏硬直 x1.6!");
+pub const POSTURE_LABEL: Phrase = Phrase::new("BSOD", "过载");

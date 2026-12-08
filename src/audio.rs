@@ -221,6 +221,9 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::RingSwapped { .. } => UI_MOVE,
         SimEvent::ShieldBroken { .. } => PLAYER_HURT,
         SimEvent::BlackHoleBurst { .. } => CRIT,
+        SimEvent::BossStaggered { .. } => LEVEL_UP,
+        SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
+        SimEvent::CollectorDefeated { .. } => VICTORY,
         _ => return None,
     })
 }

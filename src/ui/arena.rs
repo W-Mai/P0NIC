@@ -553,8 +553,21 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             style: LABEL,
                             shrink: 0,
                             font_size: theme::TEXT_CAPTION,
+                            text_color: ${
+                                if game.hud().boss_is_collector {
+                                    ColorToken::Error
+                                } else {
+                                    ColorToken::OnSurface
+                                }
+                            },
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ boss_name(&game) },
+                            text: ${
+                                if game.hud().boss_is_collector {
+                                    i18n::DEBT_COLLECTOR
+                                } else {
+                                    boss_name(&game)
+                                }
+                            },
                             capacity: 32
                         )
                         Text (
@@ -581,6 +594,42 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         walk ${ 0..boss_segments(&game) } with slot by slot {
                             boss_segment (game.clone(), slot)
                         }
+                    }
+                    // Golden BSOD Stagger Posture bar (flashes cyan during 3.5s BSOD Stagger).
+                    Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
+                        Text (
+                            style: CAPTION,
+                            shrink: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if game.hud().boss_staggered {
+                                    theme::METER_SHIELD
+                                } else {
+                                    theme::COIN
+                                }
+                            },
+                            text: ${
+                                if game.hud().boss_staggered {
+                                    i18n::BSOD_STAGGER
+                                } else {
+                                    i18n::POSTURE_LABEL
+                                }
+                            }
+                        )
+                        ProgressBar (
+                            grow: 1,
+                            style: METER_BAR,
+                            height: Dimension::px(theme::METER_H_THIN),
+                            track_color: theme::TRACK,
+                            fill_color: theme::COIN,
+                            value: ${
+                                if game.hud().boss_staggered {
+                                    1.0
+                                } else {
+                                    ratio(game.hud().boss_posture_pct, 100)
+                                }
+                            }
+                        )
                     }
                 }
             }

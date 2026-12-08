@@ -32,6 +32,7 @@ pub fn paint_effects(
     let mut p = ArenaPainter::new(paint);
 
     hazards(&mut p, cam, view, &game.sim);
+    boss_arena_fx(&mut p, cam, view, &game.sim, game.fx.rig.third_person);
     synergy_world_fx(&mut p, cam, view, &game.sim);
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
@@ -74,6 +75,295 @@ fn on_screen(view: Rect, pt: Point) -> bool {
         && pt.x <= view.x + view.w + m
         && pt.y >= view.y - m
         && pt.y <= view.y + view.h + m
+}
+
+fn boss_arena_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    third_person: bool,
+) {
+    use crate::sim::{ARENA_H, ARENA_W, BossNodeKind, BossRole};
+
+    // 1. Tyrant P2 4x3 KPI Judgment Checkerboard warning tiles.
+    if sim.boss_arena.board.active {
+        let cell_w = ARENA_W / 4;
+        let cell_h = ARENA_H / 3;
+        let alpha = if sim.boss_arena.board.fire_flash > Fixed::ZERO {
+            120u8
+        } else {
+            42u8
+        };
+        for row in 0..3u8 {
+            for col in 0..4u8 {
+                if (row + col) % 2 != sim.boss_arena.board.parity {
+                    continue;
+                }
+                let x0 = cell_w * i32::from(col);
+                let y0 = cell_h * i32::from(row);
+                let x1 = x0 + cell_w;
+                let y1 = y0 + cell_h;
+                if let (Some(a), Some(b), Some(c), Some(d)) = (
+                    project(cam, view, [fixed(x0), Fixed::ONE, fixed(y0)]),
+                    project(cam, view, [fixed(x1), Fixed::ONE, fixed(y0)]),
+                    project(cam, view, [fixed(x1), Fixed::ONE, fixed(y1)]),
+                    project(cam, view, [fixed(x0), Fixed::ONE, fixed(y1)]),
+                ) {
+                    p.quad([a, b, c, d], Color::rgba(242, 72, 92, alpha));
+                }
+            }
+        }
+    }
+
+    // 2. Boss Arena Nodes (AlarmNodes, SupportPillars, StickyNotes, BugEggs, CoolZones, StonePillars, ServerRacks, BillDrones).
+    let live_boss_pos = sim
+        .boss_uid
+        .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
+        .map(|b| (b.x, b.y));
+    for node in &sim.boss_arena.nodes {
+        if !node.active {
+            continue;
+        }
+        let base = [fixed(node.x), fixed(6.0), fixed(node.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(node.radius));
+        match node.kind {
+            BossNodeKind::ApprovalZone => {
+                p.disc(c, r, Color::rgba(82, 224, 138, 42));
+                p.soft_ring(c, r, Color::rgba(104, 240, 152, 200), Fixed::from_int(3));
+            }
+            BossNodeKind::AlarmNode => {
+                p.disc(c, r, Color::rgba(242, 68, 78, 170));
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(6, 5),
+                    Color::rgba(255, 198, 72, 220),
+                    Fixed::from_int(2),
+                );
+            }
+            BossNodeKind::SupportPillar | BossNodeKind::StonePillar => {
+                p.disc(c, r, Color::rgba(108, 112, 132, 235));
+                p.soft_ring(c, r, Color::rgba(196, 202, 222, 220), Fixed::from_int(3));
+                p.disc(
+                    c,
+                    r * Fixed::from_ratio(55, 100),
+                    Color::rgba(156, 162, 184, 210),
+                );
+            }
+            BossNodeKind::StickyNote => {
+                p.fill(
+                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
+                    Color::rgba(248, 224, 96, 215),
+                    Fixed::from_int(3),
+                );
+            }
+            BossNodeKind::GoldStickyNote => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(7, 5),
+                    Color::rgba(255, 212, 72, 230),
+                    Fixed::from_int(3),
+                );
+                p.fill(
+                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
+                    Color::rgba(255, 196, 48, 245),
+                    Fixed::from_int(4),
+                );
+            }
+            BossNodeKind::BugEgg => {
+                if let Some((bx, by)) = live_boss_pos
+                    && let Some(bp) = project(cam, view, [fixed(bx), fixed(12.0), fixed(by)])
+                {
+                    p.line(bp, c, Color::rgba(192, 92, 255, 185), Fixed::from_int(3));
+                }
+                p.disc(c, r, Color::rgba(152, 226, 98, 220));
+                p.soft_ring(c, r, Color::rgba(208, 128, 255, 220), Fixed::from_int(2));
+            }
+            BossNodeKind::CoolZone => {
+                p.disc(c, r, Color::rgba(78, 214, 255, 42));
+                p.soft_ring(c, r, Color::rgba(120, 234, 255, 215), Fixed::from_int(3));
+            }
+            BossNodeKind::CryoCooler => {
+                p.disc(c, r, Color::rgba(76, 198, 255, 235));
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(5, 4),
+                    Color::rgba(220, 248, 255, 225),
+                    Fixed::from_int(2),
+                );
+            }
+            BossNodeKind::ServerRack => {
+                let repaired = node.aux >= Fixed::ONE;
+                let col = if repaired {
+                    Color::rgba(92, 232, 146, 230)
+                } else {
+                    Color::rgba(255, 120, 56, 235)
+                };
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(4, 5),
+                        c.y - r,
+                        r * Fixed::from_ratio(8, 5),
+                        r * 2,
+                    ),
+                    col,
+                    Fixed::from_int(3),
+                );
+                if !repaired {
+                    let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
+                    let prog =
+                        (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+                    p.soft_ring(
+                        c,
+                        ring_r,
+                        Color::rgba(255, 196, 86, 165),
+                        Fixed::from_int(2),
+                    );
+                    if prog > Fixed::ZERO {
+                        p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
+                    }
+                }
+            }
+            BossNodeKind::PayRaisePack => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(6, 5),
+                    Color::rgba(255, 216, 78, 235),
+                    Fixed::from_int(3),
+                );
+                p.disc(c, r, Color::rgba(104, 236, 152, 220));
+            }
+            BossNodeKind::BillDrone => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(5, 4),
+                    Color::rgba(248, 76, 112, 235),
+                    Fixed::from_int(2),
+                );
+                p.disc(c, r, Color::rgba(248, 196, 72, 230));
+            }
+            BossNodeKind::None => {}
+        }
+    }
+
+    // 3. Golem 360 Core Meltdown Laser (physically truncated by StonePillars!).
+    if sim.boss_arena.laser.active {
+        let l = sim.boss_arena.laser;
+        let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
+        let ex = l.origin_x + Fixed::cos_rad(l.angle) * len;
+        let ey = l.origin_y + Fixed::sin_rad(l.angle) * len;
+        if let (Some(a), Some(b)) = (
+            project(
+                cam,
+                view,
+                [fixed(l.origin_x), fixed(16.0), fixed(l.origin_y)],
+            ),
+            project(cam, view, [fixed(ex), fixed(16.0), fixed(ey)]),
+        ) {
+            if l.charge_timer > Fixed::ZERO {
+                p.line(a, b, Color::rgba(255, 110, 96, 120), Fixed::from_int(3));
+            } else {
+                p.line(a, b, Color::rgba(255, 68, 86, 190), Fixed::from_int(14));
+                p.line(a, b, Color::rgba(255, 238, 210, 245), Fixed::from_int(5));
+                p.disc(b, Fixed::from_int(12), Color::rgba(255, 190, 90, 220));
+            }
+        }
+    }
+
+    // 4. Boss BSOD Stagger electric sparks, Debt Collector crimson aura, and 3D cyan weakpoint antenna!
+    for e in &sim.enemies {
+        if !e.alive || (!e.kind.def().boss && e.boss_role == BossRole::Standard) {
+            continue;
+        }
+        let base = [fixed(e.x), fixed(10.0), fixed(e.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(e.radius));
+        if e.boss_role == BossRole::DebtCollector {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(5, 4),
+                Color::rgba(248, 52, 92, 230),
+                Fixed::from_int(3),
+            );
+        } else if e.boss_role == BossRole::MergeIncoming {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(6, 5),
+                Color::rgba(78, 196, 255, 225),
+                Fixed::from_int(3),
+            );
+        }
+        if e.stagger_timer > Fixed::ZERO {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(7, 5),
+                Color::rgba(72, 168, 255, 240),
+                Fixed::from_int(4),
+            );
+            p.disc(c, r, Color::rgba(62, 148, 255, 64));
+        } else if third_person
+            && let Some(ant) = project(cam, view, [fixed(e.x), fixed(68.0), fixed(e.y)])
+        {
+            // 3D On-Site weakpoint antenna target reticle (3x BSOD stagger buildup!).
+            p.soft_ring(
+                ant,
+                Fixed::from_int(14),
+                Color::rgba(78, 238, 255, 235),
+                Fixed::from_int(2),
+            );
+            p.disc(ant, Fixed::from_int(4), Color::rgba(255, 248, 180, 245));
+        }
+    }
+
+    // 5. ProdOutage Blackout dark frame around the player's flashlight circle (O(1) 4-rect frame!).
+    if sim.boss_arena.blackout
+        && let Some(pc) = project(
+            cam,
+            view,
+            [fixed(sim.player.x), fixed(6.0), fixed(sim.player.y)],
+        )
+    {
+        let rad = radius_px(
+            cam,
+            view,
+            [fixed(sim.player.x), fixed(6.0), fixed(sim.player.y)],
+            Fixed::from_int(260),
+        )
+        .clamp(Fixed::from_int(90), Fixed::from_int(320));
+        let dark = Color::rgba(6, 6, 14, 196);
+        let top_h = (pc.y - rad - view.y).max(Fixed::ZERO);
+        let bot_y = (pc.y + rad).min(view.y + view.h);
+        let bot_h = (view.y + view.h - bot_y).max(Fixed::ZERO);
+        let left_w = (pc.x - rad - view.x).max(Fixed::ZERO);
+        let right_x = (pc.x + rad).min(view.x + view.w);
+        let right_w = (view.x + view.w - right_x).max(Fixed::ZERO);
+        let mid_y = view.y + top_h;
+        let mid_h = (bot_y - mid_y).max(Fixed::ZERO);
+        if top_h > Fixed::ZERO {
+            p.fill(Rect::new(view.x, view.y, view.w, top_h), dark, Fixed::ZERO);
+        }
+        if bot_h > Fixed::ZERO {
+            p.fill(Rect::new(view.x, bot_y, view.w, bot_h), dark, Fixed::ZERO);
+        }
+        if left_w > Fixed::ZERO && mid_h > Fixed::ZERO {
+            p.fill(Rect::new(view.x, mid_y, left_w, mid_h), dark, Fixed::ZERO);
+        }
+        if right_w > Fixed::ZERO && mid_h > Fixed::ZERO {
+            p.fill(Rect::new(right_x, mid_y, right_w, mid_h), dark, Fixed::ZERO);
+        }
+        p.soft_ring(pc, rad, Color::rgba(255, 224, 152, 96), Fixed::from_int(3));
+    }
 }
 
 fn synergy_world_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {

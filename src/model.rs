@@ -216,6 +216,12 @@ pub struct HudView {
     pub boss_name: Option<EnemyId>,
     /// Authoritative 1-based boss phase (`1..=3`) when a boss is alive, `0` otherwise.
     pub boss_phase: u8,
+    /// Golden BSOD Stagger posture bar (`0..=100`).
+    pub boss_posture_pct: i32,
+    /// True while the live boss is frozen in BSOD Stagger (`1.6x` vulnerability).
+    pub boss_staggered: bool,
+    /// True when the live boss is the 100% Tech Debt Overflow Debt Collector.
+    pub boss_is_collector: bool,
     pub enemy_count: u32,
     pub kills: u32,
 }
@@ -250,6 +256,9 @@ impl Default for HudView {
             boss_hp_pct: 0,
             boss_name: None,
             boss_phase: 0,
+            boss_posture_pct: 0,
+            boss_staggered: false,
+            boss_is_collector: false,
             enemy_count: 0,
             kills: 0,
         }
@@ -661,6 +670,7 @@ impl Game {
                     let aim_y = self.sim.player.y + dy * Fixed::from_ratio(3, 2);
                     self.sim.set_manual_aim(aim_x, aim_y);
                 }
+                self.sim.in_third_person = self.fx.rig.third_person;
                 self.sim.step(dt * self.time_scale(), move_input);
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
@@ -2180,6 +2190,12 @@ impl Game {
                 .unwrap_or(0),
             boss_name: boss.map(|b| b.kind),
             boss_phase: boss.map(|b| b.phase.saturating_add(1)).unwrap_or(0),
+            boss_posture_pct: boss
+                .map(|b| b.posture.round().to_int().clamp(0, 100))
+                .unwrap_or(0),
+            boss_staggered: boss.is_some_and(|b| b.stagger_timer > Fixed::ZERO),
+            boss_is_collector: boss
+                .is_some_and(|b| b.boss_role == crate::sim::BossRole::DebtCollector),
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.sim.kills,
         };
