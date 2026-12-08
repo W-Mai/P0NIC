@@ -1270,3 +1270,52 @@ fn classic_route_forks_roll_apply_and_pay_rewards() {
     sim.gain_xp(2);
     assert_eq!(sim.player.xp, xp_before + 4);
 }
+
+#[test]
+fn hidden_endgame_floors_5f_nasdaq_and_404_void_boss_shapeshift() {
+    use super::boss_ai::BossRole;
+    use super::tower::RunMode;
+
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.enter_tower_floor(4, 0);
+    // Unlock both hidden routes (materials >= 150 -> 5F Nasdaq; secret_breached -> 404 Void).
+    sim.player.materials = 200;
+    sim.tower.secret_breached = true;
+    // Clear 4F boss hall to spawn Elevator + GlitchRift.
+    sim.tower.active_combat_room = Some(6);
+    sim.tower.rooms[6].combat_waves_left = 0;
+    sim.enemies.clear();
+    sim.update_tower(FIXED_DT);
+    assert!(sim.tower.elevator_ready);
+    assert!(sim.tower.glitch_rift_ready);
+    assert!(sim.tower.can_enter_nasdaq_5f);
+    assert!(sim.tower.can_enter_void_404);
+
+    // Enter 5F Nasdaq Bell Tower and verify NasdaqBehemoth spawns with KPI board!
+    assert!(sim.enter_hidden_floor(false));
+    assert_eq!(sim.tower.floor, 5);
+    let uid5 = sim.spawn_nasdaq_behemoth(Fixed::from_int(1600), Fixed::from_int(1800));
+    assert_ne!(uid5, 0);
+    assert!(sim.boss_arena.board.active);
+
+    // Enter 404 Undefined Void (floor 6) and verify Undefined404 shapeshifts after 6s!
+    sim.enter_tower_floor(4, 0);
+    sim.tower.glitch_rift_ready = true;
+    sim.tower.can_enter_void_404 = true;
+    assert!(sim.enter_hidden_floor(true));
+    assert_eq!(sim.tower.floor, 6);
+    let uid404 = sim.spawn_undefined_404(Fixed::from_int(1600), Fixed::from_int(1800));
+    let bi = sim.enemies.iter().position(|e| e.uid == uid404).unwrap();
+    assert_eq!(sim.enemies[bi].boss_role, BossRole::Undefined404);
+    let initial_form = sim.enemies[bi].kind;
+    sim.boss_arena.gimmick_timer = Fixed::ZERO;
+    sim.update_boss_arena(FIXED_DT);
+    assert_ne!(
+        sim.enemies[bi].kind, initial_form,
+        "Undefined404 must shapeshift on timer"
+    );
+    // Defeating Undefined404 marks void_404_defeated!
+    sim.enemies[bi].hp = Fixed::ZERO;
+    sim.reap_enemies();
+    assert!(sim.tower.void_404_defeated);
+}

@@ -23,6 +23,8 @@ pub enum BossRole {
     DebtCollector,
     /// MergeHell Phase 2 blue `incoming` branch twin (5s git rebase sync-kill).
     MergeIncoming,
+    /// 5F Nasdaq Bell Tower hidden boss (`Valuation Bubble Behemoth`).
+    NasdaqBehemoth,
     /// 404 Secret Floor boss (`Undefined Behavior`).
     Undefined404,
 }
@@ -138,6 +140,8 @@ pub struct BossArenaState {
     /// Deferred flag set when Phase Gate triggers inside `update_projectiles` so
     /// enemy bullets are cleared safely right after the projectile loop.
     pub pending_clear_bullets: bool,
+    /// Current shapeshift form index for `BossRole::Undefined404` (`0..8`).
+    pub undefined_shift_idx: u8,
 }
 
 impl Default for BossArenaState {
@@ -157,6 +161,7 @@ impl Default for BossArenaState {
             collector_countdown: Fixed::ZERO,
             defeated_mask: 0,
             pending_clear_bullets: false,
+            undefined_shift_idx: 0,
         }
     }
 }
@@ -283,6 +288,133 @@ impl Sim {
             kind: EnemyId::Tyrant,
         });
         self.emit(SimEvent::CollectorSpawned { uid, x: sx, y: sy });
+        uid
+    }
+
+    /// Spawn the hidden 5F Nasdaq Bell Tower Boss (`Valuation Bubble Behemoth`).
+    pub fn spawn_nasdaq_behemoth(&mut self, x: Fixed, y: Fixed) -> u32 {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return 0;
+        }
+        let lap_mult =
+            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
+        let hp = Fixed::from_int(5200)
+            * lap_mult
+            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * self.boss_gear_factor();
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.enemies.push(Enemy {
+            uid,
+            kind: EnemyId::Tyrant,
+            x,
+            y,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(58),
+            facing: Fixed::ZERO,
+            elite: true,
+            state: AiState::Spawning,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::from_int(1),
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 0,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+            boss_role: BossRole::NasdaqBehemoth,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
+        });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::ZERO;
+        self.boss_uid = Some(uid);
+        self.boss_arena.board = BossCheckerboard {
+            active: true,
+            parity: 0,
+            warn_timer: Fixed::from_ratio(11, 10),
+            fire_flash: Fixed::ZERO,
+        };
+        self.emit(SimEvent::EnemySpawned {
+            uid,
+            kind: EnemyId::Tyrant,
+            x,
+            y,
+        });
+        self.emit(SimEvent::BossSpawned {
+            kind: EnemyId::Tyrant,
+        });
+        uid
+    }
+
+    /// Spawn the hidden 404 Undefined Void True Secret Boss (`Undefined Behavior`).
+    /// Shapeshifts every 6s across all regular boss forms and rips glitch rings below 25% HP!
+    pub fn spawn_undefined_404(&mut self, x: Fixed, y: Fixed) -> u32 {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return 0;
+        }
+        let lap_mult =
+            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
+        let hp = Fixed::from_int(6000)
+            * lap_mult
+            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * self.boss_gear_factor();
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.boss_arena.undefined_shift_idx = 0;
+        self.enemies.push(Enemy {
+            uid,
+            kind: EnemyId::ProdOutage,
+            x,
+            y,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(56),
+            facing: Fixed::ZERO,
+            elite: true,
+            state: AiState::Spawning,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::from_int(1),
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 0,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+            boss_role: BossRole::Undefined404,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
+        });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::ZERO;
+        self.boss_uid = Some(uid);
+        self.boss_arena.gimmick_timer = Fixed::from_int(6);
+        self.emit(SimEvent::EnemySpawned {
+            uid,
+            kind: EnemyId::ProdOutage,
+            x,
+            y,
+        });
+        self.emit(SimEvent::BossSpawned {
+            kind: EnemyId::ProdOutage,
+        });
         uid
     }
 
@@ -966,6 +1098,62 @@ impl Sim {
                     self.boss_arena.locked_slot_timer = Fixed::from_int(3);
                 }
                 self.spawn_bill_drone(bx, by);
+            } else if role == BossRole::NasdaqBehemoth {
+                self.boss_arena.gimmick_timer = Fixed::from_ratio(11, 2);
+                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+                let pad = Fixed::from_int(80);
+                let ax = (rcx + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
+                    .clamp(rx0 + pad, rx0 + rw - pad);
+                let ay = (rcy + self.rng.range(Fixed::from_int(-120), Fixed::from_int(120)))
+                    .clamp(ry0 + pad, ry0 + rh - pad);
+                self.spawn_boss_node(BossNode {
+                    active: true,
+                    kind: BossNodeKind::PayRaisePack,
+                    x: ax,
+                    y: ay,
+                    radius: Fixed::from_int(26),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: Fixed::from_int(9),
+                    aux: Fixed::ZERO,
+                });
+                self.spawn_bill_drone(bx, by);
+                self.spawn_boss_stamp_hazard(self.player.x, self.player.y, Fixed::from_int(18));
+            } else if role == BossRole::Undefined404 {
+                // Out-of-bounds memory shapeshift every 6.0s!
+                self.boss_arena.gimmick_timer = Fixed::from_int(6);
+                let forms = [
+                    EnemyId::TheDeadline,
+                    EnemyId::Butcher,
+                    EnemyId::ScopeCreep,
+                    EnemyId::Brood,
+                    EnemyId::TheBurnout,
+                    EnemyId::Golem,
+                    EnemyId::ProdOutage,
+                    EnemyId::Tyrant,
+                ];
+                self.boss_arena.undefined_shift_idx =
+                    (self.boss_arena.undefined_shift_idx + 1) % (forms.len() as u8);
+                let next_form = forms[usize::from(self.boss_arena.undefined_shift_idx)];
+                self.enemies[bi].kind = next_form;
+                self.enemies[bi].hit_flash = Fixed::from_ratio(1, 4);
+                self.emit(SimEvent::Explosion {
+                    x: bx,
+                    y: by,
+                    radius: Fixed::from_int(130),
+                });
+                if self.enemies[bi].hp * 4 <= self.enemies[bi].max_hp {
+                    let (px, py) = (self.player.x, self.player.y);
+                    for k in 0..3 {
+                        let a = Fixed::from_int(k * 2) * Fixed::PI / 3;
+                        self.spawn_boss_stamp_hazard(
+                            px + Fixed::cos_rad(a) * Fixed::from_int(110),
+                            py + Fixed::sin_rad(a) * Fixed::from_int(110),
+                            Fixed::from_int(20),
+                        );
+                    }
+                }
             } else {
                 let (rx0, ry0, rw, rh) = self.boss_arena_rect();
                 let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
@@ -1354,6 +1542,21 @@ impl Sim {
                 reward,
                 defeated_total: self.debt.collectors_defeated,
             });
+        } else if role == BossRole::NasdaqBehemoth {
+            self.player.materials += 250;
+            for _ in 0..2 {
+                let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.grant_item(reward, 4);
+            }
+            self.boss_arena.defeated_mask |= 1u16 << 10;
+        } else if role == BossRole::Undefined404 {
+            self.tower.void_404_defeated = true;
+            self.player.materials += 404;
+            for _ in 0..2 {
+                let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.grant_item(reward, 4);
+            }
+            self.boss_arena.defeated_mask |= 1u16 << 11;
         } else {
             let bit = match kind {
                 EnemyId::TheDeadline => 0,

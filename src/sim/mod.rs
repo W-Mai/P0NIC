@@ -504,7 +504,9 @@ impl Sim {
             if has_item(ItemId::DropDb) || has_item(ItemId::ShitMountain) {
                 return EndingId::DropDbEscape;
             }
-            if (self.tower.active && self.tower.lap >= 1) || self.debt.collectors_defeated >= 1 {
+            if (self.tower.active && (self.tower.lap >= 1 || self.tower.void_404_defeated))
+                || self.debt.collectors_defeated >= 1
+            {
                 return EndingId::InfiniteLap;
             }
             if self.config.danger >= 3 {

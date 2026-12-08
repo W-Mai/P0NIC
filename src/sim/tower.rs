@@ -142,6 +142,12 @@ pub struct TowerState {
     pub elevator_ready: bool,
     pub elevator_x: Fixed,
     pub elevator_y: Fixed,
+    pub glitch_rift_ready: bool,
+    pub glitch_rift_x: Fixed,
+    pub glitch_rift_y: Fixed,
+    pub can_enter_nasdaq_5f: bool,
+    pub can_enter_void_404: bool,
+    pub void_404_defeated: bool,
 }
 
 impl Default for TowerState {
@@ -164,6 +170,12 @@ impl Default for TowerState {
             elevator_ready: false,
             elevator_x: Fixed::ZERO,
             elevator_y: Fixed::ZERO,
+            glitch_rift_ready: false,
+            glitch_rift_x: Fixed::ZERO,
+            glitch_rift_y: Fixed::ZERO,
+            can_enter_nasdaq_5f: false,
+            can_enter_void_404: false,
+            void_404_defeated: false,
         }
     }
 }
@@ -603,6 +615,37 @@ impl Sim {
         ) <= Fixed::from_int(110)
     }
 
+    /// True while the player stands close to the purple 4F Hidden Floor Glitch Rift.
+    pub fn near_glitch_rift(&self) -> bool {
+        if !self.tower.active || !self.tower.glitch_rift_ready {
+            return false;
+        }
+        super::dist(
+            self.player.x,
+            self.player.y,
+            self.tower.glitch_rift_x,
+            self.tower.glitch_rift_y,
+        ) <= Fixed::from_int(110)
+    }
+
+    /// Enter Hidden Endgame Floor `5F Nasdaq Bell Tower` (`void_404 = false`) or
+    /// `404 Undefined Void` (`void_404 = true`, floor `6`).
+    pub fn enter_hidden_floor(&mut self, void_404: bool) -> bool {
+        if !self.tower.active || !self.tower.glitch_rift_ready {
+            return false;
+        }
+        if void_404 && !self.tower.can_enter_void_404 {
+            return false;
+        }
+        if !void_404 && !self.tower.can_enter_nasdaq_5f {
+            return false;
+        }
+        let target_floor = if void_404 { 6 } else { 5 };
+        let lap = self.tower.lap;
+        self.enter_tower_floor(target_floor, lap);
+        true
+    }
+
     /// Path A: Pay materials to drop the Vault Laser Gate silently.
     pub fn open_vault_pay(&mut self) -> bool {
         if !self.tower.active || self.tower.vault_unlocked {
@@ -825,6 +868,14 @@ impl Sim {
         }
         let (cx, cy) = room.center_world();
         if room.kind == RoomKind::BossHall {
+            if self.tower.floor == 5 {
+                self.spawn_nasdaq_behemoth(cx, cy);
+                return;
+            }
+            if self.tower.floor >= 6 {
+                self.spawn_undefined_404(cx, cy);
+                return;
+            }
             let boss = match self.tower.floor {
                 1 => {
                     if self.rng.below(2) == 0 {
@@ -873,6 +924,26 @@ impl Sim {
         self.tower.elevator_ready = true;
         let (ex, ey) = (self.tower.elevator_x, self.tower.elevator_y);
         self.spawn_prop(PropKind::ElevatorPortal, ex, ey, 6);
+        // On 4F Boss clear: open Hidden Endgame Glitch Rift to 5F Nasdaq / 404 Void!
+        if self.tower.floor == 4 {
+            let can_nasdaq = self.debt.collectors_defeated >= 1
+                || self.config.danger >= 3
+                || self.player.materials >= 150;
+            let can_void = self.oom_fusions_count >= 2 || self.tower.secret_breached;
+            self.tower.can_enter_nasdaq_5f = can_nasdaq;
+            self.tower.can_enter_void_404 = can_void;
+            if can_nasdaq || can_void {
+                self.tower.glitch_rift_ready = true;
+                self.tower.glitch_rift_x = ex + Fixed::from_int(140);
+                self.tower.glitch_rift_y = ey;
+                self.spawn_prop(
+                    PropKind::GlitchRift,
+                    self.tower.glitch_rift_x,
+                    self.tower.glitch_rift_y,
+                    6,
+                );
+            }
+        }
         // Clean-floor Angel Pantry reward (if real HP untouched & Tech Debt < 30%)!
         if self.player.real_hp_lost_wave == Fixed::ZERO && self.debt.pct < 30 {
             for k in 0..3 {
