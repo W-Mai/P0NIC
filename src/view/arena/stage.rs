@@ -83,6 +83,7 @@ const POP_MS: u64 = 260;
 const HERO_SLOTS: usize = 18;
 const PART_MODEL_SLOTS: usize = 22;
 const ENEMY_SLOTS: usize = crate::data::EnemyId::COUNT;
+const SPECIAL_BOSS_SLOTS: usize = 3;
 const TINT_SLOTS: usize = TINTS.len() + 1;
 /// The enemies only ever take two palettes: their own and the hit flash.
 const ENEMY_TINTS: usize = 2;
@@ -105,7 +106,8 @@ const TINT_STRENGTH: i32 = 116;
 const HERO_REGION: usize = HERO_SLOTS * TINT_SLOTS * SCALE_BUCKETS;
 const PART_REGION: usize = PART_MODEL_SLOTS * SCALE_BUCKETS;
 const ENEMY_REGION: usize = ENEMY_SLOTS * ENEMY_TINTS * ENEMY_BUCKETS;
-const POOL: usize = HERO_REGION + PART_REGION + ENEMY_REGION;
+const SPECIAL_BOSS_REGION: usize = SPECIAL_BOSS_SLOTS * ENEMY_TINTS * ENEMY_BUCKETS;
+const POOL: usize = HERO_REGION + PART_REGION + ENEMY_REGION + SPECIAL_BOSS_REGION;
 
 /// The shadow disc's own radius, in world units.
 const SHADOW_RADIUS: Fixed = Fixed::from_int(20);
@@ -329,7 +331,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         } else {
             // Yaw and perspective turn the visible ground into a wedge, so the
             // cull asks the projection instead of a world rectangle.
-            let model = models::model(ModelKind::Enemy(enemy.kind));
+            let model = models::enemy_model(enemy.kind, enemy.boss_role);
             let head = Fixed::from_int(i32::from(model.layers))
                 * Fixed::from_ratio(model.stack.spacing_q8(), 256);
             if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
@@ -498,8 +500,9 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
     let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
         return retired_part_visual(0);
     };
-    let (kind, x, y, facing, flash, cycle, laughing) = (
+    let (kind, role, x, y, facing, flash, cycle, laughing) = (
         ModelKind::Enemy(e.kind),
+        e.boss_role,
         e.x,
         e.y,
         e.facing,
@@ -507,24 +510,36 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
         e.anim,
         e.state == crate::sim::AiState::Laugh,
     );
-    let model = models::model(kind);
-    let (bob, roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
+    let (mut bob, mut roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
     // The sim grows boss collision radius ~1.5x; the voxel pose follows so the
     // body, its shadow and the hazard rings agree. The hit squash rides on the
     // same scale, which is all a stage-only viewport can do: it draws one world
     // unit per cell, so a smaller member is the same sculpt on a smaller grid.
-    let boss = matches!(kind, ModelKind::Enemy(k) if k.def().boss);
+    let boss = e.kind.def().boss || role != crate::sim::BossRole::Standard;
     let scale = if boss { models::BOSS_SCALE } else { Fixed::ONE } * sy;
     let flashing = fixed(flash) > Fixed::from_ratio(1, 2);
-    let stack = match kind {
-        ModelKind::Enemy(k) => enemy_stack(k, scale, flashing),
-        ModelKind::Player(_) => model.stack,
-    };
+    let stack = enemy_role_stack(e.kind, role, scale, flashing);
+    let mut yaw = facing_yaw(facing);
+    match role {
+        crate::sim::BossRole::Undefined404 => {
+            // Levitating cyber-anomaly slowly spins and hovers eerily above ground.
+            let phase = Fixed::from_int((game.clock_ms % 3600) as i32) * Fixed::from_ratio(1, 10);
+            yaw = phase;
+            bob += Fixed::from_int(4)
+                + Fixed::sin_deg(phase * Fixed::from_int(2)) * Fixed::from_int(3);
+            roll = Fixed::sin_deg(phase) * Fixed::from_int(6);
+        }
+        crate::sim::BossRole::DebtCollector => {
+            let phase = Fixed::from_int((game.clock_ms % 1800) as i32) * Fixed::from_ratio(1, 5);
+            bob += Fixed::from_int(2) + Fixed::sin_deg(phase) * Fixed::from_int(2);
+        }
+        _ => {}
+    }
     let _ = sx;
     StackVisual::new(Geometry::Sampled(stack))
         .at(Pose {
             position: [fixed(x), bob, fixed(y)],
-            yaw: facing_yaw(facing),
+            yaw,
             pitch: Fixed::ZERO,
             roll,
         })
@@ -861,6 +876,35 @@ fn variant(
         HERO_REGION + (slot - HERO_SLOTS) * SCALE_BUCKETS + bucket
     };
     pooled(index, model, scale_q, tint, TINT_STRENGTH)
+}
+
+/// The stack an enemy member is drawn from, honoring special/hidden boss
+/// sculptures (`DebtCollector`, `NasdaqBehemoth`, `Undefined404`).
+pub fn enemy_role_stack(
+    kind: crate::data::EnemyId,
+    role: crate::sim::BossRole,
+    scale: Fixed,
+    flash: bool,
+) -> &'static PreparedSpriteStack<'static> {
+    let Some(special_slot) = models::special_boss_slot(role) else {
+        return enemy_stack(kind, scale, flash);
+    };
+    let model = models::enemy_model(kind, role);
+    let wanted = scale.to_bits();
+    let bucket = ENEMY_SCALES
+        .iter()
+        .enumerate()
+        .min_by_key(|(_, scale_q)| (*scale_q - wanted).abs())
+        .map_or(0, |(bucket, _)| bucket);
+    let scale_q = ENEMY_SCALES[bucket];
+    let tint = if flash { Some(FLASH_TINT) } else { None };
+    let index = HERO_REGION
+        + PART_REGION
+        + ENEMY_REGION
+        + (special_slot * ENEMY_TINTS + usize::from(flash)) * ENEMY_BUCKETS
+        + bucket;
+    let strength = if flash { FLASH_STRENGTH } else { TINT_STRENGTH };
+    pooled(index, model, scale_q, tint, strength)
 }
 
 /// The stack an enemy member is drawn from: its own at its own size with no
@@ -1518,5 +1562,23 @@ mod tests {
         assert_eq!(degrees(at(40, -100)), PORTRAIT_TURN_MIN_DEG);
         // On the hero itself: the three-quarter pose.
         assert_eq!(degrees(at(104, 103)), PORTRAIT_FACING_DEG);
+    }
+
+    #[test]
+    fn special_boss_variants_rescale_and_flash_cleanly() {
+        use crate::data::EnemyId;
+        use crate::sim::BossRole;
+        for role in [
+            BossRole::DebtCollector,
+            BossRole::NasdaqBehemoth,
+            BossRole::Undefined404,
+        ] {
+            let base = enemy_role_stack(EnemyId::TheBurnout, role, Fixed::ONE, false);
+            let boss = enemy_role_stack(EnemyId::TheBurnout, role, models::BOSS_SCALE, false);
+            let flash = enemy_role_stack(EnemyId::TheBurnout, role, models::BOSS_SCALE, true);
+            assert!(boss.extent()[0] > base.extent()[0]);
+            assert_eq!(flash.extent(), boss.extent());
+            assert!(!std::ptr::eq(boss, flash));
+        }
     }
 }

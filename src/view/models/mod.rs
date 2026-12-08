@@ -33,6 +33,7 @@ mod player;
 mod props;
 mod roster;
 mod sculpt;
+mod special_bosses;
 
 /// One voxel model plus the two palette banks the sampled renderer uses.
 pub struct VoxelModel {
@@ -67,6 +68,13 @@ pub enum ModelKind {
 pub use furniture::{pedestal_model, prop_model, tower_wall_model};
 pub use mutations::{accessory_model, aura_model, shadow_model, sparkle_model};
 pub use roster::roster_model;
+pub use special_bosses::{special_boss_model, special_boss_slot};
+
+/// Resolve the 3D voxel model for a live enemy, honoring dedicated special/hidden
+/// boss sculptures (`DebtCollector`, `NasdaqBehemoth`, `Undefined404`).
+pub fn enemy_model(kind: EnemyId, role: crate::sim::BossRole) -> &'static VoxelModel {
+    special_boss_model(role).unwrap_or_else(|| model(ModelKind::Enemy(kind)))
+}
 
 pub fn model(kind: ModelKind) -> &'static VoxelModel {
     match kind {

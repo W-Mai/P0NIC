@@ -13,7 +13,7 @@ use crate::model::{Game, fixed};
 use crate::sim::{HazardKind, PickupKind, ProjStyle};
 use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
-use crate::view::models::{self, ModelKind};
+use crate::view::models;
 
 #[component]
 pub struct ArenaEffects {
@@ -3182,7 +3182,7 @@ fn health_bars(
         }
         // Model top in world units (layers * cell size); +y projects up, so the
         // bar sits a few pixels above the projected top, clamped to the viewport.
-        let model = models::model(ModelKind::Enemy(enemy.kind));
+        let model = models::enemy_model(enemy.kind, enemy.boss_role);
         let head = Fixed::from_int(i32::from(model.layers))
             * Fixed::from_ratio(model.stack.spacing_q8(), 256);
         let base = [fixed(enemy.x), head, fixed(enemy.y)];
