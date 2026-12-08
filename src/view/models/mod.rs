@@ -25,6 +25,7 @@ use mirui::types::Fixed;
 use mirui_sprite_stack::PreparedSpriteStack;
 
 mod foes;
+mod furniture;
 mod memes;
 mod mutations;
 mod palette;
@@ -54,7 +55,7 @@ pub struct VoxelModel {
 /// stage's depth radius, the footprint test — scales by this.
 pub const BOSS_SCALE: Fixed = Fixed::from_ratio(3, 2);
 
-pub use props::{EntryKind, Prop, entry_prop, unknown_prop, visual};
+pub use props::{EntryKind, Prop, entry_prop, offer_prop, unknown_prop, visual};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelKind {
@@ -63,6 +64,7 @@ pub enum ModelKind {
 }
 
 /// The model for `kind`: O(1), no allocation, returns a reference to a compile-time static.
+pub use furniture::{pedestal_model, prop_model, tower_wall_model};
 pub use mutations::{accessory_model, aura_model, shadow_model, sparkle_model};
 pub use roster::roster_model;
 

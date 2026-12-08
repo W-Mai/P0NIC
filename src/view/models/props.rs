@@ -31,7 +31,10 @@ use super::sculpt::{
     ring as annulus, roof, voxel_model, window,
 };
 use super::{ModelKind, VoxelModel, model};
-use crate::data::{CharacterId, EnemyId, ItemDef, ItemId, Palette, Stat, WeaponId, WeaponLook};
+use crate::data::{
+    ActiveArtifactId, CharacterId, EnemyId, ItemDef, ItemId, MiddlewareId, Palette, Stat, WeaponId,
+    WeaponLook,
+};
 
 /// What a collection entry shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +43,8 @@ pub enum EntryKind {
     Enemy(EnemyId),
     Item(ItemId),
     Weapon(WeaponId),
+    Middleware(MiddlewareId),
+    Active(ActiveArtifactId),
     /// A trophy, by tier: 0 bronze, 1 silver, 2 gold, 3 gem.
     Trophy(u8),
 }
@@ -292,13 +297,113 @@ impl Entry {
     }
 }
 
-/// Where each kind sits in the table: weapons, then items, then four trophies
-/// and the unknown silhouette.
+/// Where each kind sits in the table: weapons, then items, then middleware
+/// plugins, then active artifacts, then four trophies and the unknown silhouette.
 const WEAPON_BASE: usize = 0;
 const ITEM_BASE: usize = WEAPON_BASE + WeaponId::COUNT;
-const TROPHY_BASE: usize = ITEM_BASE + ItemId::COUNT;
+const MIDDLEWARE_BASE: usize = ITEM_BASE + ItemId::COUNT;
+const ACTIVE_BASE: usize = MIDDLEWARE_BASE + MiddlewareId::COUNT;
+const TROPHY_BASE: usize = ACTIVE_BASE + ActiveArtifactId::COUNT;
 const UNKNOWN_SLOT: usize = TROPHY_BASE + 4;
 const TABLE_LEN: usize = UNKNOWN_SLOT + 1;
+
+fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
+    match id {
+        MiddlewareId::RecurseProxy => (
+            Shape::Ring,
+            Palette::new([168, 108, 255], [76, 44, 146], [228, 198, 255]),
+        ),
+        MiddlewareId::MemoryLeak => (
+            Shape::Potion,
+            Palette::new([132, 232, 88], [58, 118, 42], [204, 255, 162]),
+        ),
+        MiddlewareId::PointerBus => (
+            Shape::Spark,
+            Palette::new([84, 224, 255], [42, 108, 168], [198, 248, 255]),
+        ),
+        MiddlewareId::GcBlackHole => (
+            Shape::Orb,
+            Palette::new([112, 62, 198], [38, 22, 74], [226, 132, 255]),
+        ),
+        MiddlewareId::HotReloadBeam => (
+            Shape::Staff,
+            Palette::new([255, 118, 72], [148, 52, 34], [255, 226, 128]),
+        ),
+        MiddlewareId::ForkThread => (
+            Shape::Spear,
+            Palette::new([98, 178, 255], [46, 86, 158], [196, 232, 255]),
+        ),
+        MiddlewareId::EventLoop => (
+            Shape::Clock,
+            Palette::new([244, 196, 78], [136, 96, 36], [255, 240, 168]),
+        ),
+        MiddlewareId::EspressoPump => (
+            Shape::Seed,
+            Palette::new([176, 108, 62], [86, 48, 28], [248, 186, 108]),
+        ),
+        MiddlewareId::CryoPipe => (
+            Shape::Shard,
+            Palette::new([96, 212, 248], [46, 118, 168], [216, 250, 255]),
+        ),
+        MiddlewareId::OrbitMiddleware => (
+            Shape::Gem,
+            Palette::new([192, 116, 248], [94, 52, 148], [244, 196, 255]),
+        ),
+        MiddlewareId::BountyHook => (
+            Shape::Coin,
+            Palette::new([252, 206, 74], [148, 104, 34], [255, 244, 162]),
+        ),
+        MiddlewareId::DemolitionDriver => (
+            Shape::Bomb,
+            Palette::new([236, 84, 64], [122, 38, 34], [255, 204, 92]),
+        ),
+        MiddlewareId::HomingRouter => (
+            Shape::Magnet,
+            Palette::new([92, 238, 192], [44, 122, 102], [196, 255, 234]),
+        ),
+        MiddlewareId::FlameBarrel => (
+            Shape::Flame,
+            Palette::new([252, 124, 54], [142, 54, 24], [255, 224, 122]),
+        ),
+        MiddlewareId::CritCompiler => (
+            Shape::Sword,
+            Palette::new([248, 86, 142], [132, 36, 74], [255, 196, 218]),
+        ),
+        MiddlewareId::ShieldProxy => (
+            Shape::Stamp,
+            Palette::new([88, 196, 252], [44, 96, 154], [196, 238, 255]),
+        ),
+    }
+}
+
+fn active_shape_and_palette(id: ActiveArtifactId) -> (Shape, Palette) {
+    match id {
+        ActiveArtifactId::CtrlZDice => (
+            Shape::Gem,
+            Palette::new([112, 228, 255], [48, 108, 164], [255, 232, 128]),
+        ),
+        ActiveArtifactId::GitRevertHourglass => (
+            Shape::Clock,
+            Palette::new([196, 142, 255], [88, 56, 152], [118, 244, 255]),
+        ),
+        ActiveArtifactId::SudoRmRfTerminal => (
+            Shape::Bomb,
+            Palette::new([244, 68, 84], [118, 28, 42], [255, 212, 92]),
+        ),
+        ActiveArtifactId::DecoyDummy => (
+            Shape::Mushroom,
+            Palette::new([242, 196, 88], [132, 94, 42], [255, 244, 178]),
+        ),
+        ActiveArtifactId::RollbackShield => (
+            Shape::Ring,
+            Palette::new([76, 232, 198], [34, 114, 102], [202, 255, 242]),
+        ),
+        ActiveArtifactId::VoidProjector => (
+            Shape::Orb,
+            Palette::new([168, 72, 248], [64, 26, 118], [108, 242, 255]),
+        ),
+    }
+}
 
 /// The whole tint table, built once and then only read.
 fn table() -> &'static [Entry] {
@@ -317,6 +422,14 @@ fn table() -> &'static [Entry] {
             let tier = usize::from(def.rarity.clamp(1, 4)) - 1;
             entries.push(Entry::new(shape_model(item_shape(def)), TIER_TINT[tier]));
         }
+        for id in MiddlewareId::ALL {
+            let (shape, tint) = middleware_shape_and_palette(id);
+            entries.push(Entry::new(shape_model(shape), tint));
+        }
+        for id in ActiveArtifactId::ALL {
+            let (shape, tint) = active_shape_and_palette(id);
+            entries.push(Entry::new(shape_model(shape), tint));
+        }
         for tint in [BRONZE, SILVER, GOLDEN, JEWEL] {
             entries.push(Entry::new(&CUP, tint));
         }
@@ -333,6 +446,8 @@ pub fn entry_prop(kind: EntryKind) -> Prop {
         EntryKind::Enemy(id) => actor_prop(ModelKind::Enemy(id)),
         EntryKind::Weapon(id) => table()[WEAPON_BASE + id as usize].prop(),
         EntryKind::Item(id) => table()[ITEM_BASE + id as usize].prop(),
+        EntryKind::Middleware(id) => table()[MIDDLEWARE_BASE + id as usize].prop(),
+        EntryKind::Active(id) => table()[ACTIVE_BASE + id as usize].prop(),
         EntryKind::Trophy(tier) => {
             let tier = usize::from(tier.min(3));
             let entry = &table()[TROPHY_BASE + tier];
@@ -346,6 +461,16 @@ pub fn entry_prop(kind: EntryKind) -> Prop {
                 entry.prop()
             }
         }
+    }
+}
+
+/// Resolve any live shop or arena pedestal offer to its 3D voxel prop & palette.
+pub fn offer_prop(kind: crate::sim::OfferKind) -> Prop {
+    match kind {
+        crate::sim::OfferKind::Weapon(id, _) => entry_prop(EntryKind::Weapon(id)),
+        crate::sim::OfferKind::Item(id, _) => entry_prop(EntryKind::Item(id)),
+        crate::sim::OfferKind::Middleware(id, _) => entry_prop(EntryKind::Middleware(id)),
+        crate::sim::OfferKind::ActiveArtifact(id) => entry_prop(EntryKind::Active(id)),
     }
 }
 
@@ -772,6 +897,8 @@ mod tests {
             .chain(EnemyId::ALL.into_iter().map(EntryKind::Enemy))
             .chain(ItemId::ALL.into_iter().map(EntryKind::Item))
             .chain(WeaponId::ALL.into_iter().map(EntryKind::Weapon))
+            .chain(MiddlewareId::ALL.into_iter().map(EntryKind::Middleware))
+            .chain(ActiveArtifactId::ALL.into_iter().map(EntryKind::Active))
             .chain((0..4).map(EntryKind::Trophy))
     }
 

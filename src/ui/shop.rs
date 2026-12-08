@@ -94,8 +94,8 @@ fn offer_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let kind = match offer.kind {
         crate::sim::OfferKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
         crate::sim::OfferKind::Item(item, _) => EntryKind::Item(item),
-        crate::sim::OfferKind::Middleware(_, _) => EntryKind::Item(crate::data::ItemId::Overclock),
-        crate::sim::OfferKind::ActiveArtifact(_) => EntryKind::Item(crate::data::ItemId::UndoCtrlZ),
+        crate::sim::OfferKind::Middleware(id, _) => EntryKind::Middleware(id),
+        crate::sim::OfferKind::ActiveArtifact(id) => EntryKind::Active(id),
     };
     Some(SlotEntryData {
         kind,
