@@ -224,6 +224,11 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::BossStaggered { .. } => LEVEL_UP,
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
         SimEvent::CollectorDefeated { .. } => VICTORY,
+        SimEvent::PropDestroyed { .. } => MELEE_HIT,
+        SimEvent::PedestalClaimed { .. } => SHOP_BUY,
+        SimEvent::FloorEntered { .. } => WAVE_START,
+        SimEvent::SecretWallBreached { .. } => ACHIEVEMENT,
+        SimEvent::VaultBreached { .. } => BOSS_SPAWN,
         _ => return None,
     })
 }

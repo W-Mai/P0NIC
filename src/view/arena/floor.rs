@@ -14,7 +14,6 @@ use mirui::prelude::*;
 use mirui_sprite_stack::Camera;
 
 use crate::model::fixed;
-use crate::sim::{ARENA_H, ARENA_W};
 use crate::view::arena::camera::{horizon_y, near_depth, project_camera_space, to_camera};
 use crate::view::arena::ground::{TILE, cell_hash, slab_color, theme};
 use crate::view::arena::paint::ArenaPainter;
@@ -93,6 +92,7 @@ pub fn projected_floor(
     cam: Camera,
     view: Rect,
     blend: Fixed,
+    bounds: [Fixed; 2],
     _clock: u64,
 ) {
     backdrop(p, cam, view);
@@ -109,24 +109,26 @@ pub fn projected_floor(
         scale,
         near: near_depth(cam),
     };
-    let aw = fixed(ARENA_W);
-    let ah = fixed(ARENA_H);
+    let aw = fixed(bounds[0]);
+    let ah = fixed(bounds[1]);
     apron(p, f, aw, ah);
     let tile = Fixed::from_int(TILE);
-    let mut x = Fixed::ZERO;
-    let mut ix = 0;
-    while x < aw {
+    // Clip projected slab loop to the camera's local horizon so large Tower floors stay < 8ms/frame.
+    let reach = Fixed::from_int(1120);
+    let ix0 = ((cam.center[0] - reach).max(Fixed::ZERO).to_int() / TILE).max(0);
+    let ix1 = (((cam.center[0] + reach).min(aw).to_int() + TILE - 1) / TILE)
+        .min((aw.to_int() + TILE - 1) / TILE);
+    let iz0 = ((cam.center[2] - reach).max(Fixed::ZERO).to_int() / TILE).max(0);
+    let iz1 = (((cam.center[2] + reach).min(ah).to_int() + TILE - 1) / TILE)
+        .min((ah.to_int() + TILE - 1) / TILE);
+    for ix in ix0..ix1 {
+        let x = Fixed::from_int(ix * TILE);
         let x1 = (x + tile).min(aw);
-        let mut z = Fixed::ZERO;
-        let mut iz = 0;
-        while z < ah {
+        for iz in iz0..iz1 {
+            let z = Fixed::from_int(iz * TILE);
             let z1 = (z + tile).min(ah);
             slab(p, f, ix, iz, x, x1, z, z1);
-            z = z1;
-            iz += 1;
         }
-        x = x1;
-        ix += 1;
     }
     grid(p, f, aw, ah);
     walls(

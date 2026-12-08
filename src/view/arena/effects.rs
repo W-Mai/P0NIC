@@ -32,6 +32,14 @@ pub fn paint_effects(
     let mut p = ArenaPainter::new(paint);
 
     hazards(&mut p, cam, view, &game.sim);
+    world_props_fx(
+        &mut p,
+        cam,
+        view,
+        &game.sim,
+        game.fx.rig.third_person,
+        game.clock_ms,
+    );
     boss_arena_fx(&mut p, cam, view, &game.sim, game.fx.rig.third_person);
     synergy_world_fx(&mut p, cam, view, &game.sim);
     pickups(&mut p, cam, view, &game.sim);
@@ -77,6 +85,311 @@ fn on_screen(view: Rect, pt: Point) -> bool {
         && pt.y <= view.y + view.h + m
 }
 
+fn world_props_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    third_person: bool,
+    clock_ms: u64,
+) {
+    use crate::sim::{
+        OfferKind, PropKind, SurfaceKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind,
+    };
+
+    let pulse = ((clock_ms / 24) % 40) as i32;
+    let bob = Fixed::from_int(20 - (pulse - 20).abs()) * Fixed::from_ratio(1, 4);
+
+    // 1. Elemental ground surface patches (Coffee, Oil, Cryo, BurningOil, SteamMist, IcedAmericano).
+    for patch in &sim.world_props.patches {
+        if !patch.active {
+            continue;
+        }
+        let base = [fixed(patch.x), Fixed::ONE, fixed(patch.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(patch.radius));
+        let (fill, rim) = match patch.kind {
+            SurfaceKind::Coffee => (Color::rgba(78, 44, 24, 148), Color::rgba(196, 128, 72, 185)),
+            SurfaceKind::Oil => (Color::rgba(32, 26, 46, 178), Color::rgba(116, 86, 152, 175)),
+            SurfaceKind::Cryo => (
+                Color::rgba(116, 220, 255, 118),
+                Color::rgba(196, 246, 255, 220),
+            ),
+            SurfaceKind::BurningOil => (
+                Color::rgba(248, 102, 34, 145),
+                Color::rgba(255, 212, 76, 235),
+            ),
+            SurfaceKind::SteamMist => (
+                Color::rgba(220, 244, 255, 92),
+                Color::rgba(164, 232, 255, 165),
+            ),
+            SurfaceKind::IcedAmericano => (
+                Color::rgba(62, 198, 168, 132),
+                Color::rgba(255, 214, 102, 225),
+            ),
+        };
+        p.disc(c, r, fill);
+        p.soft_ring(c, r, rim, Fixed::from_int(2));
+        if patch.shock_flash > Fixed::ZERO {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(11, 10),
+                Color::rgba(118, 244, 255, 245),
+                Fixed::from_int(4),
+            );
+        }
+    }
+
+    // 2. Destructible & interactive 3D world props.
+    for prop in &sim.world_props.props {
+        if !prop.active {
+            continue;
+        }
+        let base = [fixed(prop.x), fixed(8.0), fixed(prop.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(prop.radius));
+        match prop.kind {
+            PropKind::CubicleDesk => {
+                p.fill(
+                    Rect::new(
+                        c.x - r,
+                        c.y - r * Fixed::from_ratio(7, 10),
+                        r * 2,
+                        r * Fixed::from_ratio(14, 10),
+                    ),
+                    Color::rgba(136, 104, 78, 235),
+                    Fixed::from_int(3),
+                );
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(6, 10),
+                        c.y - r * Fixed::from_ratio(4, 10),
+                        r * Fixed::from_ratio(12, 10),
+                        r * Fixed::from_ratio(6, 10),
+                    ),
+                    Color::rgba(82, 196, 244, 220),
+                    Fixed::from_int(2),
+                );
+            }
+            PropKind::LootServerBlue => {
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(7, 10),
+                        c.y - r,
+                        r * Fixed::from_ratio(14, 10),
+                        r * 2,
+                    ),
+                    Color::rgba(46, 98, 178, 240),
+                    Fixed::from_int(3),
+                );
+                p.soft_ring(c, r, Color::rgba(112, 228, 255, 230), Fixed::from_int(2));
+            }
+            PropKind::ExplosiveBattery => {
+                let fusing = prop.timer > Fixed::ZERO;
+                let body = if fusing {
+                    Color::rgba(255, 72, 62, 250)
+                } else {
+                    Color::rgba(224, 92, 48, 238)
+                };
+                p.disc(c, r, body);
+                p.soft_ring(
+                    c,
+                    if fusing {
+                        r * Fixed::from_ratio(8, 5)
+                    } else {
+                        r
+                    },
+                    Color::rgba(255, 224, 88, 240),
+                    Fixed::from_int(3),
+                );
+            }
+            PropKind::CoffeeMachine => {
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(7, 10),
+                        c.y - r * Fixed::from_ratio(9, 10),
+                        r * Fixed::from_ratio(14, 10),
+                        r * Fixed::from_ratio(18, 10),
+                    ),
+                    Color::rgba(118, 72, 46, 240),
+                    Fixed::from_int(3),
+                );
+                p.disc(
+                    c,
+                    r * Fixed::from_ratio(45, 100),
+                    Color::rgba(232, 168, 92, 235),
+                );
+            }
+            PropKind::OilDrum => {
+                p.disc(c, r, Color::rgba(62, 52, 78, 242));
+                p.soft_ring(c, r, Color::rgba(186, 134, 226, 220), Fixed::from_int(2));
+            }
+            PropKind::CryoTank => {
+                p.disc(c, r, Color::rgba(92, 198, 245, 236));
+                p.soft_ring(c, r, Color::rgba(214, 248, 255, 240), Fixed::from_int(3));
+            }
+            PropKind::StonePillar => {
+                p.disc(c, r, Color::rgba(104, 110, 132, 242));
+                p.soft_ring(c, r, Color::rgba(196, 206, 232, 220), Fixed::from_int(3));
+            }
+            PropKind::VendingShredder => {
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(8, 10),
+                        c.y - r,
+                        r * Fixed::from_ratio(16, 10),
+                        r * 2,
+                    ),
+                    Color::rgba(162, 76, 198, 235),
+                    Fixed::from_int(4),
+                );
+                p.soft_ring(c, r, Color::rgba(242, 184, 255, 220), Fixed::from_int(2));
+            }
+            PropKind::Shopkeeper => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(6, 5),
+                    Color::rgba(92, 236, 224, 210),
+                    Fixed::from_int(2),
+                );
+                p.disc(
+                    c,
+                    r * Fixed::from_ratio(8, 10),
+                    Color::rgba(42, 136, 152, 238),
+                );
+                p.disc(
+                    Point::new(c.x, c.y - r * Fixed::from_ratio(3, 10)),
+                    r * Fixed::from_ratio(4, 10),
+                    Color::rgba(255, 228, 148, 245),
+                );
+            }
+            PropKind::GlitchRift => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(11, 10),
+                    Color::rgba(198, 86, 255, 240),
+                    Fixed::from_int(3),
+                );
+                p.disc(
+                    c,
+                    r * Fixed::from_ratio(7, 10),
+                    Color::rgba(28, 14, 52, 235),
+                );
+            }
+            PropKind::ElevatorPortal => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(13, 10) + bob,
+                    Color::rgba(255, 214, 78, 245),
+                    Fixed::from_int(4),
+                );
+                p.disc(c, r, Color::rgba(72, 234, 186, 145));
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(6, 10),
+                    Color::rgba(255, 248, 196, 240),
+                    Fixed::from_int(2),
+                );
+            }
+        }
+    }
+
+    // 3. Glowing 3D Artifact / Weapon / Middleware Pedestals.
+    let nearest = sim.nearest_pedestal();
+    for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
+        if !ped.active {
+            continue;
+        }
+        let base = [fixed(ped.x), fixed(6.0), fixed(ped.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, Fixed::from_int(24));
+        let glow = if ped.is_angel {
+            Color::rgba(255, 242, 158, 245)
+        } else if ped.is_vault {
+            Color::rgba(255, 196, 68, 245)
+        } else {
+            match ped.kind {
+                OfferKind::Middleware(_, _) => Color::rgba(186, 126, 255, 240),
+                OfferKind::ActiveArtifact(_) => Color::rgba(92, 236, 255, 240),
+                OfferKind::Weapon(_, t) | OfferKind::Item(_, t) if t >= 4 => {
+                    Color::rgba(255, 192, 62, 240)
+                }
+                OfferKind::Weapon(_, 3) | OfferKind::Item(_, 3) => Color::rgba(176, 118, 255, 235),
+                OfferKind::Weapon(_, 2) | OfferKind::Item(_, 2) => Color::rgba(92, 186, 255, 235),
+                _ => Color::rgba(116, 232, 156, 230),
+            }
+        };
+        // Stone tech plinth + vertical aura beam + hovering item orb.
+        p.disc(c, r, Color::rgba(36, 40, 62, 238));
+        p.soft_ring(c, r, glow, Fixed::from_int(3));
+        p.line(
+            c,
+            Point::new(c.x, c.y - r * 2 - bob),
+            Color { a: 120, ..glow },
+            Fixed::from_int(6),
+        );
+        p.disc(
+            Point::new(c.x, c.y - r - bob),
+            r * Fixed::from_ratio(55, 100),
+            glow,
+        );
+        if nearest == Some(pi) {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(16, 10) + bob,
+                Color::rgba(255, 248, 178, 245),
+                Fixed::from_int(3),
+            );
+        }
+    }
+
+    // 4. 3D On-Site Sightline Graffiti: neon chevron hints on visible WallCracked tiles!
+    if third_person && sim.tower.active {
+        for r in 0..TOWER_ROWS {
+            for c in 0..TOWER_COLS {
+                if sim.tower.tile(c, r) != TileKind::WallCracked {
+                    continue;
+                }
+                let wx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+                let wz = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
+                if let Some(pt) = project(cam, view, [wx, Fixed::from_int(36) + bob, wz])
+                    && on_screen(view, pt)
+                {
+                    let s = Fixed::from_int(9);
+                    let neon = Color::rgba(198, 132, 255, 235);
+                    p.line(
+                        Point::new(pt.x - s, pt.y - s),
+                        Point::new(pt.x + s, pt.y),
+                        neon,
+                        Fixed::from_int(3),
+                    );
+                    p.line(
+                        Point::new(pt.x - s, pt.y + s),
+                        Point::new(pt.x + s, pt.y),
+                        neon,
+                        Fixed::from_int(3),
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn boss_arena_fx(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -84,12 +397,13 @@ fn boss_arena_fx(
     sim: &crate::sim::Sim,
     third_person: bool,
 ) {
-    use crate::sim::{ARENA_H, ARENA_W, BossNodeKind, BossRole};
+    use crate::sim::{BossNodeKind, BossRole};
 
     // 1. Tyrant P2 4x3 KPI Judgment Checkerboard warning tiles.
     if sim.boss_arena.board.active {
-        let cell_w = ARENA_W / 4;
-        let cell_h = ARENA_H / 3;
+        let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+        let cell_w = rw / 4;
+        let cell_h = rh / 3;
         let alpha = if sim.boss_arena.board.fire_flash > Fixed::ZERO {
             120u8
         } else {
@@ -100,8 +414,8 @@ fn boss_arena_fx(
                 if (row + col) % 2 != sim.boss_arena.board.parity {
                     continue;
                 }
-                let x0 = cell_w * i32::from(col);
-                let y0 = cell_h * i32::from(row);
+                let x0 = rx0 + cell_w * i32::from(col);
+                let y0 = ry0 + cell_h * i32::from(row);
                 let x1 = x0 + cell_w;
                 let y1 = y0 + cell_h;
                 if let (Some(a), Some(b), Some(c), Some(d)) = (

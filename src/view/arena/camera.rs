@@ -13,7 +13,6 @@ use mirui_sprite_stack::raster::Projection;
 use mirui_sprite_stack::{Camera, Resolution};
 
 use crate::model::fixed;
-use crate::sim::{ARENA_H, ARENA_W};
 
 /// Camera tilt: a top-down arena with enough pitch to read actor height.
 const PITCH_DEG: i32 = 55;
@@ -502,9 +501,9 @@ pub fn boss_indicator() -> Option<BossIndicator> {
     INDICATOR.with(|c| c.get())
 }
 
-/// Clamp a follow-camera centre so the view stays inside the arena.
-pub fn clamp_center(center: [Fixed; 3], half: [Fixed; 2]) -> [Fixed; 3] {
-    let (aw, ah) = (fixed(ARENA_W), fixed(ARENA_H));
+/// Clamp a follow-camera centre so the view stays inside the active world bounds.
+pub fn clamp_center(center: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2]) -> [Fixed; 3] {
+    let (aw, ah) = (fixed(bounds[0]), fixed(bounds[1]));
     let cx = if half[0] * 2 >= aw {
         aw / 2
     } else {

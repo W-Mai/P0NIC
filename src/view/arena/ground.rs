@@ -49,16 +49,24 @@ pub fn paint_ground(
     set_theme(game.sim.wave, game.sim.boss_uid.is_some(), &theme_res);
     let mut p = ArenaPainter::new(paint);
 
+    let (bw, bh) = game.sim.world_bounds();
     if !is_flat(cam) {
         // Yaw or perspective shears the cells, so they go through the
         // projected floor: clipped polygons instead of screen rectangles.
-        floor::projected_floor(&mut p, cam, view, game.fx.rig.blend(), game.clock_ms);
+        floor::projected_floor(
+            &mut p,
+            cam,
+            view,
+            game.fx.rig.blend(),
+            [bw, bh],
+            game.clock_ms,
+        );
     } else {
         // Visible world range (+margin) for the floor cells, grid and boundary.
         let half = visible_half(cam, view);
         let margin = Fixed::from_int(96);
-        let aw = fixed(ARENA_W);
-        let ah = fixed(ARENA_H);
+        let aw = fixed(bw);
+        let ah = fixed(bh);
         let x0 = (cam.center[0] - half[0] - margin).max(Fixed::ZERO);
         let x1 = (cam.center[0] + half[0] + margin).min(aw);
         let z0 = (cam.center[2] - half[1] - margin).max(Fixed::ZERO);
@@ -175,13 +183,26 @@ pub fn paint_ground(
         }
     }
 
+    if game.sim.tower.active {
+        tower_floor_overlay(
+            &mut p,
+            cam,
+            view,
+            &game.sim.tower,
+            is_flat(cam),
+            game.clock_ms,
+        );
+    }
+
     // Lantern light around the player, then the ground residue, drifting light
     // spots and the theme's weather, under the cast.
     lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
     decals(&mut p, cam, view, &game.fx);
     spots(&mut p, cam, view, game.clock_ms);
     weather(&mut p, view, game.clock_ms);
-    decor(&mut p, cam, view);
+    if !game.sim.tower.active {
+        decor(&mut p, cam, view);
+    }
 
     // Actor shadows for exactly the visible set the stage renders (no floaters).
     for &uid in &game.fx.visible[..game.fx.visible_count] {
@@ -235,6 +256,188 @@ pub fn paint_ground(
             vig,
             Fixed::ZERO,
         );
+    }
+}
+
+/// Render the active `48x32` Tight-Knit Open Office Floor tiles (Void masks,
+/// room-themed zones, obsidian walls, translucent cyan Glass partitions, violet
+/// Cracked secret walls, Laser & Vault gates, and 2D Blueprint circuit traces).
+fn tower_floor_overlay(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    tower: &crate::sim::TowerState,
+    blueprint_2d: bool,
+    clock_ms: u64,
+) {
+    use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+
+    let half = visible_half(cam, view);
+    let reach_x = half[0].max(Fixed::from_int(720)) + Fixed::from_int(160);
+    let reach_z = half[1].max(Fixed::from_int(520)) + Fixed::from_int(160);
+    let c0 =
+        ((cam.center[0] - reach_x).to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
+    let c1 =
+        ((cam.center[0] + reach_x).to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
+    let r0 =
+        ((cam.center[2] - reach_z).to_int() / TOWER_TILE).clamp(0, TOWER_ROWS as i32 - 1) as usize;
+    let r1 =
+        ((cam.center[2] + reach_z).to_int() / TOWER_TILE).clamp(0, TOWER_ROWS as i32 - 1) as usize;
+
+    let pulse = ((clock_ms / 18) % 60) as i32;
+    let glow_a = (150 + (30 - (pulse - 30).abs()) * 3).clamp(130, 240) as u8;
+    let wall_h = if blueprint_2d {
+        Fixed::ZERO
+    } else {
+        Fixed::from_int(42)
+    };
+
+    for r in r0..=r1 {
+        let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
+        let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
+        for c in c0..=c1 {
+            let tk = tower.tile(c, r);
+            let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
+            let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
+            let Some(q0) = project(cam, view, [wx0, Fixed::ZERO, wz0]) else {
+                continue;
+            };
+            let Some(q1) = project(cam, view, [wx1, Fixed::ZERO, wz0]) else {
+                continue;
+            };
+            let Some(q2) = project(cam, view, [wx1, Fixed::ZERO, wz1]) else {
+                continue;
+            };
+            let Some(q3) = project(cam, view, [wx0, Fixed::ZERO, wz1]) else {
+                continue;
+            };
+            match tk {
+                TileKind::Void => {
+                    p.quad([q0, q1, q2, q3], Color::rgba(10, 12, 22, 232));
+                }
+                TileKind::Floor | TileKind::DoorOpen => {
+                    // Subtle room-themed floor tint so every zone reads immediately.
+                    let room_tint = tower
+                        .rooms
+                        .iter()
+                        .take(usize::from(tower.room_count))
+                        .find(|rm| rm.contains_tile(c, r))
+                        .map(|rm| match rm.kind {
+                            RoomKind::Atrium => Color::rgba(92, 118, 172, 46),
+                            RoomKind::Vault => Color::rgba(255, 206, 86, 56),
+                            RoomKind::CombatPantry => Color::rgba(68, 188, 168, 44),
+                            RoomKind::CombatMeeting => Color::rgba(88, 134, 218, 44),
+                            RoomKind::CombatCubicles => Color::rgba(116, 108, 162, 42),
+                            RoomKind::Secret => Color::rgba(166, 98, 255, 64),
+                            RoomKind::BossHall => Color::rgba(210, 62, 86, 56),
+                        });
+                    if let Some(tint) = room_tint {
+                        p.quad([q0, q1, q2, q3], tint);
+                    }
+                    if tk == TileKind::DoorOpen {
+                        p.line(q0, q2, Color::rgba(118, 238, 198, 92), Fixed::from_int(2));
+                    }
+                }
+                TileKind::WallSolid => {
+                    p.quad([q0, q1, q2, q3], Color::rgba(22, 24, 42, 248));
+                    if wall_h > Fixed::ZERO
+                        && let (Some(t0), Some(t1), Some(t2), Some(t3)) = (
+                            project(cam, view, [wx0, wall_h, wz0]),
+                            project(cam, view, [wx1, wall_h, wz0]),
+                            project(cam, view, [wx1, wall_h, wz1]),
+                            project(cam, view, [wx0, wall_h, wz1]),
+                        )
+                    {
+                        p.quad([t0, t1, t2, t3], Color::rgba(42, 46, 76, 244));
+                        p.line(t0, t1, Color::rgba(84, 96, 146, 175), Fixed::ONE);
+                        p.line(t3, t2, Color::rgba(84, 96, 146, 175), Fixed::ONE);
+                    } else {
+                        p.line(q0, q1, Color::rgba(72, 82, 128, 160), Fixed::from_int(2));
+                        p.line(q3, q2, Color::rgba(72, 82, 128, 160), Fixed::from_int(2));
+                    }
+                }
+                TileKind::WallGlass => {
+                    // Translucent cyan glass partition: Vault pedestals glow right through!
+                    p.quad([q0, q1, q2, q3], Color::rgba(84, 224, 255, 86));
+                    p.line(q0, q1, Color::rgba(148, 244, 255, 220), Fixed::from_int(2));
+                    p.line(q3, q2, Color::rgba(148, 244, 255, 220), Fixed::from_int(2));
+                    p.line(q0, q2, Color::rgba(220, 252, 255, 110), Fixed::ONE);
+                }
+                TileKind::WallCracked => {
+                    // Breachable violet-neon cracked wall leading to Secret Room!
+                    p.quad([q0, q1, q2, q3], Color::rgba(56, 36, 92, 236));
+                    p.line(
+                        q0,
+                        q2,
+                        Color::rgba(186, 122, 255, glow_a),
+                        Fixed::from_int(3),
+                    );
+                    p.line(
+                        q1,
+                        q3,
+                        Color::rgba(232, 186, 255, glow_a),
+                        Fixed::from_int(2),
+                    );
+                }
+                TileKind::DoorLaser => {
+                    p.quad([q0, q1, q2, q3], Color::rgba(238, 52, 76, 125));
+                    p.line(
+                        q0,
+                        q2,
+                        Color::rgba(255, 116, 132, glow_a),
+                        Fixed::from_int(3),
+                    );
+                    p.line(
+                        q1,
+                        q3,
+                        Color::rgba(255, 116, 132, glow_a),
+                        Fixed::from_int(3),
+                    );
+                }
+                TileKind::DoorVault => {
+                    p.quad([q0, q1, q2, q3], Color::rgba(168, 42, 68, 195));
+                    p.line(
+                        q0,
+                        q1,
+                        Color::rgba(255, 214, 92, glow_a),
+                        Fixed::from_int(3),
+                    );
+                    p.line(
+                        q3,
+                        q2,
+                        Color::rgba(255, 214, 92, glow_a),
+                        Fixed::from_int(3),
+                    );
+                    p.line(
+                        q0,
+                        q2,
+                        Color::rgba(255, 96, 118, glow_a),
+                        Fixed::from_int(2),
+                    );
+                }
+            }
+        }
+    }
+
+    // 2D Blueprint Mode: subtle cyan under-floor secret circuits linking Atrium -> Vault -> Secret!
+    if blueprint_2d && tower.room_count >= 5 {
+        let (ax, ay) = tower.rooms[0].center_world();
+        let (vx, vy) = tower.rooms[1].center_world();
+        let (mx, my) = tower.rooms[3].center_world();
+        let (sx, sy) = tower.rooms[4].center_world();
+        let trace = Color::rgba(72, 224, 255, 72);
+        if let (Some(a), Some(v)) = (
+            project(cam, view, [ax, Fixed::ONE, ay]),
+            project(cam, view, [vx, Fixed::ONE, vy]),
+        ) {
+            p.line(a, v, trace, Fixed::from_int(2));
+        }
+        if let (Some(m), Some(s)) = (
+            project(cam, view, [mx, Fixed::ONE, my]),
+            project(cam, view, [sx, Fixed::ONE, sy]),
+        ) {
+            p.line(m, s, Color::rgba(182, 118, 255, 86), Fixed::from_int(2));
+        }
     }
 }
 

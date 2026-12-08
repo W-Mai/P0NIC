@@ -491,8 +491,8 @@ impl Fx {
         }
     }
 
-    /// Smooth the follow camera toward the player, clamped to the arena.
-    pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], dt_ms: u32) {
+    /// Smooth the follow camera toward the player, clamped to the active world bounds.
+    pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2], dt_ms: u32) {
         self.player = target;
         self.rig.set_zoom_target(self.cine_zoom);
         let target = match self.cine_focus {
@@ -503,7 +503,7 @@ impl Fx {
             ],
             _ => target,
         };
-        let goal = super::camera::clamp_center(target, half);
+        let goal = super::camera::clamp_center(target, half, bounds);
         if !self.cam_ready {
             self.cam = goal;
             self.cam_ready = true;

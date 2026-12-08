@@ -243,7 +243,8 @@ fn play_until<B: Surface, F: RendererFactory<B>>(
             g.sim.player.hp = g.sim.player.max_hp;
         }
         let target = [fixed(800.0), Fixed::ZERO, fixed(500.0)];
-        g.fx.follow(target, [fixed(400.0), fixed(400.0)], 1000);
+        let (bw, bh) = g.sim.world_bounds();
+        g.fx.follow(target, [fixed(400.0), fixed(400.0)], [bw, bh], 1000);
     });
     for _ in 0..30 {
         mock::advance_ms(16);
