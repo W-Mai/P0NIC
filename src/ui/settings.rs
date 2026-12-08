@@ -13,13 +13,15 @@ use mirui::ui::widgets::Text;
 
 use crate::audio;
 use crate::i18n::{self, Lang};
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::settings;
 use crate::theme;
+use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    DIM, LABEL, PANEL_HEAD, ROW_LABEL, SECTION_LABEL, STAT_VALUE, TITLE, gap, is_compact, key_cap,
-    key_hint, line_box, pad, pick,
+    DIM, LABEL, PANEL_HEAD, PROMPT_BACK, PROMPT_SETTINGS, ROW_LABEL, SECTION_LABEL, STAT_VALUE,
+    TITLE, gap, is_compact, line_box, pad, pick, prompt_cap,
 };
 
 /// Whether the overlay is up. One signal, like the collection screens.
@@ -66,6 +68,77 @@ fn apply_action(game: &GameHandle, action: Action) {
     audio::queue_ui(game, audio::UI_MOVE);
 }
 
+/// Number of keyboard/gamepad navigable rows in the settings panel.
+pub const SETTING_ROWS: u8 = 7;
+
+/// Step or toggle one setting row from keyboard or gamepad navigation.
+pub fn step_row(game: &mut Game, row: u8, dir: i8) {
+    let up = dir >= 0;
+    let save = game.save.clone();
+    match row {
+        0 => {
+            let cur = save.read(|s| s.music);
+            let next = if up {
+                cur.saturating_add(10).min(100)
+            } else {
+                cur.saturating_sub(10)
+            };
+            save.update(|s| s.set_music(next));
+        }
+        1 => {
+            let cur = save.read(|s| s.sfx);
+            let next = if up {
+                cur.saturating_add(10).min(100)
+            } else {
+                cur.saturating_sub(10)
+            };
+            save.update(|s| s.set_sfx(next));
+        }
+        2 => {
+            let cur = save.read(|s| s.shake);
+            save.update(|s| s.set_shake(!cur));
+        }
+        3 => {
+            let cur = save.read(|s| s.dmg_numbers);
+            save.update(|s| s.set_dmg_numbers(!cur));
+        }
+        4 => {
+            let cur = save.read(|s| s.fps_cap);
+            let idx = settings::FPS_CAPS
+                .iter()
+                .position(|&c| c == cur)
+                .unwrap_or(0);
+            let len = settings::FPS_CAPS.len();
+            let next = if up {
+                (idx + 1) % len
+            } else {
+                (idx + len - 1) % len
+            };
+            save.update(|s| s.set_fps_cap(settings::FPS_CAPS[next]));
+        }
+        5 => {
+            let cur = save.read(|s| s.render_res);
+            let offered = res_offered(cur);
+            let idx = offered.iter().position(|&v| v == cur).unwrap_or(0);
+            let len = offered.len();
+            let next = if up {
+                (idx + 1) % len
+            } else {
+                (idx + len - 1) % len
+            };
+            save.update(|s| s.set_render_res(offered[next]));
+        }
+        _ => {
+            let next = game.lang.toggle();
+            game.set_lang(next);
+        }
+    }
+    let (music, sfx, shake, fps_cap, render_res) =
+        save.read(|s| (s.music, s.sfx, s.shake, s.fps_cap, s.render_res));
+    settings::apply_values(music, sfx, shake, fps_cap, render_res);
+    game.cues.push(audio::UI_MOVE);
+}
+
 /// Handles a key press while the overlay is up: `Esc` closes it and every
 /// other press is swallowed, so `Enter` cannot start a run behind it.
 pub fn settings_key(key: &Key) -> bool {
@@ -85,7 +158,11 @@ pub fn settings_key(key: &Key) -> bool {
 pub fn settings(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.screen() == Screen::Title && settings_ui().get().open },
+            visible: ${
+                settings_ui().get().open
+                    && (game.screen() == Screen::Title
+                        || (game.screen() == Screen::Arena && game.paused()))
+            },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -98,10 +175,10 @@ pub fn settings(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(520)) },
+                width: @width { pick(width, Dimension::FULL, Dimension::px(540)) },
                 padding: @width { pad(width, 8, 18) },
-                row_gap: @width { gap(width, 1, 2) },
-                column_gap: @width { gap(width, 1, 2) },
+                row_gap: @width { gap(width, 2, 4) },
+                column_gap: @width { gap(width, 2, 4) },
                 align: AlignItems::Stretch
             ) [
                 Surface { skin: Skin::Panel, accent: ColorToken::Primary },
@@ -113,21 +190,50 @@ pub fn settings(game: model!(Game)) -> Entity {
                         height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
                         text: ${ i18n::SETTINGS }
                     )
-                    key_hint ("Esc", ${ i18n::BACK })
+                    View (
+                        height: @width { pick(width, Dimension::px(22), Dimension::px(28)) },
+                        padding: (Dimension::px(10), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        gap: theme::GAP_XS
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap {
+                        audio::queue_ui(&game, audio::UI_MOVE);
+                        settings_ui().update(|state| state.open = false);
+                    } {
+                        prompt_cap (game.clone(), PROMPT_BACK)
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::BACK }
+                        )
+                    }
                 }
                 rule ()
                 heading (${ i18n::SECTION_AUDIO })
-                level_row (game.clone(), ${ i18n::MUSIC }, ${ game.read(|g| g.save.music()) }, true)
-                level_row (game.clone(), ${ i18n::SFX }, ${ game.read(|g| g.save.sfx()) }, false)
+                level_row (game.clone(), 0, ${ i18n::MUSIC }, ${ game.read(|g| g.save.music()) }, true)
+                level_row (game.clone(), 1, ${ i18n::SFX }, ${ game.read(|g| g.save.sfx()) }, false)
                 heading (${ i18n::SECTION_DISPLAY })
-                toggle_row (game.clone(), ${ i18n::SCREEN_SHAKE }, ${ game.read(|g| g.save.shake()) }, 0)
-                toggle_row (game.clone(), ${ i18n::DAMAGE_NUMBERS }, ${ game.read(|g| g.save.dmg_numbers()) }, 1)
-                fps_row (game.clone(), ${ game.read(|g| g.save.fps_cap()) })
-                res_row (game.clone(), ${ game.read(|g| g.save.render_res()) })
+                toggle_row (game.clone(), 2, ${ i18n::SCREEN_SHAKE }, ${ game.read(|g| g.save.shake()) }, 0)
+                toggle_row (game.clone(), 3, ${ i18n::DAMAGE_NUMBERS }, ${ game.read(|g| g.save.dmg_numbers()) }, 1)
+                fps_row (game.clone(), 4, ${ game.read(|g| g.save.fps_cap()) })
+                res_row (game.clone(), 5, ${ game.read(|g| g.save.render_res()) })
                 rule ()
-                lang_row (game.clone(), ${ game.lang() })
+                lang_row (game.clone(), 6, ${ game.lang() })
             }
         }
+    }
+}
+
+/// Row background tint when focused by keyboard or gamepad navigation.
+fn row_focus_bg(game: &GameHandle, row: u8) -> Color {
+    if game.focus_index() == row && game.input_mode() != crate::input::InputMode::Touch {
+        Color::rgba(246, 186, 66, 28)
+    } else {
+        Color::rgba(0, 0, 0, 0)
     }
 }
 
@@ -159,12 +265,12 @@ fn heading(label: prop!(Phrase)) -> Entity {
     }
 }
 
-/// The title's settings shortcut: a quiet plate with the key that opens it.
+/// The title's settings shortcut: a quiet plate with the adaptive prompt that opens it.
 #[compose]
 pub fn settings_entry(game: model!(Game)) -> Entity {
     ui! {
         View (
-            height: Dimension::px(24),
+            height: Dimension::px(28),
             padding: (Dimension::px(10), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
@@ -174,15 +280,27 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
             InteractionFeedback,
         ] on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
+            game.set_focus_index(0);
             settings_ui().update(|state| state.open = true);
         } {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == 3 && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                IgnoreHitTest,
+            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::SETTINGS }
             )
-            key_cap ("S")
+            prompt_cap (game.clone(), PROMPT_SETTINGS)
         }
     }
 }
@@ -192,6 +310,7 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
 #[compose]
 fn level_row(
     game: model!(Game),
+    row: u8,
     label: prop!(Phrase),
     value: prop!(u8),
     music: prop!(bool),
@@ -199,7 +318,10 @@ fn level_row(
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+            bg_color: ${ row_focus_bg(&game, row) },
             gap: theme::GAP_XS,
             align: AlignItems::Center
         ) {
@@ -301,6 +423,7 @@ fn level_set(music: bool, value: u8) -> Action {
 #[compose]
 fn toggle_row(
     game: model!(Game),
+    row: u8,
     label: prop!(Phrase),
     on: prop!(bool),
     kind: prop!(u8),
@@ -308,7 +431,10 @@ fn toggle_row(
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+            bg_color: ${ row_focus_bg(&game, row) },
             gap: theme::GAP_SM,
             align: AlignItems::Center
         ) {
@@ -333,11 +459,14 @@ fn toggle_action(kind: u8, on: bool) -> Action {
 
 /// The frame-rate cap: off, 60 or 120.
 #[compose]
-fn fps_row(game: model!(Game), cap: prop!(u8)) -> Entity {
+fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+            bg_color: ${ row_focus_bg(&game, row) },
             gap: theme::GAP_SM,
             align: AlignItems::Center
         ) {
@@ -370,11 +499,14 @@ fn fps_label(cap: u8) -> Phrase {
 /// upscale. A save that chose one of the older fixed heights still gets that
 /// height, and sees it as an extra chip until it picks something else.
 #[compose]
-fn res_row(game: model!(Game), index: prop!(u8)) -> Entity {
+fn res_row(game: model!(Game), row: u8, index: prop!(u8)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+            bg_color: ${ row_focus_bg(&game, row) },
             gap: theme::GAP_SM,
             align: AlignItems::Center
         ) {
@@ -422,11 +554,14 @@ fn res_label(index: u8) -> Phrase {
 
 /// The language, the same switch the title and the pause panel carry.
 #[compose]
-fn lang_row(game: model!(Game), lang: prop!(Lang)) -> Entity {
+fn lang_row(game: model!(Game), row: u8, lang: prop!(Lang)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: @width { pick(width, Dimension::px(21), Dimension::px(30)) },
+            height: @width { pick(width, Dimension::px(22), Dimension::px(32)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            border_radius: Fixed::from_int(theme::RADIUS_CHIP),
+            bg_color: ${ row_focus_bg(&game, row) },
             gap: theme::GAP_SM,
             align: AlignItems::Center
         ) {

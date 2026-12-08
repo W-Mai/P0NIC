@@ -14,7 +14,7 @@ use mirui_sprite_stack::StackStage;
 use crate::audio::CueId;
 use crate::data::{CharacterId, EnemyId, ItemId, STAT_COUNT, WeaponId};
 use crate::i18n::Lang;
-use crate::input::{self, InputState};
+use crate::input::{self, InputMode, InputState, NavDir, UiAction};
 use crate::save::SaveHandle;
 use crate::sim::{
     MetaState, OfferKind, Phase, RunConfig, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
@@ -280,6 +280,12 @@ pub struct Game {
     pub paused: bool,
     #[observe]
     pub stats_panel: bool,
+    /// Last active input device (drives keycap/gamepad/touch prompts).
+    #[observe]
+    pub input_mode: InputMode,
+    /// Focused menu item index for unified keyboard/gamepad navigation.
+    #[observe]
+    pub focus_index: u8,
     #[observe]
     pub frame: u32,
     /// Wall clock of the last tick: the time source every animated view reads.
@@ -386,6 +392,8 @@ impl Game {
             lang,
             paused: false,
             stats_panel: false,
+            input_mode: InputMode::Keyboard,
+            focus_index: 0,
             frame: 0,
             clock_ms: 0,
             lang_thumb: Fixed::ZERO,
@@ -449,15 +457,17 @@ impl Game {
         if screen_changed {
             self.last_screen = Some(self.screen);
             self.screen_ms = now_ms;
+            self.focus_index = 0;
             if self.screen != Screen::Arena {
                 self.cine = Cine::None;
                 self.cine_ms = 0;
                 self.cine_len_ms = 0;
             }
         }
-        if self.last_phase != Some(self.hud.phase) {
-            self.last_phase = Some(self.hud.phase);
+        if self.last_phase != Some(self.sim.phase) {
+            self.last_phase = Some(self.sim.phase);
             self.phase_ms = now_ms;
+            self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
         }
         let goal = if self.lang == Lang::En {
             Fixed::ONE
@@ -502,12 +512,11 @@ impl Game {
         self.sim.cinematic = self.cine != Cine::None;
         self.sync_cine_camera();
         if self.screen == Screen::Arena {
-            let turn = self.input.turn_input();
-            if turn != 0 {
-                self.fx
-                    .rig
-                    .turn(Fixed::from_int(i32::from(turn)) * Fixed::from_int(TURN_RATE) * dt);
+            let turn = self.input.turn_input_fixed();
+            if !turn.is_zero() {
+                self.fx.rig.turn(turn * Fixed::from_int(TURN_RATE) * dt);
             }
+            self.input.consume_touch_turn();
         }
         if self.screen == Screen::Arena
             && !self.paused
@@ -672,52 +681,537 @@ impl Game {
         self.cues.take()
     }
 
+    pub fn set_input_mode(&mut self, mode: InputMode) {
+        if self.input_mode != mode {
+            self.input_mode = mode;
+        }
+    }
+
+    pub fn set_focus_index(&mut self, index: u8) {
+        if self.focus_index != index {
+            self.focus_index = index;
+        }
+    }
+
+    pub fn toggle_stats(&mut self) {
+        if self.screen == Screen::Arena {
+            self.stats_panel = !self.stats_panel;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Unified semantic action dispatcher shared by keyboard, gamepad and touch.
+    #[model(local)]
+    pub fn dispatch_action(&mut self, action: UiAction) -> bool {
+        // 1. Settings overlay takes top priority (can open from Title or Pause).
+        if crate::ui::settings::settings_ui().get().open {
+            match action {
+                UiAction::Back | UiAction::Pause => {
+                    crate::ui::settings::settings_ui().update(|s| s.open = false);
+                    self.focus_index = if self.paused { 1 } else { 3 };
+                    self.cues.push(crate::audio::UI_MOVE);
+                }
+                UiAction::Nav(NavDir::Up) => {
+                    let prev = self.focus_index;
+                    self.focus_index = self.focus_index.saturating_sub(1);
+                    if self.focus_index != prev {
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                }
+                UiAction::Nav(NavDir::Down) => {
+                    let prev = self.focus_index;
+                    self.focus_index =
+                        (self.focus_index + 1).min(crate::ui::settings::SETTING_ROWS - 1);
+                    if self.focus_index != prev {
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                }
+                UiAction::Nav(NavDir::Left) | UiAction::TabPrev => {
+                    crate::ui::settings::step_row(self, self.focus_index, -1);
+                }
+                UiAction::Nav(NavDir::Right) | UiAction::TabNext | UiAction::Confirm => {
+                    crate::ui::settings::step_row(self, self.focus_index, 1);
+                }
+                _ => {}
+            }
+            return true;
+        }
+
+        // 2. Codex / Achievements overlay.
+        if crate::ui::codex::meta_ui().get().open {
+            return crate::ui::codex::handle_meta_action(self, action);
+        }
+
+        // 3. Screen-level routing.
+        match self.screen {
+            Screen::Title => match action {
+                UiAction::OpenCodex => {
+                    crate::ui::codex::meta_ui().update(|s| s.show(false));
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                UiAction::OpenAchievements => {
+                    crate::ui::codex::meta_ui().update(|s| s.show(true));
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                UiAction::OpenSettings => {
+                    self.focus_index = 0;
+                    crate::ui::settings::settings_ui().update(|s| s.open = true);
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                UiAction::Nav(dir) => {
+                    let prev = self.focus_index;
+                    match dir {
+                        NavDir::Down => {
+                            self.focus_index = match self.focus_index {
+                                0 => 1,
+                                1..=3 => 4,
+                                _ => 4,
+                            };
+                        }
+                        NavDir::Up => {
+                            self.focus_index = match self.focus_index {
+                                4 => 1,
+                                1..=3 => 0,
+                                _ => 0,
+                            };
+                        }
+                        NavDir::Left => {
+                            if (2..=3).contains(&self.focus_index) {
+                                self.focus_index -= 1;
+                            } else if self.focus_index == 4 {
+                                self.set_lang(Lang::Zh);
+                                self.cues.push(crate::audio::UI_MOVE);
+                                return true;
+                            }
+                        }
+                        NavDir::Right => {
+                            if (1..=2).contains(&self.focus_index) {
+                                self.focus_index += 1;
+                            } else if self.focus_index == 4 {
+                                self.set_lang(Lang::En);
+                                self.cues.push(crate::audio::UI_MOVE);
+                                return true;
+                            }
+                        }
+                    }
+                    if self.focus_index != prev {
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                    true
+                }
+                UiAction::Confirm => {
+                    match self.focus_index {
+                        1 => {
+                            crate::ui::codex::meta_ui().update(|s| s.show(false));
+                            self.cues.push(crate::audio::UI_MOVE);
+                        }
+                        2 => {
+                            crate::ui::codex::meta_ui().update(|s| s.show(true));
+                            self.cues.push(crate::audio::UI_MOVE);
+                        }
+                        3 => {
+                            self.focus_index = 0;
+                            crate::ui::settings::settings_ui().update(|s| s.open = true);
+                            self.cues.push(crate::audio::UI_MOVE);
+                        }
+                        4 => {
+                            self.set_lang(self.lang.toggle());
+                            self.cues.push(crate::audio::UI_MOVE);
+                        }
+                        _ => {
+                            self.confirm();
+                            self.cues.push(crate::audio::UI_CONFIRM);
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            },
+            Screen::CharSelect => match action {
+                UiAction::Nav(dir) => {
+                    let step = match dir {
+                        NavDir::Left => -1,
+                        NavDir::Right => 1,
+                        NavDir::Up => -(CHAR_SELECT_PER_ROW as isize),
+                        NavDir::Down => CHAR_SELECT_PER_ROW as isize,
+                    };
+                    self.char_select_step(step);
+                    true
+                }
+                UiAction::TabPrev => {
+                    if self.danger > 0 {
+                        self.set_danger(self.danger - 1);
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                    true
+                }
+                UiAction::TabNext => {
+                    if self.danger < 5 {
+                        self.set_danger(self.danger + 1);
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                    true
+                }
+                UiAction::Confirm => {
+                    self.confirm();
+                    self.cues.push(crate::audio::UI_CONFIRM);
+                    true
+                }
+                UiAction::Back => {
+                    self.screen = Screen::Title;
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                _ => false,
+            },
+            Screen::WeaponSelect => match action {
+                UiAction::Nav(dir) => {
+                    let pool = self.selected_character.def().start_weapons;
+                    if let Some(pos) = pool.iter().position(|w| *w == self.selected_weapon) {
+                        let next = match dir {
+                            NavDir::Left | NavDir::Up => pos.saturating_sub(1),
+                            NavDir::Right | NavDir::Down => {
+                                (pos + 1).min(pool.len().saturating_sub(1))
+                            }
+                        };
+                        if next != pos {
+                            self.select_weapon(pool[next]);
+                            self.cues.push(crate::audio::UI_MOVE);
+                        }
+                    }
+                    true
+                }
+                UiAction::Confirm => {
+                    self.confirm();
+                    self.cues.push(crate::audio::UI_CONFIRM);
+                    true
+                }
+                UiAction::Back => {
+                    self.screen = Screen::CharSelect;
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                _ => false,
+            },
+            Screen::Arena => {
+                if self.paused {
+                    match action {
+                        UiAction::Nav(NavDir::Up) => {
+                            let prev = self.focus_index;
+                            self.focus_index = self.focus_index.saturating_sub(1);
+                            if self.focus_index != prev {
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Nav(NavDir::Down) => {
+                            let prev = self.focus_index;
+                            self.focus_index = (self.focus_index + 1).min(3);
+                            if self.focus_index != prev {
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Nav(NavDir::Left) if self.focus_index == 3 => {
+                            self.set_lang(Lang::Zh);
+                            self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::Nav(NavDir::Right) if self.focus_index == 3 => {
+                            self.set_lang(Lang::En);
+                            self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::Confirm => {
+                            match self.focus_index {
+                                1 => {
+                                    self.focus_index = 0;
+                                    crate::ui::settings::settings_ui().update(|s| s.open = true);
+                                    self.cues.push(crate::audio::UI_MOVE);
+                                }
+                                2 => {
+                                    self.abandon();
+                                    self.cues.push(crate::audio::UI_MOVE);
+                                }
+                                3 => {
+                                    self.set_lang(self.lang.toggle());
+                                    self.cues.push(crate::audio::UI_MOVE);
+                                }
+                                _ => {
+                                    self.toggle_pause();
+                                    self.cues.push(crate::audio::UI_CONFIRM);
+                                }
+                            }
+                            true
+                        }
+                        UiAction::Back | UiAction::Pause => {
+                            self.toggle_pause();
+                            self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if self.sim.phase == Phase::LevelUp {
+                    match action {
+                        UiAction::Nav(dir) => {
+                            let prev = self.focus_index.min(3);
+                            let next = match dir {
+                                NavDir::Left => prev.saturating_sub(1),
+                                NavDir::Right => (prev + 1).min(3),
+                                NavDir::Up => prev.saturating_sub(2),
+                                NavDir::Down => (prev + 2).min(3),
+                            };
+                            self.focus_index = next;
+                            if next != prev {
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Confirm => {
+                            self.choose_upgrade(usize::from(self.focus_index.min(3)));
+                            self.cues.push(crate::audio::UI_CONFIRM);
+                            true
+                        }
+                        UiAction::Pause | UiAction::Back => {
+                            self.toggle_pause();
+                            true
+                        }
+                        UiAction::ToggleStats => {
+                            self.toggle_stats();
+                            true
+                        }
+                        _ => false,
+                    }
+                } else if self.sim.phase == Phase::Shop {
+                    match action {
+                        UiAction::Nav(dir) => {
+                            let prev = self.focus_index.min(5);
+                            let next = match dir {
+                                NavDir::Left => match prev {
+                                    0..=3 => prev.saturating_sub(1),
+                                    5 => 4,
+                                    _ => 4,
+                                },
+                                NavDir::Right => match prev {
+                                    0..=2 => prev + 1,
+                                    3 => 3,
+                                    4 => 5,
+                                    _ => 5,
+                                },
+                                NavDir::Up => match prev {
+                                    4 => 0,
+                                    5 => 3,
+                                    _ => prev,
+                                },
+                                NavDir::Down => match prev {
+                                    0 | 1 => 4,
+                                    2 | 3 => 5,
+                                    _ => prev,
+                                },
+                            };
+                            self.focus_index = next;
+                            if next != prev {
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Confirm => {
+                            match self.focus_index {
+                                0..=3 => {
+                                    self.buy(usize::from(self.focus_index));
+                                    self.cues.push(crate::audio::UI_CONFIRM);
+                                }
+                                4 => {
+                                    self.reroll();
+                                    self.cues.push(crate::audio::UI_MOVE);
+                                }
+                                _ => {
+                                    self.next_wave();
+                                    self.cues.push(crate::audio::UI_CONFIRM);
+                                }
+                            }
+                            true
+                        }
+                        UiAction::Reroll => {
+                            self.reroll();
+                            self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::Secondary => {
+                            if self.focus_index <= 3 {
+                                self.toggle_lock(usize::from(self.focus_index));
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Pause | UiAction::Back => {
+                            self.toggle_pause();
+                            true
+                        }
+                        UiAction::ToggleStats => {
+                            self.toggle_stats();
+                            true
+                        }
+                        _ => false,
+                    }
+                } else {
+                    match action {
+                        UiAction::ToggleCamera => {
+                            self.toggle_camera();
+                            true
+                        }
+                        UiAction::Pause | UiAction::Back => {
+                            self.toggle_pause();
+                            true
+                        }
+                        UiAction::ToggleStats => {
+                            self.toggle_stats();
+                            true
+                        }
+                        _ => false,
+                    }
+                }
+            }
+            Screen::Results => match action {
+                UiAction::Nav(dir) => {
+                    let prev = self.focus_index.min(1);
+                    let next = match dir {
+                        NavDir::Left | NavDir::Up => 0,
+                        NavDir::Right | NavDir::Down => 1,
+                    };
+                    self.focus_index = next;
+                    if next != prev {
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                    true
+                }
+                UiAction::Confirm => {
+                    if self.focus_index == 1 {
+                        self.back_to_title();
+                        self.cues.push(crate::audio::UI_MOVE);
+                    } else {
+                        self.confirm();
+                        self.cues.push(crate::audio::UI_CONFIRM);
+                    }
+                    true
+                }
+                UiAction::Back => {
+                    self.back_to_title();
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
-        // The roster outgrew the digit keys, so the arrows walk its grid: one
-        // card across, one row up or down. This runs ahead of the movement
-        // mapping below, which would otherwise take the arrows for the stick.
-        if self.screen == Screen::CharSelect && pressed && !repeat {
-            let step = match key {
-                PhysicalKey::ArrowLeft => Some(-1),
-                PhysicalKey::ArrowRight => Some(1),
-                PhysicalKey::ArrowUp => Some(-(CHAR_SELECT_PER_ROW as isize)),
-                PhysicalKey::ArrowDown => Some(CHAR_SELECT_PER_ROW as isize),
-                _ => None,
-            };
-            if let Some(step) = step {
-                self.char_select_step(step);
+        let in_combat = self.screen == Screen::Arena
+            && self.sim.phase == Phase::Arena
+            && !self.paused
+            && !crate::ui::settings::settings_ui().get().open
+            && !crate::ui::codex::meta_ui().get().open;
+
+        // Movement & camera turn keys only latch while fighting (or releasing
+        // an already-held key so keys never stick across screen transitions).
+        if let Some(control) = input::move_control(key) {
+            if !pressed {
+                self.input.set_move(control, false);
+                return in_combat;
+            }
+            if in_combat {
+                self.input.set_move(control, true);
                 return true;
             }
         }
-        if let Some(control) = input::move_control(key) {
-            self.input.set_move(control, pressed);
-            return true;
-        }
         if let Some(turn) = input::turn_control(key) {
-            self.input.set_turn(turn, pressed);
-            return true;
+            if !pressed {
+                self.input.set_turn(turn, false);
+                return in_combat;
+            }
+            if in_combat {
+                self.input.set_turn(turn, true);
+                return true;
+            }
         }
         if repeat || !pressed {
             return false;
         }
+
+        // Settings overlay owns every press while open.
+        if crate::ui::settings::settings_ui().get().open {
+            if let Some(dir) = input::nav_dir(key) {
+                return self.dispatch_action(UiAction::Nav(dir));
+            }
+            return match key {
+                PhysicalKey::Escape | PhysicalKey::Backspace => {
+                    self.dispatch_action(UiAction::Back)
+                }
+                PhysicalKey::Enter | PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
+                PhysicalKey::KeyQ => self.dispatch_action(UiAction::TabPrev),
+                PhysicalKey::KeyE => self.dispatch_action(UiAction::TabNext),
+                _ => true,
+            };
+        }
+
+        // Codex / Achievements overlay (handled cleanly in one place).
+        if crate::ui::codex::meta_ui().get().open {
+            if let Some(dir) = input::nav_dir(key) {
+                return self.dispatch_action(UiAction::Nav(dir));
+            }
+            return match key {
+                PhysicalKey::Escape | PhysicalKey::Backspace => {
+                    self.dispatch_action(UiAction::Back)
+                }
+                PhysicalKey::PageDown => self.dispatch_action(UiAction::PageNext),
+                PhysicalKey::PageUp => self.dispatch_action(UiAction::PagePrev),
+                PhysicalKey::Home => {
+                    crate::ui::codex::jump_meta_end(false);
+                    true
+                }
+                PhysicalKey::End => {
+                    crate::ui::codex::jump_meta_end(true);
+                    true
+                }
+                PhysicalKey::KeyR => self.dispatch_action(UiAction::Reroll),
+                PhysicalKey::KeyX | PhysicalKey::KeyF => self.dispatch_action(UiAction::Secondary),
+                PhysicalKey::KeyQ => self.dispatch_action(UiAction::TabPrev),
+                PhysicalKey::KeyE => self.dispatch_action(UiAction::TabNext),
+                _ => false,
+            };
+        }
+
+        // Title shortcuts (`C`, `A`, `S`) stay ahead of WASD on Title so `A`
+        // opens Achievements and `S` opens Settings as tested.
+        if self.screen == Screen::Title {
+            match key {
+                PhysicalKey::KeyC => return self.dispatch_action(UiAction::OpenCodex),
+                PhysicalKey::KeyA => return self.dispatch_action(UiAction::OpenAchievements),
+                PhysicalKey::KeyS => return self.dispatch_action(UiAction::OpenSettings),
+                PhysicalKey::ArrowUp => return self.dispatch_action(UiAction::Nav(NavDir::Up)),
+                PhysicalKey::ArrowDown => return self.dispatch_action(UiAction::Nav(NavDir::Down)),
+                PhysicalKey::ArrowLeft => return self.dispatch_action(UiAction::Nav(NavDir::Left)),
+                PhysicalKey::ArrowRight => {
+                    return self.dispatch_action(UiAction::Nav(NavDir::Right));
+                }
+                _ => {}
+            }
+        } else if !in_combat && let Some(dir) = input::nav_dir(key) {
+            return self.dispatch_action(UiAction::Nav(dir));
+        }
+
         match key {
-            PhysicalKey::KeyV => {
-                if self.screen == Screen::Arena {
-                    self.toggle_camera();
-                }
-                true
-            }
-            PhysicalKey::Escape => {
-                match self.screen {
-                    Screen::Arena => self.toggle_pause(),
-                    Screen::CharSelect => self.screen = Screen::Title,
-                    Screen::WeaponSelect => self.screen = Screen::CharSelect,
-                    Screen::Results => self.back_to_title(),
-                    Screen::Title => {}
-                }
-                true
-            }
+            PhysicalKey::KeyV => self.dispatch_action(UiAction::ToggleCamera),
+            PhysicalKey::KeyR => self.dispatch_action(UiAction::Reroll),
+            PhysicalKey::KeyL => self.dispatch_action(UiAction::Secondary),
+            PhysicalKey::KeyQ if !in_combat => self.dispatch_action(UiAction::TabPrev),
+            PhysicalKey::KeyE if !in_combat => self.dispatch_action(UiAction::TabNext),
+            PhysicalKey::Escape => self.dispatch_action(UiAction::Back),
+            PhysicalKey::Backspace if !in_combat => self.dispatch_action(UiAction::Back),
             PhysicalKey::KeyP => {
                 if self.screen == Screen::Arena {
                     self.toggle_pause();
@@ -728,11 +1222,7 @@ impl Game {
                 self.stats_panel = !self.stats_panel;
                 true
             }
-            PhysicalKey::Enter => {
-                self.confirm();
-                self.cues.push(crate::audio::UI_CONFIRM);
-                true
-            }
+            PhysicalKey::Enter | PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
             PhysicalKey::Digit1 | PhysicalKey::Numpad1 => {
                 self.key_select(0);
                 true
@@ -851,6 +1341,11 @@ impl Game {
     pub fn toggle_pause(&mut self) {
         if self.screen == Screen::Arena {
             self.paused = !self.paused;
+            if self.paused {
+                self.focus_index = 0;
+            } else {
+                crate::ui::settings::settings_ui().update(|s| s.open = false);
+            }
             self.input.clear();
             self.last_ms = clock_now_ns() / 1_000_000;
         }
@@ -1199,6 +1694,11 @@ impl Game {
             .sim
             .boss_uid
             .and_then(|uid| self.sim.enemies.iter().find(|enemy| enemy.uid == uid));
+        if self.last_phase != Some(self.sim.phase) {
+            self.last_phase = Some(self.sim.phase);
+            self.phase_ms = self.clock_ms;
+            self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
+        }
         self.hud = HudView {
             hp: player.hp.round().to_int(),
             max_hp: player.max_hp.round().to_int(),

@@ -15,6 +15,7 @@ pub mod settings;
 pub mod shop;
 pub mod surface;
 pub mod title;
+pub mod touch_hud;
 pub mod weapon_select;
 pub mod widgets;
 

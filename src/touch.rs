@@ -1,0 +1,343 @@
+//! Multi-touch queue and floating virtual-joystick router.
+//!
+//! Platform hosts (Web DOM touch/pointer listeners, desktop touch surfaces)
+//! push logical-pixel touch samples here. Before each simulation step,
+//! [`drain_into`] converts active left-half combat drags into a smooth floating
+//! virtual joystick vector and right-half third-person drags into camera yaw.
+
+use std::cell::RefCell;
+
+use mirui::types::Fixed;
+
+use crate::input::InputMode;
+use crate::model::{Game, Screen};
+use crate::sim::Phase;
+
+/// Maximum queued touch events between two frames (fixed ring, zero alloc).
+const QUEUE_CAP: usize = 32;
+/// Inner deadzone fraction of the joystick radius.
+const DEADZONE_RATIO: (i32, i32) = (12, 100);
+/// Floating base follows the finger once it stretches beyond this radius ratio.
+const FOLLOW_RATIO: (i32, i32) = (135, 100);
+/// Outer ring radius in logical pixels on wide and compact viewports.
+const RADIUS_WIDE: i32 = 54;
+const RADIUS_COMPACT: i32 = 36;
+/// Safe margin keeping the floating base away from viewport edges.
+const EDGE_MARGIN_WIDE: i32 = 64;
+const EDGE_MARGIN_COMPACT: i32 = 42;
+/// Pixels of horizontal right-half drag that equal full turn speed for a frame.
+const LOOK_SENSITIVITY_PX: i32 = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchPhase {
+    Down,
+    Move,
+    Up,
+    Cancel,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TouchSample {
+    pub phase: TouchPhase,
+    pub id: i32,
+    pub x: Fixed,
+    pub y: Fixed,
+}
+
+struct TouchQueue {
+    buf: [Option<TouchSample>; QUEUE_CAP],
+    head: usize,
+    len: usize,
+    seen_touch: bool,
+}
+
+impl TouchQueue {
+    const fn new() -> Self {
+        Self {
+            buf: [None; QUEUE_CAP],
+            head: 0,
+            len: 0,
+            seen_touch: false,
+        }
+    }
+
+    fn push(&mut self, sample: TouchSample) {
+        self.seen_touch = true;
+        if self.len == QUEUE_CAP {
+            // Drop oldest move sample to keep up-to-date release events.
+            self.head = (self.head + 1) % QUEUE_CAP;
+            self.len -= 1;
+        }
+        let idx = (self.head + self.len) % QUEUE_CAP;
+        self.buf[idx] = Some(sample);
+        self.len += 1;
+    }
+
+    fn pop(&mut self) -> Option<TouchSample> {
+        if self.len == 0 {
+            return None;
+        }
+        let item = self.buf[self.head].take();
+        self.head = (self.head + 1) % QUEUE_CAP;
+        self.len -= 1;
+        item
+    }
+}
+
+thread_local! {
+    static QUEUE: RefCell<TouchQueue> = const { RefCell::new(TouchQueue::new()) };
+}
+
+/// Record a touch sample from a host (web DOM or desktop surface).
+pub fn push_touch(phase: TouchPhase, id: i32, x: Fixed, y: Fixed) {
+    QUEUE.with(|cell| {
+        cell.borrow_mut().push(TouchSample { phase, id, x, y });
+    });
+}
+
+/// Mark that the user interacted with a non-touch pointer or touch device.
+pub fn mark_touch_detected() {
+    QUEUE.with(|cell| {
+        cell.borrow_mut().seen_touch = true;
+    });
+}
+
+/// Whether the current viewport point lies in the combat playfield where the
+/// floating virtual joystick may spawn (left side, clear of top/bottom HUD).
+pub fn in_joystick_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
+    let compact = vw < Fixed::from_int(560);
+    let top_clear = Fixed::from_int(if compact { 52 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 36 } else { 72 });
+    x < vw * Fixed::from_ratio(55, 100) && y > top_clear && y < vh - bottom_clear
+}
+
+/// Whether the point lies in the right-side playfield (clear of HUD buttons)
+/// for third-person swipe camera rotation.
+pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
+    let compact = vw < Fixed::from_int(560);
+    let top_clear = Fixed::from_int(if compact { 52 } else { 96 });
+    let bottom_clear = Fixed::from_int(if compact { 44 } else { 76 });
+    x >= vw * Fixed::from_ratio(55, 100) && y > top_clear && y < vh - bottom_clear
+}
+
+/// Apply one touch sample to `game`. Returns `true` when claimed by the virtual
+/// joystick or look-swipe control.
+pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
+    game.set_input_mode(InputMode::Touch);
+    if sample.phase == TouchPhase::Down {
+        game.skip_cine();
+    }
+
+    let in_combat = game.screen == Screen::Arena
+        && game.hud.phase == Phase::Arena
+        && !game.paused
+        && !game.stats_panel
+        && !crate::ui::settings::settings_ui().get().open
+        && !crate::ui::codex::meta_ui().get().open;
+
+    if !in_combat {
+        if game.input.stick.active || game.input.stick.look_pointer_id.is_some() {
+            game.input.stick.clear();
+            game.input.stick.fade_ms = now_ms;
+        }
+        return false;
+    }
+
+    let vw = game.input.viewport[0].max(Fixed::from_int(320));
+    let vh = game.input.viewport[1].max(Fixed::from_int(180));
+    let compact = vw < Fixed::from_int(560);
+    let radius = Fixed::from_int(if compact { RADIUS_COMPACT } else { RADIUS_WIDE });
+    let margin = Fixed::from_int(if compact {
+        EDGE_MARGIN_COMPACT
+    } else {
+        EDGE_MARGIN_WIDE
+    });
+
+    match sample.phase {
+        TouchPhase::Down => {
+            if game.input.stick.pointer_id.is_none() && in_joystick_zone(sample.x, sample.y, vw, vh)
+            {
+                let ox = sample.x.clamp(margin, (vw - margin).max(margin));
+                let oy = sample.y.clamp(margin, (vh - margin).max(margin));
+                game.input.stick.active = true;
+                game.input.stick.pointer_id = Some(sample.id);
+                game.input.stick.origin = [ox, oy];
+                game.input.stick.current = [ox, oy];
+                game.input.stick.radius = radius;
+                game.input.stick.axis = [Fixed::ZERO; 2];
+                return true;
+            }
+            if game.fx.rig.third_person
+                && game.input.stick.look_pointer_id.is_none()
+                && in_look_zone(sample.x, sample.y, vw, vh)
+            {
+                game.input.stick.look_pointer_id = Some(sample.id);
+                game.input.stick.look_last_x = sample.x;
+                return true;
+            }
+            false
+        }
+        TouchPhase::Move => {
+            if game.input.stick.pointer_id == Some(sample.id) {
+                let mut ox = game.input.stick.origin[0];
+                let mut oy = game.input.stick.origin[1];
+                let dx = sample.x - ox;
+                let dy = sample.y - oy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let follow = radius * Fixed::from_ratio(FOLLOW_RATIO.0, FOLLOW_RATIO.1);
+                if dist > follow && dist > Fixed::ZERO {
+                    // Gently pull the floating base toward the dragging thumb.
+                    let shift = dist - follow;
+                    ox = (ox + dx * shift / dist).clamp(margin, (vw - margin).max(margin));
+                    oy = (oy + dy * shift / dist).clamp(margin, (vh - margin).max(margin));
+                    game.input.stick.origin = [ox, oy];
+                }
+                let dx = sample.x - ox;
+                let dy = sample.y - oy;
+                let dist = (dx * dx + dy * dy).sqrt();
+                let deadzone = radius * Fixed::from_ratio(DEADZONE_RATIO.0, DEADZONE_RATIO.1);
+                if dist > radius && dist > Fixed::ZERO {
+                    game.input.stick.current = [ox + dx * radius / dist, oy + dy * radius / dist];
+                } else {
+                    game.input.stick.current = [sample.x, sample.y];
+                }
+                if dist <= deadzone || dist.is_zero() {
+                    game.input.stick.axis = [Fixed::ZERO; 2];
+                } else {
+                    let span = (radius - deadzone).max(Fixed::ONE);
+                    let mag = ((dist - deadzone) / span).clamp(Fixed::ZERO, Fixed::ONE);
+                    // Screen +y is down; sim +y is up, so invert dy.
+                    game.input.stick.axis = [dx * mag / dist, -(dy * mag / dist)];
+                }
+                return true;
+            }
+            if game.input.stick.look_pointer_id == Some(sample.id) {
+                let delta = sample.x - game.input.stick.look_last_x;
+                game.input.stick.look_last_x = sample.x;
+                let turn =
+                    (delta / Fixed::from_int(LOOK_SENSITIVITY_PX)).clamp(-Fixed::ONE, Fixed::ONE);
+                game.input.stick.look_turn =
+                    (game.input.stick.look_turn + turn).clamp(-Fixed::ONE, Fixed::ONE);
+                return true;
+            }
+            false
+        }
+        TouchPhase::Up | TouchPhase::Cancel => {
+            let mut claimed = false;
+            if game.input.stick.pointer_id == Some(sample.id) {
+                game.input.stick.active = false;
+                game.input.stick.pointer_id = None;
+                game.input.stick.axis = [Fixed::ZERO; 2];
+                game.input.stick.fade_ms = now_ms;
+                claimed = true;
+            }
+            if game.input.stick.look_pointer_id == Some(sample.id) {
+                game.input.stick.look_pointer_id = None;
+                game.input.stick.look_turn = Fixed::ZERO;
+                claimed = true;
+            }
+            claimed
+        }
+    }
+}
+
+/// Drain all queued platform touch samples into `game`.
+pub fn drain_into(game: &mut Game, now_ms: u64) {
+    let mut had_touch_flag = false;
+    QUEUE.with(|cell| {
+        let mut q = cell.borrow_mut();
+        if q.seen_touch {
+            had_touch_flag = true;
+            q.seen_touch = false;
+        }
+        while let Some(sample) = q.pop() {
+            apply_sample(game, sample, now_ms);
+        }
+    });
+    if had_touch_flag {
+        game.set_input_mode(InputMode::Touch);
+    }
+}
+
+/// Hint for whether a touch at `(x, y)` on a viewport `(vw, vh)` during live
+/// combat should prevent browser default gestures / click synthesis.
+pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
+    let in_combat = game.screen == Screen::Arena
+        && game.hud.phase == Phase::Arena
+        && !game.paused
+        && !game.stats_panel
+        && !crate::ui::settings::settings_ui().get().open
+        && !crate::ui::codex::meta_ui().get().open;
+    if !in_combat {
+        return false;
+    }
+    let vw = game.input.viewport[0].max(Fixed::from_int(320));
+    let vh = game.input.viewport[1].max(Fixed::from_int(180));
+    in_joystick_zone(x, y, vw, vh) || (game.fx.rig.third_person && in_look_zone(x, y, vw, vh))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::core::i18n::Locale;
+    use mirui::core::reactive::Signal;
+    use mirui::prelude::App;
+
+    fn test_game() -> Game {
+        let mut app = App::headless(1280, 720);
+        let save = crate::save::install(&mut app, None);
+        let mut game = Game::new(Signal::new(Locale::ZhCn), save);
+        game.start_run();
+        game.input.viewport = [Fixed::from_int(1280), Fixed::from_int(720)];
+        game
+    }
+
+    #[test]
+    fn floating_joystick_tracks_drag_and_releases_cleanly() {
+        let mut game = test_game();
+        let down = TouchSample {
+            phase: TouchPhase::Down,
+            id: 1,
+            x: Fixed::from_int(220),
+            y: Fixed::from_int(400),
+        };
+        assert!(apply_sample(&mut game, down, 100));
+        assert!(game.input.stick.active);
+        assert_eq!(game.input_mode, InputMode::Touch);
+
+        // Drag up-right: screen -y becomes sim +y.
+        let drag = TouchSample {
+            phase: TouchPhase::Move,
+            id: 1,
+            x: Fixed::from_int(260),
+            y: Fixed::from_int(360),
+        };
+        assert!(apply_sample(&mut game, drag, 116));
+        let mv = game.input.move_input();
+        assert!(mv.x > Fixed::ZERO && mv.y > Fixed::ZERO);
+
+        let up = TouchSample {
+            phase: TouchPhase::Up,
+            id: 1,
+            x: Fixed::from_int(260),
+            y: Fixed::from_int(360),
+        };
+        assert!(apply_sample(&mut game, up, 150));
+        assert!(!game.input.stick.active);
+        assert_eq!(game.input.move_input().x, Fixed::ZERO);
+        assert_eq!(game.input.move_input().y, Fixed::ZERO);
+    }
+
+    #[test]
+    fn top_hud_touches_pass_through_to_buttons() {
+        let mut game = test_game();
+        let hud_tap = TouchSample {
+            phase: TouchPhase::Down,
+            id: 2,
+            x: Fixed::from_int(100),
+            y: Fixed::from_int(30),
+        };
+        assert!(!apply_sample(&mut game, hud_tap, 100));
+        assert!(!game.input.stick.active);
+    }
+}

@@ -21,6 +21,7 @@ use crate::audio;
 use crate::data::ACH_COUNT;
 use crate::data::{CharacterId, EnemyId, ItemId, WeaponId};
 use crate::i18n;
+use crate::input::{NavDir, UiAction};
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::surface::{Backdrop, Skin, Surface};
@@ -123,6 +124,119 @@ thread_local! {
 /// signal passed down as a parameter cannot be used twice in one subtree.
 pub fn meta_ui() -> Signal<MetaUi> {
     META_UI.with(|signal| signal.clone())
+}
+
+/// Unified action handler for Codex and Achievements overlays, shared by
+/// keyboard and gamepad inputs.
+pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
+    let state = meta_ui().get();
+    if !state.open {
+        return false;
+    }
+    let achievements = state.achievements;
+    let last = |per_page: usize, total: usize| last_page_of(total, per_page) as u8;
+    let total = if achievements {
+        ACH_COUNT
+    } else {
+        visible_len_raw(usize::from(state.tab))
+    };
+    match action {
+        UiAction::Back | UiAction::Pause => {
+            meta_ui().update(|s| s.open = false);
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Nav(NavDir::Right) => {
+            turn_page(
+                true,
+                last(WIDE_PER_PAGE, total),
+                last(COMPACT_PER_PAGE, total),
+            );
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Nav(NavDir::Left) => {
+            turn_page(
+                false,
+                last(WIDE_PER_PAGE, total),
+                last(COMPACT_PER_PAGE, total),
+            );
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::PageNext => {
+            jump_page(5, last(WIDE_PER_PAGE, total), last(COMPACT_PER_PAGE, total));
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::PagePrev => {
+            jump_page(
+                -5,
+                last(WIDE_PER_PAGE, total),
+                last(COMPACT_PER_PAGE, total),
+            );
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Reroll if !achievements => {
+            meta_ui().update(|s| {
+                s.rarity = (s.rarity + 1) % 5;
+                s.page = 0;
+                s.page_compact = 0;
+            });
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Secondary if !achievements => {
+            meta_ui().update(|s| {
+                s.exclusive = !s.exclusive;
+                s.page = 0;
+                s.page_compact = 0;
+            });
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Nav(NavDir::Down) | UiAction::TabNext if !achievements => {
+            meta_ui().update(|s| {
+                s.tab = (s.tab + 1) % TABS as u8;
+                s.page = 0;
+                s.page_compact = 0;
+            });
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Nav(NavDir::Up) | UiAction::TabPrev if !achievements => {
+            meta_ui().update(|s| {
+                s.tab = (s.tab + TABS as u8 - 1) % TABS as u8;
+                s.page = 0;
+                s.page_compact = 0;
+            });
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        _ => return false,
+    }
+    true
+}
+
+/// Jump directly to the first or last page of the active collection overlay.
+pub fn jump_meta_end(to_end: bool) {
+    let state = meta_ui().get();
+    if !state.open {
+        return;
+    }
+    let total = if state.achievements {
+        ACH_COUNT
+    } else {
+        visible_len_raw(usize::from(state.tab))
+    };
+    jump_page(
+        if to_end { i32::MAX } else { i32::MIN },
+        last_page_of(total, WIDE_PER_PAGE) as u8,
+        last_page_of(total, COMPACT_PER_PAGE) as u8,
+    );
+}
+
+fn visible_len_raw(tab: usize) -> usize {
+    if tab != 0 {
+        return tab_len(tab);
+    }
+    let state = meta_ui().get();
+    ItemId::ALL
+        .iter()
+        .filter(|id| item_kept(id.def(), state.rarity, state.exclusive))
+        .count()
 }
 
 /// Handle one key press on a meta screen. Arrows turn the page and walk the

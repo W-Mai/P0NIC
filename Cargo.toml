@@ -17,17 +17,32 @@ crate-type = ["rlib", "cdylib"]
 [features]
 default = []
 sdl-audio = ["mirui/sdl-audio"]
-desktop = ["mirui/sdl", "sdl-audio"]
+desktop = ["mirui/sdl", "sdl-audio", "dep:sdl2"]
 
 [dependencies]
 mirui = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b", features = ["std", "persistence", "audio"] }
 mirui-sprite-stack = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b" }
 mirx = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b" }
+sdl2 = { version = "0.37", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mirui = { git = "https://github.com/W-Mai/mirui", rev = "8d2dac565891124c197200aa8d4edfb743f7702b", features = ["web-canvas", "web-audio"] }
 wasm-bindgen = "0.2.122"
-web-sys = { version = "0.3.99", features = ["Document", "Element", "Event", "HtmlCanvasElement", "Window"] }
+web-sys = { version = "0.3.99", features = [
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "Gamepad",
+    "GamepadButton",
+    "HtmlCanvasElement",
+    "Navigator",
+    "PointerEvent",
+    "Touch",
+    "TouchEvent",
+    "TouchList",
+    "Window",
+] }
 
 [[bin]]
 name = "p0nic"

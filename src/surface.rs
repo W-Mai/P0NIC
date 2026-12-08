@@ -381,7 +381,35 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
     fn poll_event(&mut self) -> Option<InputEvent> {
         let event = self.inner.poll_event()?;
         self.sync();
-        Some(self.remap(event))
+        let event = self.remap(event);
+        match event {
+            InputEvent::PointerDown {
+                kind: mirui::surface::PointerKind::Touch,
+                id,
+                x,
+                y,
+            } => crate::touch::push_touch(crate::touch::TouchPhase::Down, i32::from(id), x, y),
+            InputEvent::PointerMove {
+                kind: mirui::surface::PointerKind::Touch,
+                id,
+                x,
+                y,
+            } => crate::touch::push_touch(crate::touch::TouchPhase::Move, i32::from(id), x, y),
+            InputEvent::PointerUp {
+                kind: mirui::surface::PointerKind::Touch,
+                id,
+                x,
+                y,
+            } => crate::touch::push_touch(crate::touch::TouchPhase::Up, i32::from(id), x, y),
+            InputEvent::PointerCancel {
+                kind: mirui::surface::PointerKind::Touch,
+                id,
+                x,
+                y,
+            } => crate::touch::push_touch(crate::touch::TouchPhase::Cancel, i32::from(id), x, y),
+            _ => {}
+        }
+        Some(event)
     }
 
     fn needs_redraw(&self) -> bool {

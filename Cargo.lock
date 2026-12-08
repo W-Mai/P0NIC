@@ -644,6 +644,7 @@ dependencies = [
  "mirui",
  "mirui-sprite-stack",
  "mirx",
+ "sdl2",
  "wasm-bindgen",
  "web-sys",
 ]

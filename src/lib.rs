@@ -3,6 +3,7 @@
 
 pub mod audio;
 pub mod data;
+pub mod gamepad;
 pub mod i18n;
 pub mod input;
 pub mod model;
@@ -12,6 +13,7 @@ pub mod sim;
 pub mod surface;
 pub mod systems;
 pub mod theme;
+pub mod touch;
 pub mod ui;
 pub mod view;
 
@@ -77,6 +79,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
     app.with_widget(ui::title::paint_panic_mark::view());
+    app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
 
     app.add_system(systems::step_game::system(game.clone()));
     // Without this the model's pointer stays at (0, 0): every view that leans

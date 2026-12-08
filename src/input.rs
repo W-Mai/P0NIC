@@ -1,6 +1,8 @@
-//! Keyboard / lifecycle input. Global `on_event` callbacks forward into the
-//! `Game` model; held movement keys accumulate into `InputState`, which the
-//! step system reads each frame.
+//! Unified input state: keyboard, gamepad and touch virtual joystick.
+//!
+//! Global `on_event` callbacks forward keyboard and lifecycle events into the
+//! `Game` model; gamepad and touch polling feed analog axes and unified
+//! [`UiAction`]s into the same state before each simulation tick.
 
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
@@ -9,6 +11,45 @@ use mirui::prelude::*;
 
 use crate::model::Game;
 use crate::sim::MoveInput;
+
+/// Active input device, used to adapt on-screen prompts and touch controls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum InputMode {
+    #[default]
+    Keyboard,
+    Gamepad,
+    Touch,
+}
+
+/// Cardinal menu-navigation direction shared by keyboard, D-pad and stick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NavDir {
+    Up,
+    Down,
+    Left,
+    Right,
+}
+
+/// High-level semantic UI and combat actions shared by keyboard, gamepad and
+/// touch controls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UiAction {
+    Nav(NavDir),
+    Confirm,
+    Back,
+    Pause,
+    ToggleStats,
+    ToggleCamera,
+    Reroll,
+    Secondary,
+    TabPrev,
+    TabNext,
+    PagePrev,
+    PageNext,
+    OpenCodex,
+    OpenAchievements,
+    OpenSettings,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MoveControl {
@@ -37,8 +78,58 @@ impl TurnControl {
     }
 }
 
-/// Non-observed input latch. Movement is a normalized key vector; the stats
-/// panel toggle and host focus/visibility live here too.
+/// Visual and mechanical state of the floating virtual joystick in touch mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TouchStickState {
+    pub active: bool,
+    pub pointer_id: Option<i32>,
+    /// Floating base centre in logical viewport pixels.
+    pub origin: [Fixed; 2],
+    /// Thumb position in logical viewport pixels, clamped to the outer ring.
+    pub current: [Fixed; 2],
+    /// Outer ring radius in logical pixels.
+    pub radius: Fixed,
+    /// Normalized simulation-space movement vector (`+x` right, `+y` up).
+    pub axis: [Fixed; 2],
+    /// Clock timestamp when the stick was last released, for smooth fade-out.
+    pub fade_ms: u64,
+    /// Right-half swipe pointer for third-person camera rotation.
+    pub look_pointer_id: Option<i32>,
+    pub look_last_x: Fixed,
+    /// Accumulated horizontal swipe turn for the current frame (`-1..=1`).
+    pub look_turn: Fixed,
+}
+
+impl Default for TouchStickState {
+    fn default() -> Self {
+        Self {
+            active: false,
+            pointer_id: None,
+            origin: [Fixed::ZERO; 2],
+            current: [Fixed::ZERO; 2],
+            radius: Fixed::from_int(46),
+            axis: [Fixed::ZERO; 2],
+            fade_ms: 0,
+            look_pointer_id: None,
+            look_last_x: Fixed::ZERO,
+            look_turn: Fixed::ZERO,
+        }
+    }
+}
+
+impl TouchStickState {
+    pub fn clear(&mut self) {
+        self.active = false;
+        self.pointer_id = None;
+        self.axis = [Fixed::ZERO; 2];
+        self.look_pointer_id = None;
+        self.look_turn = Fixed::ZERO;
+    }
+}
+
+/// Non-observed input latch. Combines digital keyboard bits, gamepad analog
+/// axes and the floating touch joystick into a single movement and camera-turn
+/// source read by the step system each frame.
 #[derive(Clone, Copy, Debug)]
 pub struct InputState {
     pub held: u8,
@@ -47,6 +138,14 @@ pub struct InputState {
     /// Pointer position in logical pixels, and whether it is over the surface.
     pub pointer: [Fixed; 2],
     pub pointer_present: bool,
+    /// Gamepad left-stick analog movement (`+x` right, `+y` up).
+    pub analog_move: [Fixed; 2],
+    /// Gamepad right-stick horizontal turn (`-1..=1`).
+    pub analog_turn: Fixed,
+    /// Floating virtual joystick & touch camera swipe state.
+    pub stick: TouchStickState,
+    /// Last observed logical viewport size, used for touch hit-zone layout.
+    pub viewport: [Fixed; 2],
 }
 
 impl Default for InputState {
@@ -57,6 +156,10 @@ impl Default for InputState {
             suspended: false,
             pointer: [Fixed::ZERO; 2],
             pointer_present: false,
+            analog_move: [Fixed::ZERO; 2],
+            analog_turn: Fixed::ZERO,
+            stick: TouchStickState::default(),
+            viewport: [Fixed::from_int(1280), Fixed::from_int(720)],
         }
     }
 }
@@ -78,14 +181,29 @@ impl InputState {
         }
     }
 
-    /// -1, 0 or +1: which way the camera is being turned.
+    /// -1, 0 or +1: discrete camera turn direction (kept for existing callers).
     pub fn turn_input(&self) -> i8 {
         i8::from(self.held & TurnControl::Right.bit() != 0)
             - i8::from(self.held & TurnControl::Left.bit() != 0)
     }
 
+    /// Smooth camera turn in `[-1, 1]` combining keyboard, gamepad right stick
+    /// and touch swipe.
+    pub fn turn_input_fixed(&self) -> Fixed {
+        let key = Fixed::from_int(i32::from(self.turn_input()));
+        (key + self.analog_turn + self.stick.look_turn).clamp(-Fixed::ONE, Fixed::ONE)
+    }
+
+    /// Decay single-frame touch swipe turn after the camera consumes it.
+    pub fn consume_touch_turn(&mut self) {
+        self.stick.look_turn = Fixed::ZERO;
+    }
+
     pub fn clear(&mut self) {
         self.held = 0;
+        self.analog_move = [Fixed::ZERO; 2];
+        self.analog_turn = Fixed::ZERO;
+        self.stick.clear();
     }
 
     pub fn set_pointer(&mut self, x: Fixed, y: Fixed, present: bool) {
@@ -93,14 +211,23 @@ impl InputState {
         self.pointer_present = present;
     }
 
+    pub fn set_analog_move(&mut self, x: Fixed, y: Fixed) {
+        self.analog_move = [x, y];
+    }
+
+    pub fn set_analog_turn(&mut self, x: Fixed) {
+        self.analog_turn = x.clamp(-Fixed::ONE, Fixed::ONE);
+    }
+
     pub fn move_input(&self) -> MoveInput {
-        let x = i8::from(self.held & MoveControl::Right.bit() != 0)
+        let kx = i8::from(self.held & MoveControl::Right.bit() != 0)
             - i8::from(self.held & MoveControl::Left.bit() != 0);
         // The arena camera renders larger sim `y` toward the top of the screen
         // (world z is its forward axis), so "up" is +y and "down" is -y.
-        let y = i8::from(self.held & MoveControl::Up.bit() != 0)
+        let ky = i8::from(self.held & MoveControl::Up.bit() != 0)
             - i8::from(self.held & MoveControl::Down.bit() != 0);
-        let (mut fx, mut fy) = (Fixed::from_int(i32::from(x)), Fixed::from_int(i32::from(y)));
+        let mut fx = Fixed::from_int(i32::from(kx)) + self.analog_move[0] + self.stick.axis[0];
+        let mut fy = Fixed::from_int(i32::from(ky)) + self.analog_move[1] + self.stick.axis[1];
         let len = (fx * fx + fy * fy).sqrt();
         if len > Fixed::ONE {
             fx = fx / len;
@@ -120,6 +247,9 @@ pub fn key(event: event!(Key), game: model!(Game)) -> bool {
     };
     let mut handled = false;
     game.update(|game| {
+        if event.pressed {
+            game.set_input_mode(InputMode::Keyboard);
+        }
         handled = game.on_key(key, event.pressed, event.repeat == Some(true));
     });
     handled
@@ -146,11 +276,47 @@ pub fn move_control(key: PhysicalKey) -> Option<MoveControl> {
     }
 }
 
+/// Map a physical key to a menu navigation direction (arrows + WASD).
+pub fn nav_dir(key: PhysicalKey) -> Option<NavDir> {
+    match key {
+        PhysicalKey::ArrowUp | PhysicalKey::KeyW => Some(NavDir::Up),
+        PhysicalKey::ArrowDown | PhysicalKey::KeyS => Some(NavDir::Down),
+        PhysicalKey::ArrowLeft | PhysicalKey::KeyA => Some(NavDir::Left),
+        PhysicalKey::ArrowRight | PhysicalKey::KeyD => Some(NavDir::Right),
+        _ => None,
+    }
+}
+
 /// Map a physical key to a camera turn, if it is one.
 pub fn turn_control(key: PhysicalKey) -> Option<TurnControl> {
     match key {
         PhysicalKey::KeyQ => Some(TurnControl::Left),
         PhysicalKey::KeyE => Some(TurnControl::Right),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn move_input_clamps_combined_keyboard_and_analog_vector() {
+        let mut state = InputState::default();
+        state.set_analog_move(Fixed::from_f32(0.8), Fixed::from_f32(0.8));
+        let m = state.move_input();
+        let len = (m.x * m.x + m.y * m.y).sqrt();
+        assert!(len <= Fixed::from_f32(1.02));
+        assert!(m.x > Fixed::ZERO && m.y > Fixed::ZERO);
+    }
+
+    #[test]
+    fn turn_input_fixed_combines_sources_and_clamps() {
+        let mut state = InputState::default();
+        state.set_analog_turn(Fixed::from_f32(0.6));
+        state.stick.look_turn = Fixed::from_f32(0.7);
+        assert_eq!(state.turn_input_fixed(), Fixed::ONE);
+        state.consume_touch_turn();
+        assert!(state.turn_input_fixed() < Fixed::ONE);
     }
 }

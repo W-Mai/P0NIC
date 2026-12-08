@@ -30,7 +30,8 @@ use mirui::ui::widgets::{
 
 use crate::data::{ItemDef, Palette, Stat, WeaponId};
 use crate::i18n;
-use crate::model::{ChoiceView, OfferView};
+use crate::input::InputMode;
+use crate::model::{ChoiceView, Game, OfferView};
 use crate::sim::{OfferKind, UpgradeKind};
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
@@ -74,8 +75,29 @@ const COMPACT_SIZE: (u16, u16) = (400, 225);
 /// for that gets the compact layout.
 pub fn logical_size_for(width: i32, height: i32, dpr: f32) -> (u16, u16) {
     let dpr = if dpr.is_finite() { dpr.max(1.0) } else { 1.0 };
-    if width < WIDE_MIN.0 || height < WIDE_MIN.1 {
+    if width <= 0 || height <= 0 {
         return COMPACT_SIZE;
+    }
+    if width < WIDE_MIN.0 || height < WIDE_MIN.1 {
+        // Aspect-matched compact viewport: fills modern mobile landscape and
+        // portrait screens without 16:9 letterboxing while staying below
+        // COMPACT_WIDTH (560) so compact UI geometry never clips vertically.
+        let aspect = width as f32 / height as f32;
+        let base_aspect = f32::from(COMPACT_SIZE.0) / f32::from(COMPACT_SIZE.1);
+        let (lw, lh) = if aspect >= base_aspect {
+            let h = f32::from(COMPACT_SIZE.1);
+            let w = (h * aspect).min((COMPACT_WIDTH - 8) as f32);
+            let h = (w / aspect).max(f32::from(COMPACT_SIZE.1));
+            (w, h)
+        } else {
+            let w = f32::from(COMPACT_SIZE.0);
+            let h = (w / aspect).clamp(f32::from(COMPACT_SIZE.1), 960.0);
+            (w, h)
+        };
+        return (
+            lw.round().clamp(1.0, 65535.0) as u16,
+            lh.round().clamp(1.0, 65535.0) as u16,
+        );
     }
     let room = (width as f32 / WIDE_MIN.0 as f32).min(height as f32 / WIDE_MIN.1 as f32);
     let whole = (room * dpr).floor().max(dpr);
@@ -623,6 +645,114 @@ pub fn key_cap(label: &'static str) -> Entity {
     }
 }
 
+/// Semantic button prompt that adapts its badge to Keyboard, Gamepad or Touch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKind {
+    Confirm,
+    Back,
+    Pause,
+    Camera,
+    Stats,
+    Reroll,
+    Lock,
+    Codex,
+    Achievements,
+    Settings,
+    Turn,
+}
+
+pub const PROMPT_CONFIRM: PromptKind = PromptKind::Confirm;
+pub const PROMPT_BACK: PromptKind = PromptKind::Back;
+pub const PROMPT_PAUSE: PromptKind = PromptKind::Pause;
+pub const PROMPT_CAMERA: PromptKind = PromptKind::Camera;
+pub const PROMPT_STATS: PromptKind = PromptKind::Stats;
+pub const PROMPT_REROLL: PromptKind = PromptKind::Reroll;
+pub const PROMPT_CODEX: PromptKind = PromptKind::Codex;
+pub const PROMPT_ACHIEVEMENTS: PromptKind = PromptKind::Achievements;
+pub const PROMPT_SETTINGS: PromptKind = PromptKind::Settings;
+
+/// Short ASCII badge text for the current input mode (empty when hidden on Touch).
+pub fn prompt_text(mode: InputMode, kind: PromptKind) -> &'static str {
+    match mode {
+        InputMode::Touch => "",
+        InputMode::Keyboard => match kind {
+            PromptKind::Confirm => "Enter",
+            PromptKind::Back => "Esc",
+            PromptKind::Pause => "Esc",
+            PromptKind::Camera => "V",
+            PromptKind::Stats => "Tab",
+            PromptKind::Reroll => "R",
+            PromptKind::Lock => "L",
+            PromptKind::Codex => "C",
+            PromptKind::Achievements => "A",
+            PromptKind::Settings => "S",
+            PromptKind::Turn => "Q / E",
+        },
+        InputMode::Gamepad => match kind {
+            PromptKind::Confirm => "A",
+            PromptKind::Back => "B",
+            PromptKind::Pause => "Start",
+            PromptKind::Camera => "Y",
+            PromptKind::Stats => "View",
+            PromptKind::Reroll => "X",
+            PromptKind::Lock => "Y",
+            PromptKind::Codex => "X",
+            PromptKind::Achievements => "Y",
+            PromptKind::Settings => "Start",
+            PromptKind::Turn => "RS",
+        },
+    }
+}
+
+/// Reactive input badge that automatically switches between Keyboard and
+/// Gamepad legends, and hides itself in Touch mode.
+#[compose]
+pub fn prompt_cap(game: model!(Game), kind: PromptKind) -> Entity {
+    ui! {
+        View (
+            visible: ${ game.input_mode() != InputMode::Touch },
+            height: Dimension::px(20),
+            min_width: Dimension::px(22),
+            padding: (Dimension::px(6), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: KEYCAP_TEXT,
+                text: ${ prompt_text(game.input_mode(), kind) },
+                capacity: 8
+            )
+        }
+    }
+}
+
+/// Reactive input badge sitting on a gold primary button.
+#[compose]
+pub fn prompt_cap_on_primary(game: model!(Game), kind: PromptKind) -> Entity {
+    ui! {
+        View (
+            visible: ${ game.input_mode() != InputMode::Touch },
+            height: Dimension::px(20),
+            min_width: Dimension::px(22),
+            padding: (Dimension::px(6), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::KeyOnPrimary, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: KEYCAP_TEXT_ON_PRIMARY,
+                text: ${ prompt_text(game.input_mode(), kind) },
+                capacity: 8
+            )
+        }
+    }
+}
+
 /// Key cap that sits inside a primary button.
 #[compose]
 pub fn key_cap_on_primary(label: &'static str) -> Entity {
@@ -858,8 +988,12 @@ mod tests {
         // A window's shape survives; an ultrawide one is 720 high.
         assert_eq!(logical_size_for(1440, 900, 1.0), (1440, 900));
         assert_eq!(logical_size_for(3440, 1440, 1.0), (1720, 720));
-        // Windows too small for the wide layout get the compact one.
-        assert_eq!(logical_size_for(800, 600, 2.0), (400, 225));
+        // Small and mobile viewports preserve aspect ratio inside the compact
+        // layout band instead of forcing 16:9 letterboxing.
+        assert_eq!(logical_size_for(640, 360, 2.0), (400, 225));
+        assert_eq!(logical_size_for(800, 600, 2.0), (400, 300));
+        assert_eq!(logical_size_for(844, 390, 3.0), (487, 225));
+        assert_eq!(logical_size_for(390, 844, 3.0), (400, 866));
         assert_eq!(logical_size_for(0, 0, 1.0), (400, 225));
     }
 }
