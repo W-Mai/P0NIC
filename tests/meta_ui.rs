@@ -362,3 +362,50 @@ fn a_tap_pins_a_card_until_it_is_tapped_again() {
         "a second tap on the same card lets go of it"
     );
 }
+
+#[test]
+fn codex_tech_tab_lists_all_35_tech_entries_and_pages_cleanly() {
+    use p0nic::ui::codex::{COMPACT_PER_PAGE, TABS, TECH_COUNT, slot_entry, tab_len};
+    use p0nic::view::models::EntryKind;
+
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+
+    assert_eq!(TABS, 5);
+    assert_eq!(TECH_COUNT, 35);
+    assert_eq!(tab_len(4), 35);
+
+    press(&mut app, PhysicalKey::KeyC);
+    // ArrowUp from tab 0 wraps straight to tab 4 (Tech Stack).
+    press(&mut app, PhysicalKey::ArrowUp);
+    assert_eq!(meta_ui().get().tab, 4, "up from tab 0 wraps to Tech tab");
+    assert_eq!(meta_ui().get().page, 0);
+
+    // Slot 0 on page 1 must be a Set Transformation and already met (readable reference).
+    let (first_kind, first_met) = slot_entry(&game, 0, false);
+    assert!(matches!(first_kind, EntryKind::Transform(_)));
+    assert!(first_met);
+    // Slot 5 on page 1 must be a Middleware plugin.
+    let (mw_kind, mw_met) = slot_entry(&game, 5, false);
+    assert!(matches!(mw_kind, EntryKind::Middleware(_)));
+    assert!(mw_met);
+
+    // Turning to the last page must reach page 1 wide (24+11=35) and page 5 compact (6*5+5=35).
+    press(&mut app, PhysicalKey::End);
+    assert_eq!(
+        meta_ui().get().page,
+        last_page_of(TECH_COUNT, WIDE_PER_PAGE) as u8
+    );
+    assert_eq!(
+        meta_ui().get().page_compact,
+        last_page_of(TECH_COUNT, COMPACT_PER_PAGE) as u8
+    );
+    // Last entry on wide page 2 (slot 10 -> index 34) must be a HotfixMacro.
+    let (macro_kind, macro_met) = slot_entry(&game, 10, false);
+    assert!(matches!(macro_kind, EntryKind::Macro(_)));
+    assert!(macro_met);
+}

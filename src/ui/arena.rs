@@ -781,8 +781,13 @@ fn boss_portrait(game: model!(Game)) -> Entity {
 fn boss_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let _ = slot;
     let boss = game.hud.boss_name?;
+    let kind = if crate::view::models::special_boss_model(game.hud.boss_role).is_some() {
+        EntryKind::SpecialBoss(game.hud.boss_role)
+    } else {
+        EntryKind::Enemy(boss)
+    };
     Some(SlotEntryData {
-        kind: EntryKind::Enemy(boss),
+        kind,
         tier: 0,
         met: true,
         picked: false,

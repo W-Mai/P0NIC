@@ -32,8 +32,8 @@ use super::sculpt::{
 };
 use super::{ModelKind, VoxelModel, model};
 use crate::data::{
-    ActiveArtifactId, CharacterId, EnemyId, ItemDef, ItemId, MiddlewareId, Palette, Stat, WeaponId,
-    WeaponLook,
+    ActiveArtifactId, CharacterId, EnemyId, HotfixMacroId, ItemDef, ItemId, MiddlewareId, Palette,
+    Stat, TransformTag, WeaponId, WeaponLook,
 };
 
 /// What a collection entry shows.
@@ -41,10 +41,13 @@ use crate::data::{
 pub enum EntryKind {
     Hero(CharacterId),
     Enemy(EnemyId),
+    SpecialBoss(crate::sim::BossRole),
     Item(ItemId),
     Weapon(WeaponId),
     Middleware(MiddlewareId),
     Active(ActiveArtifactId),
+    Macro(HotfixMacroId),
+    Transform(TransformTag),
     /// A trophy, by tier: 0 bronze, 1 silver, 2 gold, 3 gem.
     Trophy(u8),
 }
@@ -334,7 +337,9 @@ const WEAPON_BASE: usize = 0;
 const ITEM_BASE: usize = WEAPON_BASE + WeaponId::COUNT;
 const MIDDLEWARE_BASE: usize = ITEM_BASE + ItemId::COUNT;
 const ACTIVE_BASE: usize = MIDDLEWARE_BASE + MiddlewareId::COUNT;
-const TROPHY_BASE: usize = ACTIVE_BASE + ActiveArtifactId::COUNT;
+const MACRO_BASE: usize = ACTIVE_BASE + ActiveArtifactId::COUNT;
+const TRANSFORM_BASE: usize = MACRO_BASE + HotfixMacroId::COUNT;
+const TROPHY_BASE: usize = TRANSFORM_BASE + TransformTag::COUNT;
 const UNKNOWN_SLOT: usize = TROPHY_BASE + 4;
 const TABLE_LEN: usize = UNKNOWN_SLOT + 1;
 
@@ -436,6 +441,68 @@ fn active_shape_and_palette(id: ActiveArtifactId) -> (Shape, Palette) {
     }
 }
 
+fn macro_shape_and_palette(id: HotfixMacroId) -> (Shape, Palette) {
+    match id {
+        HotfixMacroId::Kill9 => (
+            Shape::Sword,
+            Palette::new([238, 62, 78], [124, 26, 42], [255, 212, 108]),
+        ),
+        HotfixMacroId::GitCherryPick => (
+            Shape::Gem,
+            Palette::new([184, 96, 255], [78, 38, 148], [104, 242, 255]),
+        ),
+        HotfixMacroId::Chmod777 => (
+            Shape::Key,
+            Palette::new([74, 224, 154], [34, 108, 78], [252, 224, 108]),
+        ),
+        HotfixMacroId::OomKiller => (
+            Shape::Bomb,
+            Palette::new([78, 206, 248], [34, 96, 148], [255, 138, 92]),
+        ),
+        HotfixMacroId::HotfixShield => (
+            Shape::Shield,
+            Palette::new([82, 186, 255], [38, 86, 152], [198, 246, 255]),
+        ),
+        HotfixMacroId::RefactorClean => (
+            Shape::Scroll,
+            Palette::new([98, 232, 198], [44, 114, 102], [255, 234, 142]),
+        ),
+        HotfixMacroId::SudoSu => (
+            Shape::Battery,
+            Palette::new([252, 132, 58], [136, 52, 26], [255, 236, 128]),
+        ),
+        HotfixMacroId::DockerComposeUp => (
+            Shape::Chip,
+            Palette::new([76, 166, 248], [36, 78, 144], [148, 244, 255]),
+        ),
+    }
+}
+
+fn transform_shape_and_palette(tag: TransformTag) -> (Shape, Palette) {
+    match tag {
+        TransformTag::MemeCat => (
+            Shape::Spark,
+            Palette::new([250, 178, 68], [148, 62, 158], [255, 232, 142]),
+        ),
+        TransformTag::AiCode => (
+            Shape::Laptop,
+            Palette::new([82, 226, 255], [46, 68, 164], [192, 250, 255]),
+        ),
+        TransformTag::SlackHeal => (
+            Shape::Mug,
+            Palette::new([86, 224, 164], [38, 114, 86], [218, 255, 228]),
+        ),
+        TransformTag::HardwareOps => (
+            Shape::Shield,
+            Palette::new([238, 96, 76], [88, 96, 122], [122, 238, 255]),
+        ),
+        TransformTag::CapitalDebt => (
+            Shape::Coin,
+            Palette::new([252, 206, 74], [164, 48, 68], [255, 244, 172]),
+        ),
+    }
+}
+
 /// The whole tint table, built once and then only read.
 fn table() -> &'static [Entry] {
     static TABLE: OnceLock<&'static [Entry]> = OnceLock::new();
@@ -461,6 +528,14 @@ fn table() -> &'static [Entry] {
             let (shape, tint) = active_shape_and_palette(id);
             entries.push(Entry::new(shape_model(shape), tint));
         }
+        for id in HotfixMacroId::ALL {
+            let (shape, tint) = macro_shape_and_palette(id);
+            entries.push(Entry::new(shape_model(shape), tint));
+        }
+        for tag in TransformTag::ALL {
+            let (shape, tint) = transform_shape_and_palette(tag);
+            entries.push(Entry::new(shape_model(shape), tint));
+        }
         for tint in [BRONZE, SILVER, GOLDEN, JEWEL] {
             entries.push(Entry::new(&CUP, tint));
         }
@@ -475,10 +550,21 @@ pub fn entry_prop(kind: EntryKind) -> Prop {
     match kind {
         EntryKind::Hero(id) => actor_prop(ModelKind::Player(id)),
         EntryKind::Enemy(id) => actor_prop(ModelKind::Enemy(id)),
+        EntryKind::SpecialBoss(role) => {
+            let m = super::special_boss_model(role)
+                .unwrap_or_else(|| model(ModelKind::Enemy(EnemyId::TheBurnout)));
+            Prop {
+                model: m,
+                palette: None,
+                outline: m.outline,
+            }
+        }
         EntryKind::Weapon(id) => table()[WEAPON_BASE + id as usize].prop(),
         EntryKind::Item(id) => table()[ITEM_BASE + id as usize].prop(),
         EntryKind::Middleware(id) => table()[MIDDLEWARE_BASE + id as usize].prop(),
         EntryKind::Active(id) => table()[ACTIVE_BASE + id as usize].prop(),
+        EntryKind::Macro(id) => table()[MACRO_BASE + id as usize].prop(),
+        EntryKind::Transform(tag) => table()[TRANSFORM_BASE + tag as usize].prop(),
         EntryKind::Trophy(tier) => {
             let tier = usize::from(tier.min(3));
             let entry = &table()[TROPHY_BASE + tier];
@@ -1030,6 +1116,17 @@ mod tests {
             .chain(WeaponId::ALL.into_iter().map(EntryKind::Weapon))
             .chain(MiddlewareId::ALL.into_iter().map(EntryKind::Middleware))
             .chain(ActiveArtifactId::ALL.into_iter().map(EntryKind::Active))
+            .chain(HotfixMacroId::ALL.into_iter().map(EntryKind::Macro))
+            .chain(TransformTag::ALL.into_iter().map(EntryKind::Transform))
+            .chain(
+                [
+                    crate::sim::BossRole::DebtCollector,
+                    crate::sim::BossRole::NasdaqBehemoth,
+                    crate::sim::BossRole::Undefined404,
+                ]
+                .into_iter()
+                .map(EntryKind::SpecialBoss),
+            )
             .chain((0..4).map(EntryKind::Trophy))
     }
 

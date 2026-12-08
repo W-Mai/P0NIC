@@ -348,6 +348,94 @@ fn main() {
                 app.tick();
             }
         }
+        "codex_tech" | "codex_tech_p2" => {
+            p0nic::ui::codex::meta_ui().update(|s| {
+                s.show(false);
+                s.tab = 4;
+                s.page = if scene == "codex_tech_p2" { 1 } else { 0 };
+            });
+            p0nic::view::menu::pin_card(0);
+            for _ in 0..16 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "boss_collector_3d" | "boss_nasdaq_3d" | "boss_404_3d" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                let floor = match scene.as_str() {
+                    "boss_nasdaq_3d" => 5,
+                    "boss_404_3d" => 6,
+                    _ => 2,
+                };
+                g.sim.enter_tower_floor(floor, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy - Fixed::from_int(70);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                let bx = cx;
+                let by = cy + Fixed::from_int(60);
+                match scene.as_str() {
+                    "boss_collector_3d" => {
+                        g.sim.debt.pct = 100;
+                        g.sim.spawn_debt_collector();
+                    }
+                    "boss_nasdaq_3d" => {
+                        g.sim.spawn_nasdaq_behemoth(bx, by);
+                    }
+                    _ => {
+                        g.sim.spawn_undefined_404(bx, by);
+                    }
+                }
+                if let Some(e) = g
+                    .sim
+                    .enemies
+                    .iter_mut()
+                    .find(|e| e.alive && e.boss_role != p0nic::sim::BossRole::Standard)
+                {
+                    e.x = bx;
+                    e.y = by;
+                    e.state = p0nic::sim::AiState::Chase;
+                }
+            });
+            game.toggle_camera();
+            for _ in 0..75 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    if let Some(e) = g
+                        .sim
+                        .enemies
+                        .iter_mut()
+                        .find(|e| e.alive && e.boss_role != p0nic::sim::BossRole::Standard)
+                    {
+                        let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                        e.x = cx;
+                        e.y = cy + Fixed::from_int(60);
+                    }
+                });
+            }
+        }
+        "tower_conduit_2d" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(2, 0);
+                let (cx, cy) = g.sim.tower.rooms[3].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+            });
+            for _ in 0..35 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
         "results_rich" => {
             enter_arena(&game);
             game.update(|g| {

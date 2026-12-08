@@ -19,7 +19,10 @@ use mirui::ui::widgets::Text;
 
 use crate::audio;
 use crate::data::ACH_COUNT;
-use crate::data::{CharacterId, EnemyId, ItemId, WeaponId};
+use crate::data::{
+    ActiveArtifactId, CharacterId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, TransformTag,
+    WeaponId,
+};
 use crate::i18n;
 use crate::input::{NavDir, UiAction};
 use crate::model::{Game, GameHandle, Screen};
@@ -32,7 +35,10 @@ use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_car
 use crate::view::models::EntryKind;
 
 /// Tabs the codex walks through, in order.
-pub const TABS: usize = 4;
+pub const TABS: usize = 5;
+/// Total entries in the Tech Stack tab: 5 set combos + 16 middlewares + 6 actives + 8 hotfix macros.
+pub const TECH_COUNT: usize =
+    TransformTag::COUNT + MiddlewareId::COUNT + ActiveArtifactId::COUNT + HotfixMacroId::COUNT;
 /// Entries per page on a desktop viewport, and on the compact one.
 pub const WIDE_PER_PAGE: usize = 24;
 pub const COMPACT_PER_PAGE: usize = 6;
@@ -60,6 +66,39 @@ const TAB_ITEMS: Phrase = Phrase::new("Items", "道具");
 const TAB_WEAPONS: Phrase = Phrase::new("Weapons", "武器");
 const TAB_ENEMIES: Phrase = Phrase::new("Enemies", "敌人");
 const TAB_HEROES: Phrase = Phrase::new("Heroes", "主角");
+const TAB_TECH: Phrase = Phrase::new("Tech", "技术栈");
+const TECH_SET: Phrase = Phrase::new("Set", "套装");
+const TECH_SET_REQ: Phrase = Phrase::new("3-pc", "3件激活");
+const TECH_PLUGIN: Phrase = Phrase::new("Plugin", "插件");
+const TECH_ACTIVE: Phrase = Phrase::new("Active", "主动");
+const TECH_MACRO: Phrase = Phrase::new("Macro", "热修宏");
+const TECH_MACRO_TAG: Phrase = Phrase::new("CLI", "命令");
+const TECH_COST: Phrase = Phrase::new("Cost", "价");
+const TECH_CHARGE: Phrase = Phrase::new("Chg", "充能");
+
+#[derive(Clone, Copy)]
+enum TechEntry {
+    Transform(TransformTag),
+    Middleware(MiddlewareId),
+    Active(ActiveArtifactId),
+    Macro(HotfixMacroId),
+}
+
+fn tech_entry(index: usize) -> TechEntry {
+    if index < TransformTag::COUNT {
+        return TechEntry::Transform(TransformTag::ALL[index]);
+    }
+    let i = index - TransformTag::COUNT;
+    if i < MiddlewareId::COUNT {
+        return TechEntry::Middleware(MiddlewareId::ALL[i]);
+    }
+    let i = i - MiddlewareId::COUNT;
+    if i < ActiveArtifactId::COUNT {
+        return TechEntry::Active(ActiveArtifactId::ALL[i]);
+    }
+    let i = i - ActiveArtifactId::COUNT;
+    TechEntry::Macro(HotfixMacroId::ALL[i.min(HotfixMacroId::COUNT - 1)])
+}
 const CODEX_TITLE: Phrase = Phrase::new("Codex", "图鉴");
 const UNKNOWN: Phrase = Phrase::new("???", "？？？");
 const ACQUIRED: Phrase = Phrase::new("Owned", "获得");
@@ -333,7 +372,8 @@ pub fn tab_len(tab: usize) -> usize {
         0 => ItemId::COUNT,
         1 => WeaponId::COUNT,
         2 => EnemyId::COUNT,
-        _ => CharacterId::COUNT,
+        3 => CharacterId::COUNT,
+        _ => TECH_COUNT,
     }
 }
 
@@ -412,7 +452,26 @@ fn page_range(game: &GameHandle, per_page: usize) -> core::ops::Range<usize> {
 
 /// Whether the entry at `index` has been met.
 fn entry_met(game: &GameHandle, index: usize) -> bool {
+    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+    if tab == 4 {
+        return index < TECH_COUNT;
+    }
     figure_a(game, index).is_some()
+}
+
+/// Whether the codex is currently displaying the Tech Stack reference tab.
+fn is_tech_tab() -> bool {
+    meta_ui().get().tab.min(TABS as u8 - 1) == 4
+}
+
+/// Primary & secondary subtitle tags for an entry on the Tech Stack tab.
+fn tech_badges(index: usize) -> (Phrase, Phrase) {
+    match tech_entry(index) {
+        TechEntry::Transform(_) => (TECH_SET, TECH_SET_REQ),
+        TechEntry::Middleware(id) => (TECH_PLUGIN, i18n::phrase(id.def().tag.def().short)),
+        TechEntry::Active(id) => (TECH_ACTIVE, i18n::phrase(id.def().tag.def().short)),
+        TechEntry::Macro(_) => (TECH_MACRO, TECH_MACRO_TAG),
+    }
 }
 
 /// The entry's first figure: acquisitions, sightings or runs.
@@ -484,6 +543,11 @@ fn figure(game: &GameHandle, index: usize, slot: u8) -> Option<(Phrase, u32)> {
                 let id = CharacterId::ALL[index];
                 Some((BEST, u32::from(meta.char_best(id))))
             }
+            (4, 2) => match tech_entry(index) {
+                TechEntry::Middleware(id) => Some((TECH_COST, id.def().price[0].max(0) as u32)),
+                TechEntry::Active(id) => Some((TECH_CHARGE, u32::from(id.def().charge_cost))),
+                TechEntry::Transform(_) | TechEntry::Macro(_) => None,
+            },
             _ => None,
         }
     })
@@ -504,7 +568,13 @@ fn entry_name(game: &GameHandle, index: usize) -> Phrase {
         0 => i18n::phrase(ItemId::ALL[index].def().name),
         1 => i18n::phrase(WeaponId::ALL[index].def().name),
         2 => i18n::phrase(EnemyId::ALL[index].def().name),
-        _ => i18n::phrase(CharacterId::ALL[index].def().name),
+        3 => i18n::phrase(CharacterId::ALL[index].def().name),
+        _ => match tech_entry(index) {
+            TechEntry::Transform(tag) => i18n::phrase(tag.def().name),
+            TechEntry::Middleware(id) => i18n::phrase(id.def().name),
+            TechEntry::Active(id) => i18n::phrase(id.def().name),
+            TechEntry::Macro(id) => i18n::phrase(id.def().name),
+        },
     }
 }
 
@@ -556,7 +626,13 @@ pub fn slot_entry(game: &GameHandle, slot: usize, compact: bool) -> (EntryKind, 
         0 => EntryKind::Item(ItemId::ALL[entry.min(ItemId::COUNT - 1)]),
         1 => EntryKind::Weapon(WeaponId::ALL[entry.min(WeaponId::COUNT - 1)]),
         2 => EntryKind::Enemy(EnemyId::ALL[entry.min(EnemyId::COUNT - 1)]),
-        _ => EntryKind::Hero(CharacterId::ALL[entry.min(CharacterId::COUNT - 1)]),
+        3 => EntryKind::Hero(CharacterId::ALL[entry.min(CharacterId::COUNT - 1)]),
+        _ => match tech_entry(entry.min(TECH_COUNT - 1)) {
+            TechEntry::Transform(tag) => EntryKind::Transform(tag),
+            TechEntry::Middleware(id) => EntryKind::Middleware(id),
+            TechEntry::Active(id) => EntryKind::Active(id),
+            TechEntry::Macro(id) => EntryKind::Macro(id),
+        },
     };
     (kind, met)
 }
@@ -597,7 +673,13 @@ fn detail_desc(game: &GameHandle) -> Phrase {
         // An enemy has no description in the data; its figures have their own
         // line on the strip.
         2 => NOTHING,
-        _ => i18n::phrase(CharacterId::ALL[entry].def().desc),
+        3 => i18n::phrase(CharacterId::ALL[entry].def().desc),
+        _ => match tech_entry(entry) {
+            TechEntry::Transform(tag) => i18n::phrase(tag.def().desc),
+            TechEntry::Middleware(id) => i18n::phrase(id.def().desc),
+            TechEntry::Active(id) => i18n::phrase(id.def().desc),
+            TechEntry::Macro(id) => i18n::phrase(id.def().desc),
+        },
     }
 }
 
@@ -707,10 +789,14 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
         0 => TAB_ITEMS,
         1 => TAB_WEAPONS,
         2 => TAB_ENEMIES,
-        _ => TAB_HEROES,
+        3 => TAB_HEROES,
+        _ => TAB_TECH,
     };
     ui! {
-        View (width: Dimension::px(58), height: Dimension::px(22)) {
+        View (
+            width: @width { if is_compact(width) { Dimension::px(50) } else { Dimension::px(62) } },
+            height: Dimension::px(22)
+        ) {
             View (
                 visible: ${ meta_ui().get().tab == index as u8 },
                 width: Dimension::FULL,
@@ -722,7 +808,11 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
                 InteractionFeedback,
             ] on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| { state.tab = index as u8; state.page = 0; });
+                meta_ui().update(|state| {
+                    state.tab = index as u8;
+                    state.page = 0;
+                    state.page_compact = 0;
+                });
             } {
                 Text (
                     style: LABEL,
@@ -743,7 +833,11 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
                 InteractionFeedback,
             ] on Tap {
                 audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| { state.tab = index as u8; state.page = 0; });
+                meta_ui().update(|state| {
+                    state.tab = index as u8;
+                    state.page = 0;
+                    state.page_compact = 0;
+                });
             } {
                 Text (
                     style: LABEL,
@@ -1056,7 +1150,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ entry_met(&game, index) },
+                visible: ${ entry_met(&game, index) && !is_tech_tab() },
                 text: ${
                     format_args!(
                         "{} {} · {} {}{}",
@@ -1065,6 +1159,20 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                         figure_b(&game, index).map_or(LEVEL, |figure| figure.0).get(),
                         figure_b(&game, index).map_or(0, |figure| figure.1),
                         if entry_exclusive(&game, index) { " ★" } else { "" }
+                    )
+                },
+                capacity: 48
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::Primary,
+                visible: ${ entry_met(&game, index) && is_tech_tab() },
+                text: ${
+                    format_args!(
+                        "{} · {}",
+                        tech_badges(index).0.get(),
+                        tech_badges(index).1.get()
                     )
                 },
                 capacity: 48
@@ -1135,7 +1243,7 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ entry_met(&game, index) },
+                visible: ${ entry_met(&game, index) && !is_tech_tab() },
                 text: ${
                     format_args!(
                         "{} {} · {} {}{}",
@@ -1144,6 +1252,20 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                         figure_b(&game, index).map_or(LEVEL, |figure| figure.0).get(),
                         figure_b(&game, index).map_or(0, |figure| figure.1),
                         if entry_exclusive(&game, index) { " ★" } else { "" }
+                    )
+                },
+                capacity: 48
+            )
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::Primary,
+                visible: ${ entry_met(&game, index) && is_tech_tab() },
+                text: ${
+                    format_args!(
+                        "{} · {}",
+                        tech_badges(index).0.get(),
+                        tech_badges(index).1.get()
                     )
                 },
                 capacity: 48
