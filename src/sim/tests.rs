@@ -1392,3 +1392,80 @@ fn five_tainted_heroes_rewrite_rules_and_dark_closet_unlocks_meta() {
     tower.update_world_props(FIXED_DT);
     assert!(tower.meta.has_tainted(tower.config.character));
 }
+
+#[test]
+fn expanded_sixteen_middlewares_and_shield_proxy_work() {
+    use crate::data::MiddlewareId;
+    assert_eq!(MiddlewareId::COUNT, 16);
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    // Slot 0 = Missile, install 4 new middlewares and verify their compiled AST flags & multipliers.
+    assert!(sim.grant_middleware(MiddlewareId::HomingRouter, 3));
+    assert!(sim.grant_weapon(WeaponId::ShortArrow, 1));
+    assert!(sim.compiled_ring[2].flags.contains(AstFlags::HOMING));
+    assert!(sim.compiled_ring[2].life_mult > Fixed::ONE);
+
+    let mut sim2 = Sim::new(cfg(WeaponId::Missile));
+    assert!(sim2.grant_middleware(MiddlewareId::FlameBarrel, 2));
+    assert!(sim2.grant_weapon(WeaponId::ShortArrow, 1));
+    assert!(sim2.compiled_ring[2].flags.contains(AstFlags::OIL_IGNITE));
+    assert!(sim2.compiled_ring[2].dmg_mult > Fixed::ONE);
+
+    let mut sim3 = Sim::new(cfg(WeaponId::Missile));
+    assert!(sim3.grant_middleware(MiddlewareId::CritCompiler, 3));
+    assert!(sim3.grant_weapon(WeaponId::ShortArrow, 1));
+    assert!(
+        sim3.compiled_ring[0]
+            .flags
+            .contains(AstFlags::CRIT_OVERCLOCK)
+    );
+    assert!(
+        sim3.compiled_ring[2]
+            .flags
+            .contains(AstFlags::CRIT_OVERCLOCK)
+    );
+    assert!(sim3.compiled_ring[0].cd_mult < Fixed::ONE);
+
+    let mut sim4 = Sim::new(cfg(WeaponId::Missile));
+    assert!(sim4.grant_middleware(MiddlewareId::ShieldProxy, 3));
+    assert!(sim4.grant_weapon(WeaponId::ShortArrow, 1));
+    assert!(
+        sim4.compiled_ring[0]
+            .flags
+            .contains(AstFlags::SHIELD_REFLECT)
+    );
+    assert!(sim4.compiled_ring[0].dmg_mult > Fixed::ONE);
+    sim4.player.shield = Fixed::ZERO;
+    sim4.on_player_crit(0, sim4.player.x, sim4.player.y, Fixed::from_int(20));
+    assert!(
+        sim4.player.shield >= Fixed::from_int(2),
+        "ShieldProxy crit must restore blue shield"
+    );
+}
+
+#[test]
+fn meme_items_synergize_with_six_ring_and_unsafe_cast_fuses_weapons() {
+    use crate::data::ItemId;
+    let mut sim = Sim::new(cfg(WeaponId::CopyPaste));
+    sim.grant_item(ItemId::StackOverflow, 2);
+    sim.grant_item(ItemId::Breakpoint, 2);
+    sim.grant_item(ItemId::Overclock, 2);
+    sim.grant_item(ItemId::UndoCtrlZ, 2);
+    sim.compile_ring();
+    let spec = sim.compiled_ring[0];
+    assert!(spec.flags.contains(AstFlags::RECURSE_SPLIT));
+    assert!(spec.recurse_depth >= 1);
+    assert!(spec.flags.contains(AstFlags::HOMING));
+    assert!(spec.flags.contains(AstFlags::CRIT_OVERCLOCK));
+    assert!(spec.cd_mult < Fixed::ONE);
+    assert!(spec.extra_pellets >= 1);
+
+    // Unsafe Cast fuses two different T1 weapons into a T2 weapon and adds +20% Tech Debt.
+    let mut shop_sim = Sim::new(cfg(WeaponId::Missile));
+    assert!(shop_sim.grant_weapon(WeaponId::ShortArrow, 1));
+    shop_sim.phase = Phase::Shop;
+    let debt_before = shop_sim.debt.pct;
+    assert!(shop_sim.unsafe_cast_weapons(0, 1));
+    assert_eq!(shop_sim.weapons.len(), 1);
+    assert_eq!(shop_sim.weapons[0].tier, 2);
+    assert_eq!(shop_sim.debt.pct, debt_before + 20);
+}

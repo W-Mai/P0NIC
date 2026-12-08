@@ -819,6 +819,12 @@ impl Sim {
                 }
                 if kspec
                     .flags
+                    .contains(super::synergy::AstFlags::SHIELD_REFLECT)
+                {
+                    self.add_shield(Fixed::from_int(2));
+                }
+                if kspec
+                    .flags
                     .contains(super::synergy::AstFlags::GC_SINGULARITY)
                 {
                     self.spawn_black_hole(x, y, Fixed::from_int(18));

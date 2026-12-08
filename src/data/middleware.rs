@@ -1,5 +1,5 @@
 //! P0NIC 2.0 combat-rule content tables:
-//! - 12 Execution-Ring Middleware plugins (`MiddlewareId`)
+//! - 16 Execution-Ring Middleware plugins (`MiddlewareId`)
 //! - 6 Chargeable Active Artifacts (`ActiveArtifactId`)
 //! - 8 Hotfix Macros (`HotfixMacroId`)
 //! - 5 Three-Piece Voxel Transformations (`TransformTag`)
@@ -118,10 +118,14 @@ pub enum MiddlewareId {
     OrbitMiddleware = 9,
     BountyHook = 10,
     DemolitionDriver = 11,
+    HomingRouter = 12,
+    FlameBarrel = 13,
+    CritCompiler = 14,
+    ShieldProxy = 15,
 }
 
 impl MiddlewareId {
-    pub const COUNT: usize = 12;
+    pub const COUNT: usize = 16;
     pub const ALL: [Self; Self::COUNT] = [
         Self::RecurseProxy,
         Self::MemoryLeak,
@@ -135,6 +139,10 @@ impl MiddlewareId {
         Self::OrbitMiddleware,
         Self::BountyHook,
         Self::DemolitionDriver,
+        Self::HomingRouter,
+        Self::FlameBarrel,
+        Self::CritCompiler,
+        Self::ShieldProxy,
     ];
 
     pub fn def(self) -> &'static MiddlewareDef {
@@ -309,6 +317,58 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         price: [36, 54, 82, 120],
         scope: MiddlewareScope::BothNeighbors,
         tag: TransformTag::HardwareOps,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::HomingRouter,
+        name: ("Homing Router", "追踪路由插件"),
+        desc: (
+            "Next weapon shots home onto enemies with +20% range and bullet life.",
+            "下游弹幕自动追踪敌人，并使射程与寿命 +20%。",
+        ),
+        short: ("Homing", "自动追踪"),
+        rarity: 3,
+        price: [48, 72, 108, 154],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::FlameBarrel,
+        name: ("Thermal Igniter", "过热助燃插槽"),
+        desc: (
+            "Next weapon deals +25% damage, burns foes, and ignites oil into explosions.",
+            "下游伤害 +25% 并附带过热燃烧，可引爆油面触发连锁爆炸。",
+        ),
+        short: ("Burn +25%", "过热引爆"),
+        rarity: 2,
+        price: [36, 56, 86, 124],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::HardwareOps,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::CritCompiler,
+        name: ("JIT Crit Core", "JIT 暴击编译核"),
+        desc: (
+            "Adjacent weapons get -12% cooldown and broadcast Crit haste clockwise.",
+            "两邻武器冷却 -12%，暴击时沿 6 环广播加速信号。",
+        ),
+        short: ("Crit -12%", "暴击加速"),
+        rarity: 3,
+        price: [50, 74, 110, 158],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::ShieldProxy,
+        name: ("Zero-Trust Proxy", "零信任护盾代理"),
+        desc: (
+            "Adjacent weapons deal +15% dmg; crits and kills restore +2 blue shield.",
+            "两邻武器伤害 +15%，暴击或击杀回复 +2 蓝盾并反弹近身敌弹。",
+        ),
+        short: ("Shield +15%", "护盾反制"),
+        rarity: 3,
+        price: [46, 68, 102, 148],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::SlackHeal,
     },
 ];
 

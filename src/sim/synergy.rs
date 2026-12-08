@@ -372,6 +372,14 @@ impl Sim {
         self.normalize_ring_slots();
         let mut compiled = [CompiledSlot::default(); MAX_WEAPONS];
         let mem_leak_passive = self.has_effect(ItemEffect::MemLeak);
+        let stack_overflow_passive = self.has_effect(ItemEffect::StackOverflow);
+        let breakpoint_passive = self.has_effect(ItemEffect::Breakpoint);
+        let overclock_passive = self
+            .items
+            .iter()
+            .any(|it| it.def == crate::data::ItemId::Overclock);
+        let copy_undo_combo = self.has_effect(ItemEffect::UndoShield)
+            && self.weapons.iter().any(|w| w.def == WeaponId::CopyPaste);
         let breach_passive = self.has_effect(ItemEffect::ShitMountain)
             || self.has_effect(ItemEffect::P0Incident)
             || self.has_effect(ItemEffect::DodgeBlast)
@@ -384,6 +392,20 @@ impl Sim {
                 let mut spec = weapon_base_spec(self.weapons[wi].def);
                 if mem_leak_passive {
                     spec.life_mult = spec.life_mult * Fixed::from_ratio(5, 4);
+                }
+                if stack_overflow_passive {
+                    spec.flags.insert(AstFlags::RECURSE_SPLIT);
+                    spec.recurse_depth = spec.recurse_depth.max(1);
+                }
+                if breakpoint_passive {
+                    spec.flags.insert(AstFlags::HOMING);
+                }
+                if overclock_passive {
+                    spec.cd_mult = spec.cd_mult * Fixed::from_ratio(88, 100);
+                    spec.flags.insert(AstFlags::CRIT_OVERCLOCK);
+                }
+                if copy_undo_combo {
+                    spec.extra_pellets = spec.extra_pellets.saturating_add(1);
                 }
                 if breach_passive || has_mech {
                     spec.flags.insert(AstFlags::BREACH_FORCE);
@@ -968,12 +990,15 @@ impl Sim {
     /// Triggered when any player attack lands a crit: drives Cyber Cat God
     /// mini-cat missiles and AGI Singularity code-bolt strikes.
     pub(crate) fn on_player_crit(&mut self, slot: usize, tx: Fixed, ty: Fixed, dmg: Fixed) {
-        if slot < MAX_WEAPONS
-            && self.compiled_ring[slot]
-                .flags
-                .contains(AstFlags::CRIT_OVERCLOCK)
-        {
-            self.emit_ring_signal(slot, SignalKind::Crit);
+        if slot < MAX_WEAPONS {
+            let flags = self.compiled_ring[slot].flags;
+            if flags.contains(AstFlags::CRIT_OVERCLOCK) {
+                self.emit_ring_signal(slot, SignalKind::Crit);
+            }
+            if flags.contains(AstFlags::SHIELD_REFLECT) {
+                self.add_shield(Fixed::from_int(2));
+                self.reflect_nearby_enemy_bullets(Fixed::from_int(44), Fixed::from_int(2));
+            }
         }
         if self.has_transformation(TransformTag::MemeCat) && self.cat_missile_cd <= Fixed::ZERO {
             self.cat_missile_cd = Fixed::from_ratio(2, 5);
@@ -1079,6 +1104,24 @@ fn apply_middleware_to_slot(spec: &mut CompiledSlot, m: MiddlewareInst) {
         }
         MiddlewareId::DemolitionDriver => {
             spec.flags.insert(AstFlags::BREACH_FORCE);
+        }
+        MiddlewareId::HomingRouter => {
+            spec.flags.insert(AstFlags::HOMING);
+            spec.life_mult = spec.life_mult * Fixed::from_ratio(6, 5);
+        }
+        MiddlewareId::FlameBarrel => {
+            spec.flags.insert(AstFlags::OIL_IGNITE);
+            spec.signal_out = SignalKind::Ignite;
+            spec.dmg_mult = spec.dmg_mult * Fixed::from_ratio(5, 4);
+        }
+        MiddlewareId::CritCompiler => {
+            spec.flags.insert(AstFlags::CRIT_OVERCLOCK);
+            spec.signal_out = SignalKind::Crit;
+            spec.cd_mult = spec.cd_mult * Fixed::from_ratio(88, 100);
+        }
+        MiddlewareId::ShieldProxy => {
+            spec.flags.insert(AstFlags::SHIELD_REFLECT);
+            spec.dmg_mult = spec.dmg_mult * Fixed::from_ratio(115, 100);
         }
     }
 }
