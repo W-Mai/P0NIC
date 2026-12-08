@@ -608,7 +608,8 @@ fn hero(game: model!(Game)) -> Entity {
                             width: Dimension::px(52),
                             height: Dimension::px(22),
                             align: AlignItems::Center,
-                            justify: JustifyContent::Center
+                            justify: JustifyContent::Center,
+                            visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
                         ) {
                             prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                         }

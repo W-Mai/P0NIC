@@ -75,13 +75,16 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
     press(&mut app, PhysicalKey::Enter);
     assert_eq!(game.screen(), Screen::Arena);
 
-    // Pause -> open Settings via Down + Enter -> adjust Music -> Esc closes Settings -> Esc resumes
+    // Pause -> open Settings via Down + Space -> adjust Music -> Esc closes Settings
+    // and resets focus to Resume -> Down to Abandon, yet Enter still Resumes!
     press(&mut app, PhysicalKey::Escape);
     assert!(game.paused());
+    press(&mut app, PhysicalKey::KeyS);
+    assert_eq!(game.focus_index(), 0, "WASD does not hijack Pause focus");
     press(&mut app, PhysicalKey::ArrowDown);
     assert_eq!(game.focus_index(), 1, "Pause focus moves to Settings");
-    press(&mut app, PhysicalKey::Enter);
-    assert!(settings_ui().get().open, "Settings opens from Pause");
+    press(&mut app, PhysicalKey::Space);
+    assert!(settings_ui().get().open, "Space opens focused Settings from Pause");
 
     let before_music = game.read(|g| g.save.music());
     press(&mut app, PhysicalKey::ArrowLeft);
@@ -93,8 +96,17 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
     press(&mut app, PhysicalKey::Escape);
     assert!(!settings_ui().get().open, "Esc closes Settings");
     assert!(game.paused(), "Game remains paused after closing Settings");
-    press(&mut app, PhysicalKey::Escape);
-    assert!(!game.paused(), "Second Esc resumes arena");
+    assert_eq!(
+        game.focus_index(),
+        0,
+        "Closing Settings resets focus back to primary Resume button"
+    );
+    press(&mut app, PhysicalKey::ArrowDown);
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(game.focus_index(), 2, "Pause focus moves to Abandon");
+    press(&mut app, PhysicalKey::Enter);
+    assert!(!game.paused(), "Enter always executes Resume [Enter] even when Abandon is focused");
+    assert_eq!(game.screen(), Screen::Arena, "Enter on Pause never abandons run");
 }
 
 #[test]
@@ -132,13 +144,83 @@ fn shop_supports_r_reroll_and_directional_focus() {
         "R key rerolls shop and deducts cost"
     );
 
-    // ArrowUp moves focus to offer cards, L locks focused offer
+    // WASD does not hijack Shop focus; Pause+Unpause restores focus to Next Wave (5).
+    press(&mut app, PhysicalKey::KeyW);
+    assert_eq!(game.focus_index(), 5, "WASD does not hijack Shop focus");
+    press(&mut app, PhysicalKey::Escape);
+    assert!(game.paused());
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!game.paused());
+    assert_eq!(
+        game.focus_index(),
+        5,
+        "Unpausing in Shop restores focus to Next Wave instead of offer 0"
+    );
+
+    // ArrowUp moves focus to offer cards, L locks focused offer, Space buys focused offer,
+    // and Enter ALWAYS continues to the next wave without buying the focused offer!
     press(&mut app, PhysicalKey::ArrowUp);
     assert!(game.focus_index() <= 3);
     let slot = usize::from(game.focus_index());
     assert!(!game.offers()[slot].locked);
     press(&mut app, PhysicalKey::KeyL);
     assert!(game.offers()[slot].locked, "L locks focused shop offer");
+
+    let mat_before_enter = game.hud().materials;
+    let sold_before_enter = game.offers()[slot].sold;
+    press(&mut app, PhysicalKey::Enter);
+    assert_eq!(
+        game.hud().phase,
+        Phase::Arena,
+        "Enter in Shop always continues to next wave even when an offer card is focused"
+    );
+    assert_eq!(
+        game.hud().materials,
+        mat_before_enter,
+        "Enter in Shop never purchases the focused item"
+    );
+    assert_eq!(
+        game.offers()[slot].sold,
+        sold_before_enter,
+        "Focused shop offer remains unsold after pressing Enter to continue"
+    );
+}
+
+#[test]
+fn enter_always_triggers_primary_button_on_title_and_results() {
+    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    mock::advance_ms(33);
+    app.tick();
+
+    // Title: move focus to Codex (1), Enter still starts the game instead of opening Codex.
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(game.focus_index(), 1);
+    press(&mut app, PhysicalKey::Enter);
+    assert_eq!(game.screen(), Screen::CharSelect);
+    assert!(!p0nic::ui::codex::meta_ui().get().open);
+
+    // Results: move focus to Back-to-Title (1), Enter still restarts instead of returning to Title.
+    game.start_run();
+    game.update(|g| {
+        g.screen = Screen::Results;
+        g.focus_index = 0;
+    });
+    mock::advance_ms(33);
+    app.tick();
+    press(&mut app, PhysicalKey::KeyD);
+    assert_eq!(game.focus_index(), 0, "WASD does not move Results focus");
+    press(&mut app, PhysicalKey::ArrowRight);
+    assert_eq!(game.focus_index(), 1);
+    press(&mut app, PhysicalKey::Enter);
+    assert_eq!(
+        game.screen(),
+        Screen::Arena,
+        "Enter on Results always restarts instead of returning to Title"
+    );
 }
 
 #[test]

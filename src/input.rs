@@ -35,7 +35,13 @@ pub enum NavDir {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UiAction {
     Nav(NavDir),
+    /// Focus-sensitive confirm (`Space` / Gamepad `A`): activates whichever
+    /// control currently holds `focus_index`.
     Confirm,
+    /// Dedicated primary action (`Enter` on keyboard): always triggers the
+    /// screen's `[Enter]`-badged primary button (Start, Continue/Next Wave,
+    /// Resume, Restart) instead of whatever secondary item holds focus.
+    PrimaryConfirm,
     Back,
     Pause,
     ToggleStats,
@@ -300,6 +306,18 @@ pub fn nav_dir(key: PhysicalKey) -> Option<NavDir> {
         PhysicalKey::ArrowDown | PhysicalKey::KeyS => Some(NavDir::Down),
         PhysicalKey::ArrowLeft | PhysicalKey::KeyA => Some(NavDir::Left),
         PhysicalKey::ArrowRight | PhysicalKey::KeyD => Some(NavDir::Right),
+        _ => None,
+    }
+}
+
+/// Map arrow keys only to a menu navigation direction (used on Shop, Pause,
+/// Title, and Results so leftover combat `WASD` taps cannot hijack menu focus).
+pub fn arrow_nav_dir(key: PhysicalKey) -> Option<NavDir> {
+    match key {
+        PhysicalKey::ArrowUp => Some(NavDir::Up),
+        PhysicalKey::ArrowDown => Some(NavDir::Down),
+        PhysicalKey::ArrowLeft => Some(NavDir::Left),
+        PhysicalKey::ArrowRight => Some(NavDir::Right),
         _ => None,
     }
 }

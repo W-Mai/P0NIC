@@ -959,7 +959,9 @@ impl Game {
             match action {
                 UiAction::Back | UiAction::Pause => {
                     crate::ui::settings::settings_ui().update(|s| s.open = false);
-                    self.focus_index = if self.paused { 1 } else { 3 };
+                    // Return focus to the primary Start/Resume action instead of
+                    // leaving it stranded on the Settings button.
+                    self.focus_index = 0;
                     self.cues.push(crate::audio::UI_MOVE);
                 }
                 UiAction::Nav(NavDir::Up) => {
@@ -980,7 +982,10 @@ impl Game {
                 UiAction::Nav(NavDir::Left) | UiAction::TabPrev => {
                     crate::ui::settings::step_row(self, self.focus_index, -1);
                 }
-                UiAction::Nav(NavDir::Right) | UiAction::TabNext | UiAction::Confirm => {
+                UiAction::Nav(NavDir::Right)
+                | UiAction::TabNext
+                | UiAction::Confirm
+                | UiAction::PrimaryConfirm => {
                     crate::ui::settings::step_row(self, self.focus_index, 1);
                 }
                 _ => {}
@@ -1053,6 +1058,11 @@ impl Game {
                     }
                     true
                 }
+                UiAction::PrimaryConfirm => {
+                    self.confirm();
+                    self.cues.push(crate::audio::UI_CONFIRM);
+                    true
+                }
                 UiAction::Confirm => {
                     match self.focus_index {
                         1 => {
@@ -1106,7 +1116,7 @@ impl Game {
                     }
                     true
                 }
-                UiAction::Confirm => {
+                UiAction::Confirm | UiAction::PrimaryConfirm => {
                     self.confirm();
                     self.cues.push(crate::audio::UI_CONFIRM);
                     true
@@ -1135,7 +1145,7 @@ impl Game {
                     }
                     true
                 }
-                UiAction::Confirm => {
+                UiAction::Confirm | UiAction::PrimaryConfirm => {
                     self.confirm();
                     self.cues.push(crate::audio::UI_CONFIRM);
                     true
@@ -1174,6 +1184,11 @@ impl Game {
                         UiAction::Nav(NavDir::Right) if self.focus_index == 3 => {
                             self.set_lang(Lang::En);
                             self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::PrimaryConfirm => {
+                            self.toggle_pause();
+                            self.cues.push(crate::audio::UI_CONFIRM);
                             true
                         }
                         UiAction::Confirm => {
@@ -1221,7 +1236,7 @@ impl Game {
                             }
                             true
                         }
-                        UiAction::Confirm => {
+                        UiAction::Confirm | UiAction::PrimaryConfirm => {
                             self.choose_upgrade(usize::from(self.focus_index.min(3)));
                             self.cues.push(crate::audio::UI_CONFIRM);
                             true
@@ -1267,6 +1282,11 @@ impl Game {
                             if next != prev {
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
+                            true
+                        }
+                        UiAction::PrimaryConfirm => {
+                            self.next_wave();
+                            self.cues.push(crate::audio::UI_CONFIRM);
                             true
                         }
                         UiAction::Confirm => {
@@ -1355,6 +1375,11 @@ impl Game {
                     }
                     true
                 }
+                UiAction::PrimaryConfirm => {
+                    self.confirm();
+                    self.cues.push(crate::audio::UI_CONFIRM);
+                    true
+                }
                 UiAction::Confirm => {
                     if self.focus_index == 1 {
                         self.back_to_title();
@@ -1418,7 +1443,8 @@ impl Game {
                 PhysicalKey::Escape | PhysicalKey::Backspace => {
                     self.dispatch_action(UiAction::Back)
                 }
-                PhysicalKey::Enter | PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
+                PhysicalKey::Enter => self.dispatch_action(UiAction::PrimaryConfirm),
+                PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
                 PhysicalKey::KeyQ => self.dispatch_action(UiAction::TabPrev),
                 PhysicalKey::KeyE => self.dispatch_action(UiAction::TabNext),
                 _ => true,
@@ -1454,6 +1480,8 @@ impl Game {
 
         // Title shortcuts (`C`, `A`, `S`, `M`) stay ahead of WASD on Title so `A`
         // opens Achievements, `S` opens Settings, and `M` switches Classic/Tower.
+        // On Shop, Pause, and Results only Arrow keys move focus so leftover
+        // combat `WASD` presses cannot hijack focus onto offers, Abandon, or Title.
         if self.screen == Screen::Title {
             match key {
                 PhysicalKey::KeyC => return self.dispatch_action(UiAction::OpenCodex),
@@ -1463,16 +1491,24 @@ impl Game {
                     self.toggle_mode();
                     return true;
                 }
-                PhysicalKey::ArrowUp => return self.dispatch_action(UiAction::Nav(NavDir::Up)),
-                PhysicalKey::ArrowDown => return self.dispatch_action(UiAction::Nav(NavDir::Down)),
-                PhysicalKey::ArrowLeft => return self.dispatch_action(UiAction::Nav(NavDir::Left)),
-                PhysicalKey::ArrowRight => {
-                    return self.dispatch_action(UiAction::Nav(NavDir::Right));
+                _ => {
+                    if let Some(dir) = input::arrow_nav_dir(key) {
+                        return self.dispatch_action(UiAction::Nav(dir));
+                    }
                 }
-                _ => {}
             }
-        } else if !in_combat && let Some(dir) = input::nav_dir(key) {
-            return self.dispatch_action(UiAction::Nav(dir));
+        } else if !in_combat {
+            let arrow_only = self.paused
+                || self.screen == Screen::Results
+                || (self.screen == Screen::Arena && self.sim.phase == Phase::Shop);
+            let dir = if arrow_only {
+                input::arrow_nav_dir(key)
+            } else {
+                input::nav_dir(key)
+            };
+            if let Some(dir) = dir {
+                return self.dispatch_action(UiAction::Nav(dir));
+            }
         }
 
         if self.screen == Screen::CharSelect && key == PhysicalKey::KeyT {
@@ -1530,7 +1566,8 @@ impl Game {
                 }
                 false
             }
-            PhysicalKey::Enter | PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
+            PhysicalKey::Enter => self.dispatch_action(UiAction::PrimaryConfirm),
+            PhysicalKey::Space => self.dispatch_action(UiAction::Confirm),
             PhysicalKey::Digit1 | PhysicalKey::Numpad1 => {
                 self.key_select(0);
                 true
@@ -1793,7 +1830,13 @@ impl Game {
                     false
                 }
             }
-            ContextPrompt::ShopBench => self.sim.open_tower_workbench(),
+            ContextPrompt::ShopBench => {
+                let opened = self.sim.open_tower_workbench();
+                if opened {
+                    self.input.clear();
+                }
+                opened
+            }
             ContextPrompt::None => false,
         };
         if ok {
@@ -1932,6 +1975,7 @@ impl Game {
                 self.focus_index = 0;
             } else {
                 crate::ui::settings::settings_ui().update(|s| s.open = false);
+                self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             }
             self.input.clear();
             self.last_ms = clock_now_ns() / 1_000_000;

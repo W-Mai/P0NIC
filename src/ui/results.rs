@@ -409,7 +409,8 @@ fn panel(game: model!(Game)) -> Entity {
                                 height: Dimension::px(20),
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center,
-                                shrink: 0
+                                shrink: 0,
+                                visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
                             ) {
                                 prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                             }

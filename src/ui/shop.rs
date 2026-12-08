@@ -854,7 +854,8 @@ fn next_wave_button(game: model!(Game)) -> Entity {
                     width: Dimension::px(CAP_SLOT_W),
                     height: Dimension::px(20),
                     align: AlignItems::Center,
-                    justify: JustifyContent::Center
+                    justify: JustifyContent::Center,
+                    visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 5 }
                 ) {
                     prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                 }
