@@ -519,7 +519,7 @@ pub struct HotfixMacroDef {
 pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     HotfixMacroDef {
         id: HotfixMacroId::Kill9,
-        name: ("kill -9", "kill -9 处决"),
+        name: ("kill -9", "kill -9"),
         desc: (
             "Execute highest-HP non-boss enemy, or hit boss for +12% stagger & stun.",
             "瞬间处决血量最高非首领怪，或对首领造成高额破防硬直。",
@@ -527,7 +527,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::GitCherryPick,
-        name: ("git cherry-pick", "幽灵武器克隆"),
+        name: ("git cherry-pick", "git cherry-pick"),
         desc: (
             "Clone your highest-tier weapon as a floating ghost firing for 15s.",
             "复制你最高阶武器为悬浮幽灵副本，协同开火 15 秒。",
@@ -535,7 +535,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::Chmod777,
-        name: ("chmod 777", "全局提权解锁"),
+        name: ("chmod 777", "chmod 777"),
         desc: (
             "Unlock all locked laser gates on this floor and reveal secret walls.",
             "免费解锁本层全部激光门禁并高亮隐藏暗墙（经典模式掉宝箱）。",
@@ -543,7 +543,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::OomKiller,
-        name: ("oom_killer", "弹幕回收清屏"),
+        name: ("oom-killer", "oom-killer"),
         desc: (
             "Clear all enemy bullets; each cleared bullet grants +2 materials & +1 shield.",
             "清空全屏敌弹，每清除 1 颗转化为 +2 材料与 +1 蓝盾。",
@@ -551,7 +551,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::HotfixShield,
-        name: ("hotfix --shield", "满盾急救补丁"),
+        name: ("hotfix --shield", "hotfix --shield"),
         desc: (
             "Instantly refill blue Slack Shield to 100% and clear slow/stun.",
             "瞬间补满蓝色摸鱼护盾，并清除眩晕与减速状态。",
@@ -559,7 +559,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::RefactorClean,
-        name: ("refactor --clean", "无损重构消债"),
+        name: ("refactor --clean", "refactor --clean"),
         desc: (
             "Reduce Tech Debt by 35% for free without spending materials.",
             "零花费直接削减 35% 技术债，临近爆雷时的救命宏。",
@@ -567,7 +567,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::SudoSu,
-        name: ("sudo su", "Root 权限狂暴"),
+        name: ("sudo su", "sudo su"),
         desc: (
             "For 8s: ring weapon cooldowns halved and all attacks breach walls.",
             "8 秒内全 6 环武器冷却减半，且所有攻击附带物理破墙。",
@@ -575,7 +575,7 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
     HotfixMacroDef {
         id: HotfixMacroId::DockerComposeUp,
-        name: ("docker up", "召唤三台炮塔"),
+        name: ("docker up", "docker up"),
         desc: (
             "Deploy 3 autonomous worker turrets around you for 20s.",
             "原地部署 3 台自动炮塔协同作战 20 秒。",
