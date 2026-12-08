@@ -49,9 +49,8 @@ jobs:
           install_name_tool -id "@executable_path/../Frameworks/libSDL2-2.0.0.dylib" "$RUNNER_TEMP/sdl2/lib/libSDL2-2.0.0.dylib"
           hdiutil detach /Volumes/SDL2 -quiet || true
       - name: Build & bundle P0NIC.app
-        env:
-          RUSTFLAGS: "-L $RUNNER_TEMP/sdl2/lib"
         run: |
+          export RUSTFLAGS="-L $RUNNER_TEMP/sdl2/lib"
           sh tools/package_macos_app.sh "${{ matrix.target }}"
           if [ ! -f "dist/P0NIC.app/Contents/Frameworks/libSDL2-2.0.0.dylib" ]; then
             cp "$RUNNER_TEMP/sdl2/lib/libSDL2-2.0.0.dylib" "dist/P0NIC.app/Contents/Frameworks/libSDL2-2.0.0.dylib"
