@@ -41,6 +41,7 @@ pub fn step_game(
     game.update(|state| cues = state.take_cues());
     // One tick may raise several cues; the mixer has eight voices, so keep it sparse.
     for cue in cues.into_iter().flatten().take(3) {
+        crate::audio::arm_achievement_stop(cue, now);
         audio.play(cue);
     }
 }

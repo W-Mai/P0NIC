@@ -775,6 +775,50 @@ fn the_director_stops_the_achievement_when_it_is_over() {
 }
 
 #[test]
+fn secret_wall_tainted_and_scaled_achievements_never_loop_forever() {
+    let trace = Trace::default();
+    let mut app = App::headless(400, 225);
+    let game = crate::install(&mut app);
+    director::attach(&game);
+    app.add_plugin(AudioPlugin::new(trace.clone(), synth_bank()));
+    let audio = app.audio().expect("the plugin installs a handle");
+
+    // 1. SecretWallBreached and TaintedUnlocked both arm the loop-stop deadline.
+    let zero = fixed(0.0_f32);
+    for event in [
+        SimEvent::SecretWallBreached { x: zero, y: zero },
+        SimEvent::TaintedUnlocked {
+            character: crate::data::CharacterId::Intern,
+        },
+    ] {
+        trace.0.borrow_mut().clear();
+        assert_eq!(cue_at(&event, 12_000), Some(ACHIEVEMENT));
+        director::follow_at(&game, &audio, 12_000 + ACHIEVEMENT_STOP_MS);
+        app.tick();
+        assert!(
+            cue_ids(&trace.0.borrow(), false).contains(&ACHIEVEMENT),
+            "{event:?} must stop its looping achievement voice"
+        );
+    }
+
+    // 2. When SFX volume is below 100%, arm_achievement_stop records the exact
+    //    scaled CueId so the director stops that scaled voice too.
+    set_volumes(100, 50);
+    let scaled_ach = scaled(ACHIEVEMENT);
+    assert_ne!(scaled_ach, ACHIEVEMENT);
+    trace.0.borrow_mut().clear();
+    arm_achievement_stop(scaled_ach, 20_000);
+    director::follow_at(&game, &audio, 20_000 + ACHIEVEMENT_STOP_MS);
+    app.tick();
+    let stopped = cue_ids(&trace.0.borrow(), false);
+    assert!(
+        stopped.contains(&scaled_ach),
+        "director must stop scaled achievement cue {scaled_ach:?}, got {stopped:?}"
+    );
+    set_volumes(100, 100);
+}
+
+#[test]
 fn a_repeated_menu_cue_is_queued_once() {
     let mut app = App::headless(400, 225);
     let game = crate::install(&mut app);

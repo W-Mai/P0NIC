@@ -180,7 +180,19 @@ pub fn synth_bank() -> &'static AudioBank {
 
 /// Maps a simulation event to the cue it should play, if any.
 pub fn cue_for(event: &SimEvent) -> Option<CueId> {
-    cue_at(event, now_ms()).map(scaled)
+    let now = now_ms();
+    let cue = scaled(cue_at(event, now)?);
+    if is_achievement_cue(cue) {
+        arm_achievement_stop(cue, now);
+    }
+    Some(cue)
+}
+
+/// The volume-scaled `ACHIEVEMENT` fanfare cue, arming its loop-stop timer.
+pub fn achievement_cue() -> CueId {
+    let cue = scaled(ACHIEVEMENT);
+    arm_achievement_stop(cue, now_ms());
+    cue
 }
 
 /// `cue_for` at an explicit time, for the throttled cues.
@@ -227,9 +239,11 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::PropDestroyed { .. } => MELEE_HIT,
         SimEvent::PedestalClaimed { .. } => SHOP_BUY,
         SimEvent::FloorEntered { .. } => WAVE_START,
-        SimEvent::SecretWallBreached { .. } => ACHIEVEMENT,
+        SimEvent::SecretWallBreached { .. } | SimEvent::TaintedUnlocked { .. } => {
+            ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
+            ACHIEVEMENT
+        }
         SimEvent::VaultBreached { .. } => BOSS_SPAWN,
-        SimEvent::TaintedUnlocked { .. } => ACHIEVEMENT,
         _ => return None,
     })
 }
@@ -291,6 +305,22 @@ const ACHIEVEMENT_STOP_MS: u64 = ACHIEVEMENT_MS - 30;
 
 thread_local! {
     static ACHIEVEMENT_STOP_AT: Cell<u64> = const { Cell::new(0) };
+    static ACHIEVEMENT_ACTIVE_CUE: Cell<u16> = const { Cell::new(0) };
+}
+
+/// True if `cue` is `ACHIEVEMENT` or any of its volume-scaled variants.
+pub fn is_achievement_cue(cue: CueId) -> bool {
+    cue.get() % 256 == ACHIEVEMENT.get()
+}
+
+/// Arm the loop-stop deadline whenever `ACHIEVEMENT` (at any volume step)
+/// begins playing, guaranteeing the protected looping voice can never loop
+/// indefinitely across rooms or screens.
+pub fn arm_achievement_stop(cue: CueId, now_ms: u64) {
+    if is_achievement_cue(cue) {
+        ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
+        ACHIEVEMENT_ACTIVE_CUE.set(cue.get());
+    }
 }
 
 /// True once an achievement phrase has run its course and should be stopped.
@@ -302,6 +332,28 @@ pub(super) fn achievement_due(now_ms: u64) -> bool {
         }
         due
     })
+}
+
+/// The exact `CueId` (base or volume-scaled) to stop once the achievement
+/// fanfare finishes, if due.
+pub(super) fn achievement_due_cue(now_ms: u64) -> Option<CueId> {
+    if achievement_due(now_ms) {
+        let active = ACHIEVEMENT_ACTIVE_CUE.replace(0);
+        Some(if active != 0 {
+            CueId::new(active)
+        } else {
+            ACHIEVEMENT
+        })
+    } else {
+        None
+    }
+}
+
+/// Immediately cancel any active achievement fanfare (e.g., returning to Title).
+pub(super) fn take_active_achievement() -> Option<CueId> {
+    ACHIEVEMENT_STOP_AT.set(0);
+    let active = ACHIEVEMENT_ACTIVE_CUE.replace(0);
+    (active != 0).then(|| CueId::new(active))
 }
 
 /// The graze cues, in the order the gate picks from.

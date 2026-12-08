@@ -2345,7 +2345,7 @@ impl Game {
                 }
             }
             if unlocked_any {
-                self.cues.push_front(crate::audio::ACHIEVEMENT);
+                self.cues.push_front(crate::audio::achievement_cue());
             }
             let meta_bytes = self.sim.meta.encode();
             self.save.update(|s| s.meta_bytes = meta_bytes);

@@ -307,6 +307,13 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
         {
             audio.play(super::scaled(cue));
         }
+        let entered_title = screen == Screen::Title && director.last_screen != Screen::Title;
+        if entered_title && let Some(cue) = super::take_active_achievement() {
+            audio.stop(cue);
+            if cue != ACHIEVEMENT {
+                audio.stop(ACHIEVEMENT);
+            }
+        }
         director.last_screen = screen;
 
         // A Boss that enters its second or third phase gets a stinger at
@@ -379,8 +386,11 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
             }
         }
     });
-    if super::achievement_due(now_ms) {
-        audio.stop(ACHIEVEMENT);
+    if let Some(cue) = super::achievement_due_cue(now_ms) {
+        audio.stop(cue);
+        if cue != ACHIEVEMENT {
+            audio.stop(ACHIEVEMENT);
+        }
     }
 }
 
