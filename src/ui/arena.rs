@@ -163,11 +163,11 @@ pub fn arena(game: model!(Game)) -> Entity {
                 container: true
             ) [IgnoreHitTest] {
                 hud_top (game.clone())
-                boss_meter (game.clone())
                 View (grow: 1)
                 context_hover_card (game.clone())
                 hud_bottom (game.clone())
             }
+            boss_meter (game.clone())
             boss_arrow (game.clone())
             virtual_joystick (game.clone())
             touch_action_arc (game.clone())
@@ -570,9 +570,11 @@ fn run_state(game: model!(Game)) -> Entity {
 fn boss_meter(game: model!(Game)) -> Entity {
     ui! {
         Row (
+            position: Position::Absolute,
+            top: @width { pick(width, 62, HUD_EDGE) },
+            left: 0,
             width: Dimension::FULL,
             justify: JustifyContent::Center,
-            shrink: 0,
             visible: ${ game.hud().boss_name.is_some() }
         ) [IgnoreHitTest] {
             boss_plate (game.clone())
@@ -590,7 +592,15 @@ fn boss_plate(game: model!(Game)) -> Entity {
         View (
             visible: ${ plate_visible(&game) },
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-            width: @width { pick(width, 220, 520) }
+            width: @width {
+                if width >= Fixed::from_int(1160) {
+                    Dimension::px(500)
+                } else if width >= Fixed::from_int(880) {
+                    Dimension::px(360)
+                } else {
+                    Dimension::px(220)
+                }
+            }
         ) [
             Surface { skin: Skin::Plate, accent: ColorToken::Primary },
             Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 900 },

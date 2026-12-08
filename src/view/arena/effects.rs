@@ -3111,15 +3111,20 @@ fn health_bars(
         if top.y < view.y - Fixed::from_int(16) {
             continue;
         }
-        let boss = enemy.kind.def().boss;
+        let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
+        // Primary boss already has the top-center segmented HUD bar; avoid
+        // drawing a giant redundant floating bar across its sprite.
+        if boss && sim.boss_uid == Some(enemy.uid) {
+            continue;
+        }
         let w = radius_px(cam, view, base, fixed(enemy.radius)) * 2;
         let w = if boss {
-            w * 2
+            w.clamp(Fixed::from_int(44), Fixed::from_int(96))
         } else {
-            w.max(Fixed::from_int(18))
+            w.clamp(Fixed::from_int(18), Fixed::from_int(64))
         };
         let h = if boss {
-            Fixed::from_int(6)
+            Fixed::from_int(4)
         } else {
             Fixed::from_int(3)
         };
