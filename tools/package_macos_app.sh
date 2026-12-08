@@ -39,7 +39,9 @@ mkdir -p "$macos_dir" "$res_dir" "$fw_dir"
 cp "$bin_path" "$macos_dir/p0nic"
 chmod +x "$macos_dir/p0nic"
 
-# Bundle libSDL2 if the binary links against an external Homebrew/system dylib.
+# Bundle libSDL2 if the binary links against an external Homebrew/system dylib,
+# plus libSDL3 when libSDL2 is Homebrew's sdl2-compat shim (which dlopen()s
+# @loader_path/libSDL3.dylib at runtime).
 sdl_dylib="$(otool -L "$macos_dir/p0nic" | awk '/libSDL2/ { print $1; exit }')"
 if [ -n "$sdl_dylib" ] && [ -f "$sdl_dylib" ]; then
     sdl_name="$(basename "$sdl_dylib")"
@@ -47,6 +49,36 @@ if [ -n "$sdl_dylib" ] && [ -f "$sdl_dylib" ]; then
     chmod 755 "$fw_dir/$sdl_name"
     install_name_tool -id "@executable_path/../Frameworks/$sdl_name" "$fw_dir/$sdl_name"
     install_name_tool -change "$sdl_dylib" "@executable_path/../Frameworks/$sdl_name" "$macos_dir/p0nic"
+
+    # Detect sdl2-compat (or sibling libSDL3) and bundle libSDL3.0.dylib + libSDL3.dylib symlink.
+    sdl_dir="$(dirname "$sdl_dylib")"
+    sdl3_dylib=""
+    for cand in \
+        "$sdl_dir/libSDL3.0.dylib" \
+        "$sdl_dir/libSDL3.dylib" \
+        "$(dirname "$(dirname "$sdl_dylib")")/sdl3/lib/libSDL3.0.dylib" \
+        "/opt/homebrew/lib/libSDL3.0.dylib" \
+        "/usr/local/lib/libSDL3.0.dylib"; do
+        if [ -f "$cand" ]; then
+            sdl3_dylib="$cand"
+            break
+        fi
+    done
+    if [ -z "$sdl3_dylib" ] && command -v brew >/dev/null 2>&1; then
+        brew_sdl3="$(brew --prefix sdl3 2>/dev/null || true)/lib/libSDL3.0.dylib"
+        if [ -f "$brew_sdl3" ]; then
+            sdl3_dylib="$brew_sdl3"
+        fi
+    fi
+    if [ -n "$sdl3_dylib" ]; then
+        cp -L "$sdl3_dylib" "$fw_dir/libSDL3.0.dylib"
+        chmod 755 "$fw_dir/libSDL3.0.dylib"
+        install_name_tool -id "@loader_path/libSDL3.0.dylib" "$fw_dir/libSDL3.0.dylib"
+        ln -sf "libSDL3.0.dylib" "$fw_dir/libSDL3.dylib"
+    elif strings "$fw_dir/$sdl_name" | grep -q "libSDL3\.dylib"; then
+        echo "error: $sdl_name is sdl2-compat (requires libSDL3.dylib) but libSDL3 was not found" >&2
+        exit 1
+    fi
 fi
 
 # Generate a 1024x1024 PNG icon from the 8x8 pixel warning badge and pack .icns.
@@ -189,6 +221,9 @@ cat > "$contents/Info.plist" <<EOF
 </plist>
 EOF
 
+for lib in "$fw_dir"/*.dylib; do
+    [ -f "$lib" ] && [ ! -L "$lib" ] && codesign --force --sign - "$lib"
+done
 codesign --force --deep --sign - "$app_dir"
 zip_path="$dist_dir/P0NIC-macos-${arch_label}.app.zip"
 rm -f "$zip_path"
