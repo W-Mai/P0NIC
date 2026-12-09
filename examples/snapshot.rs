@@ -1192,6 +1192,253 @@ fn main() {
                 });
             }
         }
+        "steam_hero" => {
+            // Iconic B2 Core Prod DB 3D Boss showdown with realistic endgame stats & 6-ring loop.
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(7, 0);
+                let boss_room = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .position(|r| r.active && r.kind == p0nic::sim::RoomKind::BossHall)
+                    .unwrap_or(6);
+                let (cx, cy) = g.sim.tower.rooms[boss_room].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(170);
+                g.sim.player.max_hp = Fixed::from_int(140);
+                g.sim.player.hp = Fixed::from_int(140);
+                g.sim.player.shield = Fixed::from_int(20);
+                g.sim.player.max_shield = Fixed::from_int(20);
+                g.sim.player.level = 12;
+                g.sim.player.xp = 4;
+                g.sim.player.materials = 268;
+                g.sim.kills = 247;
+                g.sim.debt.pct = 26;
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                for kind in [
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Fireball, 4),
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::ShortArrow, 3),
+                ] {
+                    let (px, py) = (g.sim.player.x, g.sim.player.y);
+                    g.sim.spawn_pedestal(kind, px, py, 0, 0, false, false);
+                    g.sim.interact_nearest_pedestal(false);
+                }
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 4);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::HomingRouter, 3);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::PointerBus, 3);
+                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                g.sim.spawn_legacy_monolith(cx, cy - Fixed::from_int(40));
+                if let Some(bi) =
+                    g.sim.enemies.iter().position(|e| {
+                        e.alive && e.boss_role == p0nic::sim::BossRole::LegacyMonolith
+                    })
+                {
+                    g.sim.enemies[bi].state = p0nic::sim::AiState::Chase;
+                    g.sim.enemies[bi].facing = Fixed::PI * Fixed::HALF;
+                }
+            });
+            game.toggle_camera();
+            for step in 0..90 {
+                mock::advance_ms(48);
+                app.tick();
+                if step == 4 || step == 12 {
+                    game.update(|g| {
+                        g.skip_cine();
+                        g.transform_banner_tag = None;
+                    });
+                }
+                game.update(|g| {
+                    g.sim.player.max_hp = Fixed::from_int(140);
+                    g.sim.player.hp = Fixed::from_int(128);
+                    g.sim.player.shield = Fixed::from_int(18);
+                    g.sim.player.real_hp_lost_wave = Fixed::ZERO;
+                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                    g.transform_banner_tag = None;
+                });
+            }
+        }
+        "steam_tower_3d" => {
+            // 3D Tower Dungeon exploration with frosted glass, laser vault gate & pedestal hover card.
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.tower = p0nic::sim::tower::TowerState::generate_with_layout(2, 0, 4, false);
+                g.sim.world_props.clear();
+                let (ax, ay) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = ax;
+                g.sim.player.y = ay - Fixed::from_int(72);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(120);
+                g.sim.player.hp = Fixed::from_int(104);
+                g.sim.player.shield = Fixed::from_int(16);
+                g.sim.player.max_shield = Fixed::from_int(20);
+                g.sim.player.level = 6;
+                g.sim.player.xp = 4;
+                g.sim.player.materials = 145;
+                g.sim.kills = 86;
+                g.sim.debt.pct = 18;
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EspressoPump, 2);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::PointerBus, 2);
+                g.sim.spawn_pedestal(
+                    p0nic::sim::OfferKind::Middleware(p0nic::data::MiddlewareId::RecurseProxy, 3),
+                    ax + Fixed::from_int(26),
+                    ay - Fixed::from_int(92),
+                    85,
+                    0,
+                    false,
+                    false,
+                );
+                g.skip_cine();
+            });
+            for _ in 0..40 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.player.max_hp = Fixed::from_int(120);
+                    g.sim.player.hp = Fixed::from_int(104);
+                    g.skip_cine();
+                    g.transform_banner_tag = None;
+                });
+            }
+        }
+        "steam_elements" => {
+            // 3D Mech transformation surrounded by 64px pixel elemental puddles & flames.
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.enter_tower_floor(2, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx + Fixed::from_int(18);
+                g.sim.player.y = cy - Fixed::from_int(36);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(130);
+                g.sim.player.hp = Fixed::from_int(116);
+                g.sim.player.shield = Fixed::from_int(20);
+                g.sim.player.max_shield = Fixed::from_int(20);
+                g.sim.player.level = 9;
+                g.sim.player.xp = 4;
+                g.sim.player.materials = 192;
+                g.sim.kills = 154;
+                g.sim.debt.pct = 38;
+                for mw in [
+                    p0nic::data::MiddlewareId::RecurseProxy,
+                    p0nic::data::MiddlewareId::EspressoPump,
+                    p0nic::data::MiddlewareId::PointerBus,
+                    p0nic::data::MiddlewareId::CryoPipe,
+                    p0nic::data::MiddlewareId::FlameBarrel,
+                ] {
+                    g.sim.grant_middleware(mw, 3);
+                }
+                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                g.sim
+                    .world_props
+                    .patches
+                    .iter_mut()
+                    .for_each(|p| p.active = false);
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::BurningOil,
+                    cx - Fixed::from_int(115),
+                    cy - Fixed::from_int(130),
+                    Fixed::from_int(52),
+                );
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::Cryo,
+                    cx + Fixed::from_int(115),
+                    cy - Fixed::from_int(130),
+                    Fixed::from_int(54),
+                );
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::Oil,
+                    cx - Fixed::from_int(120),
+                    cy + Fixed::from_int(36),
+                    Fixed::from_int(54),
+                );
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::Coffee,
+                    cx + Fixed::from_int(115),
+                    cy + Fixed::from_int(28),
+                    Fixed::from_int(56),
+                );
+                if let Some(p) = g
+                    .sim
+                    .world_props
+                    .patches
+                    .iter_mut()
+                    .find(|p| p.active && p.kind == p0nic::sim::SurfaceKind::Coffee)
+                {
+                    p.shock_flash = Fixed::ONE;
+                }
+                g.skip_cine();
+            });
+            for _ in 0..42 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.player.max_hp = Fixed::from_int(130);
+                    g.sim.player.hp = Fixed::from_int(116);
+                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                    g.transform_banner_tag = None;
+                    g.skip_cine();
+                });
+            }
+        }
+        "steam_boss404" => {
+            // 404 Void 3D Boss fight with 6-band RGB pixel-tear scanlines & neon void walls.
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.enter_tower_floor(6, 0);
+                g.sim
+                    .world_props
+                    .props
+                    .iter_mut()
+                    .for_each(|p| p.active = false);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(56);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(120);
+                g.sim.player.hp = Fixed::from_int(94);
+                g.sim.player.shield = Fixed::from_int(14);
+                g.sim.player.max_shield = Fixed::from_int(20);
+                g.sim.player.level = 11;
+                g.sim.player.xp = 4;
+                g.sim.player.materials = 215;
+                g.sim.kills = 208;
+                g.sim.debt.pct = 64;
+                for mw in [
+                    p0nic::data::MiddlewareId::RecurseProxy,
+                    p0nic::data::MiddlewareId::PointerBus,
+                    p0nic::data::MiddlewareId::MemoryLeak,
+                ] {
+                    g.sim.grant_middleware(mw, 3);
+                }
+                g.sim.spawn_undefined_404(cx, cy - Fixed::from_int(68));
+                g.skip_cine();
+            });
+            for _ in 0..42 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.player.max_hp = Fixed::from_int(120);
+                    g.sim.player.hp = Fixed::from_int(94);
+                    g.transform_banner_tag = None;
+                    g.skip_cine();
+                });
+            }
+        }
         "shop_synergy_pills" => {
             enter_arena(&game);
             advance_to_phase(&mut app, &game, Phase::LevelUp);

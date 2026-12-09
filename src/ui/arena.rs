@@ -1402,7 +1402,7 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
 fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
-            width: @width { pick(width, 46, 105) },
+            width: @width { pick(width, 46, 102) },
             gap: theme::GAP_XS,
             padding: Padding::px(theme::GAP_XS),
             border_width: 1,

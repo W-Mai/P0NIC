@@ -89,7 +89,7 @@ pub const TOTAL_KILLS: Phrase = Phrase::new("Total kills", "累计击杀");
 pub const RECORDS: Phrase = Phrase::new("Records", "战绩");
 /// Camera toggle on the arena HUD, and the two views it switches between.
 pub const TOP_DOWN: Phrase = Phrase::new("Top-down", "俯视");
-pub const THIRD_PERSON: Phrase = Phrase::new("Third-person", "第三人称");
+pub const THIRD_PERSON: Phrase = Phrase::new("3D View", "第三人称");
 pub const BOSS: Phrase = Phrase::new("Boss", "首领");
 pub const ENEMIES: Phrase = Phrase::new("Enemies", "敌人");
 pub const CHOOSE_CHARACTER: Phrase = Phrase::new("Choose Character", "选择角色");
