@@ -74,7 +74,8 @@ fn default_bot_reaches_wave_eight() {
 
 #[test]
 fn stationary_bot_dies_early() {
-    // Balance target: a bot that never moves dies by wave 2.
+    // Balance target: with the 2.0 Blue Slack Shield buffer, a bot that never
+    // moves still dies early (never survives past wave 5's first Boss).
     for seed in 1u64..=20 {
         let (max_wave, phase, _) =
             run_bot(CharacterId::Allrounder, WeaponId::Missile, 0, seed, true);
@@ -84,7 +85,7 @@ fn stationary_bot_dies_early() {
             "seed {seed} stationary survived (phase {phase:?})"
         );
         assert!(
-            max_wave <= 2,
+            max_wave <= 5,
             "seed {seed} stationary reached wave {max_wave}"
         );
     }

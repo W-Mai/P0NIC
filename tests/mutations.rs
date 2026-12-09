@@ -451,16 +451,22 @@ fn three_piece_transformations_dress_the_hero_with_zero_allocs() {
 
     assert_eq!(after, before, "transformation look must not allocate");
     assert_eq!(cat.gait, Gait::Float);
-    assert_eq!(cat.head, Some(Accessory::Halo));
-    assert_eq!(cat.back, Some(Accessory::FeatherWings));
+    assert_eq!(cat.head, Some(Accessory::CatEars));
+    assert_eq!(cat.back, Some(Accessory::CyberTail));
+    assert!(cat.orbit.contains(&Some(Accessory::LaserCat)));
     assert_eq!(cat.aura, Some(Aura::Hex));
-    assert_eq!(agi.head, Some(Accessory::ScreenFace));
+    assert_eq!(agi.head, Some(Accessory::AgiVisor));
+    assert_eq!(agi.back, Some(Accessory::NeuralWings));
+    assert!(agi.orbit.contains(&Some(Accessory::NeuralNode)));
     assert_eq!(agi.aura, Some(Aura::Bolt));
-    assert_eq!(mech.head, Some(Accessory::Horns));
-    assert_eq!(mech.back, Some(Accessory::ShieldPlates));
+    assert_eq!(mech.head, Some(Accessory::MechHelm));
+    assert_eq!(mech.back, Some(Accessory::MechPauldrons));
     assert_eq!(mech.gait, Gait::Stomp);
     assert!(mech.scale > Fixed::ONE);
-    assert_eq!(capy.head, Some(Accessory::CoffeeCup));
-    assert_eq!(reaper.head, Some(Accessory::Fangs));
-    assert_eq!(reaper.back, Some(Accessory::Database));
+    assert_eq!(capy.head, Some(Accessory::Tangerine));
+    assert_eq!(capy.back, Some(Accessory::LotusHalo));
+    assert!(capy.orbit.contains(&Some(Accessory::ZenOrb)));
+    assert_eq!(reaper.head, Some(Accessory::ExecShades));
+    assert_eq!(reaper.back, Some(Accessory::CapitalCape));
+    assert!(reaper.orbit.contains(&Some(Accessory::KlineHalo)));
 }

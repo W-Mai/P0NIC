@@ -2,6 +2,7 @@
 
 use mirui::types::{Fixed, Fixed64};
 
+use super::boss_ai::BossNodeKind;
 use super::enemies::AiState;
 use super::upgrades::UpgradeKind;
 use super::{ARENA_H, ARENA_W, MoveInput, OfferKind, Phase, Sim, dist};
@@ -43,6 +44,97 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             ) * 2;
             ax += Fixed64::from_fixed(dx) / d64 * w * threat;
             ay += Fixed64::from_fixed(dy) / d64 * w * threat;
+        }
+    }
+    // Step cleanly out of telegraphing damaging hazards (Laugh, BossRing, Slam).
+    for h in &sim.hazards {
+        if h.damage <= Fixed::ZERO {
+            continue;
+        }
+        let avoid = h.radius + Fixed::from_int(26);
+        let d = dist(px, py, h.x, h.y).max(Fixed::ONE);
+        if d < avoid {
+            let d64 = Fixed64::from_fixed(d);
+            let a64 = Fixed64::from_fixed(avoid);
+            let w = (a64 - d64) / a64;
+            let push = Fixed64::from_int(44);
+            ax += Fixed64::from_fixed(px - h.x) / d64 * w * push;
+            ay += Fixed64::from_fixed(py - h.y) / d64 * w * push;
+        }
+    }
+    // 2.0 Boss Arena counterplay: step into ApprovalZone / CoolZone / PayRaisePack
+    // and sidestep active rotating BossLaser beams (TheDeadline / Golem / Monolith).
+    let mut sought_safe_zone = false;
+    if sim.boss_arena.laser.active {
+        let mut best_zone: Option<(Fixed, Fixed, Fixed)> = None;
+        for n in &sim.boss_arena.nodes {
+            if n.active && n.kind == BossNodeKind::ApprovalZone {
+                let d = dist(px, py, n.x, n.y);
+                if best_zone.is_none_or(|(bd, _, _)| d < bd) {
+                    best_zone = Some((d, n.x, n.y));
+                }
+            }
+        }
+        if let Some((zd, zx, zy)) = best_zone {
+            sought_safe_zone = true;
+            if zd > Fixed::from_int(20) {
+                let d64 = Fixed64::from_fixed(zd.max(Fixed::ONE));
+                let pull = Fixed64::from_int(52);
+                ax += (Fixed64::from_fixed(zx) - px64) / d64 * pull;
+                ay += (Fixed64::from_fixed(zy) - py64) / d64 * pull;
+            }
+        } else {
+            let l = sim.boss_arena.laser;
+            let ux = Fixed::cos_rad(l.angle);
+            let uy = Fixed::sin_rad(l.angle);
+            let rx = px - l.origin_x;
+            let ry = py - l.origin_y;
+            let proj = rx * ux + ry * uy;
+            if proj > Fixed::ZERO && proj < l.length {
+                let signed_perp = rx * (-uy) + ry * ux;
+                let ad = signed_perp.abs();
+                if ad < Fixed::from_int(120) {
+                    let sign = if signed_perp >= Fixed::ZERO {
+                        Fixed64::ONE
+                    } else {
+                        -Fixed64::ONE
+                    };
+                    let w =
+                        (Fixed64::from_int(120) - Fixed64::from_fixed(ad)) / Fixed64::from_int(120);
+                    let push = Fixed64::from_int(56) * w;
+                    ax += Fixed64::from_fixed(-uy) * sign * push;
+                    ay += Fixed64::from_fixed(ux) * sign * push;
+                }
+            }
+        }
+    }
+    if !sought_safe_zone && sim.boss_arena.heat_pct >= Fixed::from_int(50) {
+        let mut best_cool: Option<(Fixed, Fixed, Fixed)> = None;
+        for n in &sim.boss_arena.nodes {
+            if n.active && n.kind == BossNodeKind::CoolZone {
+                let d = dist(px, py, n.x, n.y);
+                if best_cool.is_none_or(|(bd, _, _)| d < bd) {
+                    best_cool = Some((d, n.x, n.y));
+                }
+            }
+        }
+        if let Some((cd, cx, cy)) = best_cool
+            && cd > Fixed::from_int(22)
+        {
+            let d64 = Fixed64::from_fixed(cd.max(Fixed::ONE));
+            let pull = Fixed64::from_int(42);
+            ax += (Fixed64::from_fixed(cx) - px64) / d64 * pull;
+            ay += (Fixed64::from_fixed(cy) - py64) / d64 * pull;
+        }
+    }
+    for n in &sim.boss_arena.nodes {
+        if n.active && n.kind == BossNodeKind::PayRaisePack {
+            let d = dist(px, py, n.x, n.y).max(Fixed::ONE);
+            let d64 = Fixed64::from_fixed(d);
+            let pull = Fixed64::from_int(30);
+            ax += (Fixed64::from_fixed(n.x) - px64) / d64 * pull;
+            ay += (Fixed64::from_fixed(n.y) - py64) / d64 * pull;
+            break;
         }
     }
     let mut best_d = Fixed::MAX;
@@ -176,6 +268,19 @@ pub fn bot_menu(sim: &mut Sim) {
                     && matches!(sim.offers[i].kind, OfferKind::Weapon(_, _))
                 {
                     sim.buy(i);
+                }
+            }
+            // Early-wave survival: if broke with only 1 weapon and still in safe
+            // green Tech Debt (< 18%), Force Ship a Tier 1-2 weapon so the bot
+            // never enters wave 2-3 under-armed.
+            if sim.weapons.len() < 2 && sim.debt.pct < 18 {
+                for i in 0..sim.offers.len() {
+                    if !sim.offers[i].sold
+                        && matches!(sim.offers[i].kind, OfferKind::Weapon(_, t) if t <= 2)
+                    {
+                        sim.buy_with_debt(i);
+                        break;
+                    }
                 }
             }
             for i in 0..sim.offers.len() {
