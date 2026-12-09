@@ -676,6 +676,83 @@ fn main() {
                 app.tick();
             }
         }
+        "manual_aim_ghost_3d" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(2, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy - Fixed::from_int(75);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.toggle_aim_mode();
+                g.sim
+                    .set_manual_aim(cx + Fixed::from_int(95), cy + Fixed::from_int(55));
+                g.sim
+                    .grant_hotfix_macro(p0nic::data::HotfixMacroId::GitCherryPick);
+                g.sim.trigger_hotfix_macro();
+            });
+            game.toggle_camera();
+            for step in 0..85 {
+                mock::advance_ms(48);
+                app.tick();
+                if step == 8 {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
+                }
+                game.update(|g| {
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    g.sim.active.aim_mode = p0nic::sim::AimMode::Manual;
+                    let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                    g.sim
+                        .set_manual_aim(cx + Fixed::from_int(95), cy + Fixed::from_int(55));
+                });
+            }
+        }
+        "tainted_blueprint_hud" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            game.update(|g| {
+                g.sim.meta.unlock_tainted(p0nic::data::CharacterId::Tank);
+                g.selected_character = p0nic::data::CharacterId::Tank;
+                g.selected_weapon = p0nic::data::WeaponId::Missile;
+                g.selected_tainted = true;
+            });
+            game.start_run();
+            for _ in 0..80 {
+                mock::advance_ms(80);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+            game.update(|g| {
+                let sk = g
+                    .sim
+                    .world_props
+                    .props
+                    .iter()
+                    .copied()
+                    .find(|p| p.active && p.kind == p0nic::sim::PropKind::Shopkeeper);
+                if let Some(sk) = sk {
+                    for _ in 0..3 {
+                        g.sim.hit_world_prop(
+                            sk.x,
+                            sk.y,
+                            Fixed::from_int(30),
+                            Fixed::from_int(10),
+                            false,
+                        );
+                    }
+                }
+                g.sim.blueprint_frags = 3;
+            });
+            for _ in 0..10 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
         "results_rich" => {
             enter_arena(&game);
             game.update(|g| {

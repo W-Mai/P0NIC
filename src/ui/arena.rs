@@ -2426,7 +2426,7 @@ fn transform_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 156)),
+                top: Dimension::px(pick(width, 64, 174)),
                 right: Dimension::px(12),
                 bottom: Dimension::px(0),
                 left: Dimension::px(12),
@@ -2502,7 +2502,7 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 156)),
+                top: Dimension::px(pick(width, 64, 174)),
                 right: Dimension::px(12),
                 bottom: Dimension::px(0),
                 left: Dimension::px(12),
@@ -2578,7 +2578,7 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 156)),
+                top: Dimension::px(pick(width, 64, 174)),
                 right: Dimension::px(12),
                 bottom: Dimension::px(0),
                 left: Dimension::px(12),
