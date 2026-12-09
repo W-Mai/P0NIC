@@ -744,7 +744,7 @@ impl Sim {
     }
 
     fn advance_boss_phase(&mut self, i: usize) {
-        if self.enemies[i].hp <= Fixed::ZERO {
+        if self.enemies[i].hp <= Fixed::ZERO || self.enemies[i].boss_role == BossRole::Phantom {
             return;
         }
         let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
@@ -780,7 +780,8 @@ impl Sim {
                     self.enemies[i].boss_role,
                 );
                 let def = kind.def();
-                let is_boss_entity = def.boss || role != BossRole::Standard;
+                let is_boss_entity =
+                    (def.boss || role != BossRole::Standard) && role != BossRole::Phantom;
                 self.enemies[i].alive = false;
                 self.kills += 1;
                 self.emit(SimEvent::EnemyKilled {

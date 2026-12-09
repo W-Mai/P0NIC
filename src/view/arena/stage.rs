@@ -515,10 +515,25 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
     // body, its shadow and the hazard rings agree. The hit squash rides on the
     // same scale, which is all a stage-only viewport can do: it draws one world
     // unit per cell, so a smaller member is the same sculpt on a smaller grid.
-    let boss = e.kind.def().boss || role != crate::sim::BossRole::Standard;
-    let scale = if boss { models::BOSS_SCALE } else { Fixed::ONE } * sy;
+    let boss = (e.kind.def().boss || role != crate::sim::BossRole::Standard)
+        && role != crate::sim::BossRole::Phantom;
+    let scale = if boss {
+        models::BOSS_SCALE
+    } else if role == crate::sim::BossRole::Phantom {
+        Fixed::from_ratio(6, 5)
+    } else {
+        Fixed::ONE
+    } * sy;
     let flashing = fixed(flash) > Fixed::from_ratio(1, 2);
-    let stack = enemy_role_stack(e.kind, role, scale, flashing);
+    // Undefined404 real 3D model morphing: alternates between the 404 hypercube
+    // and the morphed defeated boss's actual 3D voxel model every 6s shift!
+    let stack = if role == crate::sim::BossRole::Undefined404
+        && game.sim.boss_arena.undefined_shift_idx % 2 == 1
+    {
+        enemy_stack(e.kind, scale, flashing)
+    } else {
+        enemy_role_stack(e.kind, role, scale, flashing)
+    };
     let mut yaw = facing_yaw(facing);
     match role {
         crate::sim::BossRole::Undefined404 => {

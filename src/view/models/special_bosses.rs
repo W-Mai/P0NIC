@@ -347,7 +347,7 @@ pub fn special_boss_model(role: BossRole) -> Option<&'static VoxelModel> {
         BossRole::NasdaqBehemoth => Some(&NASDAQ_BEHEMOTH),
         BossRole::Undefined404 => Some(&UNDEFINED_404),
         BossRole::LegacyMonolith => Some(&LEGACY_MONOLITH),
-        BossRole::Standard | BossRole::MergeIncoming => None,
+        BossRole::Standard | BossRole::MergeIncoming | BossRole::Phantom => None,
     }
 }
 
@@ -358,7 +358,7 @@ pub const fn special_boss_slot(role: BossRole) -> Option<usize> {
         BossRole::NasdaqBehemoth => Some(1),
         BossRole::Undefined404 => Some(2),
         BossRole::LegacyMonolith => Some(3),
-        BossRole::Standard | BossRole::MergeIncoming => None,
+        BossRole::Standard | BossRole::MergeIncoming | BossRole::Phantom => None,
     }
 }
 

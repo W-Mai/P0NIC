@@ -29,6 +29,8 @@ pub enum BossRole {
     Undefined404,
     /// B2 Core Prod Database hidden boss (`Legacy Monolith`).
     LegacyMonolith,
+    /// Tyrant P3 defeated-boss purple voxel phantom (excluded from boss HP bar & death cine).
+    Phantom,
 }
 
 /// Interactive arena objects spawned by the 9 bosses & Debt Collector.
@@ -147,6 +149,10 @@ pub struct BossArenaState {
     pub pending_clear_bullets: bool,
     /// Current shapeshift form index for `BossRole::Undefined404` (`0..8`).
     pub undefined_shift_idx: u8,
+    /// True while hero stands inside a Burnout `CoolZone` (+20% attack speed).
+    pub player_in_cool_zone: bool,
+    /// Cooldown between Brood violet coupling laser damage ticks.
+    pub coupling_tick_cd: Fixed,
 }
 
 impl Default for BossArenaState {
@@ -167,6 +173,8 @@ impl Default for BossArenaState {
             defeated_mask: 0,
             pending_clear_bullets: false,
             undefined_shift_idx: 0,
+            player_in_cool_zone: false,
+            coupling_tick_cd: Fixed::ZERO,
         }
     }
 }
@@ -185,6 +193,8 @@ impl BossArenaState {
         self.merge_rebase_timer = Fixed::ZERO;
         self.merge_split_done = false;
         self.pending_clear_bullets = false;
+        self.player_in_cool_zone = false;
+        self.coupling_tick_cd = Fixed::ZERO;
     }
 }
 
@@ -537,8 +547,9 @@ impl Sim {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || raw_dmg <= Fixed::ZERO {
             return Fixed::ZERO;
         }
-        let is_boss =
-            self.enemies[idx].kind.def().boss || self.enemies[idx].boss_role != BossRole::Standard;
+        let is_boss = (self.enemies[idx].kind.def().boss
+            || self.enemies[idx].boss_role != BossRole::Standard)
+            && self.enemies[idx].boss_role != BossRole::Phantom;
         if !is_boss {
             return raw_dmg;
         }
@@ -719,6 +730,9 @@ impl Sim {
             self.spawn_bill_drone(bx, by);
             return;
         }
+        if role != BossRole::Standard {
+            return;
+        }
 
         let (rx0, ry0, rw, rh) = self.boss_arena_rect();
         let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
@@ -835,7 +849,8 @@ impl Sim {
                 };
             }
             (EnemyId::Tyrant, 2) => {
-                // Final Verdict: disable checkerboard and drop a Pay Raise Pack!
+                // Final Verdict: disable checkerboard, drop a Pay Raise Pack,
+                // and summon 2 purple voxel phantoms of bosses defeated this run!
                 self.boss_arena.board.active = false;
                 self.spawn_boss_node(BossNode {
                     active: true,
@@ -848,6 +863,29 @@ impl Sim {
                     timer: Fixed::from_int(10),
                     aux: Fixed::ZERO,
                 });
+                let candidates = [
+                    EnemyId::TheDeadline,
+                    EnemyId::Butcher,
+                    EnemyId::ScopeCreep,
+                    EnemyId::Brood,
+                    EnemyId::TheBurnout,
+                    EnemyId::MergeHell,
+                    EnemyId::Golem,
+                    EnemyId::ProdOutage,
+                ];
+                let mut picked = [EnemyId::TheDeadline, EnemyId::Golem];
+                let mut pn = 0usize;
+                for (bit, &cand) in candidates.iter().enumerate() {
+                    if (self.boss_arena.defeated_mask & (1u16 << bit)) != 0 && pn < 2 {
+                        picked[pn] = cand;
+                        pn += 1;
+                    }
+                }
+                let offsets = [-150i32, 150i32];
+                for (k, &pkind) in picked.iter().enumerate() {
+                    let px = (rcx + Fixed::from_int(offsets[k])).clamp(rx0 + pad, rx0 + rw - pad);
+                    self.spawn_boss_phantom(pkind, px, rcy);
+                }
             }
             _ => {}
         }
@@ -896,6 +934,59 @@ impl Sim {
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::from_int(2);
+    }
+
+    /// Spawn a purple voxel defeated-boss phantom for Tyrant Phase 3 (Final Verdict).
+    fn spawn_boss_phantom(&mut self, kind: EnemyId, x: Fixed, y: Fixed) {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return;
+        }
+        let hp = Fixed::from_int(420) * (Fixed::ONE + self.danger() * Fixed::from_ratio(18, 100));
+        let (sx, sy) = self.snap_spawn_to_tower_room(x, y);
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.enemies.push(Enemy {
+            uid,
+            kind,
+            x: sx,
+            y: sy,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(38),
+            facing: Fixed::ZERO,
+            elite: true,
+            state: AiState::Chase,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::from_ratio(3, 2),
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 1,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+            boss_role: BossRole::Phantom,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
+        });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::from_int(2);
+    }
+
+    /// True while the player stands inside any active green `ApprovalZone` (grants
+    /// immunity to TheDeadline Gantt sweep lasers and Slam/BossRing hazards!).
+    pub fn player_in_approval_zone(&self) -> bool {
+        let (px, py) = (self.player.x, self.player.y);
+        self.boss_arena.nodes.iter().any(|n| {
+            n.active && n.kind == BossNodeKind::ApprovalZone && dist(px, py, n.x, n.y) <= n.radius
+        })
     }
 
     fn spawn_golem_boulders(&mut self, bx: Fixed, by: Fixed) {
@@ -1159,8 +1250,9 @@ impl Sim {
             if !self.enemies[i].alive {
                 continue;
             }
-            let is_boss =
-                self.enemies[i].kind.def().boss || self.enemies[i].boss_role != BossRole::Standard;
+            let is_boss = (self.enemies[i].kind.def().boss
+                || self.enemies[i].boss_role != BossRole::Standard)
+                && self.enemies[i].boss_role != BossRole::Phantom;
             if !is_boss {
                 continue;
             }
@@ -1287,7 +1379,7 @@ impl Sim {
                 self.spawn_bill_drone(bx, by);
                 self.spawn_boss_stamp_hazard(self.player.x, self.player.y, Fixed::from_int(18));
             } else if role == BossRole::Undefined404 {
-                // Out-of-bounds memory shapeshift every 6.0s!
+                // Out-of-bounds memory shapeshift every 6.0s! Prefers defeated bosses from this run.
                 self.boss_arena.gimmick_timer = Fixed::from_int(6);
                 let forms = [
                     EnemyId::TheDeadline,
@@ -1295,13 +1387,26 @@ impl Sim {
                     EnemyId::ScopeCreep,
                     EnemyId::Brood,
                     EnemyId::TheBurnout,
+                    EnemyId::MergeHell,
                     EnemyId::Golem,
                     EnemyId::ProdOutage,
                     EnemyId::Tyrant,
                 ];
+                let mut pool = [EnemyId::Tyrant; 9];
+                let mut pn = 0usize;
+                for (bit, &f) in forms.iter().enumerate() {
+                    if (self.boss_arena.defeated_mask & (1u16 << bit)) != 0 {
+                        pool[pn] = f;
+                        pn += 1;
+                    }
+                }
                 self.boss_arena.undefined_shift_idx =
-                    (self.boss_arena.undefined_shift_idx + 1) % (forms.len() as u8);
-                let next_form = forms[usize::from(self.boss_arena.undefined_shift_idx)];
+                    self.boss_arena.undefined_shift_idx.wrapping_add(1);
+                let next_form = if pn > 0 {
+                    pool[usize::from(self.boss_arena.undefined_shift_idx) % pn]
+                } else {
+                    forms[usize::from(self.boss_arena.undefined_shift_idx) % forms.len()]
+                };
                 self.enemies[bi].kind = next_form;
                 self.enemies[bi].hit_flash = Fixed::from_ratio(1, 4);
                 self.emit(SimEvent::Explosion {
@@ -1310,6 +1415,25 @@ impl Sim {
                     radius: Fixed::from_int(130),
                 });
                 if self.enemies[bi].hp * 4 <= self.enemies[bi].max_hp {
+                    let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                    let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+                    let pad = Fixed::from_int(80);
+                    // Flashing glitch safe zone + glitch black-hole stamps below 25% HP!
+                    let sx = (rcx + self.rng.range(Fixed::from_int(-160), Fixed::from_int(160)))
+                        .clamp(rx0 + pad, rx0 + rw - pad);
+                    let sy = (rcy + self.rng.range(Fixed::from_int(-110), Fixed::from_int(110)))
+                        .clamp(ry0 + pad, ry0 + rh - pad);
+                    self.spawn_boss_node(BossNode {
+                        active: true,
+                        kind: BossNodeKind::ApprovalZone,
+                        x: sx,
+                        y: sy,
+                        radius: Fixed::from_int(72),
+                        hp: Fixed::ONE,
+                        max_hp: Fixed::ONE,
+                        timer: Fixed::from_int(4),
+                        aux: Fixed::ZERO,
+                    });
                     let (px, py) = (self.player.x, self.player.y);
                     for k in 0..3 {
                         let a = Fixed::from_int(k * 2) * Fixed::PI / 3;
@@ -1357,24 +1481,44 @@ impl Sim {
                 match kind {
                     EnemyId::TheDeadline => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(6);
-                        // Refresh 1 Approval Safe Zone near arena center.
-                        let ax = (rcx
-                            + self.rng.range(Fixed::from_int(-220), Fixed::from_int(220)))
-                        .clamp(rx0 + pad, rx0 + rw - pad);
-                        let ay = (rcy
-                            + self.rng.range(Fixed::from_int(-150), Fixed::from_int(150)))
-                        .clamp(ry0 + pad, ry0 + rh - pad);
-                        self.spawn_boss_node(BossNode {
-                            active: true,
-                            kind: BossNodeKind::ApprovalZone,
-                            x: ax,
-                            y: ay,
-                            radius: Fixed::from_int(72),
-                            hp: Fixed::ONE,
-                            max_hp: Fixed::ONE,
-                            timer: Fixed::from_int(5),
-                            aux: Fixed::ZERO,
-                        });
+                        // Refresh 2 green Approval Safe Zones (stand inside for immunity!)
+                        // and launch a rotating crimson Gantt Deadline sweep laser!
+                        for side in [-1i32, 1i32] {
+                            let ax = (rcx
+                                + Fixed::from_int(side * 160)
+                                + self.rng.range(Fixed::from_int(-50), Fixed::from_int(50)))
+                            .clamp(rx0 + pad, rx0 + rw - pad);
+                            let ay = (rcy
+                                + self.rng.range(Fixed::from_int(-110), Fixed::from_int(110)))
+                            .clamp(ry0 + pad, ry0 + rh - pad);
+                            self.spawn_boss_node(BossNode {
+                                active: true,
+                                kind: BossNodeKind::ApprovalZone,
+                                x: ax,
+                                y: ay,
+                                radius: Fixed::from_int(74),
+                                hp: Fixed::ONE,
+                                max_hp: Fixed::ONE,
+                                timer: Fixed::from_int(5),
+                                aux: Fixed::ZERO,
+                            });
+                        }
+                        if !self.boss_arena.laser.active {
+                            let aim = Fixed::atan2(self.player.y - by, self.player.x - bx)
+                                - Fixed::from_ratio(3, 5);
+                            self.boss_arena.laser = BossLaser {
+                                active: true,
+                                origin_x: bx,
+                                origin_y: by,
+                                angle: aim,
+                                angular_vel: Fixed::from_ratio(9, 10),
+                                charge_timer: Fixed::from_ratio(7, 5),
+                                active_timer: Fixed::from_ratio(16, 5),
+                                length: Fixed::from_int(860),
+                                width: Fixed::from_int(20),
+                                tick_cd: Fixed::ZERO,
+                            };
+                        }
                     }
                     EnemyId::ScopeCreep => {
                         self.boss_arena.gimmick_timer = Fixed::from_ratio(9, 2);
@@ -1396,21 +1540,32 @@ impl Sim {
                     }
                     EnemyId::Brood => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(7);
-                        let ex = (bx + self.rng.range(Fixed::from_int(-180), Fixed::from_int(180)))
-                            .clamp(rx0 + pad, rx0 + rw - pad);
-                        let ey = (by + self.rng.range(Fixed::from_int(-140), Fixed::from_int(140)))
-                            .clamp(ry0 + pad, ry0 + rh - pad);
-                        self.spawn_boss_node(BossNode {
-                            active: true,
-                            kind: BossNodeKind::BugEgg,
-                            x: ex,
-                            y: ey,
-                            radius: Fixed::from_int(20),
-                            hp: Fixed::from_int(40),
-                            max_hp: Fixed::from_int(40),
-                            timer: Fixed::from_int(10),
-                            aux: Fixed::ZERO,
-                        });
+                        let live_eggs = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::BugEgg)
+                            .count();
+                        let to_spawn = 4usize.saturating_sub(live_eggs).min(3);
+                        for k in 0..to_spawn {
+                            let a = Fixed::from_int(k as i32 * 2) * Fixed::PI / 3
+                                + self.rng.range(Fixed::ZERO, Fixed::HALF);
+                            let ex = (bx + Fixed::cos_rad(a) * Fixed::from_int(175))
+                                .clamp(rx0 + pad, rx0 + rw - pad);
+                            let ey = (by + Fixed::sin_rad(a) * Fixed::from_int(135))
+                                .clamp(ry0 + pad, ry0 + rh - pad);
+                            self.spawn_boss_node(BossNode {
+                                active: true,
+                                kind: BossNodeKind::BugEgg,
+                                x: ex,
+                                y: ey,
+                                radius: Fixed::from_int(20),
+                                hp: Fixed::from_int(40),
+                                max_hp: Fixed::from_int(40),
+                                timer: Fixed::from_int(10),
+                                aux: Fixed::ZERO,
+                            });
+                        }
                     }
                     EnemyId::TheBurnout => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(7);
@@ -1431,6 +1586,31 @@ impl Sim {
                                 max_hp: Fixed::ONE,
                                 timer: Fixed::from_int(12),
                                 aux: Fixed::from_int(cool_n as i32) * Fixed::PI,
+                            });
+                        }
+                        if phase >= 1
+                            && !self
+                                .boss_arena
+                                .nodes
+                                .iter()
+                                .any(|n| n.active && n.kind == BossNodeKind::CryoCooler)
+                        {
+                            let cx = (rcx
+                                + self.rng.range(Fixed::from_int(-170), Fixed::from_int(170)))
+                            .clamp(rx0 + pad, rx0 + rw - pad);
+                            let cy = (rcy
+                                + self.rng.range(Fixed::from_int(-110), Fixed::from_int(110)))
+                            .clamp(ry0 + pad, ry0 + rh - pad);
+                            self.spawn_boss_node(BossNode {
+                                active: true,
+                                kind: BossNodeKind::CryoCooler,
+                                x: cx,
+                                y: cy,
+                                radius: Fixed::from_int(24),
+                                hp: Fixed::from_int(60),
+                                max_hp: Fixed::from_int(60),
+                                timer: Fixed::ZERO,
+                                aux: Fixed::ZERO,
                             });
                         }
                     }
@@ -1605,7 +1785,37 @@ impl Sim {
             self.trigger_boss_stagger(bi, Fixed::from_int(4));
         }
 
-        // 6. TheBurnout heat buildup / cooling.
+        // 6. TheBurnout heat buildup / cooling & Brood violet coupling laser collision.
+        self.boss_arena.player_in_cool_zone = in_cool_zone;
+        self.boss_arena.coupling_tick_cd = (self.boss_arena.coupling_tick_cd - dt).max(Fixed::ZERO);
+        if kind == EnemyId::Brood && !staggered && self.boss_arena.coupling_tick_cd <= Fixed::ZERO {
+            for ni in 0..MAX_BOSS_NODES {
+                let n = self.boss_arena.nodes[ni];
+                if !n.active || n.kind != BossNodeKind::BugEgg {
+                    continue;
+                }
+                let vx = n.x - bx;
+                let vy = n.y - by;
+                let len = (vx * vx + vy * vy).sqrt();
+                if len <= Fixed::from_int(8) {
+                    continue;
+                }
+                let ux = vx / len;
+                let uy = vy / len;
+                let rx = px - bx;
+                let ry = py - by;
+                let proj = rx * ux + ry * uy;
+                let perp = (rx * uy - ry * ux).abs();
+                if proj > Fixed::from_int(16)
+                    && proj < len - Fixed::from_int(10)
+                    && perp <= self.player.radius + Fixed::from_int(8)
+                {
+                    self.boss_arena.coupling_tick_cd = Fixed::from_ratio(1, 2);
+                    self.hurt_player(Fixed::from_int(12), px, py);
+                    break;
+                }
+            }
+        }
         if kind == EnemyId::TheBurnout && role == BossRole::Standard {
             if in_cool_zone {
                 self.boss_arena.heat_pct =
@@ -1620,7 +1830,7 @@ impl Sim {
             }
         }
 
-        // 7. Golem 360° Core Meltdown laser (occluded by StonePillars!).
+        // 7. Golem / Deadline / Monolith rotating laser (occluded by StonePillars & shielded by ApprovalZone!).
         if self.boss_arena.laser.active {
             self.boss_arena.laser.origin_x = bx;
             self.boss_arena.laser.origin_y = by;
@@ -1634,7 +1844,28 @@ impl Sim {
                     (self.boss_arena.laser.tick_cd - dt).max(Fixed::ZERO);
                 if self.boss_arena.laser.active_timer <= Fixed::ZERO {
                     self.boss_arena.laser.active = false;
-                } else if self.boss_arena.laser.tick_cd <= Fixed::ZERO {
+                    // Golem P3 Boulder Shatter loop: shatter old StonePillars into Blue Shield + Coins!
+                    if kind == EnemyId::Golem && phase >= 2 {
+                        for ni in 0..MAX_BOSS_NODES {
+                            if self.boss_arena.nodes[ni].active
+                                && self.boss_arena.nodes[ni].kind == BossNodeKind::StonePillar
+                            {
+                                let (sx, sy) =
+                                    (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
+                                self.boss_arena.nodes[ni].active = false;
+                                self.emit(SimEvent::Explosion {
+                                    x: sx,
+                                    y: sy,
+                                    radius: Fixed::from_int(76),
+                                });
+                                self.add_shield(Fixed::from_int(6));
+                                self.spawn_pickup(super::PickupKind::Material, sx, sy, 8);
+                            }
+                        }
+                    }
+                } else if self.boss_arena.laser.tick_cd <= Fixed::ZERO
+                    && !self.player_in_approval_zone()
+                {
                     let occ_len = self.laser_occluded_length(
                         bx,
                         by,
@@ -1721,8 +1952,15 @@ impl Sim {
     /// it was the Debt Collector, wipes Tech Debt `100% -> 0%`, keeps all
     /// borrowed gear, and drops a guaranteed Tier-4 RuleBreaker item!
     pub(crate) fn on_boss_killed(&mut self, kind: EnemyId, role: BossRole, x: Fixed, y: Fixed) {
-        if role == BossRole::MergeIncoming {
+        if matches!(role, BossRole::MergeIncoming | BossRole::Phantom) {
             return;
+        }
+        // Disperse any Tyrant P3 boss phantoms when the primary boss falls
+        // (zero HP while leaving `alive = true` so `reap_enemies` swap-removes cleanly).
+        for e in &mut self.enemies {
+            if e.boss_role == BossRole::Phantom {
+                e.hp = Fixed::ZERO;
+            }
         }
         self.boss_arena.clear_arena();
         if role == BossRole::DebtCollector {

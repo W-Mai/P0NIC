@@ -2220,3 +2220,154 @@ fn tower_dual_mode_hooks_meme_2_0_synergies_and_clearance_box() {
     assert_eq!(item_pool(bought), ItemPool::CatalogMicro);
     assert_eq!(shop.player.materials, 35);
 }
+
+#[test]
+fn boss_counterplay_deadline_safe_zone_brood_beams_burnout_tyrant_phantoms_and_404() {
+    use super::boss_ai::{BossNode, BossNodeKind, BossRole};
+    use super::pickups::{Hazard, HazardKind};
+
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. TheDeadline ApprovalZone shields player from Slam/BossRing hazards!
+    let mut dl = Sim::new(cfg(WeaponId::Missile));
+    dl.player.shield = Fixed::ZERO;
+    let hp_before = dl.player.hp;
+    dl.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::ApprovalZone,
+        x: dl.player.x,
+        y: dl.player.y,
+        radius: Fixed::from_int(74),
+        hp: Fixed::ONE,
+        max_hp: Fixed::ONE,
+        timer: Fixed::from_int(5),
+        aux: Fixed::ZERO,
+    };
+    assert!(dl.player_in_approval_zone());
+    dl.add_hazard(Hazard {
+        x: dl.player.x,
+        y: dl.player.y,
+        radius: Fixed::from_int(80),
+        delay: Fixed::ZERO,
+        total: Fixed::ONE,
+        damage: Fixed::from_int(25),
+        kind: HazardKind::BossRing,
+        sky: None,
+        palm: false,
+    });
+    dl.step(FIXED_DT, idle);
+    assert_eq!(
+        dl.player.hp, hp_before,
+        "Standing in green ApprovalZone must grant immunity to BossRing/Slam hazards"
+    );
+
+    // 2. Brood purple coupling laser deals damage when player stands between Brood and BugEgg!
+    let mut br = Sim::new(cfg(WeaponId::ShortClub));
+    br.weapons.clear();
+    br.player.shield = Fixed::ZERO;
+    let buid = br.spawn_enemy(
+        EnemyId::Brood,
+        Fixed::from_int(600),
+        Fixed::from_int(500),
+        false,
+    );
+    assert_ne!(buid, 0);
+    br.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::BugEgg,
+        x: Fixed::from_int(1000),
+        y: Fixed::from_int(500),
+        radius: Fixed::from_int(20),
+        hp: Fixed::from_int(40),
+        max_hp: Fixed::from_int(40),
+        timer: Fixed::from_int(10),
+        aux: Fixed::ZERO,
+    };
+    br.player.x = Fixed::from_int(800);
+    br.player.y = Fixed::from_int(500);
+    let br_hp0 = br.player.hp;
+    br.step(FIXED_DT, idle);
+    assert!(
+        br.player.hp < br_hp0,
+        "Crossing Brood's violet coupling laser to a BugEgg must deal damage"
+    );
+
+    // 3. TheBurnout high heat slows hero by -15% outside CoolZone!
+    let mut cool = Sim::new(cfg(WeaponId::ShortClub));
+    let mut hot = Sim::new(cfg(WeaponId::ShortClub));
+    hot.boss_arena.heat_pct = Fixed::from_int(80);
+    let right = MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    };
+    cool.step(FIXED_DT, right);
+    hot.step(FIXED_DT, right);
+    assert!(
+        hot.player.vx < cool.player.vx,
+        "TheBurnout overheat (>= 60%) must slow player move speed outside CoolZone"
+    );
+
+    // 4. Tyrant P3 reads defeated_mask and summons 2 purple BossRole::Phantom illusions!
+    let mut ty = Sim::new(cfg(WeaponId::Missile));
+    ty.boss_arena.defeated_mask = (1u16 << 1) | (1u16 << 6); // Butcher + Golem
+    let tuid = ty.spawn_enemy(
+        EnemyId::Tyrant,
+        Fixed::from_int(800),
+        Fixed::from_int(500),
+        false,
+    );
+    let ti = ty.enemies.iter().position(|e| e.uid == tuid).unwrap();
+    ty.on_boss_phase_enter(ti, 2);
+    let phantoms: Vec<EnemyId> = ty
+        .enemies
+        .iter()
+        .filter(|e| e.alive && e.boss_role == BossRole::Phantom)
+        .map(|e| e.kind)
+        .collect();
+    assert_eq!(
+        phantoms.len(),
+        2,
+        "Tyrant P3 must summon 2 defeated-boss phantoms"
+    );
+    assert!(phantoms.contains(&EnemyId::Butcher));
+    assert!(phantoms.contains(&EnemyId::Golem));
+    // Killing Tyrant disperses its phantoms!
+    ty.on_boss_killed(
+        EnemyId::Tyrant,
+        BossRole::Standard,
+        Fixed::from_int(800),
+        Fixed::from_int(500),
+    );
+    ty.step(FIXED_DT, idle);
+    assert!(
+        !ty.enemies
+            .iter()
+            .any(|e| e.alive && e.boss_role == BossRole::Phantom),
+        "Phantoms must vanish when Tyrant dies"
+    );
+
+    // 5. Undefined404 shapeshifts strictly into defeated bosses from defeated_mask!
+    let mut u404 = Sim::new(cfg(WeaponId::Missile));
+    u404.boss_arena.defeated_mask = 1u16 << 3; // Brood only
+    let uid404 = u404.spawn_undefined_404(Fixed::from_int(800), Fixed::from_int(500));
+    let i404 = u404.enemies.iter().position(|e| e.uid == uid404).unwrap();
+    u404.enemies[i404].hp = u404.enemies[i404].max_hp / 5; // < 25% HP
+    u404.boss_arena.gimmick_timer = Fixed::ZERO;
+    u404.step(FIXED_DT, idle);
+    let i404 = u404.enemies.iter().position(|e| e.uid == uid404).unwrap();
+    assert_eq!(
+        u404.enemies[i404].kind,
+        EnemyId::Brood,
+        "Undefined404 must morph into bosses recorded in defeated_mask"
+    );
+    assert!(
+        u404.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::ApprovalZone),
+        "Undefined404 below 25% HP must spawn flashing glitch safe zones"
+    );
+}

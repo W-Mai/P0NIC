@@ -79,7 +79,7 @@ fn tagline(boss: EnemyId, role: BossRole) -> Phrase {
         BossRole::NasdaqBehemoth => return i18n::CINE_TAG_NASDAQ,
         BossRole::Undefined404 => return i18n::CINE_TAG_404,
         BossRole::LegacyMonolith => return i18n::CINE_TAG_B2,
-        BossRole::Standard | BossRole::MergeIncoming => {}
+        BossRole::Standard | BossRole::MergeIncoming | BossRole::Phantom => {}
     }
     match boss {
         EnemyId::Butcher => i18n::CINE_TAG_BUTCHER,
@@ -100,7 +100,7 @@ fn act_badge_for_boss(boss: EnemyId, role: BossRole, major: bool) -> Phrase {
         BossRole::NasdaqBehemoth => return i18n::CINE_BADGE_NASDAQ,
         BossRole::Undefined404 => return i18n::CINE_BADGE_404,
         BossRole::LegacyMonolith => return i18n::CINE_BADGE_B2,
-        BossRole::Standard | BossRole::MergeIncoming => {}
+        BossRole::Standard | BossRole::MergeIncoming | BossRole::Phantom => {}
     }
     if !major {
         return i18n::ACT_MID_BADGE;
@@ -120,7 +120,7 @@ fn name_of(cine: Cine, role: BossRole, lang: Lang) -> &'static str {
         BossRole::NasdaqBehemoth => return i18n::NASDAQ_BEHEMOTH.pick(loc),
         BossRole::Undefined404 => return i18n::UNDEFINED_404.pick(loc),
         BossRole::LegacyMonolith => return i18n::LEGACY_MONOLITH.pick(loc),
-        BossRole::Standard | BossRole::MergeIncoming => {}
+        BossRole::Standard | BossRole::MergeIncoming | BossRole::Phantom => {}
     }
     match boss_of(cine) {
         Some(b) => {

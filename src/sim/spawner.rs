@@ -159,7 +159,13 @@ impl Sim {
                 }
                 _ => {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
-                    if !self.cinematic && d <= h.radius + self.player.radius {
+                    let shielded_by_approval =
+                        matches!(h.kind, HazardKind::BossRing | HazardKind::Slam)
+                            && self.player_in_approval_zone();
+                    if !self.cinematic
+                        && !shielded_by_approval
+                        && d <= h.radius + self.player.radius
+                    {
                         self.hurt_player(h.damage, h.x, h.y);
                         if h.palm {
                             let (bw, bh) = self.world_bounds();

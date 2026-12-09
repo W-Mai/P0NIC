@@ -774,34 +774,38 @@ fn boss_arena_fx(
                 );
             }
             BossNodeKind::ServerRack => {
-                let repaired = node.aux >= Fixed::ONE;
-                let col = if repaired {
-                    Color::rgba(92, 232, 146, 230)
-                } else {
-                    Color::rgba(255, 120, 56, 235)
-                };
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(4, 5),
-                        c.y - r,
-                        r * Fixed::from_ratio(8, 5),
-                        r * 2,
-                    ),
-                    col,
-                    Fixed::from_int(3),
-                );
-                if !repaired {
-                    let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
-                    let prog =
-                        (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
-                    p.soft_ring(
-                        c,
-                        ring_r,
-                        Color::rgba(255, 196, 86, 165),
-                        Fixed::from_int(2),
+                // Rendered below blackout only when blackout is off; during blackout,
+                // glowing burning servers are drawn AFTER the darkness overlay so they beacon!
+                if !sim.boss_arena.blackout {
+                    let repaired = node.aux >= Fixed::ONE;
+                    let col = if repaired {
+                        Color::rgba(92, 232, 146, 230)
+                    } else {
+                        Color::rgba(255, 120, 56, 235)
+                    };
+                    p.fill(
+                        Rect::new(
+                            c.x - r * Fixed::from_ratio(4, 5),
+                            c.y - r,
+                            r * Fixed::from_ratio(8, 5),
+                            r * 2,
+                        ),
+                        col,
+                        Fixed::from_int(3),
                     );
-                    if prog > Fixed::ZERO {
-                        p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
+                    if !repaired {
+                        let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
+                        let prog =
+                            (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+                        p.soft_ring(
+                            c,
+                            ring_r,
+                            Color::rgba(255, 196, 86, 165),
+                            Fixed::from_int(2),
+                        );
+                        if prog > Fixed::ZERO {
+                            p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
+                        }
                     }
                 }
             }
@@ -915,7 +919,7 @@ fn boss_arena_fx(
         }
     }
 
-    // 3. Golem / LegacyMonolith 360 Core Meltdown / Data Flood Laser (physically truncated by StonePillars!).
+    // 3. Golem / Deadline / LegacyMonolith rotating laser (physically truncated by StonePillars!).
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
         let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
@@ -927,6 +931,59 @@ fn boss_arena_fx(
                 .find(|e| e.alive && e.uid == uid)
                 .map(|e| e.boss_role == BossRole::LegacyMonolith)
         }) == Some(true);
+        // Project crisp dark safety shadow cones behind every StonePillar during active meltdown!
+        if l.charge_timer <= Fixed::ZERO && !is_monolith {
+            for node in &sim.boss_arena.nodes {
+                if !node.active || node.kind != BossNodeKind::StonePillar {
+                    continue;
+                }
+                let vx = node.x - l.origin_x;
+                let vy = node.y - l.origin_y;
+                let d = (vx * vx + vy * vy).sqrt();
+                if d <= Fixed::from_int(16) || d > l.length {
+                    continue;
+                }
+                let ux = vx / d;
+                let uy = vy / d;
+                let px_n = -uy;
+                let py_n = ux;
+                let near_w = node.radius;
+                let far_dist = (l.length - d)
+                    .min(Fixed::from_int(380))
+                    .max(Fixed::from_int(90));
+                let far_w = node.radius * (d + far_dist) / d.max(Fixed::ONE);
+                let n0 = [
+                    fixed(node.x + px_n * near_w),
+                    fixed(2.0),
+                    fixed(node.y + py_n * near_w),
+                ];
+                let n1 = [
+                    fixed(node.x - px_n * near_w),
+                    fixed(2.0),
+                    fixed(node.y - py_n * near_w),
+                ];
+                let f1 = [
+                    fixed(node.x + ux * far_dist - px_n * far_w),
+                    fixed(2.0),
+                    fixed(node.y + uy * far_dist - py_n * far_w),
+                ];
+                let f0 = [
+                    fixed(node.x + ux * far_dist + px_n * far_w),
+                    fixed(2.0),
+                    fixed(node.y + uy * far_dist + py_n * far_w),
+                ];
+                if let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
+                    project(cam, view, n0),
+                    project(cam, view, n1),
+                    project(cam, view, f1),
+                    project(cam, view, f0),
+                ) {
+                    p.quad([q0, q1, q2, q3], Color::rgba(8, 10, 20, 148));
+                    p.line(q0, q3, Color::rgba(104, 214, 255, 110), Fixed::ONE);
+                    p.line(q1, q2, Color::rgba(104, 214, 255, 110), Fixed::ONE);
+                }
+            }
+        }
         if let (Some(a), Some(b)) = (
             project(
                 cam,
@@ -995,7 +1052,7 @@ fn boss_arena_fx(
                 Fixed::from_int(2),
             );
         } else if e.boss_role == BossRole::Undefined404 {
-            // Horizontal chromatic red/cyan glitch dispersion rings!
+            // Horizontal chromatic red/cyan pixel-tear scanline slices + dispersion rings!
             let jx = Fixed::from_int(((e.anim * 18).to_int() % 11) - 5);
             p.soft_ring(
                 Point::new(c.x - jx, c.y),
@@ -1007,6 +1064,34 @@ fn boss_arena_fx(
                 Point::new(c.x + jx, c.y),
                 r * Fixed::from_ratio(13, 10),
                 Color::rgba(64, 244, 255, 230),
+                Fixed::from_int(3),
+            );
+            let tick = (e.anim * 24).to_int();
+            for band in 0..4i32 {
+                let shift = Fixed::from_int((((tick + band * 7) % 15) - 7) * 2);
+                let by = c.y - r + Fixed::from_int(band * 11);
+                let bw = r * Fixed::from_ratio(14, 10);
+                p.fill(
+                    Rect::new(c.x - bw / 2 + shift, by, bw, Fixed::from_int(3)),
+                    if band % 2 == 0 {
+                        Color::rgba(64, 244, 255, 138)
+                    } else {
+                        Color::rgba(248, 58, 168, 138)
+                    },
+                    Fixed::ZERO,
+                );
+            }
+        } else if e.boss_role == BossRole::Phantom {
+            // Tyrant P3 defeated-boss ghostly purple phantom aura!
+            p.disc(
+                c,
+                r * Fixed::from_ratio(9, 10),
+                Color::rgba(164, 72, 255, 58),
+            );
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(12, 10),
+                Color::rgba(196, 108, 255, 225),
                 Fixed::from_int(3),
             );
         } else if e.boss_role == BossRole::LegacyMonolith {
@@ -1120,6 +1205,64 @@ fn boss_arena_fx(
             p.fill(Rect::new(right_x, mid_y, right_w, mid_h), dark, Fixed::ZERO);
         }
         p.soft_ring(pc, rad, Color::rgba(255, 224, 152, 96), Fixed::from_int(3));
+
+        // Beacon-pass: render burning & repaired ServerRacks ABOVE the blackout overlay
+        // with warm firelight glow halos so players always spot them in the dark!
+        for node in &sim.boss_arena.nodes {
+            if !node.active || node.kind != BossNodeKind::ServerRack {
+                continue;
+            }
+            let base = [fixed(node.x), fixed(6.0), fixed(node.y)];
+            let Some(sc) = project(cam, view, base) else {
+                continue;
+            };
+            if !on_screen(view, sc) {
+                continue;
+            }
+            let sr = radius_px(cam, view, base, fixed(node.radius));
+            let repaired = node.aux >= Fixed::ONE;
+            let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
+            if repaired {
+                p.disc(
+                    sc,
+                    ring_r * Fixed::from_ratio(4, 5),
+                    Color::rgba(68, 224, 138, 42),
+                );
+                p.fill(
+                    Rect::new(
+                        sc.x - sr * Fixed::from_ratio(4, 5),
+                        sc.y - sr,
+                        sr * Fixed::from_ratio(8, 5),
+                        sr * 2,
+                    ),
+                    Color::rgba(92, 238, 148, 245),
+                    Fixed::from_int(3),
+                );
+            } else {
+                p.disc(sc, ring_r, Color::rgba(255, 118, 42, 48));
+                p.disc(sc, ring_r * Fixed::HALF, Color::rgba(255, 186, 78, 58));
+                p.fill(
+                    Rect::new(
+                        sc.x - sr * Fixed::from_ratio(4, 5),
+                        sc.y - sr,
+                        sr * Fixed::from_ratio(8, 5),
+                        sr * 2,
+                    ),
+                    Color::rgba(255, 112, 48, 248),
+                    Fixed::from_int(3),
+                );
+                let prog = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+                p.soft_ring(
+                    sc,
+                    ring_r,
+                    Color::rgba(255, 206, 88, 220),
+                    Fixed::from_int(3),
+                );
+                if prog > Fixed::ZERO {
+                    p.disc(sc, ring_r * prog, Color::rgba(98, 236, 152, 92));
+                }
+            }
+        }
     }
 }
 

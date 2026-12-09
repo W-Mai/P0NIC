@@ -1242,6 +1242,16 @@ impl Sim {
             self.spawn_enemy(boss, cx, cy, false);
             return;
         }
+        // 4F Outpost: CombatMeeting hosts a crisp ProdOutage blackout encounter right before Tyrant!
+        if self.tower.floor == 4 && room.kind == RoomKind::CombatMeeting {
+            self.tower.rooms[ri].combat_waves_left = 0;
+            let uid = self.spawn_enemy(EnemyId::ProdOutage, cx, cy, false);
+            if let Some(e) = self.enemies.iter_mut().find(|e| e.uid == uid) {
+                e.hp = (e.hp * Fixed::from_ratio(35, 100)).max(Fixed::from_int(420));
+                e.max_hp = e.hp;
+            }
+            return;
+        }
         let count = 5 + usize::from(self.tower.floor) * 2 + usize::from(self.tower.lap) * 2;
         let pool = [
             EnemyId::Chaser,

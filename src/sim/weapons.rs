@@ -55,7 +55,7 @@ impl Sim {
         let mut as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
             .max(Fixed::from_ratio(1, 5))
             * self.meme_as_mult();
-        if self.world_props.player_iced_americano {
+        if self.world_props.player_iced_americano || self.boss_arena.player_in_cool_zone {
             as_mult = as_mult * Fixed::from_ratio(6, 5);
         } else if self.world_props.player_coffee_haste {
             as_mult = as_mult * Fixed::from_ratio(112, 100);

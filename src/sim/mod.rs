@@ -943,6 +943,11 @@ impl Sim {
             .max(Fixed::from_int(20));
         if self.world_props.player_cryo_skate || self.world_props.player_iced_americano {
             speed = speed * Fixed::from_ratio(5, 4);
+        } else if self.boss_arena.heat_pct >= Fixed::from_int(60)
+            && !self.boss_arena.player_in_cool_zone
+        {
+            // TheBurnout arena overheat slows hero move speed by -15% outside cooling zones!
+            speed = speed * Fixed::from_ratio(17, 20);
         }
         let (old_x, old_y) = (self.player.x, self.player.y);
         if self.dash.timer > Fixed::ZERO {
