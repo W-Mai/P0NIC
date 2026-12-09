@@ -890,6 +890,28 @@ fn tower_floor_overlay(
         c_len += 1;
     }
 
+    // In 3D third-person view, rasterize every exposed Tower wall, roof, frosted
+    // glass pane, cracked secret rebar wall, and vault laser gate using exact
+    // perspective-correct pixel-art textures (`tower_walls.mirx`) locked to the
+    // `StackViewport` integer grid in ONE single aligned blit!
+    if !blueprint_2d
+        && floor::rasterize_tower_walls_3d(
+            p,
+            cam,
+            view,
+            tower,
+            &r_order[..r_len],
+            &c_order[..c_len],
+            eye_x,
+            eye_z,
+            wall_h,
+            clock_ms,
+        )
+    {
+        return;
+    }
+
+    let floor_wall_tex_idx = usize::from(tower.floor.saturating_sub(1)).min(6);
     for &r in &r_order[..r_len] {
         let wz0 = Fixed::from_int(r as i32 * TOWER_TILE);
         let wz1 = Fixed::from_int((r as i32 + 1) * TOWER_TILE);
@@ -1010,27 +1032,26 @@ fn tower_floor_overlay(
                             continue;
                         }
                         if south_open {
-                            p.fill(rect_from(x0, yt_s, x1, yb_s), front_col, Fixed::ZERO);
-                            if cracked {
-                                p.line(
-                                    Point::new(x0 + Fixed::from_int(6), yb_s - Fixed::from_int(3)),
-                                    Point::new(x1 - Fixed::from_int(6), yt_s + Fixed::from_int(3)),
-                                    Color::rgba(218, 144, 255, glow_a),
-                                    Fixed::from_int(3),
-                                );
-                                p.line(
-                                    Point::new(x1 - Fixed::from_int(10), yb_s - Fixed::from_int(3)),
-                                    Point::new(x0 + Fixed::from_int(10), yt_s + Fixed::from_int(3)),
-                                    Color::rgba(255, 214, 118, glow_a),
-                                    Fixed::from_int(2),
-                                );
+                            let front_rect = rect_from(x0, yt_s, x1, yb_s);
+                            let wall_idx = if cracked {
+                                crate::materials::WALL_CRACKED
                             } else {
-                                p.line(
-                                    Point::new(x0, ys_s),
-                                    Point::new(x1, ys_s),
-                                    floor_wall_accent,
-                                    Fixed::from_int(2),
-                                );
+                                floor_wall_tex_idx
+                            };
+                            let blitted = crate::materials::with_wall_tile(wall_idx, |tex| {
+                                p.blit(front_rect, tex);
+                            })
+                            .is_some();
+                            if !blitted {
+                                p.fill(front_rect, front_col, Fixed::ZERO);
+                                if !cracked {
+                                    p.line(
+                                        Point::new(x0, ys_s),
+                                        Point::new(x1, ys_s),
+                                        floor_wall_accent,
+                                        Fixed::from_int(2),
+                                    );
+                                }
                             }
                             p.line(
                                 Point::new(x0, yb_s),
@@ -1039,7 +1060,15 @@ fn tower_floor_overlay(
                                 Fixed::from_int(2),
                             );
                         }
-                        p.fill(rect_from(x0, yt_n, x1, yt_s), roof_col, Fixed::ZERO);
+                        let roof_rect = rect_from(x0, yt_n, x1, yt_s);
+                        let roof_blitted =
+                            crate::materials::with_wall_tile(crate::materials::WALL_ROOF, |tex| {
+                                p.blit(roof_rect, tex);
+                            })
+                            .is_some();
+                        if !roof_blitted {
+                            p.fill(roof_rect, roof_col, Fixed::ZERO);
+                        }
                         if cracked {
                             p.line(
                                 Point::new(x0 + Fixed::from_int(8), yt_n + Fixed::from_int(6)),
@@ -1508,14 +1537,17 @@ fn tower_floor_overlay(
                         {
                             continue;
                         }
-                        p.fill(
-                            rect_from(x0, yt_s, x1, yb_s),
-                            Color::rgba(76, 224, 255, 76),
-                            Fixed::ZERO,
-                        );
+                        let front_rect = rect_from(x0, yt_s, x1, yb_s);
+                        if crate::materials::with_wall_tile(crate::materials::WALL_GLASS, |tex| {
+                            p.blit(front_rect, tex);
+                        })
+                        .is_none()
+                        {
+                            p.fill(front_rect, Color::rgba(76, 224, 255, 76), Fixed::ZERO);
+                        }
                         p.fill(
                             rect_from(x0, yt_n, x1, yt_s),
-                            Color::rgba(128, 238, 255, 108),
+                            Color::rgba(128, 238, 255, 96),
                             Fixed::ZERO,
                         );
                         p.line(
@@ -1668,29 +1700,44 @@ fn tower_floor_overlay(
                     let zm = (wz0 + wz1) / 2;
                     let xm = (wx0 + wx1) / 2;
                     if blueprint_2d {
-                        for frac in [25, 55, 85] {
-                            let bh = wall_h * Fixed::from_ratio(frac, 100);
-                            if let (Some(l), Some(r_pt)) = (
-                                project(cam, view, [wx0, bh, zm]),
-                                project(cam, view, [wx1, bh, zm]),
-                            ) {
-                                p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                        if is_vault
+                            && let (Some(tl), Some(br)) = (
+                                project(cam, view, [wx0, wall_h, zm]),
+                                project(cam, view, [wx1, Fixed::ZERO, zm]),
+                            )
+                        {
+                            let gw = (br.x - tl.x).abs().max(Fixed::from_int(8));
+                            let gh = (br.y - tl.y).abs().max(Fixed::from_int(8));
+                            let dst = Rect::new(tl.x.min(br.x), tl.y.min(br.y), gw, gh);
+                            crate::materials::with_wall_tile(
+                                crate::materials::WALL_VAULT_GATE,
+                                |tex| p.blit(dst, tex),
+                            );
+                        } else {
+                            for frac in [25, 55, 85] {
+                                let bh = wall_h * Fixed::from_ratio(frac, 100);
+                                if let (Some(l), Some(r_pt)) = (
+                                    project(cam, view, [wx0, bh, zm]),
+                                    project(cam, view, [wx1, bh, zm]),
+                                ) {
+                                    p.line(l, r_pt, beam_col, Fixed::from_int(3));
+                                }
+                                if let (Some(n_pt), Some(s_pt)) = (
+                                    project(cam, view, [xm, bh, wz0]),
+                                    project(cam, view, [xm, bh, wz1]),
+                                ) {
+                                    p.line(n_pt, s_pt, beam_col, Fixed::from_int(2));
+                                }
                             }
-                            if let (Some(n_pt), Some(s_pt)) = (
-                                project(cam, view, [xm, bh, wz0]),
-                                project(cam, view, [xm, bh, wz1]),
+                            if let (Some(bl), Some(tl), Some(br), Some(tr)) = (
+                                project(cam, view, [wx0, Fixed::ZERO, wz0]),
+                                project(cam, view, [wx0, wall_h, wz0]),
+                                project(cam, view, [wx1, Fixed::ZERO, wz0]),
+                                project(cam, view, [wx1, wall_h, wz0]),
                             ) {
-                                p.line(n_pt, s_pt, beam_col, Fixed::from_int(2));
+                                p.line(bl, tl, pylon_col, Fixed::from_int(3));
+                                p.line(br, tr, pylon_col, Fixed::from_int(3));
                             }
-                        }
-                        if let (Some(bl), Some(tl), Some(br), Some(tr)) = (
-                            project(cam, view, [wx0, Fixed::ZERO, wz0]),
-                            project(cam, view, [wx0, wall_h, wz0]),
-                            project(cam, view, [wx1, Fixed::ZERO, wz0]),
-                            project(cam, view, [wx1, wall_h, wz0]),
-                        ) {
-                            p.line(bl, tl, pylon_col, Fixed::from_int(3));
-                            p.line(br, tr, pylon_col, Fixed::from_int(3));
                         }
                     } else if let Some(f) = proj_frame {
                         for frac in [25, 55, 85] {
@@ -1816,24 +1863,46 @@ fn shadow(
     let ry = project(cam, view, [base[0] + s * r, Fixed::ZERO, base[2] + c * r])
         .map(|q| (q.y - center.y).abs())
         .unwrap_or(r);
-    p.ellipse(
-        Point::new(center.x + SUN[0], center.y + SUN[1]),
-        rx.max(Fixed::ONE),
-        ry.max(Fixed::ONE),
+    // Crisp 3-band pixel-stepped oval contact shadow locked to the 2px voxel grid.
+    let cx = (center.x + SUN[0]).to_int() & !1;
+    let cy = (center.y + SUN[1]).to_int() & !1;
+    let hw = ((rx.to_int() + 1) & !1).max(4);
+    let hh = ((ry.to_int() + 1) & !1).max(2);
+    let mid_h = (hh & !1).max(2);
+    let cap_h = ((hh / 2) & !1).max(2);
+    let cap_w = ((hw * 3 / 4) & !1).max(2);
+    p.fill(
+        Rect::new(
+            Fixed::from_int(cx - hw),
+            Fixed::from_int(cy - mid_h / 2),
+            Fixed::from_int(hw * 2),
+            Fixed::from_int(mid_h),
+        ),
         SHADOW,
+        Fixed::ZERO,
     );
-}
-
-/// Guard tiny projected polygons so corners straddling the camera near plane
-/// never feed out-of-range coordinates into `SwRenderer`'s Q24.8 shoelace.
-fn quad_in_view(view: Rect, pts: [Point; 4]) -> bool {
-    let m = Fixed::from_int(64);
-    let x0 = view.x - m;
-    let x1 = view.x + view.w + m;
-    let y0 = view.y - m;
-    let y1 = view.y + view.h + m;
-    pts.iter()
-        .all(|pt| pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1)
+    if hh >= 4 {
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx - cap_w),
+                Fixed::from_int(cy - mid_h / 2 - cap_h),
+                Fixed::from_int(cap_w * 2),
+                Fixed::from_int(cap_h),
+            ),
+            SHADOW,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx - cap_w),
+                Fixed::from_int(cy + mid_h / 2),
+                Fixed::from_int(cap_w * 2),
+                Fixed::from_int(cap_h),
+            ),
+            SHADOW,
+            Fixed::ZERO,
+        );
+    }
 }
 
 /// Screen rectangle of a world-space floor cell, clipped to the view. Exact
@@ -2174,15 +2243,14 @@ fn elemental_surfaces(
     sim: &crate::sim::Sim,
     clock_ms: u64,
 ) {
-    use crate::sim::{SurfaceKind, TowerState};
+    use crate::materials::{
+        FX_PUDDLE_BURN_OIL, FX_PUDDLE_COFFEE, FX_PUDDLE_CRYO, FX_PUDDLE_ICED_AMERICANO,
+        FX_PUDDLE_OIL, FX_PUDDLE_STEAM, with_pixel_fx,
+    };
+    use crate::sim::SurfaceKind;
 
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
-    let anim_deg = ((clock_ms / 18) % 360) as i32;
-    let scale_alpha = |a: u8, fade: Fixed| -> u8 {
-        (Fixed::from_int(i32::from(a)) * fade)
-            .to_int()
-            .clamp(0, 255) as u8
-    };
+    let phase = ((clock_ms / 120) % 16) as i32;
 
     for patch in &sim.world_props.patches {
         if !patch.active {
@@ -2196,10 +2264,11 @@ fn elemental_surfaces(
         if fade <= Fixed::ZERO {
             continue;
         }
-        let rx = radius_px(cam, view, base, fixed(patch.radius));
-        let ry = (rx * squash).max(Fixed::from_int(2));
-        let pad_x = rx * Fixed::from_ratio(13, 10) + Fixed::from_int(12);
-        let pad_y = ry * Fixed::from_ratio(13, 10) + Fixed::from_int(12);
+        let scale = Fixed::from_ratio(66, 100) + fade * Fixed::from_ratio(34, 100);
+        let rx = radius_px(cam, view, base, fixed(patch.radius)) * scale;
+        let ry = (rx * squash).max(Fixed::from_int(4));
+        let pad_x = rx * Fixed::from_ratio(12, 10) + Fixed::from_int(8);
+        let pad_y = ry * Fixed::from_ratio(12, 10) + Fixed::from_int(8);
         if c.x + pad_x < view.x
             || c.x - pad_x > view.x + view.w
             || c.y + pad_y < view.y
@@ -2210,154 +2279,103 @@ fn elemental_surfaces(
         let seed = ((patch.x.to_int().unsigned_abs().wrapping_mul(73))
             ^ (patch.y.to_int().unsigned_abs().wrapping_mul(151))) as i32;
 
-        let (wet_halo, base_col, core_col, spec_col) = match patch.kind {
-            SurfaceKind::Coffee => (
-                Color::rgba(36, 20, 10, scale_alpha(34, fade)),
-                Color::rgba(62, 34, 16, scale_alpha(84, fade)),
-                Color::rgba(98, 56, 28, scale_alpha(54, fade)),
-                Color::rgba(224, 176, 118, scale_alpha(32, fade)),
-            ),
-            SurfaceKind::Oil => (
-                Color::rgba(14, 10, 24, scale_alpha(48, fade)),
-                Color::rgba(20, 16, 36, scale_alpha(108, fade)),
-                Color::rgba(38, 28, 62, scale_alpha(76, fade)),
-                Color::rgba(148, 106, 214, scale_alpha(62, fade)),
-            ),
-            SurfaceKind::Cryo => (
-                Color::rgba(74, 188, 242, scale_alpha(36, fade)),
-                Color::rgba(104, 212, 250, scale_alpha(68, fade)),
-                Color::rgba(184, 242, 255, scale_alpha(62, fade)),
-                Color::rgba(236, 252, 255, scale_alpha(120, fade)),
-            ),
-            SurfaceKind::BurningOil => (
-                Color::rgba(36, 14, 10, scale_alpha(46, fade)),
-                Color::rgba(48, 20, 14, scale_alpha(96, fade)),
-                Color::rgba(242, 98, 28, scale_alpha(72, fade)),
-                Color::rgba(255, 216, 86, scale_alpha(95, fade)),
-            ),
-            SurfaceKind::SteamMist => (
-                Color::rgba(148, 216, 242, scale_alpha(20, fade)),
-                Color::rgba(176, 230, 248, scale_alpha(36, fade)),
-                Color::rgba(218, 244, 255, scale_alpha(32, fade)),
-                Color::rgba(232, 250, 255, scale_alpha(48, fade)),
-            ),
-            SurfaceKind::IcedAmericano => (
-                Color::rgba(38, 148, 134, scale_alpha(40, fade)),
-                Color::rgba(52, 164, 148, scale_alpha(74, fade)),
-                Color::rgba(116, 82, 42, scale_alpha(66, fade)),
-                Color::rgba(255, 224, 118, scale_alpha(86, fade)),
-            ),
+        // Crisp 2px-aligned pixel-art organic puddle sprite from `pixel_fx.mirx`.
+        let fx_idx = match patch.kind {
+            SurfaceKind::Coffee => FX_PUDDLE_COFFEE,
+            SurfaceKind::Oil => FX_PUDDLE_OIL,
+            SurfaceKind::Cryo => FX_PUDDLE_CRYO,
+            SurfaceKind::BurningOil => FX_PUDDLE_BURN_OIL,
+            SurfaceKind::SteamMist => FX_PUDDLE_STEAM,
+            SurfaceKind::IcedAmericano => FX_PUDDLE_ICED_AMERICANO,
         };
+        let dw = ((rx * Fixed::from_ratio(210, 100)).to_int() + 1) & !1;
+        let dh = ((ry * Fixed::from_ratio(210, 100)).to_int() + 1) & !1;
+        let dw = dw.max(8);
+        let dh = dh.max(6);
+        let cx = c.x.to_int() & !1;
+        let cy = c.y.to_int() & !1;
+        let dst = Rect::new(
+            Fixed::from_int(cx - dw / 2),
+            Fixed::from_int(cy - dh / 2),
+            Fixed::from_int(dw),
+            Fixed::from_int(dh),
+        );
+        with_pixel_fx(fx_idx, |tex| p.blit(dst, tex));
 
-        // Smooth curved wet outer sheen + translucent primary liquid pool (NO jagged 12-gon wireframe!).
-        p.ellipse(
-            c,
-            rx * Fixed::from_ratio(103, 100),
-            ry * Fixed::from_ratio(103, 100),
-            wet_halo,
-        );
-        p.ellipse(
-            c,
-            rx * Fixed::from_ratio(92, 100),
-            ry * Fixed::from_ratio(92, 100),
-            base_col,
-        );
-        // Subtle organic splash droplets kept strictly on walkable floor tiles (never floating in Void!).
-        for k in 0..3i32 {
-            let ang = Fixed::from_int((seed + k * 120 + k * 19) % 360);
-            let lobe_dist = fixed(patch.radius) * Fixed::from_ratio(74, 100);
-            let lx = base[0] + Fixed::cos_deg(ang) * lobe_dist;
-            let lz = base[2] + Fixed::sin_deg(ang) * lobe_dist;
-            if sim.tower.active {
-                let (tc, tr) = TowerState::world_to_tile(lx, lz);
-                if !sim.tower.tile(tc, tr).walkable() {
-                    continue;
-                }
-            }
-            if let Some(lp) = project(cam, view, [lx, Fixed::ZERO, lz]) {
-                let lf = Fixed::from_ratio(22 + ((seed + k * 17) % 10), 100);
-                p.ellipse(lp, rx * lf, ry * lf, base_col);
-            }
-        }
-        // Translucent core liquid depth + upper-left glossy specular highlight!
-        p.ellipse(
-            c,
-            rx * Fixed::from_ratio(66, 100),
-            ry * Fixed::from_ratio(66, 100),
-            core_col,
-        );
-        p.ellipse(
-            Point::new(
-                c.x - rx * Fixed::from_ratio(22, 100),
-                c.y - ry * Fixed::from_ratio(24, 100),
-            ),
-            rx * Fixed::from_ratio(30, 100),
-            ry * Fixed::from_ratio(16, 100),
-            spec_col,
-        );
-
-        // Element-specific subtle ground-plane surface details.
+        // Element-specific 2px pixel micro-animations (zero smooth vector ellipses).
+        let a_scale = |base_a: u8| -> u8 {
+            (Fixed::from_int(i32::from(base_a)) * fade)
+                .to_int()
+                .clamp(0, 255) as u8
+        };
         match patch.kind {
             SurfaceKind::Coffee => {
-                // Soft concentric espresso crema ripple expanding smoothly across the puddle.
-                let rip_f = Fixed::from_ratio(24 + ((anim_deg / 3) % 56), 100);
-                let rip_a = scale_alpha((32 - ((anim_deg / 3) % 56) as u8 / 3).max(8), fade);
-                p.ellipse(c, rx * rip_f, ry * rip_f, Color::rgba(226, 178, 118, rip_a));
+                // Drifting 4x2 pixel espresso crema bubbles across the puddle.
+                let tick = (phase + (seed & 15)) & 15;
+                let off_x = ((tick - 8) * (dw / 24).max(1)) & !1;
+                let off_y = ((((tick * 3) & 7) - 4) * (dh / 20).max(1)) & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx + off_x - 2),
+                        Fixed::from_int(cy + off_y - 2),
+                        Fixed::from_int(6),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(232, 186, 128, a_scale(135)),
+                    Fixed::ZERO,
+                );
             }
             SurfaceKind::Oil => {
-                // Drifting iridescent violet/teal rainbow slick highlights.
-                let shift =
-                    Fixed::sin_deg(Fixed::from_int(anim_deg)) * rx * Fixed::from_ratio(16, 100);
-                p.ellipse(
-                    Point::new(
-                        c.x - rx * Fixed::from_ratio(18, 100) + shift,
-                        c.y - ry * Fixed::from_ratio(14, 100),
+                // Shifting violet & cyan iridescent pixel slick bars.
+                let shift = (((phase - 8).abs() - 4) * 2) & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx - dw / 6 + shift),
+                        Fixed::from_int(cy - dh / 8),
+                        Fixed::from_int(8),
+                        Fixed::from_int(2),
                     ),
-                    rx * Fixed::from_ratio(32, 100),
-                    ry * Fixed::from_ratio(16, 100),
-                    Color::rgba(168, 92, 248, scale_alpha(52, fade)),
+                    Color::rgba(176, 102, 255, a_scale(135)),
+                    Fixed::ZERO,
                 );
-                p.ellipse(
-                    Point::new(
-                        c.x + rx * Fixed::from_ratio(16, 100) - shift,
-                        c.y + ry * Fixed::from_ratio(14, 100),
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(cx + dw / 10 - shift),
+                        Fixed::from_int(cy + dh / 8),
+                        Fixed::from_int(6),
+                        Fixed::from_int(2),
                     ),
-                    rx * Fixed::from_ratio(26, 100),
-                    ry * Fixed::from_ratio(14, 100),
-                    Color::rgba(72, 224, 212, scale_alpha(48, fade)),
+                    Color::rgba(78, 228, 218, a_scale(125)),
+                    Fixed::ZERO,
                 );
             }
             SurfaceKind::Cryo => {
-                // Delicate crystalline frost fracture veins across the ice sheet.
-                let vein_col = Color::rgba(232, 252, 255, scale_alpha(155, fade));
-                for k in 0..5i32 {
-                    let a = Fixed::from_int((seed + k * 72) % 360);
-                    let r_mid = fixed(patch.radius) * Fixed::from_ratio(46, 100);
-                    let r_end = fixed(patch.radius) * Fixed::from_ratio(84, 100);
-                    let a_mid = a + Fixed::from_int(if k % 2 == 0 { 12 } else { -12 });
-                    if let (Some(pm), Some(pe)) = (
-                        project(
-                            cam,
-                            view,
-                            [
-                                base[0] + Fixed::cos_deg(a_mid) * r_mid,
-                                Fixed::ZERO,
-                                base[2] + Fixed::sin_deg(a_mid) * r_mid,
-                            ],
+                // Twinkling pixel `+` frost glints on the ice sheet.
+                let blink = (phase + seed) & 7;
+                if blink < 5 {
+                    let gx = (cx + ((seed % 5) - 2) * (dw / 12).max(2)) & !1;
+                    let gy = (cy + (((seed >> 3) % 5) - 2) * (dh / 12).max(2)) & !1;
+                    let col = Color::rgba(236, 252, 255, a_scale(200));
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(gx - 2),
+                            Fixed::from_int(gy),
+                            Fixed::from_int(6),
+                            Fixed::from_int(2),
                         ),
-                        project(
-                            cam,
-                            view,
-                            [
-                                base[0] + Fixed::cos_deg(a) * r_end,
-                                Fixed::ZERO,
-                                base[2] + Fixed::sin_deg(a) * r_end,
-                            ],
+                        col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(gx),
+                            Fixed::from_int(gy - 2),
+                            Fixed::from_int(2),
+                            Fixed::from_int(6),
                         ),
-                    ) {
-                        p.line(c, pm, vein_col, Fixed::ONE);
-                        p.line(pm, pe, vein_col, Fixed::ONE);
-                    }
+                        col,
+                        Fixed::ZERO,
+                    );
                 }
             }
             _ => {}
@@ -2365,15 +2383,18 @@ fn elemental_surfaces(
     }
 }
 
-/// Ground residual decals: scorch craters, frost patches, electric scars.
-///
-/// Renders every visible live decal in chronological oldest-to-newest order
-/// (no arbitrary draw-count cutoff) and culls strictly against each crater's
-/// full projected screen footprint so panning never pops craters in or out.
+/// Ground residual decals: crisp pixel-art scorch craters, frost patches, and
+/// electric scars from `pixel_fx.mirx`, with 2px pixel debris specks.
 fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    use crate::materials::{FX_DECAL_BOLT, FX_DECAL_FROST, FX_DECAL_SCORCH, with_pixel_fx};
+
     let (sy, cy) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
     for (pos, world_r, kind, life, seed) in fx.decals() {
+        let fade = life.clamp(Fixed::ZERO, Fixed::ONE);
+        if fade <= Fixed::ZERO {
+            continue;
+        }
         let base = [pos.x, Fixed::ZERO, pos.y];
         let Some(center) = project(cam, view, base) else {
             continue;
@@ -2392,14 +2413,12 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         )
         .map(|q| (q.y - center.y).abs())
         .unwrap_or(rx * squash)
-        .max(Fixed::ONE);
-        if rx < Fixed::from_int(2) {
+        .max(Fixed::from_int(2));
+        if rx < Fixed::from_int(3) {
             continue;
         }
-        // Cracks reach up to ~1.64 * radius; keep generous margin so big craters
-        // slide smoothly off every viewport border without snapping out early.
-        let margin_x = rx * Fixed::from_ratio(175, 100) + Fixed::from_int(12);
-        let margin_y = ry * Fixed::from_ratio(175, 100) + Fixed::from_int(12);
+        let margin_x = rx * Fixed::from_ratio(15, 10) + Fixed::from_int(8);
+        let margin_y = ry * Fixed::from_ratio(15, 10) + Fixed::from_int(8);
         if center.x + margin_x < view.x
             || center.x - margin_x > view.x + view.w
             || center.y + margin_y < view.y
@@ -2407,566 +2426,79 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         {
             continue;
         }
-        crater(
-            p, cam, view, base, center, world_r, rx, ry, squash, kind, life, seed,
+
+        // Crisp 2px-aligned pixel crater/decal sprite (shrinks softly as it fades).
+        let scale = Fixed::from_ratio(62, 100) + fade * Fixed::from_ratio(38, 100);
+        let dw = (((rx * scale * Fixed::from_ratio(235, 100)).to_int() + 1) & !1).max(8);
+        let dh = (((ry * scale * Fixed::from_ratio(235, 100)).to_int() + 1) & !1).max(6);
+        let cx = center.x.to_int() & !1;
+        let cy_px = center.y.to_int() & !1;
+        let dst = Rect::new(
+            Fixed::from_int(cx - dw / 2),
+            Fixed::from_int(cy_px - dh / 2),
+            Fixed::from_int(dw),
+            Fixed::from_int(dh),
         );
-    }
-}
+        let idx = match kind {
+            1 => FX_DECAL_FROST,
+            2 => FX_DECAL_BOLT,
+            _ => FX_DECAL_SCORCH,
+        };
+        with_pixel_fx(idx, |tex| p.blit(dst, tex));
 
-/// Stroke a ground-plane arc in 3D world space so crater rims, inner shadows,
-/// and rune rings lie flat on the arena floor at every camera pitch and yaw.
-#[allow(clippy::too_many_arguments)]
-fn ground_arc(
-    p: &mut ArenaPainter<'_, '_>,
-    cam: Camera,
-    view: Rect,
-    base: [Fixed; 3],
-    radius: Fixed,
-    start_deg: i32,
-    end_deg: i32,
-    steps: i32,
-    color: Color,
-    width: Fixed,
-) {
-    if steps <= 0 || radius <= Fixed::ZERO || color.a == 0 {
-        return;
-    }
-    let span = end_deg - start_deg;
-    let mut prev: Option<Point> = None;
-    for i in 0..=steps {
-        let ang = Fixed::from_int(start_deg + span * i / steps);
-        let pt = project(
-            cam,
-            view,
-            [
-                base[0] + Fixed::cos_deg(ang) * radius,
-                Fixed::ZERO,
-                base[2] + Fixed::sin_deg(ang) * radius,
-            ],
-        );
-        if let (Some(a), Some(b)) = (prev, pt) {
-            p.line(a, b, color, width);
-        }
-        prev = pt;
-    }
-}
-
-/// A 3D-projected blast crater that lies flush on the arena floor in both
-/// top-down (55° pitch) and third-person (22° perspective + yaw) views:
-/// soft scorch wash, irregular recessed bowl, ground-plane rim bevels,
-/// world-anchored fissures, 3D-elevated rubble / frost shards, and rising
-/// world-Y smoke wisps.
-#[allow(clippy::too_many_arguments)]
-fn crater(
-    p: &mut ArenaPainter<'_, '_>,
-    cam: Camera,
-    view: Rect,
-    base: [Fixed; 3],
-    c: Point,
-    world_r: Fixed,
-    rx: Fixed,
-    ry: Fixed,
-    squash: Fixed,
-    kind: u8,
-    life: Fixed,
-    seed: u32,
-) {
-    let fade = life.clamp(Fixed::ZERO, Fixed::ONE);
-    if fade <= Fixed::ZERO {
-        return;
-    }
-
-    let t = theme();
-    let a = |v: i32| (Fixed::from_int(v) * fade).to_int().clamp(0, 255) as u8;
-    let pit = match kind {
-        1 => Color::rgb(34, 56, 78),
-        2 => Color::rgb(20, 20, 36),
-        _ => Color::rgb(
-            (t.slab_a.0 / 3).clamp(10, 48) as u8,
-            (t.slab_a.1 / 3).clamp(10, 44) as u8,
-            (t.slab_a.2 / 3).clamp(14, 56) as u8,
-        ),
-    };
-    let floor = Color::rgb(
-        (t.slab_a.0 * 7 / 10 + 10).clamp(0, 255) as u8,
-        (t.slab_a.1 * 7 / 10 + 10).clamp(0, 255) as u8,
-        (t.slab_a.2 * 7 / 10 + 12).clamp(0, 255) as u8,
-    );
-    let rim = match kind {
-        1 => Color::rgb(196, 232, 252),
-        2 => Color::rgb(156, 174, 236),
-        _ => Color::rgb(
-            (t.slab_a.0 + 26).clamp(0, 255) as u8,
-            (t.slab_a.1 + 22).clamp(0, 255) as u8,
-            (t.slab_a.2 + 24).clamp(0, 255) as u8,
-        ),
-    };
-
-    // 1. Soft scorch/frost halo blending the blast into the slate floor.
-    let wash = match kind {
-        1 => Color::rgb(96, 168, 214),
-        2 => Color::rgb(82, 74, 152),
-        _ => Color::rgb(16, 12, 22),
-    };
-    p.ellipse(
-        c,
-        rx * Fixed::from_ratio(116, 100),
-        ry * Fixed::from_ratio(116, 100),
-        Color { a: a(42), ..wash },
-    );
-
-    // 2. Irregular recessed bowl (world-anchored lobes + deep inner pit).
-    p.ellipse(
-        c,
-        rx * Fixed::from_ratio(86, 100),
-        ry * Fixed::from_ratio(86, 100),
-        Color { a: a(148), ..pit },
-    );
-    for k in 0..4u32 {
-        let ang = Fixed::from_int(((seed >> (k * 5)) % 360) as i32 + k as i32 * 90);
-        let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-        let lobe_r = world_r * Fixed::from_ratio(42, 100);
-        if let Some(lp) = project(
-            cam,
-            view,
-            [base[0] + cs * lobe_r, Fixed::ZERO, base[2] + sn * lobe_r],
-        ) {
-            let lr_frac = Fixed::from_ratio(34 + ((seed >> (k * 3)) % 12) as i32, 100);
-            p.ellipse(lp, rx * lr_frac, ry * lr_frac, Color { a: a(126), ..pit });
-        }
-    }
-    // Inner floor patch offset slightly toward the light-receiving side, plus
-    // a deep shadow crescent along the top-left interior rim (all in 3D ground).
-    if let Some(inner_c) = project(
-        cam,
-        view,
-        [
-            base[0] + world_r * Fixed::from_ratio(14, 100),
-            Fixed::ZERO,
-            base[2] + world_r * Fixed::from_ratio(12, 100),
-        ],
-    ) {
-        p.ellipse(
-            inner_c,
-            rx * Fixed::from_ratio(52, 100),
-            ry * Fixed::from_ratio(52, 100),
-            Color { a: a(74), ..floor },
-        );
-    }
-    p.ellipse(
-        c,
-        rx * Fixed::from_ratio(44, 100),
-        ry * Fixed::from_ratio(44, 100),
-        Color {
-            a: a(92),
-            ..Color::rgb(10, 8, 16)
-        },
-    );
-
-    // Skip fine detail lines on tiny distant craters in 3D perspective.
-    if rx < Fixed::from_int(7) {
-        return;
-    }
-
-    let stroke_thick = (rx / Fixed::from_int(14)).clamp(Fixed::ONE, Fixed::from_int(3));
-    let stroke_thin = (rx / Fixed::from_int(26)).clamp(Fixed::ONE, Fixed::from_int(2));
-
-    // Inner depth shadow crescent along the far/left pit wall (flat on ground).
-    ground_arc(
-        p,
-        cam,
-        view,
-        base,
-        world_r * Fixed::from_ratio(62, 100),
-        195,
-        325,
-        8,
-        Color {
-            a: a(140),
-            ..Color::rgb(8, 6, 14)
-        },
-        stroke_thick,
-    );
-
-    // 3. Broken crater lip: sunlit stone bevel opposite the dark outer shadow.
-    ground_arc(
-        p,
-        cam,
-        view,
-        base,
-        world_r * Fixed::from_ratio(94, 100),
-        20,
-        105,
-        6,
-        Color { a: a(168), ..rim },
-        stroke_thin,
-    );
-    ground_arc(
-        p,
-        cam,
-        view,
-        base,
-        world_r * Fixed::from_ratio(96, 100),
-        120,
-        178,
-        4,
-        Color { a: a(132), ..rim },
-        stroke_thin,
-    );
-    ground_arc(
-        p,
-        cam,
-        view,
-        base,
-        world_r * Fixed::from_ratio(95, 100),
-        205,
-        290,
-        6,
-        Color {
-            a: a(150),
-            ..Color::rgb(12, 10, 18)
-        },
-        stroke_thin,
-    );
-    ground_arc(
-        p,
-        cam,
-        view,
-        base,
-        world_r * Fixed::from_ratio(94, 100),
-        305,
-        355,
-        4,
-        Color {
-            a: a(118),
-            ..Color::rgb(12, 10, 18)
-        },
-        stroke_thin,
-    );
-
-    // 4. World-anchored tapered cracks radiating across the stone slabs.
-    let cracks = 5 + (seed % 3) as i32;
-    let crack_col = Color {
-        a: a(148),
-        ..Color::rgb(14, 10, 20)
-    };
-    let crack_tail = Color {
-        a: a(98),
-        ..Color::rgb(14, 10, 20)
-    };
-    for k in 0..cracks {
-        let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k * 53);
-        let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-        let j1 = Fixed::from_int(((seed >> (k * 5)) % 21) as i32 - 10) / 100;
-        let j2 = Fixed::from_int(((seed >> (k * 3)) % 21) as i32 - 10) / 100;
-        let reach = world_r * Fixed::from_ratio(132 + ((seed >> ((k * 6) % 32)) % 32) as i32, 100);
-        let p0 = project(
-            cam,
-            view,
-            [
-                base[0] + cs * world_r * Fixed::from_ratio(82, 100),
-                Fixed::ZERO,
-                base[2] + sn * world_r * Fixed::from_ratio(82, 100),
-            ],
-        );
-        let p1 = project(
-            cam,
-            view,
-            [
-                base[0] + (cs + j1) * world_r * Fixed::from_ratio(114, 100),
-                Fixed::ZERO,
-                base[2] + (sn - j1) * world_r * Fixed::from_ratio(114, 100),
-            ],
-        );
-        let p2 = project(
-            cam,
-            view,
-            [
-                base[0] + (cs + j2) * reach,
-                Fixed::ZERO,
-                base[2] + (sn - j2) * reach,
-            ],
-        );
-        if let (Some(a0), Some(a1)) = (p0, p1) {
-            p.line(a0, a1, crack_col, stroke_thin);
-            if let Some(a2) = p2 {
-                p.line(a1, a2, crack_tail, Fixed::ONE);
-            }
-        }
-    }
-
-    // 5. Scattered 3D rubble chunks around the broken rim (base at y=0, lit
-    //    crown raised along world +Y so they read as true 3D stones in third-person).
-    for k in 0..4u32 {
-        let ang = Fixed::from_int(((seed >> (k * 6)) % 360) as i32 + k as i32 * 90);
-        let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-        let dist = world_r * Fixed::from_ratio(106 + ((seed >> (k * 2)) % 14) as i32, 100);
-        let rx_w = base[0] + cs * dist;
-        let rz_w = base[2] + sn * dist;
-        let sz = (world_r * Fixed::from_ratio(13, 100)).max(Fixed::from_int(2));
-        let h = (sz * Fixed::from_ratio(9, 10)).max(Fixed::from_int(2));
-        let (Some(b0), Some(b1), Some(b2), Some(top)) = (
-            project(
-                cam,
-                view,
-                [rx_w - sz, Fixed::ZERO, rz_w + sz * Fixed::from_ratio(4, 10)],
-            ),
-            project(
-                cam,
-                view,
-                [rx_w + sz, Fixed::ZERO, rz_w + sz * Fixed::from_ratio(3, 10)],
-            ),
-            project(
-                cam,
-                view,
-                [rx_w + sz * Fixed::from_ratio(2, 10), Fixed::ZERO, rz_w - sz],
-            ),
-            project(
+        // 3 chunky 2x2 pixel rubble / frost / spark bits anchored around the rim.
+        let bit_col = match kind {
+            1 => Color::rgba(196, 242, 255, (fade * 190).to_int().clamp(0, 255) as u8),
+            2 => Color::rgba(255, 224, 108, (fade * 195).to_int().clamp(0, 255) as u8),
+            _ => Color::rgba(92, 96, 114, (fade * 185).to_int().clamp(0, 255) as u8),
+        };
+        for k in 0..3u32 {
+            let ang = Fixed::from_int(((seed.wrapping_add(k * 127)) % 360) as i32);
+            let dist = world_r * Fixed::from_ratio(72 + (k as i32 * 13) % 34, 100);
+            if let Some(pt) = project(
                 cam,
                 view,
                 [
-                    rx_w - sz * Fixed::from_ratio(2, 10),
-                    h,
-                    rz_w - sz * Fixed::from_ratio(2, 10),
+                    base[0] + Fixed::cos_deg(ang) * dist,
+                    Fixed::ZERO,
+                    base[2] + Fixed::sin_deg(ang) * dist,
                 ],
-            ),
-        ) else {
-            continue;
-        };
-        if let Some(sh) = project(
-            cam,
-            view,
-            [
-                rx_w + sz * Fixed::from_ratio(4, 10),
-                Fixed::ZERO,
-                rz_w + sz * Fixed::from_ratio(5, 10),
-            ],
-        ) {
-            let sr = (rx * Fixed::from_ratio(10, 100)).max(Fixed::ONE);
-            p.ellipse(
-                sh,
-                sr,
-                (sr * squash).max(Fixed::ONE),
-                Color {
-                    a: a(84),
-                    ..Color::rgb(8, 6, 12)
-                },
-            );
-        }
-        if quad_in_view(view, [b0, top, b2, b1]) {
-            p.quad([b0, top, b2, b1], Color { a: a(188), ..floor });
-            p.line(b0, top, Color { a: a(158), ..rim }, Fixed::ONE);
-        }
-    }
-
-    // 6. Element-specific dressing (all projected in 3D world space).
-    match kind {
-        1 => {
-            // Frost: raised crystalline ice shards around the rim + cool inner sheen.
-            p.ellipse(
-                c,
-                rx * Fixed::from_ratio(58, 100),
-                ry * Fixed::from_ratio(58, 100),
-                Color {
-                    a: a(48),
-                    ..Color::rgb(176, 232, 255)
-                },
-            );
-            for k in 0..6i32 {
-                let ang = Fixed::from_int(k * 60 + (seed % 30) as i32);
-                let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-                let bx = base[0] + cs * world_r * Fixed::from_ratio(88, 100);
-                let bz = base[2] + sn * world_r * Fixed::from_ratio(88, 100);
-                let w = (world_r * Fixed::from_ratio(12, 100)).max(Fixed::from_int(2));
-                let spike_h = (world_r * Fixed::from_ratio(24, 100)).max(Fixed::from_int(3));
-                if let (Some(left), Some(right), Some(outer), Some(tip)) = (
-                    project(cam, view, [bx - sn * w, Fixed::ZERO, bz + cs * w]),
-                    project(cam, view, [bx + sn * w, Fixed::ZERO, bz - cs * w]),
-                    project(cam, view, [bx + cs * w, Fixed::ZERO, bz + sn * w]),
-                    project(
-                        cam,
-                        view,
-                        [
-                            bx + cs * w * Fixed::from_ratio(3, 10),
-                            spike_h,
-                            bz + sn * w * Fixed::from_ratio(3, 10),
-                        ],
+            ) {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(pt.x.to_int() & !1),
+                        Fixed::from_int(pt.y.to_int() & !1),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
                     ),
-                ) && quad_in_view(view, [left, tip, right, outer])
-                {
-                    p.quad(
-                        [left, tip, right, outer],
-                        Color {
-                            a: a(175),
-                            ..Color::rgb(212, 244, 255)
-                        },
-                    );
-                    p.line(
-                        left,
-                        tip,
-                        Color {
-                            a: a(210),
-                            ..Color::rgb(244, 252, 255)
-                        },
-                        Fixed::ONE,
-                    );
-                }
+                    bit_col,
+                    Fixed::ZERO,
+                );
             }
         }
-        2 => {
-            // Electric: vitrified arc veins lying flat on the scorched ground.
-            for k in 0..5i32 {
-                let ang = Fixed::from_int(k * 72 + (seed % 40) as i32);
-                let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-                let mid_ang = ang + Fixed::from_int(if k % 2 == 0 { 14 } else { -14 });
-                let (msn, mcs) = (Fixed::sin_deg(mid_ang), Fixed::cos_deg(mid_ang));
-                let p0 = project(
-                    cam,
-                    view,
-                    [
-                        base[0] + cs * world_r * Fixed::from_ratio(18, 100),
-                        Fixed::ZERO,
-                        base[2] + sn * world_r * Fixed::from_ratio(18, 100),
-                    ],
-                );
-                let pm = project(
-                    cam,
-                    view,
-                    [
-                        base[0] + mcs * world_r * Fixed::from_ratio(54, 100),
-                        Fixed::ZERO,
-                        base[2] + msn * world_r * Fixed::from_ratio(54, 100),
-                    ],
-                );
-                let p1 = project(
-                    cam,
-                    view,
-                    [
-                        base[0] + cs * world_r * Fixed::from_ratio(92, 100),
-                        Fixed::ZERO,
-                        base[2] + sn * world_r * Fixed::from_ratio(92, 100),
-                    ],
-                );
-                let bolt_glow = Color {
-                    a: a(115),
-                    ..Color::rgb(138, 168, 255)
-                };
-                let bolt_core = Color {
-                    a: a(195),
-                    ..Color::rgb(224, 240, 255)
-                };
-                if let (Some(a0), Some(am), Some(a1)) = (p0, pm, p1) {
-                    p.line(a0, am, bolt_glow, Fixed::from_int(2));
-                    p.line(am, a1, bolt_glow, Fixed::from_int(2));
-                    p.line(a0, am, bolt_core, Fixed::ONE);
-                    p.line(am, a1, bolt_core, Fixed::ONE);
-                }
-            }
-        }
-        _ => {
-            if seed.is_multiple_of(3) {
-                // Arcane rune-ring projected flat onto the 3D ground plane.
-                let rune = Color {
-                    a: a(148),
-                    ..Color::rgb(200, 152, 255)
-                };
-                for k in 0..8i32 {
-                    let a0 = k * 45 + 8;
-                    ground_arc(
-                        p,
-                        cam,
-                        view,
-                        base,
-                        world_r * Fixed::from_ratio(62, 100),
-                        a0,
-                        a0 + 28,
-                        3,
-                        rune,
-                        Fixed::ONE,
-                    );
-                }
-                let cross_r = world_r * Fixed::from_ratio(32, 100);
-                if let (Some(x0), Some(x1)) = (
-                    project(cam, view, [base[0] - cross_r, Fixed::ZERO, base[2]]),
-                    project(cam, view, [base[0] + cross_r, Fixed::ZERO, base[2]]),
-                ) {
-                    p.line(x0, x1, rune, Fixed::ONE);
-                }
-                if let (Some(z0), Some(z1)) = (
-                    project(cam, view, [base[0], Fixed::ZERO, base[2] - cross_r]),
-                    project(cam, view, [base[0], Fixed::ZERO, base[2] + cross_r]),
-                ) {
-                    p.line(z0, z1, rune, Fixed::ONE);
-                }
-            } else {
-                // Subtle layered ember glow + glowing coals tucked inside the
-                // charred pit (low alpha so it reads as heat haze, never a flat disc).
-                if fade > Fixed::from_ratio(40, 100) {
-                    let heat = ((fade - Fixed::from_ratio(40, 100)) * Fixed::from_int(55))
-                        .to_int()
-                        .clamp(0, 34) as u8;
-                    p.ellipse(
-                        c,
-                        rx * Fixed::from_ratio(42, 100),
-                        ry * Fixed::from_ratio(42, 100),
-                        Color::rgba(255, 112, 36, heat / 2),
-                    );
-                    p.ellipse(
-                        c,
-                        rx * Fixed::from_ratio(22, 100),
-                        ry * Fixed::from_ratio(22, 100),
-                        Color::rgba(255, 148, 56, heat),
-                    );
-                }
-                for k in 0..4u32 {
-                    let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k as i32 * 90);
-                    let pulse = Fixed::from_ratio(55, 100)
-                        + Fixed::sin_rad(fade * 20 + Fixed::from_int(k as i32 * 2))
-                            * Fixed::from_ratio(40, 100);
-                    let ea = (Fixed::from_int(185) * fade * pulse).to_int().clamp(0, 255) as u8;
-                    let er = world_r * Fixed::from_ratio(44, 100);
-                    if let Some(d) = project(
-                        cam,
-                        view,
-                        [
-                            base[0] + Fixed::cos_deg(ang) * er,
-                            Fixed::ZERO,
-                            base[2] + Fixed::sin_deg(ang) * er,
-                        ],
-                    ) {
-                        p.disc(
-                            d,
-                            Fixed::from_int(2),
-                            Color {
-                                a: ea,
-                                ..Color::rgb(255, 164, 72)
-                            },
-                        );
-                    }
-                }
-            }
-        }
-    }
 
-    // 7. First ~0.6 s: translucent smoke puffs rising straight up along world +Y.
-    if life > Fixed::from_ratio(9, 10) {
-        let w = (life - Fixed::from_ratio(9, 10)) * 10;
-        let rise_w = (Fixed::ONE - w) * world_r * Fixed::from_ratio(9, 10);
-        for k in 0..4u32 {
-            let ox = Fixed::from_int(((seed >> (k * 4)) % 21) as i32 - 10) / 100 * world_r;
-            let oz = Fixed::from_int(((seed >> (k * 5 + 3)) % 21) as i32 - 10) / 100 * world_r;
-            let wy = rise_w + Fixed::from_int(k as i32) * world_r * Fixed::from_ratio(16, 100);
-            if let Some(pt) = project(cam, view, [base[0] + ox, wy, base[2] + oz]) {
-                let pa = (w * 64).to_int().clamp(0, 255) as u8;
-                let pr = (rx * Fixed::from_ratio(10 + k as i32, 100)).max(Fixed::ONE);
-                p.disc(
-                    pt,
-                    pr,
-                    Color {
-                        a: pa,
-                        ..Color::rgb(138, 134, 148)
-                    },
-                );
+        // First ~0.6 s: chunky 4x4 pixel smoke puffs rising straight up along world +Y.
+        if life > Fixed::from_ratio(9, 10) {
+            let w = (life - Fixed::from_ratio(9, 10)) * 10;
+            let rise_w = (Fixed::ONE - w) * world_r * Fixed::from_ratio(85, 100);
+            let pa = (w * 96).to_int().clamp(0, 255) as u8;
+            for k in 0..3u32 {
+                let ox = Fixed::from_int(((seed >> (k * 4)) % 21) as i32 - 10) / 100 * world_r;
+                let oz = Fixed::from_int(((seed >> (k * 5 + 3)) % 21) as i32 - 10) / 100 * world_r;
+                let wy = rise_w + Fixed::from_int(k as i32) * world_r * Fixed::from_ratio(18, 100);
+                if let Some(pt) = project(cam, view, [base[0] + ox, wy, base[2] + oz]) {
+                    let sz = ((4 + k as i32 * 2) & !1).max(4);
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int((pt.x.to_int() & !1) - sz / 2),
+                            Fixed::from_int((pt.y.to_int() & !1) - sz / 2),
+                            Fixed::from_int(sz),
+                            Fixed::from_int(sz),
+                        ),
+                        Color::rgba(148, 146, 164, pa),
+                        Fixed::ZERO,
+                    );
+                }
             }
         }
     }

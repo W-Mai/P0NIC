@@ -27,6 +27,9 @@ thread_local! {
     /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
     /// floor casting (sized once to the pixel-art frame, zero per-frame alloc).
     static FLOOR_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
+    /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
+    static WALL_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Corner budget: a convex polygon gains at most two corners per cut, four
@@ -104,6 +107,683 @@ pub(super) fn emit_world_segment(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Perspective-correct 3D Pixel-Art Textured Wall Rasterizer (Zero Alloc!)
+// Renders `tower_walls.mirx` (32x32 I4 tiles) onto `WALL_BUF` locked to the
+// exact `StackViewport` integer pixel-art resolution (`640x360` at 2x).
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy)]
+struct CamUvVert {
+    cx: f64,
+    cy: f64,
+    depth: f64,
+    u: f64,
+    v: f64,
+}
+
+#[derive(Clone, Copy)]
+struct ScreenUvVert {
+    x: f64,
+    y: f64,
+    inv_w: f64,
+    u_w: f64,
+    v_w: f64,
+    depth: f64,
+}
+
+struct WallCam {
+    cx: f64,
+    cy: f64,
+    cz: f64,
+    syaw: f64,
+    cyaw: f64,
+    sp: f64,
+    cp: f64,
+    sc: f64,
+    persp: f64,
+    near_depth: f64,
+    half_w: f64,
+    half_h: f64,
+    fw: usize,
+    fh: usize,
+}
+
+impl WallCam {
+    fn from_cam(cam: Camera, fw: usize, fh: usize) -> Option<Self> {
+        let sc = f64::from(cam.scale.to_f32());
+        if sc <= 1e-4 || fw == 0 || fh == 0 {
+            return None;
+        }
+        let persp = match cam.focal_distance {
+            Some(distance) if distance.is_positive() => 1.0 / f64::from(distance.to_f32()),
+            _ => 0.0,
+        };
+        let near_depth = if persp > 0.0 {
+            (0.14 - 1.0) / persp
+        } else {
+            -1.0e9
+        };
+        Some(Self {
+            cx: f64::from(cam.center[0].to_f32()),
+            cy: f64::from(cam.center[1].to_f32()),
+            cz: f64::from(cam.center[2].to_f32()),
+            syaw: f64::from(Fixed::sin_deg(cam.yaw).to_f32()),
+            cyaw: f64::from(Fixed::cos_deg(cam.yaw).to_f32()),
+            sp: f64::from(Fixed::sin_deg(cam.pitch).to_f32()),
+            cp: f64::from(Fixed::cos_deg(cam.pitch).to_f32()),
+            sc,
+            persp,
+            near_depth,
+            half_w: fw as f64 * 0.5,
+            half_h: fh as f64 * 0.5,
+            fw,
+            fh,
+        })
+    }
+
+    #[inline]
+    fn to_cam_vert(&self, world: [f64; 3], u: f64, v: f64) -> CamUvVert {
+        let dx = world[0] - self.cx;
+        let dy = world[1] - self.cy;
+        let dz = world[2] - self.cz;
+        let rx = dx * self.cyaw - dz * self.syaw;
+        let fwd = dx * self.syaw + dz * self.cyaw;
+        let cy = dy * self.cp + fwd * self.sp;
+        let depth = fwd * self.cp - dy * self.sp;
+        CamUvVert {
+            cx: rx,
+            cy,
+            depth,
+            u,
+            v,
+        }
+    }
+
+    #[inline]
+    fn project(&self, v: CamUvVert) -> ScreenUvVert {
+        let denom = (1.0 + v.depth * self.persp).max(0.12);
+        let inv_w = 1.0 / denom;
+        let x = self.half_w + v.cx * self.sc * inv_w;
+        let y = self.half_h - v.cy * self.sc * inv_w;
+        ScreenUvVert {
+            x,
+            y,
+            inv_w,
+            u_w: v.u * inv_w,
+            v_w: v.v * inv_w,
+            depth: v.depth,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_uv_tri(
+    buf: &mut [u8],
+    fw: usize,
+    fh: usize,
+    v0: ScreenUvVert,
+    v1: ScreenUvVert,
+    v2: ScreenUvVert,
+    tex: &[u8],
+    shade_256: i32,
+    alpha_scale_256: i32,
+    dirty_y0: &mut usize,
+    dirty_y1: &mut usize,
+) {
+    let min_x = v0.x.min(v1.x).min(v2.x).floor().max(0.0) as i32;
+    let max_x = v0.x.max(v1.x).max(v2.x).ceil().min((fw as i32 - 1) as f64) as i32;
+    let min_y = v0.y.min(v1.y).min(v2.y).floor().max(0.0) as i32;
+    let max_y = v0.y.max(v1.y).max(v2.y).ceil().min((fh as i32 - 1) as f64) as i32;
+    if min_x > max_x || min_y > max_y {
+        return;
+    }
+    let area = (v1.x - v0.x) * (v2.y - v0.y) - (v2.x - v0.x) * (v1.y - v0.y);
+    if area.abs() < 1e-4 {
+        return;
+    }
+    let inv_area = 1.0 / area;
+
+    // Average depth fog per triangle (keeps pixel loop blazing fast!).
+    let avg_depth = (v0.depth + v1.depth + v2.depth) * (1.0 / 3.0);
+    let fog = if avg_depth > 420.0 {
+        (((avg_depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
+    } else {
+        0
+    };
+    let inv_fog = 256 - fog;
+
+    // Edge equation partial derivatives for O(1) incremental barycentric stepping.
+    let e0_dx = v1.y - v2.y;
+    let e0_dy = v2.x - v1.x;
+    let e1_dx = v2.y - v0.y;
+    let e1_dy = v0.x - v2.x;
+    let e2_dx = v0.y - v1.y;
+    let e2_dy = v1.x - v0.x;
+    let sign = if area > 0.0 { 1.0 } else { -1.0 };
+
+    let px0 = min_x as f64 + 0.5;
+    let py0 = min_y as f64 + 0.5;
+    let mut w0_row = ((px0 - v1.x) * e0_dx + (py0 - v1.y) * e0_dy) * sign;
+    let mut w1_row = ((px0 - v2.x) * e1_dx + (py0 - v2.y) * e1_dy) * sign;
+    let mut w2_row = ((px0 - v0.x) * e2_dx + (py0 - v0.y) * e2_dy) * sign;
+    let s_e0_dx = e0_dx * sign;
+    let s_e1_dx = e1_dx * sign;
+    let s_e2_dx = e2_dx * sign;
+    let s_e0_dy = e0_dy * sign;
+    let s_e1_dy = e1_dy * sign;
+    let s_e2_dy = e2_dy * sign;
+    let abs_inv_area = inv_area.abs();
+
+    if (min_y as usize) < *dirty_y0 {
+        *dirty_y0 = min_y as usize;
+    }
+    if (max_y as usize + 1) > *dirty_y1 {
+        *dirty_y1 = max_y as usize + 1;
+    }
+
+    for py in min_y..=max_y {
+        let mut w0 = w0_row;
+        let mut w1 = w1_row;
+        let mut w2 = w2_row;
+        let row_off = py as usize * fw * 4;
+        for px in min_x..=max_x {
+            if w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0 {
+                let b0 = w0 * abs_inv_area;
+                let b1 = w1 * abs_inv_area;
+                let b2 = w2 * abs_inv_area;
+                let iw = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
+                if iw > 1e-6 {
+                    let w = 1.0 / iw;
+                    let u = (b0 * v0.u_w + b1 * v1.u_w + b2 * v2.u_w) * w;
+                    let v = (b0 * v0.v_w + b1 * v1.v_w + b2 * v2.v_w) * w;
+                    let tx = ((u * 32.0).floor() as i32).rem_euclid(32) as usize;
+                    let ty = ((v * 32.0).floor() as i32).rem_euclid(32) as usize;
+                    let ti = (ty * 32 + tx) * 4;
+                    let ta = (i32::from(tex[ti + 3]) * alpha_scale_256) >> 8;
+                    if ta > 0 {
+                        let sr = ((i32::from(tex[ti]) * shade_256) >> 8).min(255);
+                        let sg = ((i32::from(tex[ti + 1]) * shade_256) >> 8).min(255);
+                        let sb = ((i32::from(tex[ti + 2]) * shade_256) >> 8).min(255);
+                        let fr = ((sr * inv_fog + 10 * fog) >> 8) as u8;
+                        let fg = ((sg * inv_fog + 12 * fog) >> 8) as u8;
+                        let fb = ((sb * inv_fog + 22 * fog) >> 8) as u8;
+                        let di = row_off + px as usize * 4;
+                        if ta >= 250 {
+                            buf[di] = fr;
+                            buf[di + 1] = fg;
+                            buf[di + 2] = fb;
+                            buf[di + 3] = 255;
+                        } else {
+                            let inv_a = 255 - ta;
+                            let da = i32::from(buf[di + 3]);
+                            if da == 0 {
+                                buf[di] = fr;
+                                buf[di + 1] = fg;
+                                buf[di + 2] = fb;
+                                buf[di + 3] = ta as u8;
+                            } else {
+                                buf[di] =
+                                    ((i32::from(fr) * ta + i32::from(buf[di]) * inv_a) / 255) as u8;
+                                buf[di + 1] = ((i32::from(fg) * ta
+                                    + i32::from(buf[di + 1]) * inv_a)
+                                    / 255) as u8;
+                                buf[di + 2] = ((i32::from(fb) * ta
+                                    + i32::from(buf[di + 2]) * inv_a)
+                                    / 255) as u8;
+                                buf[di + 3] = (ta + (da * inv_a) / 255).min(255) as u8;
+                            }
+                        }
+                    }
+                }
+            }
+            w0 += s_e0_dx;
+            w1 += s_e1_dx;
+            w2 += s_e2_dx;
+        }
+        w0_row += s_e0_dy;
+        w1_row += s_e1_dy;
+        w2_row += s_e2_dy;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_textured_world_quad(
+    buf: &mut [u8],
+    wcam: &WallCam,
+    world: [[f64; 3]; 4],
+    uvs: [[f64; 2]; 4],
+    tex: &[u8],
+    shade_256: i32,
+    alpha_scale_256: i32,
+    dirty_y0: &mut usize,
+    dirty_y1: &mut usize,
+) {
+    let raw = [
+        wcam.to_cam_vert(world[0], uvs[0][0], uvs[0][1]),
+        wcam.to_cam_vert(world[1], uvs[1][0], uvs[1][1]),
+        wcam.to_cam_vert(world[2], uvs[2][0], uvs[2][1]),
+        wcam.to_cam_vert(world[3], uvs[3][0], uvs[3][1]),
+    ];
+    // Quick far-distance & behind-camera reject.
+    if raw
+        .iter()
+        .all(|v| v.depth < wcam.near_depth || v.depth > 1600.0)
+    {
+        return;
+    }
+    // Near-plane clip against `depth >= wcam.near_depth` (at most 5 output verts).
+    let mut clipped = [raw[0]; 6];
+    let mut n = 0usize;
+    let mut prev = raw[3];
+    let mut prev_in = prev.depth >= wcam.near_depth;
+    for &cur in &raw {
+        let cur_in = cur.depth >= wcam.near_depth;
+        if cur_in != prev_in {
+            let denom = cur.depth - prev.depth;
+            let t = if denom.abs() > 1e-6 {
+                ((wcam.near_depth - prev.depth) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            clipped[n] = CamUvVert {
+                cx: prev.cx + (cur.cx - prev.cx) * t,
+                cy: prev.cy + (cur.cy - prev.cy) * t,
+                depth: wcam.near_depth,
+                u: prev.u + (cur.u - prev.u) * t,
+                v: prev.v + (cur.v - prev.v) * t,
+            };
+            n += 1;
+        }
+        if cur_in {
+            clipped[n] = cur;
+            n += 1;
+        }
+        prev = cur;
+        prev_in = cur_in;
+    }
+    if n < 3 {
+        return;
+    }
+    let mut screen = [ScreenUvVert {
+        x: 0.0,
+        y: 0.0,
+        inv_w: 1.0,
+        u_w: 0.0,
+        v_w: 0.0,
+        depth: 0.0,
+    }; 6];
+    for i in 0..n {
+        screen[i] = wcam.project(clipped[i]);
+    }
+    for i in 1..(n - 1) {
+        rasterize_uv_tri(
+            buf,
+            wcam.fw,
+            wcam.fh,
+            screen[0],
+            screen[i],
+            screen[i + 1],
+            tex,
+            shade_256,
+            alpha_scale_256,
+            dirty_y0,
+            dirty_y1,
+        );
+    }
+}
+
+/// Rasterize all visible 3D Tower walls (`WallSolid`, `WallCracked`, `WallGlass`,
+/// `DoorVault` & `DoorLaser`) using perspective-correct `tower_walls.mirx`
+/// pixel-art textures into `WALL_BUF` and submit ONE single `p.blit`!
+#[allow(clippy::too_many_arguments)]
+pub(super) fn rasterize_tower_walls_3d(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    tower: &crate::sim::TowerState,
+    r_order: &[usize],
+    c_order: &[usize],
+    eye_x: Fixed,
+    eye_z: Fixed,
+    wall_h: Fixed,
+    clock_ms: u64,
+) -> bool {
+    use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+    let (origin, sx, sy, pixels) = placement(view);
+    let fw = usize::from(pixels[0]);
+    let fh = usize::from(pixels[1]);
+    let Some(wcam) = WallCam::from_cam(cam, fw, fh) else {
+        return false;
+    };
+    let ex = f64::from(eye_x.to_f32());
+    let ez = f64::from(eye_z.to_f32());
+    let wh = f64::from(wall_h.to_f32());
+    let floor_panel = usize::from(tower.floor.saturating_sub(1)).min(6);
+    let pulse = ((clock_ms / 18) % 60) as i32;
+    let gate_alpha = (180 + (30 - (pulse - 30).abs()) * 2).clamp(160, 255);
+    let is_solid = |c: usize, r: usize| {
+        matches!(
+            tower.tile(c, r),
+            TileKind::WallSolid | TileKind::WallCracked
+        )
+    };
+    const UV_QUAD: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+    const UV_ROOF: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+
+    crate::materials::with_wall_pixels(|walls| {
+        WALL_BUF.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            let needed = fw * fh * 4;
+            if buf.len() != needed {
+                buf.resize(needed, 0);
+            } else {
+                buf.fill(0);
+            }
+            let mut y0 = fh;
+            let mut y1 = 0usize;
+
+            for &r in r_order {
+                let wz0 = (r as i32 * TOWER_TILE) as f64;
+                let wz1 = ((r as i32 + 1) * TOWER_TILE) as f64;
+                for &c in c_order {
+                    let tk = tower.tile(c, r);
+                    if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
+                        continue;
+                    }
+                    let wx0 = (c as i32 * TOWER_TILE) as f64;
+                    let wx1 = ((c as i32 + 1) * TOWER_TILE) as f64;
+                    match tk {
+                        TileKind::WallSolid | TileKind::WallCracked => {
+                            let tex = if tk == TileKind::WallCracked {
+                                &walls[crate::materials::WALL_CRACKED]
+                            } else {
+                                &walls[floor_panel]
+                            };
+                            let roof_tex = &walls[crate::materials::WALL_ROOF];
+                            let south_open = r == 0 || !is_solid(c, r - 1);
+                            let north_open = r + 1 >= TOWER_ROWS || !is_solid(c, r + 1);
+                            let west_open = c == 0 || !is_solid(c - 1, r);
+                            let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
+
+                            if south_open && ez < wz0 {
+                                emit_textured_world_quad(
+                                    &mut buf,
+                                    &wcam,
+                                    [
+                                        [wx0, 0.0, wz0],
+                                        [wx1, 0.0, wz0],
+                                        [wx1, wh, wz0],
+                                        [wx0, wh, wz0],
+                                    ],
+                                    UV_QUAD,
+                                    tex,
+                                    256,
+                                    256,
+                                    &mut y0,
+                                    &mut y1,
+                                );
+                            }
+                            if north_open && ez > wz1 {
+                                emit_textured_world_quad(
+                                    &mut buf,
+                                    &wcam,
+                                    [
+                                        [wx1, 0.0, wz1],
+                                        [wx0, 0.0, wz1],
+                                        [wx0, wh, wz1],
+                                        [wx1, wh, wz1],
+                                    ],
+                                    UV_QUAD,
+                                    tex,
+                                    226,
+                                    256,
+                                    &mut y0,
+                                    &mut y1,
+                                );
+                            }
+                            if west_open && ex < wx0 {
+                                emit_textured_world_quad(
+                                    &mut buf,
+                                    &wcam,
+                                    [
+                                        [wx0, 0.0, wz1],
+                                        [wx0, 0.0, wz0],
+                                        [wx0, wh, wz0],
+                                        [wx0, wh, wz1],
+                                    ],
+                                    UV_QUAD,
+                                    tex,
+                                    272,
+                                    256,
+                                    &mut y0,
+                                    &mut y1,
+                                );
+                            }
+                            if east_open && ex > wx1 {
+                                emit_textured_world_quad(
+                                    &mut buf,
+                                    &wcam,
+                                    [
+                                        [wx1, 0.0, wz0],
+                                        [wx1, 0.0, wz1],
+                                        [wx1, wh, wz1],
+                                        [wx1, wh, wz0],
+                                    ],
+                                    UV_QUAD,
+                                    tex,
+                                    206,
+                                    256,
+                                    &mut y0,
+                                    &mut y1,
+                                );
+                            }
+                            // Riveted industrial steel roof deck cap.
+                            emit_textured_world_quad(
+                                &mut buf,
+                                &wcam,
+                                [
+                                    [wx0, wh, wz0],
+                                    [wx1, wh, wz0],
+                                    [wx1, wh, wz1],
+                                    [wx0, wh, wz1],
+                                ],
+                                UV_ROOF,
+                                roof_tex,
+                                244,
+                                256,
+                                &mut y0,
+                                &mut y1,
+                            );
+                        }
+                        TileKind::WallGlass => {
+                            let tex = &walls[crate::materials::WALL_GLASS];
+                            let zm = (wz0 + wz1) * 0.5;
+                            let xm = (wx0 + wx1) * 0.5;
+                            let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
+                                || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
+                            let quad = if horiz {
+                                [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
+                            } else {
+                                [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
+                            };
+                            emit_textured_world_quad(
+                                &mut buf, &wcam, quad, UV_QUAD, tex, 256, 220, &mut y0, &mut y1,
+                            );
+                        }
+                        TileKind::DoorVault | TileKind::DoorLaser => {
+                            let tex = &walls[crate::materials::WALL_VAULT_GATE];
+                            let zm = (wz0 + wz1) * 0.5;
+                            let xm = (wx0 + wx1) * 0.5;
+                            // Orient gate panel across whichever pair of neighbors are walls.
+                            let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
+                                || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
+                            let quad = if horiz {
+                                [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
+                            } else {
+                                [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
+                            };
+                            emit_textured_world_quad(
+                                &mut buf,
+                                &wcam,
+                                quad,
+                                UV_QUAD,
+                                tex,
+                                if tk == TileKind::DoorVault { 256 } else { 220 },
+                                gate_alpha,
+                                &mut y0,
+                                &mut y1,
+                            );
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if y0 < y1 {
+                let slice = &buf[y0 * fw * 4..y1 * fw * 4];
+                if let Ok(tex) =
+                    Texture::from_ref(slice, fw as u16, (y1 - y0) as u16, ColorFormat::RGBA8888)
+                {
+                    let dst = Rect::new(
+                        origin.x,
+                        origin.y + Fixed::from_int(y0 as i32) * sy,
+                        Fixed::from_int(fw as i32) * sx,
+                        Fixed::from_int((y1 - y0) as i32) * sy,
+                    );
+                    p.blit(dst, &tex);
+                }
+            }
+            true
+        })
+    })
+    .unwrap_or(false)
+}
+
+/// Rasterize Classic Arena 3D perimeter stone brick masonry walls using `WALL_CLASSIC_BRICK`.
+fn rasterize_classic_walls_3d(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    height: Fixed,
+    aw: Fixed,
+    ah: Fixed,
+) -> bool {
+    let Some(distance) = cam.focal_distance else {
+        return true;
+    };
+    if height < Fixed::ONE {
+        return true;
+    }
+    let (origin, sx, sy, pixels) = placement(view);
+    let fw = usize::from(pixels[0]);
+    let fh = usize::from(pixels[1]);
+    let Some(wcam) = WallCam::from_cam(cam, fw, fh) else {
+        return false;
+    };
+    let reach = f64::from((distance * Fixed::cos_deg(cam.pitch)).to_f32());
+    let eye_x = wcam.cx - wcam.syaw * reach;
+    let eye_z = wcam.cz - wcam.cyaw * reach;
+    let wh = f64::from(height.to_f32());
+    let w = f64::from(aw.to_f32());
+    let h = f64::from(ah.to_f32());
+    let seg = 160.0f64;
+
+    crate::materials::with_wall_pixels(|walls| {
+        let brick = &walls[crate::materials::WALL_CLASSIC_BRICK];
+        WALL_BUF.with(|cell| {
+            let mut buf = cell.borrow_mut();
+            let needed = fw * fh * 4;
+            if buf.len() != needed {
+                buf.resize(needed, 0);
+            } else {
+                buf.fill(0);
+            }
+            let mut y0 = fh;
+            let mut y1 = 0usize;
+            const UV_WALL: [[f64; 2]; 4] = [[0.0, 1.0], [2.0, 1.0], [2.0, 0.0], [0.0, 0.0]];
+
+            let mut x = 0.0;
+            while x < w {
+                let x2 = (x + seg).min(w);
+                if eye_z > 0.0 {
+                    emit_textured_world_quad(
+                        &mut buf,
+                        &wcam,
+                        [[x, 0.0, 0.0], [x2, 0.0, 0.0], [x2, wh, 0.0], [x, wh, 0.0]],
+                        UV_WALL,
+                        brick,
+                        220,
+                        256,
+                        &mut y0,
+                        &mut y1,
+                    );
+                }
+                if eye_z < h {
+                    emit_textured_world_quad(
+                        &mut buf,
+                        &wcam,
+                        [[x2, 0.0, h], [x, 0.0, h], [x, wh, h], [x2, wh, h]],
+                        UV_WALL,
+                        brick,
+                        244,
+                        256,
+                        &mut y0,
+                        &mut y1,
+                    );
+                }
+                x = x2;
+            }
+            let mut z = 0.0;
+            while z < h {
+                let z2 = (z + seg).min(h);
+                if eye_x > 0.0 {
+                    emit_textured_world_quad(
+                        &mut buf,
+                        &wcam,
+                        [[0.0, 0.0, z2], [0.0, 0.0, z], [0.0, wh, z], [0.0, wh, z2]],
+                        UV_WALL,
+                        brick,
+                        256,
+                        256,
+                        &mut y0,
+                        &mut y1,
+                    );
+                }
+                if eye_x < w {
+                    emit_textured_world_quad(
+                        &mut buf,
+                        &wcam,
+                        [[w, 0.0, z], [w, 0.0, z2], [w, wh, z2], [w, wh, z]],
+                        UV_WALL,
+                        brick,
+                        206,
+                        256,
+                        &mut y0,
+                        &mut y1,
+                    );
+                }
+                z = z2;
+            }
+            if y0 < y1 {
+                let slice = &buf[y0 * fw * 4..y1 * fw * 4];
+                if let Ok(tex) =
+                    Texture::from_ref(slice, fw as u16, (y1 - y0) as u16, ColorFormat::RGBA8888)
+                {
+                    let dst = Rect::new(
+                        origin.x,
+                        origin.y + Fixed::from_int(y0 as i32) * sy,
+                        Fixed::from_int(fw as i32) * sx,
+                        Fixed::from_int((y1 - y0) as i32) * sy,
+                    );
+                    p.blit(dst, &tex);
+                }
+            }
+            true
+        })
+    })
+    .unwrap_or(false)
+}
+
 /// A projected polygon in widget pixels.
 #[derive(Clone, Copy)]
 struct Poly {
@@ -163,16 +843,13 @@ pub fn projected_floor(
     // `floor_tiles.mirx`) in ONE single aligned blit per frame (fast on both
     // desktop `SwRenderer` and `WebCanvas`, exact pixel lock to `StackViewport`).
     if rasterize_textured_floor(p, cam, view, aw, ah, tower, clock) {
-        if tower.is_none()
-            && let Some(f) = Frame::new(p, cam, view)
-        {
-            walls(
-                p,
-                f,
-                Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO),
-                aw,
-                ah,
-            );
+        if tower.is_none() {
+            let wall_h = Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO);
+            if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah)
+                && let Some(f) = Frame::new(p, cam, view)
+            {
+                walls(p, f, wall_h, aw, ah);
+            }
         }
         return;
     }
