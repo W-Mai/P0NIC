@@ -433,6 +433,74 @@ fn main() {
                 });
             }
         }
+        "elements_3d" | "pause_ring" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.enter_tower_floor(2, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy - Fixed::from_int(70);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                for mw in [
+                    p0nic::data::MiddlewareId::RecurseProxy,
+                    p0nic::data::MiddlewareId::EspressoPump,
+                    p0nic::data::MiddlewareId::PointerBus,
+                    p0nic::data::MiddlewareId::CryoPipe,
+                    p0nic::data::MiddlewareId::FlameBarrel,
+                ] {
+                    g.sim.grant_middleware(mw, 2);
+                }
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::CtrlZDice);
+                use p0nic::sim::SurfaceKind;
+                let spots = [
+                    (SurfaceKind::Coffee, -110, 45),
+                    (SurfaceKind::Oil, -35, 60),
+                    (SurfaceKind::Cryo, 40, 60),
+                    (SurfaceKind::BurningOil, 115, 45),
+                    (SurfaceKind::SteamMist, -75, 115),
+                    (SurfaceKind::IcedAmericano, 75, 115),
+                ];
+                for (kind, dx, dy) in spots {
+                    g.sim.spawn_surface(
+                        kind,
+                        cx + Fixed::from_int(dx),
+                        cy + Fixed::from_int(dy),
+                        Fixed::from_int(36),
+                    );
+                }
+                if let Some(p) = g.sim.world_props.patches.first_mut() {
+                    p.shock_flash = Fixed::from_ratio(5, 10);
+                }
+            });
+            game.toggle_camera();
+            for step in 0..75 {
+                mock::advance_ms(16);
+                app.tick();
+                if step == 12 {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
+                }
+                game.update(|g| {
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    if let Some(p) = g.sim.world_props.patches.first_mut() {
+                        p.shock_flash = Fixed::from_ratio(5, 10);
+                    }
+                });
+            }
+            if scene == "pause_ring" {
+                game.toggle_pause();
+                game.tap_ring_slot(1);
+                for _ in 0..8 {
+                    mock::advance_ms(16);
+                    app.tick();
+                }
+            }
+        }
         "tower_conduit_2d" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
