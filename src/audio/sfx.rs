@@ -13,9 +13,13 @@ use super::score::{MS, note};
 use super::{
     ACHIEVEMENT, BOSS_DEATH, BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD,
     BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E,
-    GRAZE_G, LEVEL_UP, LOW_HP, MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH,
-    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHOP_BUY, SHOP_ENTER, SHOP_REROLL,
-    SHOP_SELL, UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START,
+    GRAZE_G, HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR,
+    HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL,
+    HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER, HURT_RUBBER_DUCK, HURT_STACK_FRAME,
+    HURT_TANK, HURT_WARRIOR, LEVEL_UP, LOW_HP, MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3,
+    PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME,
+    SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, UI_CONFIRM, UI_MOVE,
+    VICTORY, WAVE_START,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -363,6 +367,179 @@ const fn louder<const N: usize>(notes: &[NoteEvent; N]) -> [NoteEvent; N] {
 static BOSS_INTRO_LOUD_NOTES: [NoteEvent; 6] = louder(&BOSS_INTRO_NOTES);
 static BOSS_DEATH_CINE_LOUD_NOTES: [NoteEvent; 11] = louder(&BOSS_DEATH_CINE_NOTES);
 
+// ------------------------------------------------ Distinct per-hero hurt voices
+
+/// Allrounder: crisp balanced mid-range grunt.
+static HURT_ALLROUNDER_NOTES: [NoteEvent; 4] = [
+    note(0, 26, 60, 72, Waveform::Noise),
+    note(26, 36, 67, 74, Waveform::Square),
+    note(62, 58, 60, 76, Waveform::Triangle),
+    note(120, 75, 53, 68, Waveform::Sine),
+];
+
+/// Warrior: heavy berserker bark and armor crunch dropping a fifth.
+static HURT_WARRIOR_NOTES: [NoteEvent; 4] = [
+    note(0, 34, 56, 78, Waveform::Noise),
+    note(34, 46, 53, 82, Waveform::Square),
+    note(80, 62, 48, 80, Waveform::Square),
+    note(142, 78, 38, 72, Waveform::Sine),
+];
+
+/// Mage: shimmering arcane chime recoil falling through a minor sixth.
+static HURT_MAGE_NOTES: [NoteEvent; 5] = [
+    note(0, 18, 64, 56, Waveform::Noise),
+    note(18, 42, 86, 68, Waveform::Triangle),
+    note(60, 46, 79, 66, Waveform::Sine),
+    note(106, 50, 74, 62, Waveform::Triangle),
+    note(156, 59, 67, 54, Waveform::Sine),
+];
+
+/// Ranger: nimble taut bowstring twang-yelp.
+static HURT_RANGER_NOTES: [NoteEvent; 4] = [
+    note(0, 20, 62, 66, Waveform::Noise),
+    note(20, 35, 78, 72, Waveform::Triangle),
+    note(55, 52, 71, 70, Waveform::Square),
+    note(107, 78, 62, 60, Waveform::Triangle),
+];
+
+/// Tank: heavy steel plate clang with dissonant metallic ring and sub thump.
+static HURT_TANK_NOTES: [NoteEvent; 4] = [
+    note(0, 32, 54, 78, Waveform::Noise),
+    note(32, 52, 61, 80, Waveform::Square),
+    note(84, 64, 63, 74, Waveform::Square),
+    note(148, 92, 37, 78, Waveform::Sine),
+];
+
+/// Assassin: razor-sharp hiss and swift high-to-mid wince.
+static HURT_ASSASSIN_NOTES: [NoteEvent; 4] = [
+    note(0, 22, 72, 72, Waveform::Noise),
+    note(22, 30, 88, 68, Waveform::Square),
+    note(52, 48, 76, 68, Waveform::Triangle),
+    note(100, 65, 65, 58, Waveform::Sine),
+];
+
+/// Guardian: resonant bronze shield-bell gong.
+static HURT_GUARDIAN_NOTES: [NoteEvent; 4] = [
+    note(0, 24, 58, 64, Waveform::Noise),
+    note(24, 58, 69, 76, Waveform::Triangle),
+    note(82, 68, 62, 72, Waveform::Sine),
+    note(150, 85, 50, 66, Waveform::Triangle),
+];
+
+/// Healer: gentle crystalline sigh falling a fourth.
+static HURT_HEALER_NOTES: [NoteEvent; 4] = [
+    note(0, 18, 66, 54, Waveform::Noise),
+    note(18, 56, 81, 66, Waveform::Sine),
+    note(74, 66, 77, 64, Waveform::Triangle),
+    note(140, 85, 72, 56, Waveform::Sine),
+];
+
+/// Engineer: metallic wrench clank followed by a servo pitch sag.
+static HURT_ENGINEER_NOTES: [NoteEvent; 5] = [
+    note(0, 24, 60, 70, Waveform::Noise),
+    note(24, 38, 74, 72, Waveform::Square),
+    note(62, 38, 67, 70, Waveform::Square),
+    note(100, 52, 62, 68, Waveform::Triangle),
+    note(152, 68, 54, 60, Waveform::Sine),
+];
+
+/// Hunter: rugged trap-snap bark in the gritty low-mid register.
+static HURT_HUNTER_NOTES: [NoteEvent; 4] = [
+    note(0, 28, 58, 74, Waveform::Noise),
+    note(28, 42, 64, 76, Waveform::Square),
+    note(70, 55, 58, 74, Waveform::Triangle),
+    note(125, 70, 49, 68, Waveform::Square),
+];
+
+/// Intern: panicked squeaky upward-then-tumble "eek!".
+static HURT_INTERN_NOTES: [NoteEvent; 5] = [
+    note(0, 18, 66, 62, Waveform::Noise),
+    note(18, 34, 79, 68, Waveform::Square),
+    note(52, 38, 87, 70, Waveform::Triangle),
+    note(90, 44, 74, 66, Waveform::Square),
+    note(134, 56, 68, 58, Waveform::Triangle),
+];
+
+/// Overtime Monk: hollow wooden-fish / temple "bonk!" over a low drone.
+static HURT_OVERTIME_MONK_NOTES: [NoteEvent; 4] = [
+    note(0, 22, 62, 68, Waveform::Noise),
+    note(22, 48, 71, 78, Waveform::Sine),
+    note(70, 75, 47, 76, Waveform::Triangle),
+    note(145, 90, 45, 68, Waveform::Sine),
+];
+
+/// Burnout: weary brownout voltage-sag groan.
+static HURT_BURNOUT_NOTES: [NoteEvent; 5] = [
+    note(0, 30, 56, 64, Waveform::Noise),
+    note(30, 50, 58, 74, Waveform::Square),
+    note(80, 55, 55, 72, Waveform::Triangle),
+    note(135, 55, 51, 70, Waveform::Square),
+    note(190, 60, 46, 64, Waveform::Sine),
+];
+
+/// Night Owl: nocturnal hollow two-note hoot-wince.
+static HURT_NIGHT_OWL_NOTES: [NoteEvent; 5] = [
+    note(0, 18, 60, 56, Waveform::Noise),
+    note(18, 42, 76, 70, Waveform::Sine),
+    note(60, 40, 80, 68, Waveform::Triangle),
+    note(100, 56, 72, 66, Waveform::Sine),
+    note(156, 69, 66, 58, Waveform::Triangle),
+];
+
+/// Rubber Duck: unmistakable high-pitched toy rubber-duck squeak!
+static HURT_RUBBER_DUCK_NOTES: [NoteEvent; 5] = [
+    note(0, 28, 89, 66, Waveform::Sine),
+    note(28, 36, 95, 70, Waveform::Triangle),
+    note(64, 34, 99, 68, Waveform::Sine),
+    note(98, 48, 94, 66, Waveform::Square),
+    note(146, 59, 85, 58, Waveform::Triangle),
+];
+
+/// Stack Frame: retro 8-bit chiptune stack-pop descending cascade.
+static HURT_STACK_FRAME_NOTES: [NoteEvent; 5] = [
+    note(0, 20, 64, 66, Waveform::Noise),
+    note(20, 34, 84, 68, Waveform::Square),
+    note(54, 34, 78, 68, Waveform::Square),
+    note(88, 38, 72, 68, Waveform::Square),
+    note(126, 84, 60, 64, Waveform::Triangle),
+];
+
+/// Null Pointer: jagged segfault tritone glitch stutter.
+static HURT_NULL_POINTER_NOTES: [NoteEvent; 5] = [
+    note(0, 28, 66, 76, Waveform::Noise),
+    note(28, 32, 75, 74, Waveform::Square),
+    note(60, 32, 69, 74, Waveform::Square),
+    note(92, 48, 57, 76, Waveform::Square),
+    note(140, 75, 44, 68, Waveform::Sine),
+];
+
+/// Garbage Collector: hollow metal bin clatter with pneumatic thud.
+static HURT_GARBAGE_COLLECTOR_NOTES: [NoteEvent; 5] = [
+    note(0, 30, 58, 74, Waveform::Noise),
+    note(30, 38, 70, 72, Waveform::Square),
+    note(68, 36, 63, 72, Waveform::Square),
+    note(104, 42, 72, 66, Waveform::Triangle),
+    note(146, 84, 42, 72, Waveform::Sine),
+];
+
+/// Blue Shield absorbed hit: crisp glassy energy deflect ping (clean streak safe!).
+static SHIELD_HIT_NOTES: [NoteEvent; 4] = [
+    note(0, 14, 74, 52, Waveform::Noise),
+    note(14, 36, 88, 64, Waveform::Sine),
+    note(50, 48, 95, 62, Waveform::Triangle),
+    note(98, 62, 91, 48, Waveform::Sine),
+];
+
+/// Blue Shield shattered: glass-burst noise + falling crystal power-down.
+static SHIELD_BREAK_NOTES: [NoteEvent; 6] = [
+    note(0, 42, 66, 80, Waveform::Noise),
+    note(42, 38, 93, 72, Waveform::Square),
+    note(80, 40, 85, 70, Waveform::Triangle),
+    note(120, 44, 76, 70, Waveform::Square),
+    note(164, 50, 64, 70, Waveform::Triangle),
+    note(214, 76, 45, 72, Waveform::Sine),
+];
+
 /// Every effect cue, in id order.
 pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(UI_MOVE, Score::new(MS, 42, false, &UI_MOVE_NOTES)),
@@ -422,6 +599,65 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(
         BOSS_DEATH_CINE_LOUD,
         Score::new(MS, 1760, false, &BOSS_DEATH_CINE_LOUD_NOTES),
+    ),
+    AudioCue::new(
+        HURT_ALLROUNDER,
+        Score::new(MS, 195, false, &HURT_ALLROUNDER_NOTES),
+    ),
+    AudioCue::new(
+        HURT_WARRIOR,
+        Score::new(MS, 220, false, &HURT_WARRIOR_NOTES),
+    ),
+    AudioCue::new(HURT_MAGE, Score::new(MS, 215, false, &HURT_MAGE_NOTES)),
+    AudioCue::new(HURT_RANGER, Score::new(MS, 185, false, &HURT_RANGER_NOTES)),
+    AudioCue::new(HURT_TANK, Score::new(MS, 240, false, &HURT_TANK_NOTES)),
+    AudioCue::new(
+        HURT_ASSASSIN,
+        Score::new(MS, 165, false, &HURT_ASSASSIN_NOTES),
+    ),
+    AudioCue::new(
+        HURT_GUARDIAN,
+        Score::new(MS, 235, false, &HURT_GUARDIAN_NOTES),
+    ),
+    AudioCue::new(HURT_HEALER, Score::new(MS, 225, false, &HURT_HEALER_NOTES)),
+    AudioCue::new(
+        HURT_ENGINEER,
+        Score::new(MS, 220, false, &HURT_ENGINEER_NOTES),
+    ),
+    AudioCue::new(HURT_HUNTER, Score::new(MS, 195, false, &HURT_HUNTER_NOTES)),
+    AudioCue::new(HURT_INTERN, Score::new(MS, 190, false, &HURT_INTERN_NOTES)),
+    AudioCue::new(
+        HURT_OVERTIME_MONK,
+        Score::new(MS, 235, false, &HURT_OVERTIME_MONK_NOTES),
+    ),
+    AudioCue::new(
+        HURT_BURNOUT,
+        Score::new(MS, 250, false, &HURT_BURNOUT_NOTES),
+    ),
+    AudioCue::new(
+        HURT_NIGHT_OWL,
+        Score::new(MS, 225, false, &HURT_NIGHT_OWL_NOTES),
+    ),
+    AudioCue::new(
+        HURT_RUBBER_DUCK,
+        Score::new(MS, 205, false, &HURT_RUBBER_DUCK_NOTES),
+    ),
+    AudioCue::new(
+        HURT_STACK_FRAME,
+        Score::new(MS, 210, false, &HURT_STACK_FRAME_NOTES),
+    ),
+    AudioCue::new(
+        HURT_NULL_POINTER,
+        Score::new(MS, 215, false, &HURT_NULL_POINTER_NOTES),
+    ),
+    AudioCue::new(
+        HURT_GARBAGE_COLLECTOR,
+        Score::new(MS, 230, false, &HURT_GARBAGE_COLLECTOR_NOTES),
+    ),
+    AudioCue::new(SHIELD_HIT, Score::new(MS, 160, false, &SHIELD_HIT_NOTES)),
+    AudioCue::new(
+        SHIELD_BREAK,
+        Score::new(MS, 290, false, &SHIELD_BREAK_NOTES),
     ),
 ];
 /// The effect volume is cut into this many steps below full.
@@ -578,4 +814,24 @@ variant_bank! {
     phase_beat_3: PHASE_BEAT_3, PHASE_BEAT_3_NOTES;
     boss_death_cine: BOSS_DEATH_CINE, BOSS_DEATH_CINE_NOTES;
     boss_death_cine_loud: BOSS_DEATH_CINE_LOUD, BOSS_DEATH_CINE_LOUD_NOTES;
+    hurt_allrounder: HURT_ALLROUNDER, HURT_ALLROUNDER_NOTES;
+    hurt_warrior: HURT_WARRIOR, HURT_WARRIOR_NOTES;
+    hurt_mage: HURT_MAGE, HURT_MAGE_NOTES;
+    hurt_ranger: HURT_RANGER, HURT_RANGER_NOTES;
+    hurt_tank: HURT_TANK, HURT_TANK_NOTES;
+    hurt_assassin: HURT_ASSASSIN, HURT_ASSASSIN_NOTES;
+    hurt_guardian: HURT_GUARDIAN, HURT_GUARDIAN_NOTES;
+    hurt_healer: HURT_HEALER, HURT_HEALER_NOTES;
+    hurt_engineer: HURT_ENGINEER, HURT_ENGINEER_NOTES;
+    hurt_hunter: HURT_HUNTER, HURT_HUNTER_NOTES;
+    hurt_intern: HURT_INTERN, HURT_INTERN_NOTES;
+    hurt_overtime_monk: HURT_OVERTIME_MONK, HURT_OVERTIME_MONK_NOTES;
+    hurt_burnout: HURT_BURNOUT, HURT_BURNOUT_NOTES;
+    hurt_night_owl: HURT_NIGHT_OWL, HURT_NIGHT_OWL_NOTES;
+    hurt_rubber_duck: HURT_RUBBER_DUCK, HURT_RUBBER_DUCK_NOTES;
+    hurt_stack_frame: HURT_STACK_FRAME, HURT_STACK_FRAME_NOTES;
+    hurt_null_pointer: HURT_NULL_POINTER, HURT_NULL_POINTER_NOTES;
+    hurt_garbage_collector: HURT_GARBAGE_COLLECTOR, HURT_GARBAGE_COLLECTOR_NOTES;
+    shield_hit: SHIELD_HIT, SHIELD_HIT_NOTES;
+    shield_break: SHIELD_BREAK, SHIELD_BREAK_NOTES;
 }

@@ -221,10 +221,9 @@ fn level(cue: CueId) -> f64 {
 }
 
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
-    synth_bank()
-        .cues()
-        .iter()
-        .filter(|cue| !cue.score.looping && cue.id.get() <= 81)
+    synth_bank().cues().iter().filter(|cue| {
+        !cue.score.looping && (cue.id.get() <= 99 || cue.id.get() >= 244) && cue.id.get() < 256
+    })
 }
 
 fn loops() -> impl Iterator<Item = &'static AudioCue> {
@@ -258,11 +257,12 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    assert_eq!(bank.cues().len(), 878);
+    // 878 original cues + 20 new SFX cues (18 hero hurt voices + shield hit/break) * 21 volume steps.
+    assert_eq!(bank.cues().len(), 1298);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 878, "two cues share an id");
+    assert_eq!(ids.len(), 1298, "two cues share an id");
     for cue in bank.cues() {
         let score = &cue.score;
         assert!(score.ticks_per_second > 0 && score.length_ticks > 0);
@@ -356,7 +356,145 @@ fn effects_keep_headroom_and_layer_their_timbres() {
             cue.id
         );
     }
-    assert_eq!(count, 36);
+    assert_eq!(count, 56);
+}
+
+#[test]
+fn every_hero_has_a_distinct_audible_hurt_voice_and_shield_cues() {
+    use crate::data::CharacterId;
+    let mut ids = Vec::new();
+    let mut notes = Vec::new();
+    let hit = level(MELEE_HIT);
+    for ch in CharacterId::ALL {
+        let cue = hero_hurt_base(ch);
+        assert!(synth_bank().cue(cue).is_some(), "{ch:?} missing hurt cue");
+        assert!(
+            !ids.contains(&cue.get()),
+            "{ch:?} shares a hurt CueId with another hero"
+        );
+        ids.push(cue.get());
+        let line = notes_of(cue);
+        assert!(
+            !notes.contains(&line),
+            "{ch:?} shares identical hurt notes with another hero"
+        );
+        notes.push(line);
+        let lvl = level(cue);
+        assert!(
+            lvl > hit - 2.5,
+            "{ch:?} hurt voice at {lvl:.1} dBA is too quiet under a hit at {hit:.1}"
+        );
+        // Volume scaling must resolve inside the full bank for every hero voice.
+        let half = sfx::volume_variant(cue, 10);
+        assert!(synth_bank().cue(half).is_some());
+    }
+    assert_ne!(notes_of(SHIELD_HIT), notes_of(SHIELD_BREAK));
+    assert!(synth_bank().cue(SHIELD_HIT).is_some());
+    assert!(synth_bank().cue(SHIELD_BREAK).is_some());
+    assert_eq!(
+        player_hurt_cue(CharacterId::RubberDuck, true).get() % 256,
+        SHIELD_HIT.get()
+    );
+    assert_eq!(
+        player_hurt_cue(CharacterId::RubberDuck, false).get() % 256,
+        HURT_RUBBER_DUCK.get()
+    );
+}
+
+#[test]
+fn player_hurt_and_shield_cues_prioritize_front_of_queue() {
+    use crate::data::CharacterId;
+    use mirui::prelude::App;
+
+    let _clock = mock::install();
+    mock::set_ms(1_000);
+    set_volumes(100, 100);
+    let mut app = App::headless(400, 225);
+    let game = crate::install(&mut app);
+    game.update(|g| {
+        g.set_mode(crate::sim::RunMode::Classic);
+        g.selected_character = CharacterId::RubberDuck;
+        g.start_run();
+        g.skip_cine();
+        g.sim.weapons.clear();
+        g.sim.stats.values[crate::data::Stat::Dodge as usize] = 0;
+        g.sim.player.invuln = Fixed::ZERO;
+        g.sim.player.hp = Fixed::from_int(100);
+        g.sim.player.max_hp = Fixed::from_int(100);
+        g.sim.player.shield = Fixed::from_int(30);
+        g.sim.player.max_shield = Fixed::from_int(30);
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        g.sim.spawn_enemy(EnemyId::Chaser, px, py, false);
+        g.sim.enemies.last_mut().unwrap().state = crate::sim::AiState::Chase;
+        let _ = g.take_cues();
+        // Flood routine cues to verify hurt feedback never gets dropped by take(3).
+        for _ in 0..5 {
+            g.cues.push(RANGED_SHOT);
+        }
+    });
+    mock::advance_ms(20);
+    // Step model directly so cues remain inspectable before step_game drains them.
+    let mut cues = [None; CUE_SLOTS];
+    game.update(|g| {
+        g.tick(1_020);
+        cues = g.take_cues();
+    });
+    assert_eq!(
+        cues[0].map(|c| c.get() % 256),
+        Some(SHIELD_HIT.get()),
+        "shield-only hit should push SHIELD_HIT to front: {cues:?}"
+    );
+
+    // Next test: shield = 1 -> heavy hit shatters shield AND plays RubberDuck's hurt squeak!
+    game.update(|g| {
+        g.sim.enemies.clear();
+        g.sim.player.invuln = Fixed::ZERO;
+        g.sim.player.shield = Fixed::ONE;
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        g.sim.spawn_enemy(EnemyId::Tank, px, py, false);
+        g.sim.enemies.last_mut().unwrap().state = crate::sim::AiState::Chase;
+        for _ in 0..5 {
+            g.cues.push(RANGED_SHOT);
+        }
+    });
+    mock::advance_ms(20);
+    game.update(|g| {
+        g.tick(1_040);
+        cues = g.take_cues();
+    });
+    assert_eq!(
+        cues[0].map(|c| c.get() % 256),
+        Some(SHIELD_BREAK.get()),
+        "shield break should push SHIELD_BREAK to slot 0: {cues:?}"
+    );
+    assert_eq!(
+        cues[1].map(|c| c.get() % 256),
+        Some(HURT_RUBBER_DUCK.get()),
+        "overflow HP damage should push hero-specific HURT_RUBBER_DUCK right behind SHIELD_BREAK: {cues:?}"
+    );
+
+    // Finally drop shield to 0 and take a real HP hit -> RubberDuck's distinct hurt squeak!
+    game.update(|g| {
+        g.sim.enemies.clear();
+        g.sim.player.invuln = Fixed::ZERO;
+        g.sim.player.shield = Fixed::ZERO;
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        g.sim.spawn_enemy(EnemyId::Chaser, px, py, false);
+        g.sim.enemies.last_mut().unwrap().state = crate::sim::AiState::Chase;
+        for _ in 0..5 {
+            g.cues.push(RANGED_SHOT);
+        }
+    });
+    mock::advance_ms(20);
+    game.update(|g| {
+        g.tick(1_060);
+        cues = g.take_cues();
+    });
+    assert_eq!(
+        cues[0].map(|c| c.get() % 256),
+        Some(HURT_RUBBER_DUCK.get()),
+        "real HP hit should push hero-specific HURT_RUBBER_DUCK to front: {cues:?}"
+    );
 }
 
 #[test]
@@ -1999,7 +2137,7 @@ fn every_effect_has_a_quieter_copy_at_each_volume_step() {
             0
         );
     }
-    assert_eq!(checked, 36 * 20);
+    assert_eq!(checked, 56 * 20);
     // The achievement phrase, which loops, has its copies too.
     for step in 1..=sfx::VOLUME_STEPS {
         assert!(

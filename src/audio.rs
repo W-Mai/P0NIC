@@ -16,7 +16,7 @@ use mirui::audio::{AudioBank, AudioCue};
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 
-use crate::data::WAVE_COUNT;
+use crate::data::{CharacterId, WAVE_COUNT};
 use crate::model::{Cine, GameHandle, fixed};
 use crate::sim::SimEvent;
 
@@ -87,6 +87,30 @@ pub const PHASE_BEAT_3: CueId = CueId::new(78);
 pub const BOSS_DEATH_CINE: CueId = CueId::new(79);
 /// The same beat with every note louder, for playing under the music duck.
 pub const BOSS_DEATH_CINE_LOUD: CueId = CueId::new(81);
+
+/// Distinct per-hero player hurt voices (`82..=99`, one per `CharacterId`).
+pub const HURT_ALLROUNDER: CueId = CueId::new(82);
+pub const HURT_WARRIOR: CueId = CueId::new(83);
+pub const HURT_MAGE: CueId = CueId::new(84);
+pub const HURT_RANGER: CueId = CueId::new(85);
+pub const HURT_TANK: CueId = CueId::new(86);
+pub const HURT_ASSASSIN: CueId = CueId::new(87);
+pub const HURT_GUARDIAN: CueId = CueId::new(88);
+pub const HURT_HEALER: CueId = CueId::new(89);
+pub const HURT_ENGINEER: CueId = CueId::new(90);
+pub const HURT_HUNTER: CueId = CueId::new(91);
+pub const HURT_INTERN: CueId = CueId::new(92);
+pub const HURT_OVERTIME_MONK: CueId = CueId::new(93);
+pub const HURT_BURNOUT: CueId = CueId::new(94);
+pub const HURT_NIGHT_OWL: CueId = CueId::new(95);
+pub const HURT_RUBBER_DUCK: CueId = CueId::new(96);
+pub const HURT_STACK_FRAME: CueId = CueId::new(97);
+pub const HURT_NULL_POINTER: CueId = CueId::new(98);
+pub const HURT_GARBAGE_COLLECTOR: CueId = CueId::new(99);
+/// Blue Slack Shield absorbed a hit without touching real red HP.
+pub const SHIELD_HIT: CueId = CueId::new(244);
+/// Blue Slack Shield shattered under incoming damage.
+pub const SHIELD_BREAK: CueId = CueId::new(245);
 
 /// What a camera beat asks the music to do.
 // `Warn` is for the warning beat `Cine` does not have yet.
@@ -195,6 +219,51 @@ pub fn achievement_cue() -> CueId {
     cue
 }
 
+/// Base (unscaled) distinct hurt voice for `character`.
+pub const fn hero_hurt_base(character: CharacterId) -> CueId {
+    match character {
+        CharacterId::Allrounder => HURT_ALLROUNDER,
+        CharacterId::Warrior => HURT_WARRIOR,
+        CharacterId::Mage => HURT_MAGE,
+        CharacterId::Ranger => HURT_RANGER,
+        CharacterId::Tank => HURT_TANK,
+        CharacterId::Assassin => HURT_ASSASSIN,
+        CharacterId::Guardian => HURT_GUARDIAN,
+        CharacterId::Healer => HURT_HEALER,
+        CharacterId::Engineer => HURT_ENGINEER,
+        CharacterId::Hunter => HURT_HUNTER,
+        CharacterId::Intern => HURT_INTERN,
+        CharacterId::OvertimeMonk => HURT_OVERTIME_MONK,
+        CharacterId::Burnout => HURT_BURNOUT,
+        CharacterId::NightOwl => HURT_NIGHT_OWL,
+        CharacterId::RubberDuck => HURT_RUBBER_DUCK,
+        CharacterId::StackFrame => HURT_STACK_FRAME,
+        CharacterId::NullPointer => HURT_NULL_POINTER,
+        CharacterId::GarbageCollector => HURT_GARBAGE_COLLECTOR,
+    }
+}
+
+/// Volume-scaled player hurt cue: crisp blue-shield deflect when `shield_only`
+/// is true, otherwise the active hero's distinct voice.
+pub fn player_hurt_cue(character: CharacterId, shield_only: bool) -> CueId {
+    if shield_only {
+        scaled(SHIELD_HIT)
+    } else {
+        scaled(hero_hurt_base(character))
+    }
+}
+
+/// Volume-scaled shield shatter cue.
+pub fn shield_break_cue() -> CueId {
+    scaled(SHIELD_BREAK)
+}
+
+/// Public volume-scaled lookup for gameplay feedback cues queued directly by
+/// the model (e.g. merges, crate reveals, elemental reactions).
+pub fn scaled_sfx(cue: CueId) -> CueId {
+    scaled(cue)
+}
+
 /// `cue_for` at an explicit time, for the throttled cues.
 fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
     Some(match event {
@@ -231,7 +300,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::ActiveUsed { .. } | SimEvent::MacroUsed { .. } => SHOP_BUY,
         SimEvent::MiddlewareInstalled { .. } => SHOP_BUY,
         SimEvent::RingSwapped { .. } => UI_MOVE,
-        SimEvent::ShieldBroken { .. } => PLAYER_HURT,
+        SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
         SimEvent::BlackHoleBurst { .. } => CRIT,
         SimEvent::BossStaggered { .. } => LEVEL_UP,
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
@@ -280,7 +349,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 60..=81) {
+    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=245) {
         return cue;
     }
     match sfx_step() {

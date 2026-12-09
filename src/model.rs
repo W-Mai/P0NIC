@@ -873,6 +873,7 @@ impl Game {
             self.sim.cinematic = self.blocks_sim_cine();
             self.sync_cine_camera();
 
+            let prev_real_hp_lost = self.sim.player.real_hp_lost_wave;
             if self.sim.phase == Phase::Arena {
                 let turn = self.input.turn_input_fixed();
                 if !turn.is_zero() {
@@ -924,13 +925,18 @@ impl Game {
             let mut trig_phase: Option<(EnemyId, u8)> = None;
             let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
             let mut items_dirty = false;
+            let mut player_hit = false;
+            let mut shield_broke = false;
             let mut regular_cues = [None; CUE_SLOTS];
             let mut regular_n = 0usize;
             for event in self.sim.drain_events() {
                 self.fx.ingest(&event);
                 let suppress_plain = matches!(
                     event,
-                    SimEvent::BossSpawned { .. } | SimEvent::EnemyKilled { boss: true, .. }
+                    SimEvent::BossSpawned { .. }
+                        | SimEvent::EnemyKilled { boss: true, .. }
+                        | SimEvent::PlayerHit { .. }
+                        | SimEvent::ShieldBroken { .. }
                 );
                 if !suppress_plain
                     && let Some(cue) = crate::audio::cue_for(&event)
@@ -940,6 +946,15 @@ impl Game {
                     regular_n += 1;
                 }
                 match event {
+                    SimEvent::PlayerHit { .. } => player_hit = true,
+                    SimEvent::ShieldBroken { .. } => shield_broke = true,
+                    SimEvent::WeaponMerged { .. } | SimEvent::CrateOpened { .. } => {
+                        if regular_n < CUE_SLOTS {
+                            regular_cues[regular_n] =
+                                Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
+                            regular_n += 1;
+                        }
+                    }
                     SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
                     SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
                     SimEvent::EnemyKilled {
@@ -1004,6 +1019,23 @@ impl Game {
             }
             for cue in regular_cues.into_iter().take(regular_n).flatten() {
                 self.cues.push(cue);
+            }
+            // High-priority hero hurt & shield-break feedback: always placed at
+            // the front of the cue queue so the 3-cue per-frame budget never
+            // swallows player damage feedback behind routine gunfire/pickups.
+            if player_hit || shield_broke {
+                let hp_damaged = self.sim.player.real_hp_lost_wave > prev_real_hp_lost;
+                let hero = self.sim.config.character;
+                if shield_broke {
+                    if hp_damaged {
+                        self.cues
+                            .push_front(crate::audio::player_hurt_cue(hero, false));
+                    }
+                    self.cues.push_front(crate::audio::shield_break_cue());
+                } else {
+                    self.cues
+                        .push_front(crate::audio::player_hurt_cue(hero, !hp_damaged));
+                }
             }
             // Re-sync immediately so the newly started cinematic takes effect
             // on the very same frame (zero 1-frame camera/sim lag).
