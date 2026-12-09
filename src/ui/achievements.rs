@@ -390,7 +390,7 @@ fn banner_pad(width: Fixed) -> Padding {
 pub fn achievements(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && meta_ui().get().achievements },
+            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && meta_ui().get().achievements && !meta_ui().get().records },
             width: Dimension::FULL,
             height: Dimension::FULL
         ) {
@@ -571,7 +571,7 @@ fn achievements_body_compact(game: model!(Game)) -> Entity {
 /// the achievement list rather than a collection tab.
 fn achievements_live(game: &Game) -> bool {
     let state = meta_ui().get();
-    game.screen == Screen::Title && state.open && state.achievements
+    game.screen == Screen::Title && state.open && state.achievements && !state.records
 }
 
 /// One achievement on a desktop viewport: reached ones wear the selected card,

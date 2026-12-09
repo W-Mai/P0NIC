@@ -1,312 +1,266 @@
-//! Title-screen voxel stage: the whole cast stands around the title panel.
+//! Title-screen interactive 3D voxel showcase stage + collection card stages.
 //!
-//! Ten heroes crowd the ground either side of the panel, four enemies prowl
-//! the far ground behind it and the six meme mobs mill about in front of and
-//! beside the heroes. Every one of them breathes, turns to the pointer
-//! and hops when the logo is kicked, while a slow camera sway keeps the ground
-//! moving. The members only exist while the title screen is up, so any other
-//! screen pays nothing for the stage.
+//! On the redesigned asymmetric Title screen, the entire 3D cast lives cleanly
+//! inside the open right-hand 62% showcase zone — zero overlap with the left
+//! vertical menu or the top-right profile/language strip:
+//! - Slot 0: the player's currently/last-selected Hero (1.38× scale) elevated
+//!   on a mode-lit pixel turntable pedestal, spin-draggable 360°.
+//! - Slot 1: a mode-aware looming Boss in the background (`Legacy Monolith` in
+//!   Tower of Crunch, `Tyrant` in Classic 20-Wave).
+//! - Slots 2..7: the 6 iconic meme companions arranged in a spacious horseshoe.
+//! - Slot 8: the selected starting Weapon floating beside the Hero pedestal.
 //!
-//! The cast is authored against a fixed world width ([`WORLD_WIDTH`]) and the
-//! camera scale adapts to the viewport, so the layout holds from the 400x225
-//! headless size up to a desktop window; a compact viewport drops the slots
-//! that would not fit.
+//! Clicking any cast member triggers an individual hop, UI chime, and a pixel
+//! speech bubble projected cleanly above their head.
 
 use core::cell::RefCell;
 
+use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::PointerCursor;
 use mirui::prelude::*;
+use mirui::render::command::DrawCommand;
 use mirui::ui::{ComputedRect, IgnoreHitTest};
 use mirui_sprite_stack::{
-    Camera, Geometry, Pose, SampledVisual, StackStage, StackStageCommands, StackStageHandle,
-    StackViewport, StackVisual,
+    Camera, Pose, SampledVisual, StackStage, StackStageCommands, StackStageHandle, StackViewport,
+    StackVisual,
 };
 
-use crate::data::{CharacterId, EnemyId};
+use crate::audio;
+use crate::data::EnemyId;
+use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
+use crate::sim::{BossRole, RunMode};
 use crate::ui::achievements;
 use crate::ui::codex::{self, meta_ui};
+use crate::ui::settings::settings_ui;
 use crate::ui::widgets::is_compact;
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::arena::stage::facing_yaw;
-use crate::view::models::{self, EntryKind, ModelKind, entry_prop, unknown_prop, visual};
+use crate::view::models::{self, EntryKind, entry_prop, unknown_prop, visual};
 
 /// Stage members the title cast may hold at once.
-const STAGE_CAPACITY: usize = 24;
-/// Slots in [`SLOTS`].
-const SLOT_COUNT: usize = 20;
-/// World width the camera frames. The layout is authored against it and the
-/// camera scale is derived from it, so the cast keeps its place at any size.
-const WORLD_WIDTH: i32 = 356;
-/// Depth the layout is authored against, in world units either side of the
-/// camera: a viewport that shows less squeezes the far rows in.
-const LAYOUT_DEPTH: i32 = 189;
-/// Camera tilt: low enough that the cast reads as standing on the ground.
-const PITCH_DEG: i32 = 32;
-/// Camera sway amplitude and period: a slow drift, never a swing. A compact
-/// viewport halves it, because the cast stands much closer to the panel there.
-const SWAY_DEG: i32 = 8;
-const SWAY_COMPACT_DEG: i32 = 4;
-const SWAY_PERIOD_MS: u64 = 10_000;
-/// The stage's clock grid. The viewport re-rasterises the whole cast whenever
-/// the camera or any member's pose changes, so the cast only moves on this
-/// grid: between ticks nothing changes and the viewport reuses its cached
-/// frame. Everything on stage is slow — sway, breathing, patrol — so a coarse
-/// tick reads the same, and it halves the stage's cost per frame.
+const STAGE_CAPACITY: usize = 16;
+/// Curated slots in [`SLOTS`]: Hero, Boss, 6 Meme companions, floating Weapon.
+const SLOT_COUNT: usize = 9;
+const SLOT_HERO: usize = 0;
+const SLOT_BOSS: usize = 1;
+const SLOT_WEAPON: usize = 8;
+
+/// World width the camera frames.
+const WORLD_WIDTH: i32 = 348;
+/// Depth the layout is authored against, in world units either side of the camera.
+const LAYOUT_DEPTH: i32 = 176;
+/// Low heroic tilt so the cast reads as standing on a 3D studio floor.
+const PITCH_DEG: i32 = 30;
+/// Gentle ambient camera sway.
+const SWAY_DEG: i32 = 5;
+const SWAY_COMPACT_DEG: i32 = 3;
+const SWAY_PERIOD_MS: u64 = 11_000;
+/// Coarse tick grid for the title stage (saves CPU while staying smooth).
 const STAGE_TICK_MS: u64 = 33;
 
-/// Snap a clock reading to the stage's tick grid.
+#[inline]
 fn stage_tick(clock_ms: u64) -> u64 {
     clock_ms / STAGE_TICK_MS * STAGE_TICK_MS
 }
 
-/// Idle breathing: one vertical cycle per period.
 const BREATH_PERIOD_MS: u64 = 2_600;
-/// Enemy patrol: one pass across the far ground per period.
-const WANDER_PERIOD_MS: u64 = 7_400;
-/// Logo kick: one hop, then a small settle. Each slot lags the last a little.
-const HOP_MS: u64 = 420;
-const SETTLE_MS: u64 = 260;
-const HOP_HEIGHT: i32 = 13;
-const HOP_STAGGER_MS: u64 = 18;
-/// How close the pointer has to come before a skittish enemy backs off, and
-/// how far it backs off.
-const RECOIL_REACH: i32 = 72;
-const RECOIL_PUSH: i32 = 14;
-/// Turning toward the pointer: time constant and top rate, per millisecond.
+const WANDER_PERIOD_MS: u64 = 7_600;
+const HOP_MS: u64 = 400;
+const SETTLE_MS: u64 = 240;
+const HOP_HEIGHT: i32 = 14;
+const HOP_STAGGER_MS: u64 = 20;
+const RECOIL_REACH: i32 = 64;
+const RECOIL_PUSH: i32 = 12;
 const TURN_TAU_MS: i32 = 140;
 const TURN_RATE: i32 = 6;
-/// Ground shadows: a wide soft disc under each member.
-const SHADOW_SOFT: Color = Color::rgba(8, 6, 14, 46);
+const SHADOW_SOFT: Color = Color::rgba(4, 3, 12, 82);
+const CLICK_BUBBLE_MS: u64 = 4_200;
 
-/// One cast member: what it is and where it stands.
-struct Slot {
-    kind: ModelKind,
-    /// Ground position in the wide layout, in world units (x right, z away).
-    wide: [i32; 2],
-    /// Ground position on a compact viewport, or `None` when the slot is
-    /// dropped there to keep the cast clear of the panel.
-    compact: Option<[i32; 2]>,
-    /// Breathing and patrol phase, in milliseconds.
-    phase_ms: i32,
-    /// Patrol amplitude along x, in world units; zero stands still.
-    wander: i32,
-    /// Whether a nearby pointer makes it back away.
-    skittish: bool,
+/// Reactive speech-bubble state projected from the live 3D stage to the Title UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct StageBubble {
+    pub visible: bool,
+    pub slot: u8,
+    pub x: i32,
+    pub y: i32,
+    pub tower_mode: bool,
 }
 
-/// The cast: five heroes either side of the panel, four enemies behind it.
+thread_local! {
+    static STAGE_BUBBLE: Signal<StageBubble> = Signal::new(StageBubble::default());
+}
+
+/// Shared reactive handle for the Title stage speech bubble.
+pub fn stage_bubble() -> Signal<StageBubble> {
+    STAGE_BUBBLE.with(|s| s.clone())
+}
+
+/// Witty bilingual banter line spoken by one stage cast slot.
+pub fn slot_banter(slot: u8, tower_mode: bool) -> Phrase {
+    match slot {
+        0 => i18n::BANTER_HERO,
+        1 => {
+            if tower_mode {
+                i18n::BANTER_BOSS_TOWER
+            } else {
+                i18n::BANTER_BOSS_CLASSIC
+            }
+        }
+        2 => i18n::BANTER_HAKIMI,
+        3 => i18n::BANTER_MAO_DIE,
+        4 => i18n::BANTER_CAPYBARA,
+        5 => i18n::BANTER_MILK_FROG,
+        6 => i18n::BANTER_MALOU,
+        7 => i18n::BANTER_MAMBO,
+        _ => i18n::BANTER_HERO,
+    }
+}
+
+/// What kind of showcase actor occupies a slot.
+#[derive(Clone, Copy)]
+enum SlotRole {
+    SelectedHero,
+    ModeBoss,
+    Companion(EnemyId),
+    SelectedWeapon,
+}
+
+struct Slot {
+    role: SlotRole,
+    /// Ground position in the wide right-side showcase (x right, z away from camera).
+    wide: [i32; 2],
+    /// Ground position on compact viewports (`None` hides the slot there).
+    compact: Option<[i32; 2]>,
+    phase_ms: i32,
+    wander: i32,
+    skittish: bool,
+    zoom_pct: i32,
+    base_lift: i32,
+}
+
+/// Curated 9-slot showcase layout centred strictly inside the right 62% safe zone.
 const SLOTS: [Slot; SLOT_COUNT] = [
+    // 0: Center-stage Hero on the glowing spotlight pedestal.
     Slot {
-        kind: ModelKind::Player(CharacterId::Allrounder),
-        wide: [-160, -34],
-        compact: Some([-106, -110]),
+        role: SlotRole::SelectedHero,
+        wide: [0, -14],
+        compact: Some([0, -10]),
         phase_ms: 0,
         wander: 0,
         skittish: false,
+        zoom_pct: 136,
+        base_lift: 6,
     },
+    // 1: Looming mode-aware Boss in the back center (clear below top-right bar).
     Slot {
-        kind: ModelKind::Player(CharacterId::Mage),
-        wide: [-130, -34],
-        compact: Some([-72, -110]),
-        phase_ms: 410,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Ranger),
-        wide: [-100, -34],
+        role: SlotRole::ModeBoss,
+        wide: [6, 86],
         compact: None,
-        phase_ms: 830,
-        wander: 0,
+        phase_ms: 820,
+        wander: 6,
         skittish: false,
+        zoom_pct: 96,
+        base_lift: 0,
     },
+    // 2: Hakimi (front-left flank).
     Slot {
-        kind: ModelKind::Player(CharacterId::Tank),
-        wide: [-145, 34],
+        role: SlotRole::Companion(EnemyId::Hakimi),
+        wide: [-74, -44],
         compact: None,
-        phase_ms: 1_240,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Healer),
-        wide: [-115, 34],
-        compact: None,
-        phase_ms: 1_650,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Warrior),
-        wide: [100, -34],
-        compact: Some([72, -110]),
-        phase_ms: 260,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Assassin),
-        wide: [130, -34],
-        compact: Some([106, -110]),
-        phase_ms: 690,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Hunter),
-        wide: [160, -34],
-        compact: None,
-        phase_ms: 1_100,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Guardian),
-        wide: [115, 34],
-        compact: None,
-        phase_ms: 1_520,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Player(CharacterId::Engineer),
-        wide: [145, 34],
-        compact: None,
-        phase_ms: 1_930,
-        wander: 0,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::Chaser),
-        wide: [-118, 118],
-        compact: Some([-140, -110]),
-        phase_ms: 300,
-        wander: 22,
-        skittish: true,
-    },
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::Wraith),
-        wide: [-38, 132],
-        compact: Some([140, -110]),
-        phase_ms: 1_700,
-        wander: 30,
-        skittish: true,
-    },
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::Exploder),
-        wide: [36, 132],
-        compact: None,
-        phase_ms: 2_400,
-        wander: 26,
-        skittish: true,
-    },
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::Tyrant),
-        wide: [122, 116],
-        compact: None,
-        phase_ms: 900,
-        wander: 8,
-        skittish: false,
-    },
-    // The meme crew: scattered around the heroes and in front of the panel,
-    // each with its own patrol so they read as a crowd, not a lineup.
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::Hakimi),
-        wide: [-96, -70],
-        compact: Some([-40, -110]),
         phase_ms: 210,
-        wander: 12,
+        wander: 8,
         skittish: true,
+        zoom_pct: 96,
+        base_lift: 0,
     },
+    // 3: MaoDie (front-right flank).
     Slot {
-        kind: ModelKind::Enemy(EnemyId::MaoDie),
-        wide: [96, -70],
-        compact: Some([40, -110]),
-        phase_ms: 640,
-        wander: 10,
-        skittish: false,
-    },
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::MilkFrog),
-        wide: [-120, 6],
-        compact: Some([0, -110]),
-        phase_ms: 1_050,
-        wander: 16,
-        skittish: true,
-    },
-    Slot {
-        kind: ModelKind::Enemy(EnemyId::Capybara),
-        wide: [120, 6],
+        role: SlotRole::Companion(EnemyId::MaoDie),
+        wide: [74, -38],
         compact: None,
-        phase_ms: 1_480,
-        wander: 5,
+        phase_ms: 640,
+        wander: 7,
         skittish: false,
+        zoom_pct: 96,
+        base_lift: 0,
     },
+    // 4: Capybara (mid-right).
     Slot {
-        kind: ModelKind::Enemy(EnemyId::Malou),
-        wide: [-60, -110],
+        role: SlotRole::Companion(EnemyId::Capybara),
+        wide: [76, 26],
+        compact: Some([36, 30]),
+        phase_ms: 1_480,
+        wander: 4,
+        skittish: false,
+        zoom_pct: 96,
+        base_lift: 0,
+    },
+    // 5: MilkFrog (mid-left).
+    Slot {
+        role: SlotRole::Companion(EnemyId::MilkFrog),
+        wide: [-74, 24],
+        compact: None,
+        phase_ms: 1_050,
+        wander: 9,
+        skittish: true,
+        zoom_pct: 96,
+        base_lift: 0,
+    },
+    // 6: Malou (foreground left).
+    Slot {
+        role: SlotRole::Companion(EnemyId::Malou),
+        wide: [-44, -76],
         compact: None,
         phase_ms: 1_890,
-        wander: 22,
+        wander: 10,
         skittish: true,
+        zoom_pct: 92,
+        base_lift: 0,
     },
+    // 7: Mambo (foreground right).
     Slot {
-        kind: ModelKind::Enemy(EnemyId::Mambo),
-        wide: [60, -110],
+        role: SlotRole::Companion(EnemyId::Mambo),
+        wide: [46, -74],
         compact: None,
         phase_ms: 2_320,
-        wander: 18,
+        wander: 9,
         skittish: false,
+        zoom_pct: 92,
+        base_lift: 0,
+    },
+    // 8: Floating selected starting Weapon hovering beside the Hero pedestal.
+    Slot {
+        role: SlotRole::SelectedWeapon,
+        wide: [24, -20],
+        compact: Some([22, -16]),
+        phase_ms: 520,
+        wander: 0,
+        skittish: false,
+        zoom_pct: 112,
+        base_lift: 14,
     },
 ];
 
-/// Where the cast stands once the records panel joins the page: four heroes
-/// and all six memes in the free bands beside and above the panels, so nothing
-/// hides behind the records. `None` drops the slot while records are up.
-const RECORDS_HOMES: [Option<[i32; 2]>; SLOT_COUNT] = [
-    Some([-150, -10]), // Allrounder
-    Some([-120, 45]),  // Mage
-    None,              // Ranger
-    None,              // Tank
-    None,              // Healer
-    Some([150, -10]),  // Warrior
-    Some([120, 45]),   // Assassin
-    None,              // Hunter
-    None,              // Guardian
-    None,              // Engineer
-    None,              // Chaser
-    None,              // Wraith
-    None,              // Exploder
-    None,              // Tyrant
-    Some([-95, -45]),  // Hakimi
-    Some([95, -45]),   // MaoDie
-    Some([-150, 60]),  // MilkFrog
-    Some([160, 60]),   // Capybara
-    Some([-110, 80]),  // Malou
-    Some([110, 80]),   // Mambo
-];
-
-/// Everything the stage draws from: the camera, the layout in use and the eased
-/// per-slot state. Written once per tick by [`reconcile`] and read by the member
-/// visuals and the shadow view, so both always agree.
 struct Cast {
     camera: Camera,
-    /// Widget pixels per frame pixel, used to turn the pointer back into world
-    /// units and to size the ground shadows.
     frame_scale: Fixed,
-    /// How much of the layout's depth the viewport can show, at most one.
     depth_fit: Fixed,
     compact: bool,
-    records: bool,
-    /// Slots currently on stage.
     live: [bool; SLOT_COUNT],
-    /// Eased facing per slot, in sim radians (0 = +x, 90 degrees = +z).
     facing: [Fixed; SLOT_COUNT],
-    /// Eased back-off per slot, in world units.
     recoil: [[Fixed; 2]; SLOT_COUNT],
+    slot_hop_ms: [u64; SLOT_COUNT],
     last_ms: u64,
+    // Interactive stage pointer state (click banter + hero 360° drag spin).
+    prev_down: bool,
+    dragging_hero: bool,
+    drag_start: [Fixed; 2],
+    drag_last_x: Fixed,
+    drag_moved: bool,
+    pinned_bubble_slot: Option<u8>,
+    pinned_bubble_ms: u64,
 }
 
 impl Cast {
@@ -323,16 +277,21 @@ impl Cast {
             frame_scale: Fixed::ONE,
             depth_fit: Fixed::ONE,
             compact: false,
-            records: false,
             live: [false; SLOT_COUNT],
             facing: [Fixed::ZERO; SLOT_COUNT],
             recoil: [[Fixed::ZERO; 2]; SLOT_COUNT],
+            slot_hop_ms: [0; SLOT_COUNT],
             last_ms: 0,
+            prev_down: false,
+            dragging_hero: false,
+            drag_start: [Fixed::ZERO; 2],
+            drag_last_x: Fixed::ZERO,
+            drag_moved: false,
+            pinned_bubble_slot: None,
+            pinned_bubble_ms: 0,
         }
     }
 
-    /// Advance the eased state one tick and return the slots that should be on
-    /// stage.
     fn step(
         &mut self,
         clock_ms: u64,
@@ -340,7 +299,6 @@ impl Cast {
         pointer: [Fixed; 2],
         present: bool,
         on_title: bool,
-        records: bool,
     ) -> [bool; SLOT_COUNT] {
         let clock_ms = stage_tick(clock_ms);
         let dt = clock_ms.saturating_sub(self.last_ms).min(64) as i32;
@@ -348,9 +306,6 @@ impl Cast {
         let (width, height, frame_scale) = frame_of(rect);
         self.frame_scale = frame_scale;
         self.compact = is_compact(rect.w);
-        self.records = records;
-        // The integer-resolution frame may be larger than the surface, so the
-        // camera frames the part of it that can actually be seen.
         let visible = (
             width.min(rect.w / frame_scale),
             height.min(rect.h / frame_scale),
@@ -364,7 +319,7 @@ impl Cast {
         let mut desired = [false; SLOT_COUNT];
         for slot in 0..SLOT_COUNT {
             let spec = &SLOTS[slot];
-            let [x, z] = ground_of(slot, clock_ms, self.compact, self.depth_fit, records);
+            let [x, z] = ground_of(slot, clock_ms, self.compact, self.depth_fit);
             let (x, z) = (x + self.recoil[slot][0], z + self.recoil[slot][1]);
             let target = match ground {
                 Some(point) if point[0] != x || point[1] != z => {
@@ -377,9 +332,7 @@ impl Cast {
             let step = (delta * Fixed::from_ratio(dt, TURN_TAU_MS)).clamp(-top, top);
             self.facing[slot] = wrap_pi(self.facing[slot] + step);
             self.recoil[slot] = recoil_target(spec, self.recoil[slot], ground, x, z, dt);
-            desired[slot] = on_title
-                && (!self.compact || spec.compact.is_some())
-                && (!records || RECORDS_HOMES[slot].is_some());
+            desired[slot] = on_title && (!self.compact || spec.compact.is_some());
         }
         self.live = desired;
         desired
@@ -391,32 +344,25 @@ thread_local! {
     static STAGE: RefCell<Option<StackStageHandle>> = const { RefCell::new(None) };
 }
 
-/// Register the title stage: its own `StackStage`, the shadow view and the
-/// system that keeps the cast in step with the title screen.
-///
-/// Without this the stage still composes — it simply has no members.
+/// Register the title stage: its own `StackStage`, the floor/shadow view and
+/// the system that keeps the cast & interactive speech bubbles in step.
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandle) {
     let stage = app.add_model(StackStage::bounded(STAGE_CAPACITY)).finish();
     STAGE.with(|slot| *slot.borrow_mut() = Some(stage));
     app.with_widget(paint_shadows::view());
     app.add_system(reconcile::system(game.clone()));
-    // One one-member stage per card slot, made once: a card re-rasterises only
-    // its own model, and a page turn swaps members instead of rebuilding them.
     let mut stages = Vec::with_capacity(CARD_SLOTS);
     for _ in 0..CARD_SLOTS {
         stages.push(Some(app.add_model(StackStage::bounded(1)).finish()));
     }
     CARD_STAGES.with(|slots| *slots.borrow_mut() = stages);
     app.with_widget(paint_card_glow::view());
-    // The arena's off-screen boss arrow lives with the plate it serves; its
-    // view registers here because this is the one install the app calls.
     app.with_widget(crate::ui::arena::paint_boss_arrow::view());
     app.add_system(reconcile_cards::system(game.clone()));
 }
 
-/// The title screen's voxel stage: ground shadows, then the voxel cast over
-/// them. Transparent, so the title backdrop shows through, and it never takes
-/// input.
+/// The title screen's voxel stage: grounded 3D perspective studio floor,
+/// spotlight pedestal, shadows, and the curated cast over them.
 #[compose]
 pub fn menu_stage(game: model!(Game)) -> Entity {
     ui! {
@@ -426,7 +372,7 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${ game.screen() == Screen::Title }
+            visible: ${ game.screen() == Screen::Title && !meta_ui().get().open }
         ) [IgnoreHitTest] {
             View (
                 position: Position::Absolute,
@@ -451,18 +397,17 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
     }
 }
 
-/// Marks a stage member and the slot it plays.
 #[component]
 struct MenuMember {
     slot: u8,
 }
 
-/// Keeps the cast in step with the title screen: eases every facing, decides
-/// which slots belong on stage and spawns or despawns to match. Nothing is
-/// allocated once the set has settled.
+/// Keeps the cast in step with the title screen and handles right-stage clicks
+/// (speech bubbles + hop) and 360° horizontal hero dragging.
 #[system(order = Normal)]
 fn reconcile(
     game: model!(Game),
+    cursor: res!(PointerCursor),
     views: query!(MenuShadows, ComputedRect),
     members: query!(Entity, MenuMember, StackVisual),
     commands: commands!(),
@@ -471,19 +416,153 @@ fn reconcile(
         return;
     };
     let rect = computed.0;
-    let (clock_ms, on_title, pointer, present, records) = game.read(|state| {
+    let overlay_open = meta_ui().get().open || settings_ui().get().open;
+    let (clock_ms, on_title, pointer, present, tower_mode) = game.read(|state| {
         (
             state.clock_ms,
-            state.screen == Screen::Title,
+            state.screen == Screen::Title && !overlay_open,
             state.input.pointer,
             state.input.pointer_present,
-            state.save.runs() > 0,
+            state.selected_mode == RunMode::Tower,
         )
     });
+    let mut clicked_slot: Option<usize> = None;
+    let mut yaw_delta = Fixed::ZERO;
+    let mut next_bubble = StageBubble::default();
+
     let desired = CAST.with(|cast| {
-        cast.borrow_mut()
-            .step(clock_ms, rect, pointer, present, on_title, records)
+        let mut c = cast.borrow_mut();
+        let desired = c.step(clock_ms, rect, pointer, present, on_title);
+
+        if on_title && !c.compact && rect.w > Fixed::from_int(600) {
+            // Right 62% showcase hit zone (clear of the left menu & top-right bar).
+            let safe_left = rect.x + Fixed::from_int(448);
+            let safe_top = rect.y + Fixed::from_int(62);
+            let safe_bottom = rect.y + rect.h - Fixed::from_int(44);
+            let in_stage = cursor.present
+                && cursor.x >= safe_left
+                && cursor.y >= safe_top
+                && cursor.y <= safe_bottom;
+            let down = cursor.down;
+
+            if down && !c.prev_down && in_stage {
+                // Check distance to hero pedestal first for 360° spin drag.
+                let [hx, hz] = ground_of(SLOT_HERO, stage_tick(clock_ms), c.compact, c.depth_fit);
+                let hero_pt = project_title(c.camera, rect, [hx, Fixed::from_int(18), hz]);
+                let near_hero = hero_pt.is_some_and(|p| {
+                    let dx = cursor.x - p.x;
+                    let dy = cursor.y - p.y;
+                    dx * dx + dy * dy <= Fixed::from_int(74 * 74)
+                });
+                if near_hero {
+                    c.dragging_hero = true;
+                    c.drag_start = [cursor.x, cursor.y];
+                    c.drag_last_x = cursor.x;
+                    c.drag_moved = false;
+                } else {
+                    // Find closest cast member within 58px for instant banter hop!
+                    let mut best: Option<(usize, Fixed)> = None;
+                    for (slot, &wanted) in desired.iter().enumerate().take(SLOT_WEAPON).skip(1) {
+                        if !wanted {
+                            continue;
+                        }
+                        let [sx, sz] =
+                            ground_of(slot, stage_tick(clock_ms), c.compact, c.depth_fit);
+                        if let Some(p) =
+                            project_title(c.camera, rect, [sx, Fixed::from_int(12), sz])
+                        {
+                            let dx = cursor.x - p.x;
+                            let dy = cursor.y - p.y;
+                            let d2 = dx * dx + dy * dy;
+                            if d2 <= Fixed::from_int(58 * 58)
+                                && best.is_none_or(|(_, bd2)| d2 < bd2)
+                            {
+                                best = Some((slot, d2));
+                            }
+                        }
+                    }
+                    if let Some((hit, _)) = best {
+                        c.slot_hop_ms[hit] = clock_ms;
+                        c.pinned_bubble_slot = Some(hit as u8);
+                        c.pinned_bubble_ms = clock_ms;
+                        clicked_slot = Some(hit);
+                    }
+                }
+            } else if down && c.dragging_hero {
+                let dx = cursor.x - c.drag_last_x;
+                c.drag_last_x = cursor.x;
+                if (cursor.x - c.drag_start[0]).abs() > Fixed::from_int(6) {
+                    c.drag_moved = true;
+                }
+                if c.drag_moved && !dx.is_zero() {
+                    yaw_delta = dx * Fixed::from_ratio(75, 100);
+                }
+            } else if !down && c.prev_down && c.dragging_hero {
+                if !c.drag_moved {
+                    c.slot_hop_ms[SLOT_HERO] = clock_ms;
+                    c.pinned_bubble_slot = Some(SLOT_HERO as u8);
+                    c.pinned_bubble_ms = clock_ms;
+                    clicked_slot = Some(SLOT_HERO);
+                }
+                c.dragging_hero = false;
+            }
+            c.prev_down = down;
+
+            // Resolve active speech bubble (pinned click banter or gentle idle banter).
+            let active_slot = if let Some(s) = c.pinned_bubble_slot
+                && clock_ms.saturating_sub(c.pinned_bubble_ms) < CLICK_BUBBLE_MS
+            {
+                Some(usize::from(s))
+            } else {
+                c.pinned_bubble_slot = None;
+                // Gentle idle ambient banter among the 6 meme companions.
+                let cycle_ms = clock_ms % 5_600;
+                if clock_ms > 900 && cycle_ms < 3_800 {
+                    let who = 2 + ((clock_ms / 5_600) as usize % 6);
+                    desired.get(who).copied().unwrap_or(false).then_some(who)
+                } else {
+                    None
+                }
+            };
+
+            if let Some(slot) = active_slot {
+                let [sx, sz] = ground_of(slot, stage_tick(clock_ms), c.compact, c.depth_fit);
+                let head_y = if slot == SLOT_HERO {
+                    Fixed::from_int(44)
+                } else if slot == SLOT_BOSS {
+                    Fixed::from_int(46)
+                } else {
+                    Fixed::from_int(28)
+                };
+                if let Some(pt) = project_title(c.camera, rect, [sx, head_y, sz]) {
+                    let bx = (pt.x.to_int() - 88).clamp(460, (rect.w.to_int() - 216).max(460));
+                    let by = (pt.y.to_int() - 36).clamp(68, (rect.h.to_int() - 104).max(68));
+                    next_bubble = StageBubble {
+                        visible: true,
+                        slot: slot as u8,
+                        x: bx,
+                        y: by,
+                        tower_mode,
+                    };
+                }
+            }
+        } else {
+            c.prev_down = false;
+            c.dragging_hero = false;
+        }
+        desired
     });
+
+    if !yaw_delta.is_zero() {
+        game.add_title_showcase_yaw(yaw_delta);
+    }
+    if clicked_slot.is_some() {
+        audio::queue_ui(game, audio::UI_MOVE);
+    }
+    if STAGE_BUBBLE.with(|s| s.get_untracked() != next_bubble) {
+        STAGE_BUBBLE.with(|s| s.set(next_bubble));
+    }
+
     let mut mounted = 0u32;
     for (entity, member, _) in members {
         let slot = usize::from(member.slot);
@@ -507,7 +586,8 @@ fn reconcile(
     }
 }
 
-/// Soft ground shadows, painted under the stage.
+/// Grounded 3D studio floor, spotlight pedestal, drifting pixel motes, and cast
+/// shadows painted cleanly underneath the `StackViewport`.
 #[component]
 pub struct MenuShadows {
     pub game: model!(Game),
@@ -516,43 +596,264 @@ pub struct MenuShadows {
 #[view(component = MenuShadows, invalidation = Visual)]
 pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint!()) {
     let rect = paint.rect();
-    let (camera, frame_scale, depth_fit, compact, records, live) = CAST.with(|cast| {
+    let transform = paint.transform();
+    let (camera, frame_scale, depth_fit, compact, live, slot_hops) = CAST.with(|cast| {
         let cast = cast.borrow();
         (
             cast.camera,
             cast.frame_scale,
             cast.depth_fit,
             cast.compact,
-            cast.records,
             cast.live,
+            cast.slot_hop_ms,
         )
     });
     let px_per_unit = camera.scale * frame_scale;
     let squash = Fixed::sin_deg(camera.pitch);
     let clock_ms = stage_tick(game.clock_ms);
-    let mut painter = ArenaPainter::new(paint);
-    for slot in 0..SLOT_COUNT {
-        if !live[slot] {
-            continue;
+    let tower = game.selected_mode == RunMode::Tower;
+    let tainted = game.selected_tainted;
+
+    // Mode-driven atmosphere colors (emerald-gold for Tower, crimson-amber for Classic).
+    let (grid_col, rim_col, glow_col, dust_a, dust_b) = if tainted {
+        (
+            Color::rgba(146, 84, 232, 34),
+            Color::rgba(196, 118, 255, 195),
+            Color::rgba(156, 76, 240, 28),
+            Color::rgb(210, 146, 255),
+            Color::rgb(255, 108, 178),
+        )
+    } else if tower {
+        (
+            Color::rgba(64, 212, 168, 30),
+            Color::rgba(76, 236, 184, 185),
+            Color::rgba(52, 206, 164, 24),
+            Color::rgb(96, 244, 196),
+            Color::rgb(255, 206, 92),
+        )
+    } else {
+        (
+            Color::rgba(232, 108, 76, 30),
+            Color::rgba(255, 178, 76, 185),
+            Color::rgba(236, 94, 68, 24),
+            Color::rgb(255, 186, 86),
+            Color::rgb(255, 102, 92),
+        )
+    };
+
+    // 1. Grounded 3D perspective studio floor grid (wide screens).
+    if !compact {
+        let step = 32i32;
+        let x_min = -128i32;
+        let x_max = 128i32;
+        let z_min = -104i32;
+        let z_max = 120i32;
+        for gx in (x_min..=x_max).step_by(step as usize) {
+            let Some(p1) = project_title(
+                camera,
+                rect,
+                [
+                    Fixed::from_int(gx),
+                    Fixed::ZERO,
+                    Fixed::from_int(z_min) * depth_fit,
+                ],
+            ) else {
+                continue;
+            };
+            let Some(p2) = project_title(
+                camera,
+                rect,
+                [
+                    Fixed::from_int(gx),
+                    Fixed::ZERO,
+                    Fixed::from_int(z_max) * depth_fit,
+                ],
+            ) else {
+                continue;
+            };
+            paint.draw(&DrawCommand::Line {
+                p1,
+                p2,
+                transform,
+                color: grid_col,
+                width: Fixed::ONE,
+                opa: 255,
+            });
         }
-        let model = models::model(SLOTS[slot].kind);
-        let [x, z] = ground_of(slot, clock_ms, compact, depth_fit, records);
-        let Some(feet) = project_title(camera, rect, [x, Fixed::ZERO, z]) else {
-            continue;
-        };
-        // A hop lifts the body off the ground, so its shadow shrinks and fades.
-        let lift = hop(clock_ms, game.logo_kick_ms, slot);
-        let shrink = Fixed::ONE - (lift / Fixed::from_int(48)).clamp(Fixed::ZERO, Fixed::ONE) / 2;
-        let rx = model.radius * px_per_unit * shrink;
-        let ry = rx * squash;
-        painter.ellipse(feet, rx, ry, SHADOW_SOFT);
+        for gz in (z_min..=z_max).step_by(step as usize) {
+            let z = Fixed::from_int(gz) * depth_fit;
+            let Some(p1) = project_title(camera, rect, [Fixed::from_int(x_min), Fixed::ZERO, z])
+            else {
+                continue;
+            };
+            let Some(p2) = project_title(camera, rect, [Fixed::from_int(x_max), Fixed::ZERO, z])
+            else {
+                continue;
+            };
+            paint.draw(&DrawCommand::Line {
+                p1,
+                p2,
+                transform,
+                color: grid_col,
+                width: Fixed::ONE,
+                opa: 255,
+            });
+        }
+    }
+
+    // 2. Hero Spotlight Pedestal & vertical light cone at Slot 0.
+    let [hx, hz] = ground_of(SLOT_HERO, clock_ms, compact, depth_fit);
+    if let Some(base) = project_title(camera, rect, [hx, Fixed::ZERO, hz]) {
+        let pulse = (Fixed::sin_deg(Fixed::from_ratio((clock_ms % 2_400) as i32 * 360, 2_400))
+            + Fixed::ONE)
+            / 2;
+        let rx_outer = Fixed::from_int(if compact { 26 } else { 38 }) * px_per_unit;
+        let ry_outer = rx_outer * squash;
+
+        // Soft overhead spotlight column.
+        if !compact {
+            let beam_w = rx_outer * Fixed::from_ratio(165, 100);
+            let beam_top = (base.y - Fixed::from_int(320)).max(rect.y);
+            let beam_h = (base.y - beam_top).max(Fixed::ONE);
+            for (mul, a) in [(100i32, 10u8), (68, 14), (38, 18)] {
+                let w = beam_w * Fixed::from_ratio(mul, 100);
+                paint.draw(&DrawCommand::Fill {
+                    area: Rect::new(base.x - w / 2, beam_top, w, beam_h),
+                    transform,
+                    quad: None,
+                    color: Color::rgba(rim_col.r, rim_col.g, rim_col.b, a),
+                    radius: Fixed::ZERO,
+                    opa: 255,
+                });
+            }
+        }
+
+        let mut painter = ArenaPainter::new(paint);
+        // Outer ambient floor aura.
+        let aura_r = rx_outer * (Fixed::from_ratio(122, 100) + pulse * Fixed::from_ratio(10, 100));
+        painter.ellipse(base, aura_r, aura_r * squash, glow_col);
+        // Pedestal extruded base slab (dark metallic obsidian).
+        let plinth_drop = Fixed::from_int(if compact { 4 } else { 8 });
+        painter.ellipse(
+            Point::new(base.x, base.y + plinth_drop),
+            rx_outer,
+            ry_outer,
+            Color::rgba(10, 11, 20, 235),
+        );
+        // Pedestal beveled bright rim.
+        painter.ellipse(
+            base,
+            rx_outer,
+            ry_outer,
+            Color::rgba(rim_col.r, rim_col.g, rim_col.b, 155),
+        );
+        // Pedestal dark matte deck top.
+        let deck_rx = rx_outer * Fixed::from_ratio(86, 100);
+        let deck_ry = ry_outer * Fixed::from_ratio(86, 100);
+        painter.ellipse(base, deck_rx, deck_ry, Color::rgba(22, 24, 38, 245));
+        // Inner pulsing accent tech ring.
+        let inner_rx = rx_outer * Fixed::from_ratio(58, 100);
+        let inner_ry = ry_outer * Fixed::from_ratio(58, 100);
+        let inner_a = (Fixed::from_int(55) + pulse * Fixed::from_int(65))
+            .to_int()
+            .clamp(0, 255) as u8;
+        painter.ellipse(
+            base,
+            inner_rx,
+            inner_ry,
+            Color::rgba(rim_col.r, rim_col.g, rim_col.b, inner_a),
+        );
+    }
+
+    // 3. Soft ground shadows under every live cast member.
+    {
+        let mut painter = ArenaPainter::new(paint);
+        for slot in 0..SLOT_COUNT {
+            if !live[slot] {
+                continue;
+            }
+            let radius = slot_radius(game, slot);
+            let [x, z] = ground_of(slot, clock_ms, compact, depth_fit);
+            let lift_base = Fixed::from_int(SLOTS[slot].base_lift);
+            let Some(feet) = project_title(
+                camera,
+                rect,
+                [
+                    x,
+                    if slot == SLOT_HERO {
+                        lift_base
+                    } else {
+                        Fixed::ZERO
+                    },
+                    z,
+                ],
+            ) else {
+                continue;
+            };
+            let kick =
+                hop(clock_ms, game.logo_kick_ms, slot).max(single_hop(clock_ms, slot_hops[slot]));
+            let shrink =
+                Fixed::ONE - (kick / Fixed::from_int(48)).clamp(Fixed::ZERO, Fixed::ONE) / 2;
+            let zoom = Fixed::from_ratio(SLOTS[slot].zoom_pct, 100);
+            let rx = radius * zoom * px_per_unit * shrink;
+            let ry = rx * squash;
+            painter.ellipse(feet, rx, ry, SHADOW_SOFT);
+        }
+    }
+
+    // 4. Drifting ambient pixel code/ember motes in the right showcase stage.
+    if !compact {
+        let stage_x0 = rect.x + Fixed::from_int(460);
+        let stage_w = (rect.w - Fixed::from_int(490)).max(Fixed::from_int(120));
+        for i in 0..14i32 {
+            let period = 3_400 + (i as u64 % 5) * 620;
+            let p = Fixed::from_ratio(((clock_ms + i as u64 * 410) % period) as i32, period as i32);
+            let lane = Fixed::from_ratio((i * 73 + 19) % 100, 100);
+            let mx = stage_x0
+                + stage_w * lane
+                + Fixed::sin_deg(p * Fixed::from_int(360) + Fixed::from_int(i * 47))
+                    * Fixed::from_int(10);
+            let my = rect.y + rect.h
+                - Fixed::from_int(72)
+                - p * (rect.h - Fixed::from_int(170)).max(Fixed::from_int(120));
+            let fade = Fixed::sin_deg(p * Fixed::from_int(180));
+            let a = (fade * Fixed::from_int(175)).to_int().clamp(0, 255) as u8;
+            if a == 0 {
+                continue;
+            }
+            let sz = Fixed::from_int(if i % 3 == 0 { 3 } else { 2 });
+            let col = if i % 2 == 0 { dust_a } else { dust_b };
+            paint.draw(&DrawCommand::Fill {
+                area: Rect::new(mx.round(), my.round(), sz, sz),
+                transform,
+                quad: None,
+                color: Color::rgba(col.r, col.g, col.b, a),
+                radius: Fixed::ZERO,
+                opa: 255,
+            });
+        }
     }
 }
 
-/// The title stage's handle. It is installed once and never changes, so this
-/// reads no model revision on purpose: a `stage:` binding that re-evaluates
-/// every frame makes `StackViewport` advance its stamp and re-rasterise the
-/// whole cast even when nothing moved.
+fn slot_prop(game: &Game, slot: usize) -> models::Prop {
+    match SLOTS[slot].role {
+        SlotRole::SelectedHero => entry_prop(EntryKind::Hero(game.selected_character)),
+        SlotRole::ModeBoss => {
+            if game.selected_mode == RunMode::Tower {
+                entry_prop(EntryKind::SpecialBoss(BossRole::LegacyMonolith))
+            } else {
+                entry_prop(EntryKind::Enemy(EnemyId::Tyrant))
+            }
+        }
+        SlotRole::Companion(enemy) => entry_prop(EntryKind::Enemy(enemy)),
+        SlotRole::SelectedWeapon => entry_prop(EntryKind::Weapon(game.selected_weapon)),
+    }
+}
+
+fn slot_radius(game: &Game, slot: usize) -> Fixed {
+    slot_prop(game, slot).model.radius
+}
+
 fn stage_handle(game: &GameHandle) -> StackStageHandle {
     STAGE
         .with(|slot| slot.borrow().clone())
@@ -564,32 +865,48 @@ fn stage_camera(game: &GameHandle) -> Camera {
     CAST.with(|cast| cast.borrow().camera)
 }
 
-fn member_visual(game: &Game, slot: usize) -> StackVisual {
-    let model = models::model(SLOTS[slot].kind);
-    let (compact, depth_fit, records, facing, recoil) = CAST.with(|cast| {
+fn member_visual(game: &Game, slot: usize) -> SampledVisual {
+    let prop = slot_prop(game, slot);
+    let (compact, depth_fit, facing, recoil, slot_hop) = CAST.with(|cast| {
         let cast = cast.borrow();
         (
             cast.compact,
             cast.depth_fit,
-            cast.records,
             cast.facing[slot],
             cast.recoil[slot],
+            cast.slot_hop_ms[slot],
         )
     });
     let clock_ms = stage_tick(game.clock_ms);
-    let [x, z] = ground_of(slot, clock_ms, compact, depth_fit, records);
-    let lift = breath(clock_ms, &SLOTS[slot]) + hop(clock_ms, game.logo_kick_ms, slot);
-    StackVisual::new(Geometry::Sampled(model.stack)).at(Pose {
-        position: [x + recoil[0], lift, z + recoil[1]],
-        yaw: facing_yaw(facing),
-        pitch: Fixed::ZERO,
-        roll: Fixed::ZERO,
-    })
+    let [x, z] = ground_of(slot, clock_ms, compact, depth_fit);
+    let hop_lift = hop(clock_ms, game.logo_kick_ms, slot).max(single_hop(clock_ms, slot_hop));
+    let lift = Fixed::from_int(SLOTS[slot].base_lift) + breath(clock_ms, &SLOTS[slot]) + hop_lift;
+    let yaw = if slot == SLOT_HERO {
+        facing_yaw(facing) + game.title_showcase_yaw
+    } else if slot == SLOT_WEAPON {
+        Fixed::from_ratio(((clock_ms / 18) % 360) as i32, 1)
+    } else {
+        facing_yaw(facing)
+    };
+    let zoom = Fixed::from_ratio(SLOTS[slot].zoom_pct, 100);
+    let flash = if slot == SLOT_HERO && game.selected_tainted {
+        Fixed::from_ratio(18, 100)
+    } else {
+        Fixed::ZERO
+    };
+    visual(
+        prop,
+        Pose {
+            position: [x + recoil[0], lift, z + recoil[1]],
+            yaw,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+        },
+        zoom,
+        flash,
+    )
 }
 
-/// The title stage renders at a coarser internal frame than the arena: twenty
-/// cast members repainting every frame must stay inside the frame budget, and
-/// the pixel-art look tolerates the softer cell grid.
 fn title_resolution() -> mirui_sprite_stack::Resolution {
     mirui_sprite_stack::Resolution::Integer {
         limit: [
@@ -601,8 +918,6 @@ fn title_resolution() -> mirui_sprite_stack::Resolution {
     }
 }
 
-/// World → widget projection for the title frame, mirroring the placement the
-/// `StackViewport` uses with [`title_resolution`] so shadows sit under feet.
 fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
     let pixels = [
         rect.w.to_int().clamp(0, u16::MAX as i32) as u16,
@@ -652,19 +967,10 @@ fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
     Some(Point::new(origin.x + fx * sx, origin.y + fy * sy))
 }
 
-/// Where a slot stands: its home in the current layout plus its patrol.
-fn ground_of(
-    slot: usize,
-    clock_ms: u64,
-    compact: bool,
-    depth_fit: Fixed,
-    records: bool,
-) -> [Fixed; 2] {
+fn ground_of(slot: usize, clock_ms: u64, compact: bool, depth_fit: Fixed) -> [Fixed; 2] {
     let spec = &SLOTS[slot];
     let home = if compact {
         spec.compact.unwrap_or(spec.wide)
-    } else if records {
-        RECORDS_HOMES[slot].unwrap_or(spec.wide)
     } else {
         spec.wide
     };
@@ -691,7 +997,6 @@ fn breath(clock_ms: u64, spec: &Slot) -> Fixed {
     )) * Fixed::from_ratio(3, 2)
 }
 
-/// The logo kick: one hop, then a small settle. Each slot lags the last.
 fn hop(clock_ms: u64, kick_ms: u64, slot: usize) -> Fixed {
     if kick_ms == 0 {
         return Fixed::ZERO;
@@ -709,13 +1014,36 @@ fn hop(clock_ms: u64, kick_ms: u64, slot: usize) -> Fixed {
     Fixed::from_int(height) * Fixed::from_int(4) * u * (Fixed::ONE - u)
 }
 
-/// The camera: one world width framed at any viewport size, a low tilt and a
-/// slow sway around the cast.
+fn single_hop(clock_ms: u64, hop_ms: u64) -> Fixed {
+    if hop_ms == 0 {
+        return Fixed::ZERO;
+    }
+    let since = clock_ms.saturating_sub(hop_ms);
+    if since >= HOP_MS + SETTLE_MS {
+        return Fixed::ZERO;
+    }
+    let (span, height, limit) = if since < HOP_MS {
+        (since, HOP_HEIGHT + 4, HOP_MS)
+    } else {
+        (since - HOP_MS, (HOP_HEIGHT + 4) / 4, SETTLE_MS)
+    };
+    let u = Fixed::from_ratio(span as i32, limit as i32);
+    Fixed::from_int(height) * Fixed::from_int(4) * u * (Fixed::ONE - u)
+}
+
+/// Camera framed cleanly on the right 62% showcase zone (zero overlap with the
+/// left vertical menu or the top-right profile/language bar).
 fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool) -> Camera {
     let phase = (clock_ms % SWAY_PERIOD_MS) as i32 * 360;
     let sway = if compact { SWAY_COMPACT_DEG } else { SWAY_DEG };
+    let shift_x = if compact { -68 } else { -62 };
+    let shift_z = if compact { 0 } else { -4 };
     Camera {
-        center: [Fixed::ZERO; 3],
+        center: [
+            Fixed::from_int(shift_x),
+            Fixed::ZERO,
+            Fixed::from_int(shift_z),
+        ],
         yaw: Fixed::sin_deg(Fixed::from_ratio(phase, SWAY_PERIOD_MS as i32))
             * Fixed::from_int(sway),
         pitch: Fixed::from_int(PITCH_DEG),
@@ -725,9 +1053,6 @@ fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool) -> Camera {
     }
 }
 
-/// Frame geometry for a viewport, read back through the shared projection so
-/// the stage never re-derives the resolution placement: the frame size in frame
-/// pixels, and how many widget pixels one frame pixel covers.
 fn frame_of(rect: Rect) -> (Fixed, Fixed, Fixed) {
     let pixels = [
         rect.w.to_int().clamp(0, u16::MAX as i32) as u16,
@@ -742,7 +1067,6 @@ fn frame_of(rect: Rect) -> (Fixed, Fixed, Fixed) {
     (Fixed::from(px[0]), Fixed::from(px[1]), scale)
 }
 
-/// The pointer's point on the ground plane, in world units.
 fn pointer_ground(
     camera: Camera,
     rect: Rect,
@@ -754,11 +1078,12 @@ fn pointer_ground(
     let forward =
         -(pointer[1] - rect.y - rect.h / 2) / (px_per_unit * Fixed::sin_deg(camera.pitch));
     let (sin, cos) = (Fixed::sin_deg(camera.yaw), Fixed::cos_deg(camera.yaw));
-    [right * cos + forward * sin, -right * sin + forward * cos]
+    [
+        camera.center[0] + right * cos + forward * sin,
+        camera.center[2] - right * sin + forward * cos,
+    ]
 }
 
-/// Where a skittish slot wants to stand: pushed directly away from a pointer
-/// that has come within reach, eased toward it.
 fn recoil_target(
     spec: &Slot,
     current: [Fixed; 2],
@@ -786,14 +1111,14 @@ fn recoil_target(
     ]
 }
 
-/// Without a pointer the cast faces the viewer, turned a little toward the
-/// panel in the middle.
 fn default_facing(slot: usize) -> Fixed {
+    if slot == SLOT_HERO {
+        return Fixed::atan2(Fixed::from_int(-10), Fixed::from_int(-2));
+    }
     let inward = if SLOTS[slot].wide[0] < 0 { 1 } else { -1 };
     Fixed::atan2(Fixed::from_int(-4), Fixed::from_int(inward))
 }
 
-/// Fold an angle into (-pi, pi].
 fn wrap_pi(mut angle: Fixed) -> Fixed {
     let turn = Fixed::PI * 2;
     while angle > Fixed::PI {
@@ -1456,27 +1781,22 @@ mod tests {
             let compact = is_compact(rect.w);
             for clock_ms in [0, SWAY_PERIOD_MS / 4, SWAY_PERIOD_MS * 3 / 4] {
                 let camera = framed(rect, clock_ms);
-                for records in [false, true] {
-                    for (slot, spec) in SLOTS.iter().enumerate() {
-                        if compact && spec.compact.is_none() {
-                            continue;
-                        }
-                        if records && RECORDS_HOMES[slot].is_none() {
-                            continue;
-                        }
-                        let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE, records);
-                        let feet = project_title(camera, rect, [x, Fixed::ZERO, z])
-                            .expect("feet on screen");
-                        let head = project_title(camera, rect, [x, Fixed::from_int(30), z])
-                            .expect("head on screen");
-                        assert!(
-                            feet.x >= rect.x
-                                && feet.x <= rect.x + rect.w
-                                && head.y >= rect.y
-                                && feet.y <= rect.y + rect.h,
-                            "slot {slot} leaves the {width}x{height} view at {clock_ms}ms: {feet:?} {head:?}"
-                        );
+                for (slot, spec) in SLOTS.iter().enumerate() {
+                    if compact && spec.compact.is_none() {
+                        continue;
                     }
+                    let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE);
+                    let feet =
+                        project_title(camera, rect, [x, Fixed::ZERO, z]).expect("feet on screen");
+                    let head = project_title(camera, rect, [x, Fixed::from_int(30), z])
+                        .expect("head on screen");
+                    assert!(
+                        feet.x >= rect.x
+                            && feet.x <= rect.x + rect.w
+                            && head.y >= rect.y
+                            && feet.y <= rect.y + rect.h,
+                        "slot {slot} leaves the {width}x{height} view at {clock_ms}ms: {feet:?} {head:?}"
+                    );
                 }
             }
         }
@@ -1513,13 +1833,13 @@ mod tests {
         let mut cast = Cast::new();
         let pointer = [Fixed::from_int(60), Fixed::from_int(360)];
         for step in 0..240u64 {
-            cast.step(step * 16, rect, pointer, true, true, false);
+            cast.step(step * 16, rect, pointer, true, true);
         }
-        // The right-hand crowd faces away from a pointer on the left edge.
+        // The right-hand crowd faces toward a pointer on the left edge (angle near ±pi).
         assert!(
-            cast.facing[5].abs() > Fixed::from_int(2),
+            cast.facing[4].abs() > Fixed::from_int(2),
             "facing {} did not turn toward the pointer",
-            cast.facing[5]
+            cast.facing[4]
         );
     }
 

@@ -7,14 +7,16 @@
 
 use std::time::{Duration, Instant};
 
+use mirui::core::model::ModelHandle;
 use mirui::prelude::{App, RendererFactory};
 use mirui::surface::Surface;
 use mirui::surface::sdl::SdlSurface;
 use p0nic::data::WeaponId;
 use p0nic::install_with_storage;
-use p0nic::model::Autoplay;
+use p0nic::model::{Autoplay, GameHandle};
 use p0nic::save;
 use p0nic::settings;
+use p0nic::sim::RunMode;
 use p0nic::surface::ScaledSurface;
 
 const USAGE: &str = "\
@@ -205,21 +207,33 @@ fn main() {
     let game = install_with_storage(&mut app, save::open_storage());
     if options.auto {
         // The default starter cannot carry the bot past wave 3.
+        game.set_mode(RunMode::Classic);
         game.select_weapon(WeaponId::Missile);
         game.start_run();
         game.set_autoplay(Autoplay::All);
+    } else {
+        game.enter_splash();
     }
-    run_loop(&mut app, options.fps);
+    run_loop(&mut app, &game, options.fps);
 }
 
 /// The frame loop. `FrameRateCapPlugin` cannot change its target at runtime, so
 /// the host paces itself from the live cap; vsync still blocks inside the
 /// surface, so the cap only ever lowers the rate.
-fn run_loop<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, cli_fps: Option<u32>) {
+fn run_loop<B: Surface, F: RendererFactory<B>>(
+    app: &mut App<B, F>,
+    game: &GameHandle,
+    cli_fps: Option<u32>,
+) {
     let mut next = Instant::now();
     loop {
         let cap = cli_fps.unwrap_or_else(|| u32::from(settings::fps_cap()));
         if app.step() {
+            return;
+        }
+        if game.quit_requested() {
+            let save = game.read(|state| state.save.clone());
+            let _ = app.persistence().save(&save);
             return;
         }
         if cap == 0 {

@@ -167,8 +167,19 @@ impl CueQueue {
     }
 }
 
+/// Title-screen vertical menu focus slots shared between `model.rs` and `ui/title.rs`.
+pub const TITLE_FOCUS_MODE: u8 = 0;
+pub const TITLE_FOCUS_QUICK: u8 = 1;
+pub const TITLE_FOCUS_START: u8 = 2;
+pub const TITLE_FOCUS_RECORDS: u8 = 3;
+pub const TITLE_FOCUS_CODEX: u8 = 4;
+pub const TITLE_FOCUS_ACH: u8 = 5;
+pub const TITLE_FOCUS_SETTINGS: u8 = 6;
+pub const TITLE_FOCUS_QUIT: u8 = 7;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
+    Splash,
     Title,
     CharSelect,
     WeaponSelect,
@@ -510,6 +521,14 @@ pub struct Game {
     pub selected_mode: RunMode,
     #[observe]
     pub selected_tainted: bool,
+    /// Desktop clean-exit request read by the SDL host loop (ignored on web).
+    #[observe]
+    pub quit_requested: bool,
+    /// Manual horizontal spin offset (degrees) for the right-side 3D showcase hero on Title.
+    #[observe]
+    pub title_showcase_yaw: Fixed,
+    /// Highest splash choreography audio beat triggered (`0..=2`).
+    splash_beat: u8,
     #[observe]
     pub full_map_open: bool,
     #[observe]
@@ -622,16 +641,46 @@ impl Game {
         // The collection screens read the live meta on the title screen, so the
         // save's snapshot has to be in place before the first paint — starting
         // a run is not what loads it.
+        let mut selected_mode = RunMode::Tower;
+        let mut selected_tainted = false;
+        let mut danger = 0u8;
+        let mut initial_char = selected_character;
+        let mut initial_weapon = selected_weapon;
         if let Some(meta) = save.read(|s| MetaState::decode(&s.meta_bytes)) {
             sim.set_meta(meta);
+            selected_mode = match meta.last_mode {
+                1 => RunMode::Classic,
+                _ => RunMode::Tower,
+            };
+            if let Some(&c) = CharacterId::ALL.get(usize::from(meta.last_character))
+                && meta.char_unlocked(c)
+            {
+                initial_char = c;
+            }
+            let starters = initial_char.def().start_weapons;
+            if let Some(&w) = WeaponId::ALL.get(usize::from(meta.last_weapon))
+                && starters.contains(&w)
+            {
+                initial_weapon = w;
+            } else {
+                initial_weapon = starters[0];
+            }
+            danger = meta.last_danger.min(5);
+            selected_tainted = meta.last_tainted && meta.has_tainted(initial_char);
         }
+        let has_runs = save.runs() > 0 || sim.meta.runs > 0;
+        let initial_focus = if has_runs {
+            TITLE_FOCUS_QUICK
+        } else {
+            TITLE_FOCUS_START
+        };
         let mut game = Self {
             screen: Screen::Title,
             lang,
             paused: false,
             stats_panel: false,
             input_mode: InputMode::Keyboard,
-            focus_index: 0,
+            focus_index: initial_focus,
             frame: 0,
             clock_ms: 0,
             lang_thumb: if lang == Lang::En {
@@ -646,10 +695,13 @@ impl Game {
             last_screen: None,
             last_phase: None,
             revision: 1,
-            selected_character,
-            selected_weapon,
-            selected_mode: RunMode::Classic,
-            selected_tainted: false,
+            selected_character: initial_char,
+            selected_weapon: initial_weapon,
+            selected_mode,
+            selected_tainted,
+            quit_requested: false,
+            title_showcase_yaw: Fixed::ZERO,
+            splash_beat: 0,
             full_map_open: false,
             route_forks: [
                 RouteForkKind::StandardSprint,
@@ -667,7 +719,7 @@ impl Game {
             shop_robbed_banner_ms: 0,
             tainted_unlock_ms: 0,
             tainted_unlock_char: None,
-            danger: 0,
+            danger,
             cine: Cine::None,
             cine_ms: 0,
             cine_len_ms: 0,
@@ -724,9 +776,30 @@ impl Game {
         if screen_changed {
             self.last_screen = Some(self.screen);
             self.screen_ms = now_ms;
-            self.focus_index = 0;
+            self.focus_index = if self.screen == Screen::Title {
+                self.default_title_focus()
+            } else {
+                0
+            };
+            if self.screen == Screen::Splash {
+                self.splash_beat = 0;
+            }
             if self.screen != Screen::Arena {
                 self.clear_cine();
+            }
+        }
+        if self.screen == Screen::Splash {
+            let elapsed_splash = now_ms.saturating_sub(self.screen_ms);
+            if elapsed_splash >= 1_240 && self.splash_beat < 1 {
+                self.splash_beat = 1;
+                self.cues.push(crate::audio::UI_MOVE);
+            }
+            if elapsed_splash >= 2_360 && self.splash_beat < 2 {
+                self.splash_beat = 2;
+                self.cues.push(crate::audio::UI_CONFIRM);
+            }
+            if elapsed_splash >= crate::ui::splash::SPLASH_DURATION_MS {
+                self.skip_splash();
             }
         }
         if self.last_phase != Some(self.sim.phase) {
@@ -754,7 +827,7 @@ impl Game {
         // that; a menu only drifts — embers, sway, breathing, the logo wave —
         // so it repaints on a coarse grid instead and the frames in between
         // cost nothing at all.
-        if self.screen == Screen::Arena || menu_tick || screen_changed {
+        if matches!(self.screen, Screen::Arena | Screen::Splash) || menu_tick || screen_changed {
             self.revision = self.revision.wrapping_add(1);
         }
         if self.screen == Screen::Arena
@@ -1111,8 +1184,15 @@ impl Game {
 
         // 3. Screen-level routing.
         match self.screen {
+            Screen::Splash => match action {
+                UiAction::Confirm | UiAction::PrimaryConfirm | UiAction::Back | UiAction::Pause => {
+                    self.skip_splash();
+                    true
+                }
+                _ => false,
+            },
             Screen::Title => match action {
-                UiAction::OpenCodex | UiAction::Reroll => {
+                UiAction::OpenCodex => {
                     crate::ui::codex::meta_ui().update(|s| s.show(false));
                     self.cues.push(crate::audio::UI_MOVE);
                     true
@@ -1122,82 +1202,48 @@ impl Game {
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
+                UiAction::Reroll => {
+                    crate::ui::codex::meta_ui().update(|s| s.show_records());
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
                 UiAction::OpenSettings | UiAction::Pause => {
                     self.focus_index = 0;
                     crate::ui::settings::settings_ui().update(|s| s.open = true);
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
+                UiAction::TabPrev => {
+                    self.set_mode(RunMode::Tower);
+                    true
+                }
+                UiAction::TabNext => {
+                    self.set_mode(RunMode::Classic);
+                    true
+                }
                 UiAction::Nav(dir) => {
-                    let prev = self.focus_index;
                     match dir {
                         NavDir::Down => {
-                            self.focus_index = match self.focus_index {
-                                0 => 1,
-                                1..=3 => 4,
-                                _ => 4,
-                            };
+                            self.step_title_focus(1);
                         }
                         NavDir::Up => {
-                            self.focus_index = match self.focus_index {
-                                4 => 1,
-                                1..=3 => 0,
-                                _ => 0,
-                            };
+                            self.step_title_focus(-1);
                         }
                         NavDir::Left => {
-                            if (2..=3).contains(&self.focus_index) {
-                                self.focus_index -= 1;
-                            } else if self.focus_index == 4 {
-                                self.set_lang(Lang::Zh);
-                                self.cues.push(crate::audio::UI_MOVE);
-                                return true;
+                            if self.focus_index == TITLE_FOCUS_MODE {
+                                self.set_mode(RunMode::Tower);
                             }
                         }
                         NavDir::Right => {
-                            if (1..=2).contains(&self.focus_index) {
-                                self.focus_index += 1;
-                            } else if self.focus_index == 4 {
-                                self.set_lang(Lang::En);
-                                self.cues.push(crate::audio::UI_MOVE);
-                                return true;
+                            if self.focus_index == TITLE_FOCUS_MODE {
+                                self.set_mode(RunMode::Classic);
                             }
                         }
                     }
-                    if self.focus_index != prev {
-                        self.cues.push(crate::audio::UI_MOVE);
-                    }
                     true
                 }
-                UiAction::PrimaryConfirm => {
-                    self.confirm();
-                    self.cues.push(crate::audio::UI_CONFIRM);
-                    true
-                }
-                UiAction::Confirm => {
-                    match self.focus_index {
-                        1 => {
-                            crate::ui::codex::meta_ui().update(|s| s.show(false));
-                            self.cues.push(crate::audio::UI_MOVE);
-                        }
-                        2 => {
-                            crate::ui::codex::meta_ui().update(|s| s.show(true));
-                            self.cues.push(crate::audio::UI_MOVE);
-                        }
-                        3 => {
-                            self.focus_index = 0;
-                            crate::ui::settings::settings_ui().update(|s| s.open = true);
-                            self.cues.push(crate::audio::UI_MOVE);
-                        }
-                        4 => {
-                            self.set_lang(self.lang.toggle());
-                            self.cues.push(crate::audio::UI_MOVE);
-                        }
-                        _ => {
-                            self.confirm();
-                            self.cues.push(crate::audio::UI_CONFIRM);
-                        }
-                    }
+                UiAction::PrimaryConfirm | UiAction::Confirm => {
+                    self.activate_title_focus();
                     true
                 }
                 _ => false,
@@ -1545,6 +1591,21 @@ impl Game {
             return false;
         }
 
+        // Splash screen: Enter/Space/Esc skip immediately; any other key skips
+        // once the brief launch guard passes so an accidental boot keypress never
+        // eats the logo animation prematurely.
+        if self.screen == Screen::Splash {
+            let explicit = matches!(
+                key,
+                PhysicalKey::Enter | PhysicalKey::Space | PhysicalKey::Escape
+            );
+            let elapsed = self.clock_ms.saturating_sub(self.screen_ms);
+            if explicit || elapsed >= crate::ui::splash::SPLASH_GUARD_MS {
+                self.skip_splash();
+            }
+            return true;
+        }
+
         // Settings overlay owns every press while open.
         if crate::ui::settings::settings_ui().get().open {
             if let Some(dir) = input::nav_dir(key) {
@@ -1589,17 +1650,21 @@ impl Game {
             };
         }
 
-        // Title shortcuts (`C`, `A`, `S`, `M`) stay ahead of WASD on Title so `A`
-        // opens Achievements, `S` opens Settings, and `M` switches Classic/Tower.
-        // On Shop, Pause, and Results only Arrow keys move focus so leftover
-        // combat `WASD` presses cannot hijack focus onto offers, Abandon, or Title.
+        // Title shortcuts (`C`, `A`, `R`, `S`, `M`, `L`) stay ahead of WASD on Title
+        // so single-key accelerators always work reliably.
         if self.screen == Screen::Title {
             match key {
                 PhysicalKey::KeyC => return self.dispatch_action(UiAction::OpenCodex),
                 PhysicalKey::KeyA => return self.dispatch_action(UiAction::OpenAchievements),
+                PhysicalKey::KeyR => return self.dispatch_action(UiAction::Reroll),
                 PhysicalKey::KeyS => return self.dispatch_action(UiAction::OpenSettings),
                 PhysicalKey::KeyM => {
                     self.toggle_mode();
+                    return true;
+                }
+                PhysicalKey::KeyL => {
+                    self.set_lang(self.lang.toggle());
+                    self.cues.push(crate::audio::UI_MOVE);
                     return true;
                 }
                 _ => {
@@ -1756,9 +1821,19 @@ impl Game {
             self.selected_tainted && self.tainted_unlocked(self.selected_character),
         );
         self.fx.reset_run();
-        let meta = self
+        let mut meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
+        meta.last_mode = match self.selected_mode {
+            RunMode::Classic => 1,
+            RunMode::Tower => 2,
+        };
+        meta.last_character = self.selected_character as u8;
+        meta.last_weapon = self.selected_weapon as u8;
+        meta.last_danger = self.danger.min(5);
+        meta.last_tainted = self.selected_tainted && self.tainted_unlocked(self.selected_character);
+        let encoded_meta = meta.encode();
+        self.save.update(|s| s.meta_bytes = encoded_meta);
         self.sim.set_meta(meta);
         self.items.clear();
         self.summary = None;
@@ -2534,14 +2609,174 @@ impl Game {
         }
     }
 
+    pub fn enter_splash(&mut self) {
+        self.screen = Screen::Splash;
+        self.last_screen = Some(Screen::Splash);
+        self.screen_ms = self.clock_ms;
+        self.splash_beat = 0;
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub fn skip_splash(&mut self) {
+        if self.screen != Screen::Splash {
+            return;
+        }
+        self.screen = Screen::Title;
+        self.last_screen = Some(Screen::Title);
+        self.screen_ms = self.clock_ms;
+        self.focus_index = self.default_title_focus();
+        self.input.clear();
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    /// Whether the save has a prior run ready for 1-click Quick Deploy.
+    pub fn has_quick_deploy(&self) -> bool {
+        self.save.runs() > 0 || self.sim.meta.runs > 0
+    }
+
+    /// Default focused vertical menu item on entering Title.
+    pub fn default_title_focus(&self) -> u8 {
+        if self.has_quick_deploy() {
+            TITLE_FOCUS_QUICK
+        } else {
+            TITLE_FOCUS_START
+        }
+    }
+
+    /// Valid vertical focus slots on Title in top-to-bottom order.
+    fn title_focus_slots(&self) -> ([u8; 8], usize) {
+        let mut slots = [0u8; 8];
+        let mut n = 0usize;
+        slots[n] = TITLE_FOCUS_MODE;
+        n += 1;
+        if self.has_quick_deploy() {
+            slots[n] = TITLE_FOCUS_QUICK;
+            n += 1;
+        }
+        slots[n] = TITLE_FOCUS_START;
+        n += 1;
+        slots[n] = TITLE_FOCUS_RECORDS;
+        n += 1;
+        slots[n] = TITLE_FOCUS_CODEX;
+        n += 1;
+        slots[n] = TITLE_FOCUS_ACH;
+        n += 1;
+        slots[n] = TITLE_FOCUS_SETTINGS;
+        n += 1;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            slots[n] = TITLE_FOCUS_QUIT;
+            n += 1;
+        }
+        (slots, n)
+    }
+
+    fn step_title_focus(&mut self, delta: isize) {
+        let (slots, len) = self.title_focus_slots();
+        let pos = slots[..len]
+            .iter()
+            .position(|&s| s == self.focus_index)
+            .unwrap_or(0);
+        let next = (pos as isize + delta).rem_euclid(len as isize) as usize;
+        if slots[next] != self.focus_index {
+            self.focus_index = slots[next];
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Sync Title focus to a hovered menu row (silent no-op if already focused).
+    pub fn set_title_focus(&mut self, slot: u8) {
+        if self.screen != Screen::Title {
+            return;
+        }
+        let (slots, len) = self.title_focus_slots();
+        if slots[..len].contains(&slot) && self.focus_index != slot {
+            self.focus_index = slot;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Launch directly into combat with the remembered/current loadout.
+    pub fn quick_deploy(&mut self) {
+        if !self.character_unlocked(self.selected_character) {
+            self.selected_character = CharacterId::ALL[0];
+        }
+        let starters = self.selected_character.def().start_weapons;
+        if !starters.contains(&self.selected_weapon) {
+            self.selected_weapon = starters[0];
+        }
+        if self.selected_tainted && !self.tainted_unlocked(self.selected_character) {
+            self.selected_tainted = false;
+        }
+        self.cues.push(crate::audio::UI_CONFIRM);
+        self.start_run();
+    }
+
+    /// Request a clean shutdown of the desktop host loop.
+    pub fn request_quit(&mut self) {
+        self.quit_requested = true;
+    }
+
+    /// Add horizontal drag rotation (degrees) to the Title 3D hero showcase.
+    pub fn add_title_showcase_yaw(&mut self, delta_deg: Fixed) {
+        let turn = Fixed::from_int(360);
+        let mut y = self.title_showcase_yaw + delta_deg;
+        while y >= turn {
+            y -= turn;
+        }
+        while y < Fixed::ZERO {
+            y += turn;
+        }
+        self.title_showcase_yaw = y;
+    }
+
+    fn activate_title_focus(&mut self) {
+        match self.focus_index {
+            TITLE_FOCUS_MODE => self.toggle_mode(),
+            TITLE_FOCUS_QUICK if self.has_quick_deploy() => self.quick_deploy(),
+            TITLE_FOCUS_RECORDS => {
+                crate::ui::codex::meta_ui().update(|s| s.show_records());
+                self.cues.push(crate::audio::UI_MOVE);
+            }
+            TITLE_FOCUS_CODEX => {
+                crate::ui::codex::meta_ui().update(|s| s.show(false));
+                self.cues.push(crate::audio::UI_MOVE);
+            }
+            TITLE_FOCUS_ACH => {
+                crate::ui::codex::meta_ui().update(|s| s.show(true));
+                self.cues.push(crate::audio::UI_MOVE);
+            }
+            TITLE_FOCUS_SETTINGS => {
+                self.focus_index = 0;
+                crate::ui::settings::settings_ui().update(|s| s.open = true);
+                self.cues.push(crate::audio::UI_MOVE);
+            }
+            TITLE_FOCUS_QUIT => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.cues.push(crate::audio::UI_MOVE);
+                    self.request_quit();
+                }
+            }
+            _ => {
+                self.confirm();
+                self.cues.push(crate::audio::UI_CONFIRM);
+            }
+        }
+    }
+
     pub fn back_to_title(&mut self) {
         self.clear_cine();
         self.screen = Screen::Title;
         self.paused = false;
         self.stats_panel = false;
         self.summary = None;
+        self.focus_index = self.default_title_focus();
         crate::ui::settings::settings_ui().update(|s| s.open = false);
-        crate::ui::codex::meta_ui().update(|s| s.open = false);
+        crate::ui::codex::meta_ui().update(|s| {
+            s.open = false;
+            s.records = false;
+        });
         self.input.clear();
     }
 
@@ -2570,6 +2805,7 @@ impl Game {
 
     pub fn confirm(&mut self) {
         match self.screen {
+            Screen::Splash => self.skip_splash(),
             Screen::Title => self.screen = Screen::CharSelect,
             Screen::CharSelect => {
                 if self.character_unlocked(self.selected_character) {
@@ -2674,9 +2910,33 @@ impl Game {
             && let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes))
             && (meta.runs != self.sim.meta.runs
                 || meta.ach != self.sim.meta.ach
-                || meta.endings != self.sim.meta.endings)
+                || meta.endings != self.sim.meta.endings
+                || meta.last_mode != self.sim.meta.last_mode)
         {
             self.sim.set_meta(meta);
+            if meta.last_mode == 1 {
+                self.selected_mode = RunMode::Classic;
+            } else if meta.last_mode == 2 {
+                self.selected_mode = RunMode::Tower;
+            }
+            if let Some(&c) = CharacterId::ALL.get(usize::from(meta.last_character))
+                && meta.char_unlocked(c)
+            {
+                self.selected_character = c;
+                let starters = c.def().start_weapons;
+                if let Some(&w) = WeaponId::ALL.get(usize::from(meta.last_weapon))
+                    && starters.contains(&w)
+                {
+                    self.selected_weapon = w;
+                } else {
+                    self.selected_weapon = starters[0];
+                }
+            }
+            self.danger = meta.last_danger.min(5);
+            self.selected_tainted = meta.last_tainted && meta.has_tainted(self.selected_character);
+            if self.has_quick_deploy() && self.focus_index == TITLE_FOCUS_START {
+                self.focus_index = TITLE_FOCUS_QUICK;
+            }
         }
 
         self.sync_hud();

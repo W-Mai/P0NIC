@@ -39,6 +39,7 @@ pub fn start() {
     // Registered before install, so the restored save reaches the canvas.
     crate::settings::set_render_sink(apply_render_choice);
     let game = crate::install_with_storage(&mut app, crate::save::open_storage());
+    game.enter_splash();
     attach_touch_listeners(&canvas, game);
     app.prepare_text_layout()
         .expect("prepare text layout capacity");

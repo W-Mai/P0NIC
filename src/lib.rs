@@ -82,6 +82,8 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::surface::paint_backdrop::view());
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
+    app.with_widget(ui::splash::paint_splash_stage::view());
+    app.with_widget(ui::title::paint_title_scrim::view());
     app.with_widget(ui::title::paint_panic_mark::view());
     app.with_widget(ui::title::paint_logo_glyph::view());
     app.with_widget(ui::touch_hud::paint_virtual_joystick::view());
@@ -89,6 +91,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::widgets::paint_tech_icon::view());
 
     app.add_system(systems::step_game::system(game.clone()));
+    app.add_system(ui::title::sync_title_hover::system(game.clone()));
     // Without this the model's pointer stays at (0, 0): every view that leans
     // or turns toward the mouse would read a cursor that never moved.
     app.add_system(systems::track_pointer::system(game.clone()));

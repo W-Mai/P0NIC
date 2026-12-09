@@ -50,6 +50,13 @@ pub struct MetaState {
     pub oom_fusions_total: u32,
     /// Codec v5 bitmask of unlocked Tainted Heroes (`1u32 << character as u32`).
     pub tainted_unlocked: u32,
+    /// Codec v6 last-played run configuration for 1-click Quick Deploy.
+    /// `last_mode`: `0` = unset (defaults to Tower of Crunch), `1` = Classic, `2` = Tower.
+    pub last_mode: u8,
+    pub last_character: u8,
+    pub last_weapon: u8,
+    pub last_danger: u8,
+    pub last_tainted: bool,
 }
 
 impl Default for MetaState {
@@ -86,6 +93,11 @@ impl Default for MetaState {
             max_debt_survived: 0,
             oom_fusions_total: 0,
             tainted_unlocked: 0,
+            last_mode: 0,
+            last_character: 0,
+            last_weapon: 0,
+            last_danger: 0,
+            last_tainted: false,
         }
     }
 }
@@ -116,6 +128,25 @@ impl MetaState {
 
     pub const fn tainted_count(&self) -> u8 {
         self.tainted_unlocked.count_ones() as u8
+    }
+
+    /// Number of completed achievements across the save.
+    pub fn ach_done_count(&self) -> usize {
+        (0..ACH_COUNT).filter(|&a| self.ach_done(a as u16)).count()
+    }
+
+    /// Overall codex discovery percentage (`0..=100`) across items, weapons, enemies and heroes.
+    pub fn codex_pct(&self) -> u8 {
+        let items_seen = self.item_count.iter().filter(|&&c| c > 0).count();
+        let weapons_seen = self.weapon_count.iter().filter(|&&c| c > 0).count();
+        let enemies_seen = self.enemy_seen.iter().filter(|&&c| c > 0).count();
+        let heroes_seen = self.char_runs.iter().filter(|&&c| c > 0).count();
+        let total = ItemId::COUNT + WeaponId::COUNT + EnemyId::COUNT + CharacterId::COUNT;
+        let seen = items_seen + weapons_seen + enemies_seen + heroes_seen;
+        if total == 0 {
+            return 0;
+        }
+        ((seen * 100) / total).min(100) as u8
     }
 }
 
@@ -466,7 +497,7 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(5u8); // version (5 = tainted_unlocked bitmask appended)
+        v.push(6u8); // version (6 = last-played loadout for Quick Deploy appended)
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -524,13 +555,18 @@ impl MetaState {
         v.push(self.max_debt_survived);
         v.extend_from_slice(&self.oom_fusions_total.to_le_bytes());
         v.extend_from_slice(&self.tainted_unlocked.to_le_bytes());
+        v.push(self.last_mode);
+        v.push(self.last_character);
+        v.push(self.last_weapon);
+        v.push(self.last_danger);
+        v.push(u8::from(self.last_tainted));
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=5).contains(&ver) {
+        if !(1..=6).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -605,6 +641,13 @@ impl MetaState {
         }
         if ver >= 5 {
             m.tainted_unlocked = cur.u32()?;
+        }
+        if ver >= 6 {
+            m.last_mode = cur.u8()?;
+            m.last_character = cur.u8()?;
+            m.last_weapon = cur.u8()?;
+            m.last_danger = cur.u8()?;
+            m.last_tainted = cur.u8()? != 0;
         }
         Some(m)
     }

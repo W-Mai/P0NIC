@@ -12,9 +12,11 @@ pub mod levelup;
 pub mod live;
 pub mod minimap;
 pub mod pause;
+pub mod records;
 pub mod results;
 pub mod settings;
 pub mod shop;
+pub mod splash;
 pub mod surface;
 pub mod title;
 pub mod touch_hud;
@@ -29,8 +31,10 @@ use crate::ui::arena::arena;
 use crate::ui::char_select::char_select;
 use crate::ui::cine::cine;
 use crate::ui::codex::codex;
+use crate::ui::records::records;
 use crate::ui::results::results;
 use crate::ui::settings::settings;
+use crate::ui::splash::splash;
 use crate::ui::title::title;
 use crate::ui::weapon_select::weapon_select;
 
@@ -46,6 +50,7 @@ pub fn root(game: model!(Game)) -> Entity {
             bg_color: ColorToken::Surface,
             container: true
         ) {
+            splash (game.clone())
             title (game.clone())
             char_select (game.clone())
             weapon_select (game.clone())
@@ -54,6 +59,7 @@ pub fn root(game: model!(Game)) -> Entity {
             results (game.clone())
             codex (game.clone())
             achievements (game.clone())
+            records (game.clone())
             settings (game.clone())
             achievement_banner (game.clone())
         }

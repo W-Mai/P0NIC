@@ -423,6 +423,7 @@ fn switch(audio: &AudioHandle, director: &mut Director, next: Set, now_ms: u64) 
 /// a level-up keeps the fight's set and only ducks the sequenced layers.
 pub(super) fn target_set(screen: Screen, hud: &HudView, paused: bool) -> Set {
     match screen {
+        Screen::Splash => Set::NONE,
         Screen::Title | Screen::CharSelect | Screen::WeaponSelect => Set::MENU,
         Screen::Results => Set::NONE,
         Screen::Arena => {

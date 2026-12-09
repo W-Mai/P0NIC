@@ -736,3 +736,48 @@ pub const TAINTED_OVERCLOCK_DESC: Phrase = Phrase::new(
     "+25% Damage, -15% Max HP, starts with a free Hotfix Macro",
     "全伤害+25%、最大生命-15%，开局自带一枚免费热修复宏",
 );
+
+// Splash screen, redesigned Title menu & Career Records copy.
+pub const SPLASH_SKIP: Phrase = Phrase::new("Space / Click to skip", "按空格或点击跳过");
+pub const QUICK_DEPLOY: Phrase = Phrase::new("Quick Deploy", "快速出击");
+pub const NEW_LOADOUT: Phrase = Phrase::new("Select Hero & Gear", "选角与整备");
+pub const START_GAME: Phrase = Phrase::new("Play", "开始游戏");
+pub const CAREER_RECORDS: Phrase = Phrase::new("Career & Records", "档案与战绩");
+pub const QUIT_GAME: Phrase = Phrase::new("Quit Game", "退出游戏");
+pub const MODE_BADGE_MAIN: Phrase = Phrase::new("2.0", "主推");
+pub const MODE_TOWER_SHORT: Phrase = Phrase::new("7 Floors · 6-Ring · B2", "箱庭探索 · 6环构筑");
+pub const MODE_CLASSIC_SHORT: Phrase = Phrase::new("20 Waves · Fast Clear", "20波爽局 · 极速清屏");
+pub const TOWER_BEST: Phrase = Phrase::new("Tower Best", "爬塔最高");
+pub const BEST_WAVE_SHORT: Phrase = Phrase::new("Best Wave", "最高波次");
+pub const ENDING_SEALS: Phrase = Phrase::new("Ending Seals", "终局印章");
+pub const HERO_ROSTER_LOG: Phrase = Phrase::new("Hero Dossier", "角色战绩档案");
+pub const TAINTED_AWAKENED: Phrase = Phrase::new("Dark Forms", "里世界觉醒");
+pub const ENDING_TAKEOVER: Phrase = Phrase::new("5F Hostile Takeover", "5F 恶意收购");
+pub const ENDING_DROP_DB: Phrase = Phrase::new("B2 Drop Prod DB", "B2 删库跑路");
+pub const ENDING_VOID_LOOP: Phrase = Phrase::new("404 Infinite Loop", "404 无限轮回");
+pub const ENDING_LOCKED: Phrase = Phrase::new("Unclaimed", "未达成");
+pub const ENDING_CLAIMED: Phrase = Phrase::new("Cleared", "已达成");
+pub const STAGE_DRAG_HINT: Phrase = Phrase::new(
+    "Drag hero to spin · Click cast",
+    "拖动旋转主角 · 点击角色互动",
+);
+pub const TITLE_HINT_KB: Phrase = Phrase::new(
+    "Arrows Move · Left/Right Mode · Enter Confirm · L Lang",
+    "方向键选择 · 左右切模式 · Enter确认 · L切换语言",
+);
+pub const TITLE_HINT_PAD: Phrase = Phrase::new(
+    "D-Pad Move · LB/RB Mode · A Confirm · Start Settings",
+    "方向键选择 · LB/RB切模式 · A确认 · Start设置",
+);
+pub const BANTER_HERO: Phrase = Phrase::new("Ready for tonight's P0!", "今晚的 P0 放马过来！");
+pub const BANTER_BOSS_TOWER: Phrase =
+    Phrase::new("Production DB awaits...", "生产库已就绪，来战。");
+pub const BANTER_BOSS_CLASSIC: Phrase =
+    Phrase::new("Survive 20 waves first.", "先熬过20波再说吧。");
+pub const BANTER_HAKIMI: Phrase = Phrase::new("Hakimi bounces in!", "哈基米蹦着来了！");
+pub const BANTER_MAO_DIE: Phrase = Phrase::new("Hiss... don't touch me.", "哈气……别碰橘猫。");
+pub const BANTER_MILK_FROG: Phrase = Phrase::new("Hehehe... overtime!", "桀桀桀，该加班了！");
+pub const BANTER_CAPYBARA: Phrase = Phrase::new("Zero panic. Just soak.", "情绪稳定，先泡个澡。");
+pub const BANTER_MALOU: Phrase = Phrase::new("Clocking in on time!", "吗喽准点打卡报到！");
+pub const BANTER_MAMBO: Phrase = Phrase::new("Drifting... flop!", "漂着漂着就拍下来！");
+pub const ENGINE_FOOTER: Phrase = Phrase::new("P0NIC v0.7 · mirui", "P0NIC v0.7 · mirui");

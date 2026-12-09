@@ -130,6 +130,8 @@ pub struct MetaUi {
     pub open: bool,
     /// `true` for the achievements screen, `false` for the codex.
     pub achievements: bool,
+    /// `true` for the dedicated Career & Records modal (overrides codex/achievements).
+    pub records: bool,
     pub tab: u8,
     /// Page index at each layout's page size; the two layouts show different
     /// counts per page, so one index cannot serve both.
@@ -142,15 +144,26 @@ pub struct MetaUi {
 }
 
 impl MetaUi {
-    /// Open one of the two screens from the title.
+    /// Open Codex (`false`) or Achievements (`true`) from the title.
     pub fn show(&mut self, achievements: bool) {
         self.open = true;
         self.achievements = achievements;
+        self.records = false;
         self.tab = 0;
         self.page = 0;
         self.page_compact = 0;
         self.rarity = 0;
         self.exclusive = false;
+    }
+
+    /// Open the dedicated Career & Records overlay from the title.
+    pub fn show_records(&mut self) {
+        self.open = true;
+        self.achievements = false;
+        self.records = true;
+        self.tab = 0;
+        self.page = 0;
+        self.page_compact = 0;
     }
 }
 
@@ -171,6 +184,33 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
     let state = meta_ui().get();
     if !state.open {
         return false;
+    }
+    if state.records {
+        return match action {
+            UiAction::Back | UiAction::Pause => {
+                meta_ui().update(|s| {
+                    s.open = false;
+                    s.records = false;
+                });
+                game.cues.push(crate::audio::UI_MOVE);
+                true
+            }
+            UiAction::Nav(NavDir::Right) | UiAction::PageNext => {
+                meta_ui().update(|s| {
+                    s.page_compact = (s.page_compact + 1).min(2);
+                });
+                game.cues.push(crate::audio::UI_MOVE);
+                true
+            }
+            UiAction::Nav(NavDir::Left) | UiAction::PagePrev => {
+                meta_ui().update(|s| {
+                    s.page_compact = s.page_compact.saturating_sub(1);
+                });
+                game.cues.push(crate::audio::UI_MOVE);
+                true
+            }
+            _ => false,
+        };
     }
     let achievements = state.achievements;
     let (wide_per, compact_per) = if achievements {
@@ -710,7 +750,7 @@ fn enemy_figures(game: &GameHandle) -> (i32, i32, i32) {
 pub fn codex(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && !meta_ui().get().achievements },
+            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && !meta_ui().get().achievements && !meta_ui().get().records },
             width: Dimension::FULL,
             height: Dimension::FULL
         ) {
@@ -1086,7 +1126,7 @@ fn codex_body_compact(game: model!(Game)) -> Entity {
 fn codex_live(game: &Game) -> bool {
     let _ = game;
     let state = meta_ui().get();
-    state.open && !state.achievements
+    state.open && !state.achievements && !state.records
 }
 
 /// Pixel-art `tech_icons.mirx` sprite index for Tech Stack Codex entries
