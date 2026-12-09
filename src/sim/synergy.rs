@@ -62,6 +62,10 @@ impl AstFlags {
     }
 }
 
+/// Synthetic high bit packed into `HudView::ring_active_flags` when any slot
+/// carries an active `EventLoop` bidirectional CD-reduction link.
+pub const RING_SYNERGY_EVENT_LOOP_BIT: u32 = 1 << 16;
+
 /// Event emitted by a ring slot to trigger downstream adjacent synergies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SignalKind {
@@ -364,6 +368,23 @@ impl Sim {
             }
         }
         None
+    }
+
+    /// Bitmask of all compiled AST synergies currently active on occupied weapon
+    /// slots across the 6-Ring (bits `0..16` match [`AstFlags`], bit `16` is
+    /// [`RING_SYNERGY_EVENT_LOOP_BIT`]). Pure O(1), zero allocation.
+    pub fn active_ring_synergy_mask(&self) -> u32 {
+        let mut mask = 0u32;
+        for s in 0..MAX_WEAPONS {
+            if matches!(self.ring_entry(s), RingEntry::Weapon(_)) {
+                let c = self.compiled_ring[s];
+                mask |= c.flags.0;
+                if c.event_loop_crit || c.event_loop_kill_back {
+                    mask |= RING_SYNERGY_EVENT_LOOP_BIT;
+                }
+            }
+        }
+        mask
     }
 
     /// Compile the 6-slot Execution Ring into O(1) combat specs + update the

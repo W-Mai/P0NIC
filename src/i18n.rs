@@ -491,8 +491,16 @@ pub const CLEAN_ARCH_REFACTOR_DESC: Phrase = Phrase::new(
 pub const CTX_BLACK_RIFT_TITLE: Phrase =
     Phrase::new("Black-Market Glitch Rift", "黑市中间件故障裂隙");
 pub const CTX_BLACK_RIFT_OPEN: Phrase = Phrase::new("Tear Open [G]", "撕开黑市裂隙 [G]");
+pub const CTX_BLACK_RIFT_DESC: Phrase = Phrase::new(
+    "Drops 2 guaranteed T3/T4 Middleware pedestals (Coins or Debt)",
+    "撕开掉落 2 座 T3/T4 黑市中间件底座（可用币买或挂账）",
+);
 pub const CTX_SHREDDER_TITLE: Phrase = Phrase::new("Vending Shredder", "碎纸重随台");
 pub const CTX_SHREDDER_USE: Phrase = Phrase::new("Reroll Room [G]", "重随底座 [G]");
+pub const CTX_SHREDDER_DESC: Phrase = Phrase::new(
+    "Rerolls every unclaimed 3D pedestal in this room cleanly",
+    "无损重随本房内所有未拾取的 3D 底座奖励",
+);
 pub const TAINTED_UNLOCK_BADGE: Phrase = Phrase::new("DARK FORM AWAKENED", "里世界形态已觉醒");
 pub const TAINTED_UNLOCK_DESC: Phrase = Phrase::new(
     "Tainted kit permanently unlocked in Hero Select!",
@@ -514,6 +522,20 @@ pub const ITEM_MODE_DEBT: Phrase = Phrase::new("Melt -Debt", "拆解消债");
 pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
 pub const RING_SWAP_HINT: Phrase = Phrase::new("Tap 2 slots to swap", "点两格换位");
 pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
+pub const RING_ACTIVE_COMBOS: Phrase = Phrase::new("Live Links", "生效联动");
+pub const SYN_RECURSE: Phrase = Phrase::new("Split x2", "递归分裂");
+pub const SYN_LEAK: Phrase = Phrase::new("Leak Bounce", "弹墙泄漏");
+pub const SYN_ARC: Phrase = Phrase::new("Arc Net", "高压电弧");
+pub const SYN_GC: Phrase = Phrase::new("Black Hole", "GC黑洞");
+pub const SYN_RAY: Phrase = Phrase::new("Pierce Ray", "穿透死光");
+pub const SYN_FORK: Phrase = Phrase::new("Fork +2", "并发弹幕");
+pub const SYN_HOMING: Phrase = Phrase::new("Homing", "智能追踪");
+pub const SYN_COFFEE: Phrase = Phrase::new("Espresso", "咖啡感电");
+pub const SYN_IGNITE: Phrase = Phrase::new("Ignite", "燃焰爆裂");
+pub const SYN_CRYO: Phrase = Phrase::new("Cryo", "液氮冰冻");
+pub const SYN_BREACH: Phrase = Phrase::new("Breach", "强拆破墙");
+pub const SYN_EVENT_LOOP: Phrase = Phrase::new("CD Loop", "循环减CD");
+pub const SYN_OOM_160: Phrase = Phrase::new("OOM 160", "OOM 160弹");
 pub const UNSAFE_CAST_BTN: Phrase = Phrase::new("Unsafe Cast +20%", "强行硬合 +20%债");
 pub const SCOPE_DOWNSTREAM: Phrase = Phrase::new("Next ->", "下游 ->");
 pub const SCOPE_BOTH: Phrase = Phrase::new("<- Both ->", "两邻 <->");

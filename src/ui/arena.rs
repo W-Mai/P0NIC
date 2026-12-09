@@ -2260,6 +2260,88 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
     }
 }
 
+fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
+    match prompt {
+        ContextPrompt::Pedestal { kind, .. } => Some(match kind {
+            crate::sim::OfferKind::Weapon(w, _) => i18n::phrase(w.def().desc),
+            crate::sim::OfferKind::Item(it, _) => i18n::phrase(it.def().desc),
+            crate::sim::OfferKind::Middleware(m, _) => i18n::phrase(m.def().desc),
+            crate::sim::OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().desc),
+        }),
+        ContextPrompt::VaultGate { .. } => Some(i18n::CTX_VAULT_BLAST),
+        ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
+        ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
+        ContextPrompt::Elevator { .. }
+        | ContextPrompt::GlitchRift { .. }
+        | ContextPrompt::ShopBench
+        | ContextPrompt::None => None,
+    }
+}
+
+fn context_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
+    match game.hud.context_prompt {
+        ContextPrompt::Pedestal {
+            kind: crate::sim::OfferKind::Middleware(id, _),
+            ..
+        } => Some(crate::materials::middleware_icon_index(id)),
+        ContextPrompt::Pedestal {
+            kind: crate::sim::OfferKind::ActiveArtifact(id),
+            ..
+        } => Some(crate::materials::active_icon_index(id)),
+        _ => None,
+    }
+}
+
+fn context_has_tech_icon(prompt: ContextPrompt) -> bool {
+    matches!(
+        prompt,
+        ContextPrompt::Pedestal {
+            kind: crate::sim::OfferKind::Middleware(_, _)
+                | crate::sim::OfferKind::ActiveArtifact(_),
+            ..
+        }
+    )
+}
+
+fn context_pedestal_tier(prompt: ContextPrompt) -> u8 {
+    match prompt {
+        ContextPrompt::Pedestal { kind, .. } => match kind {
+            crate::sim::OfferKind::Weapon(_, t)
+            | crate::sim::OfferKind::Item(_, t)
+            | crate::sim::OfferKind::Middleware(_, t) => t,
+            crate::sim::OfferKind::ActiveArtifact(_) => 3,
+        },
+        _ => 0,
+    }
+}
+
+fn context_middleware_scope(prompt: ContextPrompt) -> Option<Phrase> {
+    match prompt {
+        ContextPrompt::Pedestal {
+            kind: crate::sim::OfferKind::Middleware(id, _),
+            ..
+        } => Some(match id.def().scope {
+            crate::data::MiddlewareScope::Downstream => i18n::SCOPE_DOWNSTREAM,
+            crate::data::MiddlewareScope::BothNeighbors => i18n::SCOPE_BOTH,
+        }),
+        _ => None,
+    }
+}
+
+fn context_accent(prompt: ContextPrompt) -> ColorToken {
+    match prompt {
+        ContextPrompt::Pedestal { kind, .. } => match kind {
+            crate::sim::OfferKind::Middleware(_, _) => theme::TIER[2],
+            crate::sim::OfferKind::ActiveArtifact(_) => theme::COIN,
+            crate::sim::OfferKind::Weapon(_, t) | crate::sim::OfferKind::Item(_, t) => {
+                theme::tier(t)
+            }
+        },
+        ContextPrompt::BlackMarketRift => ColorToken::Error,
+        _ => theme::COIN,
+    }
+}
+
 fn context_primary_label(prompt: ContextPrompt) -> String {
     match prompt {
         ContextPrompt::Pedestal { price, .. } if price <= 0 => {
@@ -2349,18 +2431,52 @@ fn context_hover_card(game: model!(Game)) -> Entity {
         ) [IgnoreHitTest] {
             Column (
                 padding: @width { pad(width, 6, 10) },
+                max_width: @width { Dimension::px(pick(width, 340, 520)) },
                 row_gap: 4,
                 column_gap: 4,
                 align: AlignItems::Center
             ) [
                 Surface { skin: Skin::Panel, accent: theme::COIN },
             ] {
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    View (
+                        visible: ${ context_has_tech_icon(game.hud().context_prompt) },
+                        width: Dimension::px(20),
+                        height: Dimension::px(20),
+                        shrink: 0
+                    ) [
+                        TechIcon {
+                            game: game.clone(),
+                            slot: 0,
+                            resolve: context_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
+                        text_color: ${ context_accent(game.hud().context_prompt) },
+                        text: ${ context_title(game.hud().context_prompt) }
+                    )
+                    View (visible: ${ context_pedestal_tier(game.hud().context_prompt) > 0 }) {
+                        tier_pips (${ context_pedestal_tier(game.hud().context_prompt) })
+                    }
+                    Text (
+                        visible: ${ context_middleware_scope(game.hud().context_prompt).is_some() },
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::TIER[2],
+                        text: ${ context_middleware_scope(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                    )
+                }
                 Text (
-                    style: LABEL,
-                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
-                    text_color: theme::COIN,
-                    text: ${ context_title(game.hud().context_prompt) }
+                    visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurface,
+                    text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
                 )
                 Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                     View (
@@ -2419,13 +2535,6 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                         )
                     }
                 }
-                Text (
-                    visible: ${ matches!(game.hud().context_prompt, ContextPrompt::VaultGate { .. }) },
-                    style: CAPTION,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::CTX_VAULT_BLAST }
-                )
             }
         }
     }

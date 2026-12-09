@@ -13,6 +13,7 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 use crate::data::{MiddlewareScope, TransformTag, weapon_transform_tag};
 use crate::i18n;
 use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
+use crate::sim::synergy::{AstFlags, RING_SYNERGY_EVENT_LOOP_BIT};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
@@ -30,6 +31,41 @@ fn ring_slot_tech_icon(game: &Game, slot: usize) -> Option<usize> {
 fn selected_ring_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
     let sel = usize::from(game.selected_ring_slot?);
     ring_slot_tech_icon(game, sel)
+}
+
+const SYNERGY_PILLS: &[(u32, Phrase, ColorToken)] = &[
+    (AstFlags::RECURSE_SPLIT.0, i18n::SYN_RECURSE, theme::TIER[2]),
+    (AstFlags::MEMORY_LEAK.0, i18n::SYN_LEAK, theme::TIER[3]),
+    (AstFlags::POINTER_ARC.0, i18n::SYN_ARC, theme::METER_SHIELD),
+    (AstFlags::GC_SINGULARITY.0, i18n::SYN_GC, theme::TIER[2]),
+    (
+        AstFlags::HOT_RELOAD_RAY.0,
+        i18n::SYN_RAY,
+        ColorToken::Primary,
+    ),
+    (AstFlags::MULTITHREAD.0, i18n::SYN_FORK, theme::TIER[1]),
+    (AstFlags::HOMING.0, i18n::SYN_HOMING, ColorToken::Secondary),
+    (AstFlags::COFFEE_SPLASH.0, i18n::SYN_COFFEE, theme::COIN),
+    (AstFlags::OIL_IGNITE.0, i18n::SYN_IGNITE, ColorToken::Error),
+    (AstFlags::CRYO_FREEZE.0, i18n::SYN_CRYO, theme::METER_SHIELD),
+    (
+        AstFlags::BREACH_FORCE.0,
+        i18n::SYN_BREACH,
+        ColorToken::Error,
+    ),
+    (
+        RING_SYNERGY_EVENT_LOOP_BIT,
+        i18n::SYN_EVENT_LOOP,
+        theme::COIN,
+    ),
+];
+
+fn has_active_ring_synergies(game: &GameHandle) -> bool {
+    let hud = game.hud();
+    hud.oom_disaster_resonance
+        || SYNERGY_PILLS
+            .iter()
+            .any(|&(bit, _, _)| (hud.ring_active_flags & bit) != 0)
 }
 
 const SLOT_W_WIDE: i32 = 114;
@@ -275,6 +311,41 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                     }
                 }
             }
+            // Live compiled AST synergy pills: shows which rule-breaking combos are active on the 6-Ring!
+            Row (
+                visible: ${ has_active_ring_synergies(&game) },
+                width: Dimension::FULL,
+                wrap: FlexWrap::Wrap,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center
+            ) [IgnoreHitTest] {
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::RING_ACTIVE_COMBOS }
+                )
+                View (
+                    visible: ${ game.hud().oom_disaster_resonance },
+                    padding: (Dimension::px(5), Dimension::px(1)),
+                    border_radius: theme::RADIUS_CHIP,
+                    border_width: 1,
+                    border_color: theme::COIN,
+                    bg_color: theme::CARD_SELECTED,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ i18n::SYN_OOM_160 }
+                    )
+                }
+                walk ${ SYNERGY_PILLS.iter().enumerate() } with entry by entry.0 {
+                    synergy_combo_pill (game.clone(), entry.1.0, entry.1.1, entry.1.2)
+                }
+            }
             // Live 6-Ring Slot Inspector: shows tag, scope & full effect of the selected slot.
             Row (
                 visible: ${ selected_slot_occupied(&game) },
@@ -323,6 +394,28 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                     text: ${ selected_desc_phrase(&game) }
                 )
             }
+        }
+    }
+}
+
+#[compose]
+fn synergy_combo_pill(game: model!(Game), bit: u32, label: Phrase, accent: ColorToken) -> Entity {
+    ui! {
+        Row (
+            visible: ${ (game.hud().ring_active_flags & bit) != 0 },
+            padding: (Dimension::px(5), Dimension::px(1)),
+            border_radius: theme::RADIUS_CHIP,
+            border_width: 1,
+            border_color: accent,
+            bg_color: ColorToken::SurfaceVariant,
+            align: AlignItems::Center
+        ) [IgnoreHitTest] {
+            Text (
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: accent,
+                text: ${ label }
+            )
         }
     }
 }
