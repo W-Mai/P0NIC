@@ -2461,6 +2461,8 @@ fn bake_tower_walls_mirx() -> Vec<u8> {
 ///  15..21 (32x32): 6 Elemental Ground Puddles (Coffee, Oil, Cryo, BurningOil, Steam, IcedAmericano)
 ///  21..24 (32x32): 3 Pixel Ground Decals (Scorch, Frost, Electric)
 ///  24..26 (16x16): 2 Pixel Hit Sparks (Gold Impact Star, Cyan Weakpoint Burst)
+///  26..34 (24x24): 8 Boss & Tactical Pixel Sprites (Alarm, Sticky, GoldSticky, BugEgg, BillDrone, PayRaise, Decoy, Turret)
+///  34..36 (16x16): 2 Transformation Pixel Sprites (Cyber Laser-Cat Missile, Gold Coin)
 fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
     const INK: Rgba = [14, 10, 24, 255];
     const WHITE: Rgba = [252, 252, 255, 255];
@@ -2481,7 +2483,7 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
     const VIOLET: Rgba = [176, 86, 252, 255];
     const VIOLET_DK: Rgba = [86, 32, 148, 255];
 
-    let mut sprites: Vec<PxBuf> = Vec::with_capacity(26);
+    let mut sprites: Vec<PxBuf> = Vec::with_capacity(36);
 
     // --- 0..3: 16x16 Pickups ---
     // 0: Cyan-Gold Material Energy Chip / Coin
@@ -2936,6 +2938,217 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.line(12, 4, 4, 12, CYAN_HI);
         s.rect(6, 6, 10, 10, CYAN_HI);
         s.rect(7, 7, 9, 9, WHITE);
+        sprites.push(s);
+    }
+
+    // --- 26..34: 24x24 Dark-Outlined Boss & Tactical Pixel Sprites ---
+    // 26: Twin-Bell Crimson Alarm Clock (`TheDeadline` AlarmNode)
+    {
+        let cream: Rgba = [248, 242, 224, 255];
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        // Brass feet
+        s.rect(6, 19, 8, 21, GOLD_DK);
+        s.rect(15, 19, 17, 21, GOLD_DK);
+        // Twin top bells & hammer
+        s.disc(6, 6, 3, GOLD);
+        s.set(5, 5, GOLD_HI);
+        s.disc(17, 6, 3, GOLD);
+        s.set(16, 5, GOLD_HI);
+        s.rect(11, 3, 12, 6, GOLD_HI);
+        // Crimson clock body + cream dial
+        s.disc(12, 13, 7, RED_DK);
+        s.disc(12, 13, 6, RED);
+        s.disc(12, 13, 5, cream);
+        // Clock ticks & hands (11:55 panic!)
+        s.set(12, 9, RED);
+        s.set(16, 13, RED);
+        s.set(12, 17, RED);
+        s.set(8, 13, RED);
+        s.line(12, 13, 12, 9, INK);
+        s.line(12, 13, 15, 11, RED_DK);
+        s.set(12, 13, RED);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 27: Office Yellow Sticky Note (`ScopeCreep` StickyNote)
+    {
+        let note: Rgba = [250, 226, 98, 255];
+        let note_hi: Rgba = [255, 244, 168, 255];
+        let note_sh: Rgba = [194, 154, 48, 255];
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        s.rect(4, 5, 19, 19, note);
+        s.line(4, 5, 19, 5, note_hi);
+        s.line(4, 5, 4, 19, note_hi);
+        s.line(4, 19, 15, 19, note_sh);
+        s.line(19, 5, 19, 15, note_sh);
+        // Folded dog-ear bottom-right corner
+        for k in 0..4i32 {
+            s.rect(16 + k, 16 + k, 19, 19, [0, 0, 0, 0]);
+        }
+        s.rect(15, 15, 18, 18, note_sh);
+        s.line(15, 15, 18, 15, note_hi);
+        s.line(15, 15, 15, 18, note_hi);
+        // Scribbled requirements lines + crimson pushpin
+        s.line(6, 9, 16, 9, INK);
+        s.line(6, 12, 14, 12, INK);
+        s.line(6, 15, 12, 15, INK);
+        s.disc(12, 5, 2, RED);
+        s.set(11, 4, RED_HI);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 28: Blazing Gold P0 Urgent Sticky Note (`ScopeCreep` GoldStickyNote)
+    {
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        s.rect(4, 4, 19, 19, GOLD);
+        s.bevel_box(4, 4, 19, 19, GOLD_HI, GOLD_DK);
+        s.rect(5, 5, 18, 7, GOLD_HI);
+        // Bold crimson P0 exclamation mark
+        s.rect(11, 7, 12, 13, RED);
+        s.rect(11, 15, 12, 17, RED);
+        s.set(11, 7, RED_HI);
+        // Corner sheen
+        s.set(6, 6, WHITE);
+        s.set(17, 17, WHITE);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 29: Pulsing Emerald-Violet Bug Egg (`Brood` BugEgg)
+    {
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        s.disc(12, 13, 7, GREEN_DK);
+        s.disc(12, 11, 6, GREEN_DK);
+        s.disc(12, 13, 6, GREEN);
+        s.disc(12, 11, 5, GREEN);
+        // Glowing lime rim highlight + spots
+        s.disc(10, 9, 2, GREEN_HI);
+        s.set(9, 8, WHITE);
+        s.rect(14, 13, 16, 15, GREEN_HI);
+        // Violet coupling crack veins
+        s.line(9, 12, 12, 14, VIOLET);
+        s.line(12, 14, 15, 11, VIOLET);
+        s.line(12, 14, 11, 18, VIOLET_HI);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 30: Audit Bill Drone (`DebtCollector` / `Nasdaq` BillDrone)
+    {
+        let steel: Rgba = [52, 48, 74, 255];
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        // Side thruster wings
+        s.rect(2, 10, 6, 14, RED_DK);
+        s.rect(3, 11, 5, 13, RED);
+        s.rect(17, 10, 21, 14, RED_DK);
+        s.rect(18, 11, 20, 13, RED);
+        // Top antenna
+        s.line(12, 3, 12, 7, GOLD);
+        s.set(12, 3, RED_HI);
+        // Armored gold-rimmed drone core + red audit lens
+        s.disc(12, 12, 6, GOLD_DK);
+        s.disc(12, 12, 5, GOLD);
+        s.disc(12, 12, 4, steel);
+        s.disc(12, 12, 2, RED);
+        s.set(11, 11, WHITE);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 31: Golden Pay Raise Cash Stack (`Tyrant P3` / `Nasdaq` PayRaisePack)
+    {
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        // Stacked bills
+        s.rect(3, 9, 20, 17, GREEN_DK);
+        s.rect(4, 8, 19, 15, GREEN);
+        s.rect(5, 7, 18, 13, GREEN_HI);
+        s.rect(6, 8, 17, 12, GREEN);
+        // Golden currency strap
+        s.rect(10, 7, 13, 17, GOLD);
+        s.line(10, 7, 10, 17, GOLD_HI);
+        s.line(13, 7, 13, 17, GOLD_DK);
+        // Sparkle star above
+        s.line(18, 3, 18, 7, GOLD_HI);
+        s.line(16, 5, 20, 5, GOLD_HI);
+        s.set(18, 5, WHITE);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 32: Punch-In Hologram Decoy Standee (`ActiveArtifact::PunchInDecoy`)
+    {
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        // Base pedestal
+        s.rect(6, 19, 17, 21, GREEN_DK);
+        s.line(7, 19, 16, 19, GREEN_HI);
+        // Holographic standee body + head
+        s.rect(7, 11, 16, 19, GREEN_DK);
+        s.rect(8, 12, 15, 18, GREEN);
+        s.disc(12, 7, 4, GREEN);
+        s.disc(12, 7, 3, GREEN_HI);
+        // Smiley visor eyes + coffee badge
+        s.set(10, 7, INK);
+        s.set(13, 7, INK);
+        s.line(10, 9, 13, 9, INK);
+        s.rect(10, 13, 13, 16, CYAN);
+        s.set(11, 14, WHITE);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 33: Docker-Compose Mini-Turret (`ActiveArtifact::DockerCompose`)
+    {
+        let steel: Rgba = [66, 78, 108, 255];
+        let steel_hi: Rgba = [132, 156, 196, 255];
+        let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+        // Tripod legs
+        s.line(7, 17, 5, 21, steel);
+        s.line(16, 17, 18, 21, steel);
+        s.line(12, 17, 12, 21, steel);
+        // Armored Docker container body
+        s.rect(5, 9, 18, 17, CYAN_DK);
+        s.rect(6, 10, 17, 16, CYAN);
+        s.line(6, 10, 17, 10, CYAN_HI);
+        // Container ribs
+        s.line(9, 11, 9, 15, CYAN_DK);
+        s.line(14, 11, 14, 15, CYAN_DK);
+        // Twin turret head & glowing barrel
+        s.rect(8, 5, 15, 9, steel);
+        s.line(8, 5, 15, 5, steel_hi);
+        s.rect(15, 6, 21, 8, steel_hi);
+        s.rect(20, 6, 21, 8, WHITE);
+        s.outline(INK);
+        sprites.push(s);
+    }
+
+    // --- 34..36: 16x16 Transformation Pixel Sprites ---
+    // 34: Cyber Cat God Homing Laser-Cat Missile (`ProjStyle::MiniCat`)
+    {
+        let pink: Rgba = [248, 96, 214, 255];
+        let pink_hi: Rgba = [255, 188, 246, 255];
+        let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
+        // Pointed cat ears
+        s.rect(4, 3, 6, 6, VIOLET);
+        s.rect(10, 3, 12, 6, VIOLET);
+        s.set(5, 4, pink_hi);
+        s.set(11, 4, pink_hi);
+        // Cat head
+        s.disc(8, 9, 4, VIOLET);
+        s.disc(8, 9, 3, pink);
+        // Glowing cyan visor eyes
+        s.rect(5, 8, 7, 9, CYAN);
+        s.rect(9, 8, 11, 9, CYAN);
+        s.set(6, 8, WHITE);
+        s.set(10, 8, WHITE);
+        s.set(8, 11, pink_hi);
+        s.outline(INK);
+        sprites.push(s);
+    }
+    // 35: Shiny Pixel Gold Coin (`CapitalDebt` coin fountain)
+    {
+        let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
+        s.disc(8, 8, 5, GOLD_DK);
+        s.disc(8, 8, 4, GOLD);
+        s.line(6, 5, 9, 5, GOLD_HI);
+        s.line(5, 6, 5, 9, GOLD_HI);
+        s.rect(7, 6, 8, 10, GOLD_HI);
+        s.set(7, 6, WHITE);
+        s.outline(INK);
         sprites.push(s);
     }
 

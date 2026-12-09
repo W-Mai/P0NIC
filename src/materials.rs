@@ -32,7 +32,7 @@ pub const TECH_ICON_COUNT: usize = 30;
 pub const UI_CHROME_COUNT: usize = 4;
 pub const WALL_TILE_SIZE: u16 = 32;
 pub const WALL_TILE_COUNT: usize = 12;
-pub const PIXEL_FX_COUNT: usize = 26;
+pub const PIXEL_FX_COUNT: usize = 36;
 
 /// Named indices into `ui_chrome.mirx`.
 pub const UI_CHROME_STEEL: usize = 0;
@@ -71,6 +71,16 @@ pub const FX_DECAL_FROST: usize = 22;
 pub const FX_DECAL_BOLT: usize = 23;
 pub const FX_SPARK_GOLD: usize = 24;
 pub const FX_SPARK_CYAN: usize = 25;
+pub const FX_NODE_ALARM: usize = 26;
+pub const FX_NODE_STICKY: usize = 27;
+pub const FX_NODE_STICKY_GOLD: usize = 28;
+pub const FX_NODE_BUG_EGG: usize = 29;
+pub const FX_NODE_BILL_DRONE: usize = 30;
+pub const FX_NODE_PAY_RAISE: usize = 31;
+pub const FX_TACTICAL_DECOY: usize = 32;
+pub const FX_TACTICAL_TURRET: usize = 33;
+pub const FX_PROJ_MINICAT: usize = 34;
+pub const FX_COIN_GOLD: usize = 35;
 const FLOOR_TILE_BYTES: usize = (FLOOR_TILE_SIZE as usize / 2) * FLOOR_TILE_SIZE as usize;
 const FLOOR_TILE_RGBA_BYTES: usize = (FLOOR_TILE_SIZE as usize) * (FLOOR_TILE_SIZE as usize) * 4;
 
