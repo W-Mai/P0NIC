@@ -1069,6 +1069,130 @@ fn main() {
                 }
             }
         }
+        "xform_cat_3d" => {
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.enemies.clear();
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = Fixed::from_int(-65) * Fixed::PI / Fixed::from_int(180);
+                g.sim.transformations = p0nic::data::TransformTag::MemeCat.bit();
+                g.skip_cine();
+            });
+            for _ in 0..36 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.enemies.clear();
+                    g.sim.transformations = p0nic::data::TransformTag::MemeCat.bit();
+                    g.skip_cine();
+                });
+            }
+        }
+        "xform_mech_3d" => {
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.enemies.clear();
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = Fixed::from_int(-65) * Fixed::PI / Fixed::from_int(180);
+                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                g.skip_cine();
+            });
+            for _ in 0..36 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.enemies.clear();
+                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                    g.skip_cine();
+                });
+            }
+        }
+        "xform_capy_3d" => {
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.enemies.clear();
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = Fixed::from_int(-65) * Fixed::PI / Fixed::from_int(180);
+                g.sim.transformations = p0nic::data::TransformTag::SlackHeal.bit();
+                g.skip_cine();
+            });
+            for _ in 0..36 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.enemies.clear();
+                    g.sim.transformations = p0nic::data::TransformTag::SlackHeal.bit();
+                    g.skip_cine();
+                });
+            }
+        }
+        "tower_pedestal_card" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.sim.tower = p0nic::sim::tower::TowerState::generate_with_layout(2, 0, 4, false);
+                g.sim.world_props.clear();
+                let (ax, ay) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = ax;
+                g.sim.player.y = ay - Fixed::from_int(72);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.materials = 120;
+                g.sim.spawn_pedestal(
+                    p0nic::sim::OfferKind::Middleware(p0nic::data::MiddlewareId::RecurseProxy, 3),
+                    ax + Fixed::from_int(26),
+                    ay - Fixed::from_int(92),
+                    85,
+                    0,
+                    false,
+                    false,
+                );
+                g.skip_cine();
+            });
+            for _ in 0..40 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+        }
+        "shop_synergy_pills" => {
+            enter_arena(&game);
+            advance_to_phase(&mut app, &game, Phase::LevelUp);
+            game.choose_upgrade(0);
+            game.update(|g| {
+                g.sim.player.materials = 240;
+                g.sim.debt.pct = 45;
+                g.sim.items.push(sim::ItemInst {
+                    def: p0nic::data::ItemId::MemLeak,
+                    tier: 2,
+                });
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 3);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::PointerBus, 3);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::MemoryLeak, 4);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EventLoop, 3);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::GcBlackHole, 4);
+            });
+            game.tap_ring_slot(1);
+            for _ in 0..16 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "results_rich" => {
             enter_arena(&game);
             game.update(|g| {
