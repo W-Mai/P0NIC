@@ -37,6 +37,8 @@ pub mod btn {
     pub const DPAD_DOWN: u16 = 1 << 11;
     pub const DPAD_LEFT: u16 = 1 << 12;
     pub const DPAD_RIGHT: u16 = 1 << 13;
+    pub const L3: u16 = 1 << 14;
+    pub const R3: u16 = 1 << 15;
 }
 
 /// Raw snapshot from whichever controller is active on this frame.
@@ -46,8 +48,9 @@ pub struct GamepadSnapshot {
     /// Left stick X/Y in `[-1.0, 1.0]`, `+x` right, `+y` down (hardware convention).
     pub lx: f32,
     pub ly: f32,
-    /// Right stick X in `[-1.0, 1.0]`, `+x` right.
+    /// Right stick X/Y in `[-1.0, 1.0]`, `+x` right, `+y` down (hardware convention).
     pub rx: f32,
+    pub ry: f32,
     pub buttons: u16,
 }
 
@@ -57,6 +60,7 @@ impl GamepadSnapshot {
             || self.lx.abs() > STICK_DEADZONE
             || self.ly.abs() > STICK_DEADZONE
             || self.rx.abs() > STICK_DEADZONE
+            || self.ry.abs() > STICK_DEADZONE
     }
 }
 
@@ -194,13 +198,25 @@ impl GamepadDriver {
 
         // Button edges -> semantic actions.
         if pressed & btn::A != 0 {
-            actions.push(UiAction::Confirm);
+            if in_combat {
+                actions.push(UiAction::InteractPrimary);
+            } else {
+                actions.push(UiAction::Confirm);
+            }
         }
         if pressed & btn::B != 0 {
-            actions.push(UiAction::Back);
+            if in_combat {
+                actions.push(UiAction::InteractTertiary);
+            } else {
+                actions.push(UiAction::Back);
+            }
         }
         if pressed & btn::X != 0 {
-            actions.push(UiAction::Reroll);
+            if in_combat {
+                actions.push(UiAction::InteractSecondary);
+            } else {
+                actions.push(UiAction::Reroll);
+            }
         }
         if pressed & btn::Y != 0 {
             if in_combat {
@@ -230,7 +246,11 @@ impl GamepadDriver {
             }
         }
         if pressed & btn::LT != 0 {
-            actions.push(UiAction::PagePrev);
+            if in_combat {
+                actions.push(UiAction::ToggleFullMap);
+            } else {
+                actions.push(UiAction::PagePrev);
+            }
         }
         if pressed & btn::RT != 0 {
             if in_combat {
@@ -238,6 +258,9 @@ impl GamepadDriver {
             } else {
                 actions.push(UiAction::PageNext);
             }
+        }
+        if pressed & (btn::L3 | btn::R3) != 0 {
+            actions.push(UiAction::ToggleAim);
         }
 
         // Menu navigation with smooth auto-repeat when outside live combat.
@@ -277,6 +300,7 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
     let in_combat = game.screen == Screen::Arena
         && game.hud.phase == Phase::Arena
         && !game.paused
+        && !game.full_map_open
         && !crate::ui::settings::settings_ui().get().open
         && !crate::ui::codex::meta_ui().get().open;
 
@@ -289,20 +313,46 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
         if snap.connected {
             game.input.set_analog_move(move_axis[0], move_axis[1]);
             game.input.set_analog_turn(turn_axis);
+            let aim_axis = if in_combat {
+                radial_stick(snap.rx, snap.ry)
+            } else {
+                [Fixed::ZERO; 2]
+            };
+            game.input.set_analog_aim(aim_axis[0], aim_axis[1]);
+            // On Title screen, right stick smoothly spins the 3D hero showcase!
+            if game.screen == Screen::Title
+                && !crate::ui::settings::settings_ui().get().open
+                && !crate::ui::codex::meta_ui().get().open
+            {
+                let spin = deadzone_axis(snap.rx);
+                if !spin.is_zero() {
+                    game.add_title_showcase_yaw(spin * Fixed::from_int(3));
+                }
+            }
         } else if active {
             // Disconnected after holding an axis: zero it out once.
             game.input.set_analog_move(Fixed::ZERO, Fixed::ZERO);
             game.input.set_analog_turn(Fixed::ZERO);
+            game.input.set_analog_aim(Fixed::ZERO, Fixed::ZERO);
         }
         for action in actions.iter() {
-            // Fresh confirm/back/pause button press skips BossIntro cleanly
+            // Fresh confirm/back/pause button press skips BossIntro/Transform cleanly
             // without also pausing; during non-blocking StoryBeat, Start/Pause
-            // still pauses immediately while A/Confirm dismisses the strip.
+            // still pauses immediately while A dismisses the strip.
             let should_skip = match game.cine {
                 crate::model::Cine::BossIntro { .. } | crate::model::Cine::Transform { .. } => {
-                    matches!(action, UiAction::Confirm | UiAction::Back | UiAction::Pause)
+                    matches!(
+                        action,
+                        UiAction::Confirm
+                            | UiAction::InteractPrimary
+                            | UiAction::InteractTertiary
+                            | UiAction::Back
+                            | UiAction::Pause
+                    )
                 }
-                crate::model::Cine::StoryBeat { .. } => matches!(action, UiAction::Confirm),
+                crate::model::Cine::StoryBeat { .. } => {
+                    matches!(action, UiAction::Confirm | UiAction::InteractPrimary)
+                }
                 _ => false,
             };
             if should_skip && game.skip_cine() {
@@ -386,6 +436,12 @@ fn platform_poll() -> GamepadSnapshot {
         if pressed(9) {
             mask |= btn::START;
         }
+        if pressed(10) {
+            mask |= btn::L3;
+        }
+        if pressed(11) {
+            mask |= btn::R3;
+        }
         if pressed(12) {
             mask |= btn::DPAD_UP;
         }
@@ -403,6 +459,7 @@ fn platform_poll() -> GamepadSnapshot {
             lx: axis(0),
             ly: axis(1),
             rx: axis(2),
+            ry: axis(3),
             buttons: mask,
         };
         if !best.connected || snap.any_input() {
@@ -542,6 +599,12 @@ mod sdl_pad {
                 if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_START) {
                     mask |= btn::START;
                 }
+                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_LEFTSTICK) {
+                    mask |= btn::L3;
+                }
+                if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_RIGHTSTICK) {
+                    mask |= btn::R3;
+                }
                 if down(sys::SDL_GameControllerButton::SDL_CONTROLLER_BUTTON_DPAD_UP) {
                     mask |= btn::DPAD_UP;
                 }
@@ -559,6 +622,7 @@ mod sdl_pad {
                     lx: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_LEFTX),
                     ly: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_LEFTY),
                     rx: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTX),
+                    ry: axis(sys::SDL_GameControllerAxis::SDL_CONTROLLER_AXIS_RIGHTY),
                     buttons: mask,
                 };
                 if !best.connected || snap.any_input() {

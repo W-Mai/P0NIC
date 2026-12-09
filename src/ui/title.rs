@@ -625,6 +625,17 @@ pub fn title(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Primary, accent: ColorToken::Primary },
                     InteractionFeedback,
                 ] on Tap { game.quick_deploy(); } {
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        visible: ${ game.focus_index() == TITLE_FOCUS_QUICK && game.input_mode() != InputMode::Touch }
+                    ) [
+                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -651,6 +662,17 @@ pub fn title(game: model!(Game)) -> Entity {
                         height: Dimension::FULL
                     ) [
                         Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        visible: ${ game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch }
+                    ) [
+                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
                         IgnoreHitTest,
                     ]
                     Text (
@@ -792,7 +814,13 @@ pub fn title(game: model!(Game)) -> Entity {
                 Text (
                     style: FOOTER_RIGHT,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::STAGE_DRAG_HINT }
+                    text: ${
+                        if game.input_mode() == InputMode::Gamepad {
+                            i18n::STAGE_DRAG_HINT_PAD
+                        } else {
+                            i18n::STAGE_DRAG_HINT
+                        }
+                    }
                 )
             }
 
@@ -1385,6 +1413,7 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
             InteractionFeedback,
         ] on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
+            game.set_focus_index(0);
             settings_ui().update(|s| s.open = true);
         } {
             row_focus_chrome (game.clone(), TITLE_FOCUS_SETTINGS, accent)
@@ -1551,6 +1580,12 @@ fn key_hint_pill(game: model!(Game), key: &'static str) -> Entity {
 
 #[compose]
 fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
+    let focus_slot = match kind {
+        0 => TITLE_FOCUS_RECORDS,
+        1 => TITLE_FOCUS_CODEX,
+        2 => TITLE_FOCUS_ACH,
+        _ => TITLE_FOCUS_SETTINGS,
+    };
     ui! {
         View (
             grow: 1,
@@ -1566,9 +1601,23 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
                 0 => meta_ui().update(|s| s.show_records()),
                 1 => meta_ui().update(|s| s.show(false)),
                 2 => meta_ui().update(|s| s.show(true)),
-                _ => settings_ui().update(|s| s.open = true),
+                _ => {
+                    game.set_focus_index(0);
+                    settings_ui().update(|s| s.open = true);
+                }
             }
         } {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                IgnoreHitTest,
+            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,

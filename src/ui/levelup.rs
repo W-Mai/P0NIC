@@ -154,6 +154,13 @@ pub fn levelup(game: model!(Game)) -> Entity {
                     ) {
                         digit_hint (${ i18n::CHOOSE_UPGRADE })
                     }
+                    Text (
+                        visible: ${ game.input_mode() == InputMode::Gamepad },
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ i18n::LEVELUP_PAD_HINT }
+                    )
                 }
             }
         }
@@ -266,7 +273,9 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 visible: @width { !is_compact(width) }
             ) {
                 tier_pips (${ game.choices()[index].tier })
-                digit_cap (index as u8 + 1)
+                View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
+                    digit_cap (index as u8 + 1)
+                }
             }
             Row (
                 width: Dimension::FULL,
@@ -275,7 +284,9 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 visible: @width { is_compact(width) }
             ) {
                 tier_pips (${ game.choices()[index].tier })
-                digit_cap (index as u8 + 1)
+                View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
+                    digit_cap (index as u8 + 1)
+                }
                 Text (
                     grow: 1,
                     min_width: 0,

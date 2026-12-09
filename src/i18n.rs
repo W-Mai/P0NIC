@@ -739,6 +739,7 @@ pub const TAINTED_OVERCLOCK_DESC: Phrase = Phrase::new(
 
 // Splash screen, redesigned Title menu & Career Records copy.
 pub const SPLASH_SKIP: Phrase = Phrase::new("Space / Click to skip", "按空格或点击跳过");
+pub const SPLASH_SKIP_PAD: Phrase = Phrase::new("A / Start to skip", "按 A 或 Start 跳过");
 pub const QUICK_DEPLOY: Phrase = Phrase::new("Quick Deploy", "快速出击");
 pub const NEW_LOADOUT: Phrase = Phrase::new("Select Hero & Gear", "选角与整备");
 pub const START_GAME: Phrase = Phrase::new("Play", "开始游戏");
@@ -761,13 +762,17 @@ pub const STAGE_DRAG_HINT: Phrase = Phrase::new(
     "Drag hero to spin · Click cast",
     "拖动旋转主角 · 点击角色互动",
 );
+pub const STAGE_DRAG_HINT_PAD: Phrase = Phrase::new(
+    "Right Stick spin hero · D-Pad menu",
+    "右摇杆旋转主角 · 方向键选单",
+);
 pub const TITLE_HINT_KB: Phrase = Phrase::new(
     "Arrows Move · Left/Right Mode · Enter Confirm · L Lang",
     "方向键选择 · 左右切模式 · Enter确认 · L切换语言",
 );
 pub const TITLE_HINT_PAD: Phrase = Phrase::new(
-    "D-Pad Move · LB/RB Mode · A Confirm · Start Settings",
-    "方向键选择 · LB/RB切模式 · A确认 · Start设置",
+    "D-Pad Move · LB/RB Mode · A Confirm · X Records · Y Ach · View Lang",
+    "方向键选单 · LB/RB模式 · A确认 · X战绩 · Y成就 · View语言",
 );
 pub const BANTER_HERO: Phrase = Phrase::new("Ready for tonight's P0!", "今晚的 P0 放马过来！");
 pub const BANTER_BOSS_TOWER: Phrase =
@@ -817,4 +822,17 @@ pub const SHOP_PAD_HINT: Phrase = Phrase::new(
 pub const SHOP_KB_HINT: Phrase = Phrase::new(
     "1-4 Buy · Click Slot/Gear to Inspect · R Reroll · Enter Go",
     "1-4 购买 · 点击槽位/道具检视与移位 · R 刷新 · Enter 出发",
+);
+pub const LEVELUP_PAD_HINT: Phrase = Phrase::new(
+    "D-Pad Pick · A Confirm · View Stats",
+    "方向键选择 · A 确认升级 · View 属性",
+);
+pub const MAP_HINT_PAD: Phrase = Phrase::new("Press B or LT to close", "按 B 或 LT 关闭");
+pub const XFORM_INSPECT_HINT_PAD: Phrase = Phrase::new(
+    "Press [View] anytime to inspect combos",
+    "按 [View] 随时查看已激活套装",
+);
+pub const CODEX_PAD_HINT: Phrase = Phrase::new(
+    "A Inspect · Left/Right Page · LB/RB Tab · B Back",
+    "A 检视详情 · 左右翻页 · LB/RB 切页签 · B 返回",
 );

@@ -31,9 +31,9 @@ use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::touch_hud::{touch_action_arc, virtual_joystick};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_CAMERA, PROMPT_PAUSE,
-    PROMPT_STATS, PromptKind, TITLE, TechIcon, is_compact, line_box, pad, pick, prompt_cap,
-    prompt_text, ratio, tier_pips,
+    CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_ACTIVE, PROMPT_AIM,
+    PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE, PROMPT_STATS, PromptKind, TITLE,
+    TechIcon, is_compact, line_box, pad, pick, prompt_cap, prompt_text, ratio, tier_pips,
 };
 
 fn hud_active_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
@@ -1171,16 +1171,21 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
                 ] on Tap { game.dash(); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.hud().dash_ready_pct >= 100 { theme::COIN } else { ColorToken::OnSurfaceVariant }
-                        },
-                        text: ${ format_args!("{} {}%", i18n::DASH_LABEL.get(), game.hud().dash_ready_pct) },
-                        capacity: 18
-                    )
+                    Row (gap: 4, align: AlignItems::Center) [IgnoreHitTest] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if game.hud().dash_ready_pct >= 100 { theme::COIN } else { ColorToken::OnSurfaceVariant }
+                            },
+                            text: ${ format_args!("{} {}%", i18n::DASH_LABEL.get(), game.hud().dash_ready_pct) },
+                            capacity: 18
+                        )
+                        View (visible: @width { !is_compact(width) }) {
+                            prompt_cap (game.clone(), PROMPT_DASH)
+                        }
+                    }
                 }
                 // Chargeable Active Artifact chip (Space / LB).
                 View (
@@ -1220,6 +1225,9 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                             text: ${ format_args!("{} {}/{}", i18n::ACTIVE_LABEL.get(), game.hud().active_charge, game.hud().active_max_charge) },
                             capacity: 24
                         )
+                        View (visible: @width { !is_compact(width) }) {
+                            prompt_cap (game.clone(), PROMPT_ACTIVE)
+                        }
                     }
                 }
                 // Hotfix Macro chip (Q / R / RB, auto-hidden when empty).
@@ -1258,9 +1266,12 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                                     .unwrap_or(i18n::MACRO_LABEL)
                             }
                         )
+                        View (visible: @width { !is_compact(width) }) {
+                            prompt_cap (game.clone(), PROMPT_MACRO)
+                        }
                     }
                 }
-                // Auto / Manual Aim toggle (F).
+                // Auto / Manual Aim toggle (F / R3).
                 View (
                     visible: @width { !is_compact(width) },
                     height: Dimension::px(28),
@@ -1271,15 +1282,18 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
                 ] on Tap { game.toggle_aim(); } {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.hud().aim_manual { ColorToken::Primary } else { ColorToken::OnSurfaceVariant }
-                        },
-                        text: ${ if game.hud().aim_manual { i18n::AIM_MANUAL } else { i18n::AIM_AUTO } }
-                    )
+                    Row (gap: 4, align: AlignItems::Center) [IgnoreHitTest] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if game.hud().aim_manual { ColorToken::Primary } else { ColorToken::OnSurfaceVariant }
+                            },
+                            text: ${ if game.hud().aim_manual { i18n::AIM_MANUAL } else { i18n::AIM_AUTO } }
+                        )
+                        prompt_cap (game.clone(), PROMPT_AIM)
+                    }
                 }
             }
             camera_toggle (game.clone())
@@ -2342,8 +2356,19 @@ fn context_accent(prompt: ContextPrompt) -> ColorToken {
     }
 }
 
-fn context_primary_label(prompt: ContextPrompt) -> String {
-    match prompt {
+fn adapt_prompt_key(text: String, mode: InputMode) -> String {
+    match mode {
+        InputMode::Keyboard => text,
+        InputMode::Gamepad => text.replace("[G]", "[A]").replace("[H]", "[X]"),
+        InputMode::Touch => text
+            .replace(" [G]", "")
+            .replace(" [H]", "")
+            .replace(" [B]", ""),
+    }
+}
+
+fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
+    let raw = match prompt {
         ContextPrompt::Pedestal { price, .. } if price <= 0 => {
             i18n::CTX_PICK_FREE.get().to_string()
         }
@@ -2368,11 +2393,12 @@ fn context_primary_label(prompt: ContextPrompt) -> String {
         }
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::None => String::new(),
-    }
+    };
+    adapt_prompt_key(raw, mode)
 }
 
-fn context_secondary_label(prompt: ContextPrompt) -> String {
-    match prompt {
+fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
+    let raw = match prompt {
         ContextPrompt::Pedestal { debt_cost, .. } => {
             format!("{} (+{debt_cost}%)", i18n::CTX_DEBT_BUY.get())
         }
@@ -2386,7 +2412,8 @@ fn context_secondary_label(prompt: ContextPrompt) -> String {
         | ContextPrompt::VendingShredder { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::None => String::new(),
-    }
+    };
+    adapt_prompt_key(raw, mode)
 }
 
 fn context_has_secondary(prompt: ContextPrompt) -> bool {
@@ -2493,7 +2520,7 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::OnPrimary,
-                            text: ${ context_primary_label(game.hud().context_prompt) },
+                            text: ${ context_primary_label(game.hud().context_prompt, game.input_mode()) },
                             capacity: 32
                         )
                     }
@@ -2511,7 +2538,7 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ context_secondary_label(game.hud().context_prompt) },
+                            text: ${ context_secondary_label(game.hud().context_prompt, game.input_mode()) },
                             capacity: 32
                         )
                     }
@@ -2530,7 +2557,7 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::Success,
-                            text: ${ i18n::CTX_RIFT_B2 },
+                            text: ${ adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), game.input_mode()) },
                             capacity: 32
                         )
                     }
@@ -2618,7 +2645,13 @@ fn transform_banner(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
-                    text: ${ i18n::XFORM_INSPECT_HINT }
+                    text: ${
+                        if game.input_mode() == InputMode::Gamepad {
+                            i18n::XFORM_INSPECT_HINT_PAD
+                        } else {
+                            i18n::XFORM_INSPECT_HINT
+                        }
+                    }
                 )
             }
         }

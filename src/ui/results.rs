@@ -21,8 +21,8 @@ use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap,
-    is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
+    CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, PROMPT_REROLL, TITLE, control_height,
+    gap, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
 };
 use crate::view::arena::stage::{PortraitPlate, portrait_camera, portrait_stage};
 use crate::view::menu::{
@@ -370,13 +370,29 @@ fn panel(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Quiet, accent: ColorToken::Error },
                     InteractionFeedback,
                 ] on Tap { game.hotfix_revive(); } {
-                    Text (
-                        style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ColorToken::Error,
-                        text: ${ i18n::HOTFIX_REVIVE }
-                    )
+                    View (
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL,
+                        visible: ${ game.focus_index() == 2 && game.input_mode() != InputMode::Touch }
+                    ) [
+                        Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 1400 },
+                        IgnoreHitTest,
+                    ]
+                    Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                        Text (
+                            style: LABEL,
+                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ColorToken::Error,
+                            text: ${ i18n::HOTFIX_REVIVE }
+                        )
+                        View (visible: @width { !is_compact(width) }) {
+                            prompt_cap (game.clone(), PROMPT_REROLL)
+                        }
+                    }
                 }
                 Row (
                     width: Dimension::FULL,

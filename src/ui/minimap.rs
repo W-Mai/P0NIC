@@ -197,7 +197,18 @@ pub fn tower_minimap(game: model!(Game)) -> Entity {
                     style: CAPTION,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: "[M]"
+                    text: ${
+                        let key = crate::ui::widgets::prompt_text(
+                            game.input_mode(),
+                            crate::ui::widgets::PromptKind::Map,
+                        );
+                        if key.is_empty() {
+                            String::new()
+                        } else {
+                            format!("[{key}]")
+                        }
+                    },
+                    capacity: 8
                 )
             }
             View (
@@ -278,7 +289,13 @@ pub fn full_floor_map(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ i18n::MAP_HINT }
+                    text: ${
+                        if game.input_mode() == crate::input::InputMode::Gamepad {
+                            i18n::MAP_HINT_PAD
+                        } else {
+                            i18n::MAP_HINT
+                        }
+                    }
                 )
             }
         }

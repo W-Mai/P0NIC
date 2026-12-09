@@ -678,9 +678,21 @@ pub enum PromptKind {
     Reroll,
     Lock,
     Codex,
+    Records,
     Achievements,
     Settings,
     Turn,
+    Dash,
+    Active,
+    Macro,
+    Aim,
+    Map,
+    Interact1,
+    Interact2,
+    Interact3,
+    Tainted,
+    TabPrev,
+    TabNext,
 }
 
 pub const PROMPT_CONFIRM: PromptKind = PromptKind::Confirm;
@@ -690,8 +702,17 @@ pub const PROMPT_CAMERA: PromptKind = PromptKind::Camera;
 pub const PROMPT_STATS: PromptKind = PromptKind::Stats;
 pub const PROMPT_REROLL: PromptKind = PromptKind::Reroll;
 pub const PROMPT_CODEX: PromptKind = PromptKind::Codex;
+pub const PROMPT_RECORDS: PromptKind = PromptKind::Records;
 pub const PROMPT_ACHIEVEMENTS: PromptKind = PromptKind::Achievements;
 pub const PROMPT_SETTINGS: PromptKind = PromptKind::Settings;
+pub const PROMPT_DASH: PromptKind = PromptKind::Dash;
+pub const PROMPT_ACTIVE: PromptKind = PromptKind::Active;
+pub const PROMPT_MACRO: PromptKind = PromptKind::Macro;
+pub const PROMPT_AIM: PromptKind = PromptKind::Aim;
+pub const PROMPT_MAP: PromptKind = PromptKind::Map;
+pub const PROMPT_TAINTED: PromptKind = PromptKind::Tainted;
+pub const PROMPT_TAB_PREV: PromptKind = PromptKind::TabPrev;
+pub const PROMPT_TAB_NEXT: PromptKind = PromptKind::TabNext;
 
 /// Short ASCII badge text for the current input mode (empty when hidden on Touch).
 pub fn prompt_text(mode: InputMode, kind: PromptKind) -> &'static str {
@@ -706,9 +727,21 @@ pub fn prompt_text(mode: InputMode, kind: PromptKind) -> &'static str {
             PromptKind::Reroll => "R",
             PromptKind::Lock => "L",
             PromptKind::Codex => "C",
+            PromptKind::Records => "R",
             PromptKind::Achievements => "A",
             PromptKind::Settings => "S",
             PromptKind::Turn => "Q / E",
+            PromptKind::Dash => "Shift",
+            PromptKind::Active => "Space",
+            PromptKind::Macro => "R",
+            PromptKind::Aim => "F",
+            PromptKind::Map => "M",
+            PromptKind::Interact1 => "G",
+            PromptKind::Interact2 => "H",
+            PromptKind::Interact3 => "B",
+            PromptKind::Tainted => "T",
+            PromptKind::TabPrev => "Q",
+            PromptKind::TabNext => "E",
         },
         InputMode::Gamepad => match kind {
             PromptKind::Confirm => "A",
@@ -718,10 +751,22 @@ pub fn prompt_text(mode: InputMode, kind: PromptKind) -> &'static str {
             PromptKind::Stats => "View",
             PromptKind::Reroll => "X",
             PromptKind::Lock => "Y",
-            PromptKind::Codex => "X",
+            PromptKind::Codex => "A",
+            PromptKind::Records => "X",
             PromptKind::Achievements => "Y",
             PromptKind::Settings => "Start",
             PromptKind::Turn => "RS",
+            PromptKind::Dash => "RT",
+            PromptKind::Active => "LB",
+            PromptKind::Macro => "RB",
+            PromptKind::Aim => "R3",
+            PromptKind::Map => "LT",
+            PromptKind::Interact1 => "A",
+            PromptKind::Interact2 => "X",
+            PromptKind::Interact3 => "B",
+            PromptKind::Tainted => "Y",
+            PromptKind::TabPrev => "LB",
+            PromptKind::TabNext => "RB",
         },
     }
 }

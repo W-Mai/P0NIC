@@ -11,6 +11,7 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{Stat, WeaponId};
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::char_select::{actions, deal_progress, deal_scale, inner_width, parallax};
@@ -226,7 +227,9 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
                     swatch (${ slot_weapon(&game, slot).def().look.palette() })
                     tier_pips (STARTER_TIER)
                 }
-                digit_cap (slot as u8 + 1)
+                View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
+                    digit_cap (slot as u8 + 1)
+                }
             }
             Text (
                 style: CARD_NAME,

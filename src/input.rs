@@ -59,6 +59,10 @@ pub enum UiAction {
     UseActive,
     UseMacro,
     ToggleAim,
+    InteractPrimary,
+    InteractSecondary,
+    InteractTertiary,
+    ToggleFullMap,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,6 +156,8 @@ pub struct InputState {
     pub analog_move: [Fixed; 2],
     /// Gamepad right-stick horizontal turn (`-1..=1`).
     pub analog_turn: Fixed,
+    /// Gamepad right-stick 2D aim vector (`+x` right, `+y` up) for twin-stick Manual Aim.
+    pub analog_aim: [Fixed; 2],
     /// Floating virtual joystick & touch camera swipe state.
     pub stick: TouchStickState,
     /// Last observed logical viewport size, used for touch hit-zone layout.
@@ -168,6 +174,7 @@ impl Default for InputState {
             pointer_present: false,
             analog_move: [Fixed::ZERO; 2],
             analog_turn: Fixed::ZERO,
+            analog_aim: [Fixed::ZERO; 2],
             stick: TouchStickState::default(),
             viewport: [Fixed::from_int(1280), Fixed::from_int(720)],
         }
@@ -213,6 +220,7 @@ impl InputState {
         self.held = 0;
         self.analog_move = [Fixed::ZERO; 2];
         self.analog_turn = Fixed::ZERO;
+        self.analog_aim = [Fixed::ZERO; 2];
         self.stick.clear();
     }
 
@@ -227,6 +235,10 @@ impl InputState {
 
     pub fn set_analog_turn(&mut self, x: Fixed) {
         self.analog_turn = x.clamp(-Fixed::ONE, Fixed::ONE);
+    }
+
+    pub fn set_analog_aim(&mut self, x: Fixed, y: Fixed) {
+        self.analog_aim = [x, y];
     }
 
     pub fn move_input(&self) -> MoveInput {

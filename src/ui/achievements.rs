@@ -18,13 +18,15 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 use crate::audio;
 use crate::data::{ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef};
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::MetaState;
 use crate::theme;
 use crate::ui::codex::{last_page_of, meta_ui, turn_page};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad, pick,
+    CAPTION, CAPTION_START, LABEL, PROMPT_BACK, card_width, gap, is_compact, line_box, pad, pick,
+    prompt_cap,
 };
 use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
 use crate::view::models::EntryKind;
@@ -757,11 +759,20 @@ fn achievements_foot(game: model!(Game)) -> Entity {
                 audio::queue_ui(&game, audio::UI_MOVE);
                 meta_ui().update(|state| { state.open = false; });
             } {
-                key_cap ("Esc")
+                prompt_cap (game.clone(), PROMPT_BACK)
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ BACK }
+                )
+            }
+            View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+                Text (
+                    visible: ${ game.input_mode() == InputMode::Gamepad },
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::CODEX_PAD_HINT }
                 )
             }
             Row (gap: theme::GAP_XS, align: AlignItems::Center) {

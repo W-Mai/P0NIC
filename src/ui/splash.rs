@@ -592,7 +592,13 @@ pub fn splash(game: model!(Game)) -> Entity {
                     Text (
                         style: SKIP_STYLE,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::SPLASH_SKIP }
+                        text: ${
+                            if game.input_mode() == crate::input::InputMode::Gamepad {
+                                i18n::SPLASH_SKIP_PAD
+                            } else {
+                                i18n::SPLASH_SKIP
+                            }
+                        }
                     )
                 }
             }

@@ -37,6 +37,11 @@ fn pause_compact_tab() -> Signal<u8> {
     PAUSE_COMPACT_TAB.with(|s| s.clone())
 }
 
+/// Flip compact Pause tab between `0` (Menu) and `1` (6-Ring) for Gamepad LB/RB.
+pub fn toggle_pause_compact_tab() {
+    PAUSE_COMPACT_TAB.with(|s| s.set(if s.get() == 0 { 1 } else { 0 }));
+}
+
 #[compose]
 fn compact_pause_tabs(game: model!(Game)) -> Entity {
     ui! {
@@ -270,6 +275,17 @@ fn language_switch(game: model!(Game)) -> Entity {
                 width: Dimension::px(SEGMENT_W * 2 + SEGMENT_GAP),
                 height: Dimension::px(28)
             ) {
+                View (
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
+                    visible: ${ game.focus_index() == 3 && game.input_mode() != InputMode::Touch }
+                ) [
+                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                    IgnoreHitTest,
+                ]
                 Row (width: Dimension::FULL, height: Dimension::FULL, gap: SEGMENT_GAP) {
                     segment_body (game.clone(), ${ Lang::Zh })
                     segment_body (game.clone(), ${ Lang::En })

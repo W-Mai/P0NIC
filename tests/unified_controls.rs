@@ -342,6 +342,7 @@ fn gamepad_and_touch_switch_input_mode_and_drive_combat() {
         lx: 0.0,
         ly: -0.9,
         rx: 0.7,
+        ry: 0.0,
         buttons: btn::Y,
     };
     let (mv, turn, active, actions) = driver.apply(snap, 200, true);

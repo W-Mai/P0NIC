@@ -13,14 +13,16 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{CharacterId, Palette, Stat, UnlockRule, char_unlock};
 use crate::i18n;
+use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, PROMPT_BACK, PROMPT_CONFIRM, TITLE,
-    card_width, character_mod, gap, grid_height, is_compact, line_box, pad, pick, prompt_cap,
-    prompt_cap_on_primary, rgb, swatch, title_size,
+    CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, PROMPT_BACK, PROMPT_CONFIRM,
+    PROMPT_TAB_NEXT, PROMPT_TAB_PREV, PROMPT_TAINTED, TITLE, card_width, character_mod, gap,
+    grid_height, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary, rgb, swatch,
+    title_size,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
 use crate::view::models::EntryKind;
@@ -108,11 +110,11 @@ const SLOT_CAP_TEXT: StylePreset<Text> = style! {
 /// The key that selects a card: digits 1-9 then 0 for the first ten, and
 /// nothing for the rest, which only the arrows reach.
 #[compose]
-fn slot_cap(slot: u8) -> Entity {
+fn slot_cap(game: model!(Game), slot: u8) -> Entity {
     let digit = if slot < 9 { slot + 1 } else { 0 };
     ui! {
         View (
-            visible: ${ slot < 10 },
+            visible: ${ slot < 10 && game.input_mode() == InputMode::Keyboard },
             height: Dimension::px(20),
             min_width: Dimension::px(20),
             padding: (Dimension::px(5), Dimension::px(0)),
@@ -352,7 +354,7 @@ fn character_card_body(game: model!(Game), character: CharacterId, slot: u8) -> 
                 justify: JustifyContent::SpaceBetween
             ) {
                 swatch (def.look.palette())
-                slot_cap (slot)
+                slot_cap (game.clone(), slot)
             }
             Text (
                 style: CARD_NAME,
@@ -546,29 +548,32 @@ fn character_detail(game: model!(Game)) -> Entity {
                     Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
                     IgnoreHitTest,
                 ]
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if game.selected_tainted() {
-                            ColorToken::Tertiary
-                        } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
-                            ColorToken::OnSurface
-                        } else {
-                            ColorToken::OnSurfaceVariant
+                Row (gap: 4, align: AlignItems::Center) {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if game.selected_tainted() {
+                                ColorToken::Tertiary
+                            } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                ColorToken::OnSurface
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${
+                            if game.selected_tainted() {
+                                i18n::TAINTED_HUD_PILL
+                            } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                i18n::TAINTED_NORMAL
+                            } else {
+                                i18n::TAINTED_HUD_PILL
+                            }
                         }
-                    },
-                    text: ${
-                        if game.selected_tainted() {
-                            i18n::TAINTED_DARK
-                        } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
-                            i18n::TAINTED_NORMAL
-                        } else {
-                            i18n::TAINTED_DARK
-                        }
-                    }
-                )
+                    )
+                    prompt_cap (game.clone(), PROMPT_TAINTED)
+                }
             }
             Text (
                 style: NOTE,
@@ -709,6 +714,9 @@ fn danger_switch(game: model!(Game)) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::DANGER }
             )
+            View (visible: @width { !is_compact(width) }) {
+                prompt_cap (game.clone(), PROMPT_TAB_PREV)
+            }
             View (padding: Padding::px(3)) [
                 Surface { skin: Skin::Well, accent: ColorToken::Primary },
             ] {
@@ -717,6 +725,9 @@ fn danger_switch(game: model!(Game)) -> Entity {
                         danger_segment (game.clone(), level)
                     }
                 }
+            }
+            View (visible: @width { !is_compact(width) }) {
+                prompt_cap (game.clone(), PROMPT_TAB_NEXT)
             }
         }
     }

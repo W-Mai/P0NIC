@@ -24,12 +24,13 @@ use crate::data::{
     WeaponId,
 };
 use crate::i18n;
-use crate::input::{NavDir, UiAction};
+use crate::input::{InputMode, NavDir, UiAction};
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, TechIcon, card_width, gap, is_compact, key_cap, line_box, pad,
+    CAPTION, CAPTION_START, LABEL, PROMPT_BACK, TechIcon, card_width, gap, is_compact, line_box,
+    pad, prompt_cap,
 };
 use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
 use crate::view::models::EntryKind;
@@ -141,6 +142,8 @@ pub struct MetaUi {
     /// keeps only the entries a single character owns.
     pub rarity: u8,
     pub exclusive: bool,
+    /// Gamepad/keyboard card-inspection cursor on the current page.
+    pub cursor: u8,
 }
 
 impl MetaUi {
@@ -154,6 +157,7 @@ impl MetaUi {
         self.page_compact = 0;
         self.rarity = 0;
         self.exclusive = false;
+        self.cursor = 0;
     }
 
     /// Open the dedicated Career & Records overlay from the title.
@@ -164,6 +168,7 @@ impl MetaUi {
         self.tab = 0;
         self.page = 0;
         self.page_compact = 0;
+        self.cursor = 0;
     }
 }
 
@@ -228,16 +233,37 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
         visible_len_raw(usize::from(state.tab))
     };
     match action {
+        UiAction::Confirm => {
+            let per = if cards_compact() {
+                compact_per
+            } else {
+                wide_per
+            };
+            let page = if cards_compact() {
+                usize::from(state.page_compact)
+            } else {
+                usize::from(state.page)
+            };
+            let on_page = total.saturating_sub(page * per).min(per);
+            if on_page > 0 {
+                let slot = usize::from(state.cursor) % on_page;
+                pin_card(slot as u8);
+                meta_ui().update(|s| s.cursor = ((slot + 1) % on_page) as u8);
+                game.cues.push(crate::audio::UI_MOVE);
+            }
+        }
         UiAction::Back | UiAction::Pause => {
             meta_ui().update(|s| s.open = false);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Right) => {
             turn_page(true, last(wide_per, total), last(compact_per, total));
+            meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Nav(NavDir::Left) => {
             turn_page(false, last(wide_per, total), last(compact_per, total));
+            meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::PageNext => {
@@ -1385,11 +1411,20 @@ fn codex_foot(game: model!(Game)) -> Entity {
                 audio::queue_ui(&game, audio::UI_MOVE);
                 meta_ui().update(|state| { state.open = false; });
             } {
-                key_cap ("Esc")
+                prompt_cap (game.clone(), PROMPT_BACK)
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ BACK }
+                )
+            }
+            View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+                Text (
+                    visible: ${ game.input_mode() == InputMode::Gamepad },
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::CODEX_PAD_HINT }
                 )
             }
             Row (gap: theme::GAP_XS, align: AlignItems::Center) {

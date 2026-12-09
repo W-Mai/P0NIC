@@ -906,15 +906,23 @@ impl Game {
                 } else {
                     move_input
                 };
-                // Manual aim: map pointer vector around screen centre onto arena world space.
-                if self.sim.active.aim_mode == AimMode::Manual && self.input.pointer_present {
-                    let vw = self.input.viewport[0].max(Fixed::from_int(320));
-                    let vh = self.input.viewport[1].max(Fixed::from_int(180));
-                    let dx = self.input.pointer[0] - vw * Fixed::HALF;
-                    let dy = vh * Fixed::HALF - self.input.pointer[1];
-                    let aim_x = self.sim.player.x + dx * Fixed::from_ratio(3, 2);
-                    let aim_y = self.sim.player.y + dy * Fixed::from_ratio(3, 2);
-                    self.sim.set_manual_aim(aim_x, aim_y);
+                // Manual aim: prefer gamepad right-stick twin-stick vector when active,
+                // otherwise map pointer vector around screen centre onto arena world space.
+                if self.sim.active.aim_mode == AimMode::Manual {
+                    let [ax, ay] = self.input.analog_aim;
+                    if !ax.is_zero() || !ay.is_zero() {
+                        let aim_x = self.sim.player.x + ax * Fixed::from_int(220);
+                        let aim_y = self.sim.player.y + ay * Fixed::from_int(220);
+                        self.sim.set_manual_aim(aim_x, aim_y);
+                    } else if self.input.pointer_present {
+                        let vw = self.input.viewport[0].max(Fixed::from_int(320));
+                        let vh = self.input.viewport[1].max(Fixed::from_int(180));
+                        let dx = self.input.pointer[0] - vw * Fixed::HALF;
+                        let dy = vh * Fixed::HALF - self.input.pointer[1];
+                        let aim_x = self.sim.player.x + dx * Fixed::from_ratio(3, 2);
+                        let aim_y = self.sim.player.y + dy * Fixed::from_ratio(3, 2);
+                        self.sim.set_manual_aim(aim_x, aim_y);
+                    }
                 }
                 self.sim.in_third_person = self.fx.rig.third_person;
                 let yaw_deg = self.fx.rig.yaw();
@@ -1189,9 +1197,13 @@ impl Game {
             match action {
                 UiAction::Back | UiAction::Pause => {
                     crate::ui::settings::settings_ui().update(|s| s.open = false);
-                    // Return focus to the primary Start/Resume action instead of
+                    // Return focus to the primary Start/Quick/Resume action instead of
                     // leaving it stranded on the Settings button.
-                    self.focus_index = 0;
+                    self.focus_index = if self.screen == Screen::Title {
+                        self.default_title_focus()
+                    } else {
+                        0
+                    };
                     self.cues.push(crate::audio::UI_MOVE);
                 }
                 UiAction::Nav(NavDir::Up) => {
@@ -1235,7 +1247,13 @@ impl Game {
                     self.skip_splash();
                     true
                 }
-                _ => false,
+                _ => {
+                    let elapsed = self.clock_ms.saturating_sub(self.screen_ms);
+                    if elapsed >= crate::ui::splash::SPLASH_GUARD_MS {
+                        self.skip_splash();
+                    }
+                    true
+                }
             },
             Screen::Title => match action {
                 UiAction::OpenCodex => {
@@ -1250,6 +1268,11 @@ impl Game {
                 }
                 UiAction::Reroll => {
                     crate::ui::codex::meta_ui().update(|s| s.show_records());
+                    self.cues.push(crate::audio::UI_MOVE);
+                    true
+                }
+                UiAction::ToggleStats => {
+                    self.set_lang(self.lang.toggle());
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
@@ -1303,6 +1326,10 @@ impl Game {
                         NavDir::Down => CHAR_SELECT_PER_ROW as isize,
                     };
                     self.char_select_step(step);
+                    true
+                }
+                UiAction::Secondary | UiAction::Reroll => {
+                    self.toggle_tainted();
                     true
                 }
                 UiAction::TabPrev => {
@@ -1362,10 +1389,15 @@ impl Game {
             },
             Screen::Arena => {
                 if self.paused {
+                    let ring_base = crate::ui::circuit::RING_FOCUS_BASE;
                     match action {
                         UiAction::Nav(NavDir::Up) => {
                             let prev = self.focus_index;
-                            self.focus_index = self.focus_index.saturating_sub(1);
+                            if prev >= ring_base {
+                                self.focus_index = 3;
+                            } else {
+                                self.focus_index = prev.saturating_sub(1);
+                            }
                             if self.focus_index != prev {
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
@@ -1373,7 +1405,13 @@ impl Game {
                         }
                         UiAction::Nav(NavDir::Down) => {
                             let prev = self.focus_index;
-                            self.focus_index = (self.focus_index + 1).min(3);
+                            if prev < 3 {
+                                self.focus_index = prev + 1;
+                            } else if prev == 3 {
+                                self.focus_index = ring_base;
+                                self.selected_ring_slot = Some(0);
+                                self.ring_swap_armed = false;
+                            }
                             if self.focus_index != prev {
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
@@ -1389,12 +1427,67 @@ impl Game {
                             self.cues.push(crate::audio::UI_MOVE);
                             true
                         }
+                        UiAction::Nav(NavDir::Left) if self.focus_index >= ring_base => {
+                            let slot = (self.focus_index - ring_base).min(5);
+                            let next = (slot + 5) % 6;
+                            self.focus_index = ring_base + next;
+                            self.selected_ring_slot = Some(next);
+                            self.ring_swap_armed = false;
+                            self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::Nav(NavDir::Right) if self.focus_index >= ring_base => {
+                            let slot = (self.focus_index - ring_base).min(5);
+                            let next = (slot + 1) % 6;
+                            self.focus_index = ring_base + next;
+                            self.selected_ring_slot = Some(next);
+                            self.ring_swap_armed = false;
+                            self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::TabPrev => {
+                            if self.focus_index >= ring_base {
+                                self.move_ring_slot(-1);
+                                if let Some(s) = self.selected_ring_slot {
+                                    self.focus_index = ring_base + s;
+                                }
+                            } else {
+                                crate::ui::pause::toggle_pause_compact_tab();
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::TabNext => {
+                            if self.focus_index >= ring_base {
+                                self.move_ring_slot(1);
+                                if let Some(s) = self.selected_ring_slot {
+                                    self.focus_index = ring_base + s;
+                                }
+                            } else {
+                                crate::ui::pause::toggle_pause_compact_tab();
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
                         UiAction::PrimaryConfirm => {
                             self.toggle_pause();
                             self.cues.push(crate::audio::UI_CONFIRM);
                             true
                         }
                         UiAction::Confirm => {
+                            if self.focus_index >= ring_base {
+                                let slot = usize::from((self.focus_index - ring_base).min(5));
+                                if self.ring_swap_armed {
+                                    self.tap_ring_slot(slot);
+                                    if let Some(s) = self.selected_ring_slot {
+                                        self.focus_index = ring_base + s;
+                                    }
+                                } else {
+                                    self.selected_ring_slot = Some(slot as u8);
+                                    self.toggle_ring_swap_arm();
+                                }
+                                return true;
+                            }
                             match self.focus_index {
                                 1 => {
                                     self.focus_index = 0;
@@ -1416,6 +1509,10 @@ impl Game {
                             }
                             true
                         }
+                        UiAction::ToggleStats => {
+                            self.toggle_stats();
+                            true
+                        }
                         UiAction::Back | UiAction::Pause => {
                             self.toggle_pause();
                             self.cues.push(crate::audio::UI_MOVE);
@@ -1427,11 +1524,24 @@ impl Game {
                     match action {
                         UiAction::Nav(dir) => {
                             let prev = self.focus_index.min(3);
+                            let compact = self.input.viewport[0] < Fixed::from_int(560);
                             let next = match dir {
                                 NavDir::Left => prev.saturating_sub(1),
                                 NavDir::Right => (prev + 1).min(3),
-                                NavDir::Up => prev.saturating_sub(2),
-                                NavDir::Down => (prev + 2).min(3),
+                                NavDir::Up => {
+                                    if compact {
+                                        prev.saturating_sub(2)
+                                    } else {
+                                        prev.saturating_sub(1)
+                                    }
+                                }
+                                NavDir::Down => {
+                                    if compact {
+                                        (prev + 2).min(3)
+                                    } else {
+                                        (prev + 1).min(3)
+                                    }
+                                }
                             };
                             self.focus_index = next;
                             if next != prev {
@@ -1455,84 +1565,52 @@ impl Game {
                         _ => false,
                     }
                 } else if self.sim.phase == Phase::Shop {
+                    self.dispatch_shop_action(action)
+                } else if self.full_map_open {
                     match action {
-                        UiAction::Nav(dir) => {
-                            let prev = self.focus_index.min(5);
-                            let next = match dir {
-                                NavDir::Left => match prev {
-                                    0..=3 => prev.saturating_sub(1),
-                                    5 => 4,
-                                    _ => 4,
-                                },
-                                NavDir::Right => match prev {
-                                    0..=2 => prev + 1,
-                                    3 => 3,
-                                    4 => 5,
-                                    _ => 5,
-                                },
-                                NavDir::Up => match prev {
-                                    4 => 0,
-                                    5 => 3,
-                                    _ => prev,
-                                },
-                                NavDir::Down => match prev {
-                                    0 | 1 => 4,
-                                    2 | 3 => 5,
-                                    _ => prev,
-                                },
-                            };
-                            self.focus_index = next;
-                            if next != prev {
-                                self.cues.push(crate::audio::UI_MOVE);
-                            }
+                        UiAction::Back
+                        | UiAction::Pause
+                        | UiAction::ToggleFullMap
+                        | UiAction::InteractTertiary
+                        | UiAction::Confirm => {
+                            self.toggle_full_map();
                             true
                         }
-                        UiAction::PrimaryConfirm => {
-                            self.next_wave();
-                            self.cues.push(crate::audio::UI_CONFIRM);
-                            true
-                        }
-                        UiAction::Confirm => {
-                            match self.focus_index {
-                                0..=3 => {
-                                    self.buy(usize::from(self.focus_index));
-                                    self.cues.push(crate::audio::UI_CONFIRM);
-                                }
-                                4 => {
-                                    self.reroll();
-                                    self.cues.push(crate::audio::UI_MOVE);
-                                }
-                                _ => {
-                                    self.next_wave();
-                                    self.cues.push(crate::audio::UI_CONFIRM);
-                                }
-                            }
-                            true
-                        }
-                        UiAction::Reroll => {
-                            self.reroll();
-                            self.cues.push(crate::audio::UI_MOVE);
-                            true
-                        }
-                        UiAction::Secondary => {
-                            if self.focus_index <= 3 {
-                                self.toggle_lock(usize::from(self.focus_index));
-                                self.cues.push(crate::audio::UI_MOVE);
-                            }
-                            true
-                        }
-                        UiAction::Pause | UiAction::Back => {
-                            self.toggle_pause();
-                            true
-                        }
-                        UiAction::ToggleStats => {
-                            self.toggle_stats();
-                            true
-                        }
-                        _ => false,
+                        _ => true,
                     }
                 } else {
                     match action {
+                        UiAction::InteractPrimary => {
+                            self.interact_primary();
+                            true
+                        }
+                        UiAction::InteractSecondary => {
+                            self.interact_secondary();
+                            true
+                        }
+                        UiAction::InteractTertiary => {
+                            if matches!(
+                                self.hud.context_prompt,
+                                ContextPrompt::GlitchRift {
+                                    can_void_404: true,
+                                    can_prod_b2: true,
+                                    ..
+                                }
+                            ) {
+                                self.interact_tertiary();
+                            } else if self.stats_panel {
+                                self.toggle_stats();
+                            }
+                            true
+                        }
+                        UiAction::ToggleFullMap => {
+                            if self.sim.tower.active {
+                                self.toggle_full_map();
+                            } else {
+                                self.toggle_stats();
+                            }
+                            true
+                        }
                         UiAction::ToggleCamera => {
                             self.toggle_camera();
                             true
@@ -1565,41 +1643,329 @@ impl Game {
                     }
                 }
             }
-            Screen::Results => match action {
-                UiAction::Nav(dir) => {
-                    let prev = self.focus_index.min(1);
-                    let next = match dir {
-                        NavDir::Left | NavDir::Up => 0,
-                        NavDir::Right | NavDir::Down => 1,
-                    };
-                    self.focus_index = next;
-                    if next != prev {
-                        self.cues.push(crate::audio::UI_MOVE);
+            Screen::Results => {
+                let can_revive =
+                    !self.summary.map(|s| s.victory).unwrap_or(true) && self.hud.debt_pct < 100;
+                match action {
+                    UiAction::Nav(dir) => {
+                        let prev = self.focus_index;
+                        let next = match dir {
+                            NavDir::Up if can_revive => 2,
+                            NavDir::Down if prev == 2 => 0,
+                            NavDir::Left | NavDir::Up => 0,
+                            NavDir::Right | NavDir::Down => 1,
+                        };
+                        self.focus_index = next;
+                        if next != prev {
+                            self.cues.push(crate::audio::UI_MOVE);
+                        }
+                        true
                     }
-                    true
-                }
-                UiAction::PrimaryConfirm => {
-                    self.confirm();
-                    self.cues.push(crate::audio::UI_CONFIRM);
-                    true
-                }
-                UiAction::Confirm => {
-                    if self.focus_index == 1 {
-                        self.back_to_title();
-                        self.cues.push(crate::audio::UI_MOVE);
-                    } else {
+                    UiAction::Reroll if can_revive => {
+                        self.hotfix_revive();
+                        true
+                    }
+                    UiAction::PrimaryConfirm => {
                         self.confirm();
                         self.cues.push(crate::audio::UI_CONFIRM);
+                        true
                     }
-                    true
+                    UiAction::Confirm => {
+                        if self.focus_index == 2 && can_revive {
+                            self.hotfix_revive();
+                        } else if self.focus_index == 1 {
+                            self.back_to_title();
+                            self.cues.push(crate::audio::UI_MOVE);
+                        } else {
+                            self.confirm();
+                            self.cues.push(crate::audio::UI_CONFIRM);
+                        }
+                        true
+                    }
+                    UiAction::Back => {
+                        self.back_to_title();
+                        self.cues.push(crate::audio::UI_MOVE);
+                        true
+                    }
+                    _ => false,
                 }
-                UiAction::Back => {
-                    self.back_to_title();
+            }
+        }
+    }
+
+    /// Full multi-section Shop navigation shared by keyboard & gamepad:
+    /// Workbench (`30..=32`) <-> Offers (`0..=3`) <-> 6-Ring (`10..=15`) <->
+    /// Owned Items (`20..=27`) <-> Classic Route Forks (`40..=42`) <-> Footer (`4..=5`).
+    #[model(local)]
+    fn dispatch_shop_action(&mut self, action: UiAction) -> bool {
+        use crate::ui::circuit::RING_FOCUS_BASE;
+        use crate::ui::shop::{
+            ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_BOX, SHOP_FOCUS_DEBT, SHOP_FOCUS_FORK_BASE,
+            SHOP_FOCUS_ITEM_BASE, SHOP_FOCUS_MERGE,
+        };
+
+        let has_items = !self.sim.items.is_empty();
+        let has_forks =
+            !self.sim.tower.active && self.sim.wave >= 2 && self.sim.wave < crate::data::WAVE_COUNT;
+        let per_page = ITEMS_PER_PAGE_WIDE;
+        let visible_items_on_page = || -> u8 {
+            let count = self.sim.items.len();
+            let pages = count.div_ceil(per_page).max(1);
+            let page = usize::from(self.item_page).min(pages - 1);
+            count.saturating_sub(page * per_page).min(per_page) as u8
+        };
+        let workbench_slots = || -> ([u8; 3], usize) {
+            let mut slots = [SHOP_FOCUS_BOX; 3];
+            let mut n = 1usize;
+            if self.sim.debt.pct > 0 {
+                slots[n] = SHOP_FOCUS_DEBT;
+                n += 1;
+            }
+            if self.sim.refactor_merge_ready() {
+                slots[n] = SHOP_FOCUS_MERGE;
+                n += 1;
+            }
+            (slots, n)
+        };
+
+        match action {
+            UiAction::Nav(dir) => {
+                let prev = self.focus_index;
+                let next = match dir {
+                    NavDir::Left => match prev {
+                        0..=3 => prev.saturating_sub(1),
+                        4 | 5 => 4,
+                        10..=15 => RING_FOCUS_BASE + ((prev - RING_FOCUS_BASE) + 5) % 6,
+                        20..=27 => {
+                            let idx = prev - SHOP_FOCUS_ITEM_BASE;
+                            if idx > 0 { prev - 1 } else { prev }
+                        }
+                        30..=32 => {
+                            let (wb, n) = workbench_slots();
+                            let pos = wb[..n].iter().position(|&s| s == prev).unwrap_or(0);
+                            wb[pos.saturating_sub(1)]
+                        }
+                        40..=42 => {
+                            SHOP_FOCUS_FORK_BASE + (prev - SHOP_FOCUS_FORK_BASE).saturating_sub(1)
+                        }
+                        _ => 4,
+                    },
+                    NavDir::Right => match prev {
+                        0..=3 => (prev + 1).min(3),
+                        4 | 5 => 5,
+                        10..=15 => RING_FOCUS_BASE + ((prev - RING_FOCUS_BASE) + 1) % 6,
+                        20..=27 => {
+                            let max_slot = visible_items_on_page().saturating_sub(1);
+                            SHOP_FOCUS_ITEM_BASE + ((prev - SHOP_FOCUS_ITEM_BASE) + 1).min(max_slot)
+                        }
+                        30..=32 => {
+                            let (wb, n) = workbench_slots();
+                            let pos = wb[..n].iter().position(|&s| s == prev).unwrap_or(0);
+                            wb[(pos + 1).min(n - 1)]
+                        }
+                        40..=42 => {
+                            SHOP_FOCUS_FORK_BASE + ((prev - SHOP_FOCUS_FORK_BASE) + 1).min(2)
+                        }
+                        _ => 5,
+                    },
+                    NavDir::Up => match prev {
+                        // Entering Shop starts on Next Wave (5): 1 tap Up goes right to Offers!
+                        4 => 0,
+                        5 => 3,
+                        0..=3 => SHOP_FOCUS_BOX,
+                        10..=15 => ((prev - RING_FOCUS_BASE) * 3 / 5).min(3),
+                        20..=27 => RING_FOCUS_BASE + (prev - SHOP_FOCUS_ITEM_BASE).min(5),
+                        40..=42 => {
+                            if has_items {
+                                SHOP_FOCUS_ITEM_BASE
+                            } else {
+                                RING_FOCUS_BASE
+                            }
+                        }
+                        _ => prev,
+                    },
+                    NavDir::Down => match prev {
+                        30..=32 => 0,
+                        0..=3 => RING_FOCUS_BASE + prev.min(5),
+                        10..=15 => {
+                            if has_items {
+                                SHOP_FOCUS_ITEM_BASE
+                            } else if has_forks {
+                                SHOP_FOCUS_FORK_BASE
+                            } else if prev >= RING_FOCUS_BASE + 3 {
+                                5
+                            } else {
+                                4
+                            }
+                        }
+                        20..=27 => {
+                            if has_forks {
+                                SHOP_FOCUS_FORK_BASE
+                            } else if prev >= SHOP_FOCUS_ITEM_BASE + 4 {
+                                5
+                            } else {
+                                4
+                            }
+                        }
+                        40..=42 => {
+                            if prev >= SHOP_FOCUS_FORK_BASE + 2 {
+                                5
+                            } else {
+                                4
+                            }
+                        }
+                        // Pressing Down from Footer wraps smoothly into the 6-Ring!
+                        4 | 5 => RING_FOCUS_BASE,
+                        _ => 5,
+                    },
+                };
+                self.focus_index = next;
+                // Keep live inspector synced to whatever 6-Ring slot or Owned Item holds focus!
+                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&next) {
+                    self.selected_item_index = None;
+                    self.selected_ring_slot = Some(next - RING_FOCUS_BASE);
+                    self.ring_swap_armed = false;
+                } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + 8).contains(&next) {
+                    let page = usize::from(self.item_page);
+                    let idx = page * per_page + usize::from(next - SHOP_FOCUS_ITEM_BASE);
+                    if idx < self.sim.items.len() {
+                        self.selected_ring_slot = None;
+                        self.ring_swap_armed = false;
+                        self.selected_item_index = Some(idx as u8);
+                    }
+                }
+                if next != prev {
                     self.cues.push(crate::audio::UI_MOVE);
-                    true
                 }
-                _ => false,
-            },
+                true
+            }
+            UiAction::PrimaryConfirm => {
+                self.next_wave();
+                self.cues.push(crate::audio::UI_CONFIRM);
+                true
+            }
+            UiAction::Confirm => {
+                match self.focus_index {
+                    0..=3 => {
+                        self.smart_buy(usize::from(self.focus_index));
+                    }
+                    4 => {
+                        self.smart_reroll();
+                    }
+                    5 => {
+                        self.next_wave();
+                        self.cues.push(crate::audio::UI_CONFIRM);
+                    }
+                    10..=15 => {
+                        let slot = usize::from(self.focus_index - RING_FOCUS_BASE);
+                        if self.ring_swap_armed {
+                            self.tap_ring_slot(slot);
+                            if let Some(s) = self.selected_ring_slot {
+                                self.focus_index = RING_FOCUS_BASE + s;
+                            }
+                        } else {
+                            self.selected_ring_slot = Some(slot as u8);
+                            self.toggle_ring_swap_arm();
+                        }
+                    }
+                    20..=27 => {
+                        let page = usize::from(self.item_page);
+                        let idx =
+                            page * per_page + usize::from(self.focus_index - SHOP_FOCUS_ITEM_BASE);
+                        self.select_owned_item(idx);
+                    }
+                    SHOP_FOCUS_BOX => self.buy_clearance_box(),
+                    SHOP_FOCUS_DEBT => self.refactor_debt(),
+                    SHOP_FOCUS_MERGE => self.refactor_merge_three(),
+                    40..=42 => {
+                        self.select_route_fork(usize::from(
+                            self.focus_index - SHOP_FOCUS_FORK_BASE,
+                        ));
+                    }
+                    _ => {
+                        self.next_wave();
+                        self.cues.push(crate::audio::UI_CONFIRM);
+                    }
+                }
+                true
+            }
+            UiAction::Reroll => {
+                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                    self.unsafe_cast_selected();
+                } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + 8)
+                    .contains(&self.focus_index)
+                {
+                    self.melt_selected_item();
+                    if self.sim.items.is_empty() {
+                        self.focus_index = RING_FOCUS_BASE;
+                    }
+                } else {
+                    self.smart_reroll();
+                }
+                true
+            }
+            UiAction::Secondary => {
+                if self.focus_index <= 3 {
+                    self.toggle_lock(usize::from(self.focus_index));
+                    self.cues.push(crate::audio::UI_MOVE);
+                } else if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                    let slot = usize::from(self.focus_index - RING_FOCUS_BASE);
+                    self.sell_ring_slot(slot);
+                } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + 8)
+                    .contains(&self.focus_index)
+                {
+                    self.sell_selected_item();
+                    if self.sim.items.is_empty() {
+                        self.focus_index = RING_FOCUS_BASE;
+                    }
+                }
+                true
+            }
+            UiAction::TabPrev => {
+                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                    self.move_ring_slot(-1);
+                    if let Some(s) = self.selected_ring_slot {
+                        self.focus_index = RING_FOCUS_BASE + s;
+                    }
+                } else {
+                    crate::ui::shop::toggle_shop_compact_tab();
+                    self.cues.push(crate::audio::UI_MOVE);
+                }
+                true
+            }
+            UiAction::TabNext => {
+                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                    self.move_ring_slot(1);
+                    if let Some(s) = self.selected_ring_slot {
+                        self.focus_index = RING_FOCUS_BASE + s;
+                    }
+                } else {
+                    crate::ui::shop::toggle_shop_compact_tab();
+                    self.cues.push(crate::audio::UI_MOVE);
+                }
+                true
+            }
+            UiAction::PagePrev => {
+                if has_items {
+                    self.step_item_page(-1, per_page);
+                }
+                true
+            }
+            UiAction::PageNext => {
+                if has_items {
+                    self.step_item_page(1, per_page);
+                }
+                true
+            }
+            UiAction::Pause | UiAction::Back => {
+                self.toggle_pause();
+                true
+            }
+            UiAction::ToggleStats => {
+                self.toggle_stats();
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1608,6 +1974,7 @@ impl Game {
         let in_combat = self.screen == Screen::Arena
             && self.sim.phase == Phase::Arena
             && !self.paused
+            && !self.full_map_open
             && !crate::ui::settings::settings_ui().get().open
             && !crate::ui::codex::meta_ui().get().open;
 
@@ -1739,7 +2106,12 @@ impl Game {
         }
 
         match key {
-            PhysicalKey::KeyM if in_combat && self.sim.tower.active => {
+            PhysicalKey::KeyM
+                if self.screen == Screen::Arena
+                    && self.sim.phase == Phase::Arena
+                    && !self.paused
+                    && self.sim.tower.active =>
+            {
                 self.toggle_full_map();
                 true
             }
