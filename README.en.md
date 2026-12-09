@@ -2,89 +2,107 @@
 
 <img src="docs/assets/logo.svg" alt="P0NIC Logo" width="420" />
 
-### Office Crucible Survivor · 公司修罗场生存
+### Office Crucible Survivor · 3D Voxel Pixel-Art Action Roguelite
 
 <p>
-  <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-en.svg" alt="Play in Browser" height="20" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-en.svg" alt="Portable Releases" height="20" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml/badge.svg?branch=main" alt="CI & Pages" height="20" /></a>
-  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.60" height="20" /></a>
-  <img src="docs/assets/badge-rust.svg" alt="Rust 2024" height="20" />
+  <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-en.svg" alt="Play in Browser" height="22" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-en.svg" alt="Portable Releases" height="22" /></a>
 </p>
 
 <p>
-  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://benign.host/P0NIC/"><strong>Play in Browser ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>Portable Releases ↗</strong></a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://benign.host/P0NIC/"><strong>Play Instantly in Browser ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>Download Portable Bundles ↗</strong></a>
 </p>
 
 <a href="https://benign.host/P0NIC/">
-  <img src="docs/assets/hero_en.png" alt="P0NIC Arena Combat Screenshot" width="100%" />
+  <img src="docs/assets/hero_en.png" alt="P0NIC 3D Boss Showdown" width="100%" />
 </a>
 
 </div>
 
 ---
 
-Friday, 5:30 PM. Somebody just force-pushed to `main`.
+> **Friday, 5:30 PM. Everybody bailed. Your badge just turned red—and locked you inside the entire corporate tower.**
+>
+> Endless scope creep, rogue critters, flaming server racks, and catastrophic P0 outages are pouring out of every floor.
+> Grab a *Keyboard Warrior*, *Merge Conflict*, *Blue Screen*, or anything bolted to the desk—**fight your way out tonight, or work overtime forever.**
 
-**P0NIC** is a top-down arena survivor built in pure Rust on top of [`mirui`](https://github.com/W-Mai/mirui). There are no external sprite sheets or audio files in the repo: craters, shockwaves, and projectiles are drawn as live vectors, heroes and bosses are 32-layer voxel stacks (`mirui-sprite-stack`), and every synth riff and hit sound is generated in real time.
+<div align="center">
 
-Survive 20 waves of scope creep, internet critters, and P0 outages across an indigo slate floor. Stack up *Keyboard Warrior*, *Merge Conflict*, and *Blue Screen* until the whole room is craters.
+| **3D Over-the-Shoulder Dungeon Raids** | **Free-Form 6-Ring Build Loops** |
+| :---: | :---: |
+| <img src="docs/assets/shot_tower_3d_en.png" alt="3D Tower Exploration and Pedestal Card" width="100%" /> | <img src="docs/assets/shot_shop_en.png" alt="6-Ring Build Shop and Live Links" width="100%" /> |
+| **3-Piece 3D Transformations & Elemental Chaos** | **9 Absurd Bosses & The 404 Void** |
+| <img src="docs/assets/shot_elements_en.png" alt="3D Mech Transformation and Elemental Puddles" width="100%" /> | <img src="docs/assets/shot_boss404_en.png" alt="404 Undefined Void Boss Battle" width="100%" /> |
 
-## What's Inside
+</div>
 
-- **One Codebase, Two Targets**: A single `install()` function drives both native desktop `SDL2` and browser `WebAssembly + Canvas`.
-- **Vectors Meet Voxel Stacks**: Full-resolution vector ground and blast craters underneath, a transparent 3D sprite-stack stage in the middle, and layered danmaku + crit numbers on top. Flip between **Top-down** and **Third-person** camera mid-wave.
-- **Visible Item Mutations**: 18 playable characters, 300 weapons, and 800 items. Picking up items visibly mutates your character's voxel body, tint, accessories, and walk cycle—Isaac style.
-- **9 Bosses with 3-Phase Spell Cards**: From *The Butcher* to *Merge Hell* and *Prod Outage*, each boss gets a freeze-frame camera intro, segmented spell-card health bars, sky-fall hazards, and a dynamic synth soundtrack that shifts with the fight.
+---
 
-## Controls
+## Key Features
 
-| Key | Action |
-| :--- | :--- |
-| `W` `A` `S` `D` / `↑` `↓` `←` `→` | Move (weapons auto-aim and fire) |
-| `V` | Toggle **Top-down** / **Third-person** camera |
-| `Q` / `E` | Rotate camera in Third-person view |
-| `1` – `4` / `Enter` | Pick upgrade or shop card / Confirm |
-| `R` | Reroll shop offers |
-| `C` / `A` / `S` | Open **Codex** / **Achievements** / **Settings** on title |
-| `Esc` / `P` | Pause / Back |
+### Flip Dimensions Mid-Fight: Top-Down × 3D Over-the-Shoulder
+Tap `V` at any moment to snap between **tactical top-down** and **3D over-the-shoulder** combat.
+- **Top-Down**: Read the entire bullet storm, weave through tight gaps, and graze enemy shots for slow-motion counterattacks.
+- **3D View**: Dive straight down the corridor with boosted forward range and pierce—snipe towering boss weakpoints head-on to shatter their guard!
 
-## Portable Releases (No Installer Needed)
+### Wire Your Own 6-Ring Execution Loop
+Weapons and middleware plugins don't just add flat numbers—they wire together into a live **6-slot circular chain**.
+- Swap any two slots for free, even mid-fight: chain **Splits, Wall Bounces, High-Voltage Arcs, Black Holes, Igniting Blasts, and Homing Routers**. Close all 6 slots into a full loop to supercharge fire rate and turn the arena into pure fireworks!
 
-Self-contained bundles with `SDL2` pre-packed inside are published on [GitHub Releases](https://github.com/W-Mai/P0NIC/releases):
+### Debt Is Power: Force-Buy Anything, Dare the Collector
+Short on cash for a game-breaking relic? **Put it on Tech Debt!**
+- **0%–29% Clean Architecture**: Beat a boss without losing red HP to unlock the *Angel Pantry*—choose 1 of 3 free top-tier relics.
+- **30%–99% Red-Hot Overclock**: Every tier of debt cranks your crit lethality and tears open black-market glitch rifts—at the cost of ruthless Code Auditors hunting you down.
+- **100% OVERFLOW**: **The Debt Collector** smashes through the wall to lock down your weapon slots and slam tracking audit stamps. Defeat him against the odds to wipe your debt clean and claim legendary loot!
 
-- **macOS (Apple Silicon & Intel)**: Unzip `P0NIC-macos-*.app.zip` to get **`P0NIC.app`**.
-  > **macOS Gatekeeper ("damaged" or "unverified developer" prompt)**: Because the portable bundle is ad-hoc signed rather than Apple-notarized, browsers attach the `com.apple.quarantine` attribute on download. Strip the quarantine flag and re-sign locally with:
+### Elemental Chain Reactions & 5 Full 3D Transformations
+- **Wreck the Office**: Smash coffee machines to flood the floor with espresso, zap it with lightning for **300% Electro-Charge**, detonate batteries to ignite oil pools, or flash-freeze hot spills into stealth steam!
+- **5 Game-Changing 3D Transformations**: Collect 3 matching set pieces to physically morph your voxel hero and rewrite your combat style—ascend into the hovering **Cyber Cat God**, sprout neural wings as **AGI Singularity**, meditate into the **Zen Capybara**, plow straight through walls as the **P0 Firefight Mech**, or rain gold as the **Capital Reaper**!
+
+### Two Modes, 18 Office Survivors & Hidden Tainted Forms
+- **Tower Ascent**: Raid 7 handcrafted floors from 1F cubicles up to **5F Nasdaq**, the **404 Void**, and the secret **B2 Core Prod Database**, facing 9 multi-phase bosses and 8 wild endings.
+- **Classic 20 Waves**: High-octane survival with high-stakes 3-way route forks every 4 waves.
+- **18 Playable Heroes + Dark Tainted Forms**: 300 absurd weapons and 800 stackable items. Breach secret rooms to awaken rule-rewriting **Tainted** variants—1-HP infinite-shield runners, blueprint crafters, decoy-spawning shadow assassins, and kill-triggered black-hole reapers!
+
+---
+
+## Play Now
+
+### 1. Play in Your Browser (No Download)
+Jump straight in on desktop or mobile: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
+
+### 2. Portable Desktop Bundles (Recommended)
+Grab a self-contained bundle from **[GitHub Releases](https://github.com/W-Mai/P0NIC/releases)**—unzip and play with full keyboard, mouse, touch, and gamepad support:
+- **macOS (Apple Silicon & Intel)**: Unzip to get **`P0NIC.app`**.
+  > If macOS Gatekeeper flags the downloaded bundle on first launch, clear the browser quarantine flag with:
   > ```bash
   > xattr -cr P0NIC.app && codesign --force --deep --sign - P0NIC.app
   > ```
-- **Windows (x86_64)**: Unzip `P0NIC-windows-x86_64-portable.zip` and run **`P0NIC.exe`**.
-- **Linux (x86_64)**: Extract `P0NIC-linux-x86_64-portable.tar.gz` and run **`./P0NIC/P0NIC`**.
+- **Windows**: Unzip and double-click **`P0NIC.exe`**.
+- **Linux**: Extract and run **`./P0NIC/P0NIC`**.
 
-## Building Locally
-
-> **Note**: Software voxel rasterization needs compiler optimizations—always run desktop builds with `--release`.
-
+### 3. One-Line Terminal Install
 ```bash
-# Install directly from crates.io (requires SDL2 installed)
 cargo install p0nic
-
-# Or run from source
-cargo run --release --bin p0nic
-
-# Package a self-contained macOS P0NIC.app bundle (outputs to dist/P0NIC.app)
-sh tools/package_macos_app.sh
-
-# WebAssembly bundle (outputs to web-dist/)
-sh tools/build_web.sh
-python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 ```
 
-Optional desktop flags for internal render resolution and frame pacing:
+---
 
-```bash
-cargo run --release --bin p0nic -- --res-preset 720p --fps 120
-```
+## Controls
+
+| Key / Gamepad | Action |
+| :--- | :--- |
+| `W A S D` / Arrows / Left Stick | Move |
+| `Shift` / Right-Click / `B` | **Panic Dash** (graze shots for slow-mo Just Dodge) |
+| `Space` / `LB` | Trigger **Active Artifact** |
+| `Q` / `R` / `RB` | Fire single-use **Hotfix Macro** |
+| `V` / `Y` | Flip **Top-Down** / **3D View** |
+| `F` | Toggle **Auto-Aim** / **Manual Crosshair** |
+| `G` / `H` | Take or buy pedestal / **Force-Buy on Debt** |
+| `Tab` / `M` | Toggle Stats & Sets / Full-floor Minimap |
+| `Esc` / `P` | Pause (freely rearrange your 6-Ring anytime) |
+
+---
 
 ## License
 

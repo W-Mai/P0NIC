@@ -1,10 +1,10 @@
 [package]
 name = "p0nic"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 rust-version = "1.88"
 license = "MIT"
-description = "P0NIC — 公司修罗场生存：基于 mirui 与 Sprite Stack 的 3D 体素俯视角竞技场幸存者游戏（SDL2 + WebAssembly）"
+description = "P0NIC — 公司修罗场生存：立体像素肉鸽动作弹幕射击，支持俯视与 3D 越肩双视角切换、6 环自由编排、大厂爬塔与技术债豪赌"
 repository = "https://github.com/W-Mai/P0NIC"
 homepage = "https://benign.host/P0NIC/"
 readme = "README.md"

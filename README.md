@@ -2,89 +2,107 @@
 
 <img src="docs/assets/logo.svg" alt="P0NIC Logo" width="420" />
 
-### 公司修罗场生存 · Office Crucible Survivor
+### 公司修罗场生存 · 立体像素肉鸽动作弹幕射击
 
 <p>
-  <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-zh.svg" alt="Play in Browser" height="20" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-zh.svg" alt="Portable Releases" height="20" /></a>
-  <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml/badge.svg?branch=main" alt="CI & Pages" height="20" /></a>
-  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.60" height="20" /></a>
-  <img src="docs/assets/badge-rust.svg" alt="Rust 2024" height="20" />
+  <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-zh.svg" alt="立即在浏览器开局" height="22" /></a>
+  <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-zh.svg" alt="下载桌面绿色包" height="22" /></a>
 </p>
 
 <p>
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <a href="https://benign.host/P0NIC/"><strong>立即在浏览器开局 ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>下载桌面绿色包 ↗</strong></a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <a href="https://benign.host/P0NIC/"><strong>打开浏览器直接开局 ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>下载全平台绿色包 ↗</strong></a>
 </p>
 
 <a href="https://benign.host/P0NIC/">
-  <img src="docs/assets/hero_zh.png" alt="P0NIC 实机混战截图" width="100%" />
+  <img src="docs/assets/hero_zh.png" alt="P0NIC 实机 3D Boss 决战" width="100%" />
 </a>
 
 </div>
 
 ---
 
-周五下午五点半，谁又合了主干？
+> **周五 17:30，全员已溜。门禁卡突然变红，整栋大厂大楼将你反锁在内。**
+>
+> 失控的排期、狂奔的哈基米、发疯的急急国王与全面崩溃的线上事故正从四面八方涌来。
+> 抄起「键盘侠」「合并冲突」「蓝屏死机」「退退退」和一切离谱装备——**要么今晚杀穿整栋大楼，要么永远留在周五加班。**
 
-**P0NIC** 是一部用纯 Rust 和 [`mirui`](https://github.com/W-Mai/mirui) 写出来的俯视角肉鸽幸存者。没有外部美术包，也没有预录音频文件：地面、弹道、弹坑余烬用矢量实时绘制，角色与 Boss 是 32 层体素切片叠出来的伪 3D 模型（Sprite Stack），连背景音乐和受击音效都是代码当场合成的。
+<div align="center">
 
-你被困在一块 18×12 的靛蓝石板工位上，撑过 20 波排期、哈基米、急急国王和线上 P0 事故。拿上「键盘侠」「合并冲突」「蓝屏死机」或者「退退退」，把冲过来的需求全炸进坑里。
+| **3D 越肩探索 · 拆秘墙闯金库** | **6 环自由组装 · 闭环连锁质变** |
+| :---: | :---: |
+| <img src="docs/assets/shot_tower_3d_zh.png" alt="3D 越肩地牢探索与底座交互" width="100%" /> | <img src="docs/assets/shot_shop_zh.png" alt="6 环自由编排与硬件商店" width="100%" /> |
+| **三件套 3D 变身 · 地面元素狂欢** | **巨型荒诞首领 · 404 虚空决战** |
+| <img src="docs/assets/shot_elements_zh.png" alt="三件套 3D 变身与元素地面连锁" width="100%" /> | <img src="docs/assets/shot_boss404_zh.png" alt="404 未定义虚空 Boss 战" width="100%" /> |
 
-## 里头有什么
+</div>
 
-- **同源双端**：同一个 `install()` 同时跑桌面原生 `SDL2` 和浏览器 `WebAssembly + Canvas`，不搞两套前端。
-- **矢量 + 体素混排**：底层是带裂纹与弹坑深度的矢量石板，中层是 `mirui-sprite-stack` 实时光栅化的体素小人与巨型 Boss，顶层是高光弹幕、激光与暴击跳字；支持俯视与第三人称追尾视角一键切换。
-- **越捡越歪的肉鸽养成**：18 名可选角色、300 把武器、800 件道具。道具不光改面板，还会像《以撒的结合》一样直接长在角色身上，改变体型、色调、挂件和走路姿势。
-- **九大首领与三段符卡**：从「屠夫」到「合并地狱」「线上崩盘」，每个 Boss 都有出场定格运镜、三段独立符卡（天降菜刀/代码雨、双掌拍击、环形弹幕）和随战况切变奏的合成器 BGM。
+---
 
-## 操作
+## 核心特色
 
-| 按键 | 作用 |
-| :--- | :--- |
-| `W` `A` `S` `D` / `↑` `↓` `←` `→` | 移动（自动瞄准并开火） |
-| `V` | 切换 **俯视** / **第三人称** 视角 |
-| `Q` / `E` | 第三人称视角下手动旋转镜头 |
-| `1` – `4` / `Enter` | 升级与商店选卡 / 确认开局 |
-| `R` | 商店刷新 |
-| `C` / `A` / `S` | 标题页打开 **图鉴** / **成就** / **设置** |
-| `Esc` / `P` | 暂停 / 返回 |
+### 一键切维：俯视控场 × 3D 越肩正面对枪
+按下 `V`，战场瞬间从 **全局上帝俯视角** 推近至 **3D 越肩临场视角**！
+- **俯视角**：洞悉全屏走位与弹幕轨迹，极限擦弹触发慢动作反击。
+- **3D 越肩视角**：贴脸扫射视野纵深，正前方穿透暴增，直接锁死巨型 Boss 头顶弱点一枪破防，把机房轰成废墟！
 
-## 绿色免安装包（Releases）
+### 6 环自由编排：顺序决定毁灭方式
+商店里的每一把武器、每一枚插件都不是孤立的数值，它们会连成一条首尾相接的 **6 环循环电路**。
+- 随时免费两格换位：**分裂、弹墙、高压电弧、黑洞坍缩、燃焰爆裂、追踪路由** 彼此串接，连满 6 格触发「闭环超频」，让整块屏幕变成你亲手编排的弹幕烟花秀！
 
-GitHub Releases 提供全平台开箱即用的绿色包（已内嵌 `SDL2` 动态库，无需安装环境）：
+### 越险越富：技术债豪赌 × 终极审计官空降
+看中神装但手头缺钱？**直接挂账强买！**
+- **0%–29% 优雅架构**：无伤击败首领开启「天使茶水间」，免费三选一顶级破局神装。
+- **30%–99% 高危红温**：欠债越高、暴击越狠，甚至能撕开黑市裂隙白嫖稀有插件——但高速审计猎手也会闻风而至。
+- **100% 爆仓时刻**：**「终极审计官」** 破墙空降查账！他会当场锁死你的武器槽、砸下追踪审计红章——如果你敢绝境反杀，全额债务瞬间清零，还能独吞传说战利品！
 
-- **macOS（Apple Silicon / Intel）**：解压 `P0NIC-macos-*.app.zip` 得到 **`P0NIC.app`**。
-  > **macOS 首次打开提示「已损坏 / 未验证开发者」**：因为绿色包未经过 Apple 付费公证（Notarization），浏览器下载后会附带 `com.apple.quarantine` 隔离属性。在终端运行下面一行即可清除隔离并完成本地重签：
+### 地面元素连锁 × 三件套 3D 形态蜕变
+- **打翻一切场景物件**：打碎咖啡机溅出浓缩咖啡，接一发雷电触发 **300% 全滩感电**；引爆电池点燃机油形成烈焰火海；液氮急冻叠加高温直接蒸出隐身迷雾！
+- **五大三件套 3D 变身**：凑齐 3 件同系装备，角色外形与规则直接发生质变——化身浮空召唤激光猫的 **赛博猫神**、张开神经羽翼无限分裂的 **AGI 奇点**、站桩吐息回盾的 **禅意水豚王**、横冲直撞碾碎墙体的 **P0 救火机甲**，或是披挂 K 线大氅、挥金如土的 **资本收割者**！
+
+### 双模式 × 18 位职场打工人 × 隐藏「里世界」
+- **大厂爬塔**：从 1F 工位一路杀上 4F 机房，抉择通往 **5F 纳斯达克**、**404 未定义虚空** 或隐藏 **B2 核心生产数据库**，挑战 9 大性格迥异的多阶段首领与 8 种离谱结局。
+- **经典 20 波**：节奏拉满的极速生存爽局，每 4 波自由豪赌一条高危路线分叉！
+- **18 名角色 + 隐藏里世界形态**：300 把脑洞武器、800 件越捡越离谱的道具。炸开 3F/4F 秘室暗柜唤醒角色的 **「里世界」** 形态——1 血无限护盾、拆解万物手搓神装、冲刺留分身、杀敌坍缩黑洞，彻底改写游戏规则！
+
+---
+
+## 立刻开玩
+
+### 1. 网页直玩（免下载）
+点开即玩，电脑与手机皆可随时来一局：**[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
+
+### 2. 桌面绿色免安装包（推荐）
+前往 **[GitHub Releases](https://github.com/W-Mai/P0NIC/releases)** 下载对应平台压缩包，解压即玩，支持键盘、鼠标与手柄全自动识别：
+- **macOS（Apple Silicon / Intel）**：解压得到 **`P0NIC.app`**。
+  > 首次打开若系统提示「已损坏 / 未验证开发者」，在终端执行一行解除下载隔离即可：
   > ```bash
   > xattr -cr P0NIC.app && codesign --force --deep --sign - P0NIC.app
   > ```
-- **Windows（x86_64）**：解压 `P0NIC-windows-x86_64-portable.zip`，双击 **`P0NIC.exe`**。
-- **Linux（x86_64）**：解压 `P0NIC-linux-x86_64-portable.tar.gz`，运行 **`./P0NIC/P0NIC`**。
+- **Windows**：解压后双击 **`P0NIC.exe`**。
+- **Linux**：解压后运行 **`./P0NIC/P0NIC`**。
 
-## 本地编译与打包
-
-> **注意**：体素光栅化吃编译优化，桌面端请始终加 `--release` 运行。
-
+### 3. 命令行一键安装
 ```bash
-# 通过 crates.io 直接安装桌面版（需本机已安装 SDL2）
 cargo install p0nic
-
-# 或源码桌面版直接运行（需本机已安装 SDL2）
-cargo run --release --bin p0nic
-
-# 在 macOS 上打包自带图标与 SDL2 dylib 的绿色 P0NIC.app（输出到 dist/P0NIC.app）
-sh tools/package_macos_app.sh
-
-# 构建 WebAssembly 网页包（输出到 web-dist/）
-sh tools/build_web.sh
-python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 ```
 
-桌面版支持命令行调节窗口与内部渲染分辨率：
+---
 
-```bash
-cargo run --release --bin p0nic -- --res-preset 720p --fps 120
-```
+## 常用操作
+
+| 按键 / 手柄 | 作用 |
+| :--- | :--- |
+| `W A S D` / 方向键 / 左摇杆 | 移动走位 |
+| `Shift` / 右键 / `B` 键 | **极限闪避**（擦弹触发慢动作反击） |
+| `Space` / `LB` | 释放 **主动神器** |
+| `Q` / `R` / `RB` | 触发一次性 **热修宏** |
+| `V` / `Y` 键 | 一键切换 **俯视** / **3D 越肩** 视角 |
+| `F` | 切换 **自动瞄准** / **手动准星瞄准** |
+| `G` / `H` | 拾取或购买底座 / **挂账强买** |
+| `Tab` / `M` | 展开属性与套装面板 / 放大全层地图 |
+| `Esc` / `P` | 暂停（支持随时调整 6 环顺序） |
+
+---
 
 ## 开源许可
 
