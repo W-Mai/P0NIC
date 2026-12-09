@@ -17,8 +17,11 @@ use mirx::image::ImageRef;
 const TITLE_LOGO_MIRX: &[u8] = include_bytes!("../assets/materials/title_logo.mirx");
 const FLOOR_TILES_MIRX: &[u8] = include_bytes!("../assets/materials/floor_tiles.mirx");
 const UI_METAL_MIRX: &[u8] = include_bytes!("../assets/materials/ui_metal.mirx");
+const UI_CHROME_MIRX: &[u8] = include_bytes!("../assets/materials/ui_chrome.mirx");
 const TOWER_FLOORS_MIRX: &[u8] = include_bytes!("../assets/materials/tower_floors.mirx");
+const TOWER_WALLS_MIRX: &[u8] = include_bytes!("../assets/materials/tower_walls.mirx");
 const TECH_ICONS_MIRX: &[u8] = include_bytes!("../assets/materials/tech_icons.mirx");
+const PIXEL_FX_MIRX: &[u8] = include_bytes!("../assets/materials/pixel_fx.mirx");
 
 pub const LOGO_GLYPH_COUNT: usize = 5;
 pub const FLOOR_TILE_SIZE: u16 = 48;
@@ -26,6 +29,48 @@ pub const FLOOR_TILE_COUNT: usize = 8;
 pub const TOWER_FLOOR_COUNT: usize = 7;
 pub const TOWER_FLOOR_VARIANTS: usize = 4;
 pub const TECH_ICON_COUNT: usize = 30;
+pub const UI_CHROME_COUNT: usize = 4;
+pub const WALL_TILE_SIZE: u16 = 32;
+pub const WALL_TILE_COUNT: usize = 12;
+pub const PIXEL_FX_COUNT: usize = 26;
+
+/// Named indices into `ui_chrome.mirx`.
+pub const UI_CHROME_STEEL: usize = 0;
+pub const UI_CHROME_PCB: usize = 1;
+pub const UI_CHROME_HAZARD: usize = 2;
+pub const UI_CHROME_GOLD: usize = 3;
+
+/// Named indices into `tower_walls.mirx` (`0..7` are floor panels `1F..7F`).
+pub const WALL_CRACKED: usize = 7;
+pub const WALL_ROOF: usize = 8;
+pub const WALL_GLASS: usize = 9;
+pub const WALL_VAULT_GATE: usize = 10;
+pub const WALL_CLASSIC_BRICK: usize = 11;
+
+/// Named indices into `pixel_fx.mirx`.
+pub const FX_PICKUP_MAT: usize = 0;
+pub const FX_PICKUP_HEAL: usize = 1;
+pub const FX_PICKUP_CRATE: usize = 2;
+pub const FX_PROJ_ENEMY: usize = 3;
+pub const FX_PROJ_BOSS: usize = 4;
+pub const FX_PROJ_PLAYER: usize = 5;
+pub const FX_PROJ_FIRE: usize = 6;
+pub const FX_PROJ_ICE: usize = 7;
+pub const FX_PROJ_BOLT: usize = 8;
+pub const FX_PROJ_VOID: usize = 9;
+pub const FX_PROJ_VENOM: usize = 10;
+pub const FX_EXPLOSION_BASE: usize = 11;
+pub const FX_PUDDLE_COFFEE: usize = 15;
+pub const FX_PUDDLE_OIL: usize = 16;
+pub const FX_PUDDLE_CRYO: usize = 17;
+pub const FX_PUDDLE_BURN_OIL: usize = 18;
+pub const FX_PUDDLE_STEAM: usize = 19;
+pub const FX_PUDDLE_ICED_AMERICANO: usize = 20;
+pub const FX_DECAL_SCORCH: usize = 21;
+pub const FX_DECAL_FROST: usize = 22;
+pub const FX_DECAL_BOLT: usize = 23;
+pub const FX_SPARK_GOLD: usize = 24;
+pub const FX_SPARK_CYAN: usize = 25;
 const FLOOR_TILE_BYTES: usize = (FLOOR_TILE_SIZE as usize / 2) * FLOOR_TILE_SIZE as usize;
 const FLOOR_TILE_RGBA_BYTES: usize = (FLOOR_TILE_SIZE as usize) * (FLOOR_TILE_SIZE as usize) * 4;
 
@@ -139,7 +184,11 @@ struct ParsedAssets {
     floor: Option<IndexedSlice>,
     tower_floors: [[Option<Texture<'static>>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
     tower_floor_rgba: [[Vec<u8>; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
+    tower_walls: [Option<Texture<'static>>; WALL_TILE_COUNT],
+    tower_wall_rgba: [Vec<u8>; WALL_TILE_COUNT],
     tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT],
+    ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT],
+    pixel_fx: [Option<Texture<'static>>; PIXEL_FX_COUNT],
     ui_metal: Option<Texture<'static>>,
     lantern_glow: Option<Texture<'static>>,
 }
@@ -177,7 +226,7 @@ impl ParsedAssets {
         if let Ok(reader) = mirx::Reader::open(TOWER_FLOORS_MIRX) {
             let mut fl = 0usize;
             for entry in reader.chunks() {
-                if fl >= 6 {
+                if fl >= TOWER_FLOOR_COUNT {
                     break;
                 }
                 if let Ok(Some(img)) = entry.image()
@@ -210,39 +259,99 @@ impl ParsedAssets {
                 }
             }
         }
-        // Synthesize cached floor 7 (`B2 Core Prod Database`) by re-tinting 3F Server
-        // Room's perforated steel tiles into obsidian-emerald matrix datacenter tiles.
-        for v in 0..TOWER_FLOOR_VARIANTS {
-            let src = &tower_floor_rgba[2][v];
-            if src.len() >= FLOOR_TILE_RGBA_BYTES {
-                let mut b2 = vec![0u8; src.len()];
-                for (dst_px, src_px) in b2
-                    .as_chunks_mut::<4>()
-                    .0
-                    .iter_mut()
-                    .zip(src.as_chunks::<4>().0)
-                {
-                    let lum = (i32::from(src_px[0]) * 30
-                        + i32::from(src_px[1]) * 59
-                        + i32::from(src_px[2]) * 11)
-                        / 100;
-                    if lum >= 104 {
-                        // Glowing terminal-emerald vent/circuit highlights
-                        dst_px[0] = ((lum - 60) / 3).clamp(16, 86) as u8;
-                        dst_px[1] = (lum + 62).clamp(96, 236) as u8;
-                        dst_px[2] = (lum * 72 / 100).clamp(56, 174) as u8;
-                    } else {
-                        // Deep obsidian-emerald datacenter steel decking
-                        dst_px[0] = (lum * 24 / 100).clamp(10, 42) as u8;
-                        dst_px[1] = (lum * 54 / 100 + 8).clamp(18, 76) as u8;
-                        dst_px[2] = (lum * 42 / 100 + 6).clamp(16, 62) as u8;
+        // Fallback: if an older 6-chunk `tower_floors.mirx` is ever loaded, synthesize B2.
+        if tower_floor_rgba[6][0].is_empty() {
+            for v in 0..TOWER_FLOOR_VARIANTS {
+                let src = &tower_floor_rgba[2][v];
+                if src.len() >= FLOOR_TILE_RGBA_BYTES {
+                    let mut b2 = vec![0u8; src.len()];
+                    for (dst_px, src_px) in b2
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(src.as_chunks::<4>().0)
+                    {
+                        let lum = (i32::from(src_px[0]) * 30
+                            + i32::from(src_px[1]) * 59
+                            + i32::from(src_px[2]) * 11)
+                            / 100;
+                        if lum >= 104 {
+                            dst_px[0] = ((lum - 60) / 3).clamp(16, 86) as u8;
+                            dst_px[1] = (lum + 62).clamp(96, 236) as u8;
+                            dst_px[2] = (lum * 72 / 100).clamp(56, 174) as u8;
+                        } else {
+                            dst_px[0] = (lum * 24 / 100).clamp(10, 42) as u8;
+                            dst_px[1] = (lum * 54 / 100 + 8).clamp(18, 76) as u8;
+                            dst_px[2] = (lum * 42 / 100 + 6).clamp(16, 62) as u8;
+                        }
+                        dst_px[3] = src_px[3];
                     }
-                    dst_px[3] = src_px[3];
+                    tower_floor_rgba[6][v] = b2.clone();
+                    tower_floors[6][v] = Texture::from_vec(
+                        b2,
+                        FLOOR_TILE_SIZE,
+                        FLOOR_TILE_SIZE,
+                        ColorFormat::RGBA8888,
+                    )
+                    .ok();
                 }
-                tower_floor_rgba[6][v] = b2.clone();
-                tower_floors[6][v] =
-                    Texture::from_vec(b2, FLOOR_TILE_SIZE, FLOOR_TILE_SIZE, ColorFormat::RGBA8888)
-                        .ok();
+            }
+        }
+
+        let mut tower_walls: [Option<Texture<'static>>; WALL_TILE_COUNT] =
+            core::array::from_fn(|_| None);
+        let mut tower_wall_rgba: [Vec<u8>; WALL_TILE_COUNT] = core::array::from_fn(|_| Vec::new());
+        if let Ok(reader) = mirx::Reader::open(TOWER_WALLS_MIRX) {
+            let mut idx = 0usize;
+            for entry in reader.chunks() {
+                if idx >= WALL_TILE_COUNT {
+                    break;
+                }
+                if let Ok(Some(img)) = entry.image()
+                    && let Some(slice) = IndexedSlice::from_image(img)
+                {
+                    let mut pal = [0u8; 16 * 4];
+                    pal.copy_from_slice(slice.palette);
+                    let mut rgba = Vec::new();
+                    slice.decode_rgba(&pal, &mut rgba);
+                    tower_wall_rgba[idx] = rgba.clone();
+                    tower_walls[idx] =
+                        Texture::from_vec(rgba, slice.width, slice.height, ColorFormat::RGBA8888)
+                            .ok();
+                    idx += 1;
+                }
+            }
+        }
+
+        let mut ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT] =
+            core::array::from_fn(|_| None);
+        if let Ok(reader) = mirx::Reader::open(UI_CHROME_MIRX) {
+            let mut idx = 0usize;
+            for entry in reader.chunks() {
+                if idx >= UI_CHROME_COUNT {
+                    break;
+                }
+                if let Ok(Some(img)) = entry.image() {
+                    ui_chrome[idx] =
+                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_rgba_texture);
+                    idx += 1;
+                }
+            }
+        }
+
+        let mut pixel_fx: [Option<Texture<'static>>; PIXEL_FX_COUNT] =
+            core::array::from_fn(|_| None);
+        if let Ok(reader) = mirx::Reader::open(PIXEL_FX_MIRX) {
+            let mut idx = 0usize;
+            for entry in reader.chunks() {
+                if idx >= PIXEL_FX_COUNT {
+                    break;
+                }
+                if let Ok(Some(img)) = entry.image() {
+                    pixel_fx[idx] =
+                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_rgba_texture);
+                    idx += 1;
+                }
             }
         }
 
@@ -277,7 +386,11 @@ impl ParsedAssets {
             floor,
             tower_floors,
             tower_floor_rgba,
+            tower_walls,
+            tower_wall_rgba,
             tech_icons,
+            ui_chrome,
+            pixel_fx,
             ui_metal,
             lantern_glow,
         }
@@ -598,13 +711,48 @@ pub fn with_tech_icon<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -
     with_assets(|assets| assets.tech_icons[index].as_ref().map(f))
 }
 
+/// Borrow a cached seamless pixel-art UI chrome texture (`ui_chrome.mirx`, `0..4`).
+pub fn with_ui_chrome<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
+    if index >= UI_CHROME_COUNT {
+        return None;
+    }
+    with_assets(|assets| assets.ui_chrome[index].as_ref().map(f))
+}
+
+/// Borrow a cached `32×32` `RGBA8888` architectural wall/roof/glass texture (`tower_walls.mirx`).
+pub fn with_wall_tile<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
+    if index >= WALL_TILE_COUNT {
+        return None;
+    }
+    with_assets(|assets| assets.tower_walls[index].as_ref().map(f))
+}
+
+/// Borrow raw `RGBA8888` pixels (`32×32×4`) of all 12 architectural wall textures
+/// for zero-alloc perspective-correct 3D pixel wall rasterization.
+pub fn with_wall_pixels<R>(f: impl FnOnce(&[Vec<u8>; WALL_TILE_COUNT]) -> R) -> Option<R> {
+    with_assets(|assets| {
+        if assets.tower_wall_rgba.iter().any(|b| b.len() < 32 * 32 * 4) {
+            return None;
+        }
+        Some(f(&assets.tower_wall_rgba))
+    })
+}
+
+/// Borrow a cached `RGBA8888` pixel-art arena FX sprite (`pixel_fx.mirx`, `0..26`).
+pub fn with_pixel_fx<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
+    if index >= PIXEL_FX_COUNT {
+        return None;
+    }
+    with_assets(|assets| assets.pixel_fx[index].as_ref().map(f))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn tower_floors_and_tech_icons_decode_cleanly() {
-        for floor in 1..=6u8 {
+        for floor in 1..=7u8 {
             for variant in 0..TOWER_FLOOR_VARIANTS {
                 let dims = with_tower_floor_tile(floor, variant, |tex| (tex.width(), tex.height()));
                 assert_eq!(
@@ -617,6 +765,16 @@ mod tests {
         for idx in 0..TECH_ICON_COUNT {
             let dims = with_tech_icon(idx, |tex| (tex.width(), tex.height()));
             assert_eq!(dims, Some((24, 24)), "tech icon {idx}");
+        }
+        for idx in 0..UI_CHROME_COUNT {
+            assert!(with_ui_chrome(idx, |t| t.width() > 0).unwrap_or(false));
+        }
+        for idx in 0..WALL_TILE_COUNT {
+            let dims = with_wall_tile(idx, |tex| (tex.width(), tex.height()));
+            assert_eq!(dims, Some((WALL_TILE_SIZE, WALL_TILE_SIZE)), "wall {idx}");
+        }
+        for idx in 0..PIXEL_FX_COUNT {
+            assert!(with_pixel_fx(idx, |t| t.width() >= 16).unwrap_or(false));
         }
     }
 }
