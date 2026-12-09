@@ -3909,6 +3909,9 @@ impl Game {
         self.selected_fork = self.sim.route_fork.selected;
         self.stats = self.sim.stats.values;
         self.reroll_cost = self.sim.reroll_cost();
+        if self.items.entries().count() != self.sim.items.len() {
+            self.sync_items();
+        }
     }
 
     fn sync_items(&mut self) {

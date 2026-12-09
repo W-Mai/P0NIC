@@ -750,3 +750,216 @@ fn mobile_fov_and_orientation_layout() {
     // Restore desktop viewport height for sibling tests on the same thread.
     publish_viewport_size(1280, 720);
 }
+
+#[test]
+fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
+    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.wave = 3;
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 20;
+        g.sim.debt.pct = 30;
+        g.sim.weapons.clear();
+        g.sim.offers.clear();
+        g.sim.player.materials = 500;
+        g.sim.offers.push(Offer {
+            kind: OfferKind::Weapon(p0nic::data::WeaponId::ShortClub, 1),
+            price: 0,
+            locked: false,
+            sold: false,
+        });
+        g.sim.offers.push(Offer {
+            kind: OfferKind::Weapon(p0nic::data::WeaponId::Missile, 1),
+            price: 0,
+            locked: false,
+            sold: false,
+        });
+        g.sim.buy(0);
+        g.sim.buy(1);
+        g.sim.player.materials = 20;
+        let _ = g
+            .sim
+            .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 2);
+        for _ in 0..10 {
+            g.sim.items.push(p0nic::sim::ItemInst {
+                def: ItemId::LifeStone,
+                tier: 1,
+            });
+        }
+        g.sim.compile_ring();
+        g.sim.offers.clear();
+        g.sim.offers.push(Offer {
+            kind: OfferKind::Item(ItemId::Overclock, 2),
+            price: 99,
+            locked: false,
+            sold: false,
+        });
+        for _ in 0..3 {
+            g.sim.offers.push(Offer {
+                kind: OfferKind::Item(ItemId::LifeStone, 1),
+                price: 15,
+                locked: false,
+                sold: false,
+            });
+        }
+    });
+    mock::advance_ms(20);
+    app.tick();
+
+    // 1. Selecting an owned item NEVER sells or melts it on first click!
+    let items_before = game.read(|g| g.sim.items.len());
+    game.select_owned_item(0);
+    assert_eq!(game.read(|g| g.sim.items.len()), items_before);
+    assert_eq!(game.selected_item_index(), Some(0));
+
+    // Explicit melt removes exactly 1 item, reduces debt by 8% (T1), and adds shield.
+    let debt_before = game.hud().debt_pct;
+    game.melt_selected_item();
+    assert_eq!(game.read(|g| g.sim.items.len()), items_before - 1);
+    assert_eq!(game.hud().debt_pct, debt_before - 8);
+
+    // Explicit sell removes 1 item and grants exact `item_sell_value` coins.
+    let refund = game.read(|g| g.sim.item_sell_value(0));
+    let mat_before = game.hud().materials;
+    game.select_owned_item(0);
+    game.sell_selected_item();
+    assert_eq!(game.hud().materials, mat_before + refund);
+
+    // 2. Selecting a 6-Ring slot inspects without accidental swap; move_ring_slot wraps #1 <-> #6!
+    game.tap_ring_slot(0);
+    let slot0_kind = game.ring_slots()[0].kind;
+    game.tap_ring_slot(1);
+    assert_eq!(
+        game.ring_slots()[0].kind,
+        slot0_kind,
+        "tapping slot 1 inspects it instead of accidentally swapping with slot 0"
+    );
+    game.tap_ring_slot(0);
+    game.move_ring_slot(-1);
+    assert_eq!(game.selected_ring_slot(), Some(5));
+    assert_eq!(game.ring_slots()[5].kind, slot0_kind);
+    // Wrapping back clockwise restores slot 0 so slot 0 is occupied for step 3!
+    game.move_ring_slot(1);
+    assert_eq!(game.selected_ring_slot(), Some(0));
+    assert_eq!(game.ring_slots()[0].kind, slot0_kind);
+
+    // 3. Gamepad Shop navigation reaches Offers (Force Ship on A!), 6-Ring (LB/RB move!),
+    // Owned Items, Workbench, and Route Forks without dead ends!
+    game.update(|g| {
+        g.set_input_mode(InputMode::Gamepad);
+        g.focus_index = 0;
+        let debt_0 = g.sim.debt.pct;
+        // Offer 0 costs 99 (> materials), so Gamepad Confirm (A) smart-buys with Tech Debt!
+        assert!(g.dispatch_action(UiAction::Confirm));
+        assert!(g.sim.offers[0].sold, "Gamepad A should Force Ship offer 0");
+        assert!(g.sim.debt.pct > debt_0);
+
+        // Down from Offer 0 -> 6-Ring slot 0 (focus_index == 10); RB moves it clockwise to slot 1!
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+        assert_eq!(g.focus_index, p0nic::ui::circuit::RING_FOCUS_BASE);
+        let before = g.ring_slots[0].kind;
+        assert!(g.dispatch_action(UiAction::TabNext));
+        assert_eq!(g.focus_index, p0nic::ui::circuit::RING_FOCUS_BASE + 1);
+        assert_eq!(g.ring_slots[1].kind, before);
+
+        // Down -> Owned Items -> Down -> Route Forks -> Confirm selects fork 1!
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE);
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_FORK_BASE);
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
+        assert!(g.dispatch_action(UiAction::Confirm));
+        assert_eq!(
+            g.selected_fork, 1,
+            "Gamepad must select Classic Route Forks"
+        );
+    });
+
+    // 4. Gamepad in Tower Combat: A interacts with 3D Pedestal, LT toggles Full Floor Map,
+    // R3 toggles Manual Aim, and B NEVER accidentally pauses combat!
+    game.set_mode(RunMode::Tower);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_input_mode(InputMode::Gamepad);
+        g.sim.enemies.clear();
+        let (cx, cy) = g.sim.tower.rooms[0].center_world();
+        g.sim.player.x = cx;
+        g.sim.player.y = cy;
+        g.sim.spawn_pedestal(
+            OfferKind::Item(ItemId::Overclock, 2),
+            cx + Fixed::from_int(20),
+            cy,
+            0,
+            0,
+            false,
+            false,
+        );
+    });
+    mock::advance_ms(20);
+    app.tick();
+    let count_before = game.read(|g| g.sim.items.len());
+    game.update(|g| {
+        assert!(g.dispatch_action(UiAction::InteractPrimary));
+        assert_eq!(
+            g.sim.items.len(),
+            count_before + 1,
+            "Gamepad A claims 3D Pedestal"
+        );
+        assert!(g.dispatch_action(UiAction::ToggleFullMap));
+        assert!(g.full_map_open, "Gamepad LT opens Tower Full Floor Map");
+        assert!(g.dispatch_action(UiAction::Back));
+        assert!(
+            !g.full_map_open && !g.paused,
+            "Gamepad B closes map without pausing"
+        );
+        assert!(g.dispatch_action(UiAction::ToggleAim));
+        assert_eq!(g.sim.active.aim_mode, p0nic::sim::AimMode::Manual);
+        assert!(g.dispatch_action(UiAction::InteractTertiary));
+        assert!(
+            !g.paused,
+            "Gamepad B in combat must never accidentally pause"
+        );
+    });
+}
+
+#[test]
+fn deterministic_toasts_and_surface_reactions_fire_cleanly() {
+    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.enemies.clear();
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        // Trigger Coffee + Cryo -> Iced Americano fusion right under the player!
+        g.sim
+            .spawn_surface(p0nic::sim::SurfaceKind::Coffee, px, py, Fixed::from_int(80));
+        g.sim
+            .spawn_surface(p0nic::sim::SurfaceKind::Cryo, px, py, Fixed::from_int(80));
+    });
+    mock::advance_ms(20);
+    app.tick();
+    assert_ne!(
+        game.hud().surface_buffs & p0nic::model::SURFACE_BUFF_AMERICANO,
+        0,
+        "standing on fused Iced Americano must expose HUD surface buff bit"
+    );
+    assert!(
+        game.toasts().iter().any(|t| t.kind
+            == p0nic::model::ToastKind::SurfaceReaction(
+                p0nic::sim::ElementReactionKind::IcedAmericano
+            )),
+        "Coffee+Cryo fusion must emit deterministic IcedAmericano toast: {:?}",
+        game.toasts()
+    );
+}

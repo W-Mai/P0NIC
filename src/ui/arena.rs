@@ -2532,10 +2532,10 @@ fn context_hover_card(game: model!(Game)) -> Entity {
             shrink: 0
         ) [IgnoreHitTest] {
             Column (
-                padding: @width { pad(width, 6, 10) },
-                max_width: @width { Dimension::px(pick(width, 340, 520)) },
-                row_gap: 4,
-                column_gap: 4,
+                padding: @width { pad(width, 8, 12) },
+                max_width: @width { Dimension::px(pick(width, 350, 580)) },
+                row_gap: 6,
+                column_gap: 6,
                 align: AlignItems::Center
             ) [
                 Surface { skin: Skin::Panel, accent: theme::COIN },
@@ -2579,7 +2579,7 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${ context_pedestal_synergy_badge(&game).1 },
                         text: ${ context_pedestal_synergy_badge(&game).0 },
-                        capacity: 36
+                        capacity: 48
                     )
                 }
                 Text (
@@ -3182,24 +3182,48 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL
         ) [IgnoreHitTest] {
-            // Combat Arena position: bottom-left clear of player & center context card.
+            // Combat Arena position: top-center in the open gap between Vitals and Wave plate
+            // (dropping cleanly below Boss HP bar whenever a Boss is active), so it NEVER collides
+            // with the centered 3D Pedestal Hover Card, 6-Ring bar, or side HUD!
             Column (
-                visible: ${ game.hud().phase == Phase::Arena },
+                visible: ${ game.hud().phase == Phase::Arena && !plate_visible(&game) },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 padding: @width { Padding {
-                    top: Dimension::px(0),
+                    top: Dimension::px(pick(width, 8, 14)),
                     right: Dimension::px(12),
-                    bottom: Dimension::px(pick(width, 52, 86)),
-                    left: Dimension::px(pick(width, 8, 16)),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
                 } },
                 row_gap: 4,
                 column_gap: 4,
-                align: AlignItems::FlexStart,
-                justify: JustifyContent::FlexEnd
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexStart
+            ) [IgnoreHitTest] {
+                walk ${ 0..3usize } with slot by slot {
+                    toast_pill (game.clone(), slot)
+                }
+            }
+            Column (
+                visible: ${ game.hud().phase == Phase::Arena && plate_visible(&game) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { Padding {
+                    top: Dimension::px(pick(width, 54, 84)),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
+                } },
+                row_gap: 4,
+                column_gap: 4,
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexStart
             ) [IgnoreHitTest] {
                 walk ${ 0..3usize } with slot by slot {
                     toast_pill (game.clone(), slot)
@@ -3235,8 +3259,8 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
     ui! {
         View (
             visible: ${ toast_live(game.toasts()[slot], game.clock_ms()) },
-            max_width: @width { Dimension::px(pick(width, 320, 480)) },
-            padding: (Dimension::px(10), Dimension::px(3)),
+            max_width: @width { Dimension::px(pick(width, 320, 560)) },
+            padding: (Dimension::px(12), Dimension::px(3)),
             border_radius: theme::RADIUS_CHIP,
             border_width: 1,
             border_color: ${ toast_format(game.toasts()[slot], game.lang()).1 },
@@ -3249,7 +3273,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${ toast_format(game.toasts()[slot], game.lang()).1 },
                 text: ${ toast_format(game.toasts()[slot], game.lang()).0 },
-                capacity: 96
+                capacity: 192
             )
         }
     }

@@ -1563,6 +1563,205 @@ fn main() {
                 app.tick();
             }
         }
+        "shop_ring_inspect" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.wave = 3;
+                g.sim.phase = Phase::Shop;
+                g.sim.player.materials = 500;
+                g.sim.debt.pct = 42;
+                g.sim.weapons.clear();
+                g.sim.offers.clear();
+                for (w, t) in [
+                    (p0nic::data::WeaponId::ShortClub, 2),
+                    (p0nic::data::WeaponId::Missile, 2),
+                    (p0nic::data::WeaponId::Shock, 1),
+                ] {
+                    g.sim.offers.push(sim::Offer {
+                        kind: sim::OfferKind::Weapon(w, t),
+                        price: 0,
+                        locked: false,
+                        sold: false,
+                    });
+                }
+                g.sim.buy(0);
+                g.sim.buy(1);
+                g.sim.buy(2);
+                g.sim.player.materials = 185;
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 3);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EventLoop, 2);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EspressoPump, 2);
+                let items = [
+                    (p0nic::data::ItemId::LifeStone, 1),
+                    (p0nic::data::ItemId::MemLeak, 2),
+                    (p0nic::data::ItemId::Overclock, 2),
+                    (p0nic::data::ItemId::Slacking, 3),
+                    (p0nic::data::ItemId::SpeedRing, 1),
+                    (p0nic::data::ItemId::DamageRing, 2),
+                    (p0nic::data::ItemId::StackOverflow, 3),
+                    (p0nic::data::ItemId::PiePromise, 2),
+                    (p0nic::data::ItemId::CritRing, 1),
+                    (p0nic::data::ItemId::Breakpoint, 4),
+                ];
+                for (id, t) in items {
+                    g.sim.items.push(sim::ItemInst { def: id, tier: t });
+                }
+                g.sim.compile_ring();
+                g.sim.offers.clear();
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Weapon(p0nic::data::WeaponId::ShortClub, 2),
+                    price: 55,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Middleware(p0nic::data::MiddlewareId::HomingRouter, 3),
+                    price: 108,
+                    locked: true,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Item(p0nic::data::ItemId::UndoCtrlZ, 2),
+                    price: 42,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::ActiveArtifact(
+                        p0nic::data::ActiveArtifactId::GitRevertHourglass,
+                    ),
+                    price: 260,
+                    locked: false,
+                    sold: false,
+                });
+            });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            game.tap_ring_slot(0);
+            for _ in 0..10 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "shop_item_inspect" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.set_input_mode(p0nic::input::InputMode::Gamepad);
+                g.sim.wave = 3;
+                g.sim.phase = Phase::Shop;
+                g.sim.player.materials = 80;
+                g.sim.debt.pct = 55;
+                let items = [
+                    (p0nic::data::ItemId::MemLeak, 2),
+                    (p0nic::data::ItemId::Overclock, 3),
+                    (p0nic::data::ItemId::LifeStone, 1),
+                    (p0nic::data::ItemId::Slacking, 3),
+                    (p0nic::data::ItemId::SpeedRing, 1),
+                    (p0nic::data::ItemId::DamageRing, 2),
+                    (p0nic::data::ItemId::StackOverflow, 3),
+                    (p0nic::data::ItemId::PiePromise, 2),
+                    (p0nic::data::ItemId::CritRing, 1),
+                ];
+                for (id, t) in items {
+                    g.sim.items.push(sim::ItemInst { def: id, tier: t });
+                }
+                g.sim.compile_ring();
+                g.sim.offers.clear();
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Item(p0nic::data::ItemId::UndoCtrlZ, 2),
+                    price: 42,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Middleware(p0nic::data::MiddlewareId::HomingRouter, 3),
+                    price: 108,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Weapon(p0nic::data::WeaponId::ShortClub, 1),
+                    price: 35,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Item(p0nic::data::ItemId::Overclock, 2),
+                    price: 95,
+                    locked: false,
+                    sold: false,
+                });
+            });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            game.select_owned_item(1);
+            game.update(|g| {
+                g.focus_index = p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE + 1;
+                g.push_toast(p0nic::model::ToastKind::WeaponMerged {
+                    weapon: p0nic::data::WeaponId::ShortClub,
+                    tier: 3,
+                });
+            });
+            for _ in 0..10 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "arena_clarity_gamepad" => {
+            game.set_mode(sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.set_input_mode(p0nic::input::InputMode::Gamepad);
+                g.sim.enemies.clear();
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy;
+                g.sim.player.materials = 60;
+                g.sim.debt.pct = 38;
+                g.sim.active.artifact = Some(p0nic::data::ActiveArtifactId::CtrlZDice);
+                g.sim.active.charge = 6;
+                g.sim.active.max_charge = 6;
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
+                // Put player on an Iced Americano puddle for live surface buff pills!
+                g.sim
+                    .spawn_surface(sim::SurfaceKind::IcedAmericano, cx, cy, Fixed::from_int(90));
+                // Put a 3D Pedestal right beside the player to show enriched Set + Gamepad [A]/[X] prompts!
+                g.sim.tag_counts[p0nic::data::TransformTag::MemeCat as usize] = 2;
+                g.sim.spawn_pedestal(
+                    sim::OfferKind::Middleware(p0nic::data::MiddlewareId::OrbitMiddleware, 3),
+                    cx + Fixed::from_int(42),
+                    cy,
+                    75,
+                    0,
+                    false,
+                    false,
+                );
+                g.push_toast(p0nic::model::ToastKind::SurfaceReaction(
+                    sim::ElementReactionKind::IcedAmericano,
+                ));
+                g.push_toast(p0nic::model::ToastKind::ItemGained {
+                    item: p0nic::data::ItemId::Overclock,
+                    tier: 3,
+                });
+            });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "fx_layer_check" => {
             // Verify ground-plane FX (XP gems, heal hearts, crates, and active 4-frame
             // pixel explosion blasts) render strictly UNDER the 3D voxel hero!

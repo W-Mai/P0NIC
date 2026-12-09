@@ -522,7 +522,7 @@ pub fn shop(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
                                 text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
-                                capacity: 20
+                                capacity: 32
                             )
                             Text (
                                 style: CAPTION,
@@ -764,7 +764,7 @@ fn owned_items_strip_wide(game: model!(Game)) -> Entity {
                 shrink: 0,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ format_args!("{} ({})", i18n::OWNED_ITEMS_LABEL.get(), item_count(&game)) },
-                capacity: 20
+                capacity: 32
             )
             Row (grow: 1, min_width: 0, gap: theme::GAP_XS, align: AlignItems::Center) {
                 walk ${ 0..ITEMS_PER_PAGE_WIDE } with slot by slot {
@@ -1003,7 +1003,7 @@ fn owned_item_inspector(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::Secondary,
                             text: ${ selected_item_melt_label(&game) },
-                            capacity: 28
+                            capacity: 40
                         )
                     }
                     // Explicit Sell button showing exact coin refund (`Sell +N`).
@@ -1022,7 +1022,7 @@ fn owned_item_inspector(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::Error,
                             text: ${ selected_item_sell_label(&game) },
-                            capacity: 20
+                            capacity: 32
                         )
                     }
                 }
@@ -1033,7 +1033,7 @@ fn owned_item_inspector(game: model!(Game)) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurface,
                 text: ${ selected_item_stats_line(&game) },
-                capacity: 128
+                capacity: 320
             )
         }
     }
@@ -1185,7 +1185,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${ offer_set_badge(&game, index).1 },
                         text: ${ offer_set_badge(&game, index).0 },
-                        capacity: 20
+                        capacity: 40
                     )
                 }
                 View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
@@ -1225,7 +1225,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${ offer_meta_badge(&game, index).1 },
                     text: ${ offer_meta_badge(&game, index).0 },
-                    capacity: 24
+                    capacity: 40
                 )
             }
             Text (
@@ -1281,7 +1281,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                                 i18n::BUY.get().to_string()
                             }
                         },
-                        capacity: 20
+                        capacity: 32
                     )
                 }
                 View (

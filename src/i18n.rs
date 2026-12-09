@@ -521,7 +521,10 @@ pub const REFACTOR_MERGE: Phrase = Phrase::new("3->1 Synth", "3合1升维");
 pub const CLEARANCE_BOX: Phrase = Phrase::new("Blind Box", "清仓盲盒");
 pub const ITEM_MODE_DEBT: Phrase = Phrase::new("Melt -Debt", "拆解消债");
 pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
-pub const RING_SWAP_HINT: Phrase = Phrase::new("Tap 2 slots to swap", "点两格换位");
+pub const RING_SWAP_HINT: Phrase = Phrase::new(
+    "Select slot to inspect/move",
+    "点击槽位检视 · 按钮移位/换位",
+);
 pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
 pub const RING_ACTIVE_COMBOS: Phrase = Phrase::new("Live Links", "生效联动");
 pub const SYN_RECURSE: Phrase = Phrase::new("Split x2", "递归分裂");
@@ -808,7 +811,7 @@ pub const RING_TARGETS_PREFIX: Phrase = Phrase::new("Targets", "当前强化");
 pub const RING_NO_TARGETS: Phrase =
     Phrase::new("No weapon on ring to buff!", "警告：6环上暂无武器可强化！");
 pub const OFFER_AUTO_MERGE: Phrase = Phrase::new("Auto-Merge", "自动升星");
-pub const OFFER_SET_COMPLETE: Phrase = Phrase::new("3/3 TRANSFORM!", "买即变身!");
+pub const OFFER_SET_COMPLETE: Phrase = Phrase::new("TRANSFORM!", "买即变身!");
 pub const OFFER_CHARGE_UNIT: Phrase = Phrase::new("Charge", "充能");
 pub const OWNED_ITEMS_LABEL: Phrase = Phrase::new("Gear", "已购道具");
 pub const DEBT_TIER_CLEAN: Phrase = Phrase::new("<30% Clean Angel", "<30% 无伤天使房");

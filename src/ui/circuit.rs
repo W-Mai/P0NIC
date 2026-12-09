@@ -367,7 +367,7 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                                     )
                                 }
                             },
-                            capacity: 20
+                            capacity: 32
                         )
                     }
                     // Live 3-Piece Set Combo progress pills right inside the 6-Ring bar.
@@ -623,7 +623,7 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: theme::COIN,
                                 text: ${ selected_unsafe_cast_label(&game) },
-                                capacity: 32
+                                capacity: 48
                             )
                         }
                         // Explicit Sell with exact coin refund value (`Sell +N`).
@@ -647,7 +647,7 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ColorToken::Error,
                                 text: ${ selected_sell_label(&game) },
-                                capacity: 20
+                                capacity: 32
                             )
                         }
                     }
@@ -659,7 +659,7 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface,
                     text: ${ selected_compiled_detail(&game) },
-                    capacity: 128
+                    capacity: 320
                 )
             }
         }
