@@ -440,8 +440,9 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "miril"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f527fa764eb2f8cf124af2b9e9056bfeb27249ab00fe3cc752946d44005ee43a"
 dependencies = [
  "mirui-schema",
  "proc-macro2",
@@ -452,8 +453,9 @@ dependencies = [
 
 [[package]]
 name = "mirui"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1cf52981fd6ed794af82d76aef2b837b514f2e559ab91b101d1c1fa67cf273cc"
 dependencies = [
  "block2",
  "critical-section",
@@ -492,8 +494,9 @@ dependencies = [
 
 [[package]]
 name = "mirui-macros"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c68fecd994cfd812b17d38e64f1d7c0065aaa183ebb957f4eff18aa02cec87cf"
 dependencies = [
  "miril",
  "mirui-schema",
@@ -505,31 +508,25 @@ dependencies = [
 
 [[package]]
 name = "mirui-schema"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bfadc4a8eb38311659d1a0f294c4d297e29c9cb2d16f6b4ddf9f309a5a6b24e5"
 
 [[package]]
 name = "mirui-sprite-stack"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f9b8e3a46c7b17e7d6e9338f7ac50667e3393c99fc7b1d64d4272fa8a933843f"
 dependencies = [
  "mirui",
- "mirui-sprite-stack-format",
- "mirx",
-]
-
-[[package]]
-name = "mirui-sprite-stack-format"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
-dependencies = [
  "mirx",
 ]
 
 [[package]]
 name = "mirx"
-version = "0.59.0"
-source = "git+https://github.com/W-Mai/mirui?rev=8d2dac565891124c197200aa8d4edfb743f7702b#8d2dac565891124c197200aa8d4edfb743f7702b"
+version = "0.60.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "78ad18310db9b63841664863d448465d303c532169f8a778dfff00dd624d6fd4"
 dependencies = [
  "ttf-parser",
  "wide",
