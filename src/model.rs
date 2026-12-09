@@ -250,6 +250,7 @@ pub struct HudView {
     pub macro_slot: Option<HotfixMacroId>,
     pub aim_manual: bool,
     pub ring_closed_loop: bool,
+    pub ring_link_count: u8,
     pub ring_active_flags: u32,
     pub transformations: u8,
     pub tag_counts: [u8; TransformTag::COUNT],
@@ -308,6 +309,7 @@ impl Default for HudView {
             macro_slot: None,
             aim_manual: false,
             ring_closed_loop: false,
+            ring_link_count: 0,
             ring_active_flags: 0,
             transformations: 0,
             tag_counts: [0; TransformTag::COUNT],
@@ -593,9 +595,18 @@ pub struct Game {
     pub weapon_count: u32,
     #[observe]
     pub ring_slots: [RingSlotView; 6],
-    /// Selected ring slot index (`0..6`) while swapping two slots in the shop.
+    /// Selected ring slot index (`0..6`) for safe inspection, move, cast or sell.
     #[observe]
     pub selected_ring_slot: Option<u8>,
+    /// True when the player explicitly armed 2-tap direct target swap on the 6-Ring.
+    #[observe]
+    pub ring_swap_armed: bool,
+    /// Selected owned item index (`0..items.len()`) for safe inspection / sell / melt.
+    #[observe]
+    pub selected_item_index: Option<u8>,
+    /// Current page (`0..`) of owned items shown in the Shop inventory strip.
+    #[observe]
+    pub item_page: u8,
     pub items: model!(owned ModelList<ItemView>),
     #[observe]
     pub stats: [i32; STAT_COUNT],
@@ -735,6 +746,9 @@ impl Game {
             weapon_count: 0,
             ring_slots: [RingSlotView::default(); 6],
             selected_ring_slot: None,
+            ring_swap_armed: false,
+            selected_item_index: None,
+            item_page: 0,
             items: ModelList::bounded(MAX_ITEMS).into(),
             stats: sim.stats.values,
             reroll_cost: sim.reroll_cost(),
@@ -1868,6 +1882,10 @@ impl Game {
         self.save.update(|s| s.meta_bytes = encoded_meta);
         self.sim.set_meta(meta);
         self.items.clear();
+        self.selected_ring_slot = None;
+        self.ring_swap_armed = false;
+        self.selected_item_index = None;
+        self.item_page = 0;
         self.summary = None;
         self.unlocks = Unlocks::default();
         self.paused = false;
@@ -1892,6 +1910,8 @@ impl Game {
     pub fn buy(&mut self, offer: usize) {
         if self.sim.buy(offer) {
             self.selected_ring_slot = None;
+            self.ring_swap_armed = false;
+            self.selected_item_index = None;
             self.sync_items();
             self.refresh();
         }
@@ -1900,9 +1920,37 @@ impl Game {
     pub fn buy_with_debt(&mut self, offer: usize) {
         if self.sim.buy_with_debt(offer) {
             self.selected_ring_slot = None;
+            self.ring_swap_armed = false;
+            self.selected_item_index = None;
             self.cues.push(crate::audio::SHOP_BUY);
             self.sync_items();
             self.refresh();
+        }
+    }
+
+    /// Unified Buy / Force Ship used by mouse, keyboard and gamepad: pays with
+    /// materials when affordable, or falls back to Tech Debt Force Ship while
+    /// below 100% debt.
+    pub fn smart_buy(&mut self, offer: usize) {
+        let Some(o) = self.offers.get(offer).copied() else {
+            return;
+        };
+        if o.sold {
+            return;
+        }
+        if self.sim.player.materials >= o.price {
+            self.buy(offer);
+        } else if self.sim.debt.pct < 100 {
+            self.buy_with_debt(offer);
+        }
+    }
+
+    /// Unified Reroll / Overdraft Reroll used by mouse, keyboard and gamepad.
+    pub fn smart_reroll(&mut self) {
+        if self.sim.player.materials >= self.sim.reroll_cost() {
+            self.reroll();
+        } else if self.sim.debt.pct < 100 {
+            self.overdraft_reroll();
         }
     }
 
@@ -1923,8 +1971,10 @@ impl Game {
 
     pub fn refactor_merge_three(&mut self) {
         if self.sim.refactor_merge_three() {
+            self.selected_item_index = None;
             self.cues.push(crate::audio::LEVEL_UP);
             self.sync_items();
+            self.clamp_item_selection();
             self.refresh();
         }
     }
@@ -1933,6 +1983,7 @@ impl Game {
         if self.sim.refactor_item_for_debt(index) {
             self.cues.push(crate::audio::SHOP_SELL);
             self.sync_items();
+            self.clamp_item_selection();
             self.refresh();
         }
     }
@@ -1941,32 +1992,145 @@ impl Game {
         if self.sim.buy_clearance_box().is_some() {
             self.cues.push(crate::audio::SHOP_BUY);
             self.sync_items();
+            // Highlight the newly rolled item so the player immediately sees what they got!
+            if !self.sim.items.is_empty() {
+                let last = self.sim.items.len() - 1;
+                self.selected_ring_slot = None;
+                self.ring_swap_armed = false;
+                self.selected_item_index = Some(last as u8);
+                self.item_page = (last / 8) as u8;
+            }
             self.refresh();
         }
     }
 
-    /// Click-to-swap on the 6-Slot Execution Ring: first tap selects a slot,
-    /// second tap on another slot swaps them with zero coin cost!
+    /// Safe Select-to-Inspect on the 6-Slot Execution Ring:
+    /// - Clicking any slot inspects it without accidental swaps;
+    /// - Clicking an empty slot while an occupied slot is selected moves it there;
+    /// - Clicking any target slot while `ring_swap_armed` is active swaps them!
     pub fn tap_ring_slot(&mut self, slot: usize) {
         if slot >= 6 {
             return;
         }
+        self.selected_item_index = None;
         if let Some(prev) = self.selected_ring_slot {
             let prev = usize::from(prev);
-            self.selected_ring_slot = None;
-            if prev != slot && self.sim.swap_ring_slots(prev, slot) {
-                self.cues.push(crate::audio::UI_MOVE);
-                self.refresh();
+            let target_empty = self.sim.ring_entry(slot) == RingEntry::Empty;
+            let prev_occupied = self.sim.ring_entry(prev) != RingEntry::Empty;
+            if prev != slot && (self.ring_swap_armed || (prev_occupied && target_empty)) {
+                self.ring_swap_armed = false;
+                if self.sim.swap_ring_slots(prev, slot) {
+                    self.selected_ring_slot = Some(slot as u8);
+                    self.cues.push(crate::audio::UI_MOVE);
+                    self.refresh();
+                    return;
+                }
             }
-        } else {
-            self.selected_ring_slot = Some(slot as u8);
+        }
+        self.ring_swap_armed = false;
+        self.selected_ring_slot = Some(slot as u8);
+        self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    /// Move the currently selected 6-Ring slot 1 step clockwise (`+1`) or
+    /// counter-clockwise (`-1`), wrapping `#1 <-> #6`, and keep focus on it.
+    pub fn move_ring_slot(&mut self, delta: i8) {
+        let Some(sel) = self.selected_ring_slot else {
+            return;
+        };
+        let cur = usize::from(sel);
+        if cur >= 6 || self.sim.ring_entry(cur) == RingEntry::Empty {
+            return;
+        }
+        let next = ((cur as i8 + delta).rem_euclid(6)) as usize;
+        self.ring_swap_armed = false;
+        if self.sim.swap_ring_slots(cur, next) {
+            self.selected_ring_slot = Some(next as u8);
+            self.cues.push(crate::audio::UI_MOVE);
+            self.refresh();
+        }
+    }
+
+    /// Toggle 2-tap jump-swap mode for the currently selected 6-Ring slot.
+    pub fn toggle_ring_swap_arm(&mut self) {
+        if let Some(sel) = self.selected_ring_slot
+            && self.sim.ring_entry(usize::from(sel)) != RingEntry::Empty
+        {
+            self.ring_swap_armed = !self.ring_swap_armed;
             self.cues.push(crate::audio::UI_MOVE);
         }
     }
 
-    pub fn sell_ring_slot(&mut self, slot: usize) {
+    /// Safely select an owned item chip for inspection (never destroys on 1st click!).
+    pub fn select_owned_item(&mut self, index: usize) {
+        if index >= self.sim.items.len() {
+            return;
+        }
         self.selected_ring_slot = None;
+        self.ring_swap_armed = false;
+        self.selected_item_index = Some(index as u8);
+        self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    /// Step the owned-items page in the Shop (`per_page` items per page).
+    pub fn step_item_page(&mut self, delta: i8, per_page: usize) {
+        let count = self.sim.items.len();
+        let pages = count.div_ceil(per_page.max(1)).max(1) as i32;
+        let next = (i32::from(self.item_page) + i32::from(delta)).clamp(0, pages - 1) as u8;
+        if next != self.item_page {
+            self.item_page = next;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Explicitly sell the currently inspected owned item for coins (`price / 2`).
+    pub fn sell_selected_item(&mut self) {
+        let Some(idx) = self.selected_item_index else {
+            return;
+        };
+        let i = usize::from(idx);
+        if self.sim.sell_item(i) {
+            self.cues.push(crate::audio::SHOP_SELL);
+            self.sync_items();
+            self.clamp_item_selection();
+            self.refresh();
+        }
+    }
+
+    /// Explicitly melt the currently inspected owned item for `-8%/-15%` Tech Debt + Shield.
+    pub fn melt_selected_item(&mut self) {
+        let Some(idx) = self.selected_item_index else {
+            return;
+        };
+        let i = usize::from(idx);
+        if self.sim.debt.pct > 0 && self.sim.refactor_item_for_debt(i) {
+            self.cues.push(crate::audio::SHOP_SELL);
+            self.sync_items();
+            self.clamp_item_selection();
+            self.refresh();
+        }
+    }
+
+    fn clamp_item_selection(&mut self) {
+        let count = self.sim.items.len();
+        if count == 0 {
+            self.selected_item_index = None;
+            self.item_page = 0;
+        } else if let Some(idx) = self.selected_item_index
+            && usize::from(idx) >= count
+        {
+            self.selected_item_index = Some((count - 1) as u8);
+        }
+        let max_page = count.saturating_sub(1) / 8;
+        if usize::from(self.item_page) > max_page {
+            self.item_page = max_page as u8;
+        }
+    }
+
+    pub fn sell_ring_slot(&mut self, slot: usize) {
+        self.ring_swap_armed = false;
         if self.sim.sell_ring_slot(slot) {
+            self.selected_ring_slot = None;
             self.cues.push(crate::audio::SHOP_SELL);
             self.refresh();
         }
@@ -1979,24 +2143,11 @@ impl Game {
             return;
         };
         let s = usize::from(sel);
-        let RingEntry::Weapon(wi) = self.sim.ring_entry(s) else {
-            return;
-        };
-        let tier = self.sim.weapons[wi].tier;
-        if tier >= 4 {
-            return;
-        }
-        let partner = (0..6).find(|&i| {
-            i != s
-                && matches!(
-                    self.sim.ring_entry(i),
-                    RingEntry::Weapon(wj) if self.sim.weapons[wj].tier == tier
-                )
-        });
-        if let Some(p) = partner
+        if let Some((p, _, _)) = self.sim.unsafe_cast_partner(s)
             && self.sim.unsafe_cast_weapons(s, p)
         {
             self.selected_ring_slot = None;
+            self.ring_swap_armed = false;
             self.cues.push(crate::audio::LEVEL_UP);
             self.refresh();
         }
@@ -3019,6 +3170,10 @@ impl Game {
             self.last_phase = Some(self.sim.phase);
             self.phase_ms = self.clock_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
+            self.selected_ring_slot = None;
+            self.ring_swap_armed = false;
+            self.selected_item_index = None;
+            self.item_page = 0;
         }
         let dash_ready_pct = if self.sim.dash.cooldown_max > Fixed::ZERO {
             ((Fixed::ONE
@@ -3102,6 +3257,7 @@ impl Game {
             macro_slot: self.sim.active.macro_slot,
             aim_manual: self.sim.active.aim_mode == AimMode::Manual,
             ring_closed_loop: self.sim.ring_closed_loop,
+            ring_link_count: self.sim.ring_link_count,
             ring_active_flags: self.sim.active_ring_synergy_mask(),
             transformations: self.sim.transformations,
             tag_counts: self.sim.tag_counts,

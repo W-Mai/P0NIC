@@ -781,3 +781,40 @@ pub const BANTER_CAPYBARA: Phrase = Phrase::new("Zero panic. Just soak.", "情�
 pub const BANTER_MALOU: Phrase = Phrase::new("Clocking in on time!", "吗喽准点打卡报到！");
 pub const BANTER_MAMBO: Phrase = Phrase::new("Drifting... flop!", "漂着漂着就拍下来！");
 pub const ENGINE_FOOTER: Phrase = Phrase::new("P0NIC v0.7 · mirui", "P0NIC v0.7 · mirui");
+
+// Redesigned Shop UX, Safe Equipment Inspector & Deterministic Feedback copy.
+pub const RING_MOVE_LEFT: Phrase = Phrase::new("< Left", "< 左移");
+pub const RING_MOVE_RIGHT: Phrase = Phrase::new("Right >", "右移 >");
+pub const RING_SWAP_BTN: Phrase = Phrase::new("Swap", "换位");
+pub const RING_SWAP_ARMED: Phrase = Phrase::new("Pick Target...", "点目标格...");
+pub const RING_WRAP_LOOP: Phrase = Phrase::new("-> #1", "-> #1");
+pub const RING_UNLINKED: Phrase = Phrase::new("Idle", "未连");
+pub const RING_INSPECT_EMPTY: Phrase = Phrase::new(
+    "Select any weapon, plugin, or owned item to inspect & configure.",
+    "点击任意武器、插件或已购道具即可查看详情、移位、硬合或安全出售。",
+);
+pub const RING_LINKS_PROGRESS: Phrase = Phrase::new("Links", "闭环链");
+pub const RING_MODIFIED_BY: Phrase = Phrase::new("Buffed by", "生效插件");
+pub const RING_NO_BUFFS: Phrase = Phrase::new(
+    "No plugin buffs yet (move a plugin left of this weapon).",
+    "暂无插件联动（将中间件移至本武器左侧即可生效）。",
+);
+pub const RING_TARGETS_PREFIX: Phrase = Phrase::new("Targets", "当前强化");
+pub const RING_NO_TARGETS: Phrase =
+    Phrase::new("No weapon on ring to buff!", "警告：6环上暂无武器可强化！");
+pub const OFFER_AUTO_MERGE: Phrase = Phrase::new("Auto-Merge", "自动升星");
+pub const OFFER_SET_COMPLETE: Phrase = Phrase::new("3/3 TRANSFORM!", "买即变身!");
+pub const OFFER_CHARGE_UNIT: Phrase = Phrase::new("Charge", "充能");
+pub const OWNED_ITEMS_LABEL: Phrase = Phrase::new("Gear", "已购道具");
+pub const DEBT_TIER_CLEAN: Phrase = Phrase::new("<30% Clean Angel", "<30% 无伤天使房");
+pub const DEBT_TIER_WARN: Phrase = Phrase::new("Crit+ · Foes+10%", "暴伤增幅 · 怪速+10%");
+pub const DEBT_TIER_HOT: Phrase = Phrase::new("70%+ Black Market", "70%+ 黑市与审计");
+pub const DEBT_TIER_MAX: Phrase = Phrase::new("100% OVERFLOW!", "100% 追债爆仓!");
+pub const SHOP_PAD_HINT: Phrase = Phrase::new(
+    "D-Pad Browse · A Buy/Select · Y Lock/Sell · LB/RB Move Ring · X Reroll/Cast",
+    "方向键浏览 · A 买/选中 · Y 锁/售 · LB/RB 移槽 · X 刷/硬合",
+);
+pub const SHOP_KB_HINT: Phrase = Phrase::new(
+    "1-4 Buy · Click Slot/Gear to Inspect · R Reroll · Enter Go",
+    "1-4 购买 · 点击槽位/道具检视与移位 · R 刷新 · Enter 出发",
+);

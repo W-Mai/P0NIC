@@ -620,6 +620,37 @@ impl Sim {
         true
     }
 
+    /// Preview the exact Tech Debt delta that `add_tech_debt` will apply right
+    /// now (incorporating Capital Reaper -25%, PiePromise -20%, BuckPass/BlameShield
+    /// one-time pass, and Zero-Margin Intern 89% purchase cap). Zero side effects.
+    pub fn preview_tech_debt(&self, raw_delta: u8, for_purchase: bool) -> u8 {
+        if raw_delta == 0 {
+            return 0;
+        }
+        if !self.debt.buck_pass_used
+            && (self.has_effect(ItemEffect::BuckPass) || self.has_effect(ItemEffect::BlameShield))
+        {
+            return 0;
+        }
+        let mut delta = i32::from(raw_delta);
+        if self.has_transformation(TransformTag::CapitalDebt) {
+            delta = (delta * 75 + 50) / 100;
+        }
+        if for_purchase && self.has_effect(ItemEffect::FreeReroll) {
+            delta = (delta * 80 + 50) / 100;
+        }
+        let applied = delta.clamp(1, 100) as u8;
+        let prev = self.debt.pct;
+        let cap = if for_purchase
+            && self.tainted_kind() == Some(super::tainted::TaintedKind::ZeroMarginIntern)
+        {
+            89
+        } else {
+            100
+        };
+        prev.saturating_add(applied).min(cap).saturating_sub(prev)
+    }
+
     /// Add Tech Debt with mitigation from Capital Reaper (-25%), PiePromise (-20% on purchases),
     /// and once-per-wave BuckPass / BlameShield pass.
     pub fn add_tech_debt(&mut self, raw_delta: u8, for_purchase: bool) -> u8 {

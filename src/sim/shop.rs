@@ -9,7 +9,7 @@ use super::synergy::RingEntry;
 use super::{MAX_WEAPONS, Phase, Sim, SimEvent, WAVE_COUNT};
 use crate::data::{
     ActiveArtifactId, EffectSpec, ItemId, ItemPool, MiddlewareId, STAT_COUNT, TransformTag, WAVES,
-    WeaponId, item_transform_tag,
+    WeaponId, item_transform_tag, weapon_transform_tag,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +45,16 @@ pub fn offer_effective_tier(kind: OfferKind) -> u8 {
             t.clamp(1, 4)
         }
         OfferKind::ActiveArtifact(_) => 3,
+    }
+}
+
+/// Three-piece Transformation lineage contributed by any shop offer or 3D pedestal.
+pub fn offer_transform_tag(kind: OfferKind) -> TransformTag {
+    match kind {
+        OfferKind::Weapon(id, _) => weapon_transform_tag(id),
+        OfferKind::Item(id, _) => item_transform_tag(id),
+        OfferKind::Middleware(id, _) => id.def().tag,
+        OfferKind::ActiveArtifact(id) => id.def().tag,
     }
 }
 
@@ -346,6 +356,139 @@ impl Sim {
     /// Number of T1/T2 items currently eligible for a 3-to-1 Refactor Merge.
     pub fn refactor_merge_ready(&self) -> bool {
         self.items.iter().filter(|it| it.tier <= 2).count() >= 3
+    }
+
+    /// Deterministic preview of the 3-to-1 Refactor Merge: returns
+    /// `(eligible_t1_t2_count, dominant_output_tag)` matching the exact pool
+    /// priority (`CatalogMicro -> CoreUtility -> RuleBreaker`) used by
+    /// [`Self::refactor_merge_three`]. Zero heap allocation.
+    pub fn refactor_merge_preview(&self) -> (usize, Option<TransformTag>) {
+        let total_eligible = self.items.iter().filter(|it| it.tier <= 2).count();
+        let mut chosen = [usize::MAX; 3];
+        let mut n = 0usize;
+        for prefer_pool in [
+            ItemPool::CatalogMicro,
+            ItemPool::CoreUtility,
+            ItemPool::RuleBreaker,
+        ] {
+            for (idx, it) in self.items.iter().enumerate() {
+                if n >= 3 {
+                    break;
+                }
+                if it.tier <= 2
+                    && crate::data::item_pool(it.def) == prefer_pool
+                    && !chosen[..n].contains(&idx)
+                {
+                    chosen[n] = idx;
+                    n += 1;
+                }
+            }
+        }
+        if n < 3 {
+            return (total_eligible, None);
+        }
+        let mut tag_votes = [0u8; TransformTag::COUNT];
+        for idx in chosen {
+            let tag = item_transform_tag(self.items[idx].def) as usize;
+            tag_votes[tag] = tag_votes[tag].saturating_add(1);
+        }
+        let dominant = TransformTag::ALL
+            .into_iter()
+            .max_by_key(|t| tag_votes[*t as usize])
+            .unwrap_or(TransformTag::AiCode);
+        (total_eligible, Some(dominant))
+    }
+
+    /// Exact coin refund (`price / 2`) for selling clockwise ring slot `ring_slot`.
+    pub fn ring_slot_sell_value(&self, ring_slot: usize) -> i32 {
+        match self.ring_entry(ring_slot) {
+            RingEntry::Weapon(wi) => {
+                let w = self.weapons[wi];
+                w.def.def().price[(w.tier.saturating_sub(1) as usize).min(3)] / 2
+            }
+            RingEntry::Middleware(m) => {
+                m.id.def().price[(m.tier.saturating_sub(1) as usize).min(3)] / 2
+            }
+            RingEntry::Empty => 0,
+        }
+    }
+
+    /// Exact coin refund (`price / 2`) for selling owned item `index`.
+    pub fn item_sell_value(&self, index: usize) -> i32 {
+        self.items
+            .get(index)
+            .map(|it| it.def.def().price[(it.tier.saturating_sub(1) as usize).min(3)] / 2)
+            .unwrap_or(0)
+    }
+
+    /// Exact `(debt_cut_pct, shield_gain)` granted by melting owned item `index`.
+    pub fn item_melt_preview(&self, index: usize) -> (u8, i32) {
+        match self.items.get(index).map(|it| it.tier).unwrap_or(0) {
+            0 => (0, 0),
+            1..=2 => (8, 10),
+            3 => (15, 18),
+            _ => (15, 30),
+        }
+    }
+
+    /// If acquiring `kind` will deterministically auto-merge with an owned
+    /// same-id, same-tier Weapon or Middleware, returns the resulting merged tier (`2..=4`).
+    pub fn offer_auto_merge_tier(&self, kind: OfferKind) -> Option<u8> {
+        match kind {
+            OfferKind::Weapon(id, mut tier) => {
+                if tier >= 4 {
+                    return None;
+                }
+                let mut merged = false;
+                while tier < 4 && self.weapons.iter().any(|w| w.def == id && w.tier == tier) {
+                    tier += 1;
+                    merged = true;
+                }
+                merged.then_some(tier)
+            }
+            OfferKind::Middleware(id, mut tier) => {
+                if tier >= 4 {
+                    return None;
+                }
+                let mut merged = false;
+                while tier < 4
+                    && self
+                        .middlewares
+                        .iter()
+                        .flatten()
+                        .any(|m| m.id == id && m.tier == tier)
+                {
+                    tier += 1;
+                    merged = true;
+                }
+                merged.then_some(tier)
+            }
+            OfferKind::Item(_, _) | OfferKind::ActiveArtifact(_) => None,
+        }
+    }
+
+    /// Deterministic partner `(slot, weapon_id, tier)` that `unsafe_cast_weapons`
+    /// will fuse with the weapon sitting at `ring_slot`.
+    pub fn unsafe_cast_partner(&self, ring_slot: usize) -> Option<(usize, WeaponId, u8)> {
+        if ring_slot >= MAX_WEAPONS {
+            return None;
+        }
+        let RingEntry::Weapon(wi) = self.ring_entry(ring_slot) else {
+            return None;
+        };
+        let tier = self.weapons[wi].tier;
+        if tier == 0 || tier >= 4 {
+            return None;
+        }
+        for i in 0..MAX_WEAPONS {
+            if i != ring_slot
+                && let RingEntry::Weapon(wj) = self.ring_entry(i)
+                && self.weapons[wj].tier == tier
+            {
+                return Some((i, self.weapons[wj].def, tier));
+            }
+        }
+        None
     }
 
     /// Coin price of the 15-coin `CatalogMicro` Clearance Blind Box (respects Capital Gamble discount).

@@ -370,6 +370,53 @@ impl Sim {
         None
     }
 
+    /// Exact weapon slot(s) currently modified by the Middleware sitting at `slot`.
+    pub fn ring_slot_targets(&self, slot: usize) -> [Option<usize>; 2] {
+        let Some(m) = self.middlewares.get(slot).and_then(|m| *m) else {
+            return [None; 2];
+        };
+        let mut out = [None; 2];
+        out[0] = self.next_weapon_slot(slot);
+        if m.id.def().scope == MiddlewareScope::BothNeighbors {
+            let prev = self.prev_weapon_slot(slot);
+            if prev != out[0] {
+                out[1] = prev;
+            }
+        }
+        out
+    }
+
+    /// Every `(mw_slot, mw_id)` Middleware currently modifying the Weapon sitting at `weapon_slot`.
+    pub fn weapon_slot_modifiers(
+        &self,
+        weapon_slot: usize,
+    ) -> ([Option<(usize, MiddlewareId)>; MAX_WEAPONS], usize) {
+        let mut out = [None; MAX_WEAPONS];
+        let mut n = 0usize;
+        if !matches!(self.ring_entry(weapon_slot), RingEntry::Weapon(_)) {
+            return (out, 0);
+        }
+        for s in 0..MAX_WEAPONS {
+            let Some(m) = self.middlewares[s] else {
+                continue;
+            };
+            let targets = self.ring_slot_targets(s);
+            if targets[0] == Some(weapon_slot) || targets[1] == Some(weapon_slot) {
+                out[n] = Some((s, m.id));
+                n += 1;
+            }
+        }
+        (out, n)
+    }
+
+    /// True when clockwise slot `#6` (`index 5`) actively wraps a signal or
+    /// middleware effect back around to slot `#1` (or earlier slots).
+    pub fn ring_wraps_to_first(&self) -> bool {
+        self.compiled_ring[MAX_WEAPONS - 1].linked_next
+            || self.middlewares[MAX_WEAPONS - 1]
+                .is_some_and(|_| self.next_weapon_slot(MAX_WEAPONS - 1).is_some())
+    }
+
     /// Bitmask of all compiled AST synergies currently active on occupied weapon
     /// slots across the 6-Ring (bits `0..16` match [`AstFlags`], bit `16` is
     /// [`RING_SYNERGY_EVENT_LOOP_BIT`]). Pure O(1), zero allocation.
@@ -486,6 +533,7 @@ impl Sim {
             }
         }
 
+        self.ring_link_count = active_links;
         self.ring_closed_loop = active_links >= 4 && self.ring_used() >= 4;
         if self.ring_closed_loop {
             for slot in &mut compiled {

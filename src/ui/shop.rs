@@ -1,79 +1,87 @@
-//! Shop overlay: four offers (buy / lock), reroll, next wave, and selling
-//! weapons / items.
-//!
-//! The overlay keeps its scrim and centred panel. Every box wears a [`Surface`]
-//! and every label sits in a line box. Widths never come from content: the
-//! panel is fixed, a card's width comes from the panel's content width, and
-//! the owned chips are fixed-width pills laid out in explicit rows, so nothing
-//! can push the panel wider or taller than planned.
+//! Shop overlay: four offers (buy / Force Ship / lock), Workbench (Blind Box,
+//! Debt Refactor, deterministic 3->1 Synth), full-width 6-Ring Execution
+//! Circuit, paged Owned Items with safe Select-to-Inspect + explicit Sell/Melt,
+//! Classic Route Forks, Reroll, and Next Wave.
 
 use mirui::core::i18n::Phrase;
+use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
-use crate::i18n;
+use crate::data::{MiddlewareScope, item_transform_tag};
+use crate::i18n::{self, Lang};
 use crate::input::InputMode;
-use crate::model::{Game, GameHandle, Screen};
-use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier};
-use crate::sim::{Phase, RouteForkKind};
+use crate::model::{Game, GameHandle, OfferView, Screen};
+use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier, offer_transform_tag};
+use crate::sim::{OfferKind, Phase, RouteForkKind};
 use crate::theme;
 use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM, PROMPT_REROLL, SECTION_LABEL,
-    STAT_LABEL, STAT_VALUE, TITLE, TechIcon, card_width, digit_cap, digit_hint, gap, is_compact,
-    line_box, offer_grant, offer_grant_stat, offer_grant_value, offer_note, offer_phrase,
+    CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM, PROMPT_REROLL, PromptKind,
+    SECTION_LABEL, STAT_LABEL, STAT_VALUE, TITLE, TechIcon, card_width, digit_cap, gap, is_compact,
+    item_mod, line_box, offer_grant, offer_grant_stat, offer_grant_value, offer_note, offer_phrase,
     offer_tier, pad, pick, prompt_cap, prompt_cap_on_primary, tier_pips, title_size,
 };
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
 use crate::view::models::EntryKind;
 
-/// Panel width on a desktop viewport, padding included; the compact layout
-/// takes the full width.
-const PANEL_W_WIDE: i32 = 1040;
+/// Focus index constants shared with `model.rs` for full keyboard/gamepad shop control.
+pub const SHOP_FOCUS_ITEM_BASE: u8 = 20;
+pub const SHOP_FOCUS_BOX: u8 = 30;
+pub const SHOP_FOCUS_DEBT: u8 = 31;
+pub const SHOP_FOCUS_MERGE: u8 = 32;
+pub const SHOP_FOCUS_FORK_BASE: u8 = 40;
+
+/// Panel width on a desktop viewport, padding included.
+const PANEL_W_WIDE: i32 = 1080;
 /// Offer cards per row, at both sizes.
 const PER_ROW: i32 = 4;
-/// Card height at each size: head, name, note, three grant lines, price and
-/// actions on a desktop viewport; name-with-price and actions at the headless
-/// size.
 const CARD_H_COMPACT: i32 = 46;
-const CARD_H_WIDE: i32 = 224;
-/// Longest item modifier list in the data tables.
+const CARD_H_WIDE: i32 = 216;
 const GRANT_ROWS: usize = 3;
-/// Height of a quiet in-card action at the headless size.
 const ACTION_H_COMPACT: i32 = 18;
-/// Owned chips: one fixed width, so a row's extent is known before it is laid
-/// out and the sell label at the row end can never be reached.
-const CHIP_W: i32 = 96;
-const CHIP_H_COMPACT: i32 = 18;
-/// Width of the `+N` chip that stands in for the items left out.
-const MORE_W: i32 = 56;
-/// Items shown per row and in total; the simulation holds up to 64.
-const ITEMS_PER_ROW_WIDE: usize = 8;
-const ITEMS_WIDE: usize = 16;
-const ITEMS_PER_ROW_COMPACT: usize = 3;
-const ITEMS_COMPACT: usize = 5;
-/// Footer buttons. The two are equal on a desktop viewport, so the hint
-/// between them sits on the panel's axis.
+/// Paged owned items per page (desktop shows 8 in one clean full-width row; compact shows 4).
+pub const ITEMS_PER_PAGE_WIDE: usize = 8;
+pub const ITEMS_PER_PAGE_COMPACT: usize = 4;
+const CHIP_H_COMPACT: i32 = 20;
 const REROLL_W_COMPACT: i32 = 100;
 const NEXT_W_COMPACT: i32 = 160;
 const FOOT_W_WIDE: i32 = 220;
 const FOOT_H_COMPACT: i32 = 24;
-/// Width of the key-cap column inside the primary button.
 const CAP_SLOT_W: i32 = 46;
-/// The offer's model slot on a card at each size, and where it sits.
-const SLOT_WIDE: i32 = 64;
+const SLOT_WIDE: i32 = 60;
 const SLOT_COMPACT: i32 = 24;
-const SLOT_LEFT_WIDE: i32 = 8;
+const SLOT_LEFT_WIDE: i32 = 6;
 const SLOT_LEFT_COMPACT: i32 = 3;
-/// Where the text column starts: clear of the slot and a gap.
 const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
 const TEXT_LEFT_COMPACT: i32 = SLOT_LEFT_COMPACT + SLOT_COMPACT + 3;
 
-/// A card's padding: the text column starts to the right of the model slot.
+const STAGGER_MS: u64 = 40;
+const DEAL_MS: u32 = 300;
+const DEAL_RISE: i32 = 4;
+const PULSE_MS: u32 = 2400;
+const GLINT_MS: u32 = 2600;
+const SHOP_TAB_OFFERS: Phrase = Phrase::new("Shop", "货架");
+const SHOP_TAB_RING: Phrase = Phrase::new("6-Ring", "6环电路");
+
+thread_local! {
+    /// Active tab on compact/mobile viewports: `0` = Offers, `1` = 6-Ring & Items.
+    static SHOP_COMPACT_TAB: Signal<u8> = Signal::new(0);
+}
+
+fn shop_compact_tab() -> Signal<u8> {
+    SHOP_COMPACT_TAB.with(|s| s.clone())
+}
+
+/// Flip compact shop tab between `0` (Offers) and `1` (6-Ring & Gear) for Gamepad LB/RB.
+pub fn toggle_shop_compact_tab() {
+    SHOP_COMPACT_TAB.with(|s| s.set(if s.get() == 0 { 1 } else { 0 }));
+}
+
 fn card_padding(width: Fixed) -> Padding {
     let inset = pick(width, theme::GAP_XS, theme::GAP_SM);
     Padding {
@@ -84,9 +92,8 @@ fn card_padding(width: Fixed) -> Padding {
     }
 }
 
-/// Whether the offer cards are on screen.
 fn shop_live(game: &Game) -> bool {
-    game.screen == Screen::Arena && game.hud.phase == crate::sim::Phase::Shop
+    game.screen == Screen::Arena && game.hud.phase == Phase::Shop
 }
 
 fn offer_tech_icon(game: &Game, slot: usize) -> Option<usize> {
@@ -95,31 +102,27 @@ fn offer_tech_icon(game: &Game, slot: usize) -> Option<usize> {
         return None;
     }
     match offer.kind {
-        crate::sim::OfferKind::Middleware(id, _) => {
-            Some(crate::materials::middleware_icon_index(id))
-        }
-        crate::sim::OfferKind::ActiveArtifact(id) => Some(crate::materials::active_icon_index(id)),
+        OfferKind::Middleware(id, _) => Some(crate::materials::middleware_icon_index(id)),
+        OfferKind::ActiveArtifact(id) => Some(crate::materials::active_icon_index(id)),
         _ => None,
     }
 }
 
-fn offer_has_tech_icon(offer: crate::model::OfferView) -> bool {
+fn offer_has_tech_icon(offer: OfferView) -> bool {
     !offer.sold
         && matches!(
             offer.kind,
-            crate::sim::OfferKind::Middleware(_, _) | crate::sim::OfferKind::ActiveArtifact(_)
+            OfferKind::Middleware(_, _) | OfferKind::ActiveArtifact(_)
         )
 }
 
-/// The entry an offer card shows: in its own colours until it is sold, when it
-/// drops to the grey silhouette and loses its halo.
 fn offer_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let offer = *game.offers.get(usize::from(slot))?;
     let kind = match offer.kind {
-        crate::sim::OfferKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
-        crate::sim::OfferKind::Item(item, _) => EntryKind::Item(item),
-        crate::sim::OfferKind::Middleware(id, _) => EntryKind::Middleware(id),
-        crate::sim::OfferKind::ActiveArtifact(id) => EntryKind::Active(id),
+        OfferKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
+        OfferKind::Item(item, _) => EntryKind::Item(item),
+        OfferKind::Middleware(id, _) => EntryKind::Middleware(id),
+        OfferKind::ActiveArtifact(id) => EntryKind::Active(id),
     };
     Some(SlotEntryData {
         kind,
@@ -128,38 +131,185 @@ fn offer_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
         picked: false,
     })
 }
-/// Entrance deal, as on character select: milliseconds between two cards, how
-/// long one card takes to settle, and how far it rises into place. The rise
-/// stays within the tightest gap, so a card on its way in never touches the
-/// row below it.
-const STAGGER_MS: u64 = 40;
-const DEAL_MS: u64 = 300;
-const DEAL_RISE: i32 = 4;
-/// Breath of the next-wave call to action.
-const PULSE_MS: u32 = 2400;
-/// Glint period: along the panel's top edge, across the next-wave button and
-/// over a locked offer's lock button.
-const GLINT_MS: u32 = 2600;
-const SHOP_TAB_OFFERS: Phrase = Phrase::new("Shop", "货架");
-const SHOP_TAB_RING: Phrase = Phrase::new("6-Ring", "6环电路");
 
-thread_local! {
-    /// Active tab on compact/mobile viewports: `0` = Offers, `1` = 6-Ring & Items.
-    static SHOP_COMPACT_TAB: Signal<u8> = Signal::new(0);
-    /// Item-row tap mode: `false` = Sell for coins, `true` = Destroy item for -8%/-15% Tech Debt + Shield.
-    static SHOP_ITEM_REFACTOR_MODE: Signal<bool> = Signal::new(false);
+fn debt_tier_caption(debt_pct: u8) -> (Phrase, ColorToken) {
+    if debt_pct >= 100 {
+        (i18n::DEBT_TIER_MAX, ColorToken::Error)
+    } else if debt_pct >= 70 {
+        (i18n::DEBT_TIER_HOT, ColorToken::Error)
+    } else if debt_pct >= 30 {
+        (i18n::DEBT_TIER_WARN, theme::METER_DEBT)
+    } else {
+        (i18n::DEBT_TIER_CLEAN, ColorToken::Success)
+    }
 }
 
-fn shop_compact_tab() -> Signal<u8> {
-    SHOP_COMPACT_TAB.with(|s| s.clone())
+fn offer_set_badge(game: &GameHandle, index: usize) -> (String, ColorToken) {
+    let _ = game.revision();
+    let offer = game.offers()[index];
+    if offer.sold {
+        return (String::new(), ColorToken::OnSurfaceVariant);
+    }
+    let tag = offer_transform_tag(offer.kind);
+    let idx = tag as usize;
+    let count = game.hud().tag_counts[idx];
+    let done = (game.hud().transformations & tag.bit()) != 0;
+    let short = i18n::phrase(tag.def().short).get();
+    if done {
+        (format!("{short} 3/3"), theme::COIN)
+    } else if count == 2 {
+        (
+            format!("{short} 2/3 {}", i18n::OFFER_SET_COMPLETE.get()),
+            theme::COIN,
+        )
+    } else {
+        (format!("{short} {count}/3"), theme::TIER[1])
+    }
 }
 
-fn shop_item_refactor_mode() -> Signal<bool> {
-    SHOP_ITEM_REFACTOR_MODE.with(|s| s.clone())
+/// Concise deterministic badge under an offer's title (Auto-Merge / Middleware Scope / Active Charge).
+fn offer_meta_badge(game: &GameHandle, index: usize) -> (String, ColorToken) {
+    let _ = game.revision();
+    let offer = game.offers()[index];
+    if offer.sold {
+        return (String::new(), ColorToken::OnSurfaceVariant);
+    }
+    if let Some(next_tier) = game.read(|g| g.sim.offer_auto_merge_tier(offer.kind)) {
+        return (
+            format!("{} -> T{next_tier}", i18n::OFFER_AUTO_MERGE.get()),
+            theme::COIN,
+        );
+    }
+    match offer.kind {
+        OfferKind::Middleware(id, _) => {
+            let scope = match id.def().scope {
+                MiddlewareScope::Downstream => i18n::SCOPE_DOWNSTREAM.get(),
+                MiddlewareScope::BothNeighbors => i18n::SCOPE_BOTH.get(),
+            };
+            (scope.to_string(), theme::TIER[2])
+        }
+        OfferKind::ActiveArtifact(id) => (
+            format!("{} {}", i18n::OFFER_CHARGE_UNIT.get(), id.def().charge_cost),
+            theme::COIN,
+        ),
+        _ => (String::new(), ColorToken::OnSurfaceVariant),
+    }
 }
 
-/// Compact/mobile Refactor Bench + 15-coin Clearance Blind Box strip so phone
-/// viewports (`390x844` / `844x390`) have full access to every Refactor action.
+fn offer_mitigated_debt_cost(game: &GameHandle, offer: OfferView) -> u8 {
+    let _ = game.revision();
+    let raw = debt_cost_for_tier(offer_effective_tier(offer.kind));
+    game.read(|g| g.sim.preview_tech_debt(raw, true))
+}
+
+fn merge_bench_label(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let lang = game.lang();
+    let (count, dom) = game.read(|g| g.sim.refactor_merge_preview());
+    if let Some(tag) = dom {
+        let short = i18n::phrase(tag.def().short).get();
+        match lang {
+            Lang::Zh => format!("3合1->{short}T3({count}/3)"),
+            Lang::En => format!("3->1 {short} T3 ({count}/3)"),
+        }
+    } else {
+        format!("{} ({count}/3)", i18n::REFACTOR_MERGE.get())
+    }
+}
+
+fn item_count(game: &GameHandle) -> usize {
+    game.items().entries().count()
+}
+
+fn item_page_count(game: &GameHandle, per_page: usize) -> usize {
+    item_count(game).div_ceil(per_page.max(1)).max(1)
+}
+
+fn visible_item_index(game: &GameHandle, slot: usize, per_page: usize) -> Option<usize> {
+    let count = item_count(game);
+    let pages = count.div_ceil(per_page.max(1)).max(1);
+    let page = usize::from(game.item_page()).min(pages - 1);
+    let idx = page * per_page + slot;
+    (idx < count).then_some(idx)
+}
+
+fn selected_item_header(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let Some(idx) = game.selected_item_index() else {
+        return String::new();
+    };
+    let Some(item) = game.items().get(usize::from(idx)) else {
+        return String::new();
+    };
+    let def = item.def().def();
+    let tag = i18n::phrase(item_transform_tag(item.def()).def().short).get();
+    format!(
+        "{} T{} [{tag}]",
+        i18n::phrase(def.name).get(),
+        item.tier().max(1)
+    )
+}
+
+fn selected_item_stats_line(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let Some(idx) = game.selected_item_index() else {
+        return String::new();
+    };
+    let Some(item) = game.items().get(usize::from(idx)) else {
+        return String::new();
+    };
+    let def = item.def().def();
+    let tier = item.tier();
+    let mut parts = String::new();
+    for n in 0..4 {
+        let Some((stat, val)) = item_mod(def, tier, n) else {
+            break;
+        };
+        if !parts.is_empty() {
+            parts.push_str(" · ");
+        }
+        let pct = if stat.meta().percent { "%" } else { "" };
+        parts.push_str(&format!(
+            "{}{val:+}{pct}",
+            i18n::phrase(stat.meta().name).get()
+        ));
+    }
+    if parts.is_empty() {
+        i18n::phrase(def.desc).get().to_string()
+    } else {
+        format!("{parts} | {}", i18n::phrase(def.desc).get())
+    }
+}
+
+fn selected_item_sell_label(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let Some(idx) = game.selected_item_index() else {
+        return i18n::SELL.get().to_string();
+    };
+    let refund = game.read(|g| g.sim.item_sell_value(usize::from(idx)));
+    format!("{} +{refund}", i18n::SELL.get())
+}
+
+fn selected_item_melt_label(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let lang = game.lang();
+    let Some(idx) = game.selected_item_index() else {
+        return i18n::ITEM_MODE_DEBT.get().to_string();
+    };
+    let (cut, shield) = game.read(|g| g.sim.item_melt_preview(usize::from(idx)));
+    match lang {
+        Lang::Zh => format!("拆解 -{cut}%债 +{shield}盾"),
+        Lang::En => format!("Melt -{cut}% +{shield}Shd"),
+    }
+}
+
+fn selected_item_tier(game: &GameHandle) -> u8 {
+    let _ = game.revision();
+    game.selected_item_index()
+        .and_then(|idx| game.items().get(usize::from(idx)).map(|i| i.tier()))
+        .unwrap_or(1)
+}
+
 #[compose]
 fn compact_refactor_bar(game: model!(Game)) -> Entity {
     ui! {
@@ -234,52 +384,10 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
-                    text: ${ i18n::REFACTOR_MERGE }
+                    text: ${ merge_bench_label(&game) },
+                    capacity: 28
                 )
             }
-        }
-    }
-}
-
-/// Toggle pill on the right of owned item chips: switches between Sell (coins)
-/// and Melt-for-Debt (`refactor_item_for_debt`: -8%/-15% Tech Debt + Blue Shield).
-#[compose]
-fn item_action_toggle(game: model!(Game)) -> Entity {
-    ui! {
-        View (
-            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, theme::CONTROL_H_QUIET)) },
-            padding: (Dimension::px(6), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
-            InteractionFeedback,
-        ] on Tap {
-            if game.hud().debt_pct > 0 {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                let next = !shop_item_refactor_mode().get();
-                shop_item_refactor_mode().set(next);
-            }
-        } {
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
-                        ColorToken::Secondary
-                    } else {
-                        ColorToken::OnSurfaceVariant
-                    }
-                },
-                text: ${
-                    if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
-                        i18n::ITEM_MODE_DEBT
-                    } else {
-                        i18n::SELL
-                    }
-                }
-            )
         }
     }
 }
@@ -340,15 +448,7 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if game.hud().debt_pct >= 70 {
-                        ColorToken::Error
-                    } else if game.hud().debt_pct >= 30 {
-                        theme::METER_DEBT
-                    } else {
-                        ColorToken::Secondary
-                    }
-                },
+                text_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
                 text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
                 capacity: 24
             )
@@ -375,24 +475,23 @@ pub fn shop(game: model!(Game)) -> Entity {
             Column (
                 width: @width { pick(width, Dimension::FULL, Dimension::px(PANEL_W_WIDE)) },
                 min_width: 0,
-                padding: @width { pad(width, theme::GAP_XS, theme::GAP_LG) },
-                row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
-                column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
+                padding: @width { pad(width, theme::GAP_XS, theme::GAP_MD) },
+                row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+                column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
                 align: AlignItems::Stretch,
                 container: true
             ) [
                 Surface { skin: Skin::Panel, accent: ColorToken::Primary },
                 Glint { game: game.clone(), period_ms: GLINT_MS },
             ] {
-                // Head. At the headless size the bar at the foot carries the
-                // purse instead, so the offers get the height.
+                // Band 1: Clean Desktop Header + Debt Tier Legend + Workbench Actions + Purse.
                 Row (
                     width: Dimension::FULL,
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween,
                     visible: @width { !is_compact(width) }
                 ) {
-                    Row (gap: theme::GAP_MD, align: AlignItems::Center) {
+                    Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                         Text (
                             style: TITLE,
                             font_size: @width { title_size(width) },
@@ -407,66 +506,34 @@ pub fn shop(game: model!(Game)) -> Entity {
                             text_color: theme::COIN,
                             text: ${ i18n::SHOP_DISCOUNT }
                         )
-                        // Tech Debt badge + Refactor controls.
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_BODY,
-                            height: Dimension::px(line_box(theme::TEXT_BODY)),
-                            text_color: ${
-                                if game.hud().debt_pct >= 70 {
-                                    ColorToken::Error
-                                } else if game.hud().debt_pct >= 30 {
-                                    theme::METER_DEBT
-                                } else {
-                                    ColorToken::Secondary
-                                }
-                            },
-                            text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
-                            capacity: 24
-                        )
-                        View (
-                            visible: ${ game.hud().debt_pct > 0 },
-                            height: Dimension::px(26),
-                            padding: (Dimension::px(8), Dimension::px(0)),
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
-                            InteractionFeedback,
-                        ] on Tap { game.refactor_debt(); } {
+                        // Tech Debt badge with clear mechanical threshold readout.
+                        Row (
+                            padding: (Dimension::px(8), Dimension::px(2)),
+                            gap: theme::GAP_XS,
+                            border_radius: theme::RADIUS_CHIP,
+                            border_width: 1,
+                            border_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
+                            bg_color: ColorToken::SurfaceVariant,
+                            align: AlignItems::Center
+                        ) [IgnoreHitTest] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: ${
-                                    if game.hud().materials >= game.hud().refactor_cost {
-                                        ColorToken::Secondary
-                                    } else {
-                                        ColorToken::OnSurfaceVariant
-                                    }
-                                },
-                                text: ${ format_args!("{} ({})", i18n::REFACTOR_DEBT.get(), game.hud().refactor_cost) },
-                                capacity: 28
+                                text_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
+                                text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
+                                capacity: 20
                             )
-                        }
-                        View (
-                            visible: ${ game.hud().refactor_merge_ready },
-                            height: Dimension::px(26),
-                            padding: (Dimension::px(8), Dimension::px(0)),
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                            InteractionFeedback,
-                        ] on Tap { game.refactor_merge_three(); } {
                             Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
+                                style: CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text_color: theme::COIN,
-                                text: ${ i18n::REFACTOR_MERGE }
+                                text_color: ColorToken::OnSurfaceVariant,
+                                text: ${ debt_tier_caption(game.hud().debt_pct).0 }
                             )
                         }
+                    }
+                    Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                        // Workbench pill 1: 15-coin Clearance Blind Box.
                         View (
                             height: Dimension::px(26),
                             padding: (Dimension::px(8), Dimension::px(0)),
@@ -476,6 +543,17 @@ pub fn shop(game: model!(Game)) -> Entity {
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
                         ] on Tap { game.buy_clearance_box(); } {
+                            View (
+                                position: Position::Absolute,
+                                top: 0,
+                                left: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                visible: ${ game.focus_index() == SHOP_FOCUS_BOX && game.input_mode() != InputMode::Touch }
+                            ) [
+                                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                                IgnoreHitTest,
+                            ]
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
@@ -491,17 +569,86 @@ pub fn shop(game: model!(Game)) -> Entity {
                                 capacity: 24
                             )
                         }
+                        // Workbench pill 2: Refactor Debt -20%.
+                        View (
+                            visible: ${ game.hud().debt_pct > 0 },
+                            height: Dimension::px(26),
+                            padding: (Dimension::px(8), Dimension::px(0)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                            InteractionFeedback,
+                        ] on Tap { game.refactor_debt(); } {
+                            View (
+                                position: Position::Absolute,
+                                top: 0,
+                                left: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                visible: ${ game.focus_index() == SHOP_FOCUS_DEBT && game.input_mode() != InputMode::Touch }
+                            ) [
+                                Pulse { game: game.clone(), accent: ColorToken::Secondary, period_ms: 1400 },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if game.hud().materials >= game.hud().refactor_cost {
+                                        ColorToken::Secondary
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
+                                text: ${ format_args!("{} ({})", i18n::REFACTOR_DEBT.get(), game.hud().refactor_cost) },
+                                capacity: 28
+                            )
+                        }
+                        // Workbench pill 3: Deterministic 3->1 Synth previewing exact dominant lineage!
+                        View (
+                            visible: ${ game.hud().refactor_merge_ready },
+                            height: Dimension::px(26),
+                            padding: (Dimension::px(8), Dimension::px(0)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.refactor_merge_three(); } {
+                            View (
+                                position: Position::Absolute,
+                                top: 0,
+                                left: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                visible: ${ game.focus_index() == SHOP_FOCUS_MERGE && game.input_mode() != InputMode::Touch }
+                            ) [
+                                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ merge_bench_label(&game) },
+                                capacity: 32
+                            )
+                        }
+                        purse (game.clone())
                     }
-                    purse (game.clone())
                 }
                 compact_shop_tabs (game.clone())
                 compact_refactor_bar (game.clone())
-                // Wide desktop: Offers, 6-Ring Circuit, and Owned Items all visible together.
+
+                // Wide desktop: Offers + 6-Ring Circuit + Paged Owned Items + Safe Item Inspector.
                 Column (
                     visible: @width { !is_compact(width) },
                     width: Dimension::FULL,
-                    row_gap: theme::GAP_MD,
-                    column_gap: theme::GAP_MD,
+                    row_gap: theme::GAP_SM,
+                    column_gap: theme::GAP_SM,
                     align: AlignItems::Stretch,
                     container: true
                 ) {
@@ -517,30 +664,20 @@ pub fn shop(game: model!(Game)) -> Entity {
                         }
                     }
                     execution_ring_strip (game.clone())
-                    Row (
+                    owned_items_strip_wide (game.clone())
+                    owned_item_inspector (game.clone())
+                    // Helpful idle hint when neither a 6-Ring slot nor an Owned Item is selected.
+                    Text (
+                        visible: ${ game.selected_ring_slot().is_none() && game.selected_item_index().is_none() },
                         width: Dimension::FULL,
-                        gap: theme::GAP_XS,
-                        align: AlignItems::Center,
-                        visible: ${ item_count(&game) > 0 }
-                    ) {
-                        Text (
-                            style: SECTION_LABEL,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::ITEM }
-                        )
-                        Column (
-                            grow: 1,
-                            min_width: 0,
-                            row_gap: theme::GAP_XS,
-                            column_gap: theme::GAP_XS
-                        ) {
-                            item_chip_row (game.clone(), 0, ITEMS_PER_ROW_WIDE, false)
-                            item_chip_row (game.clone(), ITEMS_PER_ROW_WIDE, ITEMS_WIDE, true)
-                        }
-                        item_action_toggle (game.clone())
-                    }
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ i18n::RING_INSPECT_EMPTY }
+                    )
                 }
-                // Compact/Mobile: clean dual-tab split (Tab 0 = Offers, Tab 1 = 6-Ring + Items).
+
+                // Compact/Mobile: clean dual-tab split (Tab 0 = Offers, Tab 1 = 6-Ring + Gear).
                 Column (
                     visible: @width { is_compact(width) },
                     width: Dimension::FULL,
@@ -569,32 +706,15 @@ pub fn shop(game: model!(Game)) -> Entity {
                         align: AlignItems::Stretch
                     ) {
                         execution_ring_strip (game.clone())
-                        Row (
-                            width: Dimension::FULL,
-                            gap: theme::GAP_XS,
-                            align: AlignItems::Center,
-                            visible: ${ item_count(&game) > 0 }
-                        ) {
-                            Text (
-                                style: SECTION_LABEL,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::ITEM }
-                            )
-                            Column (
-                                grow: 1,
-                                min_width: 0,
-                                row_gap: theme::GAP_XS,
-                                column_gap: theme::GAP_XS
-                            ) {
-                                item_chip_row (game.clone(), 0, ITEMS_PER_ROW_COMPACT, false)
-                                item_chip_row (game.clone(), ITEMS_PER_ROW_COMPACT, ITEMS_COMPACT, true)
-                            }
-                            item_action_toggle (game.clone())
-                        }
+                        owned_items_strip_compact (game.clone())
+                        owned_item_inspector (game.clone())
                     }
                 }
-                // Classic Arena Next-Wave Route Fork selector (3 corporate work-order cards).
+
+                // Classic Arena Next-Wave Route Fork selector.
                 route_fork_strip (game.clone())
+
+                // Footer: Reroll + Adaptive Hint + Next Wave.
                 Row (
                     width: Dimension::FULL,
                     height: @width { Dimension::px(pick(width, FOOT_H_COMPACT, theme::CONTROL_H)) },
@@ -606,13 +726,20 @@ pub fn shop(game: model!(Game)) -> Entity {
                         purse (game.clone())
                     }
                     reroll_button (game.clone())
-                    View (visible: @width { !is_compact(width) }) {
-                        Row (
-                            align: AlignItems::Center,
-                            visible: ${ game.input_mode() == InputMode::Keyboard }
-                        ) {
-                            digit_hint (${ i18n::BUY })
-                        }
+                    View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+                        Text (
+                            visible: ${ game.input_mode() != InputMode::Touch },
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::OnSurfaceVariant,
+                            text: ${
+                                if game.input_mode() == InputMode::Gamepad {
+                                    i18n::SHOP_PAD_HINT
+                                } else {
+                                    i18n::SHOP_KB_HINT
+                                }
+                            }
+                        )
                     }
                     next_wave_button (game.clone())
                 }
@@ -621,9 +748,295 @@ pub fn shop(game: model!(Game)) -> Entity {
     }
 }
 
-/// Items the model holds, however many the simulation carries.
-fn item_count(game: &GameHandle) -> usize {
-    game.items().entries().count()
+/// Paged, tier-bordered Owned Items strip (desktop: 8 items per page, ALL 64 accessible).
+/// Tapping ANY chip selects it safely for inspection — NEVER destroys on first click!
+#[compose]
+fn owned_items_strip_wide(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ item_count(&game) > 0 },
+            width: Dimension::FULL,
+            gap: theme::GAP_XS,
+            align: AlignItems::Center
+        ) {
+            Text (
+                style: SECTION_LABEL,
+                shrink: 0,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ format_args!("{} ({})", i18n::OWNED_ITEMS_LABEL.get(), item_count(&game)) },
+                capacity: 20
+            )
+            Row (grow: 1, min_width: 0, gap: theme::GAP_XS, align: AlignItems::Center) {
+                walk ${ 0..ITEMS_PER_PAGE_WIDE } with slot by slot {
+                    owned_item_chip (game.clone(), slot, ITEMS_PER_PAGE_WIDE)
+                }
+            }
+            // Page controls when more than 8 items are owned.
+            Row (
+                visible: ${ item_page_count(&game, ITEMS_PER_PAGE_WIDE) > 1 },
+                shrink: 0,
+                gap: 4,
+                align: AlignItems::Center
+            ) {
+                View (
+                    width: Dimension::px(24),
+                    height: Dimension::px(24),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
+                ] on Tap { game.step_item_page(-1, ITEMS_PER_PAGE_WIDE); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: "<"
+                    )
+                }
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${
+                        let pages = item_page_count(&game, ITEMS_PER_PAGE_WIDE);
+                        let p = usize::from(game.item_page()).min(pages - 1) + 1;
+                        format!("{p}/{pages}")
+                    },
+                    capacity: 8
+                )
+                View (
+                    width: Dimension::px(24),
+                    height: Dimension::px(24),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
+                ] on Tap { game.step_item_page(1, ITEMS_PER_PAGE_WIDE); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ">"
+                    )
+                }
+            }
+        }
+    }
+}
+
+/// Compact/mobile paged Owned Items strip (4 items per page + page arrows).
+#[compose]
+fn owned_items_strip_compact(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ item_count(&game) > 0 },
+            width: Dimension::FULL,
+            gap: theme::GAP_XS,
+            align: AlignItems::Center
+        ) {
+            Text (
+                style: SECTION_LABEL,
+                shrink: 0,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ i18n::ITEM }
+            )
+            Row (grow: 1, min_width: 0, gap: theme::GAP_XS, align: AlignItems::Center) {
+                walk ${ 0..ITEMS_PER_PAGE_COMPACT } with slot by slot {
+                    owned_item_chip (game.clone(), slot, ITEMS_PER_PAGE_COMPACT)
+                }
+            }
+            Row (
+                visible: ${ item_page_count(&game, ITEMS_PER_PAGE_COMPACT) > 1 },
+                shrink: 0,
+                gap: 2,
+                align: AlignItems::Center
+            ) {
+                View (
+                    width: Dimension::px(20),
+                    height: Dimension::px(CHIP_H_COMPACT),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
+                ] on Tap { game.step_item_page(-1, ITEMS_PER_PAGE_COMPACT); } {
+                    Text (style: LABEL, font_size: theme::TEXT_CAPTION, height: Dimension::px(line_box(theme::TEXT_CAPTION)), text: "<")
+                }
+                View (
+                    width: Dimension::px(20),
+                    height: Dimension::px(CHIP_H_COMPACT),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
+                ] on Tap { game.step_item_page(1, ITEMS_PER_PAGE_COMPACT); } {
+                    Text (style: LABEL, font_size: theme::TEXT_CAPTION, height: Dimension::px(line_box(theme::TEXT_CAPTION)), text: ">")
+                }
+            }
+        }
+    }
+}
+
+/// One tier-colored, selectable Owned Item chip. Clicking selects it cleanly
+/// for inspection instead of immediately selling/destroying it!
+#[compose]
+fn owned_item_chip(game: model!(Game), slot: usize, per_page: usize) -> Entity {
+    let focus_slot = SHOP_FOCUS_ITEM_BASE + slot as u8;
+    ui! {
+        View (
+            visible: ${ visible_item_index(&game, slot, per_page).is_some() },
+            grow: 1,
+            min_width: 0,
+            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, 28)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            border_width: ${
+                if visible_item_index(&game, slot, per_page).is_some_and(|i| game.selected_item_index() == Some(i as u8)) {
+                    2
+                } else {
+                    1
+                }
+            },
+            border_color: ${
+                if let Some(i) = visible_item_index(&game, slot, per_page) {
+                    if game.selected_item_index() == Some(i as u8) {
+                        theme::COIN
+                    } else {
+                        let t = game.items().get(i).map(|it| it.tier()).unwrap_or(1);
+                        theme::tier(t)
+                    }
+                } else {
+                    theme::EDGE_SOFT
+                }
+            }
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            if let Some(i) = visible_item_index(&game, slot, per_page) {
+                game.select_owned_item(i);
+            }
+        } {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${
+                    (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
+                        || visible_item_index(&game, slot, per_page).is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                IgnoreHitTest,
+            ]
+            Text (
+                style: CARD_NAME,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurface,
+                text: ${
+                    if let Some(i) = visible_item_index(&game, slot, per_page) {
+                        game.items()
+                            .get(i)
+                            .map(|it| i18n::phrase(it.def().def().name))
+                            .unwrap_or(i18n::EMPTY_SLOT)
+                    } else {
+                        i18n::EMPTY_SLOT
+                    }
+                }
+            )
+        }
+    }
+}
+
+/// Safe Owned Item Inspector & Explicit Action Bar (mutually exclusive with 6-Ring Inspector).
+#[compose]
+fn owned_item_inspector(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ game.selected_item_index().is_some_and(|i| usize::from(i) < item_count(&game)) },
+            width: Dimension::FULL,
+            padding: (Dimension::px(10), Dimension::px(6)),
+            row_gap: 4,
+            column_gap: 4,
+            align: AlignItems::Stretch
+        ) [
+            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+        ] {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_SM,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    tier_pips (${ selected_item_tier(&game) })
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurface,
+                        text: ${ selected_item_header(&game) },
+                        capacity: 44
+                    )
+                }
+                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                    // Explicit Melt-for-Debt button showing exact debt cut & blue shield gain.
+                    View (
+                        visible: ${ game.hud().debt_pct > 0 },
+                        height: Dimension::px(22),
+                        padding: (Dimension::px(8), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                        InteractionFeedback,
+                    ] on Tap { game.melt_selected_item(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Secondary,
+                            text: ${ selected_item_melt_label(&game) },
+                            capacity: 28
+                        )
+                    }
+                    // Explicit Sell button showing exact coin refund (`Sell +N`).
+                    View (
+                        height: Dimension::px(22),
+                        padding: (Dimension::px(8), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                        InteractionFeedback,
+                    ] on Tap { game.sell_selected_item(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Error,
+                            text: ${ selected_item_sell_label(&game) },
+                            capacity: 20
+                        )
+                    }
+                }
+            }
+            Text (
+                width: Dimension::FULL,
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurface,
+                text: ${ selected_item_stats_line(&game) },
+                capacity: 128
+            )
+        }
+    }
 }
 
 /// The purse: the materials figure in coin colour.
@@ -641,9 +1054,6 @@ fn purse(game: model!(Game)) -> Entity {
     }
 }
 
-/// One shop offer. The skin follows the offer: muted once sold, plain while
-/// locked, otherwise rarity edged in its tier. The fixed-size holder carries
-/// every variant, and the visible one owns the card's body.
 #[compose]
 fn offer_card(game: model!(Game), index: usize) -> Entity {
     ui! {
@@ -723,8 +1133,6 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
                 Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
                 IgnoreHitTest,
             ]
-            // The skins above paint over earlier children, so the model slots
-            // come last and sit on top of whichever variant is showing.
             card_model_wide (
                 game.clone(), index as u8, Some(offer_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
                 (CARD_H_WIDE - SLOT_WIDE) / 2
@@ -737,20 +1145,19 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
     }
 }
 
-/// What an offer card shows: tier pips, key cap, name, flavour line, what it
-/// grants, the price and the buy / lock actions. At the headless size the
-/// price shares the name's line and the rest is dropped.
 #[compose]
 fn offer_body(game: model!(Game), index: usize) -> Entity {
+    let lock_prompt = PromptKind::Lock;
     ui! {
         Column (
             width: Dimension::FULL,
             height: Dimension::FULL,
             padding: @width { card_padding(width) },
-            row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
-            column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+            row_gap: @width { gap(width, theme::GAP_XS, 4) },
+            column_gap: @width { gap(width, theme::GAP_XS, 4) },
             align: AlignItems::Stretch
         ) {
+            // Top bar: Tier pips + TechIcon + 3-Piece Set Tag progress + keyboard digit cap.
             Row (
                 width: Dimension::FULL,
                 align: AlignItems::Center,
@@ -761,8 +1168,8 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     tier_pips (${ offer_tier(game.offers()[index]) })
                     View (
                         visible: ${ offer_has_tech_icon(game.offers()[index]) },
-                        width: Dimension::px(18),
-                        height: Dimension::px(18),
+                        width: Dimension::px(16),
+                        height: Dimension::px(16),
                         shrink: 0
                     ) [
                         TechIcon {
@@ -772,9 +1179,20 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         },
                         IgnoreHitTest,
                     ]
+                    Text (
+                        visible: ${ !game.offers()[index].sold },
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ offer_set_badge(&game, index).1 },
+                        text: ${ offer_set_badge(&game, index).0 },
+                        capacity: 20
+                    )
                 }
-                digit_cap (index as u8 + 1)
+                View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
+                    digit_cap (index as u8 + 1)
+                }
             }
+            // Compact title + price line.
             Row (
                 width: Dimension::FULL,
                 gap: theme::GAP_XS,
@@ -798,6 +1216,18 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 visible: @width { !is_compact(width) },
                 text: ${ offer_phrase(game.offers()[index]) }
             )
+            // Deterministic Auto-Merge / Middleware Scope / Active Charge badge!
+            View (visible: @width { !is_compact(width) }) {
+                Text (
+                    visible: ${ !offer_meta_badge(&game, index).0.is_empty() },
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ offer_meta_badge(&game, index).1 },
+                    text: ${ offer_meta_badge(&game, index).0 },
+                    capacity: 24
+                )
+            }
             Text (
                 style: CARD_NOTE,
                 visible: @width { !is_compact(width) },
@@ -827,14 +1257,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
-                ] on Tap {
-                    let o = game.offers()[index];
-                    if !o.sold && game.hud().materials < o.price && game.hud().debt_pct < 100 {
-                        game.buy_with_debt(index);
-                    } else {
-                        game.buy(index);
-                    }
-                } {
+                ] on Tap { game.smart_buy(index); } {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -852,7 +1275,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             if o.sold {
                                 i18n::SOLD.get().to_string()
                             } else if game.hud().materials < o.price && game.hud().debt_pct < 100 {
-                                let dc = debt_cost_for_tier(offer_effective_tier(o.kind));
+                                let dc = offer_mitigated_debt_cost(&game, o);
                                 format!("{}+{}%", i18n::FORCE_SHIP.get(), dc)
                             } else {
                                 i18n::BUY.get().to_string()
@@ -861,16 +1284,11 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         capacity: 20
                     )
                 }
-                // Locked and unlocked share one box; the locked state carries
-                // the glint that says the offer will still be here after a reroll.
                 View (
                     grow: 1,
                     min_width: 0,
                     height: @width { Dimension::px(pick(width, ACTION_H_COMPACT, theme::CONTROL_H_QUIET)) }
                 ) {
-                    // The glint is a streak wider than the button and is not
-                    // clipped to its surface, so at the headless size it would
-                    // run on across the next card: there it stays a plain lock.
                     View (
                         visible: ${ game.offers()[index].locked },
                         width: Dimension::FULL,
@@ -887,12 +1305,17 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             Glint { game: game.clone(), period_ms: GLINT_MS },
                             InteractionFeedback,
                         ] on Tap { game.toggle_lock(index); } {
-                            Text (
-                                style: LABEL,
-                                font_size: theme::TEXT_CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::LOCKED }
-                            )
+                            Row (gap: 4, align: AlignItems::Center) {
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text: ${ i18n::LOCKED }
+                                )
+                                View (visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }) {
+                                    prompt_cap (game.clone(), lock_prompt)
+                                }
+                            }
                         }
                         View (
                             visible: @width { is_compact(width) },
@@ -922,12 +1345,19 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.toggle_lock(index); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::LOCK }
-                        )
+                        Row (gap: 4, align: AlignItems::Center) {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::LOCK }
+                            )
+                            View (visible: @width { !is_compact(width) }) {
+                                View (visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }) {
+                                    prompt_cap (game.clone(), lock_prompt)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -935,7 +1365,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
     }
 }
 
-/// One line of what an offer grants: the stat's name and its figure.
+/// Properly signed, percentage-suffixed, green/red colored offer grant row.
 #[compose]
 fn grant_row(game: model!(Game), index: usize, row: usize) -> Entity {
     ui! {
@@ -952,15 +1382,32 @@ fn grant_row(game: model!(Game), index: usize, row: usize) -> Entity {
             Text (
                 style: STAT_VALUE,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ format_args!("{}", offer_grant_value(game.offers()[index], row)) },
-                capacity: 8
+                text_color: ${
+                    let offer = game.offers()[index];
+                    if matches!(offer.kind, OfferKind::Item(_, _)) {
+                        let v = offer_grant_value(offer, row);
+                        if v > 0 { ColorToken::Success } else if v < 0 { ColorToken::Error } else { ColorToken::OnSurface }
+                    } else {
+                        ColorToken::OnSurface
+                    }
+                },
+                text: ${
+                    let offer = game.offers()[index];
+                    let stat = offer_grant_stat(offer, row);
+                    let val = offer_grant_value(offer, row);
+                    if matches!(offer.kind, OfferKind::Item(_, _)) {
+                        let pct = if stat.meta().percent { "%" } else { "" };
+                        format!("{val:+}{pct}")
+                    } else {
+                        format!("{val}")
+                    }
+                },
+                capacity: 10
             )
         }
     }
 }
 
-/// The offer's price: dim once sold, red while it is out of reach, gold
-/// otherwise.
 #[compose]
 fn price(game: model!(Game), index: usize) -> Entity {
     ui! {
@@ -979,75 +1426,6 @@ fn price(game: model!(Game), index: usize) -> Entity {
     }
 }
 
-/// One row of owned items, `start..end` of what the model holds. The last row
-/// of a layout closes with the `+N` chip when items are left out; it rides the
-/// walk so it lands after the chips rather than before them.
-#[compose]
-fn item_chip_row(game: model!(Game), start: usize, end: usize, last: bool) -> Entity {
-    ui! {
-        Row (
-            gap: theme::GAP_XS,
-            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, theme::CONTROL_H_QUIET)) },
-            align: AlignItems::Center,
-            visible: ${ item_count(&game) > start }
-        ) {
-            walk ${ start..(end + 1).min(item_count(&game)) } with index by index {
-                View (
-                    visible: ${ index < end },
-                    width: Dimension::px(CHIP_W),
-                    height: Dimension::FULL,
-                    padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap {
-                    if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
-                        game.refactor_item_for_debt(index);
-                    } else {
-                        game.sell_item(index);
-                    }
-                } {
-                    Text (
-                        style: CARD_NAME,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
-                                ColorToken::Secondary
-                            } else {
-                                ColorToken::OnSurface
-                            }
-                        },
-                        text: ${ game.items().get(index).map(|item| i18n::phrase(item.def().def().name)).unwrap_or(i18n::SELL) }
-                    )
-                }
-                View (
-                    visible: ${ last && index >= end && item_count(&game) > end },
-                    width: Dimension::px(MORE_W),
-                    height: Dimension::FULL,
-                    padding: (Dimension::px(theme::GAP_XS), Dimension::px(0)),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                ] {
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ format_args!("+{}", item_count(&game).saturating_sub(end)) },
-                        capacity: 8
-                    )
-                }
-            }
-        }
-    }
-}
-
-/// Reroll with its cost. The skin follows the purse: secondary while the cost
-/// is in reach, quiet once it is not.
 #[compose]
 fn reroll_button(game: model!(Game)) -> Entity {
     ui! {
@@ -1075,7 +1453,7 @@ fn reroll_button(game: model!(Game)) -> Entity {
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                 InteractionFeedback,
-            ] on Tap { game.reroll(); } {
+            ] on Tap { game.smart_reroll(); } {
                 reroll_label (game.clone())
             }
             View (
@@ -1087,13 +1465,7 @@ fn reroll_button(game: model!(Game)) -> Entity {
             ) [
                 Surface { skin: Skin::Quiet, accent: ColorToken::Error },
                 InteractionFeedback,
-            ] on Tap {
-                if game.hud().debt_pct < 100 {
-                    game.overdraft_reroll();
-                } else {
-                    game.reroll();
-                }
-            } {
+            ] on Tap { game.smart_reroll(); } {
                 reroll_label (game.clone())
             }
         }
@@ -1108,7 +1480,13 @@ fn reroll_label(game: model!(Game)) -> Entity {
                 style: LABEL,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                 height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
-                text: ${ i18n::REROLL }
+                text: ${
+                    if game.hud().materials < game.reroll_cost() && game.hud().debt_pct < 100 {
+                        i18n::OVERDRAFT_REROLL
+                    } else {
+                        i18n::REROLL
+                    }
+                }
             )
             Text (
                 style: LABEL,
@@ -1117,7 +1495,15 @@ fn reroll_label(game: model!(Game)) -> Entity {
                 text_color: ${
                     if game.hud().materials < game.reroll_cost() { ColorToken::Error } else { theme::COIN }
                 },
-                text: ${ format_args!("{}", game.reroll_cost()) },
+                text: ${
+                    let _ = game.revision();
+                    if game.hud().materials < game.reroll_cost() && game.hud().debt_pct < 100 {
+                        let dc = game.read(|g| g.sim.preview_tech_debt(10, true));
+                        format!("+{dc}%")
+                    } else {
+                        format!("{}", game.reroll_cost())
+                    }
+                },
                 capacity: 12
             )
             View (visible: @width { !is_compact(width) }) {
@@ -1127,8 +1513,6 @@ fn reroll_label(game: model!(Game)) -> Entity {
     }
 }
 
-/// Next wave, with its key cap inside the button so the label stays on the
-/// button's own axis.
 #[compose]
 fn next_wave_button(game: model!(Game)) -> Entity {
     ui! {
@@ -1139,10 +1523,20 @@ fn next_wave_button(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center
         ) [
             Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: PULSE_MS },
             Glint { game: game.clone(), period_ms: GLINT_MS },
             InteractionFeedback,
         ] on Tap { game.next_wave(); } {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == 5 || game.input_mode() == InputMode::Touch }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: PULSE_MS },
+                IgnoreHitTest,
+            ]
             Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                 View (width: Dimension::px(CAP_SLOT_W), height: Dimension::px(1))
                 Text (
@@ -1168,32 +1562,21 @@ fn next_wave_button(game: model!(Game)) -> Entity {
     }
 }
 
-/// 0.0 before a card's turn in the entrance deal, easing to 1.0 once it has
-/// settled. The deal counts from the phase opening, or from the last reroll.
 fn deal_progress(game: &GameHandle, slot: usize) -> Fixed {
     let since = game
         .clock_ms()
         .saturating_sub(game.phase_ms().max(game.reroll_ms()))
         .saturating_sub(slot as u64 * STAGGER_MS);
-    let t = Fixed::from_ratio(since.min(DEAL_MS) as i32, DEAL_MS as i32);
+    let t = Fixed::from_ratio(since.min(u64::from(DEAL_MS)) as i32, DEAL_MS as i32);
     let inv = Fixed::ONE - t;
     Fixed::ONE - inv * inv
 }
 
-/// Scale a card has reached in the deal: it pops from slightly small to size.
-/// The surface painters ignore a widget's opacity, so the deal reads through
-/// position and scale instead of a fade.
 fn deal_scale(game: &GameHandle, slot: usize) -> Fixed {
     Fixed::ONE - (Fixed::ONE - deal_progress(game, slot)) * Fixed::from_ratio(14, 100)
 }
 
-fn fork_meta(
-    kind: RouteForkKind,
-) -> (
-    mirui::core::i18n::Phrase,
-    mirui::core::i18n::Phrase,
-    ColorToken,
-) {
+fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
     match kind {
         RouteForkKind::StandardSprint => (
             i18n::FORK_SPRINT_NAME,
@@ -1226,7 +1609,6 @@ fn fork_meta(
     }
 }
 
-/// Compact 3-card Next-Wave Route Fork selector strip shown before Classic waves 3..20.
 #[compose]
 fn route_fork_strip(game: model!(Game)) -> Entity {
     ui! {
@@ -1254,6 +1636,7 @@ fn route_fork_strip(game: model!(Game)) -> Entity {
 
 #[compose]
 fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
+    let focus_slot = SHOP_FOCUS_FORK_BASE + idx as u8;
     ui! {
         View (
             grow: 1,
@@ -1274,6 +1657,17 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
                 IgnoreHitTest,
             ]
             Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 1, column_gap: 1) {
