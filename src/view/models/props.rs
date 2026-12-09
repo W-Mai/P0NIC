@@ -1123,6 +1123,7 @@ mod tests {
                     crate::sim::BossRole::DebtCollector,
                     crate::sim::BossRole::NasdaqBehemoth,
                     crate::sim::BossRole::Undefined404,
+                    crate::sim::BossRole::LegacyMonolith,
                 ]
                 .into_iter()
                 .map(EntryKind::SpecialBoss),

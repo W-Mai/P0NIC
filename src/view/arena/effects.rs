@@ -816,16 +816,79 @@ fn boss_arena_fx(
                 );
                 p.disc(c, r, Color::rgba(248, 196, 72, 230));
             }
+            BossNodeKind::DbShard => {
+                // Linked emerald DB Shard pylon with data stream back to LegacyMonolith!
+                if let Some(boss) = sim
+                    .boss_uid
+                    .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
+                    && let Some(bc) =
+                        project(cam, view, [fixed(boss.x), fixed(24.0), fixed(boss.y)])
+                {
+                    p.line(c, bc, Color::rgba(44, 244, 152, 165), Fixed::from_int(3));
+                    p.line(c, bc, Color::rgba(196, 255, 224, 210), Fixed::ONE);
+                }
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(13, 10),
+                    Color::rgba(48, 244, 152, 235),
+                    Fixed::from_int(3),
+                );
+                p.fill(
+                    Rect::new(
+                        c.x - r * Fixed::from_ratio(7, 10),
+                        c.y - r,
+                        r * Fixed::from_ratio(14, 10),
+                        r * 2,
+                    ),
+                    Color::rgba(20, 48, 38, 235),
+                    Fixed::from_int(3),
+                );
+                p.disc(
+                    c,
+                    r * Fixed::from_ratio(55, 100),
+                    Color::rgba(76, 252, 174, 240),
+                );
+                if node.max_hp > Fixed::ZERO && node.hp < node.max_hp {
+                    let bw = Fixed::from_int(30);
+                    let frac = (node.hp / node.max_hp).clamp(Fixed::ZERO, Fixed::ONE);
+                    p.fill(
+                        Rect::new(
+                            c.x - bw / 2,
+                            c.y - r - Fixed::from_int(8),
+                            bw,
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(10, 18, 16, 220),
+                        Fixed::ONE,
+                    );
+                    p.fill(
+                        Rect::new(
+                            c.x - bw / 2,
+                            c.y - r - Fixed::from_int(8),
+                            bw * frac,
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(56, 248, 162, 245),
+                        Fixed::ONE,
+                    );
+                }
+            }
             BossNodeKind::None => {}
         }
     }
 
-    // 3. Golem 360 Core Meltdown Laser (physically truncated by StonePillars!).
+    // 3. Golem / LegacyMonolith 360 Core Meltdown / Data Flood Laser (physically truncated by StonePillars!).
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
         let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
         let ex = l.origin_x + Fixed::cos_rad(l.angle) * len;
         let ey = l.origin_y + Fixed::sin_rad(l.angle) * len;
+        let is_monolith = sim.boss_uid.and_then(|uid| {
+            sim.enemies
+                .iter()
+                .find(|e| e.alive && e.uid == uid)
+                .map(|e| e.boss_role == BossRole::LegacyMonolith)
+        }) == Some(true);
         if let (Some(a), Some(b)) = (
             project(
                 cam,
@@ -835,7 +898,16 @@ fn boss_arena_fx(
             project(cam, view, [fixed(ex), fixed(16.0), fixed(ey)]),
         ) {
             if l.charge_timer > Fixed::ZERO {
-                p.line(a, b, Color::rgba(255, 110, 96, 120), Fixed::from_int(3));
+                let col = if is_monolith {
+                    Color::rgba(62, 244, 158, 140)
+                } else {
+                    Color::rgba(255, 110, 96, 120)
+                };
+                p.line(a, b, col, Fixed::from_int(3));
+            } else if is_monolith {
+                p.line(a, b, Color::rgba(32, 234, 142, 195), Fixed::from_int(14));
+                p.line(a, b, Color::rgba(210, 255, 232, 245), Fixed::from_int(5));
+                p.disc(b, Fixed::from_int(12), Color::rgba(82, 255, 178, 225));
             } else {
                 p.line(a, b, Color::rgba(255, 68, 86, 190), Fixed::from_int(14));
                 p.line(a, b, Color::rgba(255, 238, 210, 245), Fixed::from_int(5));
@@ -898,6 +970,19 @@ fn boss_arena_fx(
                 r * Fixed::from_ratio(13, 10),
                 Color::rgba(64, 244, 255, 230),
                 Fixed::from_int(3),
+            );
+        } else if e.boss_role == BossRole::LegacyMonolith {
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(13, 10),
+                Color::rgba(46, 244, 152, 230),
+                Fixed::from_int(3),
+            );
+            p.soft_ring(
+                c,
+                r * Fixed::from_ratio(15, 10),
+                Color::rgba(196, 134, 58, 170),
+                Fixed::from_int(2),
             );
         }
         if e.stagger_timer > Fixed::ZERO {

@@ -385,10 +385,15 @@ pub const CINE_TAG_404: Phrase = Phrase::new(
     "Runtime collapsed. Undefined behavior manifests.",
     "代码世界坍塌，404 未定义行为现身。",
 );
+pub const CINE_TAG_B2: Phrase = Phrase::new(
+    "Legacy schema locked. Core database awakens.",
+    "祖传表结构锁死，核心生产库巨石苏醒。",
+);
 pub const CINE_BADGE_COLLECTOR: Phrase = Phrase::new("DEBT 100% · AUDIT", "技术债 100% · 强行清算");
 pub const CINE_BADGE_NASDAQ: Phrase =
     Phrase::new("5F HIDDEN · NASDAQ BELL", "5F 隐藏层 · 纳斯达克钟楼");
 pub const CINE_BADGE_404: Phrase = Phrase::new("6F TRUE END · VOID 404", "6F 真结局 · 404 虚空");
+pub const CINE_BADGE_B2: Phrase = Phrase::new("B2 HIDDEN · CORE PROD DB", "B2 隐藏层 · 核心生产库");
 
 // Act narrative beats (5-Act office apocalypse arc).
 pub const ACT_1_TITLE: Phrase = Phrase::new("ACT I · FRIDAY 17:30", "第一幕 · 周五 17:30");
@@ -601,12 +606,14 @@ pub const COMBO_OOM_RESONANCE: Phrase = Phrase::new(
     "OOM 共鸣：超新星融合降为 160",
 );
 
-// Hidden endgame floors & secret bosses (5F Nasdaq Bell Tower / 404 Undefined Void).
+// Hidden endgame floors & secret bosses (5F Nasdaq Bell Tower / 404 Undefined Void / B2 Core Prod DB).
 pub const NASDAQ_BEHEMOTH: Phrase = Phrase::new("Valuation Behemoth", "估值泡沫巨兽");
 pub const UNDEFINED_404: Phrase = Phrase::new("404 Undefined Behavior", "404 未定义行为");
+pub const LEGACY_MONOLITH: Phrase = Phrase::new("Legacy Monolith", "祖传单体巨石");
 pub const CTX_RIFT_TITLE: Phrase = Phrase::new("Hidden Floor Rift", "隐藏楼层裂隙");
 pub const CTX_RIFT_NASDAQ: Phrase = Phrase::new("5F Nasdaq Tower [G]", "5F 纳斯达克塔 [G]");
 pub const CTX_RIFT_VOID: Phrase = Phrase::new("404 Undefined Void [H]", "404 未定义虚空 [H]");
+pub const CTX_RIFT_B2: Phrase = Phrase::new("B2 Prod Database [B]", "B2 核心数据库 [B]");
 
 // Tainted Roster (里世界黑化角色).
 pub const TAINTED_NORMAL: Phrase = Phrase::new("Standard", "表世界");

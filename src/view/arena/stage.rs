@@ -83,7 +83,7 @@ const POP_MS: u64 = 260;
 const HERO_SLOTS: usize = 18;
 const PART_MODEL_SLOTS: usize = 22;
 const ENEMY_SLOTS: usize = crate::data::EnemyId::COUNT;
-const SPECIAL_BOSS_SLOTS: usize = 3;
+const SPECIAL_BOSS_SLOTS: usize = 4;
 const TINT_SLOTS: usize = TINTS.len() + 1;
 /// The enemies only ever take two palettes: their own and the hit flash.
 const ENEMY_TINTS: usize = 2;
@@ -532,6 +532,11 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
         crate::sim::BossRole::DebtCollector => {
             let phase = Fixed::from_int((game.clock_ms % 1800) as i32) * Fixed::from_ratio(1, 5);
             bob += Fixed::from_int(2) + Fixed::sin_deg(phase) * Fixed::from_int(2);
+        }
+        crate::sim::BossRole::LegacyMonolith => {
+            // Heavy monolithic server spire hums with low tectonic vibration.
+            let phase = Fixed::from_int((game.clock_ms % 2400) as i32) * Fixed::from_ratio(3, 20);
+            bob += Fixed::sin_deg(phase).abs() * Fixed::from_ratio(3, 2);
         }
         _ => {}
     }
@@ -1572,6 +1577,7 @@ mod tests {
             BossRole::DebtCollector,
             BossRole::NasdaqBehemoth,
             BossRole::Undefined404,
+            BossRole::LegacyMonolith,
         ] {
             let base = enemy_role_stack(EnemyId::TheBurnout, role, Fixed::ONE, false);
             let boss = enemy_role_stack(EnemyId::TheBurnout, role, models::BOSS_SCALE, false);

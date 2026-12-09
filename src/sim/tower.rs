@@ -147,7 +147,9 @@ pub struct TowerState {
     pub glitch_rift_y: Fixed,
     pub can_enter_nasdaq_5f: bool,
     pub can_enter_void_404: bool,
+    pub can_enter_prod_b2: bool,
     pub void_404_defeated: bool,
+    pub prod_b2_defeated: bool,
     /// True once the Atrium Shopkeeper workbench has rolled its 4 floor offers.
     pub workbench_opened: bool,
 }
@@ -177,7 +179,9 @@ impl Default for TowerState {
             glitch_rift_y: Fixed::ZERO,
             can_enter_nasdaq_5f: false,
             can_enter_void_404: false,
+            can_enter_prod_b2: false,
             void_404_defeated: false,
+            prod_b2_defeated: false,
             workbench_opened: false,
         }
     }

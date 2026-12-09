@@ -1,8 +1,9 @@
-//! Compile-time 3D voxel sculptures for the three special & hidden endgame
+//! Compile-time 3D voxel sculptures for the four special & hidden endgame
 //! bosses:
 //! - `DEBT_COLLECTOR` — 终极审计官 (100% Tech Debt hunter)
 //! - `NASDAQ_BEHEMOTH` — 纳斯达克巨兽 (5F Nasdaq Trading Hall Boss)
 //! - `UNDEFINED_404` — 404 未定义行为 (6F Void 404 True-Ending Shapeshifter)
+//! - `LEGACY_MONOLITH` — 祖传单体巨石 (B2 Core Prod Database Mainframe Boss)
 //!
 //! Baked at compile time into zero-alloc `PreparedSpriteStack`s so they share
 //! exact depth-sorting, dual-bank lighting, hit-flash, and 1.5x boss scaling
@@ -229,6 +230,91 @@ const fn undefined_404() -> Scratch {
     g
 }
 
+/// LegacyMonolith (祖传单体巨石): monolithic obsidian-emerald mainframe server
+/// spire braced by four heavy steel buttresses, bolted copper power busbars,
+/// glowing matrix-green terminal rune columns, pulsing emerald Core DB Eye,
+/// and twin vintage magnetic tape reels crowning the top rack.
+const fn legacy_monolith() -> Scratch {
+    let mut g = blank();
+    // Heavy beveled steel-and-obsidian mainframe plinth base (z = 0..5)
+    block(&mut g, [15, 16, 0], [40, 39, 3], STEEL_LO);
+    block(&mut g, [17, 18, 3], [38, 37, 5], BODY_LO);
+    // Four armored corner buttresses & bolted copper grounding feet (z = 0..10)
+    block(&mut g, [14, 15, 0], [18, 19, 8], STEEL);
+    block(&mut g, [37, 15, 0], [41, 19, 8], STEEL);
+    block(&mut g, [14, 36, 0], [18, 40, 8], STEEL);
+    block(&mut g, [37, 36, 0], [41, 40, 8], STEEL);
+    block(&mut g, [15, 16, 0], [17, 18, 2], TRIM);
+    block(&mut g, [38, 16, 0], [40, 18, 2], TRIM);
+    block(&mut g, [15, 37, 0], [17, 39, 2], TRIM);
+    block(&mut g, [38, 37, 0], [40, 39, 2], TRIM);
+
+    // Towering obsidian-emerald mainframe monolith core (z = 5..25)
+    block(&mut g, [18, 19, 5], [37, 36, 25], BODY);
+    block(&mut g, [19, 18, 6], [36, 19, 24], BODY_HI);
+    block(&mut g, [19, 36, 6], [36, 37, 24], BODY_LO);
+    paint_top(&mut g, 19, 36, 20, 35, 0, STEEL_LO);
+
+    // Three bolted horizontal copper busbar ribs wrapping all 4 sides (z = 7, 14, 21)
+    block(&mut g, [17, 18, 7], [38, 37, 8], TRIM);
+    block(&mut g, [17, 18, 14], [38, 37, 14], TRIM);
+    block(&mut g, [17, 18, 21], [38, 37, 22], TRIM_HI);
+    // Brass corner rivets on the top & mid busbars
+    block(&mut g, [17, 18, 21], [18, 19, 22], GOLD);
+    block(&mut g, [37, 18, 21], [38, 19, 22], GOLD);
+    block(&mut g, [17, 36, 21], [18, 37, 22], GOLD);
+    block(&mut g, [37, 36, 21], [38, 37, 22], GOLD);
+
+    // Glowing matrix-green vertical terminal rune strips on front, sides, and rear
+    let mut rz = 9i32;
+    while rz <= 20 {
+        let rune = if (rz & 1) == 0 { ACCENT_HI } else { ACCENT };
+        if rz != 14 {
+            // Left & right front server-blade LED columns
+            put(&mut g, 20, 18, rz, rune);
+            put(&mut g, 21, 18, rz, GLOW);
+            put(&mut g, 34, 18, rz, GLOW);
+            put(&mut g, 35, 18, rz, rune);
+            // Side heatsink blade glowing ducts (left x=17, right x=38)
+            put(&mut g, 17, 24, rz, rune);
+            put(&mut g, 17, 31, rz, rune);
+            put(&mut g, 38, 24, rz, rune);
+            put(&mut g, 38, 31, rz, rune);
+            // Rear busbar activity LEDs
+            put(&mut g, 23, 37, rz, rune);
+            put(&mut g, 32, 37, rz, rune);
+        }
+        rz += 1;
+    }
+
+    // Recessed pulsing emerald Core Database Eye (front face y = 17..20, z = 11..19)
+    block(&mut g, [23, 17, 11], [32, 20, 19], INK);
+    block(&mut g, [24, 17, 12], [31, 19, 18], ACCENT);
+    block(&mut g, [25, 17, 13], [30, 18, 17], ACCENT_HI);
+    block(&mut g, [26, 17, 14], [29, 18, 16], GLOW);
+    block(&mut g, [27, 17, 13], [28, 18, 17], PUPIL);
+    // Heavy steel brow shutter & chin vent framing the Core Eye
+    block(&mut g, [22, 16, 19], [33, 18, 20], STEEL);
+    block(&mut g, [23, 16, 10], [32, 18, 11], STEEL_LO);
+    // Rear emerald core reactor window for 360° 3D readability
+    block(&mut g, [25, 36, 12], [30, 38, 18], ACCENT_HI);
+    block(&mut g, [26, 37, 13], [29, 38, 17], GLOW);
+
+    // Upper tape-drive deck plate (z = 25..26)
+    block(&mut g, [17, 19, 25], [38, 36, 26], STEEL);
+    // Twin vintage mainframe magnetic tape reels crowning left & right (z = 26..30)
+    cyl(&mut g, 4, [22 * 2, CY], 9, 26, 29, BODY_HI);
+    cyl(&mut g, 4, [22 * 2, CY], 5, 27, 30, TRIM_HI);
+    cyl(&mut g, 4, [22 * 2, CY], 2, 27, 31, GLOW);
+    cyl(&mut g, 4, [33 * 2, CY], 9, 26, 29, BODY_HI);
+    cyl(&mut g, 4, [33 * 2, CY], 5, 27, 30, TRIM_HI);
+    cyl(&mut g, 4, [33 * 2, CY], 2, 27, 31, GLOW);
+    // Central emerald SQL antenna spire bridging the twin tape reels (z = 26..31)
+    block(&mut g, [27, 26, 26], [28, 29, 30], STEEL);
+    block(&mut g, [27, 27, 30], [28, 28, 31], GLOW);
+    g
+}
+
 voxel_model!(
     DEBT_COLLECTOR,
     debt_collector(),
@@ -247,6 +333,12 @@ voxel_model!(
     256,
     slots(Palette::new([58, 22, 108], [216, 48, 238], [58, 244, 255]))
 );
+voxel_model!(
+    LEGACY_MONOLITH,
+    legacy_monolith(),
+    256,
+    slots(Palette::new([22, 34, 30], [188, 128, 56], [48, 244, 152]))
+);
 
 /// Dedicated compile-time 3D voxel model for special/hidden Boss roles, if any.
 pub fn special_boss_model(role: BossRole) -> Option<&'static VoxelModel> {
@@ -254,16 +346,18 @@ pub fn special_boss_model(role: BossRole) -> Option<&'static VoxelModel> {
         BossRole::DebtCollector => Some(&DEBT_COLLECTOR),
         BossRole::NasdaqBehemoth => Some(&NASDAQ_BEHEMOTH),
         BossRole::Undefined404 => Some(&UNDEFINED_404),
+        BossRole::LegacyMonolith => Some(&LEGACY_MONOLITH),
         BossRole::Standard | BossRole::MergeIncoming => None,
     }
 }
 
-/// Stable pool slot `0..3` for a special boss role inside the stage variant cache.
+/// Stable pool slot `0..4` for a special boss role inside the stage variant cache.
 pub const fn special_boss_slot(role: BossRole) -> Option<usize> {
     match role {
         BossRole::DebtCollector => Some(0),
         BossRole::NasdaqBehemoth => Some(1),
         BossRole::Undefined404 => Some(2),
+        BossRole::LegacyMonolith => Some(3),
         BossRole::Standard | BossRole::MergeIncoming => None,
     }
 }
@@ -279,6 +373,7 @@ mod tests {
             BossRole::DebtCollector,
             BossRole::NasdaqBehemoth,
             BossRole::Undefined404,
+            BossRole::LegacyMonolith,
         ];
         let models: Vec<&'static VoxelModel> = roles
             .iter()

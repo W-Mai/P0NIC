@@ -686,6 +686,8 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             text_color: ${
                                 if game.hud().boss_is_collector {
                                     ColorToken::Error
+                                } else if game.hud().boss_role == crate::sim::BossRole::LegacyMonolith {
+                                    ColorToken::Success
                                 } else {
                                     ColorToken::OnSurface
                                 }
@@ -696,6 +698,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                                     crate::sim::BossRole::DebtCollector => i18n::DEBT_COLLECTOR,
                                     crate::sim::BossRole::NasdaqBehemoth => i18n::NASDAQ_BEHEMOTH,
                                     crate::sim::BossRole::Undefined404 => i18n::UNDEFINED_404,
+                                    crate::sim::BossRole::LegacyMonolith => i18n::LEGACY_MONOLITH,
                                     _ => boss_name(&game),
                                 }
                             },

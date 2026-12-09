@@ -7,7 +7,7 @@ use mirui::types::Fixed;
 use super::enemies::{AiState, Enemy};
 use super::pickups::{Hazard, HazardKind};
 use super::{ARENA_H, ARENA_W, MAX_ENEMIES, MAX_WEAPONS, Sim, SimEvent, dist};
-use crate::data::{EnemyId, ItemPool, SkyKind};
+use crate::data::{EnemyId, ItemPool, MiddlewareId, SkyKind};
 
 pub const MAX_BOSS_NODES: usize = 12;
 pub const BOSS_STAGGER_DURATION: Fixed = Fixed::from_ratio(7, 2); // 3.5s
@@ -27,6 +27,8 @@ pub enum BossRole {
     NasdaqBehemoth,
     /// 404 Secret Floor boss (`Undefined Behavior`).
     Undefined404,
+    /// B2 Core Prod Database hidden boss (`Legacy Monolith`).
+    LegacyMonolith,
 }
 
 /// Interactive arena objects spawned by the 9 bosses & Debt Collector.
@@ -58,6 +60,8 @@ pub enum BossNodeKind {
     PayRaisePack,
     /// DebtCollector: shoot to unlock ring slot & +35 posture!
     BillDrone,
+    /// LegacyMonolith (B2): linked DB Shard pylon; shatter all 3 to break armor & 4s BSOD Stagger!
+    DbShard,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -86,6 +90,7 @@ impl BossNode {
                     | BossNodeKind::BugEgg
                     | BossNodeKind::CryoCooler
                     | BossNodeKind::BillDrone
+                    | BossNodeKind::DbShard
             )
     }
 }
@@ -425,6 +430,93 @@ impl Sim {
         uid
     }
 
+    /// Spawn the hidden B2 Core Prod Database Boss (`Legacy Monolith` / 祖传单体巨石).
+    /// Deploys 3 linked DB Shard nodes granting monolithic armor and sweeps emerald Data Flood lasers.
+    pub fn spawn_legacy_monolith(&mut self, x: Fixed, y: Fixed) -> u32 {
+        if self.enemies.len() >= MAX_ENEMIES {
+            return 0;
+        }
+        let lap_mult =
+            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
+        let hp = Fixed::from_int(5600)
+            * lap_mult
+            * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
+            * self.boss_gear_factor();
+        let uid = self.next_uid;
+        self.next_uid += 1;
+        self.enemies.push(Enemy {
+            uid,
+            kind: EnemyId::Golem,
+            x,
+            y,
+            vx: Fixed::ZERO,
+            vy: Fixed::ZERO,
+            hp,
+            max_hp: hp,
+            radius: Fixed::from_int(58),
+            facing: Fixed::ZERO,
+            elite: true,
+            state: AiState::Spawning,
+            state_time: Fixed::ZERO,
+            attack_cd: Fixed::from_int(1),
+            hit_flash: Fixed::ZERO,
+            burn: Fixed::ZERO,
+            burn_dps: Fixed::ZERO,
+            chill: Fixed::ZERO,
+            anim: Fixed::ZERO,
+            phase: 0,
+            dash_x: Fixed::ZERO,
+            dash_y: Fixed::ZERO,
+            alive: true,
+            boss_role: BossRole::LegacyMonolith,
+            posture: Fixed::ZERO,
+            stagger_timer: Fixed::ZERO,
+            stagger_count: 0,
+            dps_window: Fixed::ZERO,
+            phase_invuln: Fixed::ZERO,
+        });
+        let idx = self.enemies.len() - 1;
+        self.spell_cd[idx] = Fixed::ZERO;
+        self.boss_uid = Some(uid);
+        self.boss_arena.gimmick_timer = Fixed::from_int(5);
+        self.spawn_db_shards(x, y, Fixed::ZERO);
+        self.emit(SimEvent::EnemySpawned {
+            uid,
+            kind: EnemyId::Golem,
+            x,
+            y,
+        });
+        self.emit(SimEvent::BossSpawned {
+            kind: EnemyId::Golem,
+        });
+        uid
+    }
+
+    fn spawn_db_shards(&mut self, cx: Fixed, cy: Fixed, angle_offset: Fixed) {
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let pad = Fixed::from_int(76);
+        let shard_hp = Fixed::from_int(85)
+            * (Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(1, 2));
+        for k in 0..3 {
+            let a = angle_offset + Fixed::from_int(k * 2) * Fixed::PI / 3;
+            let sx =
+                (cx + Fixed::cos_rad(a) * Fixed::from_int(195)).clamp(rx0 + pad, rx0 + rw - pad);
+            let sy =
+                (cy + Fixed::sin_rad(a) * Fixed::from_int(145)).clamp(ry0 + pad, ry0 + rh - pad);
+            self.spawn_boss_node(BossNode {
+                active: true,
+                kind: BossNodeKind::DbShard,
+                x: sx,
+                y: sy,
+                radius: Fixed::from_int(24),
+                hp: shard_hp,
+                max_hp: shard_hp,
+                timer: Fixed::ZERO,
+                aux: Fixed::from_int(k),
+            });
+        }
+    }
+
     /// Filter incoming damage to a boss through Phase Gate (66%/33%), Soft DPS
     /// Dampener (18%/s -> 35% overflow), and BSOD Stagger (1.6x vuln + dampener lifted).
     /// Returns the final damage actually deducted from HP.
@@ -464,7 +556,7 @@ impl Sim {
             damped
         };
 
-        // 3. ScopeCreep extra armor from active sticky notes.
+        // 3. ScopeCreep extra armor from active sticky notes & LegacyMonolith DB Shard armor.
         if self.enemies[idx].kind == EnemyId::ScopeCreep {
             let note_count = self
                 .boss_arena
@@ -475,6 +567,16 @@ impl Sim {
             if note_count > 0 {
                 let extra_mit = Fixed::from_int(100) / Fixed::from_int(100 + note_count * 12);
                 eff = eff * extra_mit;
+            }
+        }
+        if self.enemies[idx].boss_role == BossRole::LegacyMonolith && !staggered {
+            let shard_alive = self
+                .boss_arena
+                .nodes
+                .iter()
+                .any(|n| n.active && n.kind == BossNodeKind::DbShard);
+            if shard_alive {
+                eff = eff * Fixed::from_ratio(65, 100);
             }
         }
 
@@ -957,6 +1059,25 @@ impl Sim {
                     self.add_boss_posture(bi, Fixed::from_int(35));
                 }
             }
+            BossNodeKind::DbShard => {
+                // Cracking each DB Shard chunks LegacyMonolith 6% HP & +35 posture;
+                // shattering all 3 breaks Monolithic Armor for a 4.0s BSOD Stagger!
+                let remaining = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+                    .count();
+                if let Some(bi) = boss_idx {
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(6, 100);
+                    self.apply_direct_damage(bi, chunk, true, None);
+                    if remaining == 0 {
+                        self.trigger_boss_stagger(bi, Fixed::from_int(4));
+                    } else {
+                        self.add_boss_posture(bi, Fixed::from_int(35));
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -1169,6 +1290,36 @@ impl Sim {
                         );
                     }
                 }
+            } else if role == BossRole::LegacyMonolith {
+                // LegacyMonolith: re-deploy 3 linked DB Shards when shattered + sweep Data Flood laser!
+                self.boss_arena.gimmick_timer = Fixed::from_ratio(11, 2);
+                let active_shards = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+                    .count();
+                if active_shards == 0 {
+                    self.spawn_db_shards(bx, by, Fixed::from_ratio(1, 2));
+                }
+                if !self.boss_arena.laser.active {
+                    let aim = Fixed::atan2(self.player.y - by, self.player.x - bx)
+                        - Fixed::from_ratio(3, 5);
+                    self.boss_arena.laser = BossLaser {
+                        active: true,
+                        origin_x: bx,
+                        origin_y: by,
+                        angle: aim,
+                        angular_vel: Fixed::from_ratio(13, 10),
+                        charge_timer: Fixed::from_ratio(6, 5),
+                        active_timer: Fixed::from_ratio(18, 5),
+                        length: Fixed::from_int(920),
+                        width: Fixed::from_int(20),
+                        tick_cd: Fixed::ZERO,
+                    };
+                }
+                let (px, py) = (self.player.x, self.player.y);
+                self.spawn_boss_stamp_hazard(px, py, Fixed::from_int(18));
             } else {
                 let (rx0, ry0, rw, rh) = self.boss_arena_rect();
                 let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
@@ -1572,6 +1723,17 @@ impl Sim {
                 self.grant_item(reward, 4);
             }
             self.boss_arena.defeated_mask |= 1u16 << 11;
+        } else if role == BossRole::LegacyMonolith {
+            self.tower.prod_b2_defeated = true;
+            self.player.materials += 320;
+            let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+            self.grant_item(reward, 4);
+            let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+            if !self.grant_middleware(mw, 4) {
+                let extra = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.grant_item(extra, 4);
+            }
+            self.boss_arena.defeated_mask |= 1u16 << 12;
         } else {
             let bit = match kind {
                 EnemyId::TheDeadline => 0,
