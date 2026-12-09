@@ -235,9 +235,13 @@ impl Sim {
             dy = Fixed::sin_rad(self.player.facing);
         }
         let haste = Fixed::from_int(self.stat(Stat::Speed) + self.stat(Stat::AttackSpeed)) / 400;
-        let cd = (DASH_COOLDOWN
+        let mut cd = (DASH_COOLDOWN
             * (Fixed::ONE - haste.clamp(Fixed::ZERO, Fixed::from_ratio(45, 100))))
         .max(DASH_MIN_COOLDOWN);
+        if self.tainted_kind() == Some(super::tainted::TaintedKind::GhostAssassin) {
+            cd = (cd * Fixed::from_ratio(65, 100)).max(Fixed::from_ratio(4, 10));
+        }
+        let (ox, oy) = (self.player.x, self.player.y);
         self.dash.cooldown = cd;
         self.dash.cooldown_max = cd;
         self.dash.timer = DASH_DURATION;
@@ -248,11 +252,9 @@ impl Sim {
         self.player.invuln = self.player.invuln.max(DASH_INVULN);
         self.player.facing = Fixed::atan2(dy, dx);
         // Stamp immediate afterimage at dash origin.
-        self.dash.afterimages[0] = (self.player.x, self.player.y, Fixed::from_ratio(3, 10));
-        self.emit(SimEvent::PlayerDodged {
-            x: self.player.x,
-            y: self.player.y,
-        });
+        self.dash.afterimages[0] = (ox, oy, Fixed::from_ratio(3, 10));
+        self.tainted_on_dash(ox, oy);
+        self.emit(SimEvent::PlayerDodged { x: ox, y: oy });
         true
     }
 

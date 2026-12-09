@@ -873,12 +873,14 @@ impl Sim {
             if self.player.shield >= shield_dmg {
                 self.player.shield -= shield_dmg;
                 hp_loss = Fixed::ZERO;
+                self.tainted_on_shield_hit();
             } else {
                 let overflow = shield_dmg - self.player.shield;
                 self.player.shield = Fixed::ZERO;
                 hp_loss = overflow * armor_multiplier(armor * Fixed::HALF);
                 let (px, py) = (self.player.x, self.player.y);
                 self.emit(SimEvent::ShieldBroken { x: px, y: py });
+                self.tainted_on_shield_hit();
                 // Firefight Mech transformation: shield break unleashes full-screen cryo shockwave!
                 if self.has_transformation(crate::data::TransformTag::HardwareOps) {
                     for ei in 0..self.enemies.len() {

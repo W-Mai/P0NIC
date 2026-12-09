@@ -187,7 +187,7 @@ const CARD_LINE: StylePreset<Text> = style! {
 /// One big palette chip.
 const BIG_CHIP: StylePreset = style! {
     frame: (Dimension::px(BIG_SWATCH), Dimension::px(BIG_SWATCH)),
-    border_radius: Fixed::from_int(3),
+    border_radius: Fixed::ZERO,
 };
 
 #[compose]
@@ -609,7 +609,7 @@ fn character_detail(game: model!(Game)) -> Entity {
     }
 }
 
-fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
+pub(crate) fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
     match crate::sim::tainted_kind(character) {
         crate::sim::TaintedKind::ZeroMarginIntern => {
             (i18n::TAINTED_INTERN_NAME, i18n::TAINTED_INTERN_DESC)
@@ -625,6 +625,12 @@ fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
             (i18n::TAINTED_GLITCH_NAME, i18n::TAINTED_GLITCH_DESC)
         }
         crate::sim::TaintedKind::BlueprintPm => (i18n::TAINTED_PM_NAME, i18n::TAINTED_PM_DESC),
+        crate::sim::TaintedKind::GhostAssassin => {
+            (i18n::TAINTED_GHOST_NAME, i18n::TAINTED_GHOST_DESC)
+        }
+        crate::sim::TaintedKind::ZenDuck => (i18n::TAINTED_DUCK_NAME, i18n::TAINTED_DUCK_DESC),
+        crate::sim::TaintedKind::OvertimePyro => (i18n::TAINTED_PYRO_NAME, i18n::TAINTED_PYRO_DESC),
+        crate::sim::TaintedKind::GcReaper => (i18n::TAINTED_GC_NAME, i18n::TAINTED_GC_DESC),
         crate::sim::TaintedKind::DarkOverclock => {
             (i18n::TAINTED_OVERCLOCK_NAME, i18n::TAINTED_OVERCLOCK_DESC)
         }

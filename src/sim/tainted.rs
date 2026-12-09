@@ -1,10 +1,11 @@
-//! Tainted Roster (`里·黑化角色`): 5 bespoke rule-rewriting alternate forms
+//! Tainted Roster (`里·黑化角色`): 10 bespoke rule-rewriting alternate forms
 //! (plus a Dark-Side Overclock kit for the rest of the 18-hero roster), unlocked
 //! by breaching the 3F/4F Secret Room Dark Closet or clearing a run with that hero.
 
 use mirui::types::Fixed;
 
-use super::props::{ElementStimulus, MAX_PEDESTALS};
+use super::active::DecoyState;
+use super::props::{ElementStimulus, MAX_PEDESTALS, SurfaceKind};
 use super::synergy::AstFlags;
 use super::{Sim, SimEvent, dist};
 use crate::data::{ActiveArtifactId, CharacterId, HotfixMacroId, ItemPool, MiddlewareId, WeaponId};
@@ -26,7 +27,15 @@ pub enum TaintedKind {
     NullGlitchEntity,
     /// Tainted Tank: dismantles pedestals & clears into Blueprints; every 4 forges guaranteed T4 gear!
     BlueprintPm,
-    /// Universal Dark-Side Overclock for the remaining 12 heroes (+25% dmg, -15% max HP, free Hotfix Macro).
+    /// Tainted Assassin: starts Rollback Shield, -35% Dash CD; every Dash drops a live Decoy + 4 Shield.
+    GhostAssassin,
+    /// Tainted RubberDuck: starts T2 CoffeePump; spawns Iced Americano each room/wave, puddles regen +4 Shield/s.
+    ZenDuck,
+    /// Tainted Burnout: starts T2 OverheatSlot + 10 Max Shield; Dash drops Burning Oil, shield hit blasts fire.
+    OvertimePyro,
+    /// Tainted GarbageCollector: starts T2 GcSingularity; every 8 kills collapses a Black Hole + 10 materials.
+    GcReaper,
+    /// Universal Dark-Side Overclock for the remaining 8 heroes (+25% dmg, -15% max HP, free Hotfix Macro).
     DarkOverclock,
 }
 
@@ -39,6 +48,10 @@ pub const fn tainted_kind(character: CharacterId) -> TaintedKind {
         CharacterId::Engineer => TaintedKind::LeverageBroker,
         CharacterId::Mage => TaintedKind::NullGlitchEntity,
         CharacterId::Tank => TaintedKind::BlueprintPm,
+        CharacterId::Assassin => TaintedKind::GhostAssassin,
+        CharacterId::RubberDuck => TaintedKind::ZenDuck,
+        CharacterId::Burnout => TaintedKind::OvertimePyro,
+        CharacterId::GarbageCollector => TaintedKind::GcReaper,
         _ => TaintedKind::DarkOverclock,
     }
 }
@@ -80,6 +93,23 @@ impl Sim {
             TaintedKind::BlueprintPm => {
                 self.blueprint_frags = 1;
             }
+            TaintedKind::GhostAssassin => {
+                self.equip_active_artifact(ActiveArtifactId::RollbackShield);
+            }
+            TaintedKind::ZenDuck => {
+                self.grant_middleware(MiddlewareId::EspressoPump, 2);
+                let (px, py) = (self.player.x, self.player.y);
+                self.spawn_surface(SurfaceKind::IcedAmericano, px, py, Fixed::from_int(56));
+            }
+            TaintedKind::OvertimePyro => {
+                self.grant_middleware(MiddlewareId::FlameBarrel, 2);
+                self.extra_shield_bonus += Fixed::from_int(10);
+                self.recompute_stats();
+                self.player.shield = self.player.max_shield;
+            }
+            TaintedKind::GcReaper => {
+                self.grant_middleware(MiddlewareId::GcBlackHole, 2);
+            }
             TaintedKind::MinimalistArchitect | TaintedKind::BerserkMonk => {}
         }
     }
@@ -100,6 +130,10 @@ impl Sim {
             }
             TaintedKind::BlueprintPm => {
                 self.gain_blueprint_frags(1);
+            }
+            TaintedKind::ZenDuck => {
+                let (px, py) = (self.player.x, self.player.y);
+                self.spawn_surface(SurfaceKind::IcedAmericano, px, py, Fixed::from_int(56));
             }
             _ => {}
         }
@@ -144,34 +178,98 @@ impl Sim {
         a.union(b)
     }
 
-    /// Minimalist Architect: every 1.5s cycle active 3D pedestals in Tower between
-    /// high-tier offers so sharp timing snipes dream items!
+    /// Per-tick Tainted passive driver:
+    /// - `MinimalistArchitect`: every 1.5s cycle active 3D pedestals between high-tier offers.
+    /// - `ZenDuck`: standing in any elemental puddle regenerates +4 Blue Shield/sec (+1 per 0.25s).
     pub(crate) fn update_tainted(&mut self, dt: Fixed) {
-        if self.tainted_kind() != Some(TaintedKind::MinimalistArchitect) {
-            return;
-        }
-        self.tainted_cycle_timer += dt;
-        if self.tainted_cycle_timer < Fixed::from_ratio(3, 2) {
-            return;
-        }
-        self.tainted_cycle_timer = Fixed::ZERO;
-        for pi in 0..MAX_PEDESTALS {
-            if !self.world_props.pedestals[pi].active {
-                continue;
+        match self.tainted_kind() {
+            Some(TaintedKind::MinimalistArchitect) => {
+                self.tainted_cycle_timer += dt;
+                if self.tainted_cycle_timer < Fixed::from_ratio(3, 2) {
+                    return;
+                }
+                self.tainted_cycle_timer = Fixed::ZERO;
+                for pi in 0..MAX_PEDESTALS {
+                    if !self.world_props.pedestals[pi].active {
+                        continue;
+                    }
+                    let tier = self.roll_tier().max(2);
+                    let next = if self.rng.chance(Fixed::from_ratio(35, 100)) {
+                        let m =
+                            MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                        super::shop::OfferKind::Middleware(m, tier)
+                    } else if self.rng.chance(Fixed::HALF) {
+                        let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                        super::shop::OfferKind::Item(it, tier)
+                    } else {
+                        let w = WeaponId::ALL[self.rng.below(WeaponId::COUNT as u32) as usize];
+                        super::shop::OfferKind::Weapon(w, tier)
+                    };
+                    self.world_props.pedestals[pi].kind = next;
+                }
             }
-            let tier = self.roll_tier().max(2);
-            let next = if self.rng.chance(Fixed::from_ratio(35, 100)) {
-                let m = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
-                super::shop::OfferKind::Middleware(m, tier)
-            } else if self.rng.chance(Fixed::HALF) {
-                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                super::shop::OfferKind::Item(it, tier)
-            } else {
-                let w = WeaponId::ALL[self.rng.below(WeaponId::COUNT as u32) as usize];
-                super::shop::OfferKind::Weapon(w, tier)
-            };
-            self.world_props.pedestals[pi].kind = next;
+            Some(TaintedKind::ZenDuck) => {
+                let (px, py) = (self.player.x, self.player.y);
+                let in_puddle =
+                    self.world_props.patches.iter().any(|p| {
+                        p.active && dist(px, py, p.x, p.y) <= p.radius + self.player.radius
+                    });
+                if in_puddle {
+                    self.tainted_cycle_timer += dt;
+                    if self.tainted_cycle_timer >= Fixed::from_ratio(1, 4) {
+                        self.tainted_cycle_timer -= Fixed::from_ratio(1, 4);
+                        self.add_shield(Fixed::ONE);
+                    }
+                } else {
+                    self.tainted_cycle_timer = Fixed::ZERO;
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// Hook invoked when the player triggers Panic Dash at `(ox, oy)`.
+    pub(crate) fn tainted_on_dash(&mut self, ox: Fixed, oy: Fixed) {
+        match self.tainted_kind() {
+            Some(TaintedKind::GhostAssassin) => {
+                self.active.decoy = DecoyState {
+                    active: true,
+                    x: ox,
+                    y: oy,
+                    timer: Fixed::from_int(4),
+                };
+                self.add_shield(Fixed::from_int(4));
+            }
+            Some(TaintedKind::OvertimePyro) => {
+                self.spawn_surface(SurfaceKind::BurningOil, ox, oy, Fixed::from_int(48));
+            }
+            _ => {}
+        }
+    }
+
+    /// Overtime Pyro: whenever Blue Shield absorbs incoming damage, unleash a
+    /// fiery 160u thermal shockwave that ignites nearby enemies and triggers Fire chains!
+    pub(crate) fn tainted_on_shield_hit(&mut self) {
+        if self.tainted_kind() != Some(TaintedKind::OvertimePyro) {
+            return;
+        }
+        let (px, py) = (self.player.x, self.player.y);
+        let blast_r = Fixed::from_int(160);
+        self.react_surface_at(px, py, ElementStimulus::Fire, Fixed::from_int(28));
+        for ei in 0..self.enemies.len() {
+            if self.enemies[ei].alive
+                && dist(px, py, self.enemies[ei].x, self.enemies[ei].y)
+                    <= blast_r + self.enemies[ei].radius
+            {
+                self.enemies[ei].burn = self.enemies[ei].burn.max(Fixed::from_int(3));
+                self.apply_direct_damage(ei, Fixed::from_int(28), false, None);
+            }
+        }
+        self.emit(SimEvent::Explosion {
+            x: px,
+            y: py,
+            radius: blast_r,
+        });
     }
 
     /// Berserk Monk: melee strikes bowl enemies at 3x knockback and erupt a 75u

@@ -1016,6 +1016,33 @@ fn main() {
                 app.tick();
             }
         }
+        "char_select_tainted" => {
+            game.confirm();
+            game.update(|g| {
+                g.sim.meta.tainted_unlocked |= 1u32 << (p0nic::data::CharacterId::Assassin as u8);
+                g.select_character(p0nic::data::CharacterId::Assassin);
+                g.set_tainted(true);
+            });
+            for _ in 0..8 {
+                mock::advance_ms(24);
+                app.tick();
+            }
+        }
+        "mobile_touch_hud" => {
+            enter_arena(&game);
+            game.update(|g| {
+                g.input_mode = p0nic::input::InputMode::Touch;
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::RollbackShield);
+                g.sim.active.charge = g.sim.active.max_charge;
+                g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::ALL[0]);
+                g.skip_cine();
+            });
+            for _ in 0..12 {
+                mock::advance_ms(24);
+                app.tick();
+            }
+        }
         "mobile_boss_hud" => {
             enter_arena(&game);
             game.update(|g| {

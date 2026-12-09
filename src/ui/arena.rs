@@ -1366,7 +1366,7 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
                     View (
                         width: Dimension::px(4),
                         height: Dimension::px(4),
-                        border_radius: 2,
+                        border_radius: 0,
                         bg_color: ${
                             let s = game.ring_slots()[slot];
                             if s.pulsed {
@@ -2195,7 +2195,7 @@ fn hit_indicator(game: model!(Game)) -> Entity {
                 top: ${ Dimension::percent(hit_percent(feedback().hit_deg).1) },
                 width: ${ Dimension::px(hit_box(feedback().hit_deg).0) },
                 height: ${ Dimension::px(hit_box(feedback().hit_deg).1) },
-                border_radius: 3,
+                border_radius: 0,
                 bg_color: theme::HIT_MARK
             )
         }
@@ -2815,7 +2815,7 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
                     text_color: theme::COIN,
                     text: ${
                         game.tainted_unlock_char()
-                            .map(|c| i18n::phrase(c.def().name))
+                            .map(|c| crate::ui::char_select::tainted_phrase(c).0)
                             .unwrap_or(i18n::TAINTED_HUD_PILL)
                     }
                 )
@@ -2824,7 +2824,11 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ i18n::TAINTED_UNLOCK_DESC }
+                    text: ${
+                        game.tainted_unlock_char()
+                            .map(|c| crate::ui::char_select::tainted_phrase(c).1)
+                            .unwrap_or(i18n::TAINTED_UNLOCK_DESC)
+                    }
                 )
             }
         }

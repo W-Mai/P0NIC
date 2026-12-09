@@ -694,6 +694,26 @@ pub const TAINTED_PM_DESC: Phrase = Phrase::new(
     "Dismantles pedestals & rooms into Blueprints; every 4 forges a guaranteed T4 Middleware/Relic +12 Shield",
     "拆解3D底座与房间获蓝图碎片，每集满4片自动手搓1件T4中间件/破局神装并+12蓝盾",
 );
+pub const TAINTED_GHOST_NAME: Phrase = Phrase::new("Ghost Assassin", "里·暗影分身");
+pub const TAINTED_GHOST_DESC: Phrase = Phrase::new(
+    "Starts Rollback Shield & -35% Dash CD; every Dash drops a live Decoy +4 Shield",
+    "开局回滚盾且闪避冷却-35%，每次冲刺留下摸鱼替身并+4蓝盾",
+);
+pub const TAINTED_DUCK_NAME: Phrase = Phrase::new("Zen Rubber Duck", "里·玄学橡皮鸭");
+pub const TAINTED_DUCK_DESC: Phrase = Phrase::new(
+    "Starts T2 Coffee Pump; each room spawns Iced Americano, puddles regen +4 Shield/s",
+    "开局T2咖啡因泵，进房脚下生冰美式滩，站液洼每秒+4蓝盾",
+);
+pub const TAINTED_PYRO_NAME: Phrase = Phrase::new("Overtime Pyro", "里·红温自燃体");
+pub const TAINTED_PYRO_DESC: Phrase = Phrase::new(
+    "Starts T2 Overheat +10 Max Shield; Dash drops Burning Oil, shield hits blast fire",
+    "开局T2助燃+10盾上限，冲刺留燃焰油池，蓝盾受击爆发烈焰",
+);
+pub const TAINTED_GC_NAME: Phrase = Phrase::new("GC Reaper", "里·内存收割者");
+pub const TAINTED_GC_DESC: Phrase = Phrase::new(
+    "Starts T2 GC Singularity; every 8 kills collapses a Black Hole and yields +10 coins",
+    "开局T2黑洞插件，每击杀8名敌人自动坍缩黑洞并回收+10材料",
+);
 pub const TAINTED_HUD_PILL: Phrase = Phrase::new("DARK", "里世界");
 pub const BLUEPRINT_FRAGS: Phrase = Phrase::new("BP", "蓝图");
 pub const TAINTED_GLITCH_DESC: Phrase = Phrase::new(

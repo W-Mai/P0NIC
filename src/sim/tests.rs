@@ -2711,3 +2711,125 @@ fn tower_all_six_layouts_and_100_seeds_preserve_topology_invariants() {
         "100 seeds must exercise all 6 Tower floor blueprints"
     );
 }
+
+#[test]
+fn four_new_tainted_kits_rewrite_core_combat_rules() {
+    use super::props::SurfaceKind;
+    use super::tainted::TaintedKind;
+    use super::tower::RunMode;
+    use crate::data::{ActiveArtifactId, CharacterId, MiddlewareId, WeaponId};
+
+    let mk = |ch: CharacterId| -> Sim {
+        Sim::new_with_options(
+            RunConfig {
+                character: ch,
+                weapon: WeaponId::Missile,
+                danger: 0,
+                seed: 909,
+            },
+            RunMode::Classic,
+            true,
+        )
+    };
+
+    // 1. GhostAssassin (Assassin): starts RollbackShield, -35% Dash CD, Dash leaves Decoy + 4 Shield.
+    let mut ghost = mk(CharacterId::Assassin);
+    assert_eq!(ghost.tainted_kind(), Some(TaintedKind::GhostAssassin));
+    assert_eq!(
+        ghost.active.artifact,
+        Some(ActiveArtifactId::RollbackShield)
+    );
+    ghost.player.shield = Fixed::ZERO;
+    assert!(ghost.trigger_dash(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO
+    }));
+    assert!(ghost.active.decoy.active);
+    assert!(ghost.player.shield >= Fixed::from_int(4));
+
+    // 2. ZenDuck (RubberDuck): starts T2 EspressoPump + IcedAmericano puddle; standing in puddle heals Shield!
+    let mut duck = mk(CharacterId::RubberDuck);
+    assert_eq!(duck.tainted_kind(), Some(TaintedKind::ZenDuck));
+    assert!(
+        duck.middlewares
+            .iter()
+            .any(|m| matches!(m, Some(inst) if inst.id == MiddlewareId::EspressoPump))
+    );
+    assert!(
+        duck.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::IcedAmericano)
+    );
+    duck.player.shield = Fixed::ZERO;
+    for _ in 0..32 {
+        duck.update_tainted(FIXED_DT);
+    }
+    assert!(
+        duck.player.shield >= Fixed::from_int(2),
+        "ZenDuck must regen Blue Shield while standing inside an elemental puddle"
+    );
+
+    // 3. OvertimePyro (Burnout): starts T2 FlameBarrel + 10 extra Max Shield; Dash drops BurningOil, shield hit blasts fire!
+    let mut pyro = mk(CharacterId::Burnout);
+    assert_eq!(pyro.tainted_kind(), Some(TaintedKind::OvertimePyro));
+    assert!(
+        pyro.middlewares
+            .iter()
+            .any(|m| matches!(m, Some(inst) if inst.id == MiddlewareId::FlameBarrel))
+    );
+    assert!(pyro.player.max_shield >= Fixed::from_int(30));
+    assert!(pyro.trigger_dash(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO
+    }));
+    assert!(
+        pyro.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::BurningOil)
+    );
+    let (px, py) = (pyro.player.x, pyro.player.y);
+    pyro.spawn_enemy(EnemyId::Swarm, px + Fixed::from_int(40), py, false);
+    pyro.dash.just_window = Fixed::ZERO;
+    pyro.dash.timer = Fixed::ZERO;
+    pyro.player.invuln = Fixed::ZERO;
+    pyro.hurt_player(Fixed::from_int(6), px, py);
+    assert!(
+        pyro.enemies
+            .iter()
+            .any(|e| !e.alive || e.burn > Fixed::ZERO),
+        "OvertimePyro shield hit must unleash fiery blast & burn nearby foes"
+    );
+
+    // 4. GcReaper (GarbageCollector): starts T2 GcBlackHole; 8th kill spawns Black Hole + 10 bonus coins!
+    let mut gc = mk(CharacterId::GarbageCollector);
+    assert_eq!(gc.tainted_kind(), Some(TaintedKind::GcReaper));
+    assert!(
+        gc.middlewares
+            .iter()
+            .any(|m| matches!(m, Some(inst) if inst.id == MiddlewareId::GcBlackHole))
+    );
+    gc.kills = 7;
+    let mats_before = gc.player.materials;
+    let (gx, gy) = (gc.player.x + Fixed::from_int(60), gc.player.y);
+    gc.spawn_enemy(EnemyId::Swarm, gx, gy, false);
+    let idx = gc.enemies.len() - 1;
+    gc.apply_direct_damage(idx, Fixed::from_int(9999), false, None);
+    gc.step(
+        FIXED_DT,
+        MoveInput {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+        },
+    );
+    assert_eq!(gc.kills, 8);
+    assert!(
+        gc.black_holes.iter().any(|bh| bh.active),
+        "GcReaper 8th kill must collapse a GC Singularity Black Hole"
+    );
+    assert!(
+        gc.player.materials >= mats_before + 10,
+        "GcReaper 8th kill must compact +10 bonus materials"
+    );
+}

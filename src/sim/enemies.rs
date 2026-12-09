@@ -844,6 +844,13 @@ impl Sim {
                     self.player.materials += if def.boss { 60 } else { 20 };
                     self.reduce_tech_debt(10);
                 }
+                if self.tainted_kind() == Some(super::tainted::TaintedKind::GcReaper)
+                    && self.kills > 0
+                    && self.kills.is_multiple_of(8)
+                {
+                    self.spawn_black_hole(x, y, Fixed::from_int(32));
+                    self.player.materials += 10;
+                }
                 if (elite || def.boss) && self.active.macro_slot.is_none() {
                     let pick = self.rng.below(crate::data::HotfixMacroId::COUNT as u32) as usize;
                     self.active.macro_slot = Some(crate::data::HotfixMacroId::ALL[pick]);
