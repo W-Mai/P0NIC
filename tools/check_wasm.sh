@@ -30,7 +30,7 @@ lock_before="$(mktemp)"
 if [ -f Cargo.lock ]; then cp Cargo.lock "$lock_before"; else : > "$lock_before"; fi
 
 status=0
-"$cargo_bin" check --target wasm32-unknown-unknown --lib "$@" || status=$?
+"$cargo_bin" check --target wasm32-unknown-unknown --lib --no-default-features "$@" || status=$?
 
 if [ -f Cargo.lock ] && ! cmp -s Cargo.lock "$lock_before"; then
     echo "note: Cargo.lock changed (wasm-only dependencies were resolved)"

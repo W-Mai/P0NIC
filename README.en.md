@@ -66,8 +66,11 @@ Self-contained bundles with `SDL2` pre-packed inside are published on [GitHub Re
 > **Note**: Software voxel rasterization needs compiler optimizations—always run desktop builds with `--release`.
 
 ```bash
-# Run desktop binary (requires SDL2 installed on your system)
-cargo run --release --features desktop --bin p0nic
+# Install directly from crates.io (requires SDL2 installed)
+cargo install p0nic
+
+# Or run from source
+cargo run --release --bin p0nic
 
 # Package a self-contained macOS P0NIC.app bundle (outputs to dist/P0NIC.app)
 sh tools/package_macos_app.sh
@@ -80,7 +83,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 Optional desktop flags for internal render resolution and frame pacing:
 
 ```bash
-cargo run --release --features desktop --bin p0nic -- --res-preset 720p --fps 120
+cargo run --release --bin p0nic -- --res-preset 720p --fps 120
 ```
 
 ## License

@@ -67,10 +67,10 @@ GitHub Releases 提供全平台开箱即用的绿色包（已内嵌 `SDL2` 动�
 
 ```bash
 # 通过 crates.io 直接安装桌面版（需本机已安装 SDL2）
-cargo install p0nic --features desktop
+cargo install p0nic
 
 # 或源码桌面版直接运行（需本机已安装 SDL2）
-cargo run --release --features desktop --bin p0nic
+cargo run --release --bin p0nic
 
 # 在 macOS 上打包自带图标与 SDL2 dylib 的绿色 P0NIC.app（输出到 dist/P0NIC.app）
 sh tools/package_macos_app.sh
@@ -83,7 +83,7 @@ python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 桌面版支持命令行调节窗口与内部渲染分辨率：
 
 ```bash
-cargo run --release --features desktop --bin p0nic -- --res-preset 720p --fps 120
+cargo run --release --bin p0nic -- --res-preset 720p --fps 120
 ```
 
 ## 开源许可

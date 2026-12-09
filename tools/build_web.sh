@@ -31,7 +31,7 @@ if [ -z "$bindgen" ]; then
     exit 1
 fi
 
-"$cargo_bin" build --release --lib --target wasm32-unknown-unknown
+"$cargo_bin" build --release --lib --target wasm32-unknown-unknown --no-default-features
 "$bindgen" --target web --out-dir web-dist \
     target/wasm32-unknown-unknown/release/p0nic.wasm
 

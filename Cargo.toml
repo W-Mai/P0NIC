@@ -27,9 +27,12 @@ exclude = [
 crate-type = ["rlib", "cdylib"]
 
 [features]
-default = []
+default = ["desktop"]
 sdl-audio = ["mirui/sdl-audio"]
 desktop = ["mirui/sdl", "sdl-audio", "dep:sdl2"]
+
+[package.metadata.docs.rs]
+no-default-features = true
 
 [dependencies]
 mirui = { version = "0.60.0", features = ["std", "persistence", "audio"] }
