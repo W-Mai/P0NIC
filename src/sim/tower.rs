@@ -543,7 +543,7 @@ impl Sim {
                         cy - Fixed::from_int(85),
                         room.id,
                     );
-                    self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(110));
+                    self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(78));
                 }
                 RoomKind::CombatMeeting => {
                     self.spawn_prop(

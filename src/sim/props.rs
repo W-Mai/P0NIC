@@ -277,6 +277,27 @@ impl Sim {
     /// Spawn a ground elemental surface patch (automatically triggers instant
     /// cross-element fusions like Cryo+Coffee -> IcedAmericano & Fire+Cryo -> SteamMist!).
     pub fn spawn_surface(&mut self, mut kind: SurfaceKind, x: Fixed, y: Fixed, radius: Fixed) {
+        // In Tower mode, keep puddle centers strictly inside the room's walkable
+        // interior so liquid pools stay grounded on floor tiles and never spill into Void.
+        let (x, y) = if self.tower.active {
+            if let Some(ri) = self.tower.room_at(x, y) {
+                let rm = self.tower.rooms[ri];
+                let t = super::tower::TOWER_TILE;
+                let pad = 28;
+                let min_x = Fixed::from_int((i32::from(rm.x0) + 1) * t + pad);
+                let max_x = Fixed::from_int((i32::from(rm.x0 + rm.w) - 1) * t - pad);
+                let min_y = Fixed::from_int((i32::from(rm.y0) + 1) * t + pad);
+                let max_y = Fixed::from_int((i32::from(rm.y0 + rm.h) - 1) * t - pad);
+                (
+                    x.clamp(min_x, max_x.max(min_x)),
+                    y.clamp(min_y, max_y.max(min_y)),
+                )
+            } else {
+                self.snap_spawn_to_tower_room(x, y)
+            }
+        } else {
+            (x, y)
+        };
         // Check cross-element fusion with any overlapping existing patch!
         for p in &mut self.world_props.patches {
             if !p.active {
@@ -613,13 +634,13 @@ impl Sim {
                 self.explode_with_breach(x, y, Fixed::from_int(145), Fixed::from_int(48), None);
             }
             PropKind::CoffeeMachine => {
-                self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(120));
+                self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(78));
             }
             PropKind::OilDrum => {
-                self.spawn_surface(SurfaceKind::Oil, x, y, Fixed::from_int(110));
+                self.spawn_surface(SurfaceKind::Oil, x, y, Fixed::from_int(76));
             }
             PropKind::CryoTank => {
-                self.spawn_surface(SurfaceKind::Cryo, x, y, Fixed::from_int(120));
+                self.spawn_surface(SurfaceKind::Cryo, x, y, Fixed::from_int(80));
                 for e in &mut self.enemies {
                     if e.alive && dist(x, y, e.x, e.y) <= Fixed::from_int(140) + e.radius {
                         e.chill = Fixed::from_int(2);

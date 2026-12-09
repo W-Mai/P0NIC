@@ -982,6 +982,40 @@ fn main() {
                 app.tick();
             }
         }
+        "pantry_coffee_top" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                let pantry = (0..usize::from(g.sim.tower.room_count))
+                    .find(|&i| g.sim.tower.rooms[i].kind == p0nic::sim::RoomKind::CombatPantry)
+                    .unwrap_or(1);
+                let (cx, cy) = g.sim.tower.rooms[pantry].center_world();
+                g.sim.tower.rooms[pantry].cleared = true;
+                g.sim.tower.rooms[pantry].entered = true;
+                g.sim.player.x = cx + Fixed::from_int(30);
+                g.sim.player.y = cy;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                // Smash both CoffeeMachines in CombatPantry — exact repro of user screenshot!
+                let machines: Vec<(Fixed, Fixed)> = g
+                    .sim
+                    .world_props
+                    .props
+                    .iter()
+                    .filter(|p| p.active && p.kind == p0nic::sim::PropKind::CoffeeMachine)
+                    .map(|p| (p.x, p.y))
+                    .collect();
+                for (mx, my) in machines {
+                    g.sim
+                        .hit_world_prop(mx, my, Fixed::from_int(28), Fixed::from_int(200), true);
+                }
+                g.skip_cine();
+            });
+            for _ in 0..24 {
+                mock::advance_ms(20);
+                app.tick();
+            }
+        }
         "mobile_boss_hud" => {
             enter_arena(&game);
             game.update(|g| {

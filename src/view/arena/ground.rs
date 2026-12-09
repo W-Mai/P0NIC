@@ -239,16 +239,17 @@ pub fn paint_ground(
             &mut p,
             cam,
             view,
-            &game.sim.tower,
+            &game.sim,
             is_flat(cam),
             game.clock_ms,
             &game.fx,
             (game.sim.player.x, game.sim.player.y),
         );
     } else {
-        // Lantern light around the player, then the ground residue, under the cast.
+        // Lantern light around the player, then the ground residue & elemental puddles, under the cast.
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
         decals(&mut p, cam, view, &game.fx);
+        elemental_surfaces(&mut p, cam, view, &game.sim, game.clock_ms);
     }
 
     spots(&mut p, cam, view, game.clock_ms);
@@ -366,13 +367,14 @@ fn tower_floor_overlay(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
-    tower: &crate::sim::TowerState,
+    sim: &crate::sim::Sim,
     blueprint_2d: bool,
     clock_ms: u64,
     fx: &crate::view::arena::Fx,
     player_pos: (Fixed, Fixed),
 ) {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+    let tower = &sim.tower;
 
     let proj_frame = if blueprint_2d {
         None
@@ -748,11 +750,13 @@ fn tower_floor_overlay(
         }
     }
 
-    // Ground-plane lantern light and scorch/frost/electric craters sit flush on
-    // the room floor underneath extruded walls so blast marks never bleed onto
-    // wall roofs or glass partitions in 2D or 3D.
+    // Ground-plane lantern light, scorch/frost/electric craters, and elemental
+    // liquid puddles sit flush on the room floor underneath extruded walls,
+    // actor shadows, and the 3D voxel stage so puddles NEVER cover the hero or
+    // bleed onto wall roofs/glass partitions in 2D or 3D.
     lantern(p, cam, view, player_pos.0, player_pos.1);
     decals(p, cam, view, fx);
+    elemental_surfaces(p, cam, view, sim, clock_ms);
 
     // ── Pass 2: Exact back-to-front extruded walls & gates (`y = 0..wall_h`) ─
     // Compute exact world camera eye `(eye_x, eye_z)` and traverse rows/cols
@@ -2026,6 +2030,209 @@ pub(super) fn set_theme(wave: u32, boss: bool, t: &Theme) {
         EARTH
     };
     GROUND.with(|cell| *cell.borrow_mut() = g);
+}
+
+/// Translucent ground-plane elemental liquid puddles (Coffee, Oil, Cryo,
+/// BurningOil base, SteamMist damp floor sheen, IcedAmericano). Drawn strictly
+/// in `ArenaGround` BEFORE extruded Tower walls, actor shadows, and `StackViewport`
+/// so tile grout shows subtly through the liquid and the 3D voxel hero/enemies
+/// always stand crisp and unobstructed ON TOP of every puddle!
+fn elemental_surfaces(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    use crate::sim::{SurfaceKind, TowerState};
+
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+    let anim_deg = ((clock_ms / 18) % 360) as i32;
+    let scale_alpha = |a: u8, fade: Fixed| -> u8 {
+        (Fixed::from_int(i32::from(a)) * fade)
+            .to_int()
+            .clamp(0, 255) as u8
+    };
+
+    for patch in &sim.world_props.patches {
+        if !patch.active {
+            continue;
+        }
+        let base = [fixed(patch.x), Fixed::ZERO, fixed(patch.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        let fade = (patch.life / Fixed::from_int(2)).clamp(Fixed::ZERO, Fixed::ONE);
+        if fade <= Fixed::ZERO {
+            continue;
+        }
+        let rx = radius_px(cam, view, base, fixed(patch.radius));
+        let ry = (rx * squash).max(Fixed::from_int(2));
+        let pad_x = rx * Fixed::from_ratio(13, 10) + Fixed::from_int(12);
+        let pad_y = ry * Fixed::from_ratio(13, 10) + Fixed::from_int(12);
+        if c.x + pad_x < view.x
+            || c.x - pad_x > view.x + view.w
+            || c.y + pad_y < view.y
+            || c.y - pad_y > view.y + view.h
+        {
+            continue;
+        }
+        let seed = ((patch.x.to_int().unsigned_abs().wrapping_mul(73))
+            ^ (patch.y.to_int().unsigned_abs().wrapping_mul(151))) as i32;
+
+        let (wet_halo, base_col, core_col, spec_col) = match patch.kind {
+            SurfaceKind::Coffee => (
+                Color::rgba(36, 20, 10, scale_alpha(34, fade)),
+                Color::rgba(62, 34, 16, scale_alpha(84, fade)),
+                Color::rgba(98, 56, 28, scale_alpha(54, fade)),
+                Color::rgba(224, 176, 118, scale_alpha(32, fade)),
+            ),
+            SurfaceKind::Oil => (
+                Color::rgba(14, 10, 24, scale_alpha(48, fade)),
+                Color::rgba(20, 16, 36, scale_alpha(108, fade)),
+                Color::rgba(38, 28, 62, scale_alpha(76, fade)),
+                Color::rgba(148, 106, 214, scale_alpha(62, fade)),
+            ),
+            SurfaceKind::Cryo => (
+                Color::rgba(74, 188, 242, scale_alpha(36, fade)),
+                Color::rgba(104, 212, 250, scale_alpha(68, fade)),
+                Color::rgba(184, 242, 255, scale_alpha(62, fade)),
+                Color::rgba(236, 252, 255, scale_alpha(120, fade)),
+            ),
+            SurfaceKind::BurningOil => (
+                Color::rgba(36, 14, 10, scale_alpha(46, fade)),
+                Color::rgba(48, 20, 14, scale_alpha(96, fade)),
+                Color::rgba(242, 98, 28, scale_alpha(72, fade)),
+                Color::rgba(255, 216, 86, scale_alpha(95, fade)),
+            ),
+            SurfaceKind::SteamMist => (
+                Color::rgba(148, 216, 242, scale_alpha(20, fade)),
+                Color::rgba(176, 230, 248, scale_alpha(36, fade)),
+                Color::rgba(218, 244, 255, scale_alpha(32, fade)),
+                Color::rgba(232, 250, 255, scale_alpha(48, fade)),
+            ),
+            SurfaceKind::IcedAmericano => (
+                Color::rgba(38, 148, 134, scale_alpha(40, fade)),
+                Color::rgba(52, 164, 148, scale_alpha(74, fade)),
+                Color::rgba(116, 82, 42, scale_alpha(66, fade)),
+                Color::rgba(255, 224, 118, scale_alpha(86, fade)),
+            ),
+        };
+
+        // Smooth curved wet outer sheen + translucent primary liquid pool (NO jagged 12-gon wireframe!).
+        p.ellipse(
+            c,
+            rx * Fixed::from_ratio(103, 100),
+            ry * Fixed::from_ratio(103, 100),
+            wet_halo,
+        );
+        p.ellipse(
+            c,
+            rx * Fixed::from_ratio(92, 100),
+            ry * Fixed::from_ratio(92, 100),
+            base_col,
+        );
+        // Subtle organic splash droplets kept strictly on walkable floor tiles (never floating in Void!).
+        for k in 0..3i32 {
+            let ang = Fixed::from_int((seed + k * 120 + k * 19) % 360);
+            let lobe_dist = fixed(patch.radius) * Fixed::from_ratio(74, 100);
+            let lx = base[0] + Fixed::cos_deg(ang) * lobe_dist;
+            let lz = base[2] + Fixed::sin_deg(ang) * lobe_dist;
+            if sim.tower.active {
+                let (tc, tr) = TowerState::world_to_tile(lx, lz);
+                if !sim.tower.tile(tc, tr).walkable() {
+                    continue;
+                }
+            }
+            if let Some(lp) = project(cam, view, [lx, Fixed::ZERO, lz]) {
+                let lf = Fixed::from_ratio(22 + ((seed + k * 17) % 10), 100);
+                p.ellipse(lp, rx * lf, ry * lf, base_col);
+            }
+        }
+        // Translucent core liquid depth + upper-left glossy specular highlight!
+        p.ellipse(
+            c,
+            rx * Fixed::from_ratio(66, 100),
+            ry * Fixed::from_ratio(66, 100),
+            core_col,
+        );
+        p.ellipse(
+            Point::new(
+                c.x - rx * Fixed::from_ratio(22, 100),
+                c.y - ry * Fixed::from_ratio(24, 100),
+            ),
+            rx * Fixed::from_ratio(30, 100),
+            ry * Fixed::from_ratio(16, 100),
+            spec_col,
+        );
+
+        // Element-specific subtle ground-plane surface details.
+        match patch.kind {
+            SurfaceKind::Coffee => {
+                // Soft concentric espresso crema ripple expanding smoothly across the puddle.
+                let rip_f = Fixed::from_ratio(24 + ((anim_deg / 3) % 56), 100);
+                let rip_a = scale_alpha((32 - ((anim_deg / 3) % 56) as u8 / 3).max(8), fade);
+                p.ellipse(c, rx * rip_f, ry * rip_f, Color::rgba(226, 178, 118, rip_a));
+            }
+            SurfaceKind::Oil => {
+                // Drifting iridescent violet/teal rainbow slick highlights.
+                let shift =
+                    Fixed::sin_deg(Fixed::from_int(anim_deg)) * rx * Fixed::from_ratio(16, 100);
+                p.ellipse(
+                    Point::new(
+                        c.x - rx * Fixed::from_ratio(18, 100) + shift,
+                        c.y - ry * Fixed::from_ratio(14, 100),
+                    ),
+                    rx * Fixed::from_ratio(32, 100),
+                    ry * Fixed::from_ratio(16, 100),
+                    Color::rgba(168, 92, 248, scale_alpha(52, fade)),
+                );
+                p.ellipse(
+                    Point::new(
+                        c.x + rx * Fixed::from_ratio(16, 100) - shift,
+                        c.y + ry * Fixed::from_ratio(14, 100),
+                    ),
+                    rx * Fixed::from_ratio(26, 100),
+                    ry * Fixed::from_ratio(14, 100),
+                    Color::rgba(72, 224, 212, scale_alpha(48, fade)),
+                );
+            }
+            SurfaceKind::Cryo => {
+                // Delicate crystalline frost fracture veins across the ice sheet.
+                let vein_col = Color::rgba(232, 252, 255, scale_alpha(155, fade));
+                for k in 0..5i32 {
+                    let a = Fixed::from_int((seed + k * 72) % 360);
+                    let r_mid = fixed(patch.radius) * Fixed::from_ratio(46, 100);
+                    let r_end = fixed(patch.radius) * Fixed::from_ratio(84, 100);
+                    let a_mid = a + Fixed::from_int(if k % 2 == 0 { 12 } else { -12 });
+                    if let (Some(pm), Some(pe)) = (
+                        project(
+                            cam,
+                            view,
+                            [
+                                base[0] + Fixed::cos_deg(a_mid) * r_mid,
+                                Fixed::ZERO,
+                                base[2] + Fixed::sin_deg(a_mid) * r_mid,
+                            ],
+                        ),
+                        project(
+                            cam,
+                            view,
+                            [
+                                base[0] + Fixed::cos_deg(a) * r_end,
+                                Fixed::ZERO,
+                                base[2] + Fixed::sin_deg(a) * r_end,
+                            ],
+                        ),
+                    ) {
+                        p.line(c, pm, vein_col, Fixed::ONE);
+                        p.line(pm, pe, vein_col, Fixed::ONE);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Ground residual decals: scorch craters, frost patches, electric scars.

@@ -110,13 +110,19 @@ fn world_props_fx(
     let pulse = ((clock_ms / 24) % 40) as i32;
     let bob = Fixed::from_int(20 - (pulse - 20).abs()) * Fixed::from_ratio(1, 4);
 
-    // 1. 3D-foreshortened elemental ground surface puddles (Coffee, Oil, Cryo,
-    //    BurningOil, SteamMist, IcedAmericano) with organic multi-lobe shapes
-    //    and animated world-+Y flames/steam/sheen/ice-fracture details.
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+    // 1. Rising 3D airborne elemental details ONLY (ground-plane liquid puddles
+    //    render in `ground.rs::elemental_surfaces` strictly BELOW walls, shadows
+    //    and `StackViewport` so puddles never obscure the 3D hero or enemies!).
     let anim_deg = ((clock_ms / 16) % 360) as i32;
     for patch in &sim.world_props.patches {
         if !patch.active {
+            continue;
+        }
+        let has_airborne = matches!(
+            patch.kind,
+            SurfaceKind::BurningOil | SurfaceKind::SteamMist | SurfaceKind::IcedAmericano
+        ) || patch.shock_flash > Fixed::ZERO;
+        if !has_airborne {
             continue;
         }
         let base = [fixed(patch.x), Fixed::ONE, fixed(patch.y)];
@@ -124,160 +130,22 @@ fn world_props_fx(
             continue;
         };
         let rx = radius_px(cam, view, base, fixed(patch.radius));
-        let ry = (rx * squash).max(Fixed::from_int(2));
-        let pad_x = rx * Fixed::from_ratio(14, 10) + Fixed::from_int(12);
-        let pad_y = ry * Fixed::from_ratio(16, 10) + Fixed::from_int(24);
-        if c.x + pad_x < view.x
-            || c.x - pad_x > view.x + view.w
-            || c.y + pad_y < view.y
-            || c.y - pad_y > view.y + view.h
+        let pad = rx + Fixed::from_int(32);
+        if c.x + pad < view.x
+            || c.x - pad > view.x + view.w
+            || c.y + pad < view.y
+            || c.y - pad > view.y + view.h
         {
             continue;
         }
         let seed = ((patch.x.to_int().unsigned_abs().wrapping_mul(73))
             ^ (patch.y.to_int().unsigned_abs().wrapping_mul(151))) as i32;
-        let (outer, inner, rim) = match patch.kind {
-            SurfaceKind::Coffee => (
-                Color::rgba(62, 34, 18, 138),
-                Color::rgba(92, 52, 26, 165),
-                Color::rgba(206, 146, 88, 175),
-            ),
-            SurfaceKind::Oil => (
-                Color::rgba(22, 18, 36, 168),
-                Color::rgba(42, 32, 62, 185),
-                Color::rgba(136, 98, 186, 180),
-            ),
-            SurfaceKind::Cryo => (
-                Color::rgba(96, 206, 248, 104),
-                Color::rgba(156, 234, 255, 135),
-                Color::rgba(218, 250, 255, 220),
-            ),
-            SurfaceKind::BurningOil => (
-                Color::rgba(48, 22, 18, 152),
-                Color::rgba(246, 96, 28, 145),
-                Color::rgba(255, 212, 76, 235),
-            ),
-            SurfaceKind::SteamMist => (
-                Color::rgba(168, 224, 246, 72),
-                Color::rgba(224, 246, 255, 96),
-                Color::rgba(176, 238, 255, 155),
-            ),
-            SurfaceKind::IcedAmericano => (
-                Color::rgba(52, 176, 154, 124),
-                Color::rgba(128, 92, 48, 132),
-                Color::rgba(255, 218, 108, 225),
-            ),
-        };
-        // Organic 3-lobe ground-plane base spill.
-        p.ellipse(c, rx, ry, outer);
-        for k in 0..3i32 {
-            let ang = Fixed::from_int((seed + k * 120 + (k * 17)) % 360);
-            let lobe_dist = fixed(patch.radius) * Fixed::from_ratio(42, 100);
-            if let Some(lp) = project(
-                cam,
-                view,
-                [
-                    base[0] + Fixed::cos_deg(ang) * lobe_dist,
-                    Fixed::ONE,
-                    base[2] + Fixed::sin_deg(ang) * lobe_dist,
-                ],
-            ) {
-                let lf = Fixed::from_ratio(54 + ((seed + k * 23) % 16), 100);
-                p.ellipse(lp, rx * lf, ry * lf, outer);
-            }
-        }
-        p.ellipse(
-            c,
-            rx * Fixed::from_ratio(72, 100),
-            ry * Fixed::from_ratio(72, 100),
-            inner,
-        );
-        // Foreshortened outer rim contour (12 ground-plane segments).
-        let mut prev_rim: Option<Point> = None;
-        for i in 0..=12i32 {
-            let a = Fixed::from_int(i * 30);
-            let pt = project(
-                cam,
-                view,
-                [
-                    base[0] + Fixed::cos_deg(a) * fixed(patch.radius),
-                    Fixed::ONE,
-                    base[2] + Fixed::sin_deg(a) * fixed(patch.radius),
-                ],
-            );
-            if let (Some(p0), Some(p1)) = (prev_rim, pt) {
-                p.line(p0, p1, rim, Fixed::from_int(2));
-            }
-            prev_rim = pt;
-        }
-        // Element-specific animated surface dressing.
         match patch.kind {
-            SurfaceKind::Coffee => {
-                // Expanding concentric espresso ripple + warm crema highlight.
-                let rip_f = Fixed::from_ratio(30 + ((anim_deg / 3) % 55), 100);
-                p.ellipse(c, rx * rip_f, ry * rip_f, Color::rgba(224, 174, 114, 58));
-            }
-            SurfaceKind::Oil => {
-                // Iridescent rainbow oil-slick sheen bands drifting slowly.
-                let shift =
-                    Fixed::sin_deg(Fixed::from_int(anim_deg)) * rx * Fixed::from_ratio(18, 100);
-                p.ellipse(
-                    Point::new(
-                        c.x - rx * Fixed::from_ratio(22, 100) + shift,
-                        c.y - ry * Fixed::from_ratio(18, 100),
-                    ),
-                    rx * Fixed::from_ratio(36, 100),
-                    ry * Fixed::from_ratio(20, 100),
-                    Color::rgba(168, 92, 248, 86),
-                );
-                p.ellipse(
-                    Point::new(
-                        c.x + rx * Fixed::from_ratio(18, 100) - shift,
-                        c.y + ry * Fixed::from_ratio(16, 100),
-                    ),
-                    rx * Fixed::from_ratio(30, 100),
-                    ry * Fixed::from_ratio(16, 100),
-                    Color::rgba(72, 224, 212, 78),
-                );
-            }
-            SurfaceKind::Cryo => {
-                // Crisp crystalline ice-fracture veins radiating from center.
-                let vein_col = Color::rgba(228, 250, 255, 195);
-                for k in 0..5i32 {
-                    let a = Fixed::from_int((seed + k * 72) % 360);
-                    let r_mid = fixed(patch.radius) * Fixed::from_ratio(52, 100);
-                    let r_end = fixed(patch.radius) * Fixed::from_ratio(92, 100);
-                    let a_mid = a + Fixed::from_int(if k % 2 == 0 { 12 } else { -12 });
-                    if let (Some(pm), Some(pe)) = (
-                        project(
-                            cam,
-                            view,
-                            [
-                                base[0] + Fixed::cos_deg(a_mid) * r_mid,
-                                Fixed::from_int(2),
-                                base[2] + Fixed::sin_deg(a_mid) * r_mid,
-                            ],
-                        ),
-                        project(
-                            cam,
-                            view,
-                            [
-                                base[0] + Fixed::cos_deg(a) * r_end,
-                                Fixed::from_int(2),
-                                base[2] + Fixed::sin_deg(a) * r_end,
-                            ],
-                        ),
-                    ) {
-                        p.line(c, pm, vein_col, Fixed::ONE);
-                        p.line(pm, pe, vein_col, Fixed::ONE);
-                    }
-                }
-            }
             SurfaceKind::BurningOil => {
                 // Animated flickering flame tongues rising straight up along world +Y!
                 for k in 0..5i32 {
                     let a = Fixed::from_int((seed + k * 72 + anim_deg / 4) % 360);
-                    let d = fixed(patch.radius) * Fixed::from_ratio(32 + (k * 11) % 45, 100);
+                    let d = fixed(patch.radius) * Fixed::from_ratio(30 + (k * 11) % 42, 100);
                     let fx = base[0] + Fixed::cos_deg(a) * d;
                     let fz = base[2] + Fixed::sin_deg(a) * d;
                     let flicker = Fixed::from_int(14 + ((anim_deg + k * 67) % 16));
@@ -285,17 +153,17 @@ fn world_props_fx(
                         project(cam, view, [fx, Fixed::from_int(2), fz]),
                         project(cam, view, [fx, flicker, fz]),
                     ) {
-                        p.line(fb, ft, Color::rgba(255, 118, 32, 225), Fixed::from_int(4));
-                        p.line(fb, ft, Color::rgba(255, 232, 108, 235), Fixed::from_int(2));
+                        p.line(fb, ft, Color::rgba(255, 118, 32, 210), Fixed::from_int(4));
+                        p.line(fb, ft, Color::rgba(255, 232, 108, 225), Fixed::from_int(2));
                     }
                 }
             }
             SurfaceKind::SteamMist => {
-                // Billowing translucent vapor puffs floating upward along world +Y.
-                for k in 0..5i32 {
-                    let a = Fixed::from_int((seed + k * 72 + anim_deg / 3) % 360);
-                    let d = fixed(patch.radius) * Fixed::from_ratio(28 + (k * 13) % 42, 100);
-                    let lift = Fixed::from_int(8 + ((anim_deg / 4 + k * 19) % 24));
+                // Soft translucent vapor wisps drifting gently upward along world +Y.
+                for k in 0..4i32 {
+                    let a = Fixed::from_int((seed + k * 90 + anim_deg / 3) % 360);
+                    let d = fixed(patch.radius) * Fixed::from_ratio(26 + (k * 13) % 40, 100);
+                    let lift = Fixed::from_int(8 + ((anim_deg / 4 + k * 19) % 22));
                     if let Some(sp) = project(
                         cam,
                         view,
@@ -305,18 +173,19 @@ fn world_props_fx(
                             base[2] + Fixed::sin_deg(a) * d,
                         ],
                     ) {
-                        let pr = (rx * Fixed::from_ratio(30, 100)).max(Fixed::from_int(4));
+                        let pr = (rx * Fixed::from_ratio(24, 100))
+                            .clamp(Fixed::from_int(4), Fixed::from_int(28));
                         p.ellipse(
                             sp,
                             pr,
                             (pr * Fixed::from_ratio(72, 100)).max(Fixed::from_int(3)),
-                            Color::rgba(226, 248, 255, 84),
+                            Color::rgba(226, 248, 255, 52),
                         );
                     }
                 }
             }
             SurfaceKind::IcedAmericano => {
-                // Orbiting translucent ice cubes + golden haste spark motes.
+                // Orbiting tiny translucent ice cubes + golden haste spark motes.
                 for k in 0..3i32 {
                     let a = Fixed::from_int((anim_deg + k * 120) % 360);
                     let d = fixed(patch.radius) * Fixed::from_ratio(54, 100);
@@ -329,11 +198,11 @@ fn world_props_fx(
                             base[2] + Fixed::sin_deg(a) * d,
                         ],
                     ) {
-                        let cube = (rx * Fixed::from_ratio(11, 100))
-                            .clamp(Fixed::from_int(3), Fixed::from_int(7));
+                        let cube = (rx * Fixed::from_ratio(9, 100))
+                            .clamp(Fixed::from_int(3), Fixed::from_int(6));
                         p.fill(
                             Rect::new(ic.x - cube, ic.y - cube, cube * 2, cube * 2),
-                            Color::rgba(208, 248, 255, 195),
+                            Color::rgba(208, 248, 255, 175),
                             Fixed::ONE,
                         );
                         p.fill(
@@ -343,20 +212,21 @@ fn world_props_fx(
                                 Fixed::from_int(3),
                                 Fixed::from_int(3),
                             ),
-                            Color::rgba(255, 224, 108, 210),
+                            Color::rgba(255, 224, 108, 195),
                             Fixed::ONE,
                         );
                     }
                 }
             }
+            _ => {}
         }
         if patch.shock_flash > Fixed::ZERO {
             // Jagged cyan 300% Electro-Charge arc across the electrified puddle!
-            let arc_col = Color::rgba(118, 244, 255, 245);
+            let arc_col = Color::rgba(118, 244, 255, 240);
             for k in 0..4i32 {
                 let a0 = Fixed::from_int((anim_deg * 3 + k * 90) % 360);
                 let a1 = a0 + Fixed::from_int(145);
-                let r_e = fixed(patch.radius) * Fixed::from_ratio(86, 100);
+                let r_e = fixed(patch.radius) * Fixed::from_ratio(82, 100);
                 if let (Some(p0), Some(p1)) = (
                     project(
                         cam,
