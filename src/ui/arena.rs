@@ -514,14 +514,16 @@ fn vitals(game: model!(Game)) -> Entity {
                     text: ${ format_args!("{} {}/4", i18n::BLUEPRINT_FRAGS.get(), game.hud().blueprint_frags) },
                     capacity: 16
                 )
-                Text (
-                    style: LABEL,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{} {}/{}", i18n::XP.get(), game.hud().xp, game.hud().xp_next) },
-                    capacity: 32
-                )
+                View (visible: @width { !is_compact(width) }) {
+                    Text (
+                        style: LABEL,
+                        shrink: 0,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ format_args!("{} {}/{}", i18n::XP.get(), game.hud().xp, game.hud().xp_next) },
+                        capacity: 32
+                    )
+                }
             }
             ProgressBar (
                 style: METER_BAR,
@@ -672,7 +674,7 @@ fn boss_meter(game: model!(Game)) -> Entity {
         ) [IgnoreHitTest] {
             View (
                 visible: @width { is_compact(width) },
-                height: Dimension::px(54),
+                height: Dimension::px(82),
                 shrink: 0
             )
             boss_plate (game.clone())
@@ -2207,7 +2209,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: @width { pick(width, 66, 98) },
+            top: @width { pick(width, 56, 98) },
             left: 0,
             width: Dimension::FULL,
             padding: (Dimension::px(HUD_EDGE), Dimension::px(0)),
@@ -2218,7 +2220,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                 && !game.hud().tower_active
                 && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) }
         ) [IgnoreHitTest] {
-            View (width: @width { pick(width, 136, 268) }) {
+            View (width: @width { pick(width, 104, 268) }) {
                 ProgressBar (
                     style: METER_BAR,
                     height: Dimension::px(theme::METER_H_THIN),

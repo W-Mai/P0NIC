@@ -31,6 +31,8 @@ fn main() {
     let mut lang = Lang::Zh;
     let mut frames: u32 = 8;
     let mut scale: u16 = 1;
+    let mut width: u16 = W;
+    let mut height: u16 = H;
     let mut facing: Option<i32> = None;
     let mut crop: Option<u16> = None;
     let mut positional = 0;
@@ -48,6 +50,20 @@ fn main() {
             }
             "--scale" => {
                 scale = args.next().and_then(|v| v.parse().ok()).unwrap_or(1).max(1);
+            }
+            "--width" => {
+                width = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(W)
+                    .max(240);
+            }
+            "--height" => {
+                height = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(H)
+                    .max(240);
             }
             "--facing" => {
                 facing = args.next().and_then(|v| v.parse().ok());
@@ -71,8 +87,8 @@ fn main() {
 
     let last = Rc::new(RefCell::new(Vec::<u8>::new()));
     let sink = Rc::clone(&last);
-    let phys_w = W * scale;
-    let phys_h = H * scale;
+    let phys_w = width * scale;
+    let phys_h = height * scale;
     let surface = FramebufSurface::with_scale(
         phys_w,
         phys_h,
@@ -751,6 +767,272 @@ fn main() {
                 mock::advance_ms(16);
                 app.tick();
                 game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+        }
+        "prod_outage_blackout" => {
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.add_shield(Fixed::from_int(20));
+                g.sim.enemies.clear();
+                let (bx, by) = (Fixed::from_int(860), Fixed::from_int(440));
+                let uid = 9001u32;
+                g.sim.enemies.push(sim::Enemy {
+                    uid,
+                    kind: p0nic::data::EnemyId::ProdOutage,
+                    x: bx,
+                    y: by,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(1400),
+                    max_hp: Fixed::from_int(2400),
+                    radius: Fixed::from_int(48),
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(5),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::from_int(40),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                });
+                g.sim.boss_uid = Some(uid);
+                g.sim.boss_arena.blackout = true;
+                let racks = [
+                    (
+                        Fixed::from_int(600),
+                        Fixed::from_int(480),
+                        Fixed::from_ratio(4, 5),
+                        Fixed::ZERO,
+                    ),
+                    (
+                        Fixed::from_int(980),
+                        Fixed::from_int(380),
+                        Fixed::ZERO,
+                        Fixed::ZERO,
+                    ),
+                    (
+                        Fixed::from_int(740),
+                        Fixed::from_int(640),
+                        Fixed::from_ratio(3, 2),
+                        Fixed::ONE,
+                    ),
+                ];
+                for (i, (rx, ry, timer, aux)) in racks.into_iter().enumerate() {
+                    g.sim.boss_arena.nodes[i] = sim::BossNode {
+                        active: true,
+                        kind: sim::BossNodeKind::ServerRack,
+                        x: rx,
+                        y: ry,
+                        radius: Fixed::from_int(26),
+                        hp: Fixed::from_int(999),
+                        max_hp: Fixed::from_int(999),
+                        timer,
+                        aux,
+                    };
+                }
+                g.sim.player.x = Fixed::from_int(642);
+                g.sim.player.y = Fixed::from_int(504);
+                g.skip_cine();
+            });
+            for step in 0..24 {
+                mock::advance_ms(24);
+                app.tick();
+                if step == 4 {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
+                }
+                game.update(|g| {
+                    g.sim.boss_arena.blackout = true;
+                    g.sim.boss_arena.nodes[0].timer = Fixed::from_ratio(9, 10);
+                });
+            }
+        }
+        "golem_laser_shadows" => {
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.enemies.clear();
+                let (bx, by) = (Fixed::from_int(800), Fixed::from_int(500));
+                let uid = 9002u32;
+                g.sim.enemies.push(sim::Enemy {
+                    uid,
+                    kind: p0nic::data::EnemyId::Golem,
+                    x: bx,
+                    y: by,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(1500),
+                    max_hp: Fixed::from_int(2600),
+                    radius: Fixed::from_int(52),
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(5),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::from_int(55),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                });
+                g.sim.boss_uid = Some(uid);
+                let pillars = [
+                    (bx + Fixed::from_int(155), by + Fixed::from_int(78)),
+                    (bx - Fixed::from_int(165), by + Fixed::from_int(60)),
+                    (bx + Fixed::from_int(20), by - Fixed::from_int(155)),
+                ];
+                for (i, (px, py)) in pillars.into_iter().enumerate() {
+                    g.sim.boss_arena.nodes[i] = sim::BossNode {
+                        active: true,
+                        kind: sim::BossNodeKind::StonePillar,
+                        x: px,
+                        y: py,
+                        radius: Fixed::from_int(34),
+                        hp: Fixed::from_int(999),
+                        max_hp: Fixed::from_int(999),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    };
+                }
+                g.sim.boss_arena.laser = sim::BossLaser {
+                    active: true,
+                    origin_x: bx,
+                    origin_y: by,
+                    angle: Fixed::from_ratio(46, 100),
+                    angular_vel: Fixed::from_ratio(4, 10),
+                    charge_timer: Fixed::ZERO,
+                    active_timer: Fixed::from_int(5),
+                    length: Fixed::from_int(860),
+                    width: Fixed::from_int(22),
+                    tick_cd: Fixed::from_int(5),
+                };
+                g.sim.player.x = bx - Fixed::from_int(235);
+                g.sim.player.y = by + Fixed::from_int(92);
+                g.skip_cine();
+            });
+            for step in 0..20 {
+                mock::advance_ms(20);
+                app.tick();
+                if step == 4 {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
+                }
+                game.update(|g| {
+                    g.sim.boss_arena.laser.active = true;
+                    g.sim.boss_arena.laser.charge_timer = Fixed::ZERO;
+                    g.sim.boss_arena.laser.active_timer = Fixed::from_int(5);
+                    g.sim.boss_arena.laser.angle = Fixed::from_ratio(46, 100);
+                });
+            }
+        }
+        "shop_refactor_bench" => {
+            enter_arena(&game);
+            advance_to_phase(&mut app, &game, Phase::LevelUp);
+            game.choose_upgrade(0);
+            game.update(|g| {
+                g.sim.player.materials = 180;
+                g.sim.debt.pct = 65;
+                g.sim.items.push(sim::ItemInst {
+                    def: p0nic::data::ItemId::CatOkr,
+                    tier: 1,
+                });
+                g.sim.items.push(sim::ItemInst {
+                    def: p0nic::data::ItemId::CatWeeklyReport,
+                    tier: 1,
+                });
+                g.sim.items.push(sim::ItemInst {
+                    def: p0nic::data::ItemId::CatStandup,
+                    tier: 1,
+                });
+                g.sim.items.push(sim::ItemInst {
+                    def: p0nic::data::ItemId::Overclock,
+                    tier: 2,
+                });
+            });
+            game.buy_clearance_box();
+            for _ in 0..16 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "mobile_boss_hud" => {
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.player.max_hp = Fixed::from_int(120);
+                g.sim.player.hp = Fixed::from_int(96);
+                g.sim.add_shield(Fixed::from_int(20));
+                g.sim.debt.pct = 55;
+                g.sim.enemies.clear();
+                let uid = 9003u32;
+                g.sim.enemies.push(sim::Enemy {
+                    uid,
+                    kind: p0nic::data::EnemyId::TheDeadline,
+                    x: Fixed::from_int(860),
+                    y: Fixed::from_int(480),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(1800),
+                    max_hp: Fixed::from_int(2200),
+                    radius: Fixed::from_int(48),
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(5),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::from_int(62),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                });
+                g.sim.boss_uid = Some(uid);
+                g.skip_cine();
+            });
+            for step in 0..24 {
+                mock::advance_ms(24);
+                app.tick();
+                if step == 4 {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
+                }
             }
         }
         "results_rich" => {
