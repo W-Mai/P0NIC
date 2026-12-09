@@ -1064,9 +1064,37 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
 fn hud_bottom(game: model!(Game)) -> Entity {
     ui! {
         Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::FlexEnd, shrink: 0) {
-            Row (column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) }, align: AlignItems::FlexEnd) [IgnoreHitTest] {
+            Row (column_gap: @width { pick(width, theme::GAP_XS, 0) }, align: AlignItems::Center) [IgnoreHitTest] {
                 walk ${ 0..6usize } with slot by slot {
-                    weapon_slot (game.clone(), slot)
+                    weapon_ring_node (game.clone(), slot)
+                }
+                // Closed-loop 6-Ring badge right at the end of the circuit strip.
+                View (
+                    visible: @width { !is_compact(width) },
+                    padding: Padding {
+                        top: Dimension::px(0),
+                        right: Dimension::px(0),
+                        bottom: Dimension::px(0),
+                        left: Dimension::px(4),
+                    }
+                ) [IgnoreHitTest] {
+                    View (
+                        visible: ${ game.hud().ring_closed_loop },
+                        padding: (Dimension::px(6), Dimension::px(3)),
+                        border_radius: theme::RADIUS_CHIP,
+                        border_width: 1,
+                        border_color: theme::COIN,
+                        bg_color: theme::CARD_SELECTED,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [IgnoreHitTest] {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ HUD_CLOSED_LOOP }
+                        )
+                    }
                 }
             }
             View (grow: 1) [IgnoreHitTest]
@@ -1241,16 +1269,94 @@ fn camera_toggle(game: model!(Game)) -> Entity {
     }
 }
 
+const HUD_CLOSED_LOOP: Phrase = Phrase::new("LOOP -15%", "闭环 -15%");
+
+#[compose]
+fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        Row (
+            visible: ${ game.ring_slots()[slot].kind != RingSlotKind::Empty },
+            align: AlignItems::Center,
+            gap: 0
+        ) [IgnoreHitTest] {
+            weapon_slot (game.clone(), slot)
+            // Live neon circuit connector bridge between adjacent occupied slots.
+            View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+                Row (
+                    visible: ${
+                        slot < 5 && game.ring_slots()[slot + 1].kind != RingSlotKind::Empty
+                    },
+                    width: Dimension::px(8),
+                    height: Dimension::px(12),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center,
+                    gap: 0
+                ) [IgnoreHitTest] {
+                    View (
+                        width: Dimension::px(2),
+                        height: Dimension::px(2),
+                        bg_color: ${
+                            let s = game.ring_slots()[slot];
+                            if s.pulsed {
+                                theme::COIN
+                            } else if s.linked_next {
+                                theme::METER_SHIELD
+                            } else {
+                                theme::EDGE_SOFT
+                            }
+                        }
+                    )
+                    View (
+                        width: Dimension::px(4),
+                        height: Dimension::px(4),
+                        border_radius: 2,
+                        bg_color: ${
+                            let s = game.ring_slots()[slot];
+                            if s.pulsed {
+                                theme::COIN
+                            } else if s.linked_next {
+                                theme::METER_SHIELD
+                            } else {
+                                theme::EDGE_SOFT
+                            }
+                        }
+                    )
+                    View (
+                        width: Dimension::px(2),
+                        height: Dimension::px(2),
+                        bg_color: ${
+                            let s = game.ring_slots()[slot];
+                            if s.pulsed {
+                                theme::COIN
+                            } else if s.linked_next {
+                                theme::METER_SHIELD
+                            } else {
+                                theme::EDGE_SOFT
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
 #[compose]
 fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
-            width: @width { pick(width, 46, 106) },
+            width: @width { pick(width, 46, 105) },
             gap: theme::GAP_XS,
             padding: Padding::px(theme::GAP_XS),
-            visible: ${ game.ring_slots()[slot].kind != RingSlotKind::Empty },
             border_width: 1,
-            border_color: ${ ring_slot_accent(game.ring_slots()[slot]) }
+            border_color: ${
+                let s = game.ring_slots()[slot];
+                if s.pulsed {
+                    theme::COIN
+                } else {
+                    ring_slot_accent(s)
+                }
+            }
         ) [
             Surface { skin: Skin::Slot, accent: ColorToken::Primary },
             IgnoreHitTest,

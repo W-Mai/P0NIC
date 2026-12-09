@@ -7,10 +7,12 @@
 //! the owned chips are fixed-width pills laid out in explicit rows, so nothing
 //! can push the panel wider or taller than planned.
 
+use mirui::core::i18n::Phrase;
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
+use crate::audio;
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
@@ -138,6 +140,89 @@ const PULSE_MS: u32 = 2400;
 /// Glint period: along the panel's top edge, across the next-wave button and
 /// over a locked offer's lock button.
 const GLINT_MS: u32 = 2600;
+const SHOP_TAB_OFFERS: Phrase = Phrase::new("Shop", "货架");
+const SHOP_TAB_RING: Phrase = Phrase::new("6-Ring", "6环电路");
+
+thread_local! {
+    /// Active tab on compact/mobile viewports: `0` = Offers, `1` = 6-Ring & Items.
+    static SHOP_COMPACT_TAB: Signal<u8> = Signal::new(0);
+}
+
+fn shop_compact_tab() -> Signal<u8> {
+    SHOP_COMPACT_TAB.with(|s| s.clone())
+}
+
+#[compose]
+fn compact_shop_tabs(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: @width { is_compact(width) },
+            width: Dimension::FULL,
+            gap: theme::GAP_XS,
+            align: AlignItems::Center,
+            justify: JustifyContent::SpaceBetween
+        ) {
+            Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                View (
+                    width: Dimension::px(64),
+                    height: Dimension::px(20),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
+                ] on Tap {
+                    audio::queue_ui(&game, audio::UI_MOVE);
+                    shop_compact_tab().set(0);
+                } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ if shop_compact_tab().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                        text: ${ SHOP_TAB_OFFERS }
+                    )
+                }
+                View (
+                    width: Dimension::px(76),
+                    height: Dimension::px(20),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    InteractionFeedback,
+                ] on Tap {
+                    audio::queue_ui(&game, audio::UI_MOVE);
+                    shop_compact_tab().set(1);
+                } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ if shop_compact_tab().get() == 1 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                        text: ${ SHOP_TAB_RING }
+                    )
+                }
+            }
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if game.hud().debt_pct >= 70 {
+                        ColorToken::Error
+                    } else if game.hud().debt_pct >= 30 {
+                        theme::METER_DEBT
+                    } else {
+                        ColorToken::Secondary
+                    }
+                },
+                text: ${ format_args!("{} {}%", i18n::TECH_DEBT.get(), game.hud().debt_pct) },
+                capacity: 24
+            )
+        }
+    }
+}
 
 #[compose]
 pub fn shop(game: model!(Game)) -> Entity {
@@ -253,54 +338,111 @@ pub fn shop(game: model!(Game)) -> Entity {
                     }
                     purse (game.clone())
                 }
-                Row (
+                compact_shop_tabs (game.clone())
+                // Wide desktop: Offers, 6-Ring Circuit, and Owned Items all visible together.
+                Column (
+                    visible: @width { !is_compact(width) },
                     width: Dimension::FULL,
-                    gap: theme::GAP_SM,
+                    row_gap: theme::GAP_MD,
+                    column_gap: theme::GAP_MD,
                     align: AlignItems::Stretch,
-                    height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
                     container: true
                 ) {
-                    walk ${ 0..4usize } with index by index {
-                        offer_card (game.clone(), index)
+                    Row (
+                        width: Dimension::FULL,
+                        gap: theme::GAP_SM,
+                        align: AlignItems::Stretch,
+                        height: Dimension::px(CARD_H_WIDE),
+                        container: true
+                    ) {
+                        walk ${ 0..4usize } with index by index {
+                            offer_card (game.clone(), index)
+                        }
+                    }
+                    execution_ring_strip (game.clone())
+                    Row (
+                        width: Dimension::FULL,
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Center,
+                        visible: ${ item_count(&game) > 0 }
+                    ) {
+                        Text (
+                            style: SECTION_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::ITEM }
+                        )
+                        Column (
+                            grow: 1,
+                            min_width: 0,
+                            row_gap: theme::GAP_XS,
+                            column_gap: theme::GAP_XS
+                        ) {
+                            item_chip_row (game.clone(), 0, ITEMS_PER_ROW_WIDE, false)
+                            item_chip_row (game.clone(), ITEMS_PER_ROW_WIDE, ITEMS_WIDE, true)
+                        }
+                        Text (
+                            style: SECTION_LABEL,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::SELL }
+                        )
                     }
                 }
-                execution_ring_strip (game.clone())
-                Row (
+                // Compact/Mobile: clean dual-tab split (Tab 0 = Offers, Tab 1 = 6-Ring + Items).
+                Column (
+                    visible: @width { is_compact(width) },
                     width: Dimension::FULL,
-                    gap: theme::GAP_XS,
-                    align: AlignItems::Center,
-                    visible: ${ item_count(&game) > 0 }
+                    row_gap: theme::GAP_XS,
+                    column_gap: theme::GAP_XS,
+                    align: AlignItems::Stretch,
+                    container: true
                 ) {
-                    Text (
-                        style: SECTION_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::ITEM }
-                    )
-                    Column (
-                        grow: 1,
-                        min_width: 0,
-                        row_gap: theme::GAP_XS,
-                        column_gap: theme::GAP_XS,
-                        visible: @width { !is_compact(width) }
+                    Row (
+                        visible: ${ shop_compact_tab().get() == 0 },
+                        width: Dimension::FULL,
+                        gap: theme::GAP_SM,
+                        align: AlignItems::Stretch,
+                        height: Dimension::px(CARD_H_COMPACT),
+                        container: true
                     ) {
-                        item_chip_row (game.clone(), 0, ITEMS_PER_ROW_WIDE, false)
-                        item_chip_row (game.clone(), ITEMS_PER_ROW_WIDE, ITEMS_WIDE, true)
+                        walk ${ 0..4usize } with index by index {
+                            offer_card (game.clone(), index)
+                        }
                     }
                     Column (
-                        grow: 1,
-                        min_width: 0,
+                        visible: ${ shop_compact_tab().get() == 1 },
+                        width: Dimension::FULL,
                         row_gap: theme::GAP_XS,
                         column_gap: theme::GAP_XS,
-                        visible: @width { is_compact(width) }
+                        align: AlignItems::Stretch
                     ) {
-                        item_chip_row (game.clone(), 0, ITEMS_PER_ROW_COMPACT, false)
-                        item_chip_row (game.clone(), ITEMS_PER_ROW_COMPACT, ITEMS_COMPACT, true)
+                        execution_ring_strip (game.clone())
+                        Row (
+                            width: Dimension::FULL,
+                            gap: theme::GAP_XS,
+                            align: AlignItems::Center,
+                            visible: ${ item_count(&game) > 0 }
+                        ) {
+                            Text (
+                                style: SECTION_LABEL,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::ITEM }
+                            )
+                            Column (
+                                grow: 1,
+                                min_width: 0,
+                                row_gap: theme::GAP_XS,
+                                column_gap: theme::GAP_XS
+                            ) {
+                                item_chip_row (game.clone(), 0, ITEMS_PER_ROW_COMPACT, false)
+                                item_chip_row (game.clone(), ITEMS_PER_ROW_COMPACT, ITEMS_COMPACT, true)
+                            }
+                            Text (
+                                style: SECTION_LABEL,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::SELL }
+                            )
+                        }
                     }
-                    Text (
-                        style: SECTION_LABEL,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ i18n::SELL }
-                    )
                 }
                 // Classic Arena Next-Wave Route Fork selector (3 corporate work-order cards).
                 route_fork_strip (game.clone())

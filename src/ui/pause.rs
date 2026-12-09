@@ -13,6 +13,7 @@ use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{Game, Screen};
 use crate::theme;
+use crate::ui::circuit::execution_ring_strip;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::settings::settings_ui;
 use crate::ui::surface::{Skin, Surface};
@@ -44,7 +45,7 @@ pub fn pause(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(380)) },
+                width: @width { pick(width, Dimension::FULL, Dimension::px(800)) },
                 padding: @width { pad(width, 8, 22) },
                 row_gap: @width { gap(width, 4, 12) },
                 column_gap: @width { gap(width, 4, 12) },
@@ -150,6 +151,21 @@ pub fn pause(game: model!(Game)) -> Entity {
                     )
                 }
                 language_switch (game.clone())
+                // Desktop interactive 6-Ring Execution Circuit inspector & swapper
+                // directly inside Pause so players can tune their ring mid-run.
+                View (
+                    visible: @width { !is_compact(width) },
+                    width: Dimension::FULL,
+                    height: Dimension::px(1),
+                    bg_color: theme::EDGE_SOFT
+                )
+                Column (
+                    visible: @width { !is_compact(width) },
+                    width: Dimension::FULL,
+                    align: AlignItems::Stretch
+                ) {
+                    execution_ring_strip (game.clone())
+                }
                 View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
                     Row (
                         gap: theme::GAP_XS,

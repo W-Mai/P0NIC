@@ -58,6 +58,9 @@ fn slot_occupied(slot: RingSlotView) -> bool {
 }
 
 fn selected_can_sell(game: &GameHandle) -> bool {
+    if game.hud().phase != crate::sim::Phase::Shop {
+        return false;
+    }
     let Some(sel) = game.selected_ring_slot() else {
         return false;
     };
@@ -82,7 +85,7 @@ fn selected_slot_occupied(game: &GameHandle) -> bool {
 }
 
 fn selected_can_unsafe_cast(game: &GameHandle) -> bool {
-    if game.hud().debt_pct >= 100 {
+    if game.hud().phase != crate::sim::Phase::Shop || game.hud().debt_pct >= 100 {
         return false;
     }
     let Some(sel) = game.selected_ring_slot() else {
