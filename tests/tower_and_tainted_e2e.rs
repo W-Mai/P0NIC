@@ -34,7 +34,9 @@ fn pickup_offer(sim: &mut Sim, kind: OfferKind) {
 fn steer_toward(px: Fixed, py: Fixed, tx: Fixed, ty: Fixed) -> MoveInput {
     let dx = tx - px;
     let dy = ty - py;
-    let d = (dx * dx + dy * dy).sqrt();
+    let bx = i64::from(dx.to_bits());
+    let by = i64::from(dy.to_bits());
+    let d = Fixed::from_bits(((bx * bx + by * by) as u64).isqrt().min(i32::MAX as u64) as i32);
     if d <= Fixed::from_int(6) {
         zero_input()
     } else {
@@ -113,8 +115,21 @@ fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
             orbit_tick += 1;
             let (cx, cy) = sim.tower.rooms[usize::from(ri)].center_world();
             let ang = Fixed::from_int(orbit_tick) / Fixed::from_int(30);
-            let gx = cx + Fixed::cos_rad(ang) * Fixed::from_int(90);
-            let gy = cy + Fixed::sin_rad(ang) * Fixed::from_int(60);
+            // If we have a live enemy far from center (e.g. Shooter in a tall room corner),
+            // bias our orbit anchor toward it so melee heroes close distance reliably.
+            let (ax, ay) = sim
+                .enemies
+                .iter()
+                .filter(|e| e.alive)
+                .min_by_key(|e| {
+                    let dx = (e.x - sim.player.x).to_int().abs();
+                    let dy = (e.y - sim.player.y).to_int().abs();
+                    dx + dy
+                })
+                .map(|e| ((cx + e.x) * Fixed::HALF, (cy + e.y) * Fixed::HALF))
+                .unwrap_or((cx, cy));
+            let gx = ax + Fixed::cos_rad(ang) * Fixed::from_int(80);
+            let gy = ay + Fixed::sin_rad(ang) * Fixed::from_int(55);
             if step % 150 == 0 {
                 let _ = sim.trigger_dash(steer_toward(sim.player.x, sim.player.y, gx, gy));
             }
@@ -156,9 +171,101 @@ fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
     );
 }
 
+/// Find a walkable tile BFS path from the player's current tile to the target
+/// world point `(tx, ty)` and walk each waypoint cleanly through open doorways
+/// across ANY of the 6 Tower architectural layouts (handling combat & level-ups).
+fn walk_room_path_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx: &str) {
+    use p0nic::sim::tower::{TOWER_CELLS, TOWER_COLS, TOWER_ROWS};
+    let (sc, sr) = TowerState::world_to_tile(sim.player.x, sim.player.y);
+    let (gc, gr) = TowerState::world_to_tile(tx, ty);
+    let start = sr * TOWER_COLS + sc;
+    let goal = gr * TOWER_COLS + gc;
+    let mut prev = [u16::MAX; TOWER_CELLS];
+    let mut queue = std::collections::VecDeque::new();
+    prev[start] = start as u16;
+    queue.push_back(start);
+    while let Some(cur) = queue.pop_front() {
+        if cur == goal {
+            break;
+        }
+        let c = cur % TOWER_COLS;
+        let r = cur / TOWER_COLS;
+        let neigh = [
+            (c.wrapping_sub(1), r),
+            (c + 1, r),
+            (c, r.wrapping_sub(1)),
+            (c, r + 1),
+        ];
+        for (nc, nr) in neigh {
+            if nc >= TOWER_COLS || nr >= TOWER_ROWS {
+                continue;
+            }
+            let ni = nr * TOWER_COLS + nc;
+            if prev[ni] != u16::MAX {
+                continue;
+            }
+            if sim.tower.tile(nc, nr).walkable() {
+                prev[ni] = cur as u16;
+                queue.push_back(ni);
+            }
+        }
+    }
+    if prev[goal] == u16::MAX {
+        walk_and_fight_to(sim, tx, ty, max_steps, ctx);
+        return;
+    }
+    let mut tiles = Vec::new();
+    let mut cur = goal;
+    while cur != start {
+        tiles.push(cur);
+        cur = usize::from(prev[cur]);
+    }
+    tiles.reverse();
+    // Compress straight runs into corner waypoints so the player steers cleanly through doors.
+    let mut waypoints = Vec::new();
+    for (idx, &ti) in tiles.iter().enumerate() {
+        let is_last = idx + 1 == tiles.len();
+        let turn = if idx > 0 && !is_last {
+            let p = tiles[idx - 1];
+            let n = tiles[idx + 1];
+            let dx1 = (ti % TOWER_COLS) as i32 - (p % TOWER_COLS) as i32;
+            let dy1 = (ti / TOWER_COLS) as i32 - (p / TOWER_COLS) as i32;
+            let dx2 = (n % TOWER_COLS) as i32 - (ti % TOWER_COLS) as i32;
+            let dy2 = (n / TOWER_COLS) as i32 - (ti / TOWER_COLS) as i32;
+            dx1 != dx2 || dy1 != dy2
+        } else {
+            false
+        };
+        if turn || is_last {
+            let c = (ti % TOWER_COLS) as i32;
+            let r = (ti / TOWER_COLS) as i32;
+            waypoints.push((
+                Fixed::from_int(c * TOWER_TILE + TOWER_TILE / 2),
+                Fixed::from_int(r * TOWER_TILE + TOWER_TILE / 2),
+            ));
+        }
+    }
+    for (wx, wy) in waypoints {
+        walk_and_fight_to(sim, wx, wy, max_steps, ctx);
+    }
+    walk_and_fight_to(sim, tx, ty, max_steps, ctx);
+}
+
+fn find_first_tile(sim: &Sim, kind: TileKind) -> Option<(usize, usize)> {
+    use p0nic::sim::tower::{TOWER_COLS, TOWER_ROWS};
+    for r in 0..TOWER_ROWS {
+        for c in 0..TOWER_COLS {
+            if sim.tower.tile(c, r) == kind {
+                return Some((c, r));
+            }
+        }
+    }
+    None
+}
+
 #[test]
 fn tower_full_ascent_1f_to_404_zero_softlocks() {
-    // Test 3 seeds covering both mirror_x = false and mirror_x = true!
+    // Test 3 seeds covering multiple floor templates + both mirror_x variants!
     for &seed in &[1u64, 2, 7] {
         let mut sim = Sim::new_with_mode(
             RunConfig {
@@ -177,7 +284,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
 
         for floor in 1u8..=4 {
             assert_eq!(sim.tower.floor, floor);
-            let ctx = format!("seed={seed} floor={floor}");
+            let ctx = format!("seed={seed} floor={floor} layout={}", sim.tower.layout_id);
 
             // 1. Test Atrium Workbench (opens Shop once with fresh offers; reopening keeps offers).
             let sk = sim
@@ -187,7 +294,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
                 .copied()
                 .find(|p| p.active && p.kind == PropKind::Shopkeeper)
                 .expect("atrium shopkeeper");
-            walk_and_fight_to(&mut sim, sk.x, sk.y + Fixed::from_int(40), 600, &ctx);
+            walk_room_path_to(&mut sim, sk.x, sk.y + Fixed::from_int(40), 600, &ctx);
             assert!(sim.near_shop_workbench(), "{ctx}: should detect workbench");
             assert!(sim.open_tower_workbench(), "{ctx}: workbench should open");
             assert_eq!(sim.phase, Phase::Shop);
@@ -204,16 +311,19 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
 
             // 2. Test all 3 Vault Laser Gate paths across floors + Chmod777!
             let (ax, ay) = sim.tower.rooms[0].center_world();
-            walk_and_fight_to(&mut sim, ax, ay - Fixed::from_int(175), 600, &ctx);
+            let (vc, vr) = find_first_tile(&sim, TileKind::DoorVault).expect("vault door");
+            let vtx = Fixed::from_int(vc as i32 * TOWER_TILE + TOWER_TILE / 2);
+            let vty = Fixed::from_int((vr as i32 + 2) * TOWER_TILE + TOWER_TILE / 2);
+            walk_room_path_to(&mut sim, vtx, vty, 800, &ctx);
             assert!(sim.near_vault_door(), "{ctx}: near vault door");
             match floor {
                 1 => assert!(sim.open_vault_pay(), "{ctx}: Path A pay"),
                 2 => assert!(sim.open_vault_debt(), "{ctx}: Path B debt"),
                 3 => {
-                    let (vx, vy) = (ax, Fixed::from_int(8 * TOWER_TILE + 40));
+                    let blast_y = Fixed::from_int(vr as i32 * TOWER_TILE + TOWER_TILE / 2);
                     assert!(sim.damage_tower_wall(
-                        vx,
-                        vy,
+                        vtx,
+                        blast_y,
                         Fixed::from_int(80),
                         Fixed::from_int(120),
                         true
@@ -252,21 +362,48 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
                 }
             }
             let (vx, vy) = sim.tower.rooms[1].center_world();
-            walk_and_fight_to(&mut sim, vx, vy, 800, &ctx);
-            walk_and_fight_to(&mut sim, ax, ay, 800, &ctx);
+            walk_room_path_to(&mut sim, vx, vy, 800, &ctx);
+            walk_room_path_to(&mut sim, ax, ay, 800, &ctx);
 
-            // 3. Walk into Meeting room -> fight -> breach WallCracked using DEFAULT AUTO-AIM -> Secret Room!
-            let (mx, my) = sim.tower.rooms[3].center_world();
-            walk_and_fight_to(&mut sim, mx, my, 2400, &ctx);
-            assert!(sim.tower.rooms[3].cleared, "{ctx}: Meeting must clear");
+            // 3. Walk into secret host room -> fight -> breach WallCracked via Auto-Aim -> Secret!
+            let host_idx = usize::from(sim.tower.secret_host_room);
+            let (hx, hy) = sim.tower.rooms[host_idx].center_world();
+            walk_room_path_to(&mut sim, hx, hy, 2800, &ctx);
+            assert!(
+                sim.tower.rooms[host_idx].cleared,
+                "{ctx}: secret host must clear"
+            );
 
             let (sx, sy) = sim.tower.rooms[4].center_world();
-            let approach_x = if sx > mx {
-                mx + Fixed::from_int(220)
-            } else {
-                mx - Fixed::from_int(220)
-            };
-            walk_and_fight_to(&mut sim, approach_x, sy, 800, &ctx);
+            // Stand inside the host room right next to the shared cracked wall tile.
+            let host_room = sim.tower.rooms[host_idx];
+            let mut stand_pt = (hx, hy);
+            'find_stand: for r in
+                usize::from(host_room.y0 + 1)..usize::from(host_room.y0 + host_room.h - 1)
+            {
+                for c in usize::from(host_room.x0 + 1)..usize::from(host_room.x0 + host_room.w - 1)
+                {
+                    if !sim.tower.tile(c, r).walkable() {
+                        continue;
+                    }
+                    let adj_cracked = [
+                        (c.wrapping_sub(1), r),
+                        (c + 1, r),
+                        (c, r.wrapping_sub(1)),
+                        (c, r + 1),
+                    ]
+                    .iter()
+                    .any(|&(nc, nr)| sim.tower.tile(nc, nr) == TileKind::WallCracked);
+                    if adj_cracked {
+                        stand_pt = (
+                            Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2),
+                            Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2),
+                        );
+                        break 'find_stand;
+                    }
+                }
+            }
+            walk_room_path_to(&mut sim, stand_pt.0, stand_pt.1, 1000, &ctx);
             for _ in 0..480 {
                 sim.step(FIXED_DT, zero_input());
                 sim.drain_events().for_each(|_| {});
@@ -278,24 +415,24 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
                 sim.tower.secret_breached,
                 "{ctx}: default Auto-Aim must naturally breach Cracked Secret Wall!"
             );
-            walk_and_fight_to(&mut sim, sx, sy, 800, &ctx);
+            walk_room_path_to(&mut sim, sx, sy, 1000, &ctx);
             if floor == 3 {
                 let closet_x = sim.tower.rooms[4].center_world().0 + Fixed::from_int(80);
-                walk_and_fight_to(&mut sim, closet_x, sy, 400, &ctx);
+                walk_room_path_to(&mut sim, closet_x, sy, 400, &ctx);
                 assert!(
                     sim.meta.has_tainted(CharacterId::Allrounder),
                     "{ctx}: walking near 3F TaintedCloset unlocks Tainted form"
                 );
             }
-            walk_and_fight_to(&mut sim, ax, ay, 1000, &ctx);
+            walk_room_path_to(&mut sim, ax, ay, 1200, &ctx);
 
             // 4. Walk through Cubicles -> BossHall and defeat Floor Boss!
             let (cx, cy) = sim.tower.rooms[5].center_world();
-            walk_and_fight_to(&mut sim, cx, cy, 2800, &ctx);
+            walk_room_path_to(&mut sim, cx, cy, 2800, &ctx);
             assert!(sim.tower.rooms[5].cleared, "{ctx}: Cubicles must clear");
 
             let (bx, by) = sim.tower.rooms[6].center_world();
-            walk_and_fight_to(&mut sim, bx, by, 5400, &ctx);
+            walk_room_path_to(&mut sim, bx, by, 5400, &ctx);
             assert!(
                 sim.tower.boss_defeated_this_floor,
                 "{ctx}: Floor Boss must be defeated cleanly"
@@ -304,7 +441,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
 
             if floor < 4 {
                 let (ex, ey) = (sim.tower.elevator_x, sim.tower.elevator_y);
-                walk_and_fight_to(&mut sim, ex, ey, 600, &ctx);
+                walk_room_path_to(&mut sim, ex, ey, 600, &ctx);
                 assert!(sim.near_elevator(), "{ctx}: near elevator");
                 assert!(sim.take_tower_elevator(false), "{ctx}: ascend floor");
             }
@@ -317,25 +454,25 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
         assert!(sim.enter_hidden_floor(false));
         assert_eq!(sim.tower.floor, 5);
         let (cx5, cy5) = sim.tower.rooms[5].center_world();
-        walk_and_fight_to(&mut sim, cx5, cy5, 2800, "5F Cubicles");
+        walk_room_path_to(&mut sim, cx5, cy5, 2800, "5F Cubicles");
         let (bx5, by5) = sim.tower.rooms[6].center_world();
-        walk_and_fight_to(&mut sim, bx5, by5, 6400, "5F Nasdaq Boss");
+        walk_room_path_to(&mut sim, bx5, by5, 6400, "5F Nasdaq Boss");
         assert!(sim.tower.boss_defeated_this_floor);
 
         // Also test 404 Undefined Void floor end-to-end!
         sim.enter_tower_floor(6, 0);
         let (cx6, cy6) = sim.tower.rooms[5].center_world();
-        walk_and_fight_to(&mut sim, cx6, cy6, 2800, "404 Cubicles");
+        walk_room_path_to(&mut sim, cx6, cy6, 2800, "404 Cubicles");
         let (bx6, by6) = sim.tower.rooms[6].center_world();
-        walk_and_fight_to(&mut sim, bx6, by6, 6400, "404 Undefined Boss");
+        walk_room_path_to(&mut sim, bx6, by6, 6400, "404 Undefined Boss");
         assert!(sim.tower.void_404_defeated);
 
         // Also test B2 Core Prod Database (floor 7) end-to-end with LegacyMonolith!
         sim.enter_tower_floor(7, 0);
         let (cx7, cy7) = sim.tower.rooms[5].center_world();
-        walk_and_fight_to(&mut sim, cx7, cy7, 2800, "B2 Cubicles");
+        walk_room_path_to(&mut sim, cx7, cy7, 2800, "B2 Cubicles");
         let (bx7, by7) = sim.tower.rooms[6].center_world();
-        walk_and_fight_to(&mut sim, bx7, by7, 6400, "B2 LegacyMonolith Boss");
+        walk_room_path_to(&mut sim, bx7, by7, 6400, "B2 LegacyMonolith Boss");
         assert!(sim.tower.prod_b2_defeated);
         assert!(sim.take_tower_elevator(false));
         assert_eq!(sim.phase, Phase::Victory);
@@ -367,12 +504,12 @@ fn all_five_tainted_heroes_playable_in_tower_without_softlocks() {
         let ctx = format!("tainted={ch:?}");
 
         let (px, py) = sim.tower.rooms[2].center_world();
-        walk_and_fight_to(&mut sim, px, py, 3200, &ctx);
+        walk_room_path_to(&mut sim, px, py, 3200, &ctx);
         assert!(sim.tower.rooms[2].cleared, "{ctx}: Pantry must clear");
 
         if ch == CharacterId::Engineer {
             let (ax, ay) = sim.tower.rooms[0].center_world();
-            walk_and_fight_to(&mut sim, ax, ay, 800, &ctx);
+            walk_room_path_to(&mut sim, ax, ay, 800, &ctx);
             sim.add_tech_debt(100, false);
             assert_eq!(sim.debt.pct, 100);
             for _ in 0..300 {
@@ -421,10 +558,15 @@ fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
         "GitRevertHourglass must never teleport player out of a locked combat room!"
     );
 
-    // 2. MilkFrog Laugh push & Boss Palm pull in Tower BossHall (y > 1600) MUST NOT
-    //    clamp player back into Classic ARENA_W x ARENA_H!
+    // 2. MilkFrog Laugh push & Boss Palm pull in Tower BossHall (outside Classic 1600x1000)
+    //    MUST NOT clamp player back into Classic ARENA_W x ARENA_H!
     let (bx, by) = sim.tower.rooms[6].center_world();
-    assert!(by > Fixed::from_int(1600));
+    assert!(
+        bx > Fixed::from_int(1600) || by > Fixed::from_int(1000),
+        "BossHall must sit outside Classic 1600x1000 bounds, got ({},{})",
+        bx.to_int(),
+        by.to_int()
+    );
     sim.enemies.clear();
     sim.tower.active_combat_room = None;
     sim.player.x = bx;
@@ -453,9 +595,13 @@ fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
     });
     sim.step(FIXED_DT, zero_input());
     assert!(
-        sim.player.y > Fixed::from_int(1600),
-        "Tower BossHall hazard knockback must stay in BossHall, got y={}",
-        sim.player.y.to_int()
+        (sim.player.x - bx).abs() < Fixed::from_int(260)
+            && (sim.player.y - by).abs() < Fixed::from_int(260),
+        "Tower BossHall hazard knockback must stay in BossHall, got ({},{}) vs ({},{})",
+        sim.player.x.to_int(),
+        sim.player.y.to_int(),
+        bx.to_int(),
+        by.to_int()
     );
     assert_tower_invariants(&sim, "BossHall hazard knockback");
 
@@ -566,7 +712,48 @@ fn mortal_player_can_clear_tower_1f_combat_room_fairly() {
         RunMode::Tower,
     );
     let (px, py) = sim.tower.rooms[2].center_world();
-    let mut orbit = 0i32;
+    // Walk cleanly through the doorway into Pantry before starting the combat kiting loop.
+    let (p_col, p_row) = {
+        use p0nic::sim::tower::{TOWER_CELLS, TOWER_COLS, TOWER_ROWS};
+        let (sc, sr) = TowerState::world_to_tile(sim.player.x, sim.player.y);
+        let (gc, gr) = TowerState::world_to_tile(px, py);
+        let start = sr * TOWER_COLS + sc;
+        let goal = gr * TOWER_COLS + gc;
+        let mut prev = [u16::MAX; TOWER_CELLS];
+        let mut q = std::collections::VecDeque::new();
+        prev[start] = start as u16;
+        q.push_back(start);
+        while let Some(cur) = q.pop_front() {
+            if cur == goal {
+                break;
+            }
+            let c = cur % TOWER_COLS;
+            let r = cur / TOWER_COLS;
+            for (nc, nr) in [
+                (c.wrapping_sub(1), r),
+                (c + 1, r),
+                (c, r.wrapping_sub(1)),
+                (c, r + 1),
+            ] {
+                if nc < TOWER_COLS && nr < TOWER_ROWS {
+                    let ni = nr * TOWER_COLS + nc;
+                    if prev[ni] == u16::MAX && sim.tower.tile(nc, nr).walkable() {
+                        prev[ni] = cur as u16;
+                        q.push_back(ni);
+                    }
+                }
+            }
+        }
+        let mut path = Vec::new();
+        let mut cur = goal;
+        while cur != start && prev[cur] != u16::MAX {
+            path.push((cur % TOWER_COLS, cur / TOWER_COLS));
+            cur = usize::from(prev[cur]);
+        }
+        path.reverse();
+        (path, 0usize)
+    };
+    let mut wp_idx = p_row;
     for step in 0..3600 {
         if sim.phase == Phase::LevelUp {
             while sim.phase == Phase::LevelUp {
@@ -582,18 +769,36 @@ fn mortal_player_can_clear_tower_1f_combat_room_fairly() {
             sim.player.shield.to_int()
         );
         let input = if sim.tower.active_combat_room.is_some() {
-            orbit += 1;
-            let ang = Fixed::from_int(orbit) / Fixed::from_int(26);
-            let gx = px + Fixed::cos_rad(ang) * Fixed::from_int(170);
-            let gy = py + Fixed::sin_rad(ang) * Fixed::from_int(110);
+            let mv = p0nic::sim::bot_move(&sim);
             if step % 150 == 0 {
-                let _ = sim.trigger_dash(steer_toward(sim.player.x, sim.player.y, gx, gy));
+                let _ = sim.trigger_dash(mv);
             }
-            steer_toward(sim.player.x, sim.player.y, gx, gy)
+            mv
         } else if sim.tower.rooms[2].cleared {
             break;
         } else {
-            steer_toward(sim.player.x, sim.player.y, px, py)
+            while wp_idx < p_col.len() {
+                let (c, r) = p_col[wp_idx];
+                let wx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
+                let wy = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
+                if (sim.player.x - wx).abs() <= Fixed::from_int(24)
+                    && (sim.player.y - wy).abs() <= Fixed::from_int(24)
+                {
+                    wp_idx += 1;
+                } else {
+                    break;
+                }
+            }
+            let (tx, ty) = p_col
+                .get(wp_idx)
+                .map(|&(c, r)| {
+                    (
+                        Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2),
+                        Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2),
+                    )
+                })
+                .unwrap_or((px, py));
+            steer_toward(sim.player.x, sim.player.y, tx, ty)
         };
         sim.step(FIXED_DT, input);
         sim.drain_events().for_each(|_| {});

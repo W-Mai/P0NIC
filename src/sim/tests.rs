@@ -2555,3 +2555,159 @@ fn dimensional_3d_cone_coffee_chain_shredder_and_classic_route_forks() {
         "DoubleTrouble must spawn 2 free T4 pedestals on clearing both bosses"
     );
 }
+
+#[test]
+fn tower_all_six_layouts_and_100_seeds_preserve_topology_invariants() {
+    use super::tower::{
+        RunMode, TOWER_CELLS, TOWER_COLS, TOWER_LAYOUT_COUNT, TOWER_ROWS, TileKind, TowerState,
+    };
+
+    fn bfs_reachable(t: &TowerState) -> [bool; TOWER_CELLS] {
+        let mut seen = [false; TOWER_CELLS];
+        let (sx, sy) = t.rooms[0].center_world();
+        let (sc, sr) = TowerState::world_to_tile(sx, sy);
+        let start = sr * TOWER_COLS + sc;
+        let mut stack = [0usize; TOWER_CELLS];
+        let mut top = 0usize;
+        if t.tile(sc, sr).walkable() {
+            seen[start] = true;
+            stack[top] = start;
+            top += 1;
+        }
+        while top > 0 {
+            top -= 1;
+            let cur = stack[top];
+            let c = cur % TOWER_COLS;
+            let r = cur / TOWER_COLS;
+            for (nc, nr) in [
+                (c.wrapping_sub(1), r),
+                (c + 1, r),
+                (c, r.wrapping_sub(1)),
+                (c, r + 1),
+            ] {
+                if nc >= TOWER_COLS || nr >= TOWER_ROWS {
+                    continue;
+                }
+                let ni = nr * TOWER_COLS + nc;
+                if !seen[ni] && t.tile(nc, nr).walkable() {
+                    seen[ni] = true;
+                    stack[top] = ni;
+                    top += 1;
+                }
+            }
+        }
+        seen
+    }
+
+    // 1. Exhaustively validate every curated layout x horizontal mirror!
+    for layout_id in 0..TOWER_LAYOUT_COUNT as u8 {
+        for mirror_x in [false, true] {
+            let mut t = TowerState::generate_with_layout(1, 0, layout_id, mirror_x);
+            assert_eq!(t.room_count, 7);
+            // Zero overlapping room rectangles & all within 48x32 bounds.
+            for i in 0..7 {
+                let a = t.rooms[i];
+                assert!(usize::from(a.x0 + a.w) <= TOWER_COLS);
+                assert!(usize::from(a.y0 + a.h) <= TOWER_ROWS);
+                for (j, &b) in t.rooms.iter().enumerate().take(7).skip(i + 1) {
+                    let overlap_x = a.x0 < b.x0 + b.w && b.x0 < a.x0 + a.w;
+                    let overlap_y = a.y0 < b.y0 + b.h && b.y0 < a.y0 + a.h;
+                    assert!(
+                        !(overlap_x && overlap_y),
+                        "layout {layout_id} mirror={mirror_x}: rooms {i} and {j} overlap"
+                    );
+                }
+            }
+            let seen_base = bfs_reachable(&t);
+            // Atrium + Pantry + Meeting + Cubicles + BossHall must all be reachable immediately.
+            for ri in [0usize, 2, 3, 5, 6] {
+                let (cx, cy) = t.rooms[ri].center_world();
+                let (c, r) = TowerState::world_to_tile(cx, cy);
+                assert!(
+                    seen_base[r * TOWER_COLS + c],
+                    "layout {layout_id} mirror={mirror_x}: room {ri} unreachable from Atrium"
+                );
+            }
+            // Vault & Secret start sealed.
+            for ri in [1usize, 4] {
+                let (cx, cy) = t.rooms[ri].center_world();
+                let (c, r) = TowerState::world_to_tile(cx, cy);
+                assert!(
+                    !seen_base[r * TOWER_COLS + c],
+                    "layout {layout_id} mirror={mirror_x}: room {ri} must start sealed"
+                );
+            }
+            // Opening DoorVault makes Vault reachable; breaching WallCracked makes Secret reachable.
+            let mut vault_doors = 0;
+            let mut cracked_tiles = 0;
+            for r in 0..TOWER_ROWS {
+                for c in 0..TOWER_COLS {
+                    match t.tile(c, r) {
+                        TileKind::DoorVault => {
+                            vault_doors += 1;
+                            t.set_tile(c, r, TileKind::DoorOpen);
+                        }
+                        TileKind::WallCracked => {
+                            cracked_tiles += 1;
+                            t.set_tile(c, r, TileKind::DoorOpen);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            assert!(
+                vault_doors >= 4,
+                "layout {layout_id}: missing 2x2 DoorVault"
+            );
+            assert!(
+                cracked_tiles >= 4,
+                "layout {layout_id}: missing WallCracked"
+            );
+            let seen_all = bfs_reachable(&t);
+            for ri in [1usize, 4] {
+                let (cx, cy) = t.rooms[ri].center_world();
+                let (c, r) = TowerState::world_to_tile(cx, cy);
+                assert!(
+                    seen_all[r * TOWER_COLS + c],
+                    "layout {layout_id} mirror={mirror_x}: room {ri} unreachable after unlock"
+                );
+            }
+        }
+    }
+
+    // 2. Sweep 100 seeds through real Sim::enter_tower_floor (checking props & consecutive variety).
+    let mut seen_layouts = 0u8;
+    for seed in 1u64..=100 {
+        let mut run_cfg = cfg(WeaponId::Missile);
+        run_cfg.seed = seed;
+        let mut sim = Sim::new_with_mode(run_cfg, RunMode::Tower);
+        let l1 = sim.tower.layout_id;
+        seen_layouts |= 1u8 << l1;
+        // All spawned props and pedestals must land on walkable interior tiles.
+        for p in sim.world_props.props.iter().filter(|p| p.active) {
+            let (c, r) = TowerState::world_to_tile(p.x, p.y);
+            assert!(
+                sim.tower.tile(c, r).walkable(),
+                "seed={seed} layout={l1}: prop {:?} on non-walkable ({c},{r})",
+                p.kind
+            );
+        }
+        for ped in sim.world_props.pedestals.iter().filter(|p| p.active) {
+            let (c, r) = TowerState::world_to_tile(ped.x, ped.y);
+            assert!(
+                sim.tower.tile(c, r).walkable(),
+                "seed={seed} layout={l1}: pedestal on non-walkable ({c},{r})"
+            );
+        }
+        sim.enter_tower_floor(2, 0);
+        assert_ne!(
+            sim.tower.layout_id, l1,
+            "consecutive floors must vary architectural layout"
+        );
+    }
+    assert_eq!(
+        seen_layouts,
+        (1u8 << TOWER_LAYOUT_COUNT) - 1,
+        "100 seeds must exercise all 6 Tower floor blueprints"
+    );
+}

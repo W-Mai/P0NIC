@@ -26,7 +26,7 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
         }
         let dx = px - e.x;
         let dy = py - e.y;
-        let d = (dx * dx + dy * dy).sqrt().max(Fixed::ONE);
+        let d = dist(px, py, e.x, e.y).max(Fixed::ONE);
         if d < nearest {
             nearest = d;
         }
@@ -63,23 +63,50 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
         ax += (Fixed64::from_fixed(bx) - px64) / d64 * Fixed64::from_int(12);
         ay += (Fixed64::from_fixed(by) - py64) / d64 * Fixed64::from_int(12);
     }
-    let m = Fixed64::from_int(180);
+    let (min_x, max_x, min_y, max_y, margin) = if sim.tower.active && sim.tower.room_count > 0 {
+        let ri = usize::from(
+            sim.tower
+                .active_combat_room
+                .unwrap_or(sim.tower.current_room),
+        )
+        .min(usize::from(sim.tower.room_count - 1));
+        let rm = sim.tower.rooms[ri];
+        let tile = super::tower::TOWER_TILE;
+        (
+            Fixed::from_int((i32::from(rm.x0) + 1) * tile),
+            Fixed::from_int((i32::from(rm.x0 + rm.w) - 1) * tile),
+            Fixed::from_int((i32::from(rm.y0) + 1) * tile),
+            Fixed::from_int((i32::from(rm.y0 + rm.h) - 1) * tile),
+            Fixed::from_int(110),
+        )
+    } else {
+        (
+            Fixed::ZERO,
+            ARENA_W,
+            Fixed::ZERO,
+            ARENA_H,
+            Fixed::from_int(180),
+        )
+    };
+    let m = Fixed64::from_fixed(margin);
     let push = Fixed64::from_int(110);
-    if px < Fixed::from_int(180) {
-        ax += (m - px64) / m * push;
+    if px < min_x + margin {
+        ax += (Fixed64::from_fixed(min_x) + m - px64) / m * push;
     }
-    if px > ARENA_W - Fixed::from_int(180) {
-        ax -= (px64 - (Fixed64::from_fixed(ARENA_W) - m)) / m * push;
+    if px > max_x - margin {
+        ax -= (px64 - (Fixed64::from_fixed(max_x) - m)) / m * push;
     }
-    if py < Fixed::from_int(180) {
-        ay += (m - py64) / m * push;
+    if py < min_y + margin {
+        ay += (Fixed64::from_fixed(min_y) + m - py64) / m * push;
     }
-    if py > ARENA_H - Fixed::from_int(180) {
-        ay -= (py64 - (Fixed64::from_fixed(ARENA_H) - m)) / m * push;
+    if py > max_y - margin {
+        ay -= (py64 - (Fixed64::from_fixed(max_y) - m)) / m * push;
     }
     if nearest > reach {
-        ax += (Fixed64::from_fixed(ARENA_W * Fixed::HALF) - px64) / Fixed64::from_int(500);
-        ay += (Fixed64::from_fixed(ARENA_H * Fixed::HALF) - py64) / Fixed64::from_int(500);
+        let cx = (min_x + max_x) * Fixed::HALF;
+        let cy = (min_y + max_y) * Fixed::HALF;
+        ax += (Fixed64::from_fixed(cx) - px64) / Fixed64::from_int(500);
+        ay += (Fixed64::from_fixed(cy) - py64) / Fixed64::from_int(500);
     }
     let len = (ax.mul_wide(ax) + ay.mul_wide(ay)).sqrt();
     if len.is_zero() {

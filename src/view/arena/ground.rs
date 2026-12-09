@@ -539,8 +539,21 @@ fn tower_floor_overlay(
                             );
                         }
                         if tk == TileKind::DoorOpen {
-                            p.fill(tile_rect, Color::rgba(86, 224, 198, 28), Fixed::ZERO);
-                            let trim = Color::rgba(118, 238, 198, 155);
+                            let boss_door = tower
+                                .rooms
+                                .get(6)
+                                .is_some_and(|b| b.active && b.contains_tile(c, r));
+                            let door_wash = if boss_door {
+                                Color::rgba(238, 66, 86, 48)
+                            } else {
+                                Color::rgba(86, 224, 198, 28)
+                            };
+                            let trim = if boss_door {
+                                Color::rgba(255, 96, 118, 195)
+                            } else {
+                                Color::rgba(118, 238, 198, 155)
+                            };
+                            p.fill(tile_rect, door_wash, Fixed::ZERO);
                             // Draw threshold trims only on borders adjacent to solid walls
                             // so multi-tile doorways read as one clean entryway.
                             if r + 1 < TOWER_ROWS && is_solid_wall(c, r + 1) {
@@ -593,7 +606,28 @@ fn tower_floor_overlay(
             } else if tk == TileKind::DoorOpen
                 && let Some(f) = proj_frame
             {
-                let trim = Color::rgba(118, 238, 198, 165);
+                let boss_door = tower
+                    .rooms
+                    .get(6)
+                    .is_some_and(|b| b.active && b.contains_tile(c, r));
+                let trim = if boss_door {
+                    Color::rgba(255, 96, 118, 205)
+                } else {
+                    Color::rgba(118, 238, 198, 165)
+                };
+                if boss_door {
+                    floor::emit_world_quad(
+                        p,
+                        f,
+                        [
+                            [wx0, Fixed::ONE, wz0],
+                            [wx1, Fixed::ONE, wz0],
+                            [wx1, Fixed::ONE, wz1],
+                            [wx0, Fixed::ONE, wz1],
+                        ],
+                        Color::rgba(238, 66, 86, 44),
+                    );
+                }
                 if r + 1 < TOWER_ROWS && is_solid_wall(c, r + 1) {
                     floor::emit_world_segment(
                         p,
@@ -639,26 +673,47 @@ fn tower_floor_overlay(
     }
 
     // 2D Blueprint Under-Floor Secret Conduit Traces: subtle pulsing cyan-violet
-    // power lines running strictly across `CombatMeeting`'s walkable interior floor
-    // straight into the breachable `WallCracked` secret boundary.
+    // power lines running strictly across the secret-host room's walkable floor
+    // straight into the breachable `WallCracked` boundary (supports E/W/N/S).
     if blueprint_2d && !tower.secret_breached && usize::from(tower.room_count) >= 5 {
-        let mtg = tower.rooms[3];
+        let host_idx = usize::from(tower.secret_host_room).min(usize::from(tower.room_count) - 1);
+        let host = tower.rooms[host_idx];
         let sec = tower.rooms[4];
-        if mtg.kind == RoomKind::CombatMeeting && sec.kind == RoomKind::Secret {
-            let secret_east = sec.x0 >= mtg.x0 + mtg.w;
-            let cx = (i32::from(mtg.x0) * 2 + i32::from(mtg.w)) * TOWER_TILE / 2;
-            let cz = (i32::from(mtg.y0) * 2 + i32::from(mtg.h)) * TOWER_TILE / 2;
-            let wall_x = if secret_east {
-                i32::from(mtg.x0 + mtg.w - 1) * TOWER_TILE - 4
-            } else {
-                i32::from(mtg.x0 + 1) * TOWER_TILE + 4
-            };
+        if host.active && sec.active && sec.kind == RoomKind::Secret {
             let phase_q = ((clock_ms / 24) % 100) as i32;
             let pulse_a =
                 (105 + (((clock_ms / 18) % 60) as i32 - 30).abs() * 2).clamp(90, 180) as u8;
             let trace_col = Color::rgba(92, 232, 248, pulse_a);
             let branch_col = Color::rgba(196, 132, 255, pulse_a.saturating_sub(28));
             let node_col = Color::rgba(255, 224, 132, pulse_a);
+            let cx = (i32::from(host.x0) * 2 + i32::from(host.w)) * TOWER_TILE / 2;
+            let cz = (i32::from(host.y0) * 2 + i32::from(host.h)) * TOWER_TILE / 2;
+            let horizontal = sec.x0 >= host.x0 + host.w || host.x0 >= sec.x0 + sec.w;
+            let (wx_end, wz_end, perp_x, perp_z) = if horizontal {
+                let sec_east = sec.x0 >= host.x0 + host.w;
+                let tx = if sec_east {
+                    i32::from(host.x0 + host.w - 1) * TOWER_TILE - 4
+                } else {
+                    i32::from(host.x0 + 1) * TOWER_TILE + 4
+                };
+                let overlap_z = (i32::from(host.y0.max(sec.y0))
+                    + i32::from((host.y0 + host.h).min(sec.y0 + sec.h)))
+                    * TOWER_TILE
+                    / 2;
+                (tx, overlap_z, 0, 1)
+            } else {
+                let sec_south = sec.y0 >= host.y0 + host.h;
+                let tz = if sec_south {
+                    i32::from(host.y0 + host.h - 1) * TOWER_TILE - 4
+                } else {
+                    i32::from(host.y0 + 1) * TOWER_TILE + 4
+                };
+                let overlap_x = (i32::from(host.x0.max(sec.x0))
+                    + i32::from((host.x0 + host.w).min(sec.x0 + sec.w)))
+                    * TOWER_TILE
+                    / 2;
+                (overlap_x, tz, 1, 0)
+            };
 
             let segs = 5i32;
             for i in 0..segs {
@@ -667,18 +722,20 @@ fn tower_floor_overlay(
                 if t1 <= t0 {
                     continue;
                 }
-                let x0 = cx + (wall_x - cx) * t0 / 100;
-                let x1 = cx + (wall_x - cx) * t1 / 100;
+                let x0 = cx + (wx_end - cx) * t0 / 100;
+                let z0 = cz + (wz_end - cz) * t0 / 100;
+                let x1 = cx + (wx_end - cx) * t1 / 100;
+                let z1 = cz + (wz_end - cz) * t1 / 100;
                 if let (Some(a), Some(b)) = (
                     project(
                         cam,
                         view,
-                        [Fixed::from_int(x0), Fixed::ZERO, Fixed::from_int(cz)],
+                        [Fixed::from_int(x0), Fixed::ZERO, Fixed::from_int(z0)],
                     ),
                     project(
                         cam,
                         view,
-                        [Fixed::from_int(x1), Fixed::ZERO, Fixed::from_int(cz)],
+                        [Fixed::from_int(x1), Fixed::ZERO, Fixed::from_int(z1)],
                     ),
                 ) && (a.x >= view.x || b.x >= view.x)
                     && (a.x <= view.x + view.w || b.x <= view.x + view.w)
@@ -688,35 +745,38 @@ fn tower_floor_overlay(
                     p.line(a, b, trace_col, Fixed::from_int(2));
                 }
             }
-            // Two flanking tributary traces inside Meeting's walkable rows feeding the cracked wall.
-            let mid_x = (cx + wall_x) / 2;
-            for dz in [-36i32, 36i32] {
+            // Two flanking tributary traces inside the host room feeding the cracked wall.
+            let mid_x = (cx + wx_end) / 2;
+            let mid_z = (cz + wz_end) / 2;
+            let pull_x = (cx - wx_end).signum() * 14;
+            let pull_z = (cz - wz_end).signum() * 14;
+            for d in [-36i32, 36i32] {
                 if let (Some(a), Some(b), Some(c)) = (
                     project(
                         cam,
                         view,
                         [
-                            Fixed::from_int(mid_x),
+                            Fixed::from_int(mid_x + perp_x * d),
                             Fixed::ZERO,
-                            Fixed::from_int(cz + dz),
+                            Fixed::from_int(mid_z + perp_z * d),
                         ],
                     ),
                     project(
                         cam,
                         view,
                         [
-                            Fixed::from_int(wall_x + if secret_east { -14 } else { 14 }),
+                            Fixed::from_int(wx_end + pull_x + perp_x * d),
                             Fixed::ZERO,
-                            Fixed::from_int(cz + dz),
+                            Fixed::from_int(wz_end + pull_z + perp_z * d),
                         ],
                     ),
                     project(
                         cam,
                         view,
                         [
-                            Fixed::from_int(wall_x),
+                            Fixed::from_int(wx_end + perp_x * (d / 2)),
                             Fixed::ZERO,
-                            Fixed::from_int(cz + dz / 2),
+                            Fixed::from_int(wz_end + perp_z * (d / 2)),
                         ],
                     ),
                 ) {
@@ -733,7 +793,11 @@ fn tower_floor_overlay(
             if let Some(tip) = project(
                 cam,
                 view,
-                [Fixed::from_int(wall_x), Fixed::ZERO, Fixed::from_int(cz)],
+                [
+                    Fixed::from_int(wx_end),
+                    Fixed::ZERO,
+                    Fixed::from_int(wz_end),
+                ],
             ) {
                 let r3 = Fixed::from_int(3);
                 p.fill(
@@ -1068,6 +1132,28 @@ fn tower_floor_overlay(
                                     Color::rgba(255, 214, 118, glow_a),
                                     Fixed::from_int(2),
                                 );
+                                // 3D neon glitch chevron graffiti on south cracked wall face.
+                                let xm = (wx0 + wx1) * Fixed::HALF;
+                                let y_hi = wall_h * Fixed::from_ratio(82, 100);
+                                let y_mid = wall_h * Fixed::from_ratio(66, 100);
+                                let y_lo = wall_h * Fixed::from_ratio(50, 100);
+                                let neon_c = Color::rgba(92, 246, 255, glow_a);
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0 + Fixed::from_int(14), y_hi, wz0],
+                                    [xm, y_mid, wz0],
+                                    neon_c,
+                                    Fixed::from_int(2),
+                                );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx0 + Fixed::from_int(14), y_lo, wz0],
+                                    [xm, y_mid, wz0],
+                                    neon_c,
+                                    Fixed::from_int(2),
+                                );
                             } else {
                                 floor::emit_world_segment(
                                     p,
@@ -1126,6 +1212,28 @@ fn tower_floor_overlay(
                                     [wx1, wall_h, wz1],
                                     Color::rgba(218, 144, 255, glow_a),
                                     Fixed::from_int(3),
+                                );
+                                // 3D neon glitch chevron graffiti on north cracked wall face.
+                                let xm = (wx0 + wx1) * Fixed::HALF;
+                                let y_hi = wall_h * Fixed::from_ratio(82, 100);
+                                let y_mid = wall_h * Fixed::from_ratio(66, 100);
+                                let y_lo = wall_h * Fixed::from_ratio(50, 100);
+                                let neon_c = Color::rgba(92, 246, 255, glow_a);
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx1 - Fixed::from_int(14), y_hi, wz1],
+                                    [xm, y_mid, wz1],
+                                    neon_c,
+                                    Fixed::from_int(2),
+                                );
+                                floor::emit_world_segment(
+                                    p,
+                                    f,
+                                    [wx1 - Fixed::from_int(14), y_lo, wz1],
+                                    [xm, y_mid, wz1],
+                                    neon_c,
+                                    Fixed::from_int(2),
                                 );
                             } else {
                                 floor::emit_world_segment(
@@ -1620,6 +1728,28 @@ fn tower_floor_overlay(
                             pylon_col,
                             Fixed::from_int(3),
                         );
+                        // 3D neon lintel chevron signage above locked Vault Laser Gates.
+                        if is_vault && !tower.vault_unlocked {
+                            let lintel_y = wall_h + Fixed::from_int(8);
+                            let peak_y = wall_h + Fixed::from_int(16);
+                            let sign_col = Color::rgba(255, 224, 96, glow_a);
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx0 + Fixed::from_int(16), lintel_y, zm],
+                                [xm, peak_y, zm],
+                                sign_col,
+                                Fixed::from_int(2),
+                            );
+                            floor::emit_world_segment(
+                                p,
+                                f,
+                                [wx1 - Fixed::from_int(16), lintel_y, zm],
+                                [xm, peak_y, zm],
+                                sign_col,
+                                Fixed::from_int(2),
+                            );
+                        }
                     }
                 }
                 TileKind::Void | TileKind::Floor | TileKind::DoorOpen => {}

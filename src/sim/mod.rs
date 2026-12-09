@@ -1162,11 +1162,14 @@ pub fn xp_for_level(level: u32) -> i32 {
     6 + (level.saturating_sub(1) as i32) * 5
 }
 
-/// Euclidean distance.
+/// Overflow-safe Euclidean distance across the full `3840x2560` Tower map.
+/// Computes `dx^2 + dy^2` in widened `u64` Q16 fixed bits before taking `isqrt`,
+/// so two points 4,600u apart can never overflow Q24.8 `Fixed::MAX`.
 pub(crate) fn dist(x0: Fixed, y0: Fixed, x1: Fixed, y1: Fixed) -> Fixed {
-    let dx = x1 - x0;
-    let dy = y1 - y0;
-    (dx * dx + dy * dy).sqrt()
+    let dx = i64::from(x1.to_bits()) - i64::from(x0.to_bits());
+    let dy = i64::from(y1.to_bits()) - i64::from(y0.to_bits());
+    let sq = (dx * dx + dy * dy) as u64;
+    Fixed::from_bits(sq.isqrt().min(i32::MAX as u64) as i32)
 }
 
 /// Normalize an angle difference into `[-pi, pi]`.

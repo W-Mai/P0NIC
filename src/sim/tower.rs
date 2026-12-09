@@ -18,6 +18,7 @@ pub const TOWER_CELLS: usize = TOWER_COLS * TOWER_ROWS;
 pub const TOWER_W: Fixed = Fixed::from_int(TOWER_COLS as i32 * TOWER_TILE);
 pub const TOWER_H: Fixed = Fixed::from_int(TOWER_ROWS as i32 * TOWER_TILE);
 pub const MAX_ROOMS: usize = 8;
+pub const TOWER_LAYOUT_COUNT: usize = 6;
 
 /// Game mode selector: classic 20-wave arena or seamless Tower of Crunch dungeon.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -160,6 +161,10 @@ pub struct TowerState {
     pub black_market_rift_spawned: bool,
     pub black_market_rift_x: Fixed,
     pub black_market_rift_y: Fixed,
+    /// Selected floor architectural blueprint (`0..TOWER_LAYOUT_COUNT`).
+    pub layout_id: u8,
+    /// Combat room index (`2`, `3`, or `5`) sharing the breachable `WallCracked` with `Secret` (`4`).
+    pub secret_host_room: u8,
 }
 
 impl Default for TowerState {
@@ -197,6 +202,8 @@ impl Default for TowerState {
             black_market_rift_spawned: false,
             black_market_rift_x: Fixed::ZERO,
             black_market_rift_y: Fixed::ZERO,
+            layout_id: 0,
+            secret_host_room: 3,
         }
     }
 }
@@ -233,35 +240,131 @@ impl TowerState {
     }
 
     /// Deterministically generate a tight-knit 7-zone office floor (`48x32`)
-    /// with zero empty corridors, guaranteed glass wall between Atrium & Vault,
-    /// cracked secret wall abutting a combat zone, and 2-tile clear doorways!
+    /// from 6 curated architectural layouts × horizontal mirror (`12` distinct
+    /// silhouettes) with zero empty corridors, guaranteed glass wall between
+    /// Atrium & Vault, cracked secret wall abutting a combat zone, and 2-tile
+    /// clear doorways!
     pub fn generate(floor: u8, lap: u8, seed: u64) -> Self {
+        let mut base_rng = Rng::new(seed ^ (u64::from(lap) << 48) ^ 0x544F_5745_5231);
+        let base_layout = base_rng.below(TOWER_LAYOUT_COUNT as u32) as usize;
+        // Rotate blueprint per floor so consecutive floors inside one run never repeat.
+        let layout_id =
+            ((base_layout + usize::from(floor.saturating_sub(1))) % TOWER_LAYOUT_COUNT) as u8;
+        let mut mirror_rng =
+            Rng::new(seed ^ (u64::from(floor) << 32) ^ (u64::from(lap) << 48) ^ 0x4D49_5252);
+        let mirror_x = mirror_rng.below(2) == 1;
+        Self::generate_with_layout(floor, lap, layout_id, mirror_x)
+    }
+
+    /// Generate a specific Tower floor layout (`layout_id: 0..6`, optional horizontal mirror).
+    pub fn generate_with_layout(floor: u8, lap: u8, layout_id: u8, mirror_x: bool) -> Self {
+        struct FloorBlueprint {
+            rooms: [(RoomKind, u8, u8, u8, u8, u8); 7],
+            doors: &'static [(usize, usize)],
+            secret_host: usize,
+        }
+        // Canonical indices across all 6 templates:
+        // 0: Atrium, 1: Vault, 2: CombatPantry, 3: CombatMeeting,
+        // 4: Secret, 5: CombatCubicles, 6: BossHall.
+        const BLUEPRINTS: [FloorBlueprint; TOWER_LAYOUT_COUNT] = [
+            // 0: Classic Cross — Boss South, Secret East of Meeting.
+            FloorBlueprint {
+                rooms: [
+                    (RoomKind::Atrium, 19, 8, 10, 7, 0),
+                    (RoomKind::Vault, 19, 3, 10, 5, 0),
+                    (RoomKind::CombatPantry, 10, 8, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 29, 8, 9, 7, 2),
+                    (RoomKind::Secret, 38, 9, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 18, 15, 12, 6, 2),
+                    (RoomKind::BossHall, 17, 21, 14, 9, 1),
+                ],
+                doors: &[(0, 2), (0, 3), (0, 5), (5, 6)],
+                secret_host: 3,
+            },
+            // 1: Courtyard Loop — flanking Pantry/Meeting wings converge on panoramic Cubicles.
+            FloorBlueprint {
+                rooms: [
+                    (RoomKind::Atrium, 18, 8, 10, 8, 0),
+                    (RoomKind::Vault, 18, 3, 10, 5, 0),
+                    (RoomKind::CombatPantry, 9, 9, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 28, 9, 9, 7, 2),
+                    (RoomKind::Secret, 3, 10, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 12, 16, 22, 6, 2),
+                    (RoomKind::BossHall, 16, 22, 14, 9, 1),
+                ],
+                doors: &[(0, 2), (0, 3), (2, 5), (3, 5), (5, 6)],
+                secret_host: 2,
+            },
+            // 2: Executive East-West Spine — lateral sweep into Eastern BossHall.
+            FloorBlueprint {
+                rooms: [
+                    (RoomKind::Atrium, 4, 12, 10, 8, 0),
+                    (RoomKind::Vault, 4, 7, 10, 5, 0),
+                    (RoomKind::CombatPantry, 4, 20, 10, 7, 2),
+                    (RoomKind::CombatMeeting, 14, 5, 11, 7, 2),
+                    (RoomKind::Secret, 25, 5, 7, 6, 0),
+                    (RoomKind::CombatCubicles, 14, 12, 11, 8, 2),
+                    (RoomKind::BossHall, 25, 11, 15, 10, 1),
+                ],
+                doors: &[(0, 2), (0, 5), (5, 3), (5, 6)],
+                secret_host: 3,
+            },
+            // 3: Twin Sanctuary Cascade — staggered diagonal climb with Secret off Cubicles.
+            FloorBlueprint {
+                rooms: [
+                    (RoomKind::Atrium, 12, 8, 10, 7, 0),
+                    (RoomKind::Vault, 12, 3, 10, 5, 0),
+                    (RoomKind::CombatPantry, 3, 8, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 22, 8, 10, 7, 2),
+                    (RoomKind::Secret, 10, 16, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 16, 15, 11, 7, 2),
+                    (RoomKind::BossHall, 27, 15, 14, 10, 1),
+                ],
+                doors: &[(0, 2), (0, 3), (0, 5), (3, 5), (5, 6)],
+                secret_host: 5,
+            },
+            // 4: Central Vault Fortress — Vault dead-center wrapped on all 4 sides, BossHall NORTH!
+            FloorBlueprint {
+                rooms: [
+                    (RoomKind::Atrium, 19, 21, 10, 7, 0),
+                    (RoomKind::Vault, 19, 16, 10, 5, 0),
+                    (RoomKind::CombatPantry, 10, 16, 9, 10, 2),
+                    (RoomKind::CombatMeeting, 29, 16, 9, 10, 2),
+                    (RoomKind::Secret, 38, 17, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 12, 10, 24, 6, 2),
+                    (RoomKind::BossHall, 17, 1, 14, 9, 1),
+                ],
+                doors: &[(0, 2), (0, 3), (2, 5), (3, 5), (5, 6)],
+                secret_host: 3,
+            },
+            // 5: Zigzag Skybridge — dramatic S-bend climb with South horizontal Secret wall!
+            FloorBlueprint {
+                rooms: [
+                    (RoomKind::Atrium, 5, 14, 10, 7, 0),
+                    (RoomKind::Vault, 5, 9, 10, 5, 0),
+                    (RoomKind::CombatPantry, 15, 16, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 24, 13, 9, 8, 2),
+                    (RoomKind::Secret, 16, 23, 7, 5, 0),
+                    (RoomKind::CombatCubicles, 20, 6, 13, 7, 2),
+                    (RoomKind::BossHall, 33, 5, 13, 10, 1),
+                ],
+                doors: &[(0, 2), (2, 3), (3, 5), (5, 6)],
+                secret_host: 2,
+            },
+        ];
+
+        let idx = usize::from(layout_id) % TOWER_LAYOUT_COUNT;
+        let bp = &BLUEPRINTS[idx];
         let mut t = Self {
             active: true,
             floor,
             lap,
+            layout_id: idx as u8,
+            secret_host_room: bp.secret_host as u8,
             ..Default::default()
         };
-        let mut rng =
-            Rng::new(seed ^ (u64::from(floor) << 32) ^ (u64::from(lap) << 48) ^ 0x544F_5745_5231);
-        let mirror_x = rng.below(2) == 1;
 
-        // Compact abutting cluster centred inside 48x32:
-        //   Row 3..8:   Vault (19..29, h=5) — shares Glass Wall y=8 with Atrium!
-        //   Row 8..15:  Pantry (10..19) | Atrium (19..29) | Meeting (29..38) | Secret (38..44)
-        //   Row 15..21: Cubicles (18..30)
-        //   Row 21..30: BossHall (17..31)
-        let raw_rooms: [(RoomKind, u8, u8, u8, u8, u8); 7] = [
-            (RoomKind::Atrium, 19, 8, 10, 7, 0),
-            (RoomKind::Vault, 19, 3, 10, 5, 0),
-            (RoomKind::CombatPantry, 10, 8, 9, 7, 2),
-            (RoomKind::CombatMeeting, 29, 8, 9, 7, 2),
-            (RoomKind::Secret, 38, 9, 6, 5, 0),
-            (RoomKind::CombatCubicles, 18, 15, 12, 6, 2),
-            (RoomKind::BossHall, 17, 21, 14, 9, 1),
-        ];
-
-        for (i, &(kind, rx0, ry0, rw, rh, waves)) in raw_rooms.iter().enumerate() {
+        for (i, &(kind, rx0, ry0, rw, rh, waves)) in bp.rooms.iter().enumerate() {
             let x0 = if mirror_x {
                 (TOWER_COLS as u8).saturating_sub(rx0 + rw)
             } else {
@@ -299,46 +402,98 @@ impl TowerState {
         }
         t.room_count = 7;
 
-        let map_x = |c: usize| -> usize { if mirror_x { TOWER_COLS - 1 - c } else { c } };
+        // 1. Glass wall between Vault (1) & Atrium (0) + centered 2-tile DoorVault.
+        t.carve_vault_glass_edge(0, 1);
 
-        // 1. Glass wall between Vault (row 7) & Atrium (row 8) + centered 2-tile DoorVault!
-        for c in 20..28 {
-            let mc = map_x(c);
-            t.set_tile(mc, 7, TileKind::WallGlass);
-            t.set_tile(mc, 8, TileKind::WallGlass);
-        }
-        for c in 23..=24 {
-            let mc = map_x(c);
-            t.set_tile(mc, 7, TileKind::DoorVault);
-            t.set_tile(mc, 8, TileKind::DoorVault);
+        // 2. Wide open doorways between abutting rooms.
+        for &(a, b) in bp.doors {
+            t.carve_shared_edge(a, b, TileKind::DoorOpen, 2);
         }
 
-        // 2. Wide 2-tile open doorways between Atrium <-> Pantry, Atrium <-> Meeting, Atrium <-> Cubicles, Cubicles <-> BossHall.
-        for r in 10..=12 {
-            t.set_tile(map_x(18), r, TileKind::DoorOpen);
-            t.set_tile(map_x(19), r, TileKind::DoorOpen);
-            t.set_tile(map_x(28), r, TileKind::DoorOpen);
-            t.set_tile(map_x(29), r, TileKind::DoorOpen);
-        }
-        for c in 23..=24 {
-            let mc = map_x(c);
-            t.set_tile(mc, 14, TileKind::DoorOpen);
-            t.set_tile(mc, 15, TileKind::DoorOpen);
-            t.set_tile(mc, 20, TileKind::DoorOpen);
-            t.set_tile(mc, 21, TileKind::DoorOpen);
-        }
+        // 3. Cracked Secret Wall between host combat room and Secret Room (4).
+        t.carve_shared_edge(bp.secret_host, 4, TileKind::WallCracked, 3);
 
-        // 3. Cracked Secret Wall between Meeting (col 37) and Secret Room (col 38)!
-        for r in 10..=12 {
-            t.set_tile(map_x(37), r, TileKind::WallCracked);
-            t.set_tile(map_x(38), r, TileKind::WallCracked);
-        }
-
-        // Ensure Atrium + Vault floor tiles on either side of doors are walkable.
+        // Elevator spawns at BossHall center.
         let (ex, ey) = t.rooms[6].center_world();
         t.elevator_x = ex;
         t.elevator_y = ey;
         t
+    }
+
+    /// Carve a transparent `WallGlass` partition + centered 2-tile `DoorVault`
+    /// along the shared horizontal edge between Atrium (`a`) and Vault (`b`).
+    fn carve_vault_glass_edge(&mut self, a: usize, b: usize) {
+        let ra = self.rooms[a];
+        let rb = self.rooms[b];
+        let (top, bot) = if rb.y0 + rb.h == ra.y0 {
+            (rb, ra)
+        } else if ra.y0 + ra.h == rb.y0 {
+            (ra, rb)
+        } else {
+            return;
+        };
+        let r0 = usize::from(top.y0 + top.h - 1);
+        let r1 = usize::from(bot.y0);
+        let c_lo = usize::from(top.x0.max(bot.x0)) + 1;
+        let c_hi = usize::from((top.x0 + top.w).min(bot.x0 + bot.w)).saturating_sub(2);
+        if c_lo > c_hi {
+            return;
+        }
+        for c in c_lo..=c_hi {
+            self.set_tile(c, r0, TileKind::WallGlass);
+            self.set_tile(c, r1, TileKind::WallGlass);
+        }
+        let mid = (c_lo + c_hi) / 2;
+        for c in mid..=(mid + 1).min(c_hi) {
+            self.set_tile(c, r0, TileKind::DoorVault);
+            self.set_tile(c, r1, TileKind::DoorVault);
+        }
+    }
+
+    /// Carve a centered `span`-tile opening of `kind` across the shared 2-tile
+    /// abutting boundary between room `a` and room `b` (vertical or horizontal).
+    fn carve_shared_edge(&mut self, a: usize, b: usize, kind: TileKind, span: usize) {
+        let ra = self.rooms[a];
+        let rb = self.rooms[b];
+        if ra.x0 + ra.w == rb.x0 || rb.x0 + rb.w == ra.x0 {
+            let (left, right) = if ra.x0 + ra.w == rb.x0 {
+                (ra, rb)
+            } else {
+                (rb, ra)
+            };
+            let c0 = usize::from(left.x0 + left.w - 1);
+            let c1 = usize::from(right.x0);
+            let r_lo = usize::from(left.y0.max(right.y0)) + 1;
+            let r_hi = usize::from((left.y0 + left.h).min(right.y0 + right.h)).saturating_sub(2);
+            if r_lo <= r_hi {
+                let avail = r_hi - r_lo + 1;
+                let w = span.min(avail).max(1);
+                let start = r_lo + (avail - w) / 2;
+                for r in start..(start + w) {
+                    self.set_tile(c0, r, kind);
+                    self.set_tile(c1, r, kind);
+                }
+            }
+        } else if ra.y0 + ra.h == rb.y0 || rb.y0 + rb.h == ra.y0 {
+            let (top, bot) = if ra.y0 + ra.h == rb.y0 {
+                (ra, rb)
+            } else {
+                (rb, ra)
+            };
+            let r0 = usize::from(top.y0 + top.h - 1);
+            let r1 = usize::from(bot.y0);
+            let c_lo = usize::from(top.x0.max(bot.x0)) + 1;
+            let c_hi = usize::from((top.x0 + top.w).min(bot.x0 + bot.w)).saturating_sub(2);
+            if c_lo <= c_hi {
+                let avail = c_hi - c_lo + 1;
+                let w = span.min(avail).max(1);
+                let start = c_lo + (avail - w) / 2;
+                for c in start..(start + w) {
+                    self.set_tile(c, r0, kind);
+                    self.set_tile(c, r1, kind);
+                }
+            }
+        }
     }
 
     /// Which room contains world point `(x, y)`.
@@ -392,8 +547,7 @@ impl Sim {
 
     /// Initialize or advance to Tower of Crunch floor `floor` (and Victory Lap `lap`).
     pub fn enter_tower_floor(&mut self, floor: u8, lap: u8) {
-        let seed = self.config.seed ^ (u64::from(floor) * 0x9E37_79B9);
-        self.tower = TowerState::generate(floor, lap, seed);
+        self.tower = TowerState::generate(floor, lap, self.config.seed);
         self.world_props.clear();
         self.enemies.clear();
         self.projectiles.clear();

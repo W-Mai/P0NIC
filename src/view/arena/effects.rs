@@ -1190,7 +1190,7 @@ fn blueprint_graze_ring(
         }
         let dx = pr.x - px;
         let dy = pr.y - py;
-        dx * dx + dy * dy <= alert_r * alert_r
+        dx.abs() <= alert_r && dy.abs() <= alert_r && dx * dx + dy * dy <= alert_r * alert_r
     });
     let r = radius_px(cam, view, base, fixed(world_r));
     let color = if hot {
@@ -2731,7 +2731,9 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
                         }
                         let dx = e.x - proj.x;
                         let dy = e.y - proj.y;
-                        if dx * dx + dy * dy > (proj.radius + e.radius) * (proj.radius + e.radius) {
+                        let sum_r = proj.radius + e.radius;
+                        if dx.abs() > sum_r || dy.abs() > sum_r || dx * dx + dy * dy > sum_r * sum_r
+                        {
                             continue;
                         }
                         let eb = [fixed(e.x), fixed(6.0), fixed(e.y)];
