@@ -44,7 +44,14 @@ pub fn paint_effects(
     if !game.fx.rig.third_person {
         blueprint_graze_ring(&mut p, cam, view, &game.sim);
     }
-    synergy_world_fx(&mut p, cam, view, &game.sim, game.clock_ms);
+    synergy_world_fx(
+        &mut p,
+        cam,
+        view,
+        &game.sim,
+        game.fx.rig.third_person,
+        game.clock_ms,
+    );
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
     deaths(&mut p, cam, view, &game.fx);
@@ -1162,6 +1169,7 @@ fn synergy_world_fx(
     cam: Camera,
     view: Rect,
     sim: &crate::sim::Sim,
+    third_person: bool,
     clock_ms: u64,
 ) {
     // 1. Panic Dash golden afterimages.
@@ -1316,6 +1324,193 @@ fn synergy_world_fx(
             p.line(a, b, Color::rgba(104, 234, 255, 210), Fixed::from_int(2));
             p.line(a, b, Color::rgba(242, 252, 255, 230), Fixed::ONE);
         }
+    }
+
+    // 7. `git cherry-pick` floating holographic phantom weapon drone orbiting the player.
+    if sim.active.cherry_ghost.active && sim.player.alive {
+        let spin = Fixed::from_int(((clock_ms / 12) % 360) as i32);
+        let bob = Fixed::sin_deg(spin * 2) * Fixed::from_int(3);
+        let gx = fixed(sim.player.x) + Fixed::cos_deg(spin) * Fixed::from_int(34);
+        let gz = fixed(sim.player.y) + Fixed::sin_deg(spin) * Fixed::from_int(34);
+        let gpos = [gx, Fixed::from_int(22) + bob, gz];
+        if let Some(gc) = project(cam, view, gpos)
+            && on_screen(view, gc)
+        {
+            if let Some(ps) = project(
+                cam,
+                view,
+                [
+                    fixed(sim.player.x),
+                    Fixed::from_int(16),
+                    fixed(sim.player.y),
+                ],
+            ) {
+                p.line(ps, gc, Color::rgba(138, 224, 255, 96), Fixed::ONE);
+            }
+            let r = radius_px(cam, view, gpos, Fixed::from_int(10))
+                .clamp(Fixed::from_int(5), Fixed::from_int(14));
+            p.soft_ring(
+                gc,
+                r * Fixed::from_ratio(14, 10),
+                Color::rgba(182, 118, 255, 195),
+                Fixed::from_int(2),
+            );
+            p.quad(
+                [
+                    Point::new(gc.x, gc.y - r),
+                    Point::new(gc.x + r, gc.y),
+                    Point::new(gc.x, gc.y + r),
+                    Point::new(gc.x - r, gc.y),
+                ],
+                Color::rgba(98, 242, 255, 230),
+            );
+            p.disc(
+                gc,
+                (r * Fixed::from_ratio(4, 10)).max(Fixed::from_int(2)),
+                Color::rgba(240, 252, 255, 245),
+            );
+            // Remaining ghost duration micro-bar (`0..15s`)
+            let frac = (sim.active.cherry_ghost.timer / Fixed::from_int(15))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            let bw = Fixed::from_int(22);
+            p.fill(
+                Rect::new(
+                    gc.x - bw / 2,
+                    gc.y - r - Fixed::from_int(7),
+                    bw,
+                    Fixed::from_int(3),
+                ),
+                Color::rgba(12, 16, 28, 200),
+                Fixed::ONE,
+            );
+            p.fill(
+                Rect::new(
+                    gc.x - bw / 2,
+                    gc.y - r - Fixed::from_int(7),
+                    bw * frac,
+                    Fixed::from_int(3),
+                ),
+                Color::rgba(116, 244, 255, 240),
+                Fixed::ONE,
+            );
+        }
+    }
+
+    // 8. Manual Aim tactical crosshair & faint sightline (2D & 3D).
+    if sim.active.aim_mode == crate::sim::AimMode::Manual
+        && sim.phase == crate::sim::Phase::Arena
+        && sim.player.alive
+    {
+        let aim_pt = [
+            fixed(sim.active.manual_aim_x),
+            Fixed::from_int(8),
+            fixed(sim.active.manual_aim_y),
+        ];
+        if let Some(ac) = project(cam, view, aim_pt)
+            && on_screen(view, ac)
+        {
+            if let Some(pc) = project(
+                cam,
+                view,
+                [
+                    fixed(sim.player.x),
+                    Fixed::from_int(10),
+                    fixed(sim.player.y),
+                ],
+            ) {
+                p.line(pc, ac, Color::rgba(92, 236, 255, 58), Fixed::ONE);
+            }
+            let r = Fixed::from_int(11);
+            let tick = Fixed::from_int(5);
+            let col = Color::rgba(88, 244, 255, 235);
+            p.soft_ring(ac, r, col, Fixed::from_int(2));
+            p.line(
+                Point::new(ac.x - r - tick, ac.y),
+                Point::new(ac.x - r + Fixed::from_int(2), ac.y),
+                col,
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(ac.x + r - Fixed::from_int(2), ac.y),
+                Point::new(ac.x + r + tick, ac.y),
+                col,
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(ac.x, ac.y - r - tick),
+                Point::new(ac.x, ac.y - r + Fixed::from_int(2)),
+                col,
+                Fixed::from_int(2),
+            );
+            p.line(
+                Point::new(ac.x, ac.y + r - Fixed::from_int(2)),
+                Point::new(ac.x, ac.y + r + tick),
+                col,
+                Fixed::from_int(2),
+            );
+            p.disc(ac, Fixed::from_int(2), Color::rgba(255, 232, 118, 250));
+        }
+    } else if third_person && sim.phase == crate::sim::Phase::Arena && sim.player.alive {
+        // Subtle 3D over-the-shoulder center aim bracket (brightens when a Boss is live).
+        let cx = view.x + view.w * Fixed::HALF;
+        let cy = view.y + view.h * Fixed::from_ratio(44, 100);
+        let d = Fixed::from_int(12);
+        let arm = Fixed::from_int(5);
+        let col = if sim.boss_uid.is_some() {
+            Color::rgba(92, 242, 255, 138)
+        } else {
+            Color::rgba(180, 224, 245, 76)
+        };
+        // Top-left & bottom-right L-brackets for zero visual clutter
+        p.line(
+            Point::new(cx - d, cy - d),
+            Point::new(cx - d + arm, cy - d),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx - d, cy - d),
+            Point::new(cx - d, cy - d + arm),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx + d, cy - d),
+            Point::new(cx + d - arm, cy - d),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx + d, cy - d),
+            Point::new(cx + d, cy - d + arm),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx - d, cy + d),
+            Point::new(cx - d + arm, cy + d),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx - d, cy + d),
+            Point::new(cx - d, cy + d - arm),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx + d, cy + d),
+            Point::new(cx + d - arm, cy + d),
+            col,
+            Fixed::ONE,
+        );
+        p.line(
+            Point::new(cx + d, cy + d),
+            Point::new(cx + d, cy + d - arm),
+            col,
+            Fixed::ONE,
+        );
+        p.disc(Point::new(cx, cy), Fixed::ONE, col);
     }
 }
 

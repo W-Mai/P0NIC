@@ -1087,6 +1087,79 @@ impl Fx {
                 self.burst(x, y, Color::rgb(110, 245, 190), 8, fixed(130.0));
                 self.burst(x, y, Color::rgb(255, 224, 120), 6, fixed(95.0));
             }
+            SimEvent::JustDodge { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring(
+                    x,
+                    y,
+                    fixed(86.0),
+                    Color::rgb(255, 226, 98),
+                    Fixed::from_ratio(4, 10),
+                );
+                self.ring(
+                    x,
+                    y,
+                    fixed(38.0),
+                    Color::rgb(255, 252, 218),
+                    Fixed::from_ratio(3, 10),
+                );
+                self.burst(x, y, Color::rgb(255, 224, 108), 10, fixed(145.0));
+            }
+            SimEvent::OomFusion { x, y, .. } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring(
+                    x,
+                    y,
+                    fixed(155.0),
+                    Color::rgb(212, 92, 255),
+                    Fixed::from_ratio(7, 10),
+                );
+                self.ring(
+                    x,
+                    y,
+                    fixed(82.0),
+                    Color::rgb(255, 224, 96),
+                    Fixed::from_ratio(5, 10),
+                );
+                self.burst(x, y, Color::rgb(220, 118, 255), 10, fixed(185.0));
+                self.burst(x, y, Color::rgb(255, 228, 120), 6, fixed(135.0));
+                self.boom = (self.boom + Fixed::from_ratio(65, 100)).min(Fixed::ONE);
+                self.add_shake(1.8);
+            }
+            SimEvent::BossStaggered { x, y, .. } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring_glitch(
+                    x,
+                    y,
+                    fixed(125.0),
+                    Color::rgb(78, 178, 255),
+                    Fixed::from_ratio(6, 10),
+                );
+                self.ring(
+                    x,
+                    y,
+                    fixed(68.0),
+                    Color::rgb(200, 240, 255),
+                    Fixed::from_ratio(4, 10),
+                );
+                for _ in 0..10 {
+                    self.bit(x, y, Color::rgb(112, 206, 255), 8, fixed(175.0));
+                }
+                self.add_shake(1.6);
+            }
+            SimEvent::ActiveUsed {
+                artifact: crate::data::ActiveArtifactId::VoidProjector,
+            } => {
+                let (x, y) = (self.player[0], self.player[2]);
+                self.ring_glitch(
+                    x,
+                    y,
+                    fixed(96.0),
+                    Color::rgb(186, 112, 255),
+                    Fixed::from_ratio(5, 10),
+                );
+                self.burst(x, y, Color::rgb(112, 238, 255), 8, fixed(125.0));
+            }
             _ => {}
         }
     }
