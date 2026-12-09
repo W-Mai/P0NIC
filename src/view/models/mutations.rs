@@ -6,8 +6,8 @@
 //! them. The stage places them relative to the hero's pose.
 
 use super::palette::{
-    ACCENT, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, SLOTS, STEEL, STEEL_LO, TRIM,
-    TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL,
+    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
 };
 use super::sculpt::{
     CX, CY, Cells, Scratch, blank, blob, block, cone, cyl, footprint_radius, limb, pack,
@@ -207,6 +207,356 @@ const fn sparkle() -> Scratch {
     g
 }
 
+// --- 3-Piece Transformation bespoke voxel parts ----------------------------
+
+/// Cyber Cat God headband with twin pointed glowing neon cat ears.
+const fn cat_ears() -> Scratch {
+    let mut g = blank();
+    // Sleek headband across the crown.
+    ring(&mut g, [CX, CY], [11, 10], [15, 13], 1, 3, BODY);
+    ring(&mut g, [CX, CY], [12, 11], [15, 13], 3, 3, TRIM);
+    // Two tall pointed cat ears with neon inner triangles.
+    let mut side = -1;
+    while side <= 1 {
+        let s = side;
+        limb(&mut g, [CX + s * 8, CY, 5], [CX + s * 13, CY, 22], 5, BODY);
+        limb(
+            &mut g,
+            [CX + s * 16, CY, 5],
+            [CX + s * 13, CY, 22],
+            4,
+            BODY_HI,
+        );
+        // Glowing inner ear facing forward (`y < CY`).
+        limb(
+            &mut g,
+            [CX + s * 12, CY - 3, 8],
+            [CX + s * 13, CY - 2, 18],
+            3,
+            GLOW,
+        );
+        blob(&mut g, [CX + s * 13, CY, 23], [2, 2, 2], 2, TRIM_HI);
+        side += 2;
+    }
+    g
+}
+
+/// Cyber Cat God levitating S-curved holographic tail with neon bands.
+const fn cyber_tail() -> Scratch {
+    let mut g = blank();
+    // Sweeps back (+Y) and arcs upward into a glowing hooked tip.
+    limb(&mut g, [CX, CY - 2, 6], [CX, CY + 10, 12], 3, BODY);
+    limb(&mut g, [CX, CY + 10, 12], [CX + 5, CY + 18, 24], 3, BODY_HI);
+    limb(
+        &mut g,
+        [CX + 5, CY + 18, 24],
+        [CX + 2, CY + 14, 34],
+        3,
+        TRIM_HI,
+    );
+    // Neon segment collars + luminous cyan tip.
+    blob(&mut g, [CX, CY + 6, 10], [4, 4, 2], 2, TRIM);
+    blob(&mut g, [CX + 3, CY + 15, 19], [4, 4, 2], 2, ACCENT);
+    blob(&mut g, [CX + 2, CY + 13, 35], [4, 4, 4], 2, GLOW);
+    g
+}
+
+/// Cyber Cat God orbiting mini laser-cat drone.
+const fn laser_cat() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 8], [7, 6, 6], 2, BODY);
+    // Mini pointed ears.
+    limb(&mut g, [CX - 5, CY, 11], [CX - 7, CY, 19], 3, BODY_HI);
+    limb(&mut g, [CX + 5, CY, 11], [CX + 7, CY, 19], 3, BODY_HI);
+    put(&mut g, 25, 27, 7, TRIM_HI);
+    put(&mut g, 30, 27, 7, TRIM_HI);
+    // Glowing cyan visor eyes on front (`y < CY`).
+    paint_front(&mut g, 25, 26, 4, 5, 1, GLOW);
+    paint_front(&mut g, 29, 30, 4, 5, 1, GLOW);
+    // Tiny neon thruster glow underneath.
+    blob(&mut g, [CX, CY, 2], [3, 3, 2], 2, ACCENT_HI);
+    g
+}
+
+/// AGI Singularity holographic wrap visor with twin neural antennae.
+const fn agi_visor() -> Scratch {
+    let mut g = blank();
+    // Curved dark-chrome visor frame across the front.
+    block(&mut g, [18, 21, 2], [37, 25, 11], BODY);
+    block(&mut g, [19, 20, 4], [36, 23, 9], STEEL_LO);
+    // Glowing cyan matrix eye bar + central singularity core dot.
+    block(&mut g, [20, 19, 5], [35, 21, 7], GLOW);
+    block(&mut g, [27, 19, 4], [28, 20, 8], EYE);
+    // Twin vertical neural antennae with glowing tips.
+    limb(&mut g, [CX - 16, CY - 6, 9], [CX - 19, CY - 4, 26], 2, TRIM);
+    limb(&mut g, [CX + 16, CY - 6, 9], [CX + 19, CY - 4, 26], 2, TRIM);
+    blob(&mut g, [CX - 19, CY - 4, 27], [3, 3, 3], 2, GLOW);
+    blob(&mut g, [CX + 19, CY - 4, 27], [3, 3, 3], 2, GLOW);
+    g
+}
+
+/// AGI Singularity geometric neon neural-network seraph wings.
+const fn neural_wings() -> Scratch {
+    let mut g = blank();
+    // Central neural spine hub.
+    blob(&mut g, [CX, CY, 14], [4, 4, 6], 4, STEEL);
+    blob(&mut g, [CX, CY, 14], [3, 5, 3], 2, GLOW);
+    let mut side = -1;
+    while side <= 1 {
+        let s = side;
+        // Upper crystalline wing rib + glowing cyan feather beam.
+        limb(
+            &mut g,
+            [CX + s * 4, CY, 16],
+            [CX + s * 22, CY + 6, 30],
+            3,
+            BODY,
+        );
+        limb(
+            &mut g,
+            [CX + s * 22, CY + 6, 30],
+            [CX + s * 36, CY + 10, 22],
+            2,
+            GLOW,
+        );
+        // Mid synaptic beam.
+        limb(
+            &mut g,
+            [CX + s * 6, CY + 2, 13],
+            [CX + s * 32, CY + 8, 14],
+            2,
+            ACCENT,
+        );
+        // Lower violet truss.
+        limb(
+            &mut g,
+            [CX + s * 6, CY + 2, 9],
+            [CX + s * 24, CY + 8, 4],
+            2,
+            TRIM,
+        );
+        // Cross-links forming a glowing neural web.
+        limb(
+            &mut g,
+            [CX + s * 22, CY + 6, 30],
+            [CX + s * 18, CY + 6, 13],
+            1,
+            GLOW,
+        );
+        limb(
+            &mut g,
+            [CX + s * 18, CY + 6, 13],
+            [CX + s * 24, CY + 8, 4],
+            1,
+            TRIM_HI,
+        );
+        // Luminous synaptic nodes at joints and tips.
+        blob(&mut g, [CX + s * 22, CY + 6, 30], [3, 3, 3], 2, GLOW);
+        blob(&mut g, [CX + s * 36, CY + 10, 22], [3, 3, 3], 2, EYE);
+        blob(&mut g, [CX + s * 32, CY + 8, 14], [3, 3, 3], 2, GLOW);
+        blob(&mut g, [CX + s * 24, CY + 8, 4], [3, 3, 3], 2, TRIM_HI);
+        side += 2;
+    }
+    g
+}
+
+/// AGI Singularity orbiting glowing tensor octahedron with violet gyro ring.
+const fn neural_node() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 10], [5, 5, 7], 2, GLOW);
+    ring(&mut g, [CX, CY], [8, 8], [11, 11], 4, 5, TRIM);
+    blob(&mut g, [CX, CY, 18], [2, 2, 2], 2, EYE);
+    blob(&mut g, [CX, CY, 2], [2, 2, 2], 2, EYE);
+    g
+}
+
+/// Zen Capybara iconic plump voxel tangerine balanced atop the head.
+const fn tangerine() -> Scratch {
+    let mut g = blank();
+    // Plump oblate orange fruit with warm highlight top.
+    blob(&mut g, [CX, CY, 10], [11, 11, 8], 2, BODY);
+    blob(&mut g, [CX - 3, CY - 3, 14], [4, 4, 3], 2, BODY_HI);
+    // Tiny dark navel dimple + wooden stem.
+    put(&mut g, 27, 27, 9, INK);
+    put(&mut g, 28, 27, 9, INK);
+    limb(&mut g, [CX, CY, 17], [CX + 2, CY, 23], 2, INK);
+    // Two vivid emerald leaves fanning outward.
+    limb(&mut g, [CX + 2, CY, 21], [CX + 12, CY - 2, 25], 3, TRIM);
+    limb(
+        &mut g,
+        [CX + 10, CY - 2, 25],
+        [CX + 16, CY - 3, 23],
+        2,
+        TRIM_HI,
+    );
+    limb(&mut g, [CX, CY, 20], [CX - 9, CY + 2, 24], 2, TRIM);
+    g
+}
+
+/// Zen Capybara radiant golden-jade lotus mandala ring behind the shoulders.
+const fn lotus_halo() -> Scratch {
+    let mut g = blank();
+    // Vertical 8-petal lotus ring in XZ plane behind the hero's back.
+    let petals: [(i32, i32); 8] = [
+        (0, 14),
+        (10, 10),
+        (14, 0),
+        (10, -10),
+        (0, -14),
+        (-10, -10),
+        (-14, 0),
+        (-10, 10),
+    ];
+    let mut i = 0;
+    while i < petals.len() {
+        let (dx, dz) = petals[i];
+        let next = petals[(i + 1) % petals.len()];
+        // Golden ring rim connecting adjacent petals.
+        limb(
+            &mut g,
+            [CX + dx, CY, 18 + dz],
+            [CX + next.0, CY, 18 + next.1],
+            2,
+            GOLD,
+        );
+        // Radiating petal tip (alternating luminous gold and zen jade).
+        let col = if i % 2 == 0 { GLOW } else { TRIM };
+        limb(
+            &mut g,
+            [CX + dx, CY, 18 + dz],
+            [CX + dx * 3 / 2, CY + 1, 18 + dz * 3 / 2],
+            3,
+            col,
+        );
+        i += 1;
+    }
+    g
+}
+
+/// Zen Capybara orbiting golden-jade prayer orb.
+const fn zen_orb() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 8], [5, 5, 5], 2, BODY);
+    ring(&mut g, [CX, CY], [6, 6], [8, 8], 3, 4, TRIM);
+    blob(&mut g, [CX, CY, 11], [2, 2, 2], 2, GLOW);
+    g
+}
+
+/// P0 Firefight Mech armored crimson-gold visor helmet with hazard beacons.
+const fn mech_helm() -> Scratch {
+    let mut g = blank();
+    // Armored crimson dome cap + gold central crest fin.
+    blob(&mut g, [CX, CY, 8], [13, 13, 8], 4, BODY);
+    block(&mut g, [26, 20, 7], [29, 34, 13], GOLD);
+    // Glowing amber tactical slit visor on the front face.
+    block(&mut g, [20, 19, 3], [35, 22, 6], GLOW);
+    // Twin shoulder-top flashing emergency beacons.
+    cyl(&mut g, 2, [CX - 14, CY], 4, 5, 11, STEEL);
+    cyl(&mut g, 2, [CX + 14, CY], 4, 5, 11, STEEL);
+    blob(&mut g, [CX - 14, CY, 23], [4, 4, 3], 2, GLOW);
+    blob(&mut g, [CX + 14, CY, 23], [4, 4, 3], 2, GLOW);
+    g
+}
+
+/// P0 Firefight Mech exo-backpack with heavy shoulder pauldrons & twin cannons.
+const fn mech_pauldrons() -> Scratch {
+    let mut g = blank();
+    // Central heavy reactor backpack + amber core.
+    block(&mut g, [21, 24, 3], [34, 32, 16], STEEL_LO);
+    block(&mut g, [23, 25, 5], [32, 33, 14], BODY);
+    block(&mut g, [26, 32, 8], [29, 34, 11], GLOW);
+    // Twin massive armored crimson-gold shoulder pauldrons + forward foam cannons.
+    let mut side = -1;
+    while side <= 1 {
+        let s = side;
+        blob(&mut g, [CX + s * 18, CY + 2, 20], [8, 9, 8], 4, BODY);
+        blob(&mut g, [CX + s * 18, CY + 2, 26], [7, 8, 3], 4, GOLD);
+        // Forward-pointing cannon barrel (along Y toward y=0).
+        cyl(&mut g, 1, [CX + s * 18, 29], 4, 12, 30, STEEL);
+        // Gold muzzle ring & glowing hot tip.
+        cyl(&mut g, 1, [CX + s * 18, 29], 5, 11, 13, GOLD);
+        blob(&mut g, [CX + s * 18, 22, 29], [3, 2, 3], 2, GLOW);
+        side += 2;
+    }
+    g
+}
+
+/// Capital Reaper sleek obsidian executive shades with gleaming reflection.
+const fn exec_shades() -> Scratch {
+    let mut g = blank();
+    // Wraparound golden top frame & bridge.
+    block(&mut g, [17, 21, 9], [38, 24, 10], GOLD);
+    // Left and right obsidian lenses.
+    block(&mut g, [18, 20, 4], [26, 23, 9], PUPIL);
+    block(&mut g, [29, 20, 4], [37, 23, 9], PUPIL);
+    // Crisp white specular slash across each lens.
+    put(&mut g, 20, 20, 8, EYE);
+    put(&mut g, 21, 20, 7, EYE);
+    put(&mut g, 22, 20, 6, EYE);
+    put(&mut g, 31, 20, 8, EYE);
+    put(&mut g, 32, 20, 7, EYE);
+    put(&mut g, 33, 20, 6, EYE);
+    // Glowing crimson ticker earpiece dot on right temple.
+    blob(&mut g, [CX + 21, CY - 8, 16], [3, 3, 3], 2, GLOW);
+    g
+}
+
+/// Capital Reaper high-collar obsidian cape with crimson lining & gold trim.
+const fn capital_cape() -> Scratch {
+    let mut g = blank();
+    // Sweeping dark executive cape flaring backward and downward.
+    let mut z = 1;
+    while z <= 17 {
+        let spread = 14 - z / 3;
+        let back = 26 + (17 - z) / 2;
+        block(
+            &mut g,
+            [28 - spread, back, z],
+            [27 + spread, back + 2, z],
+            BODY,
+        );
+        block(
+            &mut g,
+            [29 - spread, back - 1, z],
+            [26 + spread, back, z],
+            ACCENT,
+        );
+        z += 1;
+    }
+    // Upturned villainous gold-trimmed collar wings.
+    limb(&mut g, [CX - 10, CY, 30], [CX - 18, CY - 2, 42], 3, BODY);
+    limb(&mut g, [CX + 10, CY, 30], [CX + 18, CY - 2, 42], 3, BODY);
+    limb(
+        &mut g,
+        [CX - 10, CY - 1, 32],
+        [CX - 17, CY - 3, 42],
+        2,
+        GOLD,
+    );
+    limb(
+        &mut g,
+        [CX + 10, CY - 1, 32],
+        [CX + 17, CY - 3, 42],
+        2,
+        GOLD,
+    );
+    g
+}
+
+/// Capital Reaper orbiting dual glowing K-line stock candlestick bars.
+const fn kline_halo() -> Scratch {
+    let mut g = blank();
+    // Tall blazing crimson bull candle + upper/lower wick.
+    block(&mut g, [22, 26, 4], [26, 30, 14], BODY);
+    block(&mut g, [23, 27, 6], [25, 29, 12], BODY_HI);
+    block(&mut g, [24, 28, 1], [24, 28, 18], GOLD);
+    // Adjacent emerald hedge candle + wick.
+    block(&mut g, [29, 26, 2], [33, 30, 9], TRIM);
+    block(&mut g, [30, 27, 4], [32, 29, 7], TRIM_HI);
+    block(&mut g, [31, 28, 0], [31, 28, 13], GLOW);
+    g
+}
+
 voxel_model!(
     HORNS,
     horns(),
@@ -367,6 +717,102 @@ voxel_model!(
         [250, 250, 220]
     ))
 );
+voxel_model!(
+    CAT_EARS,
+    cat_ears(),
+    256,
+    slots(Palette::new([34, 24, 58], [236, 72, 180], [68, 242, 255]))
+);
+voxel_model!(
+    CYBER_TAIL,
+    cyber_tail(),
+    256,
+    slots(Palette::new([48, 30, 84], [236, 72, 180], [68, 242, 255]))
+);
+voxel_model!(
+    LASER_CAT,
+    laser_cat(),
+    256,
+    slots(Palette::new(
+        [242, 236, 255],
+        [236, 72, 180],
+        [68, 242, 255]
+    ))
+);
+voxel_model!(
+    AGI_VISOR,
+    agi_visor(),
+    256,
+    slots(Palette::new([24, 36, 66], [142, 92, 246], [56, 238, 255]))
+);
+voxel_model!(
+    NEURAL_WINGS,
+    neural_wings(),
+    256,
+    slots(Palette::new([36, 82, 174], [164, 108, 255], [64, 244, 255]))
+);
+voxel_model!(
+    NEURAL_NODE,
+    neural_node(),
+    256,
+    slots(Palette::new([132, 86, 244], [34, 50, 92], [64, 244, 255]))
+);
+voxel_model!(
+    TANGERINE,
+    tangerine(),
+    256,
+    slots(Palette::new([252, 146, 28], [64, 206, 86], [255, 224, 96]))
+);
+voxel_model!(
+    LOTUS_HALO,
+    lotus_halo(),
+    256,
+    slots(Palette::new(
+        [252, 208, 76],
+        [92, 224, 168],
+        [255, 244, 176]
+    ))
+);
+voxel_model!(
+    ZEN_ORB,
+    zen_orb(),
+    256,
+    slots(Palette::new(
+        [252, 168, 48],
+        [92, 224, 168],
+        [255, 244, 176]
+    ))
+);
+voxel_model!(
+    MECH_HELM,
+    mech_helm(),
+    256,
+    slots(Palette::new([214, 44, 44], [250, 198, 56], [255, 168, 48]))
+);
+voxel_model!(
+    MECH_PAULDRONS,
+    mech_pauldrons(),
+    256,
+    slots(Palette::new([214, 44, 44], [250, 198, 56], [255, 152, 44]))
+);
+voxel_model!(
+    EXEC_SHADES,
+    exec_shades(),
+    256,
+    slots(Palette::new([26, 24, 34], [250, 204, 72], [248, 68, 68]))
+);
+voxel_model!(
+    CAPITAL_CAPE,
+    capital_cape(),
+    256,
+    slots(Palette::new([30, 26, 40], [250, 204, 72], [232, 48, 64]))
+);
+voxel_model!(
+    KLINE_HALO,
+    kline_halo(),
+    256,
+    slots(Palette::new([242, 54, 68], [52, 214, 132], [255, 214, 76]))
+);
 
 /// The model for one wearable part.
 pub fn accessory_model(part: Accessory) -> &'static super::VoxelModel {
@@ -385,6 +831,20 @@ pub fn accessory_model(part: Accessory) -> &'static super::VoxelModel {
         Accessory::Magnet => &MAGNET,
         Accessory::Coins => &COINS,
         Accessory::Spikes => &SPIKES,
+        Accessory::CatEars => &CAT_EARS,
+        Accessory::CyberTail => &CYBER_TAIL,
+        Accessory::LaserCat => &LASER_CAT,
+        Accessory::AgiVisor => &AGI_VISOR,
+        Accessory::NeuralWings => &NEURAL_WINGS,
+        Accessory::NeuralNode => &NEURAL_NODE,
+        Accessory::Tangerine => &TANGERINE,
+        Accessory::LotusHalo => &LOTUS_HALO,
+        Accessory::ZenOrb => &ZEN_ORB,
+        Accessory::MechHelm => &MECH_HELM,
+        Accessory::MechPauldrons => &MECH_PAULDRONS,
+        Accessory::ExecShades => &EXEC_SHADES,
+        Accessory::CapitalCape => &CAPITAL_CAPE,
+        Accessory::KlineHalo => &KLINE_HALO,
     }
 }
 

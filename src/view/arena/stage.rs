@@ -81,7 +81,7 @@ const POP_MS: u64 = 260;
 /// Model slots the variant pool keeps: the heroes first, then the hero's parts,
 /// then the enemies.
 const HERO_SLOTS: usize = 18;
-const PART_MODEL_SLOTS: usize = 22;
+const PART_MODEL_SLOTS: usize = ACCESSORY_COUNT + AURA_COUNT + 2;
 const ENEMY_SLOTS: usize = crate::data::EnemyId::COUNT;
 const SPECIAL_BOSS_SLOTS: usize = 4;
 const TINT_SLOTS: usize = TINTS.len() + 1;
@@ -868,7 +868,7 @@ fn retired_part_visual(_slot: u8) -> StackVisual {
 }
 
 /// How many accessory and aura models the part slots cover.
-const ACCESSORY_COUNT: usize = 14;
+const ACCESSORY_COUNT: usize = mutations::Accessory::COUNT;
 const AURA_COUNT: usize = 4;
 /// Part-slot offset of the shadow and the sparkle inside the part models.
 const SHADOW_SLOT: usize = ACCESSORY_COUNT + AURA_COUNT;
@@ -1610,6 +1610,26 @@ mod tests {
             assert!(boss.extent()[0] > base.extent()[0]);
             assert_eq!(flash.extent(), boss.extent());
             assert!(!std::ptr::eq(boss, flash));
+        }
+    }
+
+    #[test]
+    fn all_accessories_and_transformations_fit_part_pool() {
+        for (i, &part) in mutations::Accessory::ALL.iter().enumerate() {
+            assert_eq!(usize::from(part as u8), i);
+            let model = models::accessory_model(part);
+            assert!(model.layers > 0, "accessory {part:?} must have voxels");
+            let scaled = variant(model, HERO_SLOTS + i, Fixed::from_ratio(120, 100), None);
+            assert!(scaled.extent()[0] > 0);
+        }
+        for tag in crate::data::TransformTag::ALL {
+            let look = mutations::look_for_hero(&[], &[], tag.bit(), false);
+            assert!(look.head.is_some(), "{tag:?} missing head sculpt");
+            assert!(look.back.is_some(), "{tag:?} missing back sculpt");
+            assert!(
+                look.orbit.iter().all(Option::is_some),
+                "{tag:?} should project a full 3-orbiter halo"
+            );
         }
     }
 }

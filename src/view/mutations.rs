@@ -66,9 +66,59 @@ pub enum Accessory {
     Magnet,
     Coins,
     Spikes,
+    // 3-Piece Transformation bespoke sculpts.
+    CatEars,
+    CyberTail,
+    LaserCat,
+    AgiVisor,
+    NeuralWings,
+    NeuralNode,
+    Tangerine,
+    LotusHalo,
+    ZenOrb,
+    MechHelm,
+    MechPauldrons,
+    ExecShades,
+    CapitalCape,
+    KlineHalo,
 }
 
 impl Accessory {
+    /// Every wearable accessory in enum-discriminant order.
+    pub const ALL: &'static [Accessory] = &[
+        Accessory::Horns,
+        Accessory::Halo,
+        Accessory::CoffeeCup,
+        Accessory::Bald,
+        Accessory::ScreenFace,
+        Accessory::Fangs,
+        Accessory::FeatherWings,
+        Accessory::Keyboard,
+        Accessory::Database,
+        Accessory::ShieldPlates,
+        Accessory::Flies,
+        Accessory::Magnet,
+        Accessory::Coins,
+        Accessory::Spikes,
+        Accessory::CatEars,
+        Accessory::CyberTail,
+        Accessory::LaserCat,
+        Accessory::AgiVisor,
+        Accessory::NeuralWings,
+        Accessory::NeuralNode,
+        Accessory::Tangerine,
+        Accessory::LotusHalo,
+        Accessory::ZenOrb,
+        Accessory::MechHelm,
+        Accessory::MechPauldrons,
+        Accessory::ExecShades,
+        Accessory::CapitalCape,
+        Accessory::KlineHalo,
+    ];
+
+    /// Total accessory variants backed by `stage`'s part variant pool.
+    pub const COUNT: usize = Self::ALL.len();
+
     /// Head and back parts ride the hero; the rest circle it.
     pub const fn slot(self) -> Slot {
         match self {
@@ -77,14 +127,29 @@ impl Accessory {
             | Accessory::CoffeeCup
             | Accessory::Bald
             | Accessory::ScreenFace
-            | Accessory::Fangs => Slot::Head,
+            | Accessory::Fangs
+            | Accessory::CatEars
+            | Accessory::AgiVisor
+            | Accessory::Tangerine
+            | Accessory::MechHelm
+            | Accessory::ExecShades => Slot::Head,
             Accessory::FeatherWings
             | Accessory::Keyboard
             | Accessory::Database
-            | Accessory::ShieldPlates => Slot::Back,
-            Accessory::Flies | Accessory::Magnet | Accessory::Coins | Accessory::Spikes => {
-                Slot::Orbit
-            }
+            | Accessory::ShieldPlates
+            | Accessory::CyberTail
+            | Accessory::NeuralWings
+            | Accessory::LotusHalo
+            | Accessory::MechPauldrons
+            | Accessory::CapitalCape => Slot::Back,
+            Accessory::Flies
+            | Accessory::Magnet
+            | Accessory::Coins
+            | Accessory::Spikes
+            | Accessory::LaserCat
+            | Accessory::NeuralNode
+            | Accessory::ZenOrb
+            | Accessory::KlineHalo => Slot::Orbit,
         }
     }
 }
@@ -101,13 +166,28 @@ impl Accessory {
             Accessory::Bald => (Fixed::from_ratio(92, 100), Fixed::ZERO),
             Accessory::ScreenFace => (Fixed::from_ratio(62, 100), Fixed::from_int(9)),
             Accessory::Fangs => (Fixed::from_ratio(40, 100), Fixed::from_int(10)),
+            Accessory::CatEars => (Fixed::from_ratio(84, 100), Fixed::ZERO),
+            Accessory::AgiVisor => (Fixed::from_ratio(66, 100), Fixed::from_int(7)),
+            Accessory::Tangerine => (Fixed::from_ratio(96, 100), Fixed::ZERO),
+            Accessory::MechHelm => (Fixed::from_ratio(82, 100), Fixed::from_int(2)),
+            Accessory::ExecShades => (Fixed::from_ratio(62, 100), Fixed::from_int(9)),
             Accessory::FeatherWings
             | Accessory::Keyboard
             | Accessory::Database
-            | Accessory::ShieldPlates => (Fixed::from_ratio(48, 100), Fixed::from_int(-10)),
-            Accessory::Flies | Accessory::Magnet | Accessory::Coins | Accessory::Spikes => {
-                (Fixed::from_ratio(45, 100), Fixed::ZERO)
-            }
+            | Accessory::ShieldPlates
+            | Accessory::NeuralWings => (Fixed::from_ratio(48, 100), Fixed::from_int(-10)),
+            Accessory::CyberTail => (Fixed::from_ratio(28, 100), Fixed::from_int(-10)),
+            Accessory::LotusHalo => (Fixed::from_ratio(52, 100), Fixed::from_int(-9)),
+            Accessory::MechPauldrons => (Fixed::from_ratio(48, 100), Fixed::from_int(-9)),
+            Accessory::CapitalCape => (Fixed::from_ratio(46, 100), Fixed::from_int(-10)),
+            Accessory::Flies
+            | Accessory::Magnet
+            | Accessory::Coins
+            | Accessory::Spikes
+            | Accessory::LaserCat
+            | Accessory::NeuralNode
+            | Accessory::ZenOrb
+            | Accessory::KlineHalo => (Fixed::from_ratio(45, 100), Fixed::ZERO),
         }
     }
 }
@@ -200,14 +280,28 @@ pub fn look_for_hero(
     for weapon in weapons {
         stack.add(weapon_parts(weapon.def), WEAPON_RARITY);
     }
+    let mut primary_xform_orbit = None;
     if transformations != 0 {
         for tag in crate::data::TransformTag::ALL {
             if (transformations & tag.bit()) != 0 {
-                stack.add(transformation_parts(tag), TRANSFORMATION_RARITY);
+                let parts = transformation_parts(tag);
+                if primary_xform_orbit.is_none() {
+                    primary_xform_orbit = parts.orbit;
+                }
+                stack.add(parts, TRANSFORMATION_RARITY);
             }
         }
     }
     let mut look = stack.finish();
+    // Fill any remaining empty orbiters with the transformation's signature
+    // drone/orb so an evolved hero always projects a complete 3-point halo ring.
+    if let Some(orb) = primary_xform_orbit {
+        for slot in &mut look.orbit {
+            if slot.is_none() {
+                *slot = Some(orb);
+            }
+        }
+    }
     if tainted {
         if look.tint.is_none() {
             look.tint = Some(TINT_HEX);
@@ -227,59 +321,59 @@ const TRANSFORMATION_RARITY: u8 = 6;
 fn transformation_parts(tag: crate::data::TransformTag) -> Parts {
     use crate::data::TransformTag;
     match tag {
-        // Cyber Cat God: levitating wings, glowing halo, orbiting cat drones, neon hex aura.
+        // Cyber Cat God: neon cat ears, levitating cyber tail, 3 laser-cat drones.
         TransformTag::MemeCat => Parts {
             grow: 0,
             shrink: 0,
             tint: Some(TINT_HEX),
             gait: Some(Gait::Float),
-            head: Some(Accessory::Halo),
-            back: Some(Accessory::FeatherWings),
-            orbit: Some(Accessory::Flies),
+            head: Some(Accessory::CatEars),
+            back: Some(Accessory::CyberTail),
+            orbit: Some(Accessory::LaserCat),
             aura: Some(Aura::Hex),
         },
-        // AGI Singularity: glowing CRT monitor head, neural wings, bolt aura.
+        // AGI Singularity: holographic matrix visor, geometric neural wings, tensor nodes.
         TransformTag::AiCode => Parts {
             grow: 1,
             shrink: 0,
             tint: Some(TINT_ICE),
             gait: Some(Gait::Float),
-            head: Some(Accessory::ScreenFace),
-            back: Some(Accessory::FeatherWings),
-            orbit: Some(Accessory::Magnet),
+            head: Some(Accessory::AgiVisor),
+            back: Some(Accessory::NeuralWings),
+            orbit: Some(Accessory::NeuralNode),
             aura: Some(Aura::Bolt),
         },
-        // Zen Capybara: steaming mug/tangerine crown, golden lotus aura, calm float.
+        // Zen Capybara: iconic giant top-of-head tangerine, golden lotus mandala, zen orbs.
         TransformTag::SlackHeal => Parts {
             grow: 1,
             shrink: 0,
             tint: Some(TINT_GOLD),
             gait: Some(Gait::Float),
-            head: Some(Accessory::CoffeeCup),
-            back: Some(Accessory::ShieldPlates),
-            orbit: Some(Accessory::Coins),
+            head: Some(Accessory::Tangerine),
+            back: Some(Accessory::LotusHalo),
+            orbit: Some(Accessory::ZenOrb),
             aura: Some(Aura::Ice),
         },
-        // P0 Firefight Mech: heavy crimson-gold exo-frame, horns, spiked armor & fire aura.
+        // P0 Firefight Mech: crimson-gold hazard exo-helm & dual shoulder foam cannons.
         TransformTag::HardwareOps => Parts {
             grow: 2,
             shrink: 0,
             tint: Some(TINT_RED),
             gait: Some(Gait::Stomp),
-            head: Some(Accessory::Horns),
-            back: Some(Accessory::ShieldPlates),
+            head: Some(Accessory::MechHelm),
+            back: Some(Accessory::MechPauldrons),
             orbit: Some(Accessory::Spikes),
             aura: Some(Aura::Fire),
         },
-        // Capital Reaper: dark suit fangs, server-bank spine, orbiting K-line gold coins.
+        // Capital Reaper: executive obsidian shades, crimson-lined cape, K-line candlesticks.
         TransformTag::CapitalDebt => Parts {
             grow: 1,
             shrink: 0,
             tint: Some(TINT_EMBER),
             gait: Some(Gait::Hop),
-            head: Some(Accessory::Fangs),
-            back: Some(Accessory::Database),
-            orbit: Some(Accessory::Coins),
+            head: Some(Accessory::ExecShades),
+            back: Some(Accessory::CapitalCape),
+            orbit: Some(Accessory::KlineHalo),
             aura: Some(Aura::Fire),
         },
     }
