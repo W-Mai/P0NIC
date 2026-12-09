@@ -8,7 +8,7 @@
   <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-zh.svg" alt="Play in Browser" height="20" /></a>
   <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-zh.svg" alt="Portable Releases" height="20" /></a>
   <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml/badge.svg?branch=main" alt="CI & Pages" height="20" /></a>
-  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.59" height="20" /></a>
+  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.60" height="20" /></a>
   <img src="docs/assets/badge-rust.svg" alt="Rust 2024" height="20" />
 </p>
 
@@ -66,7 +66,10 @@ GitHub Releases 提供全平台开箱即用的绿色包（已内嵌 `SDL2` 动�
 > **注意**：体素光栅化吃编译优化，桌面端请始终加 `--release` 运行。
 
 ```bash
-# 桌面版直接运行（需本机已安装 SDL2）
+# 通过 crates.io 直接安装桌面版（需本机已安装 SDL2）
+cargo install p0nic --features desktop
+
+# 或源码桌面版直接运行（需本机已安装 SDL2）
 cargo run --release --features desktop --bin p0nic
 
 # 在 macOS 上打包自带图标与 SDL2 dylib 的绿色 P0NIC.app（输出到 dist/P0NIC.app）

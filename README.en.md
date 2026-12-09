@@ -8,7 +8,7 @@
   <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-en.svg" alt="Play in Browser" height="20" /></a>
   <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-en.svg" alt="Portable Releases" height="20" /></a>
   <a href="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml"><img src="https://github.com/W-Mai/P0NIC/actions/workflows/pages.yml/badge.svg?branch=main" alt="CI & Pages" height="20" /></a>
-  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.59" height="20" /></a>
+  <a href="https://github.com/W-Mai/mirui"><img src="docs/assets/badge-engine.svg" alt="mirui v0.60" height="20" /></a>
   <img src="docs/assets/badge-rust.svg" alt="Rust 2024" height="20" />
 </p>
 
