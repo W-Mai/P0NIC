@@ -1098,9 +1098,17 @@ impl Sim {
         if !staggered && self.boss_arena.gimmick_timer <= Fixed::ZERO {
             if role == BossRole::DebtCollector {
                 self.boss_arena.gimmick_timer = Fixed::from_int(6);
-                // Lock 1 random ring slot for 3s & spawn a BillDrone to smash!
-                if !self.weapons.is_empty() {
-                    let pick = self.rng.below(MAX_WEAPONS as u32) as u8;
+                // Lock 1 random occupied ring slot for 3s & spawn a BillDrone to smash!
+                let mut occupied = [0u8; MAX_WEAPONS];
+                let mut occ_n = 0usize;
+                for s in 0..MAX_WEAPONS {
+                    if !matches!(self.ring_entry(s), super::RingEntry::Empty) {
+                        occupied[occ_n] = s as u8;
+                        occ_n += 1;
+                    }
+                }
+                if occ_n > 0 {
+                    let pick = occupied[self.rng.below(occ_n as u32) as usize];
                     self.boss_arena.locked_ring_slot = Some(pick);
                     self.boss_arena.locked_slot_timer = Fixed::from_int(3);
                 }

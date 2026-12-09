@@ -465,6 +465,7 @@ pub const ENDING_CUSTOMER_DESC: Phrase = Phrase::new(
 // P0NIC 2.0 HUD, Execution Ring, Tech Debt, Active Controls & Refactor Bench.
 pub const SHIELD: Phrase = Phrase::new("Shield", "蓝盾");
 pub const TECH_DEBT: Phrase = Phrase::new("Debt", "技术债");
+pub const RING_SLOT_LOCKED: Phrase = Phrase::new("LOCK", "锁定");
 pub const CLEAN_ARCH_PILL: Phrase = Phrase::new("CLEAN", "无伤");
 pub const CLEAN_ARCH_BADGE: Phrase = Phrase::new("CLEAN ARCHITECTURE", "无伤低债 · 架构奖励");
 pub const CLEAN_ARCH_TOWER_TITLE: Phrase = Phrase::new("Angel Pantry Unlocked", "天使茶水间已开启");

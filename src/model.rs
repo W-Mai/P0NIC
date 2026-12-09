@@ -334,6 +334,7 @@ pub struct RingSlotView {
     pub cooldown_pct: i32,
     pub linked_next: bool,
     pub pulsed: bool,
+    pub locked: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2638,6 +2639,7 @@ impl Game {
         for (slot, dst) in ring_slots.iter_mut().enumerate() {
             let compiled = self.sim.compiled_ring[slot];
             let pulsed = self.sim.ring_pulse[slot] > Fixed::ZERO;
+            let locked = self.sim.boss_arena.locked_ring_slot == Some(slot as u8);
             *dst = match self.sim.ring_entry(slot) {
                 RingEntry::Empty => RingSlotView {
                     kind: RingSlotKind::Empty,
@@ -2645,6 +2647,7 @@ impl Game {
                     cooldown_pct: 0,
                     linked_next: false,
                     pulsed: false,
+                    locked,
                 },
                 RingEntry::Weapon(wi) => {
                     let w = self.sim.weapons[wi];
@@ -2659,6 +2662,7 @@ impl Game {
                         cooldown_pct: cd_pct,
                         linked_next: compiled.linked_next,
                         pulsed,
+                        locked,
                     }
                 }
                 RingEntry::Middleware(m) => RingSlotView {
@@ -2667,6 +2671,7 @@ impl Game {
                     cooldown_pct: 0,
                     linked_next: compiled.linked_next,
                     pulsed,
+                    locked,
                 },
             };
         }

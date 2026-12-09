@@ -44,7 +44,7 @@ pub fn paint_effects(
     if !game.fx.rig.third_person {
         blueprint_graze_ring(&mut p, cam, view, &game.sim);
     }
-    synergy_world_fx(&mut p, cam, view, &game.sim);
+    synergy_world_fx(&mut p, cam, view, &game.sim, game.clock_ms);
     pickups(&mut p, cam, view, &game.sim);
     spawns(&mut p, cam, view, &game.fx);
     deaths(&mut p, cam, view, &game.fx);
@@ -1041,7 +1041,13 @@ fn blueprint_graze_ring(
     p.soft_ring(center, r, color, Fixed::from_int(if hot { 2 } else { 1 }));
 }
 
-fn synergy_world_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+fn synergy_world_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
     // 1. Panic Dash golden afterimages.
     for &(ax, ay, life) in &sim.dash.afterimages {
         if life <= Fixed::ZERO {
@@ -1080,6 +1086,51 @@ fn synergy_world_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: 
         if sim.active.root_mode_timer > Fixed::ZERO {
             let r = radius_px(cam, view, pbase, Fixed::from_int(42));
             p.soft_ring(pc, r, Color::rgba(244, 88, 128, 200), Fixed::from_int(2));
+        }
+        // 70%–100% Tech Debt overheating / OVERFLOW crimson-magenta glitch sparks around player.
+        if sim.debt.pct >= 70 {
+            let overflow = sim.debt.pct >= 100;
+            let spin = ((clock_ms / 14) % 360) as i32;
+            let motes = if overflow { 6 } else { 4 };
+            for k in 0..motes {
+                let ang = Fixed::from_int((spin + k * (360 / motes)) % 360);
+                let lift_t = (clock_ms as i32 / 22 + k * 19) % 44;
+                let orbit = Fixed::from_int(if overflow { 28 } else { 24 });
+                let world_pt = [
+                    pbase[0] + Fixed::cos_deg(ang) * orbit,
+                    Fixed::from_int(4 + lift_t),
+                    pbase[2] + Fixed::sin_deg(ang) * orbit,
+                ];
+                if let Some(sp) = project(cam, view, world_pt) {
+                    let col = if (k & 1) == 0 {
+                        Color::rgba(255, 62, 108, if overflow { 235 } else { 185 })
+                    } else {
+                        Color::rgba(218, 68, 255, if overflow { 220 } else { 165 })
+                    };
+                    let sz = Fixed::from_int(if overflow { 4 } else { 3 });
+                    p.fill(
+                        Rect::new(sp.x - sz / 2, sp.y - sz / 2, sz, sz),
+                        col,
+                        Fixed::ONE,
+                    );
+                }
+            }
+            if overflow {
+                let jx = Fixed::from_int(((clock_ms / 45) % 5) as i32 - 2);
+                let r = radius_px(cam, view, pbase, Fixed::from_int(32));
+                p.soft_ring(
+                    Point::new(pc.x - jx, pc.y),
+                    r,
+                    Color::rgba(255, 48, 92, 195),
+                    Fixed::from_int(2),
+                );
+                p.soft_ring(
+                    Point::new(pc.x + jx, pc.y),
+                    r * Fixed::from_ratio(112, 100),
+                    Color::rgba(226, 56, 255, 165),
+                    Fixed::from_int(2),
+                );
+            }
         }
     }
 
@@ -1820,6 +1871,27 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
             continue;
         }
         full += 1;
+        // 100% Tech Debt OVERFLOW: crimson-magenta glitch sparks trailing player projectiles!
+        if proj.from_player && sim.debt.pct >= 100 {
+            let tail_x = center.x - dir[0] * (r * 2 + Fixed::from_int(4));
+            let tail_y = center.y - dir[1] * (r * 2 + Fixed::from_int(4));
+            p.line(
+                center,
+                Point::new(tail_x, tail_y),
+                Color::rgba(255, 52, 118, 165),
+                Fixed::from_int(2),
+            );
+            p.fill(
+                Rect::new(
+                    tail_x - Fixed::from_int(2),
+                    tail_y - Fixed::from_int(2),
+                    Fixed::from_int(4),
+                    Fixed::from_int(4),
+                ),
+                Color::rgba(232, 68, 255, 195),
+                Fixed::ONE,
+            );
+        }
         // Material depth: contact shadow on the floor, outer glow halo and a
         // tapering three-segment trail instead of a flat line.
         if let Some(ground) = project(cam, view, [fixed(proj.x), Fixed::ZERO, fixed(proj.y)]) {

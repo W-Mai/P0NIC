@@ -1627,3 +1627,64 @@ fn clean_architecture_flawless_boss_grants_angel_pantry_reward() {
     assert_eq!(classic.items.len(), items_before + 1);
     assert!(classic.player.shield >= Fixed::from_int(20));
 }
+
+#[test]
+fn debt_collector_locks_ring_slot_and_bill_drone_unlocks_it() {
+    use super::boss_ai::{BossNode, BossNodeKind};
+
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    assert!(sim.grant_weapon(WeaponId::ShortArrow, 1));
+    // Spawn Debt Collector nearby so weapons are in range.
+    let uid = sim.spawn_debt_collector();
+    let bi = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    sim.enemies[bi].x = sim.player.x + Fixed::from_int(140);
+    sim.enemies[bi].y = sim.player.y;
+    // Lock slot 0 for 3 seconds; slot 1 remains unlocked.
+    sim.boss_arena.locked_ring_slot = Some(0);
+    sim.boss_arena.locked_slot_timer = Fixed::from_int(3);
+    sim.weapons[0].cooldown = Fixed::ZERO;
+    sim.weapons[1].cooldown = Fixed::ZERO;
+    let _ = sim.drain_events();
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    sim.step(FIXED_DT, idle);
+    let events: Vec<_> = sim.drain_events().collect();
+    assert!(
+        !events
+            .iter()
+            .any(|ev| matches!(ev, SimEvent::ShotFired { slot: 0, .. })),
+        "locked ring slot 0 must not fire while Debt-Locked"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|ev| matches!(ev, SimEvent::ShotFired { slot: 1, .. })),
+        "unlocked ring slot 1 must continue firing normally"
+    );
+    // Spawning & destroying a BillDrone unlocks the chained slot and adds +35 posture!
+    let dx = sim.player.x + Fixed::from_int(90);
+    let dy = sim.player.y;
+    sim.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::BillDrone,
+        x: dx,
+        y: dy,
+        radius: Fixed::from_int(20),
+        hp: Fixed::from_int(10),
+        max_hp: Fixed::from_int(10),
+        timer: Fixed::from_int(8),
+        aux: Fixed::ZERO,
+    };
+    let posture_before = sim.enemies[bi].posture;
+    assert!(sim.hit_boss_node(dx, dy, Fixed::from_int(25), Fixed::from_int(20)));
+    assert_eq!(
+        sim.boss_arena.locked_ring_slot, None,
+        "destroying BillDrone must immediately unlock locked_ring_slot"
+    );
+    assert!(
+        sim.enemies[bi].posture >= posture_before + Fixed::from_int(35),
+        "destroying BillDrone must inject +35 posture"
+    );
+}

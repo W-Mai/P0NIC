@@ -1361,7 +1361,9 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
             border_width: 1,
             border_color: ${
                 let s = game.ring_slots()[slot];
-                if s.pulsed {
+                if s.locked {
+                    ColorToken::Error
+                } else if s.pulsed {
                     theme::COIN
                 } else {
                     ring_slot_accent(s)
@@ -1377,7 +1379,19 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                visible: ${ game.ring_slots()[slot].pulsed || game.ring_slots()[slot].cooldown_pct > 0 }
+                visible: ${ game.ring_slots()[slot].locked }
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 480 },
+                IgnoreHitTest,
+            ]
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ !game.ring_slots()[slot].locked
+                    && (game.ring_slots()[slot].pulsed || game.ring_slots()[slot].cooldown_pct > 0) }
             ) [
                 Glint { game: game.clone(), period_ms: 1800 },
                 IgnoreHitTest,
@@ -1402,7 +1416,10 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
-                        if matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) {
+                        let s = game.ring_slots()[slot];
+                        if s.locked {
+                            ColorToken::Error
+                        } else if matches!(s.kind, RingSlotKind::Middleware(_)) {
                             theme::TIER[2]
                         } else {
                             ColorToken::OnSurface
@@ -1410,14 +1427,36 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                     },
                     text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
                 )
+                Text (
+                    visible: ${ game.ring_slots()[slot].locked },
+                    shrink: 0,
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Error,
+                    text: ${ i18n::RING_SLOT_LOCKED }
+                )
             }
             tier_pips (${ game.ring_slots()[slot].tier })
             ProgressBar (
                 style: METER_BAR,
                 height: Dimension::px(theme::METER_H_THIN),
                 track_color: theme::TRACK,
-                fill_color: theme::METER_CHARGE,
-                value: ${ 1.0 - (game.ring_slots()[slot].cooldown_pct as f32 / 100.0).clamp(0.0, 1.0) }
+                fill_color: ${
+                    if game.ring_slots()[slot].locked {
+                        ColorToken::Error
+                    } else {
+                        theme::METER_CHARGE
+                    }
+                },
+                value: ${
+                    let s = game.ring_slots()[slot];
+                    if s.locked {
+                        1.0
+                    } else {
+                        1.0 - (s.cooldown_pct as f32 / 100.0).clamp(0.0, 1.0)
+                    }
+                }
             )
         }
     }
