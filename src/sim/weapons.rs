@@ -50,6 +50,16 @@ pub fn proj_style(id: WeaponId) -> ProjStyle {
 }
 
 impl Sim {
+    /// True when `(tx, ty)` sits inside the 3D over-the-shoulder frontal focus cone
+    /// (`cam_yaw_rad ± half_deg`). Always false in 2D top-down mode.
+    pub fn in_3d_focus_cone(&self, tx: Fixed, ty: Fixed, half_deg: i32) -> bool {
+        if !self.in_third_person {
+            return false;
+        }
+        let aim = Fixed::atan2(ty - self.player.y, tx - self.player.x);
+        angle_diff(aim, self.cam_yaw_rad).abs() <= deg_to_rad(Fixed::from_int(half_deg))
+    }
+
     pub(crate) fn update_weapons(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
         let mut as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
@@ -85,33 +95,56 @@ impl Sim {
             let id = self.weapons[slot].def;
             let tier = self.weapons[slot].tier;
             let def = id.def();
-            // 3D On-Site Dimensional Shift sniper advantage: +30% range!
-            let range = (def.range + range_bonus)
-                * if self.in_third_person {
-                    Fixed::from_ratio(13, 10)
-                } else {
-                    Fixed::ONE
-                };
+            // 3D On-Site Dimensional Shift frontal sniper cone (±35 deg): +30% range!
+            let base_range = def.range + range_bonus;
+            let scan_range = if self.in_third_person {
+                base_range * Fixed::from_ratio(13, 10)
+            } else {
+                base_range
+            };
             let (aim, tx, ty) = if self.active.aim_mode == AimMode::Manual {
                 let (mx, my) = (self.active.manual_aim_x, self.active.manual_aim_y);
                 (Fixed::atan2(my - py, mx - px), mx, my)
             } else {
                 let ti = if id == WeaponId::CtrlF {
-                    self.max_hp_enemy(px, py, range)
+                    self.max_hp_enemy(px, py, scan_range)
                 } else {
-                    self.nearest_enemy(px, py, range)
+                    self.nearest_enemy(px, py, scan_range)
                 };
                 if let Some(ti) = ti {
                     let (ex, ey) = (self.enemies[ti].x, self.enemies[ti].y);
-                    (Fixed::atan2(ey - py, ex - px), ex, ey)
+                    // Only grant extended 3D range to targets inside the ±35 deg frontal cone!
+                    if dist(px, py, ex, ey) > base_range + self.enemies[ti].radius
+                        && !self.in_3d_focus_cone(ex, ey, 35)
+                    {
+                        let fallback = if id == WeaponId::CtrlF {
+                            self.max_hp_enemy(px, py, base_range)
+                        } else {
+                            self.nearest_enemy(px, py, base_range)
+                        };
+                        if let Some(fi) = fallback {
+                            let (fx, fy) = (self.enemies[fi].x, self.enemies[fi].y);
+                            (Fixed::atan2(fy - py, fx - px), fx, fy)
+                        } else {
+                            self.weapons[slot].cooldown = Fixed::ZERO;
+                            continue;
+                        }
+                    } else {
+                        (Fixed::atan2(ey - py, ex - px), ex, ey)
+                    }
                 } else if let Some((tx, ty)) =
-                    self.nearest_tower_auto_target(range.min(Fixed::from_int(180)))
+                    self.nearest_tower_auto_target(base_range.min(Fixed::from_int(180)))
                 {
                     (Fixed::atan2(ty - py, tx - px), tx, ty)
                 } else {
                     self.weapons[slot].cooldown = Fixed::ZERO;
                     continue;
                 }
+            };
+            let range = if self.in_3d_focus_cone(tx, ty, 35) {
+                scan_range
+            } else {
+                base_range
             };
             self.weapons[slot].aim = aim;
             let root_mult = if self.active.root_mode_timer > Fixed::ZERO {
@@ -332,6 +365,12 @@ impl Sim {
         }
         if any_crit {
             self.on_player_crit(rslot, crit_xy.0, crit_xy.1, crit_dmg);
+            self.react_surface_at(
+                crit_xy.0,
+                crit_xy.1,
+                super::props::ElementStimulus::PhysicalCrit,
+                crit_dmg,
+            );
         }
     }
 
@@ -352,8 +391,10 @@ impl Sim {
             pellets = pellets.saturating_add(1);
         }
         let mut pierce = def.pierce;
-        // 3D On-Site Dimensional Shift sniper advantage: +1 pierce!
-        if self.in_third_person {
+        // 3D On-Site Dimensional Shift frontal cone (±35 deg): +1 pierce!
+        if self.in_third_person
+            && angle_diff(aim, self.cam_yaw_rad).abs() <= deg_to_rad(Fixed::from_int(35))
+        {
             pierce = pierce.saturating_add(1);
         }
         // 死循环: shots keep looping through extra foes.
@@ -507,8 +548,10 @@ impl Sim {
         } else {
             dmg
         };
-        let weakpoint_3d = self.in_third_person
-            || (usize::from(self.last_hit_slot) < MAX_WEAPONS
+        let in_antenna_cone = self.in_3d_focus_cone(x, y, 18);
+        let weakpoint_3d = in_antenna_cone
+            || (self.in_third_person
+                && usize::from(self.last_hit_slot) < MAX_WEAPONS
                 && self.compiled_ring[usize::from(self.last_hit_slot)]
                     .flags
                     .contains(AstFlags::HOT_RELOAD_RAY));

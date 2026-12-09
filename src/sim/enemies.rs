@@ -136,8 +136,13 @@ impl Sim {
         self.spell_cd[idx] = Fixed::ZERO;
         self.emit(SimEvent::EnemySpawned { uid, kind, x, y });
         if def.boss {
-            self.boss_arena.clear_arena();
-            self.boss_uid = Some(uid);
+            let has_other_boss = self
+                .boss_uid
+                .is_some_and(|buid| self.enemies.iter().any(|e| e.alive && e.uid == buid));
+            if !has_other_boss {
+                self.boss_arena.clear_arena();
+                self.boss_uid = Some(uid);
+            }
             self.emit(SimEvent::BossSpawned { kind });
         }
         uid
@@ -232,8 +237,16 @@ impl Sim {
                 Fixed::ONE
             };
             // Tech Debt >= 30% (Warning / Red-Hot / Overflow): normal foes accelerate +10%.
+            // EliteBounty Swift affix: bounty elites accelerate +30%!
+            let bounty_swift = !self.tower.active
+                && self.route_fork.active == super::RouteForkKind::EliteBounty
+                && self.route_fork.bounty_uids.contains(&self.enemies[i].uid);
             let debt_speed = if self.debt.pct >= 30 && !def.boss {
                 Fixed::from_ratio(11, 10)
+            } else {
+                Fixed::ONE
+            } * if bounty_swift {
+                Fixed::from_ratio(13, 10)
             } else {
                 Fixed::ONE
             };
@@ -792,7 +805,17 @@ impl Sim {
                     boss: is_boss_entity,
                 });
                 if self.boss_uid == Some(uid) {
-                    self.boss_uid = None;
+                    // In DoubleTrouble (two simultaneous bosses), hand the Boss HP bar to the survivor!
+                    self.boss_uid = self
+                        .enemies
+                        .iter()
+                        .find(|e| {
+                            e.alive
+                                && e.uid != uid
+                                && (e.kind.def().boss || e.boss_role != BossRole::Standard)
+                                && e.boss_role != BossRole::Phantom
+                        })
+                        .map(|e| e.uid);
                 }
                 if is_boss_entity {
                     self.on_boss_killed(kind, role, x, y);

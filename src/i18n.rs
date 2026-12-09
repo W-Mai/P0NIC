@@ -491,6 +491,14 @@ pub const CLEAN_ARCH_REFACTOR_DESC: Phrase = Phrase::new(
 pub const CTX_BLACK_RIFT_TITLE: Phrase =
     Phrase::new("Black-Market Glitch Rift", "黑市中间件故障裂隙");
 pub const CTX_BLACK_RIFT_OPEN: Phrase = Phrase::new("Tear Open [G]", "撕开黑市裂隙 [G]");
+pub const CTX_SHREDDER_TITLE: Phrase = Phrase::new("Vending Shredder", "碎纸重随台");
+pub const CTX_SHREDDER_USE: Phrase = Phrase::new("Reroll Room [G]", "重随底座 [G]");
+pub const TAINTED_UNLOCK_BADGE: Phrase = Phrase::new("DARK FORM AWAKENED", "里世界形态已觉醒");
+pub const TAINTED_UNLOCK_DESC: Phrase = Phrase::new(
+    "Tainted kit permanently unlocked in Hero Select!",
+    "已在选角界面永久解锁该角色的里世界形态！",
+);
+pub const PAUSE_TAB_MENU: Phrase = Phrase::new("Menu", "菜单");
 pub const SHOP_ROB_BADGE: Phrase = Phrase::new("LEGAL ENFORCEMENT", "中庭黑店警报");
 pub const SHOP_ROB_TITLE: Phrase = Phrase::new("Shopkeeper Robbed!", "强抢中庭商店！");
 pub const SHOP_ROB_DESC: Phrase = Phrase::new(

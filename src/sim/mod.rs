@@ -286,6 +286,8 @@ pub struct Sim {
     pub boss_arena: BossArenaState,
     /// Synced from camera rig: enables 3D On-Site sniper bonus (+30% range, +1 pierce) & 3x Boss antenna stagger.
     pub in_third_person: bool,
+    /// Synced 3D over-the-shoulder forward heading in world radians (`atan2(dy, dx)`).
+    pub cam_yaw_rad: Fixed,
     /// Brief enemy-bullet slow buffer (`0.35s`) when toggling 2D ⇄ 3D mid-combat so perspective transitions stay fair.
     pub cam_shift_slow: Fixed,
     /// Classic 20-Wave Arena vs seamless Tower of Crunch dungeon.
@@ -428,6 +430,7 @@ impl Sim {
             extra_shield_bonus: Fixed::ZERO,
             boss_arena: BossArenaState::default(),
             in_third_person: false,
+            cam_yaw_rad: Fixed::PI * Fixed::HALF,
             cam_shift_slow: Fixed::ZERO,
             mode: RunMode::Classic,
             world_props: WorldPropsState::default(),
@@ -507,6 +510,7 @@ impl Sim {
             self.update_spawner(enemy_dt);
         }
         self.reap_enemies();
+        self.update_route_fork(dt);
         self.check_player_death();
         if self.phase == Phase::Arena
             && !self.cinematic
@@ -1010,9 +1014,11 @@ impl Sim {
     ) {
         let r = radius * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Explosion)) / 100);
         self.emit(SimEvent::Explosion { x, y, radius: r });
-        // Natural bomb-free physics: explosions breach nearby props, cracked walls, vault gates & ignite oil!
+        // Natural bomb-free physics: explosions shatter cryo ice into 6 shards,
+        // breach nearby props/cracked walls/vault gates, and ignite oil!
         self.hit_world_prop(x, y, r, damage, true);
         self.damage_tower_wall(x, y, r, damage, true);
+        self.react_surface_at(x, y, ElementStimulus::PhysicalCrit, damage);
         self.react_surface_at(x, y, ElementStimulus::Fire, damage);
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive {

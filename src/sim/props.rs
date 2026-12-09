@@ -349,19 +349,22 @@ impl Sim {
         base_dmg: Fixed,
     ) -> bool {
         let mut reacted = false;
-        let mut shock_centers = [(Fixed::ZERO, Fixed::ZERO, Fixed::ZERO); 6];
+        let mut shock_visited = [false; MAX_PATCHES];
+        let mut shock_queue = [0usize; MAX_PATCHES];
         let mut shock_n = 0usize;
         let mut shatter_xy: Option<(Fixed, Fixed)> = None;
 
-        for p in &mut self.world_props.patches {
+        for pi in 0..MAX_PATCHES {
+            let p = &mut self.world_props.patches[pi];
             if !p.active || dist(x, y, p.x, p.y) > p.radius + Fixed::from_int(24) {
                 continue;
             }
             match (p.kind, stim) {
                 (SurfaceKind::Coffee, ElementStimulus::Lightning) => {
                     p.shock_flash = Fixed::from_ratio(3, 5);
-                    if shock_n < shock_centers.len() {
-                        shock_centers[shock_n] = (p.x, p.y, p.radius + Fixed::from_int(40));
+                    if !shock_visited[pi] {
+                        shock_visited[pi] = true;
+                        shock_queue[shock_n] = pi;
                         shock_n += 1;
                     }
                     reacted = true;
@@ -393,15 +396,56 @@ impl Sim {
             }
         }
 
-        // Apply 300% High-Voltage Coffee Shock across all triggered coffee puddles!
+        // Flood-fill chain shock across all touching/overlapping Coffee puddles (zero heap alloc)!
+        let mut head = 0usize;
+        while head < shock_n {
+            let cur_i = shock_queue[head];
+            head += 1;
+            let cur = self.world_props.patches[cur_i];
+            for ni in 0..MAX_PATCHES {
+                if shock_visited[ni] || !self.world_props.patches[ni].active {
+                    continue;
+                }
+                let nxt = self.world_props.patches[ni];
+                if nxt.kind == SurfaceKind::Coffee
+                    && dist(cur.x, cur.y, nxt.x, nxt.y)
+                        <= cur.radius + nxt.radius + Fixed::from_int(32)
+                {
+                    shock_visited[ni] = true;
+                    self.world_props.patches[ni].shock_flash = Fixed::from_ratio(3, 5);
+                    shock_queue[shock_n] = ni;
+                    shock_n += 1;
+                    self.emit(SimEvent::Chain {
+                        x0: cur.x,
+                        y0: cur.y,
+                        x1: nxt.x,
+                        y1: nxt.y,
+                    });
+                }
+            }
+        }
+
+        // ServerAnomaly Classic Route Fork doubles elemental chain reaction damage!
+        let elem_mult = if !self.tower.active
+            && self.wave >= 3
+            && self.route_fork.active == super::RouteForkKind::ServerAnomaly
+        {
+            Fixed::from_int(2)
+        } else {
+            Fixed::ONE
+        };
+
+        // Apply 300% High-Voltage Coffee Shock across every chained coffee puddle!
         if shock_n > 0 {
-            let shock_dmg = (base_dmg * 3).max(Fixed::from_int(24));
-            for &(cx, cy, reach) in &shock_centers[..shock_n] {
+            let shock_dmg = (base_dmg * 3).max(Fixed::from_int(24)) * elem_mult;
+            for &pi in &shock_queue[..shock_n] {
+                let p = self.world_props.patches[pi];
+                let reach = p.radius + Fixed::from_int(40);
                 for ei in 0..self.enemies.len() {
                     if !self.enemies[ei].alive || self.enemies[ei].state == AiState::Burrowed {
                         continue;
                     }
-                    if dist(cx, cy, self.enemies[ei].x, self.enemies[ei].y)
+                    if dist(p.x, p.y, self.enemies[ei].x, self.enemies[ei].y)
                         <= reach + self.enemies[ei].radius
                     {
                         self.enemies[ei].chill =
@@ -412,15 +456,16 @@ impl Sim {
                 self.emit(SimEvent::Chain {
                     x0: x,
                     y0: y,
-                    x1: cx,
-                    y1: cy,
+                    x1: p.x,
+                    y1: p.y,
                 });
             }
         }
 
         // Apply Cryo Ice-Shatter Burst: 6 piercing ice crystal shards!
         if let Some((sx, sy)) = shatter_xy {
-            let shard_dmg = (base_dmg * Fixed::from_ratio(3, 5)).max(Fixed::from_int(10));
+            let shard_dmg =
+                (base_dmg * Fixed::from_ratio(3, 5)).max(Fixed::from_int(10)) * elem_mult;
             for k in 0..6 {
                 if self.projectiles.len() >= MAX_PROJECTILES {
                     break;
@@ -594,6 +639,37 @@ impl Sim {
         self.emit(SimEvent::PropDestroyed { kind, x, y });
     }
 
+    /// Return the index of a nearby intact `VendingShredder` prop (`<= 96u`)
+    /// so the player can pay 20 coins (`[G]`) to reroll room pedestals cleanly.
+    pub fn near_vending_shredder(&self) -> Option<usize> {
+        let (px, py) = (self.player.x, self.player.y);
+        for (i, prop) in self.world_props.props.iter().enumerate() {
+            if prop.active
+                && prop.kind == PropKind::VendingShredder
+                && dist(px, py, prop.x, prop.y) <= Fixed::from_int(96)
+            {
+                return Some(i);
+            }
+        }
+        None
+    }
+
+    /// Pay 20 coins at a nearby intact `VendingShredder` to reroll all unpicked
+    /// pedestals in its room without smashing the machine!
+    pub fn use_vending_shredder(&mut self) -> bool {
+        let Some(idx) = self.near_vending_shredder() else {
+            return false;
+        };
+        if self.player.materials < 20 {
+            return false;
+        }
+        let prop = self.world_props.props[idx];
+        self.player.materials -= 20;
+        self.reroll_room_pedestals(prop.room_id);
+        self.emit(SimEvent::ShopRerolled);
+        true
+    }
+
     /// Reroll all unpicked 3D pedestals in `room_id` (used by `CtrlZDice` & `VendingShredder`).
     pub fn reroll_room_pedestals(&mut self, room_id: u8) -> u8 {
         let mut count = 0u8;
@@ -717,10 +793,12 @@ impl Sim {
     pub(crate) fn update_world_props(&mut self, dt: Fixed) {
         let (px, py, pr) = (self.player.x, self.player.y, self.player.radius);
 
-        // 1. Tick explosive battery fuses and P0 Mech / Dash breach collisions.
-        let dash_breach = self.dash.timer > Fixed::ZERO
+        // 1. Tick explosive battery fuses and P0 Mech (walk or dash!) / Root breach collisions.
+        let dash_breach = (self.dash.timer > Fixed::ZERO
             && (self.has_transformation(TransformTag::HardwareOps)
-                || self.active.root_mode_timer > Fixed::ZERO);
+                || self.active.root_mode_timer > Fixed::ZERO))
+            || (self.has_transformation(TransformTag::HardwareOps)
+                && (self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO));
         let mut to_explode = [(Fixed::ZERO, Fixed::ZERO, 0u8); 8];
         let mut exp_n = 0usize;
         for i in 0..MAX_PROPS {

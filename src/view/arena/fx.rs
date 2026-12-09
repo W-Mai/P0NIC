@@ -1180,6 +1180,29 @@ impl Fx {
                 self.burst(x, y, Color::rgb(255, 214, 92), 6, fixed(115.0));
                 self.add_shake(2.0);
             }
+            SimEvent::WeakpointHit { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring(
+                    x,
+                    y,
+                    fixed(76.0),
+                    Color::rgb(82, 244, 255),
+                    Fixed::from_ratio(4, 10),
+                );
+                self.burst(x, y, Color::rgb(122, 248, 255), 6, fixed(140.0));
+            }
+            SimEvent::TaintedUnlocked { .. } => {
+                let (x, y) = (self.player[0], self.player[2]);
+                self.ring_glitch(
+                    x,
+                    y,
+                    fixed(140.0),
+                    Color::rgb(186, 78, 255),
+                    Fixed::from_ratio(8, 10),
+                );
+                self.burst(x, y, Color::rgb(212, 118, 255), 12, fixed(160.0));
+                self.add_shake(1.8);
+            }
             _ => {}
         }
     }

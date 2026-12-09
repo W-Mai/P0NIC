@@ -245,6 +245,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         }
         SimEvent::VaultBreached { .. } | SimEvent::ShopRobbed { .. } => BOSS_SPAWN,
         SimEvent::CleanArchitectureReward { .. } => LEVEL_UP,
+        SimEvent::WeakpointHit { .. } => CRIT,
         _ => return None,
     })
 }

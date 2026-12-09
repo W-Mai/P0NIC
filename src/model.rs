@@ -212,6 +212,10 @@ pub enum ContextPrompt {
         can_prod_b2: bool,
     },
     BlackMarketRift,
+    VendingShredder {
+        cost: i32,
+        can_afford: bool,
+    },
     ShopBench,
 }
 
@@ -501,6 +505,11 @@ pub struct Game {
     /// Atrium Shopkeeper Robbery crimson alert banner timestamp.
     #[observe]
     pub shop_robbed_banner_ms: u64,
+    /// 3F/4F Secret Closet Tainted awakening dark flashback banner timestamp & hero.
+    #[observe]
+    pub tainted_unlock_ms: u64,
+    #[observe]
+    pub tainted_unlock_char: Option<CharacterId>,
     #[observe]
     pub danger: u8,
     /// The camera's story beat, if one is playing.
@@ -624,6 +633,8 @@ impl Game {
             clean_arch_reward_item: None,
             clean_arch_debt_cut: 0,
             shop_robbed_banner_ms: 0,
+            tainted_unlock_ms: 0,
+            tainted_unlock_char: None,
             danger: 0,
             cine: Cine::None,
             cine_ms: 0,
@@ -774,6 +785,9 @@ impl Game {
                     self.sim.set_manual_aim(aim_x, aim_y);
                 }
                 self.sim.in_third_person = self.fx.rig.third_person;
+                let yaw_deg = self.fx.rig.yaw();
+                self.sim.cam_yaw_rad =
+                    Fixed::atan2(Fixed::cos_deg(yaw_deg), Fixed::sin_deg(yaw_deg));
                 self.sim.step(dt * self.time_scale(), move_input);
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
@@ -832,6 +846,10 @@ impl Game {
                     }
                     SimEvent::ShopRobbed { .. } => {
                         self.shop_robbed_banner_ms = self.clock_ms.max(1);
+                    }
+                    SimEvent::TaintedUnlocked { character } => {
+                        self.tainted_unlock_ms = self.clock_ms.max(1);
+                        self.tainted_unlock_char = Some(character);
                     }
                     _ => {}
                 }
@@ -1679,6 +1697,8 @@ impl Game {
         self.clean_arch_reward_item = None;
         self.clean_arch_debt_cut = 0;
         self.shop_robbed_banner_ms = 0;
+        self.tainted_unlock_ms = 0;
+        self.tainted_unlock_char = None;
         self.sim = Sim::new_with_options(
             RunConfig {
                 character: self.selected_character,
@@ -1899,6 +1919,7 @@ impl Game {
                 }
             }
             ContextPrompt::BlackMarketRift => self.sim.open_black_market_rift(),
+            ContextPrompt::VendingShredder { .. } => self.sim.use_vending_shredder(),
             ContextPrompt::ShopBench => {
                 let opened = self.sim.open_tower_workbench();
                 if opened {
@@ -2578,6 +2599,11 @@ impl Game {
                 }
             } else if self.sim.near_black_market_rift() {
                 ContextPrompt::BlackMarketRift
+            } else if self.sim.near_vending_shredder().is_some() {
+                ContextPrompt::VendingShredder {
+                    cost: 20,
+                    can_afford: player.materials >= 20,
+                }
             } else if self.sim.near_glitch_rift() {
                 ContextPrompt::GlitchRift {
                     can_nasdaq: self.sim.tower.can_enter_nasdaq_5f,

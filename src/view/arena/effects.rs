@@ -599,7 +599,31 @@ fn boss_arena_fx(
     sim: &crate::sim::Sim,
     third_person: bool,
 ) {
-    use crate::sim::{BossNodeKind, BossRole};
+    use crate::sim::{BossNodeKind, BossRole, RouteForkKind};
+
+    // 0. Classic Mode PantryIncident 4.0s center coffee-machine capture circle!
+    if !sim.tower.active
+        && sim.wave >= 3
+        && sim.route_fork.active == RouteForkKind::PantryIncident
+        && !sim.route_fork.pantry_done
+    {
+        let base = [
+            fixed(crate::sim::ARENA_W * Fixed::HALF),
+            fixed(2.0),
+            fixed(crate::sim::ARENA_H * Fixed::HALF),
+        ];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, Fixed::from_int(115));
+            let prog = (sim.route_fork.pantry_progress / Fixed::from_int(4))
+                .clamp(Fixed::ZERO, Fixed::ONE);
+            p.soft_ring(c, r, Color::rgba(82, 236, 212, 210), Fixed::from_int(3));
+            if prog > Fixed::ZERO {
+                p.disc(c, r * prog, Color::rgba(82, 236, 212, 68));
+            }
+        }
+    }
 
     // 1. Tyrant P2 4x3 KPI Judgment Checkerboard warning tiles.
     if sim.boss_arena.board.active {

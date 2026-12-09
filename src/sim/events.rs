@@ -245,4 +245,9 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    /// 3D On-Site frontal weakpoint hit on a Boss overhead antenna (3x BSOD posture spike!).
+    WeakpointHit {
+        x: Fixed,
+        y: Fixed,
+    },
 }

@@ -153,6 +153,8 @@ pub struct BossArenaState {
     pub player_in_cool_zone: bool,
     /// Cooldown between Brood violet coupling laser damage ticks.
     pub coupling_tick_cd: Fixed,
+    /// Throttle for 3D weakpoint antenna posture spikes so rapid-fire weapons don't insta-stagger.
+    pub weakpoint_cd: Fixed,
 }
 
 impl Default for BossArenaState {
@@ -175,6 +177,7 @@ impl Default for BossArenaState {
             undefined_shift_idx: 0,
             player_in_cool_zone: false,
             coupling_tick_cd: Fixed::ZERO,
+            weakpoint_cd: Fixed::ZERO,
         }
     }
 }
@@ -195,6 +198,7 @@ impl BossArenaState {
         self.pending_clear_bullets = false;
         self.player_in_cool_zone = false;
         self.coupling_tick_cd = Fixed::ZERO;
+        self.weakpoint_cd = Fixed::ZERO;
     }
 }
 
@@ -642,8 +646,13 @@ impl Sim {
         if !staggered && eff > Fixed::ZERO {
             let hp_pct = eff * 100 / max_hp;
             let base_gain = hp_pct * Fixed::from_ratio(3, 5);
-            let gain = if weakpoint_3d {
-                (base_gain * 3).max(Fixed::from_int(18))
+            let gain = if weakpoint_3d && self.boss_arena.weakpoint_cd <= Fixed::ZERO {
+                self.boss_arena.weakpoint_cd = Fixed::from_ratio(2, 5);
+                let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
+                self.emit(SimEvent::WeakpointHit { x: bx, y: by });
+                (base_gain * 3).max(Fixed::from_int(14))
+            } else if weakpoint_3d {
+                base_gain * Fixed::from_ratio(3, 2)
             } else {
                 base_gain
             };
@@ -1218,6 +1227,7 @@ impl Sim {
         if self.boss_arena.pending_clear_bullets {
             self.clear_enemy_bullets();
         }
+        self.boss_arena.weakpoint_cd = (self.boss_arena.weakpoint_cd - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
         if self.debt.pct >= 100 && !self.cinematic {
             let live_collector = self

@@ -214,6 +214,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             transform_banner (game.clone())
             clean_arch_banner (game.clone())
             shop_robbed_banner (game.clone())
+            tainted_unlock_banner (game.clone())
             wave_feedback (game.clone())
             full_floor_map (game.clone())
             levelup (game.clone())
@@ -239,7 +240,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 align: AlignItems::FlexStart
             ) [IgnoreHitTest] {
                 View (
-                    width: @width { Dimension::px(pick(width, 196, 304)) },
+                    width: @width { Dimension::px(pick(width, 124, 304)) },
                     padding: @width {
                         Padding {
                             top: Dimension::px(pick(width, 4, theme::GAP_SM)),
@@ -397,28 +398,33 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_HP,
                 value: ${ ratio(game.hud().hp, game.hud().max_hp) }
             )
-            // Blue Slack Shield meter (absorbs damage before real HP).
-            Row (
+            // Blue Slack Shield meter (absorbs damage before real HP; label hidden on compact mobile to stay <= 50px).
+            View (
                 width: Dimension::FULL,
-                align: AlignItems::Center,
-                visible: ${ game.hud().shield > 0 }
-            ) {
-                Text (
-                    style: CAPTION_START,
-                    grow: 1,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::METER_SHIELD,
-                    text: ${ i18n::SHIELD }
-                )
-                Text (
-                    style: LABEL,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::METER_SHIELD,
-                    text: ${ format_args!("{}/{}", game.hud().shield, game.hud().max_shield) },
-                    capacity: 16
-                )
+                visible: @width { !is_compact(width) }
+            ) [IgnoreHitTest] {
+                Row (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    visible: ${ game.hud().shield > 0 }
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        grow: 1,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::METER_SHIELD,
+                        text: ${ i18n::SHIELD }
+                    )
+                    Text (
+                        style: LABEL,
+                        shrink: 0,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::METER_SHIELD,
+                        text: ${ format_args!("{}/{}", game.hud().shield, game.hud().max_shield) },
+                        capacity: 16
+                    )
+                }
             }
             ProgressBar (
                 visible: ${ game.hud().shield > 0 },
@@ -428,32 +434,37 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_SHIELD,
                 value: ${ ratio(game.hud().shield, game.hud().max_shield) }
             )
-            // Tech Debt heat bar (visible whenever debt > 0%).
-            Row (
+            // Tech Debt heat bar (visible whenever debt > 0%; label hidden on compact mobile to keep boss_plate clear).
+            View (
                 width: Dimension::FULL,
-                align: AlignItems::Center,
-                visible: ${ game.hud().debt_pct > 0 }
-            ) {
-                Text (
-                    style: CAPTION_START,
-                    grow: 1,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
-                    },
-                    text: ${ i18n::TECH_DEBT }
-                )
-                Text (
-                    style: LABEL,
-                    shrink: 0,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
-                    },
-                    text: ${ format_args!("{}%", game.hud().debt_pct) },
-                    capacity: 8
-                )
+                visible: @width { !is_compact(width) }
+            ) [IgnoreHitTest] {
+                Row (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    visible: ${ game.hud().debt_pct > 0 }
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        grow: 1,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
+                        },
+                        text: ${ i18n::TECH_DEBT }
+                    )
+                    Text (
+                        style: LABEL,
+                        shrink: 0,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
+                        },
+                        text: ${ format_args!("{}%", game.hud().debt_pct) },
+                        capacity: 8
+                    )
+                }
             }
             ProgressBar (
                 visible: ${ game.hud().debt_pct > 0 },
@@ -463,21 +474,26 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_DEBT,
                 value: ${ ratio(i32::from(game.hud().debt_pct), 100) }
             )
-            // Active 3-piece Transformation pills (shown compactly once any set reaches 3+).
-            Row (
-                visible: ${ game.hud().transformations != 0 },
+            // Active 3-piece Transformation pills (desktop only; mobile views them via Stats panel).
+            View (
                 width: Dimension::FULL,
-                gap: theme::GAP_XS,
-                align: AlignItems::Center
-            ) {
-                walk ${ 0..TransformTag::COUNT } with idx by idx {
-                    Text (
-                        visible: ${ (game.hud().transformations & TransformTag::ALL[idx].bit()) != 0 },
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::COIN,
-                        text: ${ i18n::phrase(TransformTag::ALL[idx].def().short) }
-                    )
+                visible: @width { !is_compact(width) }
+            ) [IgnoreHitTest] {
+                Row (
+                    visible: ${ game.hud().transformations != 0 },
+                    width: Dimension::FULL,
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Center
+                ) {
+                    walk ${ 0..TransformTag::COUNT } with idx by idx {
+                        Text (
+                            visible: ${ (game.hud().transformations & TransformTag::ALL[idx].bit()) != 0 },
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::phrase(TransformTag::ALL[idx].def().short) }
+                        )
+                    }
                 }
             }
             Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
@@ -2236,6 +2252,7 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
         ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_TITLE,
+        ContextPrompt::VendingShredder { .. } => i18n::CTX_SHREDDER_TITLE,
         ContextPrompt::ShopBench => i18n::CTX_BENCH_TITLE,
         ContextPrompt::None => Phrase::new("", ""),
     }
@@ -2262,6 +2279,9 @@ fn context_primary_label(prompt: ContextPrompt) -> String {
         } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
         ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_OPEN.get().to_string(),
+        ContextPrompt::VendingShredder { cost, .. } => {
+            format!("{} ({cost})", i18n::CTX_SHREDDER_USE.get())
+        }
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::None => String::new(),
     }
@@ -2278,9 +2298,10 @@ fn context_secondary_label(prompt: ContextPrompt) -> String {
             can_void_404: true, ..
         } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
-        ContextPrompt::BlackMarketRift | ContextPrompt::ShopBench | ContextPrompt::None => {
-            String::new()
-        }
+        ContextPrompt::BlackMarketRift
+        | ContextPrompt::VendingShredder { .. }
+        | ContextPrompt::ShopBench
+        | ContextPrompt::None => String::new(),
     }
 }
 
@@ -2294,7 +2315,10 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
             can_void_404,
             can_prod_b2,
         } => (can_nasdaq && can_void_404) || (can_nasdaq && !can_void_404 && can_prod_b2),
-        ContextPrompt::BlackMarketRift | ContextPrompt::ShopBench | ContextPrompt::None => false,
+        ContextPrompt::BlackMarketRift
+        | ContextPrompt::VendingShredder { .. }
+        | ContextPrompt::ShopBench
+        | ContextPrompt::None => false,
     }
 }
 
@@ -2625,6 +2649,71 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
                     text: ${ i18n::SHOP_ROB_DESC }
+                )
+            }
+        }
+    }
+}
+
+const TAINTED_UNLOCK_BANNER_MS: u64 = 3_800;
+
+/// Non-blocking 3.8s dark-violet flashback banner when the player awakens a
+/// hero's Tainted (`里世界`) form inside a 3F/4F Secret Closet!
+#[compose]
+fn tainted_unlock_banner(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexStart,
+            padding: @width { Padding {
+                top: Dimension::px(pick(width, 64, 174)),
+                right: Dimension::px(12),
+                bottom: Dimension::px(0),
+                left: Dimension::px(12),
+            } },
+            visible: ${ game.tainted_unlock_ms() > 0
+                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. })
+                && game.clock_ms().saturating_sub(game.tainted_unlock_ms()) < TAINTED_UNLOCK_BANNER_MS }
+        ) [IgnoreHitTest] {
+            Column (
+                padding: @width { pad(width, 6, 12) },
+                row_gap: 2,
+                column_gap: 2,
+                align: AlignItems::Center
+            ) [
+                Surface { skin: Skin::Panel, accent: ColorToken::Tertiary },
+                Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 700 },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Tertiary,
+                    text: ${ i18n::TAINTED_UNLOCK_BADGE }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    text_color: theme::COIN,
+                    text: ${
+                        game.tainted_unlock_char()
+                            .map(|c| i18n::phrase(c.def().name))
+                            .unwrap_or(i18n::TAINTED_HUD_PILL)
+                    }
+                )
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::TAINTED_UNLOCK_DESC }
                 )
             }
         }

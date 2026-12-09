@@ -1034,16 +1034,19 @@ impl Sim {
         let dash_breach = self.dash.timer > Fixed::ZERO
             && (self.has_transformation(TransformTag::HardwareOps)
                 || self.active.root_mode_timer > Fixed::ZERO);
+        let walk_mech_breach = self.has_transformation(TransformTag::HardwareOps)
+            && (self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO);
         let (nx, ny) = (self.player.x, self.player.y);
         let (c, r) = TowerState::world_to_tile(nx, ny);
         let tk = self.tower.tile(c, r);
         if !tk.walkable() {
-            if dash_breach
+            let can_smash = (dash_breach
                 && matches!(
                     tk,
                     TileKind::WallCracked | TileKind::WallGlass | TileKind::DoorVault
-                )
-            {
+                ))
+                || (walk_mech_breach && matches!(tk, TileKind::WallCracked | TileKind::WallGlass));
+            if can_smash {
                 self.damage_tower_wall(nx, ny, Fixed::from_int(48), Fixed::from_int(120), true);
             } else {
                 // Slide along X or Y independently so doorways feel silky smooth!

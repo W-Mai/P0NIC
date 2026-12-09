@@ -2371,3 +2371,187 @@ fn boss_counterplay_deadline_safe_zone_brood_beams_burnout_tyrant_phantoms_and_4
         "Undefined404 below 25% HP must spawn flashing glitch safe zones"
     );
 }
+
+#[test]
+fn dimensional_3d_cone_coffee_chain_shredder_and_classic_route_forks() {
+    use super::props::{ElementStimulus, PropKind, SurfaceKind};
+    use super::route_fork::RouteForkKind;
+
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. 3D frontal cone gating: target straight ahead triggers in_3d_focus_cone;
+    //    target behind hero does NOT, and frontal Boss hit emits SimEvent::WeakpointHit!
+    let mut s3d = Sim::new(cfg(WeaponId::Missile));
+    s3d.in_third_person = true;
+    s3d.cam_yaw_rad = Fixed::ZERO; // facing +X
+    assert!(s3d.in_3d_focus_cone(s3d.player.x + Fixed::from_int(200), s3d.player.y, 18));
+    assert!(!s3d.in_3d_focus_cone(s3d.player.x - Fixed::from_int(200), s3d.player.y, 35));
+    let buid = s3d.spawn_enemy(
+        EnemyId::Golem,
+        s3d.player.x + Fixed::from_int(200),
+        s3d.player.y,
+        false,
+    );
+    let bi = s3d.enemies.iter().position(|e| e.uid == buid).unwrap();
+    let _ = s3d.drain_events();
+    s3d.damage_enemy(
+        bi,
+        Fixed::from_int(40),
+        false,
+        None,
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::ZERO,
+        0,
+        Fixed::ZERO,
+        s3d.player.x,
+        s3d.player.y,
+    );
+    let evs: Vec<_> = s3d.drain_events().collect();
+    assert!(
+        evs.iter()
+            .any(|ev| matches!(ev, SimEvent::WeakpointHit { .. })),
+        "Frontal 3D shot onto a Boss must emit SimEvent::WeakpointHit"
+    );
+
+    // 2. Coffee + Lightning flood-fill chains across adjacent touching Coffee puddles!
+    let mut el = Sim::new(cfg(WeaponId::Missile));
+    el.spawn_surface(
+        SurfaceKind::Coffee,
+        Fixed::from_int(400),
+        Fixed::from_int(500),
+        Fixed::from_int(80),
+    );
+    el.spawn_surface(
+        SurfaceKind::Coffee,
+        Fixed::from_int(540),
+        Fixed::from_int(500),
+        Fixed::from_int(80),
+    );
+    el.spawn_surface(
+        SurfaceKind::Coffee,
+        Fixed::from_int(680),
+        Fixed::from_int(500),
+        Fixed::from_int(80),
+    );
+    let far_uid = el.spawn_enemy(
+        EnemyId::Tank,
+        Fixed::from_int(680),
+        Fixed::from_int(500),
+        false,
+    );
+    let far_i = el.enemies.iter().position(|e| e.uid == far_uid).unwrap();
+    let hp_before = el.enemies[far_i].hp;
+    assert!(el.react_surface_at(
+        Fixed::from_int(400),
+        Fixed::from_int(500),
+        ElementStimulus::Lightning,
+        Fixed::from_int(20),
+    ));
+    assert!(
+        el.enemies[far_i].hp < hp_before,
+        "Lightning on puddle #1 must flood-fill shock across puddles #2 and #3"
+    );
+
+    // 3. VendingShredder 20-coin intact interaction rerolls room pedestals!
+    let mut sh = Sim::new(cfg(WeaponId::Missile));
+    sh.player.materials = 50;
+    sh.spawn_prop(
+        PropKind::VendingShredder,
+        sh.player.x + Fixed::from_int(30),
+        sh.player.y,
+        0,
+    );
+    sh.spawn_pedestal(
+        super::shop::OfferKind::Item(ItemId::Overclock, 2),
+        sh.player.x + Fixed::from_int(90),
+        sh.player.y,
+        0,
+        0,
+        false,
+        false,
+    );
+    assert!(sh.near_vending_shredder().is_some());
+    assert!(sh.use_vending_shredder());
+    assert_eq!(sh.player.materials, 30);
+
+    // 4. Classic Route Fork: PantryIncident 4.0s center capture circle refills Shield + grants item!
+    let mut pf = Sim::new(cfg(WeaponId::Missile));
+    pf.wave = 5;
+    pf.route_fork.choices = [
+        RouteForkKind::StandardSprint,
+        RouteForkKind::PantryIncident,
+        RouteForkKind::DoubleTrouble,
+    ];
+    pf.route_fork.selected = 1;
+    pf.apply_active_route_fork_start();
+    pf.player.x = ARENA_W * Fixed::HALF;
+    pf.player.y = ARENA_H * Fixed::HALF;
+    pf.player.shield = Fixed::ZERO;
+    let items_before = pf.items.len();
+    for _ in 0..260 {
+        pf.player.hp = pf.player.max_hp;
+        pf.step(FIXED_DT, idle);
+        if pf.route_fork.pantry_done {
+            break;
+        }
+    }
+    assert!(
+        pf.route_fork.pantry_done,
+        "Standing in PantryIncident center for 4s must finish capture"
+    );
+    assert_eq!(pf.player.shield, pf.player.max_shield);
+    assert!(pf.items.len() > items_before);
+
+    // 5. Classic Route Fork: DoubleTrouble spawns 2 bosses without clobbering boss_uid & drops 2 T4 pedestals!
+    let mut dt_sim = Sim::new(cfg(WeaponId::Missile));
+    dt_sim.wave = 12;
+    dt_sim.route_fork.choices = [
+        RouteForkKind::StandardSprint,
+        RouteForkKind::PantryIncident,
+        RouteForkKind::DoubleTrouble,
+    ];
+    dt_sim.route_fork.selected = 2;
+    dt_sim.apply_active_route_fork_start();
+    let [u1, u2] = dt_sim.route_fork.double_uids;
+    assert_ne!(u1, 0);
+    assert_ne!(u2, 0);
+    assert_eq!(
+        dt_sim.boss_uid,
+        Some(u1),
+        "Spawning 2nd boss must not clobber 1st boss_uid"
+    );
+    // Kill 1st boss -> boss_uid must cleanly hand over to surviving 2nd boss!
+    for e in &mut dt_sim.enemies {
+        if e.uid == u1 {
+            e.hp = Fixed::ZERO;
+        }
+    }
+    dt_sim.step(FIXED_DT, idle);
+    assert_eq!(
+        dt_sim.boss_uid,
+        Some(u2),
+        "Boss HP bar must hand off to surviving 2nd boss"
+    );
+    // Kill 2nd boss -> must spawn 2 free T4 RuleBreaker pedestals!
+    for e in &mut dt_sim.enemies {
+        if e.uid == u2 {
+            e.hp = Fixed::ZERO;
+        }
+    }
+    dt_sim.step(FIXED_DT, idle);
+    assert!(dt_sim.route_fork.double_done);
+    let t4_peds = dt_sim
+        .world_props
+        .pedestals
+        .iter()
+        .filter(|p| p.active && p.is_angel && p.price == 0)
+        .count();
+    assert_eq!(
+        t4_peds, 2,
+        "DoubleTrouble must spawn 2 free T4 pedestals on clearing both bosses"
+    );
+}

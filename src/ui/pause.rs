@@ -28,6 +28,68 @@ const SEGMENT_GAP: i32 = 3;
 /// Width of the two action buttons.
 const ACTION_W: i32 = 200;
 
+thread_local! {
+    /// Active tab on compact/mobile Pause viewports: `0` = Menu, `1` = 6-Ring Circuit.
+    static PAUSE_COMPACT_TAB: Signal<u8> = Signal::new(0);
+}
+
+fn pause_compact_tab() -> Signal<u8> {
+    PAUSE_COMPACT_TAB.with(|s| s.clone())
+}
+
+#[compose]
+fn compact_pause_tabs(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: @width { is_compact(width) },
+            gap: theme::GAP_XS,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) {
+            View (
+                width: Dimension::px(76),
+                height: Dimension::px(22),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                pause_compact_tab().set(0);
+            } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ if pause_compact_tab().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text: ${ i18n::PAUSE_TAB_MENU }
+                )
+            }
+            View (
+                width: Dimension::px(88),
+                height: Dimension::px(22),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                pause_compact_tab().set(1);
+            } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ if pause_compact_tab().get() == 1 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text: ${ i18n::RING_CIRCUIT }
+                )
+            }
+        }
+    }
+}
+
 #[compose]
 pub fn pause(game: model!(Game)) -> Entity {
     ui! {
@@ -60,99 +122,107 @@ pub fn pause(game: model!(Game)) -> Entity {
                     height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
                     text: ${ i18n::PAUSE }
                 )
-                View (
-                    width: Dimension::px(ACTION_W),
-                    height: @width { control_height(width) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
-                    Glint { game: game.clone(), period_ms: 3200 },
-                    InteractionFeedback,
-                ] on Tap { game.toggle_pause(); } {
-                    Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                        View (width: Dimension::px(46), height: Dimension::px(1))
+                compact_pause_tabs (game.clone())
+                Column (
+                    visible: @width { !is_compact(width) || pause_compact_tab().get() == 0 },
+                    row_gap: @width { gap(width, 4, 12) },
+                    column_gap: @width { gap(width, 4, 12) },
+                    align: AlignItems::Center
+                ) {
+                    View (
+                        width: Dimension::px(ACTION_W),
+                        height: @width { control_height(width) },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2400 },
+                        Glint { game: game.clone(), period_ms: 3200 },
+                        InteractionFeedback,
+                    ] on Tap { game.toggle_pause(); } {
+                        Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
+                            View (width: Dimension::px(46), height: Dimension::px(1))
+                            Text (
+                                grow: 1,
+                                style: LABEL,
+                                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                                text_color: ColorToken::OnPrimary,
+                                text: ${ i18n::RESUME }
+                            )
+                            View (
+                                width: Dimension::px(46),
+                                height: Dimension::px(20),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center,
+                                visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
+                            ) {
+                                prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
+                            }
+                        }
+                    }
+                    View (
+                        width: Dimension::px(ACTION_W),
+                        height: @width { control_height(width) },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap {
+                        audio::queue_ui(&game, audio::UI_MOVE);
+                        game.set_focus_index(0);
+                        settings_ui().update(|s| s.open = true);
+                    } {
+                        View (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            visible: ${ game.focus_index() == 1 && game.input_mode() != InputMode::Touch }
+                        ) [
+                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                            IgnoreHitTest,
+                        ]
                         Text (
-                            grow: 1,
                             style: LABEL,
                             font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                             height: Dimension::px(line_box(theme::TEXT_BODY)),
-                            text_color: ColorToken::OnPrimary,
-                            text: ${ i18n::RESUME }
+                            text: ${ i18n::SETTINGS }
                         )
-                        View (
-                            width: Dimension::px(46),
-                            height: Dimension::px(20),
-                            align: AlignItems::Center,
-                            justify: JustifyContent::Center,
-                            visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 0 }
-                        ) {
-                            prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
-                        }
                     }
-                }
-                View (
-                    width: Dimension::px(ACTION_W),
-                    height: @width { control_height(width) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap {
-                    audio::queue_ui(&game, audio::UI_MOVE);
-                    game.set_focus_index(0);
-                    settings_ui().update(|s| s.open = true);
-                } {
                     View (
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL,
-                        visible: ${ game.focus_index() == 1 && game.input_mode() != InputMode::Touch }
+                        width: Dimension::px(ACTION_W),
+                        height: @width { control_height(width) },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
                     ) [
-                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
-                        IgnoreHitTest,
-                    ]
-                    Text (
-                        style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ i18n::SETTINGS }
-                    )
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.abandon(); } {
+                        View (
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            visible: ${ game.focus_index() == 2 && game.input_mode() != InputMode::Touch }
+                        ) [
+                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text: ${ i18n::ABANDON }
+                        )
+                    }
+                    language_switch (game.clone())
                 }
-                View (
-                    width: Dimension::px(ACTION_W),
-                    height: @width { control_height(width) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap { game.abandon(); } {
-                    View (
-                        position: Position::Absolute,
-                        top: 0,
-                        left: 0,
-                        width: Dimension::FULL,
-                        height: Dimension::FULL,
-                        visible: ${ game.focus_index() == 2 && game.input_mode() != InputMode::Touch }
-                    ) [
-                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
-                        IgnoreHitTest,
-                    ]
-                    Text (
-                        style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ i18n::ABANDON }
-                    )
-                }
-                language_switch (game.clone())
-                // Desktop interactive 6-Ring Execution Circuit inspector & swapper
-                // directly inside Pause so players can tune their ring mid-run.
+                // Interactive 6-Ring Execution Circuit inspector & swapper
+                // (always visible on wide desktop; on compact/mobile via the [6-Ring] tab!).
                 View (
                     visible: @width { !is_compact(width) },
                     width: Dimension::FULL,
@@ -160,7 +230,7 @@ pub fn pause(game: model!(Game)) -> Entity {
                     bg_color: theme::EDGE_SOFT
                 )
                 Column (
-                    visible: @width { !is_compact(width) },
+                    visible: @width { !is_compact(width) || pause_compact_tab().get() == 1 },
                     width: Dimension::FULL,
                     align: AlignItems::Stretch
                 ) {
