@@ -5,6 +5,7 @@
 use mirui::types::Fixed;
 
 use super::enemies::AiState;
+use super::events::ElementReactionKind;
 use super::projectiles::{ProjStyle, Projectile};
 use super::shop::{OfferKind, debt_cost_for_tier, offer_effective_tier};
 use super::synergy::AstFlags;
@@ -299,6 +300,7 @@ impl Sim {
             (x, y)
         };
         // Check cross-element fusion with any overlapping existing patch!
+        let mut fused: Option<(ElementReactionKind, Fixed, Fixed)> = None;
         for p in &mut self.world_props.patches {
             if !p.active {
                 continue;
@@ -310,18 +312,28 @@ impl Sim {
                         p.kind = SurfaceKind::IcedAmericano;
                         p.life = Fixed::from_int(16);
                         p.max_life = Fixed::from_int(16);
-                        return;
+                        fused = Some((ElementReactionKind::IcedAmericano, p.x, p.y));
+                        break;
                     }
                     (SurfaceKind::Cryo, SurfaceKind::BurningOil)
                     | (SurfaceKind::BurningOil, SurfaceKind::Cryo) => {
                         p.kind = SurfaceKind::SteamMist;
                         p.life = Fixed::from_int(4);
                         p.max_life = Fixed::from_int(4);
-                        return;
+                        fused = Some((ElementReactionKind::SteamMist, p.x, p.y));
+                        break;
                     }
                     _ => {}
                 }
             }
+        }
+        if let Some((rk, rx, ry)) = fused {
+            self.emit(SimEvent::SurfaceReaction {
+                kind: rk,
+                x: rx,
+                y: ry,
+            });
+            return;
         }
         let life = match kind {
             SurfaceKind::Coffee => Fixed::from_int(16),
@@ -374,6 +386,7 @@ impl Sim {
         let mut shock_queue = [0usize; MAX_PATCHES];
         let mut shock_n = 0usize;
         let mut shatter_xy: Option<(Fixed, Fixed)> = None;
+        let mut reaction_emit: Option<ElementReactionKind> = None;
 
         for pi in 0..MAX_PATCHES {
             let p = &mut self.world_props.patches[pi];
@@ -388,6 +401,7 @@ impl Sim {
                         shock_queue[shock_n] = pi;
                         shock_n += 1;
                     }
+                    reaction_emit = Some(ElementReactionKind::CoffeeShock);
                     reacted = true;
                 }
                 (SurfaceKind::Oil, ElementStimulus::Fire) => {
@@ -395,26 +409,33 @@ impl Sim {
                     p.life = Fixed::from_int(5);
                     p.max_life = Fixed::from_int(5);
                     p.tick_cd = Fixed::ZERO;
+                    reaction_emit = Some(ElementReactionKind::BurningOil);
                     reacted = true;
                 }
                 (SurfaceKind::Cryo, ElementStimulus::Fire) => {
                     p.kind = SurfaceKind::SteamMist;
                     p.life = Fixed::from_int(4);
                     p.max_life = Fixed::from_int(4);
+                    reaction_emit = Some(ElementReactionKind::SteamMist);
                     reacted = true;
                 }
                 (SurfaceKind::Coffee, ElementStimulus::Cryo) => {
                     p.kind = SurfaceKind::IcedAmericano;
                     p.life = Fixed::from_int(16);
                     p.max_life = Fixed::from_int(16);
+                    reaction_emit = Some(ElementReactionKind::IcedAmericano);
                     reacted = true;
                 }
                 (SurfaceKind::Cryo, ElementStimulus::PhysicalCrit) => {
                     shatter_xy = Some((x, y));
+                    reaction_emit = Some(ElementReactionKind::CryoShatter);
                     reacted = true;
                 }
                 _ => {}
             }
+        }
+        if let Some(rk) = reaction_emit {
+            self.emit(SimEvent::SurfaceReaction { kind: rk, x, y });
         }
 
         // Flood-fill chain shock across all touching/overlapping Coffee puddles (zero heap alloc)!
@@ -627,7 +648,9 @@ impl Sim {
                 self.add_shield(Fixed::from_int(16));
                 if self.active.macro_slot.is_none() && self.rng.chance(Fixed::from_ratio(4, 10)) {
                     let pick = self.rng.below(HotfixMacroId::COUNT as u32) as usize;
-                    self.active.macro_slot = Some(HotfixMacroId::ALL[pick]);
+                    let mid = HotfixMacroId::ALL[pick];
+                    self.active.macro_slot = Some(mid);
+                    self.emit(SimEvent::MacroGained { macro_id: mid });
                 }
             }
             PropKind::ExplosiveBattery => {
@@ -780,6 +803,12 @@ impl Sim {
             }
         };
         if !granted {
+            if matches!(
+                ped.kind,
+                OfferKind::Weapon(_, _) | OfferKind::Middleware(_, _)
+            ) {
+                self.emit(SimEvent::RingFull);
+            }
             return false;
         }
         if ped.price > 0 {
@@ -802,6 +831,7 @@ impl Sim {
             }
         }
         self.emit(SimEvent::PedestalClaimed {
+            kind: ped.kind,
             x: ped.x,
             y: ped.y,
             with_debt,

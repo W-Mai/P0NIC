@@ -853,7 +853,9 @@ impl Sim {
                 }
                 if (elite || def.boss) && self.active.macro_slot.is_none() {
                     let pick = self.rng.below(crate::data::HotfixMacroId::COUNT as u32) as usize;
-                    self.active.macro_slot = Some(crate::data::HotfixMacroId::ALL[pick]);
+                    let mid = crate::data::HotfixMacroId::ALL[pick];
+                    self.active.macro_slot = Some(mid);
+                    self.emit(SimEvent::MacroGained { macro_id: mid });
                 }
                 let kslot = usize::from(self.last_hit_slot).min(super::MAX_WEAPONS - 1);
                 let kspec = self.compiled_ring[kslot];

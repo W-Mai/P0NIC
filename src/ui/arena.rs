@@ -17,10 +17,14 @@ use mirui::ui::widgets::{
 };
 
 use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat, TransformTag};
-use crate::i18n;
+use crate::i18n::{self, Lang};
 use crate::input::InputMode;
-use crate::model::{Cine, ContextPrompt, Game, RingSlotKind, Screen};
-use crate::sim::Phase;
+use crate::model::{
+    Cine, ContextPrompt, Game, RingSlotKind, SURFACE_BUFF_AMERICANO, SURFACE_BUFF_COFFEE,
+    SURFACE_BUFF_CRYO, SURFACE_BUFF_STEAM, Screen, ToastEntry, ToastKind,
+};
+use crate::sim::shop::offer_transform_tag;
+use crate::sim::{ElementReactionKind, OfferKind, Phase};
 use crate::theme;
 use crate::ui::circuit::{ring_slot_accent, ring_slot_phrase};
 use crate::ui::levelup::levelup;
@@ -219,6 +223,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             full_floor_map (game.clone())
             levelup (game.clone())
             shop (game.clone())
+            loot_toast_feed (game.clone())
             pause (game.clone())
         }
     }
@@ -267,6 +272,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                     ]
                     vitals (game.clone())
                 }
+                surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
@@ -1797,11 +1803,53 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     Text (
                         visible: ${ game.hud().transformations == 0
                             && !game.hud().ring_closed_loop
-                            && !game.hud().oom_disaster_resonance },
+                            && !game.hud().oom_disaster_resonance
+                            && game.hud().tag_counts.iter().all(|&c| c == 0) },
                         style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ i18n::COMBO_HINT }
+                    )
+                    // Clear Tech Debt threshold & 3D Camera tactical bonus rules right inside Stats!
+                    Row (
+                        width: Dimension::FULL,
+                        padding: (Dimension::px(6), Dimension::px(2)),
+                        border_radius: theme::RADIUS_CHIP,
+                        bg_color: ColorToken::SurfaceVariant,
+                        align: AlignItems::Center
+                    ) {
+                        Text (
+                            style: CAPTION_START,
+                            grow: 1,
+                            min_width: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                let d = game.hud().debt_pct;
+                                if d >= 70 { ColorToken::Error }
+                                else if d >= 30 { theme::METER_DEBT }
+                                else { ColorToken::Success }
+                            },
+                            text: ${
+                                let d = game.hud().debt_pct;
+                                let tier = if d >= 100 {
+                                    i18n::DEBT_TIER_MAX.get()
+                                } else if d >= 70 {
+                                    i18n::DEBT_TIER_HOT.get()
+                                } else if d >= 30 {
+                                    i18n::DEBT_TIER_WARN.get()
+                                } else {
+                                    i18n::DEBT_TIER_CLEAN.get()
+                                };
+                                format!("{} {}%: {tier}", i18n::TECH_DEBT.get(), d)
+                            },
+                            capacity: 48
+                        )
+                    }
+                    Text (
+                        style: CAPTION_START,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::Secondary,
+                        text: ${ i18n::CAMERA_3D_BONUS }
                     )
                 }
             }
@@ -1875,31 +1923,58 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
 
 #[compose]
 fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
+    let idx = tag as usize;
     let bit = tag.bit();
     let (name, desc) = transform_meta(tag);
     ui! {
         Column (
-            visible: ${ (game.hud().transformations & bit) != 0 },
+            // Show BOTH active (3/3) AND in-progress (1/3..2/3) set previews so players know what 3/3 unlocks!
+            visible: ${ (game.hud().transformations & bit) != 0 || game.hud().tag_counts[idx] > 0 },
             width: Dimension::FULL,
             padding: (Dimension::px(6), Dimension::px(2)),
             row_gap: 1,
             column_gap: 1,
             border_radius: theme::RADIUS_CHIP,
             border_width: 1,
-            border_color: theme::COIN,
-            bg_color: theme::CARD_SELECTED,
+            border_color: ${
+                if (game.hud().transformations & bit) != 0 {
+                    theme::COIN
+                } else {
+                    theme::EDGE_SOFT
+                }
+            },
+            bg_color: ${
+                if (game.hud().transformations & bit) != 0 {
+                    theme::CARD_SELECTED
+                } else {
+                    ColorToken::SurfaceVariant
+                }
+            },
             align: AlignItems::Stretch
         ) [IgnoreHitTest] {
             Text (
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: theme::COIN,
-                text: ${ name }
+                text_color: ${
+                    if (game.hud().transformations & bit) != 0 {
+                        theme::COIN
+                    } else {
+                        theme::TIER[1]
+                    }
+                },
+                text: ${ format_args!("{} ({}/3)", name.get(), game.hud().tag_counts[idx].min(3)) },
+                capacity: 32
             )
             Text (
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::OnSurface,
+                text_color: ${
+                    if (game.hud().transformations & bit) != 0 {
+                        ColorToken::OnSurface
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
                 text: ${ desc }
             )
         }
@@ -2496,6 +2571,16 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                         text_color: theme::TIER[2],
                         text: ${ context_middleware_scope(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
                     )
+                    // Deterministic Set Tag progress / Auto-Merge / 6-Ring Full indicator on 3D Pedestals!
+                    Text (
+                        visible: ${ !context_pedestal_synergy_badge(&game).0.is_empty() },
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ context_pedestal_synergy_badge(&game).1 },
+                        text: ${ context_pedestal_synergy_badge(&game).0 },
+                        capacity: 36
+                    )
                 }
                 Text (
                     visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
@@ -2864,6 +2949,308 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
                     }
                 )
             }
+        }
+    }
+}
+
+/// Live standing elemental surface buff pills beneath the top-left HP/Debt plate.
+#[compose]
+fn surface_buff_strip(game: model!(Game)) -> Entity {
+    let lbl_americano = i18n::BUFF_AMERICANO;
+    let lbl_coffee = i18n::BUFF_COFFEE;
+    let lbl_cryo = i18n::BUFF_CRYO;
+    let lbl_steam = i18n::BUFF_STEAM;
+    let col_coin = theme::COIN;
+    let col_shield = theme::METER_SHIELD;
+    let col_steam = ColorToken::Tertiary;
+    ui! {
+        Row (
+            visible: ${ game.hud().phase == Phase::Arena && game.hud().surface_buffs != 0 },
+            gap: theme::GAP_XS,
+            align: AlignItems::Center
+        ) [IgnoreHitTest] {
+            surface_buff_pill (game.clone(), SURFACE_BUFF_AMERICANO, lbl_americano, col_coin)
+            surface_buff_pill (game.clone(), SURFACE_BUFF_COFFEE, lbl_coffee, col_coin)
+            surface_buff_pill (game.clone(), SURFACE_BUFF_CRYO, lbl_cryo, col_shield)
+            surface_buff_pill (game.clone(), SURFACE_BUFF_STEAM, lbl_steam, col_steam)
+        }
+    }
+}
+
+#[compose]
+fn surface_buff_pill(game: model!(Game), bit: u8, label: Phrase, accent: ColorToken) -> Entity {
+    ui! {
+        View (
+            visible: ${ (game.hud().surface_buffs & bit) != 0 },
+            padding: (Dimension::px(6), Dimension::px(2)),
+            border_radius: theme::RADIUS_CHIP,
+            border_width: 1,
+            border_color: accent,
+            bg_color: theme::PLATE,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [IgnoreHitTest] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: accent,
+                text: ${ label }
+            )
+        }
+    }
+}
+
+/// Enriched 3D Pedestal badge: Auto-Merge, 3-piece Set completion, or 6-Ring Full warning.
+fn context_pedestal_synergy_badge(game: &crate::model::GameHandle) -> (String, ColorToken) {
+    let _ = game.revision();
+    let ContextPrompt::Pedestal { kind, .. } = game.hud().context_prompt else {
+        return (String::new(), ColorToken::OnSurfaceVariant);
+    };
+    let (merge_tier, ring_full) = game.read(|g| {
+        let m = g.sim.offer_auto_merge_tier(kind);
+        let full = matches!(kind, OfferKind::Weapon(_, _) | OfferKind::Middleware(_, _))
+            && m.is_none()
+            && g.sim.ring_used() >= crate::sim::MAX_WEAPONS;
+        (m, full)
+    });
+    if ring_full {
+        return (
+            i18n::PEDESTAL_RING_FULL.get().to_string(),
+            ColorToken::Error,
+        );
+    }
+    if let Some(nt) = merge_tier {
+        return (
+            format!("{} -> T{nt}", i18n::OFFER_AUTO_MERGE.get()),
+            theme::COIN,
+        );
+    }
+    let tag = offer_transform_tag(kind);
+    let idx = tag as usize;
+    let count = game.hud().tag_counts[idx];
+    let done = (game.hud().transformations & tag.bit()) != 0;
+    let short = i18n::phrase(tag.def().short).get();
+    if !done && count == 2 {
+        (
+            format!("{short} 2/3 {}", i18n::OFFER_SET_COMPLETE.get()),
+            theme::COIN,
+        )
+    } else if done {
+        (format!("{short} 3/3"), theme::COIN)
+    } else {
+        (format!("{short} {count}/3"), theme::TIER[1])
+    }
+}
+
+const TOAST_LIFE_MS: u64 = 3_800;
+
+fn toast_live(entry: ToastEntry, clock_ms: u64) -> bool {
+    entry.kind != ToastKind::None
+        && entry.at_ms > 0
+        && clock_ms.saturating_sub(entry.at_ms) < TOAST_LIFE_MS
+}
+
+fn toast_format(entry: ToastEntry, lang: Lang) -> (String, ColorToken) {
+    match entry.kind {
+        ToastKind::None => (String::new(), ColorToken::OnSurface),
+        ToastKind::ItemGained { item, tier } => {
+            let def = item.def();
+            let name = i18n::phrase(def.name).get();
+            let tag = i18n::phrase(crate::data::item_transform_tag(item).def().short).get();
+            let msg = match lang {
+                Lang::Zh => format!(
+                    "获得 [{name} T{}] ({tag}) · {}",
+                    tier.max(1),
+                    i18n::phrase(def.desc).get()
+                ),
+                Lang::En => format!(
+                    "Got [{name} T{}] ({tag}) · {}",
+                    tier.max(1),
+                    i18n::phrase(def.desc).get()
+                ),
+            };
+            (msg, theme::tier(tier))
+        }
+        ToastKind::WeaponGained { weapon, tier } => {
+            let name = i18n::phrase(weapon.def().name).get();
+            let msg = match lang {
+                Lang::Zh => format!("装备武器 [{name} T{}]", tier.max(1)),
+                Lang::En => format!("Equipped [{name} T{}]", tier.max(1)),
+            };
+            (msg, theme::tier(tier))
+        }
+        ToastKind::WeaponMerged { weapon, tier } => {
+            let name = i18n::phrase(weapon.def().name).get();
+            let msg = match lang {
+                Lang::Zh => format!("自动合成升星 [{name} -> T{}]!", tier.max(1)),
+                Lang::En => format!("Merged [{name} -> T{}]!", tier.max(1)),
+            };
+            (msg, theme::COIN)
+        }
+        ToastKind::MiddlewareInstalled { id, tier, slot } => {
+            let def = id.def();
+            let name = i18n::phrase(def.name).get();
+            let short = i18n::phrase(def.short).get();
+            let msg = match lang {
+                Lang::Zh => format!("装配 #{} [{name} T{}] · {short}", slot + 1, tier.max(1)),
+                Lang::En => format!("Plug #{} [{name} T{}] · {short}", slot + 1, tier.max(1)),
+            };
+            (msg, theme::TIER[2])
+        }
+        ToastKind::ActiveEquipped { id } => {
+            let def = id.def();
+            let name = i18n::phrase(def.name).get();
+            let msg = match lang {
+                Lang::Zh => format!("装备主动 [{name}] · 充能 {}", def.charge_cost),
+                Lang::En => format!("Active [{name}] · Charge {}", def.charge_cost),
+            };
+            (msg, theme::COIN)
+        }
+        ToastKind::MacroGained { id } => {
+            let name = i18n::phrase(id.def().name).get();
+            let msg = match lang {
+                Lang::Zh => format!("获得热修宏 [{name}] · R / RB 释放"),
+                Lang::En => format!("Macro [{name}] · Press R / RB"),
+            };
+            (msg, ColorToken::Tertiary)
+        }
+        ToastKind::RingFull => (i18n::TOAST_RING_FULL.get().to_string(), ColorToken::Error),
+        ToastKind::SurfaceReaction(rk) => match rk {
+            ElementReactionKind::CoffeeShock => (
+                i18n::REACT_COFFEE_SHOCK.get().to_string(),
+                theme::METER_SHIELD,
+            ),
+            ElementReactionKind::IcedAmericano => {
+                (i18n::REACT_ICED_AMERICANO.get().to_string(), theme::COIN)
+            }
+            ElementReactionKind::BurningOil => {
+                (i18n::REACT_BURNING_OIL.get().to_string(), ColorToken::Error)
+            }
+            ElementReactionKind::SteamMist => (
+                i18n::REACT_STEAM_MIST.get().to_string(),
+                ColorToken::Tertiary,
+            ),
+            ElementReactionKind::CryoShatter => (
+                i18n::REACT_CRYO_SHATTER.get().to_string(),
+                theme::METER_SHIELD,
+            ),
+        },
+        ToastKind::DebtOverflow => (
+            i18n::TOAST_DEBT_OVERFLOW.get().to_string(),
+            ColorToken::Error,
+        ),
+        ToastKind::VoidAbsorbed(id) => {
+            let name = i18n::phrase(id.def().name).get();
+            let msg = match lang {
+                Lang::Zh => format!("虚空投影永久吸收 [{name}] · 触发即同步连发！"),
+                Lang::En => format!("Void Projector absorbed [{name}] — chain-fires every cast!"),
+            };
+            (msg, theme::COIN)
+        }
+        ToastKind::VoidBoosted(stacks) => {
+            let msg = match lang {
+                Lang::Zh => format!(
+                    "虚空投影吞噬增益：永久 +{0}%攻速 / +{1}%暴击 / +{0}蓝盾！",
+                    i32::from(stacks) * 6,
+                    i32::from(stacks) * 4
+                ),
+                Lang::En => format!(
+                    "Void Projector boost: +{0}% AS / +{1}% Crit / +{0} Shield!",
+                    i32::from(stacks) * 6,
+                    i32::from(stacks) * 4
+                ),
+            };
+            (msg, ColorToken::Secondary)
+        }
+    }
+}
+
+/// Non-intrusive 3-slot live acquisition, fusion & clarity toast feed.
+/// Sits bottom-left above the 6-Ring bar in Arena, and top-center above the
+/// Shop panel during Shop so forged items / merges are always immediately visible!
+#[compose]
+fn loot_toast_feed(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            visible: ${ game.screen() == Screen::Arena
+                && !game.paused()
+                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) },
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL
+        ) [IgnoreHitTest] {
+            // Combat Arena position: bottom-left clear of player & center context card.
+            Column (
+                visible: ${ game.hud().phase == Phase::Arena },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: @width { Padding {
+                    top: Dimension::px(0),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(pick(width, 52, 86)),
+                    left: Dimension::px(pick(width, 8, 16)),
+                } },
+                row_gap: 4,
+                column_gap: 4,
+                align: AlignItems::FlexStart,
+                justify: JustifyContent::FlexEnd
+            ) [IgnoreHitTest] {
+                walk ${ 0..3usize } with slot by slot {
+                    toast_pill (game.clone(), slot)
+                }
+            }
+            // Shop overlay position: top-center in the open dark scrim above the panel.
+            Column (
+                visible: ${ game.hud().phase == Phase::Shop },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                padding: Padding {
+                    top: Dimension::px(10),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
+                },
+                row_gap: 3,
+                column_gap: 3,
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexStart
+            ) [IgnoreHitTest] {
+                toast_pill (game.clone(), 0)
+            }
+        }
+    }
+}
+
+#[compose]
+fn toast_pill(game: model!(Game), slot: usize) -> Entity {
+    ui! {
+        View (
+            visible: ${ toast_live(game.toasts()[slot], game.clock_ms()) },
+            max_width: @width { Dimension::px(pick(width, 320, 480)) },
+            padding: (Dimension::px(10), Dimension::px(3)),
+            border_radius: theme::RADIUS_CHIP,
+            border_width: 1,
+            border_color: ${ toast_format(game.toasts()[slot], game.lang()).1 },
+            bg_color: theme::PLATE,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [IgnoreHitTest] {
+            Text (
+                style: CAPTION_START,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${ toast_format(game.toasts()[slot], game.lang()).1 },
+                text: ${ toast_format(game.toasts()[slot], game.lang()).0 },
+                capacity: 96
+            )
         }
     }
 }

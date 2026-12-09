@@ -836,3 +836,42 @@ pub const CODEX_PAD_HINT: Phrase = Phrase::new(
     "A Inspect · Left/Right Page · LB/RB Tab · B Back",
     "A 检视详情 · 左右翻页 · LB/RB 切页签 · B 返回",
 );
+
+// Live acquisition / fusion toasts, elemental standing buffs & tactical clarity legends.
+pub const TOAST_RING_FULL: Phrase = Phrase::new(
+    "6-Ring Full! Sell or merge a slot in Shop first.",
+    "6环已满！请先在商店出售或合成槽位。",
+);
+pub const TOAST_DEBT_OVERFLOW: Phrase = Phrase::new(
+    "100% DEBT OVERFLOW! Debt Collector inbound!",
+    "技术债 100% 爆仓！终极追债官即将降临！",
+);
+pub const REACT_COFFEE_SHOCK: Phrase = Phrase::new(
+    "Fusion: Coffee + Lightning -> 300% Chain Shock!",
+    "元素融合：咖啡 + 电击 -> 300% 连锁感电！",
+);
+pub const REACT_ICED_AMERICANO: Phrase = Phrase::new(
+    "Fusion: Coffee + Cryo -> Iced Americano (+Spd/+AS)!",
+    "元素融合：咖啡 + 液氮 -> 冰美式(+25%移速/+20%攻速)！",
+);
+pub const REACT_BURNING_OIL: Phrase = Phrase::new(
+    "Fusion: Oil + Fire -> Burning Oil (3% MaxHP/s)!",
+    "元素融合：油污 + 火焰 -> 燃焰油池(每秒3%最大血)！",
+);
+pub const REACT_STEAM_MIST: Phrase = Phrase::new(
+    "Fusion: Cryo + Fire -> Steam Cloud (+25% Dodge)!",
+    "元素融合：液氮 + 火焰 -> 蒸汽云(+25%闪避)！",
+);
+pub const REACT_CRYO_SHATTER: Phrase = Phrase::new(
+    "Fusion: Cryo + Crit -> 6 Piercing Ice Shards!",
+    "元素融合：液氮 + 暴击 -> 6向穿透冰晶碎裂！",
+);
+pub const BUFF_COFFEE: Phrase = Phrase::new("Coffee +12% AS", "咖啡 +12%攻速");
+pub const BUFF_CRYO: Phrase = Phrase::new("Cryo +25% Spd", "液氮 +25%移速");
+pub const BUFF_STEAM: Phrase = Phrase::new("Steam +25% Dodge", "蒸汽 +25%闪避");
+pub const BUFF_AMERICANO: Phrase = Phrase::new("Iced Americano!", "冰美式 极速散热");
+pub const CAMERA_3D_BONUS: Phrase = Phrase::new(
+    "3D View Bonus: +30% Front Range · +1 Pierce · 3x Boss Stagger",
+    "3D视角加成：正面+30%射程 · +1穿透 · 3倍首领破防",
+);
+pub const PEDESTAL_RING_FULL: Phrase = Phrase::new("6-Ring Full", "6环已满");

@@ -20,8 +20,8 @@ use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
 use crate::save::SaveHandle;
 use crate::sim::{
-    AimMode, MetaState, OfferKind, Phase, RingEntry, RouteForkKind, RunConfig, RunMode, RunSummary,
-    Sim, SimEvent, Unlocks, UpgradeKind,
+    AimMode, ElementReactionKind, MetaState, OfferKind, Phase, RingEntry, RouteForkKind, RunConfig,
+    RunMode, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
 };
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
@@ -230,6 +230,53 @@ pub enum ContextPrompt {
     ShopBench,
 }
 
+/// Live acquisition, fusion & clarity toast entry (fixed-size, zero heap alloc).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToastKind {
+    #[default]
+    None,
+    ItemGained {
+        item: ItemId,
+        tier: u8,
+    },
+    WeaponGained {
+        weapon: WeaponId,
+        tier: u8,
+    },
+    WeaponMerged {
+        weapon: WeaponId,
+        tier: u8,
+    },
+    MiddlewareInstalled {
+        id: MiddlewareId,
+        tier: u8,
+        slot: u8,
+    },
+    ActiveEquipped {
+        id: ActiveArtifactId,
+    },
+    MacroGained {
+        id: HotfixMacroId,
+    },
+    RingFull,
+    SurfaceReaction(ElementReactionKind),
+    DebtOverflow,
+    VoidAbsorbed(ActiveArtifactId),
+    VoidBoosted(u8),
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ToastEntry {
+    pub kind: ToastKind,
+    pub at_ms: u64,
+}
+
+/// Bit flags for `HudView::surface_buffs`.
+pub const SURFACE_BUFF_COFFEE: u8 = 1 << 0;
+pub const SURFACE_BUFF_CRYO: u8 = 1 << 1;
+pub const SURFACE_BUFF_STEAM: u8 = 1 << 2;
+pub const SURFACE_BUFF_AMERICANO: u8 = 1 << 3;
+
 /// Plain read-only HUD mirror of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudView {
@@ -266,6 +313,8 @@ pub struct HudView {
     pub tower_lockdown_secs: u8,
     pub tower_elevator_ready: bool,
     pub shop_discount_pct: u8,
+    /// Standing elemental surface buffs bitmask (`SURFACE_BUFF_*`).
+    pub surface_buffs: u8,
     pub context_prompt: ContextPrompt,
     pub level: u32,
     pub xp: i32,
@@ -325,6 +374,7 @@ impl Default for HudView {
             tower_lockdown_secs: 0,
             tower_elevator_ready: false,
             shop_discount_pct: 0,
+            surface_buffs: 0,
             context_prompt: ContextPrompt::None,
             level: 0,
             xp: 0,
@@ -607,6 +657,11 @@ pub struct Game {
     /// Current page (`0..`) of owned items shown in the Shop inventory strip.
     #[observe]
     pub item_page: u8,
+    /// Up to 3 recent non-intrusive acquisition/fusion/clarity toasts (zero heap alloc).
+    #[observe]
+    pub toasts: [ToastEntry; 3],
+    /// Per-reaction throttle timestamps (`ms`) so repeated puddle hits never spam toasts.
+    reaction_toast_ms: [u64; 5],
     pub items: model!(owned ModelList<ItemView>),
     #[observe]
     pub stats: [i32; STAT_COUNT],
@@ -749,6 +804,8 @@ impl Game {
             ring_swap_armed: false,
             selected_item_index: None,
             item_page: 0,
+            toasts: [ToastEntry::default(); 3],
+            reaction_toast_ms: [0; 5],
             items: ModelList::bounded(MAX_ITEMS).into(),
             stats: sim.stats.values,
             reroll_cost: sim.reroll_cost(),
@@ -949,6 +1006,9 @@ impl Game {
             let mut items_dirty = false;
             let mut player_hit = false;
             let mut shield_broke = false;
+            let mut merged_this_tick = false;
+            let mut pending_toasts = [ToastKind::None; 6];
+            let mut pending_toast_n = 0usize;
             let mut regular_cues = [None; CUE_SLOTS];
             let mut regular_n = 0usize;
             for event in self.sim.drain_events() {
@@ -970,11 +1030,87 @@ impl Game {
                 match event {
                     SimEvent::PlayerHit { .. } => player_hit = true,
                     SimEvent::ShieldBroken { .. } => shield_broke = true,
-                    SimEvent::WeaponMerged { .. } | SimEvent::CrateOpened { .. } => {
+                    SimEvent::WeaponMerged { weapon, tier } => {
+                        merged_this_tick = true;
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] =
+                                ToastKind::WeaponMerged { weapon, tier };
+                            pending_toast_n += 1;
+                        }
                         if regular_n < CUE_SLOTS {
                             regular_cues[regular_n] =
                                 Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
                             regular_n += 1;
+                        }
+                    }
+                    SimEvent::CrateOpened { item, tier } => {
+                        items_dirty = true;
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = ToastKind::ItemGained { item, tier };
+                            pending_toast_n += 1;
+                        }
+                        if regular_n < CUE_SLOTS {
+                            regular_cues[regular_n] =
+                                Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
+                            regular_n += 1;
+                        }
+                    }
+                    SimEvent::MiddlewareInstalled { id, tier, slot } => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] =
+                                ToastKind::MiddlewareInstalled { id, tier, slot };
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::PedestalClaimed { kind, .. } => {
+                        let tk = match kind {
+                            OfferKind::Weapon(weapon, tier) if !merged_this_tick => {
+                                ToastKind::WeaponGained { weapon, tier }
+                            }
+                            OfferKind::Item(item, tier) => ToastKind::ItemGained { item, tier },
+                            OfferKind::ActiveArtifact(id) => ToastKind::ActiveEquipped { id },
+                            _ => ToastKind::None,
+                        };
+                        if tk != ToastKind::None && pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = tk;
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::RingFull => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = ToastKind::RingFull;
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::SurfaceReaction { kind, .. } => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = ToastKind::SurfaceReaction(kind);
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::TechDebtOverflow => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = ToastKind::DebtOverflow;
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::VoidArtifactAbsorbed { artifact } => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = ToastKind::VoidAbsorbed(artifact);
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::VoidStatsBoosted { stacks } => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] = ToastKind::VoidBoosted(stacks);
+                            pending_toast_n += 1;
+                        }
+                    }
+                    SimEvent::MacroGained { macro_id } => {
+                        if pending_toast_n < pending_toasts.len() {
+                            pending_toasts[pending_toast_n] =
+                                ToastKind::MacroGained { id: macro_id };
+                            pending_toast_n += 1;
                         }
                     }
                     SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
@@ -1010,6 +1146,9 @@ impl Game {
             }
             if items_dirty {
                 self.sync_items();
+            }
+            for tk in pending_toasts.into_iter().take(pending_toast_n) {
+                self.push_toast(tk);
             }
             // Trigger at most one highest-priority beat per tick so audio cues
             // never duplicate or stomp each other.
@@ -2258,6 +2397,8 @@ impl Game {
         self.ring_swap_armed = false;
         self.selected_item_index = None;
         self.item_page = 0;
+        self.toasts = [ToastEntry::default(); 3];
+        self.reaction_toast_ms = [0; 5];
         self.summary = None;
         self.unlocks = Unlocks::default();
         self.paused = false;
@@ -3561,7 +3702,9 @@ impl Game {
             if let Some(pi) = self.sim.nearest_pedestal() {
                 let ped = self.sim.world_props.pedestals[pi];
                 let tier = crate::sim::shop::offer_effective_tier(ped.kind);
-                let debt_cost = crate::sim::shop::debt_cost_for_tier(tier);
+                let debt_cost = self
+                    .sim
+                    .preview_tech_debt(crate::sim::shop::debt_cost_for_tier(tier), true);
                 ContextPrompt::Pedestal {
                     kind: ped.kind,
                     price: ped.price,
@@ -3645,6 +3788,11 @@ impl Game {
             tower_lockdown_secs: lockdown_secs,
             tower_elevator_ready: self.sim.tower.elevator_ready,
             shop_discount_pct: self.sim.route_fork.shop_discount_pct,
+            surface_buffs: (u8::from(self.sim.world_props.player_coffee_haste)
+                * SURFACE_BUFF_COFFEE)
+                | (u8::from(self.sim.world_props.player_cryo_skate) * SURFACE_BUFF_CRYO)
+                | (u8::from(self.sim.world_props.player_steam_dodge) * SURFACE_BUFF_STEAM)
+                | (u8::from(self.sim.world_props.player_iced_americano) * SURFACE_BUFF_AMERICANO),
             context_prompt,
             level: player.level,
             xp: player.xp,
@@ -3778,6 +3926,33 @@ impl Game {
 // method on the handle and returns unit, so anything with a return value lives
 // here.
 impl Game {
+    /// Push a non-intrusive live toast into the 3-slot fixed ring buffer.
+    /// Surface-reaction toasts are throttled per kind (`2.5s`) to prevent spam.
+    pub fn push_toast(&mut self, kind: ToastKind) {
+        if kind == ToastKind::None {
+            return;
+        }
+        let now = self.clock_ms.max(1);
+        if let ToastKind::SurfaceReaction(rk) = kind {
+            let idx = match rk {
+                ElementReactionKind::CoffeeShock => 0,
+                ElementReactionKind::IcedAmericano => 1,
+                ElementReactionKind::BurningOil => 2,
+                ElementReactionKind::SteamMist => 3,
+                ElementReactionKind::CryoShatter => 4,
+            };
+            if self.reaction_toast_ms[idx] != 0
+                && now.saturating_sub(self.reaction_toast_ms[idx]) < 2_500
+            {
+                return;
+            }
+            self.reaction_toast_ms[idx] = now;
+        }
+        self.toasts[2] = self.toasts[1];
+        self.toasts[1] = self.toasts[0];
+        self.toasts[0] = ToastEntry { kind, at_ms: now };
+    }
+
     /// The seed this run starts from. Unpinned, it is the clock mixed with the
     /// last seed, so the shop and the drops differ from run to run; never
     /// zero, which xorshift cannot leave.

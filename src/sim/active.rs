@@ -338,6 +338,7 @@ impl Sim {
                     self.active.void_absorbed_mask |= 1u8 << (other as u8);
                     absorbed_any_artifact = true;
                     consumed_pedestals = consumed_pedestals.saturating_add(1);
+                    self.emit(SimEvent::VoidArtifactAbsorbed { artifact: other });
                 }
                 _ if consumed_pedestals < 2 => {
                     self.world_props.pedestals[pi].active = false;
@@ -361,6 +362,9 @@ impl Sim {
             self.extra_shield_bonus += Fixed::from_int(6 * stat_stacks);
             self.recompute_stats();
             self.add_shield(Fixed::from_int(6 * stat_stacks));
+            self.emit(SimEvent::VoidStatsBoosted {
+                stacks: stat_stacks as u8,
+            });
         } else if !absorbed_any_artifact && self.active.void_absorbed_mask == 0 {
             // Classic / empty room fallback: recycle lowest-tier item or grant baseline boost.
             if let Some((idx, _)) = self.items.iter().enumerate().min_by_key(|(_, it)| it.tier) {
@@ -377,6 +381,7 @@ impl Sim {
                 self.recompute_stats();
                 self.add_shield(Fixed::from_int(4));
             }
+            self.emit(SimEvent::VoidStatsBoosted { stacks: 1 });
         }
 
         // 2. Simultaneously chain-fire every permanently absorbed Active Artifact!

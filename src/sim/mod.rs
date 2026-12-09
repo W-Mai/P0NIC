@@ -45,7 +45,7 @@ pub use boss_ai::{
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
-pub use events::SimEvent;
+pub use events::{ElementReactionKind, SimEvent};
 pub use meta::{MetaState, RunCtx, UNLOCKS_SHOWN, Unlock, Unlocks};
 pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;

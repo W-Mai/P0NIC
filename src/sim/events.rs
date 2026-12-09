@@ -4,9 +4,20 @@ use mirui::types::Fixed;
 
 use super::pickups::PickupKind;
 use super::props::PropKind;
+use super::shop::OfferKind;
 use crate::data::{
     ActiveArtifactId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, TransformTag, WeaponId,
 };
+
+/// Deterministic cross-element ground fusion reaction type (zero-alloc).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElementReactionKind {
+    CoffeeShock,
+    IcedAmericano,
+    BurningOil,
+    SteamMist,
+    CryoShatter,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimEvent {
@@ -208,9 +219,30 @@ pub enum SimEvent {
     },
     /// Player claimed a 3D glowing artifact pedestal (free, paid, or Force Shipped on debt).
     PedestalClaimed {
+        kind: OfferKind,
         x: Fixed,
         y: Fixed,
         with_debt: bool,
+    },
+    /// Player attempted to pick up a Weapon/Middleware pedestal while the 6-Ring was full.
+    RingFull,
+    /// A deterministic cross-element ground fusion fired (`Coffee+Shock`, `Coffee+Cryo`, `Oil+Fire`, `Cryo+Fire`, `Cryo+Crit`).
+    SurfaceReaction {
+        kind: ElementReactionKind,
+        x: Fixed,
+        y: Fixed,
+    },
+    /// `VoidProjector` permanently absorbed another Active Artifact to chain-fire on every trigger.
+    VoidArtifactAbsorbed {
+        artifact: ActiveArtifactId,
+    },
+    /// `VoidProjector` devoured free pedestals or low-tier gear into permanent stats (`stacks`).
+    VoidStatsBoosted {
+        stacks: u8,
+    },
+    /// Player acquired a Hotfix Macro from a blue server or elite drop.
+    MacroGained {
+        macro_id: HotfixMacroId,
     },
     /// Tower of Crunch floor (or Victory Lap) entered.
     FloorEntered {
