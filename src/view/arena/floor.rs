@@ -359,7 +359,8 @@ fn rasterize_textured_floor(
         }
 
         let glitch_tick = (clock / 180) as usize;
-        let is_f6 = t.floor >= 6;
+        let is_f6 = t.floor == 6;
+        let is_b2 = t.floor == 7;
         return crate::materials::with_tower_floor_pixels(t.floor, |tiles| {
             FLOOR_BUF.with(|cell| {
                 let mut buf = cell.borrow_mut();
@@ -484,6 +485,10 @@ fn rasterize_textured_floor(
                             r = (r * 224 + 218 * 32) >> 8;
                             g = (g * 224 + 62 * 32) >> 8;
                             b = (b * 224 + 245 * 32) >> 8;
+                        } else if is_b2 && ((ix + iz * 3) + glitch_tick).is_multiple_of(9) {
+                            r = (r * 228 + 46 * 28) >> 8;
+                            g = (g * 228 + 244 * 28) >> 8;
+                            b = (b * 228 + 152 * 28) >> 8;
                         }
 
                         // Soft 4-sided 3D wall-base contact ambient occlusion.

@@ -494,10 +494,14 @@ fn tower_floor_overlay(
                 let tile_rect = rect_from(x0, yb_n, x1, yb_s);
                 match tk {
                     TileKind::Floor | TileKind::DoorOpen => {
-                        if tower.floor >= 6
+                        if tower.floor == 6
                             && ((c ^ r) + (clock_ms / 180) as usize).is_multiple_of(7)
                         {
                             p.fill(tile_rect, Color::rgba(218, 62, 245, 38), Fixed::ZERO);
+                        } else if tower.floor == 7
+                            && ((c + r * 3) + (clock_ms / 220) as usize).is_multiple_of(9)
+                        {
+                            p.fill(tile_rect, Color::rgba(46, 244, 152, 28), Fixed::ZERO);
                         }
                         let room_tint = tower
                             .rooms
@@ -859,6 +863,7 @@ fn tower_floor_overlay(
                         3 => (42, 36, 66),
                         4 => (48, 42, 40),
                         5 => (48, 30, 42),
+                        7 => (20, 46, 38),
                         _ => (38, 24, 58),
                     };
                     let shade = |dr: i32, dg: i32, db: i32| -> Color {

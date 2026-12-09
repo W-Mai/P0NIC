@@ -120,7 +120,7 @@ impl RoomDef {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TowerState {
     pub active: bool,
-    /// Current floor index (`1..=4` regular, `5` = Nasdaq 5F, `6` = 404 Void).
+    /// Current floor index (`1..=4` regular, `5` = Nasdaq 5F, `6` = 404 Void, `7` = B2 Prod DB).
     pub floor: u8,
     /// Victory Lap count (`0` = first ascent, `1+` = endless Victory Lap!).
     pub lap: u8,
@@ -673,6 +673,16 @@ impl Sim {
         true
     }
 
+    /// Enter Hidden Endgame Floor `B2 Core Prod Database` (`floor = 7`, boss `LegacyMonolith`).
+    pub fn enter_prod_b2_floor(&mut self) -> bool {
+        if !self.tower.active || !self.tower.glitch_rift_ready || !self.tower.can_enter_prod_b2 {
+            return false;
+        }
+        let lap = self.tower.lap;
+        self.enter_tower_floor(7, lap);
+        true
+    }
+
     /// True while the player stands close to the non-robbed Atrium Shopkeeper Workbench
     /// and no room combat lockout is active.
     pub fn near_shop_workbench(&self) -> bool {
@@ -1080,8 +1090,12 @@ impl Sim {
                 self.spawn_nasdaq_behemoth(cx, cy);
                 return;
             }
-            if self.tower.floor >= 6 {
+            if self.tower.floor == 6 {
                 self.spawn_undefined_404(cx, cy);
+                return;
+            }
+            if self.tower.floor == 7 {
+                self.spawn_legacy_monolith(cx, cy);
                 return;
             }
             let boss = match self.tower.floor {
@@ -1132,15 +1146,18 @@ impl Sim {
         self.tower.elevator_ready = true;
         let (ex, ey) = (self.tower.elevator_x, self.tower.elevator_y);
         self.spawn_prop(PropKind::ElevatorPortal, ex, ey, 6);
-        // On 4F Boss clear: open Hidden Endgame Glitch Rift to 5F Nasdaq / 404 Void!
+        // On 4F Boss clear: open Hidden Endgame Glitch Rift to 5F Nasdaq / 404 Void / B2 Prod DB!
         if self.tower.floor == 4 {
             let can_nasdaq = self.debt.collectors_defeated >= 1
                 || self.config.danger >= 3
                 || self.player.materials >= 150;
             let can_void = self.oom_fusions_count >= 2 || self.tower.secret_breached;
+            let installed_mw = self.middlewares.iter().filter(|m| m.is_some()).count();
+            let can_b2 = self.debt.pct < 30 || installed_mw >= 3;
             self.tower.can_enter_nasdaq_5f = can_nasdaq;
             self.tower.can_enter_void_404 = can_void;
-            if can_nasdaq || can_void {
+            self.tower.can_enter_prod_b2 = can_b2;
+            if can_nasdaq || can_void || can_b2 {
                 self.tower.glitch_rift_ready = true;
                 self.tower.glitch_rift_x = ex + Fixed::from_int(140);
                 self.tower.glitch_rift_y = ey;

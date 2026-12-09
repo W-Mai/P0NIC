@@ -92,7 +92,13 @@ fn banner_alpha(elapsed: u64) -> u8 {
 /// The opening banner's wording, per language.
 fn wave_banner_text(lang: crate::i18n::Lang, wave: u32, tower: bool, floor: u8, lap: u8) -> String {
     if tower {
-        if floor >= 6 {
+        if floor == 7 {
+            return match lang {
+                crate::i18n::Lang::Zh => "B2 · 核心生产数据库".to_string(),
+                crate::i18n::Lang::En => "B2 · Core Prod Database".to_string(),
+            };
+        }
+        if floor == 6 {
             return match lang {
                 crate::i18n::Lang::Zh => "404 未定义虚空层".to_string(),
                 crate::i18n::Lang::En => "Floor 404 · Undefined Void".to_string(),
@@ -539,10 +545,10 @@ fn run_state(game: model!(Game)) -> Entity {
                             if game.hud().tower_lockdown_secs > 0 {
                                 format!("{}s", game.hud().tower_lockdown_secs)
                             } else {
-                                let fl = if game.hud().tower_floor >= 6 {
-                                    "404".to_string()
-                                } else {
-                                    format!("{}F", game.hud().tower_floor)
+                                let fl = match game.hud().tower_floor {
+                                    7 => "B2".to_string(),
+                                    6 => "404".to_string(),
+                                    f => format!("{f}F"),
                                 };
                                 if game.hud().tower_lap > 0 {
                                     format!("L{}·{fl}", game.hud().tower_lap)
@@ -2230,7 +2236,10 @@ fn context_primary_label(prompt: ContextPrompt) -> String {
         ContextPrompt::GlitchRift { can_nasdaq, .. } if can_nasdaq => {
             i18n::CTX_RIFT_NASDAQ.get().to_string()
         }
-        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_VOID.get().to_string(),
+        ContextPrompt::GlitchRift {
+            can_void_404: true, ..
+        } => i18n::CTX_RIFT_VOID.get().to_string(),
+        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::None => String::new(),
     }
@@ -2243,7 +2252,10 @@ fn context_secondary_label(prompt: ContextPrompt) -> String {
         }
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_DEBT.get().to_string(),
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_LAP.get().to_string(),
-        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_VOID.get().to_string(),
+        ContextPrompt::GlitchRift {
+            can_void_404: true, ..
+        } => i18n::CTX_RIFT_VOID.get().to_string(),
+        ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
         ContextPrompt::ShopBench | ContextPrompt::None => String::new(),
     }
 }
@@ -2256,9 +2268,21 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
         ContextPrompt::GlitchRift {
             can_nasdaq,
             can_void_404,
-        } => can_nasdaq && can_void_404,
+            can_prod_b2,
+        } => (can_nasdaq && can_void_404) || (can_nasdaq && !can_void_404 && can_prod_b2),
         ContextPrompt::ShopBench | ContextPrompt::None => false,
     }
+}
+
+fn context_has_tertiary(prompt: ContextPrompt) -> bool {
+    matches!(
+        prompt,
+        ContextPrompt::GlitchRift {
+            can_void_404: true,
+            can_prod_b2: true,
+            ..
+        }
+    )
 }
 
 /// Non-overlapping centered hover interaction card shown above the bottom bar
@@ -2322,6 +2346,25 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ context_secondary_label(game.hud().context_prompt) },
+                            capacity: 32
+                        )
+                    }
+                    View (
+                        visible: ${ context_has_tertiary(game.hud().context_prompt) },
+                        height: @width { pick(width, 22, 28) },
+                        padding: (Dimension::px(10), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Success },
+                        InteractionFeedback,
+                    ] on Tap { game.interact_tertiary(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Success,
+                            text: ${ i18n::CTX_RIFT_B2 },
                             capacity: 32
                         )
                     }

@@ -576,7 +576,7 @@ impl Sim {
                 .iter()
                 .any(|n| n.active && n.kind == BossNodeKind::DbShard);
             if shard_alive {
-                eff = eff * Fixed::from_ratio(65, 100);
+                eff = eff * 65 / 100;
             }
         }
 

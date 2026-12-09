@@ -1688,3 +1688,102 @@ fn debt_collector_locks_ring_slot_and_bill_drone_unlocks_it() {
         "destroying BillDrone must inject +35 posture"
     );
 }
+
+#[test]
+fn hidden_floor_b2_rift_and_legacy_monolith_shards_fight() {
+    use super::boss_ai::{BossNodeKind, BossRole};
+    use super::tower::{RoomKind, RunMode};
+
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.enter_tower_floor(4, 0);
+    sim.debt.pct = 12; // Clean Architecture qualifies for B2 Core Prod Database!
+    let boss_room = sim
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::BossHall)
+        .unwrap();
+    let (bx, by) = sim.tower.rooms[boss_room].center_world();
+    sim.player.x = bx;
+    sim.player.y = by;
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    sim.step(FIXED_DT, idle);
+    // Defeat 4F Boss cleanly to open the 4F Glitch Rift.
+    sim.enemies.clear();
+    sim.step(FIXED_DT, idle);
+    assert!(sim.tower.glitch_rift_ready);
+    assert!(
+        sim.tower.can_enter_prod_b2,
+        "4F Boss clear with debt < 30% must unlock B2 Core Prod Database"
+    );
+
+    // Enter B2 Core Prod Database (floor 7) via the Glitch Rift.
+    assert!(sim.enter_prod_b2_floor());
+    assert_eq!(sim.tower.floor, 7);
+
+    // Walk into B2 BossHall -> spawns LegacyMonolith + 3 linked DB Shards!
+    let b2_boss_room = sim
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::BossHall)
+        .unwrap();
+    let (mx, my) = sim.tower.rooms[b2_boss_room].center_world();
+    sim.player.x = mx;
+    sim.player.y = my;
+    sim.step(FIXED_DT, idle);
+    let bi = sim
+        .enemies
+        .iter()
+        .position(|e| e.alive && e.boss_role == BossRole::LegacyMonolith)
+        .expect("B2 BossHall must spawn BossRole::LegacyMonolith");
+    let shard_count = sim
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+        .count();
+    assert_eq!(shard_count, 3, "LegacyMonolith must deploy 3 DB Shards");
+
+    // While DB Shards are active, Legacy Schema Armor reduces direct damage by 35%.
+    let dmg_armored = sim.apply_boss_damage_rules(bi, Fixed::from_int(100), false);
+    assert_eq!(
+        dmg_armored,
+        Fixed::from_int(65),
+        "active DB Shards must enforce 35% Monolithic Schema Armor"
+    );
+
+    // Smash all 3 DB Shards -> chunks HP and triggers 4.0s BSOD Stagger!
+    let shard_positions: Vec<(Fixed, Fixed)> = sim
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+        .map(|n| (n.x, n.y))
+        .collect();
+    let hp_before_shards = sim.enemies[bi].hp;
+    for (sx, sy) in shard_positions {
+        assert!(sim.hit_boss_node(sx, sy, Fixed::from_int(30), Fixed::from_int(300)));
+    }
+    assert!(
+        sim.enemies[bi].hp < hp_before_shards,
+        "shattering DB Shards must chunk LegacyMonolith HP"
+    );
+    assert!(
+        sim.enemies[bi].stagger_timer >= Fixed::from_ratio(7, 2),
+        "shattering all 3 DB Shards must trigger 4s BSOD Stagger"
+    );
+
+    // Finish LegacyMonolith -> records prod_b2_defeated & unlocks Elevator!
+    let mat_before = sim.player.materials;
+    sim.enemies[bi].hp = Fixed::from_int(1);
+    sim.apply_direct_damage(bi, Fixed::from_int(100), false, None);
+    sim.step(FIXED_DT, idle);
+    sim.step(FIXED_DT, idle);
+    assert!(sim.tower.prod_b2_defeated);
+    assert!(sim.tower.elevator_ready);
+    assert!(sim.player.materials >= mat_before + 320);
+}

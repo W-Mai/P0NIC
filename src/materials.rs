@@ -23,7 +23,7 @@ const TECH_ICONS_MIRX: &[u8] = include_bytes!("../assets/materials/tech_icons.mi
 pub const LOGO_GLYPH_COUNT: usize = 5;
 pub const FLOOR_TILE_SIZE: u16 = 48;
 pub const FLOOR_TILE_COUNT: usize = 8;
-pub const TOWER_FLOOR_COUNT: usize = 6;
+pub const TOWER_FLOOR_COUNT: usize = 7;
 pub const TOWER_FLOOR_VARIANTS: usize = 4;
 pub const TECH_ICON_COUNT: usize = 30;
 const FLOOR_TILE_BYTES: usize = (FLOOR_TILE_SIZE as usize / 2) * FLOOR_TILE_SIZE as usize;
@@ -177,7 +177,7 @@ impl ParsedAssets {
         if let Ok(reader) = mirx::Reader::open(TOWER_FLOORS_MIRX) {
             let mut fl = 0usize;
             for entry in reader.chunks() {
-                if fl >= TOWER_FLOOR_COUNT {
+                if fl >= 6 {
                     break;
                 }
                 if let Ok(Some(img)) = entry.image()
@@ -208,6 +208,41 @@ impl ParsedAssets {
                     }
                     fl += 1;
                 }
+            }
+        }
+        // Synthesize cached floor 7 (`B2 Core Prod Database`) by re-tinting 3F Server
+        // Room's perforated steel tiles into obsidian-emerald matrix datacenter tiles.
+        for v in 0..TOWER_FLOOR_VARIANTS {
+            let src = &tower_floor_rgba[2][v];
+            if src.len() >= FLOOR_TILE_RGBA_BYTES {
+                let mut b2 = vec![0u8; src.len()];
+                for (dst_px, src_px) in b2
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(src.as_chunks::<4>().0)
+                {
+                    let lum = (i32::from(src_px[0]) * 30
+                        + i32::from(src_px[1]) * 59
+                        + i32::from(src_px[2]) * 11)
+                        / 100;
+                    if lum >= 104 {
+                        // Glowing terminal-emerald vent/circuit highlights
+                        dst_px[0] = ((lum - 60) / 3).clamp(16, 86) as u8;
+                        dst_px[1] = (lum + 62).clamp(96, 236) as u8;
+                        dst_px[2] = (lum * 72 / 100).clamp(56, 174) as u8;
+                    } else {
+                        // Deep obsidian-emerald datacenter steel decking
+                        dst_px[0] = (lum * 24 / 100).clamp(10, 42) as u8;
+                        dst_px[1] = (lum * 54 / 100 + 8).clamp(18, 76) as u8;
+                        dst_px[2] = (lum * 42 / 100 + 6).clamp(16, 62) as u8;
+                    }
+                    dst_px[3] = src_px[3];
+                }
+                tower_floor_rgba[6][v] = b2.clone();
+                tower_floors[6][v] =
+                    Texture::from_vec(b2, FLOOR_TILE_SIZE, FLOOR_TILE_SIZE, ColorFormat::RGBA8888)
+                        .ok();
             }
         }
 

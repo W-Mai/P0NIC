@@ -209,6 +209,7 @@ pub enum ContextPrompt {
     GlitchRift {
         can_nasdaq: bool,
         can_void_404: bool,
+        can_prod_b2: bool,
     },
     ShopBench,
 }
@@ -1553,6 +1554,10 @@ impl Game {
                 self.interact_secondary();
                 true
             }
+            PhysicalKey::KeyB if in_combat => {
+                self.interact_tertiary();
+                true
+            }
             PhysicalKey::KeyE
                 if in_combat
                     && !self.fx.rig.third_person
@@ -1847,11 +1852,14 @@ impl Game {
             ContextPrompt::GlitchRift {
                 can_nasdaq,
                 can_void_404,
+                can_prod_b2,
             } => {
                 if can_nasdaq {
                     self.sim.enter_hidden_floor(false)
                 } else if can_void_404 {
                     self.sim.enter_hidden_floor(true)
+                } else if can_prod_b2 {
+                    self.sim.enter_prod_b2_floor()
                 } else {
                     false
                 }
@@ -1888,6 +1896,30 @@ impl Game {
             ContextPrompt::GlitchRift {
                 can_void_404: true, ..
             } => self.sim.enter_hidden_floor(true),
+            ContextPrompt::GlitchRift {
+                can_nasdaq: true,
+                can_void_404: false,
+                can_prod_b2: true,
+            } => self.sim.enter_prod_b2_floor(),
+            _ => false,
+        };
+        if ok {
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.sync_items();
+            self.check_run_end();
+            self.refresh();
+        }
+    }
+
+    /// Tertiary 3D context interaction (`[B]` / button): descend into B2 Core Prod Database!
+    pub fn interact_tertiary(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
+            return;
+        }
+        let ok = match self.hud.context_prompt {
+            ContextPrompt::GlitchRift {
+                can_prod_b2: true, ..
+            } => self.sim.enter_prod_b2_floor(),
             _ => false,
         };
         if ok {
@@ -2513,6 +2545,7 @@ impl Game {
                 ContextPrompt::GlitchRift {
                     can_nasdaq: self.sim.tower.can_enter_nasdaq_5f,
                     can_void_404: self.sim.tower.can_enter_void_404,
+                    can_prod_b2: self.sim.tower.can_enter_prod_b2,
                 }
             } else if self.sim.near_elevator() {
                 ContextPrompt::Elevator {
