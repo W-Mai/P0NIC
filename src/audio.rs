@@ -495,16 +495,23 @@ pub fn set_volumes(music: u8, sfx: u8) {
 }
 
 /// Installs the audio plugin for the current target and the music director.
-/// Desktop uses the SDL sink, wasm the Web Audio sink; without a host the game
-/// stays silent.
+/// Desktop uses the SDL sink, wasm the Web Audio sink; headless framebuffer
+/// hosts (tests, snapshot tools) and `P0NIC_SILENT=1` stay completely silent so
+/// automated runs never open the user's speakers.
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     director::reset();
     let _ = app;
     #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
-    app.add_plugin(mirui::app::plugins::AudioPlugin::new(
-        mirui::audio::SdlAudioSink::new(),
-        synth_bank(),
-    ));
+    let host_silent = core::any::type_name::<B>().contains("FramebufSurface")
+        || std::env::var_os("P0NIC_SILENT").is_some()
+        || std::env::var_os("SDL_AUDIODRIVER").is_some_and(|v| v == "dummy");
+    #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
+    if !host_silent {
+        app.add_plugin(mirui::app::plugins::AudioPlugin::new(
+            mirui::audio::SdlAudioSink::new(),
+            synth_bank(),
+        ));
+    }
     #[cfg(target_arch = "wasm32")]
     app.add_plugin(mirui::app::plugins::AudioPlugin::new(
         mirui::audio::WebAudioSink::new(),
