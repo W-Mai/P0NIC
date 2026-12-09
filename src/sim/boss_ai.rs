@@ -1579,6 +1579,22 @@ impl Sim {
             };
             self.boss_arena.defeated_mask |= 1u16 << bit;
         }
+        // Classic Clean Architecture flawless Boss kill reward (Tower uses Angel Pantry pedestals in `on_tower_boss_cleared`).
+        if !self.tower.active
+            && self.player.real_hp_lost_wave == Fixed::ZERO
+            && self.debt.pct < 30
+            && !self.debt.clean_reward_claimed
+        {
+            self.debt.clean_reward_claimed = true;
+            self.add_shield(Fixed::from_int(20));
+            let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+            self.grant_item(reward, 4);
+            self.emit(SimEvent::CleanArchitectureReward {
+                x,
+                y,
+                reward_item: Some(reward),
+            });
+        }
     }
 
     /// Helper: keep `SkyKind` & `Hazard` referenced for boss-specific sky drops.

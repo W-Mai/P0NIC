@@ -1520,3 +1520,110 @@ fn cam_shift_slow_slows_enemy_bullets_and_decays() {
         "cam_shift_slow must decay cleanly to zero"
     );
 }
+
+#[test]
+fn clean_architecture_flawless_boss_grants_angel_pantry_reward() {
+    use super::tower::{RoomKind, RunMode};
+
+    // 1. Tower mode: Blue-Shield-only hit must NOT break Clean Architecture!
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.debt.pct = 24;
+    sim.player.shield = Fixed::from_int(15);
+    sim.player.invuln = Fixed::ZERO;
+    sim.hurt_player(Fixed::from_int(5), sim.player.x, sim.player.y);
+    assert_eq!(
+        sim.player.real_hp_lost_wave,
+        Fixed::ZERO,
+        "Blue Shield hit must not spoil Clean Architecture"
+    );
+    // Enter BossHall, trigger & clear the floor boss.
+    let boss_room = sim
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::BossHall)
+        .unwrap();
+    let (bx, by) = sim.tower.rooms[boss_room].center_world();
+    sim.player.x = bx;
+    sim.player.y = by;
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    sim.step(FIXED_DT, idle);
+    assert!(sim.enemies.iter().any(|e| e.alive && e.kind.def().boss));
+    let _ = sim.drain_events();
+    sim.player.shield = Fixed::ZERO;
+    // Kill boss cleanly.
+    for e in &mut sim.enemies {
+        e.hp = Fixed::ZERO;
+        e.alive = false;
+    }
+    sim.enemies.clear();
+    sim.step(FIXED_DT, idle);
+    let events: Vec<_> = sim.drain_events().collect();
+    assert!(
+        events.iter().any(|ev| matches!(
+            ev,
+            SimEvent::CleanArchitectureReward {
+                reward_item: None,
+                ..
+            }
+        )),
+        "Tower flawless Boss clear must emit CleanArchitectureReward"
+    );
+    assert!(sim.debt.clean_reward_claimed);
+    assert!(
+        sim.player.shield >= Fixed::from_int(20),
+        "Angel Pantry must refill +20 Blue Shield"
+    );
+    let angel_count = sim
+        .world_props
+        .pedestals
+        .iter()
+        .filter(|p| p.active && p.is_angel && p.price == 0)
+        .count();
+    assert_eq!(
+        angel_count, 3,
+        "Angel Pantry must spawn 3 free T4 pedestals"
+    );
+
+    // 2. Taking real red HP damage on 1F must reset cleanly on entering 2F.
+    sim.player.shield = Fixed::ZERO;
+    sim.player.invuln = Fixed::ZERO;
+    sim.hurt_player(Fixed::from_int(3), sim.player.x, sim.player.y);
+    assert!(sim.player.real_hp_lost_wave > Fixed::ZERO);
+    sim.enter_tower_floor(2, 0);
+    assert_eq!(sim.player.real_hp_lost_wave, Fixed::ZERO);
+    assert!(!sim.debt.clean_reward_claimed);
+
+    // 3. Classic mode: flawless Boss kill directly grants a T4 RuleBreaker + 20 Shield.
+    let mut classic = Sim::new(cfg(WeaponId::Missile));
+    classic.debt.pct = 15;
+    classic.player.shield = Fixed::ZERO;
+    let items_before = classic.items.len();
+    let uid = classic.spawn_enemy(
+        EnemyId::TheDeadline,
+        Fixed::from_int(700),
+        Fixed::from_int(500),
+        false,
+    );
+    let idx = classic.enemies.iter().position(|e| e.uid == uid).unwrap();
+    classic.enemies[idx].hp = Fixed::from_int(1);
+    let _ = classic.drain_events();
+    classic.apply_direct_damage(idx, Fixed::from_int(50), false, None);
+    classic.step(FIXED_DT, idle);
+    let classic_events: Vec<_> = classic.drain_events().collect();
+    assert!(
+        classic_events.iter().any(|ev| matches!(
+            ev,
+            SimEvent::CleanArchitectureReward {
+                reward_item: Some(_),
+                ..
+            }
+        )),
+        "Classic flawless Boss kill must emit CleanArchitectureReward with item"
+    );
+    assert_eq!(classic.items.len(), items_before + 1);
+    assert!(classic.player.shield >= Fixed::from_int(20));
+}

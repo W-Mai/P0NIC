@@ -231,4 +231,11 @@ pub enum SimEvent {
     TaintedUnlocked {
         character: crate::data::CharacterId,
     },
+    /// Clean Architecture flawless Boss kill (`debt < 30%`, zero red HP lost):
+    /// refills +20 Blue Shield and spawns Angel Pantry 3-pick (Tower) or grants T4 relic (Classic).
+    CleanArchitectureReward {
+        x: Fixed,
+        y: Fixed,
+        reward_item: Option<ItemId>,
+    },
 }

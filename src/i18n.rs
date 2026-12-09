@@ -465,6 +465,18 @@ pub const ENDING_CUSTOMER_DESC: Phrase = Phrase::new(
 // P0NIC 2.0 HUD, Execution Ring, Tech Debt, Active Controls & Refactor Bench.
 pub const SHIELD: Phrase = Phrase::new("Shield", "蓝盾");
 pub const TECH_DEBT: Phrase = Phrase::new("Debt", "技术债");
+pub const CLEAN_ARCH_PILL: Phrase = Phrase::new("CLEAN", "无伤");
+pub const CLEAN_ARCH_BADGE: Phrase = Phrase::new("CLEAN ARCHITECTURE", "无伤低债 · 架构奖励");
+pub const CLEAN_ARCH_TOWER_TITLE: Phrase = Phrase::new("Angel Pantry Unlocked", "天使茶水间已开启");
+pub const CLEAN_ARCH_TOWER_DESC: Phrase = Phrase::new(
+    "Flawless & low debt · Pick 1 of 3 free T4 pedestals (+20 Shield)",
+    "无红血损耗且技术债<30% · 免费3选1 T4底座 (+20蓝盾)",
+);
+pub const CLEAN_ARCH_CLASSIC_TITLE: Phrase = Phrase::new("Clean Boss Clear", "无伤架构奖");
+pub const CLEAN_ARCH_CLASSIC_DESC: Phrase = Phrase::new(
+    "Flawless Boss kill · Granted free T4 RuleBreaker (+20 Shield)",
+    "无红血损耗击杀Boss · 获赠T4神装 (+20蓝盾)",
+);
 pub const FORCE_SHIP: Phrase = Phrase::new("Debt", "挂账");
 pub const OVERDRAFT_REROLL: Phrase = Phrase::new("Debt Reroll", "透支刷新");
 pub const REFACTOR_DEBT: Phrase = Phrase::new("Refactor -20%", "重构 -20%债");

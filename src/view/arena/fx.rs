@@ -1068,6 +1068,25 @@ impl Fx {
                 self.deaths = [DEATH; DEATHS];
                 self.spawns = [SPAWN; SPAWNS];
             }
+            SimEvent::CleanArchitectureReward { x, y, .. } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring(
+                    x,
+                    y,
+                    fixed(118.0),
+                    Color::rgb(110, 245, 190),
+                    Fixed::from_ratio(7, 10),
+                );
+                self.ring(
+                    x,
+                    y,
+                    fixed(62.0),
+                    Color::rgb(255, 224, 120),
+                    Fixed::from_ratio(5, 10),
+                );
+                self.burst(x, y, Color::rgb(110, 245, 190), 8, fixed(130.0));
+                self.burst(x, y, Color::rgb(255, 224, 120), 6, fixed(95.0));
+            }
             _ => {}
         }
     }

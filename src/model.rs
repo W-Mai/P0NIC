@@ -222,6 +222,7 @@ pub struct HudView {
     pub max_shield: i32,
     pub debt_pct: u8,
     pub debt_tier: u8,
+    pub clean_arch_ready: bool,
     pub dash_ready_pct: i32,
     pub active_artifact: Option<ActiveArtifactId>,
     pub active_charge: u8,
@@ -274,6 +275,7 @@ impl Default for HudView {
             max_shield: 20,
             debt_pct: 0,
             debt_tier: 0,
+            clean_arch_ready: false,
             dash_ready_pct: 100,
             active_artifact: None,
             active_charge: 0,
@@ -478,6 +480,11 @@ pub struct Game {
     pub transform_banner_tag: Option<TransformTag>,
     #[observe]
     pub transform_banner_ms: u64,
+    /// Clean Architecture flawless Boss reward banner timestamp & Classic bonus item.
+    #[observe]
+    pub clean_arch_banner_ms: u64,
+    #[observe]
+    pub clean_arch_reward_item: Option<ItemId>,
     #[observe]
     pub danger: u8,
     /// The camera's story beat, if one is playing.
@@ -597,6 +604,8 @@ impl Game {
             selected_fork: 0,
             transform_banner_tag: None,
             transform_banner_ms: 0,
+            clean_arch_banner_ms: 0,
+            clean_arch_reward_item: None,
             danger: 0,
             cine: Cine::None,
             cine_ms: 0,
@@ -765,6 +774,7 @@ impl Game {
             let mut trig_intro: Option<EnemyId> = None;
             let mut trig_phase: Option<(EnemyId, u8)> = None;
             let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
+            let mut items_dirty = false;
             let mut regular_cues = [None; CUE_SLOTS];
             let mut regular_n = 0usize;
             for event in self.sim.drain_events() {
@@ -790,8 +800,18 @@ impl Game {
                         y,
                         ..
                     } => trig_death = Some((kind, x, y)),
+                    SimEvent::CleanArchitectureReward { reward_item, .. } => {
+                        self.clean_arch_banner_ms = self.clock_ms.max(1);
+                        self.clean_arch_reward_item = reward_item;
+                        if reward_item.is_some() {
+                            items_dirty = true;
+                        }
+                    }
                     _ => {}
                 }
+            }
+            if items_dirty {
+                self.sync_items();
             }
             // Trigger at most one highest-priority beat per tick so audio cues
             // never duplicate or stomp each other.
@@ -1625,6 +1645,8 @@ impl Game {
         self.full_map_open = false;
         self.transform_banner_tag = None;
         self.transform_banner_ms = 0;
+        self.clean_arch_banner_ms = 0;
+        self.clean_arch_reward_item = None;
         self.sim = Sim::new_with_options(
             RunConfig {
                 character: self.selected_character,
@@ -2518,6 +2540,9 @@ impl Game {
             max_shield: player.max_shield.round().to_int(),
             debt_pct: self.sim.debt.pct,
             debt_tier: self.sim.debt.tier(),
+            clean_arch_ready: self.sim.debt.pct < 30
+                && self.sim.player.real_hp_lost_wave == Fixed::ZERO
+                && !self.sim.debt.clean_reward_claimed,
             dash_ready_pct,
             active_artifact: self.sim.active.artifact,
             active_charge: self.sim.active.charge,

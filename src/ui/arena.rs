@@ -206,6 +206,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             touch_action_arc (game.clone())
             wave_banner (game.clone())
             transform_banner (game.clone())
+            clean_arch_banner (game.clone())
             wave_feedback (game.clone())
             full_floor_map (game.clone())
             levelup (game.clone())
@@ -347,13 +348,22 @@ fn hud_top(game: model!(Game)) -> Entity {
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
         Column (style: METER, width: @width { pick(width, 108, 280) }) [IgnoreHitTest] {
-            Row (width: Dimension::FULL, align: AlignItems::Center) {
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
                     font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                     height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                     text: ${ i18n::HP }
+                )
+                Text (
+                    visible: ${ game.hud().clean_arch_ready },
+                    style: CAPTION,
+                    shrink: 0,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Success,
+                    text: ${ i18n::CLEAN_ARCH_PILL }
                 )
                 Text (
                     style: LABEL,
@@ -2364,6 +2374,82 @@ fn transform_banner(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
                     text: ${ i18n::XFORM_INSPECT_HINT }
+                )
+            }
+        }
+    }
+}
+
+const CLEAN_ARCH_BANNER_MS: u64 = 4_800;
+
+/// Non-blocking 4.8s emerald-gold celebration banner when a Boss is cleared with
+/// Clean Architecture (zero real red HP lost & Tech Debt < 30%).
+#[compose]
+fn clean_arch_banner(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexStart,
+            padding: @width { Padding {
+                top: Dimension::px(pick(width, 64, 156)),
+                right: Dimension::px(12),
+                bottom: Dimension::px(0),
+                left: Dimension::px(12),
+            } },
+            visible: ${ game.clean_arch_banner_ms() > 0
+                && game.clock_ms().saturating_sub(game.clean_arch_banner_ms()) < CLEAN_ARCH_BANNER_MS
+                && !(game.transform_banner_tag().is_some()
+                    && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS) }
+        ) [IgnoreHitTest] {
+            Column (
+                padding: @width { pad(width, 6, 12) },
+                row_gap: 2,
+                column_gap: 2,
+                align: AlignItems::Center
+            ) [
+                Surface { skin: Skin::Panel, accent: ColorToken::Success },
+                Pulse { game: game.clone(), accent: ColorToken::Success, period_ms: 900 },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Success,
+                    text: ${ i18n::CLEAN_ARCH_BADGE }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    text_color: theme::COIN,
+                    text: ${
+                        if let Some(item) = game.clean_arch_reward_item() {
+                            i18n::phrase(item.def().name)
+                        } else if game.hud().tower_active {
+                            i18n::CLEAN_ARCH_TOWER_TITLE
+                        } else {
+                            i18n::CLEAN_ARCH_CLASSIC_TITLE
+                        }
+                    }
+                )
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${
+                        if game.hud().tower_active {
+                            i18n::CLEAN_ARCH_TOWER_DESC
+                        } else {
+                            i18n::CLEAN_ARCH_CLASSIC_DESC
+                        }
+                    }
                 )
             }
         }

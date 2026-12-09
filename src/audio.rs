@@ -244,6 +244,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
             ACHIEVEMENT
         }
         SimEvent::VaultBreached { .. } => BOSS_SPAWN,
+        SimEvent::CleanArchitectureReward { .. } => LEVEL_UP,
         _ => return None,
     })
 }

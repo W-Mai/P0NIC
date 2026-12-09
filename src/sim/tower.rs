@@ -383,6 +383,8 @@ impl Sim {
         self.pickups.clear();
         self.boss_arena.clear_arena();
         self.boss_uid = None;
+        self.player.real_hp_lost_wave = Fixed::ZERO;
+        self.debt.clean_reward_claimed = false;
         self.active.revert_ring = [super::active::RevertSnapshot::default(); 5];
         self.wave = u32::from(floor) * 4;
         self.wave_time = Fixed::ZERO;
@@ -1146,14 +1148,30 @@ impl Sim {
                 );
             }
         }
-        // Clean-floor Angel Pantry reward (if real HP untouched & Tech Debt < 30%)!
-        if self.player.real_hp_lost_wave == Fixed::ZERO && self.debt.pct < 30 {
+        // Clean Architecture Angel Pantry reward (real red HP untouched & Tech Debt < 30%)!
+        if self.player.real_hp_lost_wave == Fixed::ZERO
+            && self.debt.pct < 30
+            && !self.debt.clean_reward_claimed
+        {
+            self.debt.clean_reward_claimed = true;
+            self.add_shield(Fixed::from_int(20));
+            let py = ey - Fixed::from_int(110);
             for k in 0..3 {
-                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                 let px = ex + Fixed::from_int((k - 1) * 90);
-                let py = ey - Fixed::from_int(110);
-                self.spawn_pedestal(OfferKind::Item(it, 4), px, py, 0, 6, false, true);
+                let offer = if k == 1 {
+                    let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                    OfferKind::Middleware(mw, 4)
+                } else {
+                    let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    OfferKind::Item(it, 4)
+                };
+                self.spawn_pedestal(offer, px, py, 0, 6, false, true);
             }
+            self.emit(SimEvent::CleanArchitectureReward {
+                x: ex,
+                y: py,
+                reward_item: None,
+            });
         }
     }
 
