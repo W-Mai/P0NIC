@@ -161,10 +161,15 @@ fn main() {
                     def: p0nic::data::ItemId::LieFlat,
                     tier: 2,
                 });
-                g.sim.tag_counts[p0nic::data::TransformTag::AiCode as usize] = 3;
-                g.sim.tag_counts[p0nic::data::TransformTag::MemeCat as usize] = 2;
-                g.sim.tag_counts[p0nic::data::TransformTag::HardwareOps as usize] = 1;
-                g.sim.transformations |= p0nic::data::TransformTag::AiCode.bit();
+                g.sim.debt.pct = 24;
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::MemoryLeak, 2);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::GcBlackHole, 2);
+                for tag in p0nic::data::TransformTag::ALL {
+                    g.sim.tag_counts[tag as usize] = 3;
+                    g.sim.transformations |= tag.bit();
+                }
                 g.sim.ring_closed_loop = true;
                 g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
             });

@@ -167,6 +167,23 @@ pub fn arena(game: model!(Game)) -> Entity {
             layers (game.clone())
             low_health_vignette (game.clone())
             hit_indicator (game.clone())
+            // Top HUD (vitals, stats inspector, run state & minimap) anchored to top edge.
+            Column (
+                visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
+                row_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
+                column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
+                container: true
+            ) [IgnoreHitTest] {
+                hud_top (game.clone())
+            }
+            // Bottom HUD (context interact card, weapon bar & controls) pinned
+            // independently to bottom edge so an expanded stats panel can never
+            // push the weapon bar off-screen.
             Column (
                 visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. }) },
                 position: Position::Absolute,
@@ -177,10 +194,9 @@ pub fn arena(game: model!(Game)) -> Entity {
                 padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
                 row_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
                 column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
+                justify: JustifyContent::FlexEnd,
                 container: true
             ) [IgnoreHitTest] {
-                hud_top (game.clone())
-                View (grow: 1)
                 context_hover_card (game.clone())
                 hud_bottom (game.clone())
             }
@@ -215,6 +231,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 align: AlignItems::FlexStart
             ) [IgnoreHitTest] {
                 View (
+                    width: @width { Dimension::px(pick(width, 196, 304)) },
                     padding: @width {
                         Padding {
                             top: Dimension::px(pick(width, 4, theme::GAP_SM)),
@@ -1358,7 +1375,7 @@ fn stats_panel(game: model!(Game)) -> Entity {
         Column (
             visible: ${ game.stats_panel() },
             shrink: 0,
-            width: @width { Dimension::px(pick(width, 196, 304)) },
+            width: @width { Dimension::px(pick(width, 196, 668)) },
             padding: @width { pad(width, 6, theme::GAP_MD) },
             row_gap: @width { pick(width, 4, theme::GAP_SM) },
             column_gap: @width { pick(width, 4, theme::GAP_SM) },
@@ -1400,50 +1417,176 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 height: Dimension::px(1),
                 bg_color: theme::EDGE_SOFT
             )
-            // Wide desktop layout: balanced 2-column Offense | Survival sheet.
+            // Wide desktop layout: horizontal 2-pane sheet so all 5 Set Combos +
+            // Ring resonances fit side-by-side next to Offense/Survival without
+            // ever growing past 720p viewport height.
             Row (
                 visible: @width { !is_compact(width) },
                 width: Dimension::FULL,
-                gap: theme::GAP_SM,
+                gap: theme::GAP_MD,
                 align: AlignItems::Stretch
             ) {
+                // Left pane: Offense | Survival stats + Weapon/Item loadout footer.
+                Column (
+                    width: Dimension::px(284),
+                    shrink: 0,
+                    row_gap: theme::GAP_SM,
+                    column_gap: theme::GAP_SM,
+                    align: AlignItems::Stretch,
+                    justify: JustifyContent::SpaceBetween
+                ) {
+                    Row (
+                        width: Dimension::FULL,
+                        gap: theme::GAP_SM,
+                        align: AlignItems::Stretch
+                    ) {
+                        Column (
+                            grow: 1,
+                            min_width: 0,
+                            row_gap: 2,
+                            column_gap: 2,
+                            align: AlignItems::Stretch
+                        ) {
+                            Text (
+                                style: CAPTION_START,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ STATS_OFFENSE }
+                            )
+                            walk ${ OFFENSE_STATS.iter().enumerate() } with entry by entry.0 {
+                                stat_row (game.clone(), *entry.1, entry.0)
+                            }
+                        }
+                        View (
+                            width: Dimension::px(1),
+                            bg_color: theme::EDGE_SOFT
+                        )
+                        Column (
+                            grow: 1,
+                            min_width: 0,
+                            row_gap: 2,
+                            column_gap: 2,
+                            align: AlignItems::Stretch
+                        ) {
+                            Text (
+                                style: CAPTION_START,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::METER_HP,
+                                text: ${ STATS_SURVIVAL }
+                            )
+                            walk ${ SURVIVAL_STATS.iter().enumerate() } with entry by entry.0 {
+                                stat_row (game.clone(), *entry.1, entry.0)
+                            }
+                        }
+                    }
+                    Column (
+                        width: Dimension::FULL,
+                        row_gap: theme::GAP_XS,
+                        column_gap: theme::GAP_XS,
+                        align: AlignItems::Stretch
+                    ) {
+                        View (
+                            width: Dimension::FULL,
+                            height: Dimension::px(1),
+                            bg_color: theme::EDGE_SOFT
+                        )
+                        Row (
+                            width: Dimension::FULL,
+                            gap: theme::GAP_MD,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::SpaceBetween
+                        ) {
+                            Text (
+                                style: CAPTION_START,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ format_args!("{} {}/6", i18n::WEAPON.get(), game.weapon_count()) },
+                                capacity: 18
+                            )
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::TIER[1],
+                                text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(|g| g.sim.items.len())) },
+                                capacity: 18
+                            )
+                        }
+                    }
+                }
+                // Vertical separator between Stats pane and Set Combos pane.
+                View (
+                    width: Dimension::px(1),
+                    bg_color: theme::EDGE_SOFT
+                )
+                // Right pane: Set Combos & 3-Piece Transformation Inspector.
                 Column (
                     grow: 1,
                     min_width: 0,
-                    row_gap: 2,
-                    column_gap: 2,
+                    row_gap: theme::GAP_XS,
+                    column_gap: theme::GAP_XS,
                     align: AlignItems::Stretch
                 ) {
                     Text (
                         style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: theme::COIN,
-                        text: ${ STATS_OFFENSE }
+                        text: ${ i18n::COMBO_SECTION }
                     )
-                    walk ${ OFFENSE_STATS.iter().enumerate() } with entry by entry.0 {
-                        stat_row (game.clone(), *entry.1, entry.0)
+                    Row (
+                        width: Dimension::FULL,
+                        gap: 2,
+                        align: AlignItems::Center
+                    ) {
+                        walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
+                            combo_tag_pill (game.clone(), *entry.1)
+                        }
                     }
-                }
-                View (
-                    width: Dimension::px(1),
-                    bg_color: theme::EDGE_SOFT
-                )
-                Column (
-                    grow: 1,
-                    min_width: 0,
-                    row_gap: 2,
-                    column_gap: 2,
-                    align: AlignItems::Stretch
-                ) {
+                    walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
+                        active_combo_row (game.clone(), *entry.1)
+                    }
+                    Row (
+                        visible: ${ game.hud().ring_closed_loop },
+                        width: Dimension::FULL,
+                        padding: (Dimension::px(6), Dimension::px(2)),
+                        border_radius: theme::RADIUS_CHIP,
+                        bg_color: theme::CARD_SELECTED,
+                        align: AlignItems::Center
+                    ) {
+                        Text (
+                            style: CAPTION_START,
+                            grow: 1,
+                            min_width: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::COIN,
+                            text: ${ i18n::COMBO_CLOSED_LOOP }
+                        )
+                    }
+                    Row (
+                        visible: ${ game.hud().oom_disaster_resonance },
+                        width: Dimension::FULL,
+                        padding: (Dimension::px(6), Dimension::px(2)),
+                        border_radius: theme::RADIUS_CHIP,
+                        bg_color: ColorToken::SurfaceVariant,
+                        align: AlignItems::Center
+                    ) {
+                        Text (
+                            style: CAPTION_START,
+                            grow: 1,
+                            min_width: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: theme::TIER[2],
+                            text: ${ i18n::COMBO_OOM_RESONANCE }
+                        )
+                    }
                     Text (
+                        visible: ${ game.hud().transformations == 0
+                            && !game.hud().ring_closed_loop
+                            && !game.hud().oom_disaster_resonance },
                         style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::METER_HP,
-                        text: ${ STATS_SURVIVAL }
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ i18n::COMBO_HINT }
                     )
-                    walk ${ SURVIVAL_STATS.iter().enumerate() } with entry by entry.0 {
-                        stat_row (game.clone(), *entry.1, entry.0)
-                    }
                 }
             }
             // Compact layout: 4 core combat attributes.
@@ -1457,111 +1600,6 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 walk ${ COMPACT_STATS.iter().enumerate() } with entry by entry.0 {
                     stat_row (game.clone(), *entry.1, entry.0)
                 }
-            }
-            // Set Combos & 3-Piece Transformation Inspector (always inspectable via [Tab]).
-            View (
-                visible: @width { !is_compact(width) },
-                width: Dimension::FULL,
-                height: Dimension::px(1),
-                bg_color: theme::EDGE_SOFT
-            )
-            Column (
-                visible: @width { !is_compact(width) },
-                width: Dimension::FULL,
-                row_gap: theme::GAP_XS,
-                column_gap: theme::GAP_XS,
-                align: AlignItems::Stretch
-            ) {
-                Text (
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::COIN,
-                    text: ${ i18n::COMBO_SECTION }
-                )
-                Row (
-                    width: Dimension::FULL,
-                    gap: 2,
-                    align: AlignItems::Center
-                ) {
-                    walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
-                        combo_tag_pill (game.clone(), *entry.1)
-                    }
-                }
-                walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
-                    active_combo_row (game.clone(), *entry.1)
-                }
-                Row (
-                    visible: ${ game.hud().ring_closed_loop },
-                    width: Dimension::FULL,
-                    padding: (Dimension::px(6), Dimension::px(2)),
-                    border_radius: theme::RADIUS_CHIP,
-                    bg_color: theme::CARD_SELECTED,
-                    align: AlignItems::Center
-                ) {
-                    Text (
-                        style: CAPTION_START,
-                        grow: 1,
-                        min_width: 0,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::COIN,
-                        text: ${ i18n::COMBO_CLOSED_LOOP }
-                    )
-                }
-                Row (
-                    visible: ${ game.hud().oom_disaster_resonance },
-                    width: Dimension::FULL,
-                    padding: (Dimension::px(6), Dimension::px(2)),
-                    border_radius: theme::RADIUS_CHIP,
-                    bg_color: ColorToken::SurfaceVariant,
-                    align: AlignItems::Center
-                ) {
-                    Text (
-                        style: CAPTION_START,
-                        grow: 1,
-                        min_width: 0,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: theme::TIER[2],
-                        text: ${ i18n::COMBO_OOM_RESONANCE }
-                    )
-                }
-                Text (
-                    visible: ${ game.hud().transformations == 0
-                        && !game.hud().ring_closed_loop
-                        && !game.hud().oom_disaster_resonance },
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ i18n::COMBO_HINT }
-                )
-            }
-            // Footer loadout tally on desktop.
-            View (
-                visible: @width { !is_compact(width) },
-                width: Dimension::FULL,
-                height: Dimension::px(1),
-                bg_color: theme::EDGE_SOFT
-            )
-            Row (
-                visible: @width { !is_compact(width) },
-                width: Dimension::FULL,
-                gap: theme::GAP_MD,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                Text (
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::COIN,
-                    text: ${ format_args!("{} {}/6", i18n::WEAPON.get(), game.weapon_count()) },
-                    capacity: 18
-                )
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: theme::TIER[1],
-                    text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(|g| g.sim.items.len())) },
-                    capacity: 18
-                )
             }
         }
     }
@@ -1627,7 +1665,7 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
         Column (
             visible: ${ (game.hud().transformations & bit) != 0 },
             width: Dimension::FULL,
-            padding: (Dimension::px(6), Dimension::px(3)),
+            padding: (Dimension::px(6), Dimension::px(2)),
             row_gap: 1,
             column_gap: 1,
             border_radius: theme::RADIUS_CHIP,
@@ -1637,8 +1675,7 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
             align: AlignItems::Stretch
         ) [IgnoreHitTest] {
             Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
+                style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: theme::COIN,
                 text: ${ name }
