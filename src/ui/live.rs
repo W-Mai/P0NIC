@@ -34,33 +34,113 @@ pub fn paint_pulse(
     let breath = (Fixed::sin_rad(phase * Fixed::PI * 2) + Fixed::ONE) / 2;
     let color = theme.resolve(pulse.accent);
 
-    // Three soft linear-alpha bloom rings + a crisp breathing rim outline.
-    for (spread, lo, hi) in [(8, 8, 22), (4, 18, 42), (2, 32, 68)] {
-        let s = Fixed::from_int(spread);
-        let a = Fixed::from_int(lo) + Fixed::from_int(hi - lo) * breath;
-        fill_linear(
-            &mut *paint,
-            transform,
-            Rect::new(rect.x - s, rect.y - s, rect.w + s * 2, rect.h + s * 2),
-            alpha(color, a.to_int().clamp(0, 255) as u8),
-            s + Fixed::from_int(8),
-        );
-    }
-    let rim_a = (Fixed::from_int(110) + Fixed::from_int(115) * breath)
+    // Crisp pixel-stepped breathing rim + 4 corner target L-brackets (zero blurry web arcs).
+    let outer_a = (Fixed::from_int(28) + Fixed::from_int(44) * breath)
         .to_int()
         .clamp(0, 255) as u8;
+    let rim_a = (Fixed::from_int(145) + Fixed::from_int(105) * breath)
+        .to_int()
+        .clamp(0, 255) as u8;
+    let x = rect.x.round();
+    let y = rect.y.round();
+    let w = rect.w.round();
+    let h = rect.h.round();
     stroke_linear(
         &mut *paint,
         transform,
         Rect::new(
-            rect.x - Fixed::ONE,
-            rect.y - Fixed::ONE,
-            rect.w + Fixed::from_int(2),
-            rect.h + Fixed::from_int(2),
+            x - Fixed::from_int(4),
+            y - Fixed::from_int(4),
+            w + Fixed::from_int(8),
+            h + Fixed::from_int(8),
+        ),
+        alpha(color, outer_a),
+        Fixed::from_int(2),
+        Fixed::ZERO,
+    );
+    stroke_linear(
+        &mut *paint,
+        transform,
+        Rect::new(
+            x - Fixed::from_int(2),
+            y - Fixed::from_int(2),
+            w + Fixed::from_int(4),
+            h + Fixed::from_int(4),
         ),
         alpha(color, rim_a),
         Fixed::from_int(2),
-        Fixed::from_int(10).min(rect.h / 2),
+        Fixed::ZERO,
+    );
+    // 4 crisp corner pixel brackets that step outward slightly on each breath.
+    let step = Fixed::from_int(if breath > Fixed::HALF { 4 } else { 2 });
+    let arm = Fixed::from_int(8)
+        .min((w / 4).floor())
+        .max(Fixed::from_int(4));
+    let t = Fixed::from_int(2);
+    let col_b = alpha(color, rim_a);
+    let lx = x - step;
+    let rx = x + w + step;
+    let ty = y - step;
+    let by = y + h + step;
+    // Top-left
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(lx, ty, arm, t),
+        col_b,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(lx, ty, t, arm),
+        col_b,
+        Fixed::ZERO,
+    );
+    // Top-right
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(rx - arm, ty, arm, t),
+        col_b,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(rx - t, ty, t, arm),
+        col_b,
+        Fixed::ZERO,
+    );
+    // Bottom-left
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(lx, by - t, arm, t),
+        col_b,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(lx, by - arm, t, arm),
+        col_b,
+        Fixed::ZERO,
+    );
+    // Bottom-right
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(rx - arm, by - t, arm, t),
+        col_b,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        &mut *paint,
+        transform,
+        Rect::new(rx - t, by - arm, t, arm),
+        col_b,
+        Fixed::ZERO,
     );
 }
 

@@ -364,6 +364,7 @@ pub const METER: StylePreset = style! {
 pub const METER_BAR: StylePreset = style! {
     width: Dimension::FULL,
     height: Dimension::px(theme::METER_H),
+    border: (ThemedColor::Token(theme::EDGE_SOFT), 1),
     border_radius: Fixed::from_int(theme::RADIUS_CHIP),
 };
 

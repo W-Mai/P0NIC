@@ -73,12 +73,13 @@ pub const GAP_MD: i32 = 12;
 pub const GAP_LG: i32 = 16;
 pub const GAP_XL: i32 = 24;
 
-/// Corner radii: chips, controls, cards, panels, the title hero.
-pub const RADIUS_CHIP: i32 = 4;
-pub const RADIUS_CONTROL: i32 = 8;
-pub const RADIUS_CARD: i32 = 10;
-pub const RADIUS_PANEL: i32 = 14;
-pub const RADIUS_HERO: i32 = 18;
+/// Pixel-arcade corner radii: zero smooth anti-aliased curves; `Surface` draws
+/// crisp integer pixel-stepped chamfers directly.
+pub const RADIUS_CHIP: i32 = 0;
+pub const RADIUS_CONTROL: i32 = 0;
+pub const RADIUS_CARD: i32 = 0;
+pub const RADIUS_PANEL: i32 = 0;
+pub const RADIUS_HERO: i32 = 0;
 
 /// Type scale. No screen uses a size outside this set.
 pub const TEXT_CAPTION: u16 = 12;

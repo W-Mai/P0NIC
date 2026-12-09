@@ -59,25 +59,34 @@ pub enum Skin {
     Slot,
 }
 
+/// Which seamless pixel-art `.mirx` pattern tiles inside a [`Surface`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChromeKind {
+    None,
+    Steel,
+    Pcb,
+    Gold,
+}
+
 /// The lighting and material parameters a skin resolves to.
 struct Look {
     tone: ColorToken,
     edge: ColorToken,
     /// Whether `accent` replaces the edge colour.
     accent_edge: bool,
-    /// Whether `accent` is drawn as a glow around the surface.
+    /// Whether `accent` draws pixel-stepped selection corner brackets.
     accent_glow: bool,
-    /// Whether `accent` paints a top-edge metallic header gleam & tint wash.
+    /// Whether `accent` paints a top-edge metallic header stripe & tint wash.
     accent_band: bool,
     /// Carved inset well (inverted top-dark / bottom-light bevel).
     recessed: bool,
-    /// Corner metallic rivets on large panels and HUD plates.
+    /// Corner metallic pixel brackets & rivets on large panels and HUD plates.
     rivets: bool,
-    /// Opacity of the pre-baked brushed-slate micro-grain texture (`0` = none).
-    grain: u8,
-    radius: i32,
-    /// Edge width in pixels: the large surfaces take a crisp outline, chips a
-    /// hairline.
+    /// Seamless pixel-art `.mirx` surface texture tiled at integer pixel scale.
+    chrome: ChromeKind,
+    /// Pixel-stepped chamfer notch in pixels (`0`, `2`, or `4`). Zero smooth curves!
+    notch: i32,
+    /// Edge width in pixels (always crisp integer 2px on arcade hardware).
     border: i32,
     lift: i32,
     lip: i32,
@@ -94,9 +103,9 @@ const fn look(skin: Skin) -> Look {
         accent_band: false,
         recessed: false,
         rivets: false,
-        grain: 0,
-        radius: 0,
-        border: 1,
+        chrome: ChromeKind::None,
+        notch: 0,
+        border: 2,
         lift: 0,
         lip: 0,
         sheen: 0,
@@ -107,8 +116,8 @@ const fn look(skin: Skin) -> Look {
             tone: ColorToken::SurfaceVariant,
             edge: theme::EDGE,
             rivets: true,
-            grain: 190,
-            radius: theme::RADIUS_PANEL,
+            chrome: ChromeKind::Steel,
+            notch: 4,
             border: 2,
             lift: 3,
             sheen: 2,
@@ -119,8 +128,8 @@ const fn look(skin: Skin) -> Look {
             edge: theme::EDGE,
             accent_band: true,
             rivets: true,
-            grain: 210,
-            radius: theme::RADIUS_HERO,
+            chrome: ChromeKind::Steel,
+            notch: 4,
             border: 2,
             lift: 4,
             sheen: 2,
@@ -130,15 +139,16 @@ const fn look(skin: Skin) -> Look {
             tone: theme::TRACK,
             edge: theme::EDGE_SOFT,
             recessed: true,
-            grain: 90,
-            radius: theme::RADIUS_CONTROL,
+            chrome: ChromeKind::Steel,
+            notch: 2,
+            border: 2,
             ..plain
         },
         Skin::Card => Look {
             tone: theme::CARD,
             edge: theme::EDGE,
-            grain: 155,
-            radius: theme::RADIUS_CARD,
+            chrome: ChromeKind::Pcb,
+            notch: 2,
             border: 2,
             lift: 2,
             sheen: 1,
@@ -150,8 +160,8 @@ const fn look(skin: Skin) -> Look {
             accent_edge: true,
             accent_glow: true,
             accent_band: true,
-            grain: 140,
-            radius: theme::RADIUS_CARD,
+            chrome: ChromeKind::Pcb,
+            notch: 2,
             border: 2,
             lift: 3,
             sheen: 2,
@@ -162,16 +172,17 @@ const fn look(skin: Skin) -> Look {
             tone: theme::CARD_MUTED,
             edge: theme::EDGE_SOFT,
             recessed: true,
-            grain: 80,
-            radius: theme::RADIUS_CARD,
+            chrome: ChromeKind::Steel,
+            notch: 2,
+            border: 1,
             ..plain
         },
         Skin::Rarity => Look {
             tone: theme::CARD,
             accent_edge: true,
             accent_band: true,
-            grain: 160,
-            radius: theme::RADIUS_CARD,
+            chrome: ChromeKind::Pcb,
+            notch: 2,
             border: 2,
             lift: 2,
             sheen: 2,
@@ -181,7 +192,8 @@ const fn look(skin: Skin) -> Look {
         Skin::Primary => Look {
             tone: ColorToken::Primary,
             edge: theme::PRIMARY_EDGE,
-            radius: theme::RADIUS_CONTROL,
+            chrome: ChromeKind::Gold,
+            notch: 2,
             border: 2,
             lift: 2,
             lip: 4,
@@ -192,8 +204,8 @@ const fn look(skin: Skin) -> Look {
         Skin::Secondary => Look {
             tone: theme::CARD,
             edge: theme::EDGE,
-            grain: 110,
-            radius: theme::RADIUS_CONTROL,
+            chrome: ChromeKind::Steel,
+            notch: 2,
             border: 2,
             lift: 1,
             lip: 3,
@@ -204,8 +216,8 @@ const fn look(skin: Skin) -> Look {
         Skin::Quiet => Look {
             tone: theme::CARD_MUTED,
             edge: theme::EDGE_SOFT,
-            grain: 80,
-            radius: theme::RADIUS_CHIP,
+            notch: 0,
+            border: 1,
             lip: 2,
             sheen: 1,
             interactive: true,
@@ -214,7 +226,8 @@ const fn look(skin: Skin) -> Look {
         Skin::Key => Look {
             tone: theme::KEYCAP,
             edge: theme::EDGE,
-            radius: theme::RADIUS_CHIP,
+            notch: 0,
+            border: 1,
             lip: 2,
             sheen: 2,
             ..plain
@@ -222,7 +235,8 @@ const fn look(skin: Skin) -> Look {
         Skin::KeyOnPrimary => Look {
             tone: theme::PRIMARY_EDGE,
             edge: theme::PRIMARY_EDGE,
-            radius: theme::RADIUS_CHIP,
+            notch: 0,
+            border: 1,
             lip: 2,
             sheen: 1,
             ..plain
@@ -230,8 +244,8 @@ const fn look(skin: Skin) -> Look {
         Skin::Stat => Look {
             tone: theme::CARD,
             edge: theme::EDGE_SOFT,
-            grain: 130,
-            radius: theme::RADIUS_CARD,
+            chrome: ChromeKind::Steel,
+            notch: 2,
             border: 1,
             lift: 1,
             sheen: 1,
@@ -241,10 +255,10 @@ const fn look(skin: Skin) -> Look {
             tone: theme::PLATE,
             edge: theme::EDGE,
             rivets: true,
-            grain: 120,
-            radius: theme::RADIUS_CARD,
+            chrome: ChromeKind::Steel,
+            notch: 2,
             border: 2,
-            lift: 1,
+            lift: 2,
             sheen: 2,
             ..plain
         },
@@ -252,8 +266,8 @@ const fn look(skin: Skin) -> Look {
             tone: theme::PLATE,
             accent_edge: true,
             accent_band: true,
-            grain: 100,
-            radius: theme::RADIUS_CONTROL,
+            chrome: ChromeKind::Pcb,
+            notch: 2,
             border: 2,
             lift: 1,
             sheen: 1,
@@ -389,42 +403,245 @@ pub(super) fn alpha(color: Color, a: u8) -> Color {
     Color { a, ..color }
 }
 
-/// Blit the baked brushed-gunmetal UI surface micro-texture (`128x64`) inside
-/// the surface's rounded inset so every panel, card and plate wears authentic
-/// satin metallic grain with zero per-frame allocation.
-fn blit_slate_grain(
+/// Fill a pixel-stepped chamfered rectangle using strictly axis-aligned zero-radius
+/// rects so every corner is a razor-sharp 16-bit pixel stair-step with zero arc blur.
+fn pixel_box_fill(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    r: Rect,
+    notch: i32,
+    color: Color,
+) {
+    if color.a == 0 || r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+        return;
+    }
+    let n = notch
+        .min((r.w.to_int() / 3).max(0))
+        .min((r.h.to_int() / 3).max(0));
+    if n <= 0 {
+        fill_linear(paint, transform, r, color, Fixed::ZERO);
+        return;
+    }
+    let nf = Fixed::from_int(n);
+    // Top & bottom inset strips + full-width middle body (non-overlapping so translucent
+    // plates like `Skin::Plate` never double-blend at the corners!).
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + nf, r.y, (r.w - nf * 2).max(Fixed::ONE), nf),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x, r.y + nf, r.w, (r.h - nf * 2).max(Fixed::ONE)),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + nf, r.y + r.h - nf, (r.w - nf * 2).max(Fixed::ONE), nf),
+        color,
+        Fixed::ZERO,
+    );
+    // Extra 2px intermediate stair-step on 4px chamfered panels/hero frames.
+    if n >= 4 {
+        let s = Fixed::from_int(2);
+        let top_y = r.y + s;
+        let bot_y = r.y + r.h - nf;
+        fill_linear(
+            paint,
+            transform,
+            Rect::new(r.x + s, top_y, s, s),
+            color,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            paint,
+            transform,
+            Rect::new(r.x + r.w - nf, top_y, s, s),
+            color,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            paint,
+            transform,
+            Rect::new(r.x + s, bot_y, s, s),
+            color,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            paint,
+            transform,
+            Rect::new(r.x + r.w - nf, bot_y, s, s),
+            color,
+            Fixed::ZERO,
+        );
+    }
+}
+
+/// Stroke a pixel-stepped chamfered border using strictly integer pixel strips.
+fn pixel_box_border(
+    paint: &mut PaintCtx<'_>,
+    transform: Transform,
+    r: Rect,
+    notch: i32,
+    thick: i32,
+    color: Color,
+) {
+    if color.a == 0 || r.w <= Fixed::from_int(2) || r.h <= Fixed::from_int(2) {
+        return;
+    }
+    let t = Fixed::from_int(thick.max(1));
+    let n = notch
+        .min((r.w.to_int() / 3).max(0))
+        .min((r.h.to_int() / 3).max(0));
+    if n <= 0 {
+        stroke_linear(paint, transform, r, color, t, Fixed::ZERO);
+        return;
+    }
+    let nf = Fixed::from_int(n);
+    let h_span = (r.w - nf * 2).max(Fixed::ONE);
+    let v_span = (r.h - nf * 2).max(Fixed::ONE);
+    // Top, bottom, left, right straight border segments.
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + nf, r.y, h_span, t),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + nf, r.y + r.h - t, h_span, t),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x, r.y + nf, t, v_span),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + r.w - t, r.y + nf, t, v_span),
+        color,
+        Fixed::ZERO,
+    );
+    // Diagonal pixel stair blocks linking edges cleanly around all 4 chamfered corners.
+    let s = Fixed::from_int(2).max(t);
+    let step = Fixed::from_int(2).min(nf);
+    let far_x = r.x + r.w - step - s;
+    let far_y = r.y + r.h - step - s;
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + step, r.y + step, s, s),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(far_x, r.y + step, s, s),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(r.x + step, far_y, s, s),
+        color,
+        Fixed::ZERO,
+    );
+    fill_linear(
+        paint,
+        transform,
+        Rect::new(far_x, far_y, s, s),
+        color,
+        Fixed::ZERO,
+    );
+}
+
+/// Tile a seamless pixel-art `.mirx` UI chrome pattern inside `body` at crisp
+/// exact integer pixel scale (NEVER stretched blurry across giant panels!).
+fn tile_ui_chrome(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
     body: Rect,
-    radius: Fixed,
-    opa: u8,
+    chrome: ChromeKind,
+    inset: i32,
 ) {
-    if opa == 0 || body.w < Fixed::from_int(72) || body.h < Fixed::from_int(28) {
+    let idx = match chrome {
+        ChromeKind::None => return,
+        ChromeKind::Steel => crate::materials::UI_CHROME_STEEL,
+        ChromeKind::Pcb => crate::materials::UI_CHROME_PCB,
+        ChromeKind::Gold => crate::materials::UI_CHROME_GOLD,
+    };
+    let ins = Fixed::from_int(inset.max(2));
+    let x0 = (body.x + ins).floor().to_int();
+    let y0 = (body.y + ins).floor().to_int();
+    let x1 = (body.x + body.w - ins).ceil().to_int();
+    let y1 = (body.y + body.h - ins).ceil().to_int();
+    let avail_w = x1 - x0;
+    let avail_h = y1 - y0;
+    if avail_w < 32 || avail_h < 22 {
         return;
     }
-    let inset = (radius * Fixed::from_ratio(30, 100))
-        .max(Fixed::from_int(2))
-        .round();
-    let x0 = (body.x + inset).floor();
-    let y0 = (body.y + inset).floor();
-    let x1 = (body.x + body.w - inset).ceil();
-    let y1 = (body.y + body.h - inset).ceil();
-    let w = x1 - x0;
-    let h = y1 - y0;
-    if w < Fixed::from_int(8) || h < Fixed::from_int(8) {
-        return;
-    }
-    crate::materials::with_ui_metal(|tex| {
-        paint.draw(&DrawCommand::Blit {
-            pos: Point::new(x0, y0),
-            size: Point::new(w, h),
-            transform,
-            quad: None,
-            texture: tex,
-            opa: 255,
-            radius: Fixed::ZERO,
-            composite: CompositeMode::SourceOver,
-        });
+    crate::materials::with_ui_chrome(idx, |tex| {
+        let tw0 = i32::from(tex.width());
+        let th0 = i32::from(tex.height());
+        // Use exact 2x nearest-neighbor pixel scale on large panels so UI grain
+        // matches the 2x voxel world pixel grid; 1x on compact cards/buttons.
+        let scale = if avail_w >= tw0 * 3 && avail_h >= th0 * 2 {
+            2
+        } else {
+            1
+        };
+        let tw = tw0 * scale;
+        let th = th0 * scale;
+        if avail_w < tw || avail_h < th {
+            // Compact slot/button: blit once neatly centered at natural width/height if it fits.
+            let dw = avail_w.min(tw);
+            let dh = avail_h.min(th);
+            paint.draw(&DrawCommand::Blit {
+                pos: Point::new(Fixed::from_int(x0), Fixed::from_int(y0)),
+                size: Point::new(Fixed::from_int(dw), Fixed::from_int(dh)),
+                transform,
+                quad: None,
+                texture: tex,
+                opa: 255,
+                radius: Fixed::ZERO,
+                composite: CompositeMode::SourceOver,
+            });
+            return;
+        }
+        let cols = (avail_w / tw).min(12);
+        let rows = (avail_h / th).min(8);
+        let ox = x0 + (avail_w - cols * tw) / 2;
+        let oy = y0 + (avail_h - rows * th) / 2;
+        let size = Point::new(Fixed::from_int(tw), Fixed::from_int(th));
+        for row in 0..rows {
+            let py = Fixed::from_int(oy + row * th);
+            for col in 0..cols {
+                paint.draw(&DrawCommand::Blit {
+                    pos: Point::new(Fixed::from_int(ox + col * tw), py),
+                    size,
+                    transform,
+                    quad: None,
+                    texture: tex,
+                    opa: 255,
+                    radius: Fixed::ZERO,
+                    composite: CompositeMode::SourceOver,
+                });
+            }
+        }
     });
 }
 
@@ -443,9 +660,9 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     let tone = if hovered {
         theme
             .resolve(look.tone)
-            .blend_with(Color::rgb(255, 250, 236), Fixed::from_f32(0.08))
+            .blend_with(Color::rgb(255, 250, 236), Fixed::from_f32(0.10))
     } else if pressed {
-        scale(theme.resolve(look.tone), 88)
+        scale(theme.resolve(look.tone), 86)
     } else {
         theme.resolve_in(look.tone, state)
     };
@@ -457,14 +674,14 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     let edge = if hovered {
         theme
             .resolve(edge_token)
-            .blend_with(Color::rgb(255, 252, 240), Fixed::from_f32(0.42))
+            .blend_with(Color::rgb(255, 252, 240), Fixed::from_f32(0.45))
     } else {
         theme.resolve_in(edge_token, state)
     };
     let full_lip = Fixed::from_int(look.lip);
     let lip = if pressed { Fixed::ZERO } else { full_lip };
     let press_sink = if pressed && look.lip > 0 {
-        Fixed::from_int((look.lip / 2).max(1))
+        Fixed::from_int((look.lip / 2).max(2))
     } else {
         Fixed::ZERO
     };
@@ -474,228 +691,169 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         rect.w.round().max(Fixed::ONE),
         (rect.h - lip - press_sink).round().max(Fixed::ONE),
     );
-    let radius = Fixed::from_int(look.radius).min((body.h / 2).floor());
+    let notch = look.notch;
 
-    // 1. Soft multi-pass ambient + contact drop shadow (linear alpha).
-    let mut depth = look.lift + i32::from(hovered && !pressed);
-    while depth > 0 {
-        let spread = Fixed::from_int(depth * 2);
-        let drop = Fixed::from_int(depth * 2 + 1);
-        let a = (46 / depth).clamp(10, 44) as u8;
-        fill_linear(
+    // 1. Crisp hard-edged 16-bit arcade pixel drop shadow (ZERO blurry web shadows!).
+    let lift = look.lift + i32::from(hovered && !pressed);
+    if lift > 0 && !look.recessed {
+        let sx = Fixed::from_int((lift * 2).min(6));
+        let sy = Fixed::from_int((lift * 2 + 2).min(8));
+        pixel_box_fill(
             &mut *paint,
             transform,
-            Rect::new(
-                body.x - spread,
-                body.y - spread + drop,
-                body.w + spread * 2,
-                body.h + spread * 2,
-            ),
-            Color::rgba(4, 3, 12, a),
-            radius + spread,
+            Rect::new(body.x + sx, body.y + sy, body.w, body.h + lip),
+            notch,
+            Color::rgba(4, 3, 12, 185),
         );
-        depth -= 1;
     }
 
-    // 2. Selection glow: warm luminous bloom hugging selected cards.
-    if look.accent_glow {
-        let glow = theme.resolve(surface.accent);
-        for (spread, a) in [(7, 16u8), (4, 32), (2, 54)] {
-            let s = Fixed::from_int(spread);
-            fill_linear(
-                &mut *paint,
-                transform,
-                Rect::new(body.x - s, body.y - s, body.w + s * 2, body.h + s * 2),
-                alpha(glow, a),
-                radius + s,
-            );
-        }
-    }
-
-    // 3. Hover halo: crisp rim glow.
-    if hovered && !pressed {
-        for (spread, a) in [(7, 16u8), (4, 34), (2, 62)] {
-            let s = Fixed::from_int(spread);
-            fill_linear(
-                &mut *paint,
-                transform,
-                Rect::new(body.x - s, body.y - s, body.w + s * 2, body.h + s * 2),
-                alpha(edge, a),
-                radius + s,
-            );
-        }
-    }
-
-    // 4. Outer dark chassis frame (1px obsidian keyline makes metallic edges pop).
+    // 2. Crisp 2px outer obsidian pixel keyline (matches voxel sprite dark outlines!).
     if !look.recessed && body.w >= Fixed::from_int(10) && body.h >= Fixed::from_int(10) {
         let chassis = Rect::new(
-            rect.x - Fixed::ONE,
-            rect.y + press_sink - Fixed::ONE,
-            rect.w + Fixed::from_int(2),
-            (rect.h - press_sink).max(Fixed::ONE) + Fixed::from_int(2),
+            body.x - Fixed::from_int(2),
+            body.y - Fixed::from_int(2),
+            body.w + Fixed::from_int(4),
+            body.h + lip + Fixed::from_int(4),
         );
-        fill_linear(
+        pixel_box_fill(
             &mut *paint,
             transform,
             chassis,
-            Color::rgba(5, 4, 12, 180),
-            radius + Fixed::ONE,
+            notch + 2,
+            Color::rgba(6, 5, 16, 232),
         );
     }
 
-    // 5. Button / keycap 3D extruded metallic lip.
+    // 3. Mechanical arcade button / keycap solid extruded bottom lip.
     if lip > Fixed::ZERO {
-        let lip_rect = Rect::new(rect.x, rect.y, rect.w, rect.h);
-        fill_linear(&mut *paint, transform, lip_rect, scale(tone, 52), radius);
+        let lip_rect = Rect::new(
+            body.x,
+            body.y + Fixed::from_int(2),
+            body.w,
+            body.h + lip - Fixed::from_int(2),
+        );
+        pixel_box_fill(&mut *paint, transform, lip_rect, notch, scale(tone, 48));
     }
 
-    // 6. Primary body fill.
-    fill_linear(&mut *paint, transform, body, tone, radius);
+    // 4. Primary pixel-stepped body fill.
+    pixel_box_fill(&mut *paint, transform, body, notch, tone);
 
-    // 7. Brushed-slate / anodized-metal micro-grain texture.
-    if look.grain > 0 {
-        blit_slate_grain(&mut *paint, transform, body, radius, look.grain);
-    }
+    // 5. Crisp 1:1 / 2x tiled pixel-art `.mirx` cyber-steel / PCB / arcade-gold texture.
+    tile_ui_chrome(&mut *paint, transform, body, look.chrome, notch.max(2) + 1);
 
-    // 8. Stepped accent atmospheric wash & metallic top gleam bar.
+    // 6. Crisp stepped accent header stripe & wash on highlighted/rarity cards & slots.
+    let inner_ins = Fixed::from_int(notch.max(2));
+    let inner_w = (body.w - inner_ins * 2).max(Fixed::ONE);
     if look.accent_band && body.h >= Fixed::from_int(20) {
         let accent = theme.resolve(surface.accent);
-        let inset = (radius * Fixed::from_ratio(6, 10))
-            .max(Fixed::from_int(2))
+        let wash_h = (body.h * Fixed::from_ratio(28, 100))
+            .min(Fixed::from_int(36))
             .round();
-        let band_w = (body.w - inset * 2).max(Fixed::ONE);
-        let max_wash = (body.h * Fixed::from_ratio(36, 100))
-            .min(Fixed::from_int(52))
-            .round();
-        let step_a = if look.accent_glow { 16u8 } else { 11u8 };
-        for step in 1..=2 {
-            let h = (max_wash * Fixed::from_int(step) / Fixed::from_int(2))
-                .round()
-                .max(Fixed::ONE);
-            fill_linear(
-                &mut *paint,
-                transform,
-                Rect::new(body.x + inset, body.y + Fixed::from_int(2), band_w, h),
-                alpha(accent, step_a),
-                Fixed::ZERO,
-            );
-        }
-        // Crisp 2px metallic accent header line along top inside edge.
         fill_linear(
             &mut *paint,
             transform,
             Rect::new(
-                body.x + inset,
+                body.x + inner_ins,
                 body.y + Fixed::from_int(2),
-                band_w,
-                Fixed::from_int(2),
+                inner_w,
+                wash_h,
             ),
-            alpha(accent, 165),
-            Fixed::ONE,
+            alpha(accent, if look.accent_glow { 28 } else { 18 }),
+            Fixed::ZERO,
         );
-    }
-
-    // 9. Recessed carved-well shading vs raised metallic bevel shading.
-    let inset = (radius * Fixed::from_ratio(65, 100))
-        .max(Fixed::from_int(2))
-        .round();
-    let inner_w = (body.w - inset * 2).max(Fixed::ONE);
-    if look.recessed {
-        // Deep top inner shadow + faint bottom catch-light.
-        let top_shadow_h = (body.h / 4)
-            .clamp(Fixed::from_int(2), Fixed::from_int(6))
-            .round();
+        // Solid 2px crisp pixel accent LED bar across top edge.
         fill_linear(
             &mut *paint,
             transform,
-            Rect::new(body.x + inset, body.y + Fixed::ONE, inner_w, top_shadow_h),
-            Color::rgba(0, 0, 0, 74),
+            Rect::new(
+                body.x + inner_ins,
+                body.y + Fixed::from_int(2),
+                inner_w,
+                Fixed::from_int(2),
+            ),
+            alpha(accent, 215),
+            Fixed::ZERO,
+        );
+    }
+
+    // 7. Stepped pixel bevel shading (top/left bright catchlight, bottom/right dark undercut).
+    if look.recessed {
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                body.x + inner_ins,
+                body.y + Fixed::from_int(2),
+                inner_w,
+                Fixed::from_int(4),
+            ),
+            Color::rgba(0, 0, 0, 96),
             Fixed::ZERO,
         );
         fill_linear(
             &mut *paint,
             transform,
             Rect::new(
-                body.x + inset,
-                body.y + body.h - Fixed::from_int(2),
+                body.x + inner_ins,
+                body.y + body.h - Fixed::from_int(3),
                 inner_w,
-                Fixed::ONE,
+                Fixed::from_int(2),
             ),
-            Color::rgba(220, 215, 255, 24),
+            Color::rgba(210, 206, 252, 34),
             Fixed::ZERO,
         );
     } else if look.sheen > 0 {
-        let (hi_top, lo_bot, rim_hi, rim_lo) = match look.sheen {
-            3 => (18u8, 16u8, 128u8, 72u8), // Glossy gold primary button
-            2 => (12u8, 16u8, 68u8, 62u8),  // Panels, cards, secondary buttons
-            _ => (8u8, 12u8, 40u8, 44u8),   // Subtle cards & quiet chips
+        let (rim_hi, rim_lo, top_a) = match look.sheen {
+            3 => (178u8, 102u8, 34u8), // Glossy gold arcade button
+            2 => (96u8, 86u8, 18u8),   // Hardware panels, cards & secondary buttons
+            _ => (56u8, 64u8, 10u8),   // Quiet chips & compact slots
         };
-        // Clean aligned upper specular sheen + lower grounding shade (1 pass each).
-        let band_h = (body.h * Fixed::from_ratio(3, 8)).round().max(Fixed::ONE);
-        fill_linear(
-            &mut *paint,
-            transform,
-            Rect::new(body.x + inset, body.y + Fixed::from_int(2), inner_w, band_h),
-            Color::rgba(255, 250, 240, hi_top),
-            Fixed::ZERO,
-        );
+        // Crisp 2px pixel highlight bar along upper bevel + 2px dark shadow along lower bevel.
+        let b_off = Fixed::from_int(look.border.max(1));
         fill_linear(
             &mut *paint,
             transform,
             Rect::new(
-                body.x + inset,
-                body.y + body.h - Fixed::from_int(2) - band_h,
+                body.x + inner_ins,
+                body.y + b_off,
                 inner_w,
-                band_h,
+                Fixed::from_int(2),
             ),
-            Color::rgba(4, 3, 12, lo_bot),
+            Color::rgba(255, 252, 240, rim_hi),
             Fixed::ZERO,
         );
-        // Machined inner bevel lines: bright top catch-light + dark bottom undercut.
+        if body.h >= Fixed::from_int(24) {
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + inner_ins,
+                    body.y + b_off + Fixed::from_int(2),
+                    inner_w,
+                    (body.h / 4).min(Fixed::from_int(14)).round(),
+                ),
+                Color::rgba(255, 250, 236, top_a),
+                Fixed::ZERO,
+            );
+        }
         fill_linear(
             &mut *paint,
             transform,
             Rect::new(
-                body.x + inset,
-                body.y + Fixed::from_int(look.border.max(1)),
+                body.x + inner_ins,
+                body.y + body.h - b_off - Fixed::from_int(2),
                 inner_w,
-                Fixed::ONE,
-            ),
-            Color::rgba(255, 252, 242, rim_hi),
-            Fixed::ZERO,
-        );
-        fill_linear(
-            &mut *paint,
-            transform,
-            Rect::new(
-                body.x + inset,
-                body.y + body.h - Fixed::from_int(look.border.max(1) + 1),
-                inner_w,
-                Fixed::ONE,
+                Fixed::from_int(2),
             ),
             Color::rgba(0, 0, 0, rim_lo),
             Fixed::ZERO,
         );
     }
 
-    // 10. Machined inner frame groove + subtle metallic corner rivets on panels & plates.
+    // 8. Chunky pixel-art corner rivets & inner hardware seam on panels & HUD plates.
     if look.rivets && body.w >= Fixed::from_int(80) && body.h >= Fixed::from_int(44) {
-        let groove = Rect::new(
-            body.x + Fixed::from_int(4),
-            body.y + Fixed::from_int(4),
-            body.w - Fixed::from_int(8),
-            body.h - Fixed::from_int(8),
-        );
-        stroke_linear(
-            &mut *paint,
-            transform,
-            groove,
-            Color::rgba(210, 205, 250, 22),
-            Fixed::ONE,
-            (radius - Fixed::from_int(3)).max(Fixed::from_int(2)),
-        );
-        let pin = Fixed::from_int(3);
-        let pad = Fixed::from_int(8);
+        let pad = Fixed::from_int(6);
+        let pin = Fixed::from_int(4);
         let corners = [
             (body.x + pad, body.y + pad),
             (body.x + body.w - pad - pin, body.y + pad),
@@ -706,36 +864,110 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
             fill_linear(
                 &mut *paint,
                 transform,
-                Rect::new(rx, ry + Fixed::ONE, pin, pin),
-                Color::rgba(0, 0, 0, 120),
-                Fixed::ONE,
-            );
-            fill_linear(
-                &mut *paint,
-                transform,
                 Rect::new(rx, ry, pin, pin),
-                alpha(edge, 145),
-                Fixed::ONE,
+                Color::rgba(6, 5, 16, 210),
+                Fixed::ZERO,
             );
             fill_linear(
                 &mut *paint,
                 transform,
-                Rect::new(rx, ry, Fixed::ONE, Fixed::ONE),
-                Color::rgba(255, 252, 240, 160),
+                Rect::new(rx, ry, Fixed::from_int(2), Fixed::from_int(2)),
+                Color::rgba(255, 250, 232, 165),
+                Fixed::ZERO,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    rx + Fixed::from_int(2),
+                    ry,
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                alpha(edge, 175),
                 Fixed::ZERO,
             );
         }
     }
 
-    // 11. Outer metallic bevel border.
-    stroke_linear(
-        &mut *paint,
-        transform,
-        body,
-        edge,
-        Fixed::from_int(look.border),
-        radius,
-    );
+    // 9. Crisp pixel-stepped metallic outer border.
+    pixel_box_border(&mut *paint, transform, body, notch, look.border, edge);
+
+    // 10. Selected / hovered crisp bright L-corner pixel brackets!
+    if (look.accent_glow || (hovered && !pressed && look.interactive))
+        && body.w >= Fixed::from_int(32)
+        && body.h >= Fixed::from_int(20)
+    {
+        let brk_col = if look.accent_glow {
+            theme.resolve(surface.accent)
+        } else {
+            Color::rgba(255, 250, 224, 215)
+        };
+        let arm = Fixed::from_int(8)
+            .min((body.w / 4).floor())
+            .max(Fixed::from_int(4));
+        let t = Fixed::from_int(2);
+        let ox = body.x - Fixed::from_int(2);
+        let oy = body.y - Fixed::from_int(2);
+        let ex = body.x + body.w + Fixed::from_int(2);
+        let ey = body.y + body.h + Fixed::from_int(2);
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ox, oy, arm, t),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ox, oy, t, arm),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ex - arm, oy, arm, t),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ex - t, oy, t, arm),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ox, ey - t, arm, t),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ox, ey - arm, t, arm),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ex - arm, ey - t, arm, t),
+            brk_col,
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ex - t, ey - arm, t, arm),
+            brk_col,
+            Fixed::ZERO,
+        );
+    }
 }
 
 /// Backdrop layers that never change between frames, baked once per frame
