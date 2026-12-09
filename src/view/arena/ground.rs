@@ -242,13 +242,15 @@ pub fn paint_ground(
             &game.sim.tower,
             is_flat(cam),
             game.clock_ms,
+            &game.fx,
+            (game.sim.player.x, game.sim.player.y),
         );
+    } else {
+        // Lantern light around the player, then the ground residue, under the cast.
+        lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
+        decals(&mut p, cam, view, &game.fx);
     }
 
-    // Lantern light around the player, then the ground residue, drifting light
-    // spots and the theme's weather, under the cast.
-    lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
-    decals(&mut p, cam, view, &game.fx);
     spots(&mut p, cam, view, game.clock_ms);
     weather(&mut p, view, game.clock_ms);
     if !game.sim.tower.active {
@@ -359,6 +361,7 @@ pub fn paint_ground(
 ///    `floor::emit_world_quad` / `floor::emit_world_segment` (near-plane clipped,
 ///    viewport clipped, and `MAX_EDGE_PX`-subdivided) so nothing ever overflows
 ///    the software rasterizer's Q24.8 shoelace or pops out near the camera.
+#[allow(clippy::too_many_arguments)]
 fn tower_floor_overlay(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -366,6 +369,8 @@ fn tower_floor_overlay(
     tower: &crate::sim::TowerState,
     blueprint_2d: bool,
     clock_ms: u64,
+    fx: &crate::view::arena::Fx,
+    player_pos: (Fixed, Fixed),
 ) {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
 
@@ -738,6 +743,12 @@ fn tower_floor_overlay(
             }
         }
     }
+
+    // Ground-plane lantern light and scorch/frost/electric craters sit flush on
+    // the room floor underneath extruded walls so blast marks never bleed onto
+    // wall roofs or glass partitions in 2D or 3D.
+    lantern(p, cam, view, player_pos.0, player_pos.1);
+    decals(p, cam, view, fx);
 
     // ── Pass 2: Exact back-to-front extruded walls & gates (`y = 0..wall_h`) ─
     // Compute exact world camera eye `(eye_x, eye_z)` and traverse rows/cols
@@ -2013,26 +2024,50 @@ pub(super) fn set_theme(wave: u32, boss: bool, t: &Theme) {
 }
 
 /// Ground residual decals: scorch craters, frost patches, electric scars.
+///
+/// Renders every visible live decal in chronological oldest-to-newest order
+/// (no arbitrary draw-count cutoff) and culls strictly against each crater's
+/// full projected screen footprint so panning never pops craters in or out.
 fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
-    let mut drawn = 0;
-    for (pos, radius, kind, life, seed) in fx.decals() {
-        if drawn >= 20 {
-            break;
-        }
+    let (sy, cy) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+    for (pos, world_r, kind, life, seed) in fx.decals() {
         let base = [pos.x, Fixed::ZERO, pos.y];
         let Some(center) = project(cam, view, base) else {
             continue;
         };
-        let margin = Fixed::from_int(72);
-        if center.x < view.x - margin
-            || center.x > view.x + view.w + margin
-            || center.y < view.y - margin
-            || center.y > view.y + view.h + margin
+        let rx = project(
+            cam,
+            view,
+            [base[0] + cy * world_r, Fixed::ZERO, base[2] - sy * world_r],
+        )
+        .map(|q| (q.x - center.x).abs())
+        .unwrap_or_else(|| radius_px(cam, view, base, world_r));
+        let ry = project(
+            cam,
+            view,
+            [base[0] + sy * world_r, Fixed::ZERO, base[2] + cy * world_r],
+        )
+        .map(|q| (q.y - center.y).abs())
+        .unwrap_or(rx * squash)
+        .max(Fixed::ONE);
+        if rx < Fixed::from_int(2) {
+            continue;
+        }
+        // Cracks reach up to ~1.64 * radius; keep generous margin so big craters
+        // slide smoothly off every viewport border without snapping out early.
+        let margin_x = rx * Fixed::from_ratio(175, 100) + Fixed::from_int(12);
+        let margin_y = ry * Fixed::from_ratio(175, 100) + Fixed::from_int(12);
+        if center.x + margin_x < view.x
+            || center.x - margin_x > view.x + view.w
+            || center.y + margin_y < view.y
+            || center.y - margin_y > view.y + view.h
         {
             continue;
         }
-        drawn += 1;
-        crater(p, cam, view, base, center, radius, kind, life, seed);
+        crater(
+            p, cam, view, base, center, world_r, rx, ry, squash, kind, life, seed,
+        );
     }
 }
 
@@ -2087,34 +2122,15 @@ fn crater(
     base: [Fixed; 3],
     c: Point,
     world_r: Fixed,
+    rx: Fixed,
+    ry: Fixed,
+    squash: Fixed,
     kind: u8,
     life: Fixed,
     seed: u32,
 ) {
     let fade = life.clamp(Fixed::ZERO, Fixed::ONE);
     if fade <= Fixed::ZERO {
-        return;
-    }
-    // Project horizontal & forward ground axes using the live camera yaw and
-    // perspective so ellipses foreshorten cleanly in both 2D top-down and 3D.
-    let (sy, cy) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
-    let rx = project(
-        cam,
-        view,
-        [base[0] + cy * world_r, Fixed::ZERO, base[2] - sy * world_r],
-    )
-    .map(|q| (q.x - c.x).abs())
-    .unwrap_or_else(|| radius_px(cam, view, base, world_r));
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
-    let ry = project(
-        cam,
-        view,
-        [base[0] + sy * world_r, Fixed::ZERO, base[2] + cy * world_r],
-    )
-    .map(|q| (q.y - c.y).abs())
-    .unwrap_or(rx * squash)
-    .max(Fixed::ONE);
-    if rx < Fixed::from_int(2) {
         return;
     }
 

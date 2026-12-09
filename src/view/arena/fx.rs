@@ -29,7 +29,12 @@ const DEATHS: usize = 40;
 /// Spawn landings / burrow mounds.
 const SPAWNS: usize = 40;
 /// Ground residual decals: scorch / frost / electric scars left by impacts.
-const DECALS: usize = 48;
+/// Matches the render path without an arbitrary draw-count cutoff so moving the
+/// camera never evicts or pops in/out decals mid-screen.
+const DECALS: usize = 32;
+/// Exact millisecond lifetime for blast craters (immune to Q24.8 `dt / 6`
+/// truncation to zero at 60–240 Hz).
+const DECAL_LIFE_MS: u32 = 8_000;
 
 /// Decal kinds: 0 scorch, 1 frost, 2 electric.
 #[derive(Clone, Copy)]
@@ -38,7 +43,7 @@ struct Decal {
     y: Fixed,
     radius: Fixed,
     kind: u8,
-    life: Fixed,
+    life_ms: u32,
     seed: u32,
 }
 
@@ -47,7 +52,7 @@ const DECAL: Decal = Decal {
     y: Fixed::ZERO,
     radius: Fixed::ZERO,
     kind: 0,
-    life: Fixed::ZERO,
+    life_ms: 0,
     seed: 0,
 };
 
@@ -428,20 +433,20 @@ impl Fx {
             }
         }
         for ring in &mut self.rings {
-            ring.life -= dt;
+            ring.life = (ring.life - dt).max(Fixed::ZERO);
         }
         for number in &mut self.numbers {
             if number.life > Fixed::ZERO {
-                number.life -= dt;
+                number.life = (number.life - dt).max(Fixed::ZERO);
                 number.y -= dt * 26;
             }
         }
         for chain in &mut self.chains {
-            chain.life -= dt;
+            chain.life = (chain.life - dt).max(Fixed::ZERO);
         }
         for bit in &mut self.bits {
             if bit.life > Fixed::ZERO {
-                bit.life -= dt;
+                bit.life = (bit.life - dt).max(Fixed::ZERO);
                 bit.x += bit.vx * dt;
                 bit.y += bit.vy * dt;
                 // Mist drifts up, embers and shards fall a little.
@@ -451,16 +456,16 @@ impl Fx {
             }
         }
         for swing in &mut self.swings {
-            swing.life -= dt;
+            swing.life = (swing.life - dt).max(Fixed::ZERO);
         }
         for death in &mut self.deaths {
-            death.life -= dt;
+            death.life = (death.life - dt).max(Fixed::ZERO);
         }
         for spawn in &mut self.spawns {
-            spawn.life -= dt;
+            spawn.life = (spawn.life - dt).max(Fixed::ZERO);
         }
         for decal in &mut self.decals {
-            decal.life -= dt / 6;
+            decal.life_ms = decal.life_ms.saturating_sub(dt_ms);
         }
         self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
     }
@@ -1054,6 +1059,15 @@ impl Fx {
                     Fixed::from_ratio(2, 10),
                 );
             }
+            SimEvent::FloorEntered { .. } => {
+                // Wipe transient ground scars when ascending to a new Tower floor.
+                self.decals = [DECAL; DECALS];
+                self.decal_head = 0;
+                self.rings = [RING; RINGS];
+                self.chains = [CHAIN; CHAINS];
+                self.deaths = [DEATH; DEATHS];
+                self.spawns = [SPAWN; SPAWNS];
+            }
             _ => {}
         }
     }
@@ -1108,18 +1122,29 @@ impl Fx {
             y,
             radius,
             kind,
-            life: Fixed::ONE,
+            life_ms: DECAL_LIFE_MS,
             seed,
         };
         self.decal_head = (self.decal_head + 1) % DECALS;
     }
 
-    /// (centre, radius, kind, life fraction, seed) for ground decals.
+    /// (centre, radius, kind, life fraction, seed) for ground decals, yielded
+    /// strictly oldest-to-newest so newer craters always layer on top without
+    /// Z-order flips when the ring buffer wraps.
     pub fn decals(&self) -> impl Iterator<Item = (Point, Fixed, u8, Fixed, u32)> + '_ {
-        self.decals
-            .iter()
-            .filter(|d| d.life > Fixed::ZERO)
-            .map(|d| (Point::new(d.x, d.y), d.radius, d.kind, d.life, d.seed))
+        let head = self.decal_head;
+        (0..DECALS).filter_map(move |offset| {
+            let d = self.decals[(head + offset) % DECALS];
+            (d.life_ms > 0).then(|| {
+                (
+                    Point::new(d.x, d.y),
+                    d.radius,
+                    d.kind,
+                    Fixed::from_ratio(d.life_ms as i32, DECAL_LIFE_MS as i32),
+                    d.seed,
+                )
+            })
+        })
     }
 
     /// (position, life fraction, color, shape, rotation) for element bits.
@@ -1242,5 +1267,60 @@ fn swing_color(weapon: crate::data::WeaponId) -> Color {
                 Color::rgb(240, 240, 250)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decals_fade_smoothly_at_high_refresh_order_oldest_first_and_clear_on_floor() {
+        let mut fx = Fx::new();
+        fx.decal(
+            Fixed::from_int(10),
+            Fixed::from_int(20),
+            Fixed::from_int(30),
+            0,
+            1,
+        );
+        // Even at 120 Hz (8 ms ticks), decals must strictly decay rather than truncating to 0.
+        for _ in 0..100 {
+            fx.tick(8);
+        }
+        let life_after_800ms = fx.decals().next().expect("still alive").3;
+        assert!(
+            life_after_800ms < Fixed::from_ratio(95, 100),
+            "decal must visibly fade at 120 Hz, got {life_after_800ms:?}"
+        );
+
+        // Fill past DECALS so ring buffer wraps around, ensuring oldest-to-newest order.
+        for i in 0..(DECALS as i32 + 5) {
+            fx.decal(
+                Fixed::from_int(i),
+                Fixed::ZERO,
+                Fixed::from_int(20),
+                0,
+                i as u32,
+            );
+            fx.tick(16);
+        }
+        let seeds: Vec<u32> = fx.decals().map(|d| d.4).collect();
+        assert_eq!(seeds.len(), DECALS);
+        assert!(
+            seeds.windows(2).all(|w| w[0] < w[1]),
+            "decals must iterate strictly oldest-to-newest across ring wrap: {seeds:?}"
+        );
+
+        // Floor transition must wipe stale floor decals cleanly.
+        fx.ingest(&SimEvent::FloorEntered { floor: 2, lap: 0 });
+        assert_eq!(fx.decals().count(), 0);
+
+        // Single decal expires completely after DECAL_LIFE_MS at 120 Hz.
+        fx.decal(Fixed::ZERO, Fixed::ZERO, Fixed::from_int(20), 0, 42);
+        for _ in 0..((DECAL_LIFE_MS / 8) + 2) {
+            fx.tick(8);
+        }
+        assert_eq!(fx.decals().count(), 0);
     }
 }
