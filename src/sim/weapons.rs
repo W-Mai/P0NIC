@@ -547,9 +547,17 @@ impl Sim {
         if applied_burn {
             self.enemies[idx].burn = Fixed::from_int(3);
             self.enemies[idx].burn_dps = burn;
+            self.react_surface_at(x, y, super::props::ElementStimulus::Fire, burn);
         }
         if applied_chill {
             self.enemies[idx].chill = Fixed::from_int(2);
+            self.react_surface_at(x, y, super::props::ElementStimulus::Cryo, chill);
+        }
+        if (applied_burn || applied_chill)
+            && (self.enemies[idx].kind.def().boss
+                || self.enemies[idx].boss_role != super::boss_ai::BossRole::Standard)
+        {
+            self.add_boss_posture(idx, Fixed::from_int(3));
         }
         if applied_burn || applied_chill {
             self.emit(SimEvent::StatusApplied {

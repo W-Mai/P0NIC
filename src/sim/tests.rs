@@ -2118,3 +2118,105 @@ fn debt_collector_drops_audit_stamp_and_scales_repeat_spells() {
         "Debt Collector must drop tracking Audit Red Stamp hazards"
     );
 }
+
+#[test]
+fn tower_dual_mode_hooks_meme_2_0_synergies_and_clearance_box() {
+    use super::tower::{RoomKind, RunMode};
+    use crate::data::{ItemPool, item_pool};
+
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. Tower dual-mode hooks: entering a combat room resets wave_time & dropdb_done;
+    //    clearing settles 50% economy; DropDb adds +40 Boss BSOD posture!
+    let mut tower = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    tower.grant_item(ItemId::DropDb, 1);
+    tower.grant_item(ItemId::Overtime, 1);
+    tower.grant_item(ItemId::CyberRecon, 1);
+    tower.player.materials = 100;
+    tower.dropdb_done = true;
+    tower.undo_used = true;
+    tower.wave_time = Fixed::from_int(50);
+
+    let room_idx = (0..usize::from(tower.tower.room_count))
+        .find(|&i| tower.tower.rooms[i].kind == RoomKind::CombatPantry)
+        .unwrap();
+    let (rx, ry) = tower.tower.rooms[room_idx].center_world();
+    tower.player.x = rx;
+    tower.player.y = ry;
+    tower.step(FIXED_DT, idle);
+    assert!(
+        !tower.dropdb_done,
+        "Entering a Tower combat room must reset dropdb_done"
+    );
+    assert!(
+        !tower.undo_used,
+        "Entering a Tower combat room must reset undo_used"
+    );
+    assert!(tower.wave_time < Fixed::ONE);
+
+    // Clear the room -> 50% settlement should bump CyberRecon perm_damage & Overtime income!
+    let perm_before = tower.perm_damage;
+    tower.tower.rooms[room_idx].combat_waves_left = 0;
+    tower.enemies.clear();
+    tower.step(FIXED_DT, idle);
+    assert!(
+        tower.perm_damage > perm_before,
+        "Tower room clear must run 50% CyberRecon settlement"
+    );
+
+    // 2. DropDb against a live Boss adds +40 BSOD posture.
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.grant_item(ItemId::DropDb, 1);
+    let uid = sim.spawn_enemy(
+        EnemyId::TheDeadline,
+        Fixed::from_int(700),
+        Fixed::from_int(500),
+        false,
+    );
+    let bi = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    sim.enemies[bi].posture = Fixed::ZERO;
+    sim.wave_time = Fixed::from_int(11);
+    sim.dropdb_done = false;
+    sim.step(FIXED_DT, idle);
+    let bi = sim.enemies.iter().position(|e| e.uid == uid).unwrap();
+    assert!(
+        sim.enemies[bi].posture >= Fixed::from_int(40)
+            || sim.enemies[bi].stagger_timer > Fixed::ZERO,
+        "DropDb must inject +40 BSOD posture on live bosses"
+    );
+
+    // 3. BuckPass reduces incoming Debt Collector damage by 30%.
+    let mut base = Sim::new(cfg(WeaponId::ShortClub));
+    base.debt.collector_active = true;
+    base.player.shield = Fixed::ZERO;
+    let hp0 = base.player.hp;
+    base.hurt_player(Fixed::from_int(20), base.player.x, base.player.y);
+    let loss_base = hp0 - base.player.hp;
+
+    let mut buck = Sim::new(cfg(WeaponId::ShortClub));
+    buck.grant_item(ItemId::BuckPass, 1);
+    buck.debt.collector_active = true;
+    buck.player.shield = Fixed::ZERO;
+    let hp1 = buck.player.hp;
+    buck.hurt_player(Fixed::from_int(20), buck.player.x, buck.player.y);
+    let loss_buck = hp1 - buck.player.hp;
+    assert!(
+        loss_buck < loss_base,
+        "BuckPass must mitigate incoming damage by -30% during Debt Collector hunt"
+    );
+
+    // 4. 15-coin Clearance Blind Box draws strictly from CatalogMicro!
+    let mut shop = Sim::new(cfg(WeaponId::Missile));
+    shop.enter_shop();
+    shop.player.materials = 50;
+    let cost = shop.clearance_box_cost();
+    assert_eq!(cost, 15);
+    let bought = shop
+        .buy_clearance_box()
+        .expect("clearance box must succeed");
+    assert_eq!(item_pool(bought), ItemPool::CatalogMicro);
+    assert_eq!(shop.player.materials, 35);
+}

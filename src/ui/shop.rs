@@ -146,10 +146,142 @@ const SHOP_TAB_RING: Phrase = Phrase::new("6-Ring", "6环电路");
 thread_local! {
     /// Active tab on compact/mobile viewports: `0` = Offers, `1` = 6-Ring & Items.
     static SHOP_COMPACT_TAB: Signal<u8> = Signal::new(0);
+    /// Item-row tap mode: `false` = Sell for coins, `true` = Destroy item for -8%/-15% Tech Debt + Shield.
+    static SHOP_ITEM_REFACTOR_MODE: Signal<bool> = Signal::new(false);
 }
 
 fn shop_compact_tab() -> Signal<u8> {
     SHOP_COMPACT_TAB.with(|s| s.clone())
+}
+
+fn shop_item_refactor_mode() -> Signal<bool> {
+    SHOP_ITEM_REFACTOR_MODE.with(|s| s.clone())
+}
+
+/// Compact/mobile Refactor Bench + 15-coin Clearance Blind Box strip so phone
+/// viewports (`390x844` / `844x390`) have full access to every Refactor action.
+#[compose]
+fn compact_refactor_bar(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: @width { is_compact(width) },
+            width: Dimension::FULL,
+            gap: theme::GAP_XS,
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexStart
+        ) {
+            View (
+                height: Dimension::px(20),
+                padding: (Dimension::px(6), Dimension::px(0)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap { game.buy_clearance_box(); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if game.hud().materials >= game.hud().clearance_cost {
+                            theme::COIN
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ format_args!("{} ({})", i18n::CLEARANCE_BOX.get(), game.hud().clearance_cost) },
+                    capacity: 24
+                )
+            }
+            View (
+                visible: ${ game.hud().debt_pct > 0 },
+                height: Dimension::px(20),
+                padding: (Dimension::px(6), Dimension::px(0)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                InteractionFeedback,
+            ] on Tap { game.refactor_debt(); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${
+                        if game.hud().materials >= game.hud().refactor_cost {
+                            ColorToken::Secondary
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ format_args!("{} ({})", i18n::REFACTOR_DEBT.get(), game.hud().refactor_cost) },
+                    capacity: 28
+                )
+            }
+            View (
+                visible: ${ game.hud().refactor_merge_ready },
+                height: Dimension::px(20),
+                padding: (Dimension::px(6), Dimension::px(0)),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap { game.refactor_merge_three(); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ i18n::REFACTOR_MERGE }
+                )
+            }
+        }
+    }
+}
+
+/// Toggle pill on the right of owned item chips: switches between Sell (coins)
+/// and Melt-for-Debt (`refactor_item_for_debt`: -8%/-15% Tech Debt + Blue Shield).
+#[compose]
+fn item_action_toggle(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            height: @width { Dimension::px(pick(width, CHIP_H_COMPACT, theme::CONTROL_H_QUIET)) },
+            padding: (Dimension::px(6), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+            InteractionFeedback,
+        ] on Tap {
+            if game.hud().debt_pct > 0 {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                let next = !shop_item_refactor_mode().get();
+                shop_item_refactor_mode().set(next);
+            }
+        } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
+                        ColorToken::Secondary
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${
+                    if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
+                        i18n::ITEM_MODE_DEBT
+                    } else {
+                        i18n::SELL
+                    }
+                }
+            )
+        }
+    }
 }
 
 #[compose]
@@ -335,10 +467,35 @@ pub fn shop(game: model!(Game)) -> Entity {
                                 text: ${ i18n::REFACTOR_MERGE }
                             )
                         }
+                        View (
+                            height: Dimension::px(26),
+                            padding: (Dimension::px(8), Dimension::px(0)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.buy_clearance_box(); } {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if game.hud().materials >= game.hud().clearance_cost {
+                                        theme::COIN
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
+                                text: ${ format_args!("{} ({})", i18n::CLEARANCE_BOX.get(), game.hud().clearance_cost) },
+                                capacity: 24
+                            )
+                        }
                     }
                     purse (game.clone())
                 }
                 compact_shop_tabs (game.clone())
+                compact_refactor_bar (game.clone())
                 // Wide desktop: Offers, 6-Ring Circuit, and Owned Items all visible together.
                 Column (
                     visible: @width { !is_compact(width) },
@@ -380,11 +537,7 @@ pub fn shop(game: model!(Game)) -> Entity {
                             item_chip_row (game.clone(), 0, ITEMS_PER_ROW_WIDE, false)
                             item_chip_row (game.clone(), ITEMS_PER_ROW_WIDE, ITEMS_WIDE, true)
                         }
-                        Text (
-                            style: SECTION_LABEL,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::SELL }
-                        )
+                        item_action_toggle (game.clone())
                     }
                 }
                 // Compact/Mobile: clean dual-tab split (Tab 0 = Offers, Tab 1 = 6-Ring + Items).
@@ -436,11 +589,7 @@ pub fn shop(game: model!(Game)) -> Entity {
                                 item_chip_row (game.clone(), 0, ITEMS_PER_ROW_COMPACT, false)
                                 item_chip_row (game.clone(), ITEMS_PER_ROW_COMPACT, ITEMS_COMPACT, true)
                             }
-                            Text (
-                                style: SECTION_LABEL,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::SELL }
-                            )
+                            item_action_toggle (game.clone())
                         }
                     }
                 }
@@ -853,11 +1002,24 @@ fn item_chip_row(game: model!(Game), start: usize, end: usize, last: bool) -> En
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
-                ] on Tap { game.sell_item(index); } {
+                ] on Tap {
+                    if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
+                        game.refactor_item_for_debt(index);
+                    } else {
+                        game.sell_item(index);
+                    }
+                } {
                     Text (
                         style: CARD_NAME,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if shop_item_refactor_mode().get() && game.hud().debt_pct > 0 {
+                                ColorToken::Secondary
+                            } else {
+                                ColorToken::OnSurface
+                            }
+                        },
                         text: ${ game.items().get(index).map(|item| i18n::phrase(item.def().def().name)).unwrap_or(i18n::SELL) }
                     )
                 }

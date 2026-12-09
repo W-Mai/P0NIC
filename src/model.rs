@@ -241,6 +241,7 @@ pub struct HudView {
     pub oom_fusions: u32,
     pub refactor_cost: i32,
     pub refactor_merge_ready: bool,
+    pub clearance_cost: i32,
     pub tower_active: bool,
     pub tower_floor: u8,
     pub tower_lap: u8,
@@ -297,6 +298,7 @@ impl Default for HudView {
             oom_fusions: 0,
             refactor_cost: 30,
             refactor_merge_ready: false,
+            clearance_cost: 15,
             tower_active: false,
             tower_floor: 1,
             tower_lap: 0,
@@ -1762,6 +1764,14 @@ impl Game {
         }
     }
 
+    pub fn buy_clearance_box(&mut self) {
+        if self.sim.buy_clearance_box().is_some() {
+            self.cues.push(crate::audio::SHOP_BUY);
+            self.sync_items();
+            self.refresh();
+        }
+    }
+
     /// Click-to-swap on the 6-Slot Execution Ring: first tap selects a slot,
     /// second tap on another slot swaps them with zero coin cost!
     pub fn tap_ring_slot(&mut self, slot: usize) {
@@ -2620,6 +2630,7 @@ impl Game {
             oom_fusions: self.sim.oom_fusions_count,
             refactor_cost: self.sim.refactor_debt_cost(),
             refactor_merge_ready: self.sim.refactor_merge_ready(),
+            clearance_cost: self.sim.clearance_box_cost(),
             tower_active: self.sim.tower.active,
             tower_floor: self.sim.tower.floor,
             tower_lap: self.sim.tower.lap,

@@ -141,6 +141,15 @@ impl Sim {
             self.p0_timer += dt;
             if self.p0_timer >= Fixed::from_int(45) {
                 self.p0_timer = Fixed::ZERO;
+                // P0Incident 2.0 synergy: carries BREACH_FORCE to smash props, cracked walls & ignite oil!
+                self.hit_world_prop(px, py, Fixed::from_int(400), Fixed::from_int(80), true);
+                self.damage_tower_wall(px, py, Fixed::from_int(400), Fixed::from_int(80), true);
+                self.react_surface_at(
+                    px,
+                    py,
+                    super::props::ElementStimulus::Fire,
+                    Fixed::from_int(40),
+                );
                 for i in 0..self.enemies.len() {
                     self.apply_direct_damage(i, Fixed::from_int(40), false, None);
                 }
@@ -175,20 +184,49 @@ impl Sim {
                     }
                     picked[slot] = best;
                     self.enemies[best].chill = Fixed::from_int(2);
+                    let (ex, ey) = (self.enemies[best].x, self.enemies[best].y);
+                    self.react_surface_at(
+                        ex,
+                        ey,
+                        super::props::ElementStimulus::Cryo,
+                        Fixed::from_int(10),
+                    );
+                    if self.enemies[best].kind.def().boss
+                        || self.enemies[best].boss_role != super::boss_ai::BossRole::Standard
+                    {
+                        self.add_boss_posture(best, Fixed::from_int(8));
+                    }
                 }
             }
         }
         if self.has_effect(ItemEffect::Breakpoint) {
+            let mut trig = false;
             if self.wave_time >= Fixed::from_int(15) && self.breakpoint_mask & 1 == 0 {
                 self.breakpoint_mask |= 1;
-                for e in &mut self.enemies {
-                    e.chill = Fixed::from_ratio(3, 2);
-                }
+                trig = true;
             }
             if self.wave_time >= Fixed::from_int(30) && self.breakpoint_mask & 2 == 0 {
                 self.breakpoint_mask |= 2;
-                for e in &mut self.enemies {
-                    e.chill = Fixed::from_ratio(3, 2);
+                trig = true;
+            }
+            if trig {
+                for i in 0..self.enemies.len() {
+                    if !self.enemies[i].alive {
+                        continue;
+                    }
+                    self.enemies[i].chill = Fixed::from_ratio(3, 2);
+                    let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
+                    self.react_surface_at(
+                        ex,
+                        ey,
+                        super::props::ElementStimulus::Cryo,
+                        Fixed::from_int(10),
+                    );
+                    if self.enemies[i].kind.def().boss
+                        || self.enemies[i].boss_role != super::boss_ai::BossRole::Standard
+                    {
+                        self.add_boss_posture(i, Fixed::from_int(8));
+                    }
                 }
             }
         }
@@ -197,14 +235,17 @@ impl Sim {
             && self.wave_time >= Fixed::from_int(10)
         {
             self.dropdb_done = true;
-            // Wipe non-boss enemies; against bosses, chunk 25% max HP instead of instant delete.
+            // Wipe non-boss enemies; against bosses, chunk 25% max HP + 40% BSOD posture!
             for i in 0..self.enemies.len() {
                 if !self.enemies[i].alive {
                     continue;
                 }
-                if self.enemies[i].kind.def().boss {
+                if self.enemies[i].kind.def().boss
+                    || self.enemies[i].boss_role != super::boss_ai::BossRole::Standard
+                {
                     let chunk = self.enemies[i].max_hp * Fixed::from_ratio(1, 4);
                     self.apply_direct_damage(i, chunk, true, None);
+                    self.add_boss_posture(i, Fixed::from_int(40));
                 } else {
                     self.enemies[i].hp = Fixed::ZERO;
                 }
@@ -308,6 +349,33 @@ impl Sim {
         if self.has_effect(ItemEffect::CyberRecon) {
             // 2.0 synergy: zero-debt clean architecture doubles CyberRecon permanent damage!
             let div = if self.debt.pct == 0 { 5 } else { 10 };
+            self.perm_damage = (self.perm_damage + self.player.materials / div).min(200);
+        }
+    }
+
+    /// Dual-mode Tower settlement for wave-triggered economy items (`Interest`,
+    /// `HarvestBonus`, `Overtime`, `CyberRecon`, plus `Stat::Harvest`):
+    /// `half = true` pays 50% on clearing a combat room; `half = false` pays 100% on floor elevator!
+    pub(crate) fn settle_wave_economy(&mut self, half: bool) {
+        let mut income = self.stat(crate::data::Stat::Harvest);
+        if self.has_effect(ItemEffect::HarvestBonus) {
+            income += 5 + self.wave as i32;
+        }
+        if self.has_effect(ItemEffect::Interest) {
+            income += (self.player.materials / 10).min(20);
+        }
+        if self.has_effect(ItemEffect::Overtime) {
+            income += 3 + self.wave as i32;
+        }
+        if half && income > 0 {
+            income = (income + 1) / 2;
+        }
+        if income > 0 {
+            self.player.materials += income;
+        }
+        if self.has_effect(ItemEffect::CyberRecon) {
+            let base_div = if self.debt.pct == 0 { 5 } else { 10 };
+            let div = if half { base_div * 2 } else { base_div };
             self.perm_damage = (self.perm_damage + self.player.materials / div).min(200);
         }
     }

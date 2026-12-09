@@ -403,9 +403,13 @@ impl Sim {
         self.boss_uid = None;
         self.player.real_hp_lost_wave = Fixed::ZERO;
         self.debt.clean_reward_claimed = false;
+        self.debt.buck_pass_used = false;
+        self.undo_used = false;
         self.active.revert_ring = [super::active::RevertSnapshot::default(); 5];
         self.wave = u32::from(floor) * 4;
         self.wave_time = Fixed::ZERO;
+        self.meme_on_wave_start();
+        self.recompute_stats();
         // Tower floors are exploration-driven (no wave timeout auto-end).
         self.wave_len = Fixed::from_int(99_999);
         let (sx, sy) = self.tower.rooms[0].center_world();
@@ -1095,6 +1099,10 @@ impl Sim {
                     self.tower.rooms[ri].entered = true;
                     self.tower.active_combat_room = Some(ri as u8);
                     self.tower.set_room_doors_locked(ri, true);
+                    // Tower dual-mode per-room reset for wave-triggered meme relics.
+                    self.wave_time = Fixed::ZERO;
+                    self.undo_used = false;
+                    self.meme_on_wave_start();
                     self.spawn_tower_room_wave(ri);
                 }
             }
@@ -1141,6 +1149,7 @@ impl Sim {
                     self.tower.set_room_doors_locked(ri, false);
                     self.gain_active_charge(1);
                     self.player.materials += 18 + i32::from(self.tower.floor) * 6;
+                    self.settle_wave_economy(true);
                     self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
                         self.on_tower_boss_cleared();
@@ -1335,6 +1344,8 @@ impl Sim {
         if !self.tower.active || !self.tower.elevator_ready {
             return false;
         }
+        // Full 100% floor settlement for Harvest / Interest / Overtime / CyberRecon!
+        self.settle_wave_economy(false);
         if victory_lap {
             let next_lap = self.tower.lap.saturating_add(1);
             self.enter_tower_floor(1, next_lap);

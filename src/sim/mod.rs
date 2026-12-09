@@ -856,6 +856,12 @@ impl Sim {
         if self.has_effect(ItemEffect::BlameShield) {
             dmg = dmg * Fixed::from_ratio(4, 5);
         }
+        // 甩锅 / 背锅 2.0 synergy: -30% incoming damage while the Debt Collector is hunting you!
+        if self.debt.collector_active
+            && (self.has_effect(ItemEffect::BuckPass) || self.has_effect(ItemEffect::BlameShield))
+        {
+            dmg = dmg * Fixed::from_ratio(7, 10);
+        }
         // Blue Slack Shield absorbs damage first (with 50% armor mitigation already applied via half-armor).
         let mut hp_loss = dmg;
         if self.player.shield > Fixed::ZERO {

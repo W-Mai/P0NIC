@@ -114,10 +114,10 @@ impl Sim {
                 self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
             (OfferKind::Weapon(id, tier), price)
         } else {
-            // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods!
-            // Early waves draw CoreUtility; wave 6+ draws 55% CoreUtility / 45% RuleBreaker.
+            // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods
+            // or retired items! Early waves draw CoreUtility; wave 6+ draws 55% Core / 45% RuleBreaker.
             let id = if early {
-                ItemId::ALL[self.rng.below(36) as usize]
+                self.meta_pick_item_pool(ItemPool::CoreUtility)
             } else if self.rng.chance(Fixed::from_ratio(45, 100)) {
                 self.meta_pick_item_pool(ItemPool::RuleBreaker)
             } else {
@@ -346,6 +346,33 @@ impl Sim {
     /// Number of T1/T2 items currently eligible for a 3-to-1 Refactor Merge.
     pub fn refactor_merge_ready(&self) -> bool {
         self.items.iter().filter(|it| it.tier <= 2).count() >= 3
+    }
+
+    /// Coin price of the 15-coin `CatalogMicro` Clearance Blind Box (respects Capital Gamble discount).
+    pub fn clearance_box_cost(&self) -> i32 {
+        self.apply_shop_discount(15)
+    }
+
+    /// Buy the 15-coin Clearance Blind Box: grants a random T1/T2 `CatalogMicro`
+    /// item for fishing 3-piece Transformation tags, Codex discovery, or Refactor fuel!
+    pub fn buy_clearance_box(&mut self) -> Option<ItemId> {
+        if self.phase != Phase::Shop {
+            return None;
+        }
+        let cost = self.clearance_box_cost();
+        if self.player.materials < cost {
+            return None;
+        }
+        self.player.materials -= cost;
+        let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
+        let tier = if self.rng.chance(Fixed::from_ratio(1, 3)) {
+            2
+        } else {
+            1
+        };
+        self.grant_item(id, tier);
+        self.emit(SimEvent::CrateOpened { item: id, tier });
+        Some(id)
     }
 
     pub fn sell_weapon(&mut self, slot: usize) -> bool {
