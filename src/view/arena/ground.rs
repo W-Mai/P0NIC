@@ -329,6 +329,11 @@ pub fn paint_ground(
         shadow(&mut p, cam, view, x, y, radius);
     }
 
+    // Ground-plane FX strictly below the 3D voxel stage: hazard telegraphs,
+    // floor pads & boss zones, pickups (XP/heal/crates), death stains, spawn
+    // mounds, melee sweeps, and explosion blasts so none ever obscure the hero.
+    crate::view::arena::effects::paint_ground_fx(&mut p, cam, view, game);
+
     // Edge vignette (four non-overlapping aligned bands scaled proportionally
     // so narrow mobile viewports never get oversized side curtains).
     let band = (view.w.min(view.h) / Fixed::from_int(14))

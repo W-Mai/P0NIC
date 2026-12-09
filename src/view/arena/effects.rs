@@ -20,6 +20,28 @@ pub struct ArenaEffects {
     pub game: model!(Game),
 }
 
+/// Ground-plane effects painted at the end of [`ArenaGround`] strictly BELOW
+/// the 3D `StackViewport` so floor pads, boss zones, pickups (XP gems, heals,
+/// crates), death stains, spawn rings, melee sweeps, and explosion blasts never
+/// overlap on top of the voxel hero or enemies.
+pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    hazards_ground(p, cam, view, &game.sim);
+    world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    boss_arena_ground_fx(p, cam, view, &game.sim);
+    if !game.fx.rig.third_person {
+        blueprint_graze_ring(p, cam, view, &game.sim);
+    }
+    synergy_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    pickups(p, cam, view, &game.sim);
+    spawns(p, cam, view, &game.fx);
+    deaths(p, cam, view, &game.fx);
+    if game.fx.cap_live > 0 {
+        cap_hits(p, cam, view, &game.fx);
+    }
+    swings(p, cam, view, &game.fx);
+    rings(p, cam, view, &game.fx);
+}
+
 #[view(component = ArenaEffects, invalidation = Visual)]
 pub fn paint_effects(
     game: model!(component.game, watch(revision)),
@@ -31,8 +53,8 @@ pub fn paint_effects(
     let font = fonts.resolve(FontToken::Default.cache_key());
     let mut p = ArenaPainter::new(paint);
 
-    hazards(&mut p, cam, view, &game.sim);
-    world_props_fx(
+    hazards_airborne(&mut p, cam, view, &game.sim);
+    world_props_airborne_fx(
         &mut p,
         cam,
         view,
@@ -40,11 +62,8 @@ pub fn paint_effects(
         game.fx.rig.third_person,
         game.clock_ms,
     );
-    boss_arena_fx(&mut p, cam, view, &game.sim, game.fx.rig.third_person);
-    if !game.fx.rig.third_person {
-        blueprint_graze_ring(&mut p, cam, view, &game.sim);
-    }
-    synergy_world_fx(
+    boss_arena_airborne_fx(&mut p, cam, view, &game.sim, game.fx.rig.third_person);
+    synergy_airborne_fx(
         &mut p,
         cam,
         view,
@@ -52,24 +71,16 @@ pub fn paint_effects(
         game.fx.rig.third_person,
         game.clock_ms,
     );
-    pickups(&mut p, cam, view, &game.sim);
-    spawns(&mut p, cam, view, &game.fx);
-    deaths(&mut p, cam, view, &game.fx);
     projectiles(&mut p, cam, view, &game.sim);
-    if game.fx.cap_live > 0 {
-        cap_hits(&mut p, cam, view, &game.fx);
-    }
     if game.fx.enter_live > 0 {
         enters(&mut p, cam, view, &game.fx);
     }
     statuses(&mut p, cam, view, &game.sim, &game.fx);
     ctrl_f_lock(&mut p, cam, view, &game.sim, &game.fx);
     spells(&mut p, cam, view, &game.sim, &game.fx);
-    swings(&mut p, cam, view, &game.fx);
     bits(&mut p, cam, view, &game.fx);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
     sparks(&mut p, cam, view, &game.fx);
-    rings(&mut p, cam, view, &game.fx);
     chains(&mut p, cam, view, &game.fx);
     if game.damage_numbers() {
         numbers(&mut p, cam, view, &game.fx, &font);
@@ -257,7 +268,158 @@ fn pixel_floor_pad(
     );
 }
 
-fn world_props_fx(
+/// Ground-plane prop & pedestal tactical pads (painted below 3D actors).
+fn world_props_ground_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
+    use crate::sim::{OfferKind, PropKind};
+
+    let pulse = ((clock_ms / 24) % 40) as i32;
+    let bob = Fixed::from_int(20 - (pulse - 20).abs()) * Fixed::from_ratio(1, 4);
+    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+
+    for prop in &sim.world_props.props {
+        if !prop.active {
+            continue;
+        }
+        let base = [fixed(prop.x), Fixed::from_int(2), fixed(prop.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(prop.radius));
+        match prop.kind {
+            PropKind::ExplosiveBattery => {
+                if prop.timer > Fixed::ZERO {
+                    let blast_r = radius_px(cam, view, base, Fixed::from_int(128));
+                    pixel_floor_pad(
+                        p,
+                        c,
+                        blast_r,
+                        blast_r * pad_squash,
+                        Color::rgba(255, 76, 62, 210),
+                        4,
+                    );
+                    let pr = r * Fixed::from_ratio(13, 10) + bob;
+                    pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 224, 88, 245), 2);
+                } else {
+                    let pr = r * Fixed::from_ratio(11, 10);
+                    pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 168, 62, 130), 2);
+                }
+            }
+            PropKind::LootServerBlue => {
+                let pr = r * Fixed::from_ratio(11, 10);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 228, 255, 145), 2);
+            }
+            PropKind::VendingShredder => {
+                let pr = r * Fixed::from_ratio(11, 10);
+                pixel_floor_pad(
+                    p,
+                    c,
+                    pr,
+                    pr * pad_squash,
+                    Color::rgba(222, 138, 255, 150),
+                    2,
+                );
+            }
+            PropKind::Shopkeeper => {
+                let pr = r * Fixed::from_ratio(13, 10);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 236, 224, 180), 2);
+            }
+            PropKind::GlitchRift => {
+                let pr = r * Fixed::from_ratio(13, 10) + bob;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(198, 86, 255, 225), 4);
+                let ir = r * Fixed::from_ratio(8, 10);
+                pixel_floor_pad(p, c, ir, ir * pad_squash, Color::rgba(82, 242, 255, 195), 2);
+            }
+            PropKind::ElevatorPortal => {
+                let pr = r * Fixed::from_ratio(14, 10) + bob;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 214, 78, 240), 4);
+                let ir = r * Fixed::from_ratio(9, 10);
+                pixel_floor_pad(p, c, ir, ir * pad_squash, Color::rgba(76, 238, 186, 195), 2);
+            }
+            PropKind::TaintedCloset => {
+                let pr = r * Fixed::from_ratio(14, 10) + bob;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(248, 66, 156, 235), 4);
+            }
+            _ => {}
+        }
+    }
+
+    // Rarity pixel floor pads, vertical backdrop light column, and focus bracket for 3D Pedestals.
+    let nearest = sim.nearest_pedestal();
+    for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
+        if !ped.active {
+            continue;
+        }
+        let base = [fixed(ped.x), Fixed::from_int(2), fixed(ped.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, Fixed::from_int(24));
+        let glow = if ped.is_angel {
+            Color::rgba(255, 242, 158, 240)
+        } else if ped.is_vault {
+            Color::rgba(255, 196, 68, 240)
+        } else {
+            match ped.kind {
+                OfferKind::Middleware(_, _) => Color::rgba(186, 126, 255, 235),
+                OfferKind::ActiveArtifact(_) => Color::rgba(92, 236, 255, 235),
+                OfferKind::Weapon(_, t) | OfferKind::Item(_, t) if t >= 4 => {
+                    Color::rgba(255, 192, 62, 235)
+                }
+                OfferKind::Weapon(_, 3) | OfferKind::Item(_, 3) => Color::rgba(176, 118, 255, 230),
+                OfferKind::Weapon(_, 2) | OfferKind::Item(_, 2) => Color::rgba(92, 186, 255, 230),
+                _ => Color::rgba(116, 232, 156, 225),
+            }
+        };
+        let pr = r * Fixed::from_ratio(11, 10);
+        pixel_floor_pad(p, c, pr, pr * pad_squash, glow, 2);
+        if let Some(beam_top) =
+            project(cam, view, [fixed(ped.x), Fixed::from_int(42), fixed(ped.y)])
+        {
+            let bx = (c.x.to_int() & !1) - 4;
+            let top_y = beam_top.y.to_int() & !1;
+            let bot_y = c.y.to_int() & !1;
+            if bot_y > top_y {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(bx),
+                        Fixed::from_int(top_y),
+                        Fixed::from_int(8),
+                        Fixed::from_int(bot_y - top_y),
+                    ),
+                    Color { a: 46, ..glow },
+                    Fixed::ZERO,
+                );
+            }
+        }
+        if nearest == Some(pi) {
+            let fr = r * Fixed::from_ratio(145, 100) + bob;
+            pixel_floor_pad(
+                p,
+                c,
+                fr,
+                fr * pad_squash,
+                Color::rgba(255, 248, 178, 245),
+                4,
+            );
+        }
+    }
+}
+
+/// Elevated prop & elemental FX painted above the 3D stage (rising flames/steam/ice,
+/// destructible prop damage bars at y=38, and 3D cracked-wall neon chevrons).
+fn world_props_airborne_fx(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
@@ -265,9 +427,7 @@ fn world_props_fx(
     third_person: bool,
     clock_ms: u64,
 ) {
-    use crate::sim::{
-        OfferKind, PropKind, SurfaceKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind,
-    };
+    use crate::sim::{PropKind, SurfaceKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
 
     let pulse = ((clock_ms / 24) % 40) as i32;
     let bob = Fixed::from_int(20 - (pulse - 20).abs()) * Fixed::from_ratio(1, 4);
@@ -477,79 +637,11 @@ fn world_props_fx(
         }
     }
 
-    // 2. Crisp pixel-stepped tactical floor pads, hazard telegraphs & damage micro-bars
-    //    complementing the 3D voxel furniture mounted on the arena stage.
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    // 2. Compact HP micro-bar above damaged destructible furniture (y=38).
     for prop in &sim.world_props.props {
         if !prop.active {
             continue;
         }
-        let base = [fixed(prop.x), Fixed::from_int(2), fixed(prop.y)];
-        let Some(c) = project(cam, view, base) else {
-            continue;
-        };
-        if !on_screen(view, c) {
-            continue;
-        }
-        let r = radius_px(cam, view, base, fixed(prop.radius));
-        match prop.kind {
-            PropKind::ExplosiveBattery => {
-                if prop.timer > Fixed::ZERO {
-                    // Pulsing crimson pixel blast-radius warning bracket while fusing!
-                    let blast_r = radius_px(cam, view, base, Fixed::from_int(128));
-                    pixel_floor_pad(
-                        p,
-                        c,
-                        blast_r,
-                        blast_r * pad_squash,
-                        Color::rgba(255, 76, 62, 210),
-                        4,
-                    );
-                    let pr = r * Fixed::from_ratio(13, 10) + bob;
-                    pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 224, 88, 245), 2);
-                } else {
-                    let pr = r * Fixed::from_ratio(11, 10);
-                    pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 168, 62, 130), 2);
-                }
-            }
-            PropKind::LootServerBlue => {
-                let pr = r * Fixed::from_ratio(11, 10);
-                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 228, 255, 145), 2);
-            }
-            PropKind::VendingShredder => {
-                let pr = r * Fixed::from_ratio(11, 10);
-                pixel_floor_pad(
-                    p,
-                    c,
-                    pr,
-                    pr * pad_squash,
-                    Color::rgba(222, 138, 255, 150),
-                    2,
-                );
-            }
-            PropKind::Shopkeeper => {
-                let pr = r * Fixed::from_ratio(13, 10);
-                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 236, 224, 180), 2);
-            }
-            PropKind::GlitchRift => {
-                let pr = r * Fixed::from_ratio(13, 10) + bob;
-                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(198, 86, 255, 225), 4);
-                let ir = r * Fixed::from_ratio(8, 10);
-                pixel_floor_pad(p, c, ir, ir * pad_squash, Color::rgba(82, 242, 255, 195), 2);
-            }
-            PropKind::ElevatorPortal => {
-                let pr = r * Fixed::from_ratio(14, 10) + bob;
-                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 214, 78, 240), 4);
-                let ir = r * Fixed::from_ratio(9, 10);
-                pixel_floor_pad(p, c, ir, ir * pad_squash, Color::rgba(76, 238, 186, 195), 2);
-            }
-            PropKind::TaintedCloset => {
-                let pr = r * Fixed::from_ratio(14, 10) + bob;
-                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(248, 66, 156, 235), 4);
-            }
-            _ => {}
-        }
-        // Compact HP micro-bar above damaged destructible furniture
         if prop.destructible()
             && prop.max_hp > Fixed::ZERO
             && prop.hp < prop.max_hp
@@ -559,6 +651,7 @@ fn world_props_fx(
                 view,
                 [fixed(prop.x), Fixed::from_int(38), fixed(prop.y)],
             )
+            && on_screen(view, top)
         {
             let bw = Fixed::from_int(28);
             let bh = Fixed::from_int(4);
@@ -576,72 +669,7 @@ fn world_props_fx(
         }
     }
 
-    // 3. Rarity pixel floor pads & focus indicator for 3D Pedestals.
-    let nearest = sim.nearest_pedestal();
-    for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
-        if !ped.active {
-            continue;
-        }
-        let base = [fixed(ped.x), Fixed::from_int(2), fixed(ped.y)];
-        let Some(c) = project(cam, view, base) else {
-            continue;
-        };
-        if !on_screen(view, c) {
-            continue;
-        }
-        let r = radius_px(cam, view, base, Fixed::from_int(24));
-        let glow = if ped.is_angel {
-            Color::rgba(255, 242, 158, 240)
-        } else if ped.is_vault {
-            Color::rgba(255, 196, 68, 240)
-        } else {
-            match ped.kind {
-                OfferKind::Middleware(_, _) => Color::rgba(186, 126, 255, 235),
-                OfferKind::ActiveArtifact(_) => Color::rgba(92, 236, 255, 235),
-                OfferKind::Weapon(_, t) | OfferKind::Item(_, t) if t >= 4 => {
-                    Color::rgba(255, 192, 62, 235)
-                }
-                OfferKind::Weapon(_, 3) | OfferKind::Item(_, 3) => Color::rgba(176, 118, 255, 230),
-                OfferKind::Weapon(_, 2) | OfferKind::Item(_, 2) => Color::rgba(92, 186, 255, 230),
-                _ => Color::rgba(116, 232, 156, 225),
-            }
-        };
-        // Crisp pixel floor pad + translucent vertical pixel light column behind floating 3D item.
-        let pr = r * Fixed::from_ratio(11, 10);
-        pixel_floor_pad(p, c, pr, pr * pad_squash, glow, 2);
-        if let Some(beam_top) =
-            project(cam, view, [fixed(ped.x), Fixed::from_int(42), fixed(ped.y)])
-        {
-            let bx = (c.x.to_int() & !1) - 4;
-            let top_y = beam_top.y.to_int() & !1;
-            let bot_y = c.y.to_int() & !1;
-            if bot_y > top_y {
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(bx),
-                        Fixed::from_int(top_y),
-                        Fixed::from_int(8),
-                        Fixed::from_int(bot_y - top_y),
-                    ),
-                    Color { a: 46, ..glow },
-                    Fixed::ZERO,
-                );
-            }
-        }
-        if nearest == Some(pi) {
-            let fr = r * Fixed::from_ratio(145, 100) + bob;
-            pixel_floor_pad(
-                p,
-                c,
-                fr,
-                fr * pad_squash,
-                Color::rgba(255, 248, 178, 245),
-                4,
-            );
-        }
-    }
-
-    // 4. 3D On-Site Sightline Graffiti: neon chevron hints on visible WallCracked tiles!
+    // 3. 3D On-Site Sightline Graffiti: neon chevron hints on visible WallCracked tiles!
     if third_person && sim.tower.active {
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
@@ -673,12 +701,13 @@ fn world_props_fx(
     }
 }
 
-fn boss_arena_fx(
+/// Ground-plane boss zones, capture circles, judgment checkerboards, and laser
+/// pillar shadow cones (painted strictly below 3D actors).
+fn boss_arena_ground_fx(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
     sim: &crate::sim::Sim,
-    third_person: bool,
 ) {
     use crate::sim::{BossNodeKind, BossRole, RouteForkKind};
 
@@ -796,7 +825,130 @@ fn boss_arena_fx(
         }
     }
 
-    // 2. Boss Arena Nodes (AlarmNodes, SupportPillars, StickyNotes, BugEggs, CoolZones, StonePillars, ServerRacks, BillDrones).
+    // 2. Ground-plane BossNode circles: ApprovalZone, CoolZone, PayRaisePack, ServerRack ring.
+    for node in &sim.boss_arena.nodes {
+        if !node.active {
+            continue;
+        }
+        let base = [fixed(node.x), fixed(2.0), fixed(node.y)];
+        let Some(c) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, c) {
+            continue;
+        }
+        let r = radius_px(cam, view, base, fixed(node.radius));
+        match node.kind {
+            BossNodeKind::ApprovalZone => {
+                p.disc(c, r, Color::rgba(82, 224, 138, 42));
+                p.soft_ring(c, r, Color::rgba(104, 240, 152, 200), Fixed::from_int(3));
+            }
+            BossNodeKind::CoolZone => {
+                p.disc(c, r, Color::rgba(78, 214, 255, 42));
+                p.soft_ring(c, r, Color::rgba(120, 234, 255, 215), Fixed::from_int(3));
+            }
+            BossNodeKind::PayRaisePack => {
+                p.soft_ring(
+                    c,
+                    r * Fixed::from_ratio(6, 5),
+                    Color::rgba(255, 216, 78, 235),
+                    Fixed::from_int(3),
+                );
+                p.disc(c, r, Color::rgba(104, 236, 152, 220));
+            }
+            BossNodeKind::ServerRack if !sim.boss_arena.blackout && node.aux < Fixed::ONE => {
+                let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
+                let prog = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+                p.soft_ring(
+                    c,
+                    ring_r,
+                    Color::rgba(255, 196, 86, 165),
+                    Fixed::from_int(2),
+                );
+                if prog > Fixed::ZERO {
+                    p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // 3. Dark safety shadow cones behind StonePillars during Golem meltdown laser.
+    if sim.boss_arena.laser.active {
+        let l = sim.boss_arena.laser;
+        let is_monolith = sim.boss_uid.and_then(|uid| {
+            sim.enemies
+                .iter()
+                .find(|e| e.alive && e.uid == uid)
+                .map(|e| e.boss_role == BossRole::LegacyMonolith)
+        }) == Some(true);
+        if l.charge_timer <= Fixed::ZERO && !is_monolith {
+            for node in &sim.boss_arena.nodes {
+                if !node.active || node.kind != BossNodeKind::StonePillar {
+                    continue;
+                }
+                let vx = node.x - l.origin_x;
+                let vy = node.y - l.origin_y;
+                let d = (vx * vx + vy * vy).sqrt();
+                if d <= Fixed::from_int(16) || d > l.length {
+                    continue;
+                }
+                let ux = vx / d;
+                let uy = vy / d;
+                let px_n = -uy;
+                let py_n = ux;
+                let near_w = node.radius;
+                let far_dist = (l.length - d)
+                    .min(Fixed::from_int(380))
+                    .max(Fixed::from_int(90));
+                let far_w = node.radius * (d + far_dist) / d.max(Fixed::ONE);
+                let n0 = [
+                    fixed(node.x + px_n * near_w),
+                    fixed(2.0),
+                    fixed(node.y + py_n * near_w),
+                ];
+                let n1 = [
+                    fixed(node.x - px_n * near_w),
+                    fixed(2.0),
+                    fixed(node.y - py_n * near_w),
+                ];
+                let f1 = [
+                    fixed(node.x + ux * far_dist - px_n * far_w),
+                    fixed(2.0),
+                    fixed(node.y + uy * far_dist - py_n * far_w),
+                ];
+                let f0 = [
+                    fixed(node.x + ux * far_dist + px_n * far_w),
+                    fixed(2.0),
+                    fixed(node.y + uy * far_dist + py_n * far_w),
+                ];
+                if let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
+                    project(cam, view, n0),
+                    project(cam, view, n1),
+                    project(cam, view, f1),
+                    project(cam, view, f0),
+                ) {
+                    p.quad([q0, q1, q2, q3], Color::rgba(8, 10, 20, 148));
+                    p.line(q0, q3, Color::rgba(104, 214, 255, 110), Fixed::ONE);
+                    p.line(q1, q2, Color::rgba(104, 214, 255, 110), Fixed::ONE);
+                }
+            }
+        }
+    }
+}
+
+/// Elevated BossNodes, beams, weakpoint antennas, and blackout overlay painted
+/// above the 3D stage.
+fn boss_arena_airborne_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    third_person: bool,
+) {
+    use crate::sim::{BossNodeKind, BossRole};
+
+    // 1. Elevated Boss Arena Nodes (AlarmNodes, Pillars, StickyNotes, BugEggs, CryoCooler, ServerRack chassis, BillDrones, DbShards).
     let live_boss_pos = sim
         .boss_uid
         .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
@@ -814,10 +966,7 @@ fn boss_arena_fx(
         }
         let r = radius_px(cam, view, base, fixed(node.radius));
         match node.kind {
-            BossNodeKind::ApprovalZone => {
-                p.disc(c, r, Color::rgba(82, 224, 138, 42));
-                p.soft_ring(c, r, Color::rgba(104, 240, 152, 200), Fixed::from_int(3));
-            }
+            BossNodeKind::ApprovalZone | BossNodeKind::CoolZone | BossNodeKind::PayRaisePack => {}
             BossNodeKind::AlarmNode => {
                 p.disc(c, r, Color::rgba(242, 68, 78, 170));
                 p.soft_ring(
@@ -877,10 +1026,6 @@ fn boss_arena_fx(
                 p.disc(c, r, Color::rgba(152, 226, 98, 220));
                 p.soft_ring(c, r, Color::rgba(208, 128, 255, 220), Fixed::from_int(2));
             }
-            BossNodeKind::CoolZone => {
-                p.disc(c, r, Color::rgba(78, 214, 255, 42));
-                p.soft_ring(c, r, Color::rgba(120, 234, 255, 215), Fixed::from_int(3));
-            }
             BossNodeKind::CryoCooler => {
                 p.disc(c, r, Color::rgba(76, 198, 255, 235));
                 p.soft_ring(
@@ -910,30 +1055,7 @@ fn boss_arena_fx(
                         col,
                         Fixed::ZERO,
                     );
-                    if !repaired {
-                        let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
-                        let prog =
-                            (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
-                        p.soft_ring(
-                            c,
-                            ring_r,
-                            Color::rgba(255, 196, 86, 165),
-                            Fixed::from_int(2),
-                        );
-                        if prog > Fixed::ZERO {
-                            p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
-                        }
-                    }
                 }
-            }
-            BossNodeKind::PayRaisePack => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(6, 5),
-                    Color::rgba(255, 216, 78, 235),
-                    Fixed::from_int(3),
-                );
-                p.disc(c, r, Color::rgba(104, 236, 152, 220));
             }
             BossNodeKind::BillDrone => {
                 p.soft_ring(
@@ -1036,7 +1158,7 @@ fn boss_arena_fx(
         }
     }
 
-    // 3. Golem / Deadline / LegacyMonolith rotating laser (physically truncated by StonePillars!).
+    // 2. Golem / Deadline / LegacyMonolith rotating laser beam (shadow cones already on ground).
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
         let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
@@ -1048,59 +1170,6 @@ fn boss_arena_fx(
                 .find(|e| e.alive && e.uid == uid)
                 .map(|e| e.boss_role == BossRole::LegacyMonolith)
         }) == Some(true);
-        // Project crisp dark safety shadow cones behind every StonePillar during active meltdown!
-        if l.charge_timer <= Fixed::ZERO && !is_monolith {
-            for node in &sim.boss_arena.nodes {
-                if !node.active || node.kind != BossNodeKind::StonePillar {
-                    continue;
-                }
-                let vx = node.x - l.origin_x;
-                let vy = node.y - l.origin_y;
-                let d = (vx * vx + vy * vy).sqrt();
-                if d <= Fixed::from_int(16) || d > l.length {
-                    continue;
-                }
-                let ux = vx / d;
-                let uy = vy / d;
-                let px_n = -uy;
-                let py_n = ux;
-                let near_w = node.radius;
-                let far_dist = (l.length - d)
-                    .min(Fixed::from_int(380))
-                    .max(Fixed::from_int(90));
-                let far_w = node.radius * (d + far_dist) / d.max(Fixed::ONE);
-                let n0 = [
-                    fixed(node.x + px_n * near_w),
-                    fixed(2.0),
-                    fixed(node.y + py_n * near_w),
-                ];
-                let n1 = [
-                    fixed(node.x - px_n * near_w),
-                    fixed(2.0),
-                    fixed(node.y - py_n * near_w),
-                ];
-                let f1 = [
-                    fixed(node.x + ux * far_dist - px_n * far_w),
-                    fixed(2.0),
-                    fixed(node.y + uy * far_dist - py_n * far_w),
-                ];
-                let f0 = [
-                    fixed(node.x + ux * far_dist + px_n * far_w),
-                    fixed(2.0),
-                    fixed(node.y + uy * far_dist + py_n * far_w),
-                ];
-                if let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
-                    project(cam, view, n0),
-                    project(cam, view, n1),
-                    project(cam, view, f1),
-                    project(cam, view, f0),
-                ) {
-                    p.quad([q0, q1, q2, q3], Color::rgba(8, 10, 20, 148));
-                    p.line(q0, q3, Color::rgba(104, 214, 255, 110), Fixed::ONE);
-                    p.line(q1, q2, Color::rgba(104, 214, 255, 110), Fixed::ONE);
-                }
-            }
-        }
         if let (Some(a), Some(b)) = (
             project(
                 cam,
@@ -1463,12 +1532,13 @@ fn blueprint_graze_ring(
     p.soft_ring(center, r, color, Fixed::from_int(if hot { 2 } else { 1 }));
 }
 
-fn synergy_world_fx(
+/// Ground-plane synergy FX painted strictly below the 3D hero & enemies
+/// (dash afterimages, feet auras, tainted glyph halo, debt overflow floor rings, black holes).
+fn synergy_ground_fx(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
     sim: &crate::sim::Sim,
-    third_person: bool,
     clock_ms: u64,
 ) {
     // 1. Panic Dash golden afterimages.
@@ -1476,7 +1546,7 @@ fn synergy_world_fx(
         if life <= Fixed::ZERO {
             continue;
         }
-        let base = [fixed(ax), fixed(8.0), fixed(ay)];
+        let base = [fixed(ax), fixed(4.0), fixed(ay)];
         if let Some(c) = project(cam, view, base)
             && on_screen(view, c)
         {
@@ -1491,8 +1561,8 @@ fn synergy_world_fx(
         }
     }
 
-    // 2. Rollback Shield omni-reflect field & Zen Capybara Lotus aura.
-    let pbase = [fixed(sim.player.x), fixed(4.0), fixed(sim.player.y)];
+    // 2. Feet-level player auras (Rollback Shield, Zen Lotus, Root Mode, Tainted Halo, Debt Overflow rings).
+    let pbase = [fixed(sim.player.x), fixed(2.0), fixed(sim.player.y)];
     if let Some(pc) = project(cam, view, pbase) {
         if sim.active.rollback_shield_timer > Fixed::ZERO {
             let r = radius_px(cam, view, pbase, Fixed::from_int(92));
@@ -1510,7 +1580,6 @@ fn synergy_world_fx(
             let r = radius_px(cam, view, pbase, Fixed::from_int(42));
             p.soft_ring(pc, r, Color::rgba(244, 88, 128, 200), Fixed::from_int(2));
         }
-        // Tainted (`里世界`) dark-world corrupted glyph halo around the hero's feet.
         if sim.tainted {
             let r = radius_px(cam, view, pbase, Fixed::from_int(24));
             let spin = ((clock_ms / 18) % 360) as i32;
@@ -1519,7 +1588,7 @@ fn synergy_world_fx(
                 let a = Fixed::from_int((spin + k * 120) % 360);
                 let pt = [
                     pbase[0] + Fixed::cos_deg(a) * Fixed::from_int(24),
-                    Fixed::from_int(6),
+                    Fixed::from_int(4),
                     pbase[2] + Fixed::sin_deg(a) * Fixed::from_int(24),
                 ];
                 if let Some(sp) = project(cam, view, pt) {
@@ -1527,54 +1596,85 @@ fn synergy_world_fx(
                 }
             }
         }
-        // 70%–100% Tech Debt overheating / OVERFLOW crimson-magenta glitch sparks around player.
-        if sim.debt.pct >= 70 {
-            let overflow = sim.debt.pct >= 100;
-            let spin = ((clock_ms / 14) % 360) as i32;
-            let motes = if overflow { 6 } else { 4 };
-            for k in 0..motes {
-                let ang = Fixed::from_int((spin + k * (360 / motes)) % 360);
-                let lift_t = (clock_ms as i32 / 22 + k * 19) % 44;
-                let orbit = Fixed::from_int(if overflow { 28 } else { 24 });
-                let world_pt = [
-                    pbase[0] + Fixed::cos_deg(ang) * orbit,
-                    Fixed::from_int(4 + lift_t),
-                    pbase[2] + Fixed::sin_deg(ang) * orbit,
-                ];
-                if let Some(sp) = project(cam, view, world_pt) {
-                    let col = if (k & 1) == 0 {
-                        Color::rgba(255, 62, 108, if overflow { 235 } else { 185 })
-                    } else {
-                        Color::rgba(218, 68, 255, if overflow { 220 } else { 165 })
-                    };
-                    let sz = Fixed::from_int(if overflow { 4 } else { 3 });
-                    p.fill(
-                        Rect::new(sp.x - sz / 2, sp.y - sz / 2, sz, sz),
-                        col,
-                        Fixed::ONE,
-                    );
-                }
-            }
-            if overflow {
-                let jx = Fixed::from_int(((clock_ms / 45) % 5) as i32 - 2);
-                let r = radius_px(cam, view, pbase, Fixed::from_int(32));
-                p.soft_ring(
-                    Point::new(pc.x - jx, pc.y),
-                    r,
-                    Color::rgba(255, 48, 92, 195),
-                    Fixed::from_int(2),
-                );
-                p.soft_ring(
-                    Point::new(pc.x + jx, pc.y),
-                    r * Fixed::from_ratio(112, 100),
-                    Color::rgba(226, 56, 255, 165),
-                    Fixed::from_int(2),
+        if sim.debt.pct >= 100 {
+            let jx = Fixed::from_int(((clock_ms / 45) % 5) as i32 - 2);
+            let r = radius_px(cam, view, pbase, Fixed::from_int(32));
+            p.soft_ring(
+                Point::new(pc.x - jx, pc.y),
+                r,
+                Color::rgba(255, 48, 92, 195),
+                Fixed::from_int(2),
+            );
+            p.soft_ring(
+                Point::new(pc.x + jx, pc.y),
+                r * Fixed::from_ratio(112, 100),
+                Color::rgba(226, 56, 255, 165),
+                Fixed::from_int(2),
+            );
+        }
+    }
+
+    // 3. GC Singularity black holes on the floor plane.
+    for bh in &sim.black_holes {
+        if !bh.active {
+            continue;
+        }
+        let base = [fixed(bh.x), fixed(2.0), fixed(bh.y)];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let outer = radius_px(cam, view, base, fixed(bh.radius));
+            let core = radius_px(cam, view, base, Fixed::from_int(22));
+            p.soft_ring(c, outer, Color::rgba(182, 92, 255, 165), Fixed::from_int(2));
+            p.disc(c, outer, Color::rgba(36, 10, 64, 42));
+            p.disc(c, core, Color::rgba(12, 6, 22, 235));
+            p.soft_ring(c, core, Color::rgba(248, 196, 78, 210), Fixed::from_int(2));
+        }
+    }
+}
+
+/// Elevated synergy FX painted above the 3D stage (rising 70%+ debt sparks,
+/// Punch-In Decoy, Docker turrets, Pointer Bus arcs, CherryGhost drone, aim reticle).
+fn synergy_airborne_fx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    third_person: bool,
+    clock_ms: u64,
+) {
+    // 1. 70%–100% Tech Debt overheating rising crimson-magenta glitch sparks around player.
+    let pbase = [fixed(sim.player.x), fixed(4.0), fixed(sim.player.y)];
+    if sim.debt.pct >= 70 && project(cam, view, pbase).is_some() {
+        let overflow = sim.debt.pct >= 100;
+        let spin = ((clock_ms / 14) % 360) as i32;
+        let motes = if overflow { 6 } else { 4 };
+        for k in 0..motes {
+            let ang = Fixed::from_int((spin + k * (360 / motes)) % 360);
+            let lift_t = (clock_ms as i32 / 22 + k * 19) % 44;
+            let orbit = Fixed::from_int(if overflow { 28 } else { 24 });
+            let world_pt = [
+                pbase[0] + Fixed::cos_deg(ang) * orbit,
+                Fixed::from_int(4 + lift_t),
+                pbase[2] + Fixed::sin_deg(ang) * orbit,
+            ];
+            if let Some(sp) = project(cam, view, world_pt) {
+                let col = if (k & 1) == 0 {
+                    Color::rgba(255, 62, 108, if overflow { 235 } else { 185 })
+                } else {
+                    Color::rgba(218, 68, 255, if overflow { 220 } else { 165 })
+                };
+                let sz = Fixed::from_int(if overflow { 4 } else { 3 });
+                p.fill(
+                    Rect::new(sp.x - sz / 2, sp.y - sz / 2, sz, sz),
+                    col,
+                    Fixed::ZERO,
                 );
             }
         }
     }
 
-    // 3. Punch-In Decoy dummy.
+    // 2. Punch-In Decoy dummy.
     if sim.active.decoy.active {
         let base = [
             fixed(sim.active.decoy.x),
@@ -1614,25 +1714,7 @@ fn synergy_world_fx(
         }
     }
 
-    // 5. GC Singularity black holes.
-    for bh in &sim.black_holes {
-        if !bh.active {
-            continue;
-        }
-        let base = [fixed(bh.x), fixed(6.0), fixed(bh.y)];
-        if let Some(c) = project(cam, view, base)
-            && on_screen(view, c)
-        {
-            let outer = radius_px(cam, view, base, fixed(bh.radius));
-            let core = radius_px(cam, view, base, Fixed::from_int(22));
-            p.soft_ring(c, outer, Color::rgba(182, 92, 255, 165), Fixed::from_int(2));
-            p.disc(c, outer, Color::rgba(36, 10, 64, 42));
-            p.disc(c, core, Color::rgba(12, 6, 22, 235));
-            p.soft_ring(c, core, Color::rgba(248, 196, 78, 210), Fixed::from_int(2));
-        }
-    }
-
-    // 6. Pointer Bus high-voltage arcs between live bullets (O(16) bounded).
+    // 4. Pointer Bus high-voltage arcs between live bullets (O(16) bounded).
     for arc in &sim.pointer_arcs[..sim.pointer_arc_n] {
         let p0 = project(cam, view, [fixed(arc.x0), fixed(6.0), fixed(arc.y0)]);
         let p1 = project(cam, view, [fixed(arc.x1), fixed(6.0), fixed(arc.y1)]);
@@ -1830,11 +1912,15 @@ fn synergy_world_fx(
     }
 }
 
-fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+/// Ground-plane hazard telegraphs (painted strictly below 3D actors).
+fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
     let mut drawn = 0;
     for hazard in &sim.hazards {
         if drawn >= 24 {
             break;
+        }
+        if hazard.palm {
+            continue;
         }
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
         let Some(center) = project(cam, view, base) else {
@@ -1852,9 +1938,23 @@ fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
         };
         let progress = Fixed::ONE - left;
         if let Some(kind) = hazard.sky {
-            sky_fall(p, cam, view, hazard, center, r, left, progress, kind);
-        } else if hazard.palm {
-            palm(p, center, r, left, progress, fixed(hazard.x + hazard.y));
+            let color = sky_color(kind);
+            p.soft_ring(
+                center,
+                r * (Fixed::from_ratio(3, 4) + left / 4),
+                Color { a: 150, ..color },
+                Fixed::from_int(3),
+            );
+            p.disc(center, r * progress, Color { a: 40, ..color });
+            let sh = r * (Fixed::from_ratio(3, 10) + progress * Fixed::from_ratio(6, 10));
+            p.stain(
+                center,
+                sh,
+                sh * Fixed::from_ratio(1, 2),
+                Color::rgb(12, 10, 14),
+                progress,
+                77,
+            );
         } else {
             let color = match hazard.kind {
                 HazardKind::Spawn(_, elite) => {
@@ -1881,45 +1981,42 @@ fn hazards(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
     }
 }
 
-/// Sky fall: tightening warning ring, a growing ground shadow and the payload
-/// dropping from above; height interpolates with the remaining delay.
-#[allow(clippy::too_many_arguments)]
-fn sky_fall(
-    p: &mut ArenaPainter<'_, '_>,
-    cam: Camera,
-    view: Rect,
-    hazard: &crate::sim::Hazard,
-    center: Point,
-    r: Fixed,
-    left: Fixed,
-    progress: Fixed,
-    kind: crate::sim::SkyKind,
-) {
-    let color = sky_color(kind);
-    p.soft_ring(
-        center,
-        r * (Fixed::from_ratio(3, 4) + left / 4),
-        Color { a: 150, ..color },
-        Fixed::from_int(3),
-    );
-    p.disc(center, r * progress, Color { a: 40, ..color });
-    // Ground shadow tightens and darkens as the payload nears.
-    let sh = r * (Fixed::from_ratio(3, 10) + progress * Fixed::from_ratio(6, 10));
-    p.stain(
-        center,
-        sh,
-        sh * Fixed::from_ratio(1, 2),
-        Color::rgb(12, 10, 14),
-        progress,
-        77,
-    );
-    let height = left * fixed(220.0);
-    let Some(obj) = project(cam, view, [fixed(hazard.x), height, fixed(hazard.y)]) else {
-        return;
-    };
-    let size = r * Fixed::from_ratio(8, 10);
-    let spin = fixed(hazard.x + hazard.y) + hazard.delay * 3;
-    sky_shape(p, obj, size, kind, spin);
+/// Airborne overhead hazards (falling `sky_fall` payloads and overhead `palm` strikes).
+fn hazards_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    let mut drawn = 0;
+    for hazard in &sim.hazards {
+        if drawn >= 24 {
+            break;
+        }
+        if hazard.sky.is_none() && !hazard.palm {
+            continue;
+        }
+        let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
+        let Some(center) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, center) {
+            continue;
+        }
+        drawn += 1;
+        let r = radius_px(cam, view, base, fixed(hazard.radius));
+        let left = if hazard.total > Fixed::ZERO {
+            (hazard.delay / hazard.total).clamp(Fixed::ZERO, Fixed::ONE)
+        } else {
+            Fixed::ZERO
+        };
+        let progress = Fixed::ONE - left;
+        if let Some(kind) = hazard.sky {
+            let height = left * fixed(220.0);
+            if let Some(obj) = project(cam, view, [fixed(hazard.x), height, fixed(hazard.y)]) {
+                let size = r * Fixed::from_ratio(8, 10);
+                let spin = fixed(hazard.x + hazard.y) + hazard.delay * 3;
+                sky_shape(p, obj, size, kind, spin);
+            }
+        } else if hazard.palm {
+            palm(p, center, r, left, progress, fixed(hazard.x + hazard.y));
+        }
+    }
 }
 
 /// Nine payloads, one silhouette each.
@@ -4606,6 +4703,29 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
                     ..Color::rgb(80, 255, 255)
                 },
                 Fixed::ZERO,
+            );
+            continue;
+        }
+        if kind == 5 {
+            // Pure theme-colored neon pixel shockwave (cinematics & transformation resonance).
+            let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+            let blast_r = rp * grow;
+            pixel_floor_pad(
+                p,
+                center,
+                blast_r,
+                blast_r * squash,
+                Color { a: alpha, ..color },
+                4,
+            );
+            p.soft_ring(
+                center,
+                blast_r * Fixed::from_ratio(72, 100),
+                Color {
+                    a: (u16::from(alpha) * 3 / 4) as u8,
+                    ..color
+                },
+                Fixed::from_int(3),
             );
             continue;
         }
