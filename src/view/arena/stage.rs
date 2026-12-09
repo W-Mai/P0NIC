@@ -148,8 +148,9 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         // to the edge, and active boss cinematics relax the clamp so bosses
         // spawned near the edge frame cleanly clear of the 12% letterbox bars.
         let free = Fixed::ONE - g.fx.rig.blend().clamp(Fixed::ZERO, Fixed::ONE);
-        let cine_relax =
-            Fixed::ONE - g.fx.cine_w.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_ratio(45, 100);
+        let cine_relax = (Fixed::ONE
+            - g.fx.cine_w.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_ratio(45, 100))
+            * (Fixed::ONE - g.fx.cine_pitch_blend.clamp(Fixed::ZERO, Fixed::ONE));
         let mut zoom_cam = camera::camera(target);
         zoom_cam.scale = g.fx.rig.zoom().max(Fixed::ONE) * camera::viewport_fov_scale(rect);
         let half = visible_half(zoom_cam, rect);
@@ -263,34 +264,74 @@ fn wanted_parts(game: &Game) -> u32 {
         return 0;
     }
     let look = hero_look(game);
+    let xform_ms =
+        matches!(game.cine, crate::model::Cine::Transform { .. }).then_some(game.cine_ms);
     // The stage only draws the shadow the ground view has let go of.
     let mut wanted = if ground_shadows_hero(game) {
         0
     } else {
         1u32 << PART_SHADOW
     };
-    if look.head.is_some() {
+    if look.head.is_some() && xform_ms.is_none_or(|ms| ms >= crate::model::TRANSFORM_HEAD_START_MS)
+    {
         wanted |= 1 << PART_HEAD;
     }
-    if look.back.is_some() {
+    if look.back.is_some() && xform_ms.is_none_or(|ms| ms >= crate::model::TRANSFORM_BACK_START_MS)
+    {
         wanted |= 1 << PART_BACK;
     }
-    for index in 0..ORBIT_SLOTS {
-        if look.orbit[usize::from(index)].is_some() {
-            wanted |= 1 << (PART_ORBIT + index);
+    if xform_ms.is_none_or(|ms| ms >= crate::model::TRANSFORM_ORBIT_START_MS) {
+        for index in 0..ORBIT_SLOTS {
+            if look.orbit[usize::from(index)].is_some() {
+                wanted |= 1 << (PART_ORBIT + index);
+            }
+        }
+        if look.aura.is_some() {
+            for index in 0..AURA_CUBES {
+                wanted |= 1 << (PART_AURA + index);
+            }
         }
     }
-    if look.aura.is_some() {
-        for index in 0..AURA_CUBES {
-            wanted |= 1 << (PART_AURA + index);
-        }
-    }
-    if pop(game.clock_ms, game.sim.items.len() as u32) > Fixed::ZERO {
+    if pop(game.clock_ms, game.sim.items.len() as u32) > Fixed::ZERO
+        || xform_ms.is_some_and(|ms| transform_beat_pop(ms) > Fixed::ZERO)
+    {
         for index in 0..SPARKS {
             wanted |= 1 << (PART_SPARK + index);
         }
     }
     wanted
+}
+
+/// Outward sparkle pop (`1 -> 0`) triggered at each of the 3 transformation lock-in beats.
+fn transform_beat_pop(ms: u32) -> Fixed {
+    const BEATS: [(u32, u32); 3] = [
+        (crate::model::TRANSFORM_HEAD_LOCK_MS, 240),
+        (crate::model::TRANSFORM_BACK_LOCK_MS, 240),
+        (crate::model::TRANSFORM_ORBIT_LOCK_MS, 320),
+    ];
+    let mut best = Fixed::ZERO;
+    for (start, dur) in BEATS {
+        if ms >= start && ms < start + dur {
+            let p = Fixed::ONE - Fixed::from_ratio((ms - start) as i32, dur as i32);
+            best = best.max(p);
+        }
+    }
+    best
+}
+
+fn ease_out_cubic(t: Fixed) -> Fixed {
+    let u = (Fixed::ONE - t).clamp(Fixed::ZERO, Fixed::ONE);
+    Fixed::ONE - u * u * u
+}
+
+fn segment_progress(ms: u32, start: u32, end: u32) -> Fixed {
+    if ms <= start {
+        Fixed::ZERO
+    } else if ms >= end {
+        Fixed::ONE
+    } else {
+        Fixed::from_ratio((ms - start) as i32, (end - start) as i32)
+    }
 }
 
 /// The nearest on-screen enemies, capped at `ACTOR_CAP`, plus the hero while the
@@ -682,25 +723,68 @@ struct HeroFrame {
     /// The morph pop, for the sparkles.
     pop: Fixed,
     flash: Fixed,
+    /// Active `Cine::Transform` elapsed milliseconds (drives piece-by-piece assembly).
+    transform_ms: Option<u32>,
 }
 
 impl HeroFrame {
     /// The hero in the arena: where the sim says it is, walking its gait.
     fn of(game: &Game) -> Self {
-        let look = hero_look(game);
+        let mut look = hero_look(game);
         let player = &game.sim.player;
-        let pop = pop(game.clock_ms, game.sim.items.len() as u32);
-        let flash = fixed(player.hurt_flash);
+        let mut pop = pop(game.clock_ms, game.sim.items.len() as u32);
+        let mut flash = fixed(player.hurt_flash);
+        let mut facing = player.facing;
+        let transform_ms =
+            matches!(game.cine, crate::model::Cine::Transform { .. }).then_some(game.cine_ms);
+        if let Some(ms) = transform_ms {
+            // Delay the body's scale & colour transformation until Piece 2 (Back Chassis) locks on!
+            if ms < crate::model::TRANSFORM_BACK_LOCK_MS {
+                look.tint = None;
+                look.scale = Fixed::ONE;
+            }
+            let beat_pop = transform_beat_pop(ms);
+            pop = pop.max(beat_pop);
+            // Crisp white lock-in impact flash on every module snap.
+            flash =
+                flash.max((beat_pop * Fixed::from_ratio(85, 100)).clamp(Fixed::ZERO, Fixed::ONE));
+            // Face cleanly toward the orbiting showcase camera (-PI/2 faces south/+front)
+            // with a gentle heroic sway so face, headgear, wings/cape, and orbiters all shine.
+            let sway = Fixed::sin_deg(Fixed::from_int((ms / 12) as i32 % 360))
+                * Fixed::from_ratio(22, 100);
+            facing = -Fixed::PI * Fixed::HALF + sway;
+        }
+        let mut motion = hero_motion(look.gait, player.walk_cycle, pop, flash);
+        if let Some(ms) = transform_ms {
+            // Subtle heroic levitation during the assembly showcase + recoil bounce on snap.
+            let lift_in = ease_out_cubic(segment_progress(ms, 0, 420));
+            let lift_out = Fixed::ONE
+                - segment_progress(
+                    ms,
+                    crate::model::TRANSFORM_HOLD_END_MS,
+                    crate::model::TRANSFORM_CINE_MS,
+                );
+            let hover_env = lift_in.min(lift_out);
+            motion.bob += Fixed::from_int(5) * hover_env;
+            motion.hover += Fixed::from_int(5) * hover_env;
+            let beat_pop = transform_beat_pop(ms);
+            if beat_pop > Fixed::ZERO {
+                motion.squash = (motion.squash
+                    * (Fixed::ONE - beat_pop * Fixed::from_ratio(12, 100)))
+                .max(Fixed::from_ratio(82, 100));
+            }
+        }
         Self {
             x: fixed(player.x),
             z: fixed(player.y),
-            facing: player.facing,
+            facing,
             character: game.sim.config.character,
             look,
-            motion: hero_motion(look.gait, player.walk_cycle, pop, flash),
+            motion,
             spin: Fixed::from_int((game.clock_ms / 6) as i32 % 360),
             pop,
             flash: flash.clamp(Fixed::ZERO, Fixed::ONE),
+            transform_ms,
         }
     }
 }
@@ -746,6 +830,7 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
     let yaw = facing_yaw(frame.facing);
     let spin = frame.spin;
 
+    let mut part_flash = Fixed::ZERO;
     let (model, model_slot, pose, scale) = if slot == PART_SHADOW {
         // The shadow shrinks as the hero leaves the ground.
         let lift = (motion.hover / Fixed::from_int(16)).clamp(Fixed::ZERO, Fixed::from_ratio(1, 2));
@@ -769,16 +854,59 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             return retired_part_visual(slot);
         };
         let (up, out) = part.mount();
+        let mut px = x + fwd_x * out * look.scale;
+        let mut py = motion.bob + height * up;
+        let mut pz = z + fwd_z * out * look.scale;
+        let mut pyaw = yaw;
+        if let Some(ms) = frame.transform_ms {
+            if slot == PART_HEAD {
+                let e = ease_out_cubic(segment_progress(
+                    ms,
+                    crate::model::TRANSFORM_HEAD_START_MS,
+                    crate::model::TRANSFORM_HEAD_LOCK_MS,
+                ));
+                let rem = Fixed::ONE - e;
+                py += rem * Fixed::from_int(58);
+                pyaw += rem * Fixed::from_int(360);
+                if (crate::model::TRANSFORM_HEAD_LOCK_MS
+                    ..crate::model::TRANSFORM_HEAD_LOCK_MS + 180)
+                    .contains(&ms)
+                {
+                    part_flash = Fixed::ONE
+                        - Fixed::from_ratio(
+                            (ms - crate::model::TRANSFORM_HEAD_LOCK_MS) as i32,
+                            180,
+                        );
+                }
+            } else {
+                let e = ease_out_cubic(segment_progress(
+                    ms,
+                    crate::model::TRANSFORM_BACK_START_MS,
+                    crate::model::TRANSFORM_BACK_LOCK_MS,
+                ));
+                let rem = Fixed::ONE - e;
+                px -= fwd_x * rem * Fixed::from_int(52);
+                py += rem * Fixed::from_int(26);
+                pz -= fwd_z * rem * Fixed::from_int(52);
+                pyaw += rem * Fixed::from_int(180);
+                if (crate::model::TRANSFORM_BACK_LOCK_MS
+                    ..crate::model::TRANSFORM_BACK_LOCK_MS + 180)
+                    .contains(&ms)
+                {
+                    part_flash = Fixed::ONE
+                        - Fixed::from_ratio(
+                            (ms - crate::model::TRANSFORM_BACK_LOCK_MS) as i32,
+                            180,
+                        );
+                }
+            }
+        }
         (
             models::accessory_model(part),
             HERO_SLOTS + usize::from(part as u8),
             Pose {
-                position: [
-                    x + fwd_x * out * look.scale,
-                    motion.bob + height * up,
-                    z + fwd_z * out * look.scale,
-                ],
-                yaw,
+                position: [px, py, pz],
+                yaw: pyaw,
                 pitch: Fixed::ZERO,
                 roll: motion.roll,
             },
@@ -789,16 +917,34 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
         let Some(part) = look.orbit.get(usize::from(index)).copied().flatten() else {
             return retired_part_visual(slot);
         };
-        let phase = Fixed::from_int(i32::from(index) * 120) + spin;
+        let mut phase = Fixed::from_int(i32::from(index) * 120) + spin;
+        let mut ring = radius + Fixed::from_int(14);
+        let mut lift = Fixed::ZERO;
+        if let Some(ms) = frame.transform_ms {
+            let e = ease_out_cubic(segment_progress(
+                ms,
+                crate::model::TRANSFORM_ORBIT_START_MS,
+                crate::model::TRANSFORM_ORBIT_LOCK_MS,
+            ));
+            let rem = Fixed::ONE - e;
+            ring += rem * Fixed::from_int(62);
+            lift += rem * Fixed::from_int(28);
+            phase += rem * Fixed::from_int(240);
+            if (crate::model::TRANSFORM_ORBIT_LOCK_MS..crate::model::TRANSFORM_ORBIT_LOCK_MS + 220)
+                .contains(&ms)
+            {
+                part_flash = Fixed::ONE
+                    - Fixed::from_ratio((ms - crate::model::TRANSFORM_ORBIT_LOCK_MS) as i32, 220);
+            }
+        }
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
-        let ring = radius + Fixed::from_int(14);
         (
             models::accessory_model(part),
             HERO_SLOTS + usize::from(part as u8),
             Pose {
                 position: [
                     x + c * ring,
-                    motion.bob + height * Fixed::from_ratio(45, 100),
+                    motion.bob + height * Fixed::from_ratio(45, 100) + lift,
                     z + s * ring,
                 ],
                 yaw: phase,
@@ -814,7 +960,15 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
         };
         let phase = Fixed::from_int(i32::from(index) * 60) - spin;
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
-        let ring = radius + Fixed::from_int(8);
+        let mut ring = radius + Fixed::from_int(8);
+        if let Some(ms) = frame.transform_ms {
+            let e = ease_out_cubic(segment_progress(
+                ms,
+                crate::model::TRANSFORM_ORBIT_START_MS,
+                crate::model::TRANSFORM_ORBIT_LOCK_MS,
+            ));
+            ring = ring * (Fixed::from_ratio(2, 10) + Fixed::from_ratio(8, 10) * e);
+        }
         (
             models::aura_model(aura),
             HERO_SLOTS + ACCESSORY_COUNT + usize::from(aura as u8),
@@ -849,7 +1003,9 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             Fixed::ONE + left * Fixed::from_ratio(40, 100),
         )
     };
-    StackVisual::new(Geometry::Sampled(variant(model, model_slot, scale, None))).at(pose)
+    StackVisual::new(Geometry::Sampled(variant(model, model_slot, scale, None)))
+        .at(pose)
+        .with_flash(part_flash.clamp(Fixed::ZERO, Fixed::ONE))
 }
 
 /// Off-screen placeholder for a part slot whose item was just sold or replaced
@@ -1553,6 +1709,7 @@ fn portrait_frame(game: &Game) -> HeroFrame {
         spin: Fixed::from_int((clock / 6) as i32 % 360),
         pop: Fixed::ZERO,
         flash: Fixed::ZERO,
+        transform_ms: None,
     }
 }
 

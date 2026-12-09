@@ -338,6 +338,7 @@ pub const MUSIC: Phrase = Phrase::new("Music", "音乐");
 pub const SFX: Phrase = Phrase::new("Sound", "音效");
 pub const SCREEN_SHAKE: Phrase = Phrase::new("Screen shake", "屏幕震动");
 pub const DAMAGE_NUMBERS: Phrase = Phrase::new("Damage numbers", "伤害数字");
+pub const TRANSFORM_CINE: Phrase = Phrase::new("Transform intro", "变身运镜动画");
 pub const FPS_CAP: Phrase = Phrase::new("FPS cap", "帧率上限");
 pub const RENDER_RES: Phrase = Phrase::new("Render", "渲染");
 pub const LANGUAGE: Phrase = Phrase::new("Language", "语言");
@@ -607,8 +608,18 @@ pub const RESUME_FLOOR: Phrase = Phrase::new("Back to Floor", "返回楼层");
 pub const LOCKDOWN_BADGE: Phrase = Phrase::new("LOCKDOWN", "安保封锁");
 pub const SHOP_DISCOUNT: Phrase = Phrase::new("-30% OFF", "全场7折");
 
-// 3-Piece Voxel Transformation unlock banners.
+// 3-Piece Voxel Transformation unlock banners & assembly cinematics.
 pub const XFORM_BADGE: Phrase = Phrase::new("TRANSFORMATION UNLOCKED", "三件套形态蜕变");
+pub const CINE_XFORM_STAGE_0: Phrase = Phrase::new(
+    "3/3 SET RESONANCE · INITIATING",
+    "三件套共鸣锁定 · 形态蜕变启动",
+);
+pub const CINE_XFORM_STAGE_1: Phrase =
+    Phrase::new("[1/3] HEAD MODULE LOCKED", "[1/3] 头部组件装配完成");
+pub const CINE_XFORM_STAGE_2: Phrase =
+    Phrase::new("[2/3] BACK CHASSIS ONLINE", "[2/3] 背部核心装配完成");
+pub const CINE_XFORM_STAGE_3: Phrase =
+    Phrase::new("[3/3] ORBITERS ENGAGED", "[3/3] 浮游模块全链路激活");
 pub const XFORM_CAT_NAME: Phrase = Phrase::new("Cyber Cat God", "赛博猫神");
 pub const XFORM_CAT_DESC: Phrase = Phrase::new(
     "Permanent Flight + Crits spawn homing laser cats",

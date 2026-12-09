@@ -299,7 +299,7 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
             // without also pausing; during non-blocking StoryBeat, Start/Pause
             // still pauses immediately while A/Confirm dismisses the strip.
             let should_skip = match game.cine {
-                crate::model::Cine::BossIntro { .. } => {
+                crate::model::Cine::BossIntro { .. } | crate::model::Cine::Transform { .. } => {
                     matches!(action, UiAction::Confirm | UiAction::Back | UiAction::Pause)
                 }
                 crate::model::Cine::StoryBeat { .. } => matches!(action, UiAction::Confirm),

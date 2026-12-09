@@ -47,6 +47,7 @@ enum Action {
     Sfx(u8),
     Shake(bool),
     Numbers(bool),
+    TransformCine(bool),
     Fps(u8),
     Res(u8),
     Lang(Lang),
@@ -60,6 +61,7 @@ fn apply_action(game: &GameHandle, action: Action) {
         Action::Sfx(level) => save.update(|s| s.set_sfx(level)),
         Action::Shake(on) => save.update(|s| s.set_shake(on)),
         Action::Numbers(on) => save.update(|s| s.set_dmg_numbers(on)),
+        Action::TransformCine(on) => save.update(|s| s.set_transform_cine(on)),
         Action::Fps(cap) => save.update(|s| s.set_fps_cap(cap)),
         Action::Res(index) => save.update(|s| s.set_render_res(index)),
         Action::Lang(lang) => game.set_lang(lang),
@@ -69,7 +71,7 @@ fn apply_action(game: &GameHandle, action: Action) {
 }
 
 /// Number of keyboard/gamepad navigable rows in the settings panel.
-pub const SETTING_ROWS: u8 = 7;
+pub const SETTING_ROWS: u8 = 8;
 
 /// Step or toggle one setting row from keyboard or gamepad navigation.
 pub fn step_row(game: &mut Game, row: u8, dir: i8) {
@@ -103,6 +105,10 @@ pub fn step_row(game: &mut Game, row: u8, dir: i8) {
             save.update(|s| s.set_dmg_numbers(!cur));
         }
         4 => {
+            let cur = save.read(|s| s.transform_cine);
+            save.update(|s| s.set_transform_cine(!cur));
+        }
+        5 => {
             let cur = save.read(|s| s.fps_cap);
             let idx = settings::FPS_CAPS
                 .iter()
@@ -116,7 +122,7 @@ pub fn step_row(game: &mut Game, row: u8, dir: i8) {
             };
             save.update(|s| s.set_fps_cap(settings::FPS_CAPS[next]));
         }
-        5 => {
+        6 => {
             let cur = save.read(|s| s.render_res);
             let offered = res_offered(cur);
             let idx = offered.iter().position(|&v| v == cur).unwrap_or(0);
@@ -133,9 +139,18 @@ pub fn step_row(game: &mut Game, row: u8, dir: i8) {
             game.set_lang(next);
         }
     }
-    let (music, sfx, shake, fps_cap, render_res) =
-        save.read(|s| (s.music, s.sfx, s.shake, s.fps_cap, s.render_res));
+    let (music, sfx, shake, transform_cine, fps_cap, render_res) = save.read(|s| {
+        (
+            s.music,
+            s.sfx,
+            s.shake,
+            s.transform_cine,
+            s.fps_cap,
+            s.render_res,
+        )
+    });
     settings::apply_values(music, sfx, shake, fps_cap, render_res);
+    settings::set_transform_cine(transform_cine);
     game.cues.push(audio::UI_MOVE);
 }
 
@@ -219,10 +234,11 @@ pub fn settings(game: model!(Game)) -> Entity {
                 heading (${ i18n::SECTION_DISPLAY })
                 toggle_row (game.clone(), 2, ${ i18n::SCREEN_SHAKE }, ${ game.read(|g| g.save.shake()) }, 0)
                 toggle_row (game.clone(), 3, ${ i18n::DAMAGE_NUMBERS }, ${ game.read(|g| g.save.dmg_numbers()) }, 1)
-                fps_row (game.clone(), 4, ${ game.read(|g| g.save.fps_cap()) })
-                res_row (game.clone(), 5, ${ game.read(|g| g.save.render_res()) })
+                toggle_row (game.clone(), 4, ${ i18n::TRANSFORM_CINE }, ${ game.read(|g| g.save.transform_cine()) }, 2)
+                fps_row (game.clone(), 5, ${ game.read(|g| g.save.fps_cap()) })
+                res_row (game.clone(), 6, ${ game.read(|g| g.save.render_res()) })
                 rule ()
-                lang_row (game.clone(), 6, ${ game.lang() })
+                lang_row (game.clone(), 7, ${ game.lang() })
             }
         }
     }
@@ -450,10 +466,10 @@ fn toggle_row(
 }
 
 fn toggle_action(kind: u8, on: bool) -> Action {
-    if kind == 0 {
-        Action::Shake(on)
-    } else {
-        Action::Numbers(on)
+    match kind {
+        0 => Action::Shake(on),
+        1 => Action::Numbers(on),
+        _ => Action::TransformCine(on),
     }
 }
 

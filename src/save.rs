@@ -63,6 +63,10 @@ pub struct Save {
     #[observe]
     #[persist]
     pub dmg_numbers: bool,
+    /// Whether 3-piece transformation assembly cinematics play.
+    #[observe]
+    #[persist]
+    pub transform_cine: bool,
     /// Music level, 0..=100.
     #[observe]
     #[persist]
@@ -97,6 +101,7 @@ impl Default for Save {
             volume: 80,
             shake: true,
             dmg_numbers: true,
+            transform_cine: true,
             music: 100,
             sfx: 100,
             fps_cap: 0,
@@ -143,6 +148,10 @@ impl Save {
 
     pub fn set_dmg_numbers(&mut self, on: bool) {
         self.dmg_numbers = on;
+    }
+
+    pub fn set_transform_cine(&mut self, on: bool) {
+        self.transform_cine = on;
     }
 
     pub fn set_music(&mut self, music: u8) {
@@ -312,5 +321,6 @@ pub fn install<B: Surface, F: RendererFactory<B>>(
         save.fps_cap(),
         save.render_res(),
     );
+    crate::settings::set_transform_cine(save.transform_cine());
     save
 }

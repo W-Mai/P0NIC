@@ -89,6 +89,7 @@ fn an_explicit_save_restores_without_a_frame() {
         save.record_run(CharacterId::Ranger, 12, 77, false);
         save.set_volume(35);
         save.set_shake(false);
+        save.set_transform_cine(false);
         app.persistence().save(&save).expect("explicit save");
     }
     {
@@ -101,6 +102,8 @@ fn an_explicit_save_restores_without_a_frame() {
         assert_eq!(save.victories(), 0);
         assert_eq!(save.volume(), 35);
         assert!(!save.shake());
+        assert!(!save.transform_cine());
+        assert!(!p0nic::settings::transform_cine());
     }
     let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
 }
@@ -287,9 +290,11 @@ fn a_pre_settings_save_loads_with_the_new_fields() {
     assert_eq!(save.sfx(), 100);
     assert_eq!(save.fps_cap(), 0);
     assert_eq!(save.render_res(), 0);
+    assert!(save.transform_cine());
     // The restored record reached the runtime sinks at startup.
     assert_eq!(p0nic::settings::levels(), (100, 100));
     assert_eq!(p0nic::settings::fps_cap(), 0);
+    assert!(p0nic::settings::transform_cine());
     let _ = fs::remove_dir_all(path.parent().expect("temp directory"));
 }
 

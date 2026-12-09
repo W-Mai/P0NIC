@@ -258,10 +258,12 @@ pub fn key(event: event!(Key), game: model!(Game)) -> bool {
             game.set_input_mode(InputMode::Keyboard);
             if event.repeat != Some(true) {
                 let is_skip_key = match game.cine {
-                    crate::model::Cine::BossIntro { .. } => matches!(
-                        key,
-                        PhysicalKey::Space | PhysicalKey::Enter | PhysicalKey::Escape
-                    ),
+                    crate::model::Cine::BossIntro { .. } | crate::model::Cine::Transform { .. } => {
+                        matches!(
+                            key,
+                            PhysicalKey::Space | PhysicalKey::Enter | PhysicalKey::Escape
+                        )
+                    }
                     crate::model::Cine::StoryBeat { .. } => {
                         matches!(key, PhysicalKey::Space | PhysicalKey::Enter)
                     }

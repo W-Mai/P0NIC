@@ -4,6 +4,7 @@
 //! only through `crate::model::fixed`.
 
 use mirui::prelude::*;
+use mirui::types::Fixed64;
 
 use crate::model::fixed;
 use crate::sim::{PickupKind, SimEvent};
@@ -168,7 +169,7 @@ struct Ring {
     life: Fixed,
     total: Fixed,
     color: Color,
-    /// 0 shockwave, 1 screen fault, 2 shout ring, 3 cauldron crash, 4 match fail.
+    /// 0 shockwave/explosion, 1 screen fault, 2 shout ring, 3 cauldron crash, 4 match fail, 5 pure neon shockwave.
     kind: u8,
 }
 
@@ -329,6 +330,10 @@ pub struct Fx {
     pub cine_focus: Option<[Fixed; 3]>,
     pub cine_w: Fixed,
     pub cine_zoom: Fixed,
+    /// Orbital yaw sweep (degrees) & 3D close-up showcase blend (`0..=1`) during
+    /// 3-piece transformation assembly cinematics.
+    pub cine_orbit_deg: Fixed,
+    pub cine_pitch_blend: Fixed,
 }
 
 impl Default for Fx {
@@ -384,6 +389,8 @@ impl Default for Fx {
             cine_focus: None,
             cine_w: Fixed::ZERO,
             cine_zoom: Fixed::ONE,
+            cine_orbit_deg: Fixed::ZERO,
+            cine_pitch_blend: Fixed::ZERO,
         }
     }
 }
@@ -534,8 +541,30 @@ impl Fx {
         let tau = Fixed::PI * 2;
         let ox = mag * Fixed::sin_rad(tau * t) * Fixed::from_ratio(3, 2);
         let oz = mag * Fixed::sin_rad(tau * t * 2 + Fixed::ONE);
-        let mut cam =
-            super::camera::rig_camera([self.cam[0] + ox, self.cam[1], self.cam[2] + oz], &self.rig);
+        let base_center = [self.cam[0] + ox, self.cam[1], self.cam[2] + oz];
+        let mut cam = super::camera::rig_camera(base_center, &self.rig);
+        let tb = self.cine_pitch_blend.clamp(Fixed::ZERO, Fixed::ONE);
+        if tb > Fixed::ZERO {
+            // Pull center smoothly onto the hero (canceling third-person look-ahead)
+            // with low vertical bias so the hero + aura sit cleanly in the upper-middle
+            // frame above the lower-third transformation title plate.
+            let target_y = base_center[1] + Fixed::from_int(4);
+            cam.center[0] = cam.center[0] + (base_center[0] - cam.center[0]) * tb;
+            cam.center[1] = cam.center[1] + (target_y - cam.center[1]) * tb;
+            cam.center[2] = cam.center[2] + (base_center[2] - cam.center[2]) * tb;
+            cam.yaw += self.cine_orbit_deg * tb;
+            let showcase_pitch = Fixed::from_int(28);
+            cam.pitch = cam.pitch + (showcase_pitch - cam.pitch) * tb;
+            // Blend perspective continuously from current mode (ortho or 3D) to showcase 3D.
+            let base_persp = cam
+                .focal_distance
+                .map_or(Fixed64::ZERO, |f| Fixed64::ONE / Fixed64::from(f));
+            let goal_persp = Fixed64::ONE / Fixed64::from_int(280);
+            let persp = base_persp + (goal_persp - base_persp) * Fixed64::from(tb);
+            if persp > Fixed64::ZERO {
+                cam.focal_distance = Some((Fixed64::ONE / persp).to_fixed());
+            }
+        }
         cam.scale = cam.scale * super::camera::viewport_fov_scale(self.view_rect);
         cam
     }
@@ -602,10 +631,90 @@ impl Fx {
 
     /// Boss landing: a big shock ring and a flash at the boss.
     pub fn cine_intro(&mut self, x: Fixed, y: Fixed, color: Color) {
-        self.ring(x, y, Fixed::from_int(150), color, Fixed::from_ratio(7, 10));
-        self.ring(x, y, Fixed::from_int(70), color, Fixed::from_ratio(4, 10));
+        self.ring_kind(
+            x,
+            y,
+            Fixed::from_int(150),
+            color,
+            Fixed::from_ratio(7, 10),
+            5,
+        );
+        self.ring_kind(
+            x,
+            y,
+            Fixed::from_int(70),
+            color,
+            Fixed::from_ratio(4, 10),
+            5,
+        );
         self.boom = self.boom.max(Fixed::from_ratio(6, 10));
         self.add_shake(1.5);
+    }
+
+    /// 3-piece Transformation assembly beat: neon shockwave ring (no orange bomb sprite),
+    /// sparks, screen micro-flash, and tactile kick (`stage`: 0 ignition, 1 head, 2 back, 3 full).
+    pub fn cine_transform_beat(&mut self, x: Fixed, y: Fixed, color: Color, stage: u8) {
+        let white = Color::rgba(255, 250, 232, 240);
+        match stage {
+            0 => {
+                self.ring_kind(
+                    x,
+                    y,
+                    Fixed::from_int(86),
+                    color,
+                    Fixed::from_ratio(45, 100),
+                    5,
+                );
+                self.burst(x, y, color, 10, Fixed::from_int(110));
+                self.add_shake(0.5);
+            }
+            1 | 2 => {
+                let rad = if stage == 1 { 72 } else { 96 };
+                self.ring_kind(
+                    x,
+                    y,
+                    Fixed::from_int(rad),
+                    color,
+                    Fixed::from_ratio(42, 100),
+                    5,
+                );
+                self.ring_kind(
+                    x,
+                    y,
+                    Fixed::from_int(44),
+                    white,
+                    Fixed::from_ratio(28, 100),
+                    5,
+                );
+                self.burst(x, y, color, 14, Fixed::from_int(145));
+                self.burst(x, y, white, 6, Fixed::from_int(95));
+                self.boom = self.boom.max(Fixed::from_ratio(35, 100));
+                self.add_shake(1.0);
+            }
+            _ => {
+                // Full 3/3 synchronization neon resonance wave!
+                self.ring_kind(
+                    x,
+                    y,
+                    Fixed::from_int(155),
+                    color,
+                    Fixed::from_ratio(75, 100),
+                    5,
+                );
+                self.ring_kind(
+                    x,
+                    y,
+                    Fixed::from_int(92),
+                    white,
+                    Fixed::from_ratio(5, 10),
+                    5,
+                );
+                self.burst(x, y, color, 22, Fixed::from_int(185));
+                self.burst(x, y, white, 12, Fixed::from_int(130));
+                self.boom = self.boom.max(Fixed::from_ratio(72, 100));
+                self.add_shake(1.6);
+            }
+        }
     }
 
     /// Boss death: white flash, palette-coloured shatter bits, two shock rings.

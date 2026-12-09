@@ -53,6 +53,7 @@ type RenderSink = Rc<dyn Fn(RenderChoice)>;
 thread_local! {
     static LEVELS: Cell<(u8, u8)> = const { Cell::new((100, 100)) };
     static SHAKE: Cell<bool> = const { Cell::new(true) };
+    static TRANSFORM_CINE: Cell<bool> = const { Cell::new(true) };
     static FPS: Cell<u8> = const { Cell::new(0) };
     static RES: Cell<u8> = const { Cell::new(0) };
     static SINK: RefCell<Option<RenderSink>> = const { RefCell::new(None) };
@@ -62,9 +63,18 @@ thread_local! {
 /// after each change.
 pub fn apply(game: &GameHandle) {
     let save = game.read(|state| state.save.clone());
-    let (music, sfx, shake, fps_cap, render_res) =
-        save.read(|s| (s.music, s.sfx, s.shake, s.fps_cap, s.render_res));
+    let (music, sfx, shake, transform_cine, fps_cap, render_res) = save.read(|s| {
+        (
+            s.music,
+            s.sfx,
+            s.shake,
+            s.transform_cine,
+            s.fps_cap,
+            s.render_res,
+        )
+    });
     apply_values(music, sfx, shake, fps_cap, render_res);
+    set_transform_cine(transform_cine);
     if !shake {
         // The model only clears the amplitude while it ticks, so a switch
         // thrown from a menu has to drop the leftover itself.
@@ -92,6 +102,16 @@ pub fn levels() -> (u8, u8) {
 /// Whether screen shake is on.
 pub fn shake() -> bool {
     SHAKE.with(Cell::get)
+}
+
+/// Whether 3-piece transformation assembly cinematics are on.
+pub fn transform_cine() -> bool {
+    TRANSFORM_CINE.with(Cell::get)
+}
+
+/// Update the runtime transformation-cinematic toggle.
+pub fn set_transform_cine(on: bool) {
+    TRANSFORM_CINE.with(|slot| slot.set(on));
 }
 
 /// The frame-rate cap the host paces its loop to; 0 is uncapped.

@@ -9,10 +9,12 @@ use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::widgets::Text;
 
-use crate::data::EnemyId;
+use crate::data::{EnemyId, TransformTag};
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
-use crate::model::{Cine, Game, Screen};
+use crate::model::{
+    Cine, Game, Screen, TRANSFORM_BACK_LOCK_MS, TRANSFORM_HEAD_LOCK_MS, TRANSFORM_ORBIT_LOCK_MS,
+};
 use crate::sim::{BossRole, Phase};
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
@@ -49,10 +51,61 @@ fn fade_alpha(ms: u32, len: u32) -> u8 {
 
 fn bars(cine: Cine, ms: u32, len: u32) -> Fixed {
     match cine {
-        Cine::BossIntro { .. } => ease(progress(ms, len)),
+        Cine::BossIntro { .. } | Cine::Transform { .. } => ease(progress(ms, len)),
         Cine::BossDeath { .. } => ease(progress(ms, len)) * Fixed::from_ratio(6, 10),
         _ => Fixed::ZERO,
     }
+}
+
+fn transform_name_desc(tag: TransformTag) -> (Phrase, Phrase) {
+    match tag {
+        TransformTag::MemeCat => (i18n::XFORM_CAT_NAME, i18n::XFORM_CAT_DESC),
+        TransformTag::AiCode => (i18n::XFORM_AGI_NAME, i18n::XFORM_AGI_DESC),
+        TransformTag::SlackHeal => (i18n::XFORM_CAPY_NAME, i18n::XFORM_CAPY_DESC),
+        TransformTag::HardwareOps => (i18n::XFORM_MECH_NAME, i18n::XFORM_MECH_DESC),
+        TransformTag::CapitalDebt => (i18n::XFORM_REAPER_NAME, i18n::XFORM_REAPER_DESC),
+    }
+}
+
+fn transform_stage_phrase(ms: u32) -> Phrase {
+    if ms < TRANSFORM_HEAD_LOCK_MS {
+        i18n::CINE_XFORM_STAGE_0
+    } else if ms < TRANSFORM_BACK_LOCK_MS {
+        i18n::CINE_XFORM_STAGE_1
+    } else if ms < TRANSFORM_ORBIT_LOCK_MS {
+        i18n::CINE_XFORM_STAGE_2
+    } else {
+        i18n::CINE_XFORM_STAGE_3
+    }
+}
+
+fn transform_plate_alpha(ms: u32, len: u32) -> u8 {
+    let start = TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140);
+    if ms < start || len == 0 {
+        return 0;
+    }
+    let fade_in = Fixed::from_ratio((ms - start).min(220) as i32, 220);
+    let fade_out = ease(progress(ms, len));
+    (fade_in.min(fade_out) * Fixed::from_int(255))
+        .to_int()
+        .clamp(0, 255) as u8
+}
+
+fn transform_typed_desc(cine: Cine, ms: u32, lang: Lang) -> String {
+    let Cine::Transform { tag } = cine else {
+        return String::new();
+    };
+    let text = transform_name_desc(tag).1.pick(locale_of(lang));
+    let start = TRANSFORM_ORBIT_LOCK_MS.saturating_sub(100);
+    if ms <= start {
+        return String::new();
+    }
+    let frac = Fixed::from_ratio((ms - start).min(420) as i32, 420);
+    let n = (Fixed::from_int(text.chars().count() as i32) * frac)
+        .ceil()
+        .to_int()
+        .max(0) as usize;
+    text.chars().take(n).collect()
 }
 
 fn boss_of(cine: Cine) -> Option<EnemyId> {
@@ -61,7 +114,7 @@ fn boss_of(cine: Cine) -> Option<EnemyId> {
         | Cine::PhaseBeat { boss, .. }
         | Cine::BossDeath { boss }
         | Cine::BossWarn { boss } => Some(boss),
-        Cine::StoryBeat { .. } | Cine::None => None,
+        Cine::StoryBeat { .. } | Cine::Transform { .. } | Cine::None => None,
     }
 }
 
@@ -205,7 +258,15 @@ pub fn cine(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             container: true
         ) [IgnoreHitTest] {
-            // Top & bottom cinema letterbox bars (BossIntro & subtle BossDeath).
+            // Top & bottom cinema letterbox bars (BossIntro, Transform & subtle BossDeath).
+            View (
+                visible: ${ matches!(game.cine(), Cine::Transform { .. }) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) on Tap { game.update(|g| { g.skip_cine(); }); }
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -222,6 +283,112 @@ pub fn cine(game: model!(Game)) -> Entity {
                 height: ${ Dimension::Percent(Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
                 bg_color: ColorToken::Surface
             ) [IgnoreHitTest]
+
+            // 3-Piece Transformation assembly progress strip (upper-third, clear of centered 3D hero).
+            Column (
+                visible: ${ matches!(game.cine(), Cine::Transform { .. })
+                    && game.cine_ms() < TRANSFORM_ORBIT_LOCK_MS + 200 },
+                position: Position::Absolute,
+                top: ${ Dimension::Percent(Fixed::from_int(12)) },
+                left: 0,
+                width: Dimension::FULL,
+                padding: (Dimension::px(12), Dimension::px(0)),
+                align: AlignItems::Center,
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    padding: (Dimension::px(16), Dimension::px(6)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Panel, accent: theme::COIN },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
+                        text_color: theme::COIN,
+                        text: ${ transform_stage_phrase(game.cine_ms()) }
+                    )
+                }
+            }
+
+            // Bottom letterbox skip hint while assembling (before the final title plate appears).
+            Column (
+                visible: ${ matches!(game.cine(), Cine::Transform { .. })
+                    && game.cine_ms() < TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140) },
+                position: Position::Absolute,
+                top: ${ Dimension::Percent(Fixed::from_int(92)) },
+                left: 0,
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ skip_hint(game.input_mode()) }
+                )
+            }
+
+            // 3-Piece Transformation final showcase title plate (lower-third, cleanly below hero).
+            Column (
+                visible: ${ matches!(game.cine(), Cine::Transform { .. })
+                    && game.cine_ms() >= TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140) },
+                position: Position::Absolute,
+                top: @width { Dimension::Percent(Fixed::from_int(pick(width, 60, 66))) },
+                left: 0,
+                width: Dimension::FULL,
+                padding: (Dimension::px(12), Dimension::px(0)),
+                align: AlignItems::Center,
+                opacity: ${ transform_plate_alpha(game.cine_ms(), game.cine_len_ms()) }
+            ) [IgnoreHitTest] {
+                Column (
+                    padding: (Dimension::px(20), Dimension::px(10)),
+                    align: AlignItems::Center,
+                    row_gap: 4,
+                    column_gap: 4
+                ) [
+                    Surface { skin: Skin::Panel, accent: theme::COIN },
+                ] on Tap { game.update(|g| { g.skip_cine(); }); } {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${ i18n::XFORM_BADGE }
+                    )
+                    Text (
+                        font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY))) },
+                        text_color: ColorToken::OnSurface,
+                        text: ${
+                            match game.cine() {
+                                Cine::Transform { tag } => transform_name_desc(tag).0,
+                                _ => i18n::XFORM_CAT_NAME,
+                            }
+                        }
+                    )
+                    Text (
+                        style: LABEL,
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ transform_typed_desc(game.cine(), game.cine_ms(), game.lang()) },
+                        capacity: 160
+                    )
+                    Text (
+                        style: CAPTION,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurfaceVariant,
+                        text: ${ skip_hint(game.input_mode()) }
+                    )
+                }
+            }
 
             // Act I non-blocking P0 Dispatch story banner (top-center, clear of HUD).
             Column (

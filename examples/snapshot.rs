@@ -1467,6 +1467,105 @@ fn main() {
                 app.tick();
             }
         }
+        "fx_layer_check" => {
+            // Verify ground-plane FX (XP gems, heal hearts, crates, and active 4-frame
+            // pixel explosion blasts) render strictly UNDER the 3D voxel hero!
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                let (px, py) = (Fixed::from_int(800), Fixed::from_int(500));
+                g.sim.player.x = px;
+                g.sim.player.y = py;
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.player.pickup_range = Fixed::ZERO;
+                g.sim.pickups.clear();
+                for (dx, dy, kind) in [
+                    (-22, 6, sim::PickupKind::Material),
+                    (22, 6, sim::PickupKind::Health),
+                    (-18, -16, sim::PickupKind::Crate),
+                    (20, -14, sim::PickupKind::Material),
+                    (0, 22, sim::PickupKind::Health),
+                    (-6, -22, sim::PickupKind::Material),
+                ] {
+                    g.sim.pickups.push(sim::Pickup {
+                        x: px + Fixed::from_int(dx),
+                        y: py + Fixed::from_int(dy),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        kind,
+                        value: 3,
+                        age: Fixed::from_ratio(1, 2),
+                        magnet: false,
+                    });
+                }
+                g.fx.ingest(&sim::SimEvent::Explosion {
+                    x: px,
+                    y: py + Fixed::from_int(2),
+                    radius: Fixed::from_int(72),
+                });
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "transform_cine_stage1" => {
+            // Mid-assembly Stage 1: headgear dropping down from above the hero in 3D close-up!
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.player.x = Fixed::from_int(800);
+                g.sim.player.y = Fixed::from_int(500);
+                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+            });
+            // Advance ~600ms into `Cine::Transform` so Headgear is mid-drop above crown.
+            for _ in 0..38 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "transform_cine_stage2" => {
+            // Mid-assembly Stage 2: head locked on & back neural wings sweeping in behind hero!
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.player.x = Fixed::from_int(800);
+                g.sim.player.y = Fixed::from_int(500);
+                g.sim.transformations = p0nic::data::TransformTag::AiCode.bit();
+            });
+            // Advance ~1250ms into `Cine::Transform` (Head locked, Back Wings mid-flight!).
+            for _ in 0..78 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "transform_cine_stage3" => {
+            // Full-resonance Stage 3: all 3 Cyber Cat God modules locked on + showcase title plate!
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.player.x = Fixed::from_int(800);
+                g.sim.player.y = Fixed::from_int(500);
+                g.sim.transformations = p0nic::data::TransformTag::MemeCat.bit();
+            });
+            // Advance ~2500ms into `Cine::Transform` for full locked-on hero pose & completed title plate.
+            for _ in 0..156 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "settings_transform_cine" => {
+            // Settings overlay showing the new `Transform intro` / `变身运镜动画` toggle cleanly.
+            p0nic::ui::settings::settings_ui().update(|s| s.open = true);
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "results_rich" => {
             enter_arena(&game);
             game.update(|g| {

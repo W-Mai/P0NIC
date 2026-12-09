@@ -463,6 +463,7 @@ pub fn cine_cue(cine: Cine) -> Option<CueId> {
         Cine::None => return None,
         Cine::BossWarn { .. } => (BOSS_WARN, BOSS_WARN, Beat::Warn),
         Cine::BossIntro { .. } => (BOSS_INTRO, BOSS_INTRO_LOUD, Beat::Intro),
+        Cine::Transform { .. } => (PHASE_BEAT_2, PHASE_BEAT_2, Beat::Intro),
         Cine::PhaseBeat { phase: 2, .. } => (PHASE_BEAT_2, PHASE_BEAT_2, Beat::Phase(2)),
         Cine::PhaseBeat { phase: 3, .. } => (PHASE_BEAT_3, PHASE_BEAT_3, Beat::Phase(3)),
         Cine::PhaseBeat { .. } => return None,

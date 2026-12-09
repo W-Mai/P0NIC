@@ -419,8 +419,30 @@ pub struct ItemView {
 #[model]
 impl ItemView {}
 
+/// Signature accent colour for each 3-piece Transformation (assembly FX + cinema plate).
+pub fn transform_color(tag: TransformTag) -> Color {
+    match tag {
+        TransformTag::MemeCat => Color::rgb(218, 112, 255),
+        TransformTag::AiCode => Color::rgb(76, 232, 255),
+        TransformTag::SlackHeal => Color::rgb(255, 206, 84),
+        TransformTag::HardwareOps => Color::rgb(255, 92, 68),
+        TransformTag::CapitalDebt => Color::rgb(255, 168, 56),
+    }
+}
+
+/// Timing milestones (`ms`) for the piece-by-piece 3D Transformation assembly cinematic.
+pub const TRANSFORM_CINE_MS: u32 = 3_400;
+pub const TRANSFORM_HEAD_START_MS: u32 = 450;
+pub const TRANSFORM_HEAD_LOCK_MS: u32 = 780;
+pub const TRANSFORM_BACK_START_MS: u32 = 1_100;
+pub const TRANSFORM_BACK_LOCK_MS: u32 = 1_430;
+pub const TRANSFORM_ORBIT_START_MS: u32 = 1_750;
+pub const TRANSFORM_ORBIT_LOCK_MS: u32 = 2_080;
+pub const TRANSFORM_HOLD_END_MS: u32 = 2_856;
+
 /// A story beat the camera plays over the fight: a boss arriving, a boss
-/// changing phase, or a boss dying. `None` is the ordinary follow camera.
+/// changing phase, a boss dying, or a 3-piece voxel transformation assembling.
+/// `None` is the ordinary follow camera.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cine {
     #[default]
@@ -436,6 +458,8 @@ pub enum Cine {
     BossWarn { boss: EnemyId },
     /// Non-blocking P0 dispatch story beat on Wave 1 (skippable, fades cleanly).
     StoryBeat { act: u8 },
+    /// Piece-by-piece 3D hero transformation assembly showcase (skippable & toggleable).
+    Transform { tag: TransformTag },
 }
 
 #[model]
@@ -497,6 +521,10 @@ pub struct Game {
     pub transform_banner_tag: Option<TransformTag>,
     #[observe]
     pub transform_banner_ms: u64,
+    /// Transformation completed while in Shop/LevelUp waiting to play on Arena entry.
+    pending_transform_cine: Option<TransformTag>,
+    /// Highest assembly beat fired (`0..=3`) during active `Cine::Transform`.
+    transform_cine_stage: u8,
     /// Clean Architecture flawless Boss reward banner timestamp, bonus item & debt refactored.
     #[observe]
     pub clean_arch_banner_ms: u64,
@@ -631,6 +659,8 @@ impl Game {
             selected_fork: 0,
             transform_banner_tag: None,
             transform_banner_ms: 0,
+            pending_transform_cine: None,
+            transform_cine_stage: 0,
             clean_arch_banner_ms: 0,
             clean_arch_reward_item: None,
             clean_arch_debt_cut: 0,
@@ -735,8 +765,20 @@ impl Game {
             self.fx.tick(elapsed_ms);
             if self.cine != Cine::None {
                 self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
+                self.tick_transform_cine_beats();
                 if self.cine_ms >= self.cine_len_ms {
                     self.clear_cine();
+                }
+            }
+            if matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
+                && self.sim.phase == Phase::Arena
+                && let Some(tag) = self.pending_transform_cine.take()
+            {
+                if self.save.read(|s| s.transform_cine) {
+                    self.start_cine(Cine::Transform { tag }, TRANSFORM_CINE_MS);
+                } else {
+                    self.transform_banner_tag = Some(tag);
+                    self.transform_banner_ms = self.clock_ms;
                 }
             }
             if matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
@@ -1695,6 +1737,8 @@ impl Game {
         self.full_map_open = false;
         self.transform_banner_tag = None;
         self.transform_banner_ms = 0;
+        self.pending_transform_cine = None;
+        self.transform_cine_stage = 0;
         self.clean_arch_banner_ms = 0;
         self.clean_arch_reward_item = None;
         self.clean_arch_debt_cut = 0;
@@ -2133,6 +2177,9 @@ impl Game {
     /// the cached coordinates for `BossWarn` (not yet spawned) and `BossDeath`
     /// (just reaped).
     pub fn cine_focus(&self) -> Option<[Fixed; 2]> {
+        if matches!(self.cine, Cine::Transform { .. }) {
+            return Some([self.sim.player.x, self.sim.player.y]);
+        }
         if let Some(uid) = self.sim.boss_uid
             && let Some(enemy) = self.sim.enemies.iter().find(|enemy| enemy.uid == uid)
         {
@@ -2145,7 +2192,10 @@ impl Game {
     fn blocks_sim_cine(&self) -> bool {
         matches!(
             self.cine,
-            Cine::BossIntro { .. } | Cine::PhaseBeat { .. } | Cine::BossDeath { .. }
+            Cine::BossIntro { .. }
+                | Cine::PhaseBeat { .. }
+                | Cine::BossDeath { .. }
+                | Cine::Transform { .. }
         )
     }
 
@@ -2153,23 +2203,62 @@ impl Game {
     fn has_camera_cine(&self) -> bool {
         matches!(
             self.cine,
-            Cine::BossIntro { .. } | Cine::PhaseBeat { .. } | Cine::BossDeath { .. }
+            Cine::BossIntro { .. }
+                | Cine::PhaseBeat { .. }
+                | Cine::BossDeath { .. }
+                | Cine::Transform { .. }
         )
     }
 
     fn clear_cine(&mut self) {
-        let was_duckable = matches!(self.cine, Cine::BossIntro { .. } | Cine::BossDeath { .. });
+        let was_duckable = matches!(
+            self.cine,
+            Cine::BossIntro { .. } | Cine::BossDeath { .. } | Cine::Transform { .. }
+        );
+        let was_transform = matches!(self.cine, Cine::Transform { .. });
         self.cine = Cine::None;
         self.cine_ms = 0;
         self.cine_len_ms = 0;
         self.cine_target = None;
+        self.transform_cine_stage = 0;
         self.sim.cinematic = false;
         self.fx.cine_w = Fixed::ZERO;
         self.fx.cine_zoom = Fixed::ONE;
+        self.fx.cine_orbit_deg = Fixed::ZERO;
+        self.fx.cine_pitch_blend = Fixed::ZERO;
         self.fx.cine_focus = None;
         self.fx.rig.set_zoom_target(Fixed::ONE);
+        if was_transform {
+            // Post-transformation grace so resuming combat never costs a cheap hit.
+            self.sim.player.invuln = self.sim.player.invuln.max(Fixed::ONE);
+        }
         if was_duckable {
             crate::audio::end_cine_duck();
+        }
+    }
+
+    /// Fire piece-by-piece impact sparks, rings, flash, and metallic snap SFX
+    /// exactly once as `Cine::Transform` crosses each assembly milestone.
+    fn tick_transform_cine_beats(&mut self) {
+        let Cine::Transform { tag } = self.cine else {
+            return;
+        };
+        let (px, py) = (fixed(self.sim.player.x), fixed(self.sim.player.y));
+        let col = transform_color(tag);
+        if self.transform_cine_stage < 1 && self.cine_ms >= TRANSFORM_HEAD_LOCK_MS {
+            self.transform_cine_stage = 1;
+            self.fx.cine_transform_beat(px, py, col, 1);
+            self.cues.push_front(crate::audio::CRIT);
+        }
+        if self.transform_cine_stage < 2 && self.cine_ms >= TRANSFORM_BACK_LOCK_MS {
+            self.transform_cine_stage = 2;
+            self.fx.cine_transform_beat(px, py, col, 2);
+            self.cues.push_front(crate::audio::PHASE_BEAT_2);
+        }
+        if self.transform_cine_stage < 3 && self.cine_ms >= TRANSFORM_ORBIT_LOCK_MS {
+            self.transform_cine_stage = 3;
+            self.fx.cine_transform_beat(px, py, col, 3);
+            self.cues.push_front(crate::audio::LEVEL_UP);
         }
     }
 
@@ -2188,6 +2277,15 @@ impl Game {
                 } else {
                     let t = (p - hold) / (Fixed::ONE - hold);
                     Fixed::from_ratio(1, 10) + Fixed::from_ratio(9, 10) * t
+                }
+            }
+            Cine::Transform { .. } => {
+                let hold = Fixed::from_ratio(84, 100);
+                if p <= hold {
+                    Fixed::from_ratio(5, 100)
+                } else {
+                    let t = (p - hold) / (Fixed::ONE - hold);
+                    Fixed::from_ratio(5, 100) + Fixed::from_ratio(95, 100) * t
                 }
             }
             Cine::BossDeath { .. } => {
@@ -2226,6 +2324,18 @@ impl Game {
                     false
                 }
             }
+            Cine::Transform { .. } => {
+                let target = TRANSFORM_HOLD_END_MS.min(self.cine_len_ms);
+                if self.cine_ms < target {
+                    self.cine_ms = target;
+                    self.transform_cine_stage = 3;
+                    self.sim.player.invuln = self.sim.player.invuln.max(Fixed::ONE);
+                    crate::audio::end_cine_duck();
+                    true
+                } else {
+                    false
+                }
+            }
             _ => false,
         }
     }
@@ -2238,6 +2348,10 @@ impl Game {
                 Cine::BossDeath { .. } => self.cine_ms >= 300,
                 _ => true,
             },
+            Cine::Transform { .. } => matches!(
+                self.cine,
+                Cine::None | Cine::StoryBeat { .. } | Cine::PhaseBeat { .. }
+            ),
             Cine::PhaseBeat { .. } | Cine::BossWarn { .. } => {
                 matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
             }
@@ -2250,6 +2364,7 @@ impl Game {
         self.cine = next;
         self.cine_ms = 0;
         self.cine_len_ms = len_ms;
+        self.transform_cine_stage = 0;
         if let Some(cue) = crate::audio::cine_cue(next) {
             self.cues.push_front(cue);
         }
@@ -2264,12 +2379,15 @@ impl Game {
                     let pal = boss_palette(boss);
                     self.fx.cine_death(fx, fy, pal);
                 }
+                Cine::Transform { tag } => {
+                    self.fx.cine_transform_beat(fx, fy, transform_color(tag), 0);
+                }
                 _ => {}
             }
         }
     }
 
-    /// Drive the follow weight / zoom / focus for the current beat.
+    /// Drive the follow weight / zoom / focus / showcase orbit for the current beat.
     fn sync_cine_camera(&mut self) {
         let (ms, len) = self.cine_progress();
         let p = if len == 0 {
@@ -2277,6 +2395,8 @@ impl Game {
         } else {
             Fixed::from_ratio(ms.min(len) as i32, len as i32)
         };
+        let mut orbit_deg = Fixed::ZERO;
+        let mut pitch_blend = Fixed::ZERO;
         let (w, zoom) = match self.cine {
             Cine::BossIntro { .. } => {
                 let a = Fixed::from_ratio(28, 100);
@@ -2289,6 +2409,22 @@ impl Game {
                     (Fixed::ONE - p) / (Fixed::ONE - b)
                 };
                 (w, Fixed::ONE + Fixed::from_ratio(28, 100) * w)
+            }
+            Cine::Transform { .. } => {
+                // Fast swoop-in (0..14%), dramatic close-up orbit hold (14%..84%), smooth release (84%..100%).
+                let a = Fixed::from_ratio(14, 100);
+                let b = Fixed::from_ratio(84, 100);
+                let env = if p < a {
+                    p / a
+                } else if p <= b {
+                    Fixed::ONE
+                } else {
+                    (Fixed::ONE - p) / (Fixed::ONE - b)
+                };
+                let sweep = (p / b).clamp(Fixed::ZERO, Fixed::ONE);
+                orbit_deg = Fixed::from_int(-34) + Fixed::from_int(68) * sweep;
+                pitch_blend = env;
+                (env, Fixed::ONE + Fixed::from_ratio(78, 100) * env)
             }
             Cine::PhaseBeat { .. } => {
                 let s = Fixed::sin_rad(p * Fixed::PI).max(Fixed::ZERO);
@@ -2317,6 +2453,8 @@ impl Game {
         };
         self.fx.cine_w = w.clamp(Fixed::ZERO, Fixed::ONE);
         self.fx.cine_zoom = zoom;
+        self.fx.cine_orbit_deg = orbit_deg;
+        self.fx.cine_pitch_blend = pitch_blend.clamp(Fixed::ZERO, Fixed::ONE);
         self.fx.rig.set_zoom_target(zoom);
         self.fx.cine_focus = if self.has_camera_cine() {
             self.cine_focus()
@@ -2547,6 +2685,36 @@ impl Game {
     }
 
     fn sync_hud(&mut self) {
+        let prev_xforms = self.hud.transformations;
+        let now_xforms = self.sim.transformations;
+        let newly = now_xforms & !prev_xforms;
+        if newly != 0 {
+            let cine_enabled = self.save.read(|s| s.transform_cine);
+            for tag in TransformTag::ALL {
+                if (newly & tag.bit()) != 0 {
+                    if cine_enabled && self.screen == Screen::Arena {
+                        if self.sim.phase == Phase::Arena
+                            && matches!(
+                                self.cine,
+                                Cine::None | Cine::StoryBeat { .. } | Cine::PhaseBeat { .. }
+                            )
+                        {
+                            self.start_cine(Cine::Transform { tag }, TRANSFORM_CINE_MS);
+                            self.sim.cinematic = self.blocks_sim_cine();
+                            self.sync_cine_camera();
+                        } else {
+                            // Completed inside Shop/LevelUp or during BossIntro: queue for next Arena frame!
+                            self.pending_transform_cine = Some(tag);
+                        }
+                    } else {
+                        self.transform_banner_tag = Some(tag);
+                        self.transform_banner_ms = self.clock_ms;
+                        self.cues.push_front(crate::audio::LEVEL_UP);
+                    }
+                    break;
+                }
+            }
+        }
         let player = &self.sim.player;
         let boss = self
             .sim
@@ -2567,19 +2735,6 @@ impl Game {
         } else {
             100
         };
-        let prev_xforms = self.hud.transformations;
-        let now_xforms = self.sim.transformations;
-        let newly = now_xforms & !prev_xforms;
-        if newly != 0 {
-            for tag in TransformTag::ALL {
-                if (newly & tag.bit()) != 0 {
-                    self.transform_banner_tag = Some(tag);
-                    self.transform_banner_ms = self.clock_ms;
-                    self.cues.push_front(crate::audio::LEVEL_UP);
-                    break;
-                }
-            }
-        }
         let context_prompt = if self.sim.phase == Phase::Arena {
             if let Some(pi) = self.sim.nearest_pedestal() {
                 let ped = self.sim.world_props.pedestals[pi];
