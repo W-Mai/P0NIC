@@ -246,6 +246,13 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::VaultBreached { .. } | SimEvent::ShopRobbed { .. } => BOSS_SPAWN,
         SimEvent::CleanArchitectureReward { .. } => LEVEL_UP,
         SimEvent::WeakpointHit { .. } => CRIT,
+        SimEvent::TransformPulse { tag, .. } => match tag {
+            crate::data::TransformTag::AiCode => GRAZE_B,
+            crate::data::TransformTag::SlackHeal => GRAZE_G,
+            crate::data::TransformTag::HardwareOps => MELEE_HIT,
+            crate::data::TransformTag::CapitalDebt => PICKUP,
+            crate::data::TransformTag::MemeCat => return None,
+        },
         _ => return None,
     })
 }

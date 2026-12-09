@@ -1201,7 +1201,15 @@ impl Sim {
                 ))
                 || (walk_mech_breach && matches!(tk, TileKind::WallCracked | TileKind::WallGlass));
             if can_smash {
-                self.damage_tower_wall(nx, ny, Fixed::from_int(48), Fixed::from_int(120), true);
+                if self.damage_tower_wall(nx, ny, Fixed::from_int(48), Fixed::from_int(120), true)
+                    && self.has_transformation(TransformTag::HardwareOps)
+                {
+                    self.emit(SimEvent::TransformPulse {
+                        tag: TransformTag::HardwareOps,
+                        x: nx,
+                        y: ny,
+                    });
+                }
             } else {
                 // Slide along X or Y independently so doorways feel silky smooth!
                 let (cx, ry) = TowerState::world_to_tile(nx, old_y);

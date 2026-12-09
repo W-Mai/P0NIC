@@ -854,6 +854,13 @@ impl Sim {
                     if dash_breach {
                         self.world_props.props[i].active = false;
                         self.on_prop_destroyed(prop.kind, prop.x, prop.y, prop.room_id);
+                        if self.has_transformation(TransformTag::HardwareOps) {
+                            self.emit(SimEvent::TransformPulse {
+                                tag: TransformTag::HardwareOps,
+                                x: prop.x,
+                                y: prop.y,
+                            });
+                        }
                     } else if d > Fixed::ZERO {
                         let push = min_d - d;
                         self.player.x += (px - prop.x) / d * push;

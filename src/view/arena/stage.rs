@@ -51,6 +51,8 @@ pub const PROP_UID_BASE: u32 = PART_UID_BASE - MAX_PROPS as u32;
 pub const PEDESTAL_PLINTH_UID_BASE: u32 = PROP_UID_BASE - MAX_PEDESTALS as u32;
 /// Sentinel uids for floating 3D pedestal rewards (`sim.world_props.pedestals[slot]`).
 pub const PEDESTAL_REWARD_UID_BASE: u32 = PEDESTAL_PLINTH_UID_BASE - MAX_PEDESTALS as u32;
+/// Sentinel uids for solid 3D BossArena structures (`StonePillar`, `SupportPillar`, `ServerRack`, `CryoCooler`).
+pub const BOSS_NODE_UID_BASE: u32 = PEDESTAL_REWARD_UID_BASE - crate::sim::MAX_BOSS_NODES as u32;
 /// Maximum visible 3D world props mounted concurrently inside `CAP`.
 const MAX_VISIBLE_PROPS: usize = 24;
 /// Maximum visible 3D pedestals mounted concurrently (2 members each: plinth + reward).
@@ -468,7 +470,28 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         ped_cands[j] = key;
     }
     let keep_peds = ped_n.min(MAX_VISIBLE_PEDESTALS);
-    let prop_slots = keep_props + keep_peds * 2;
+    let mut bnode_cands = [0usize; crate::sim::MAX_BOSS_NODES];
+    let mut bnode_n = 0usize;
+    for (idx, node) in game.sim.boss_arena.nodes.iter().enumerate() {
+        if !node.active || boss_node_prop_kind(node.kind).is_none() {
+            continue;
+        }
+        let ex = fixed(node.x);
+        let ez = fixed(node.y);
+        if flat {
+            let margin = Fixed::from_int(84);
+            if (ex - cam.center[0]).abs() > half[0] + margin
+                || (ez - cam.center[2]).abs() > half[1] + margin
+            {
+                continue;
+            }
+        } else if !actor_in_view(cam, game.fx.view_rect, ex, ez, Fixed::from_int(44)) {
+            continue;
+        }
+        bnode_cands[bnode_n] = idx;
+        bnode_n += 1;
+    }
+    let prop_slots = keep_props + keep_peds * 2 + bnode_n;
     let enemy_budget = ACTOR_CAP.saturating_sub(prop_slots);
 
     for &(uid, _) in &candidates[..n] {
@@ -492,6 +515,13 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         out[count] = PEDESTAL_PLINTH_UID_BASE + idx as u32;
         out[count + 1] = PEDESTAL_REWARD_UID_BASE + idx as u32;
         count += 2;
+    }
+    for &idx in &bnode_cands[..bnode_n] {
+        if count >= ACTOR_CAP {
+            break;
+        }
+        out[count] = BOSS_NODE_UID_BASE + idx as u32;
+        count += 1;
     }
     // The hero's parts are members too, and every member has a uid in the list
     // the ground and the effects read.
@@ -537,6 +567,9 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
     }
     if (PEDESTAL_REWARD_UID_BASE..PEDESTAL_PLINTH_UID_BASE).contains(&uid) {
         return pedestal_reward_visual(game, (uid - PEDESTAL_REWARD_UID_BASE) as usize);
+    }
+    if (BOSS_NODE_UID_BASE..PEDESTAL_REWARD_UID_BASE).contains(&uid) {
+        return boss_node_visual(game, (uid - BOSS_NODE_UID_BASE) as usize);
     }
     let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
         return retired_part_visual(0);
@@ -679,6 +712,62 @@ fn pedestal_plinth_visual(game: &Game, slot: usize) -> StackVisual {
         pitch: Fixed::ZERO,
         roll: Fixed::ZERO,
     })
+}
+
+/// Map solid BossArena structures onto existing 3D voxel prop sculptures so
+/// Golem/Butcher pillars, ProdOutage server racks, and Burnout cryo coolers
+/// render as true depth-sorted 3D voxel objects on the arena stage!
+const fn boss_node_prop_kind(kind: crate::sim::BossNodeKind) -> Option<PropKind> {
+    use crate::sim::BossNodeKind;
+    match kind {
+        BossNodeKind::StonePillar | BossNodeKind::SupportPillar => Some(PropKind::StonePillar),
+        BossNodeKind::ServerRack => Some(PropKind::LootServerBlue),
+        BossNodeKind::CryoCooler => Some(PropKind::CryoTank),
+        _ => None,
+    }
+}
+
+/// One solid 3D voxel BossArena structure mounted on the stage.
+fn boss_node_visual(game: &Game, slot: usize) -> StackVisual {
+    use crate::sim::BossNodeKind;
+    let Some(node) = game.sim.boss_arena.nodes.get(slot).filter(|n| n.active) else {
+        return retired_part_visual(0);
+    };
+    let Some(prop_kind) = boss_node_prop_kind(node.kind) else {
+        return retired_part_visual(0);
+    };
+    let model = models::prop_model(prop_kind);
+    let mut x = fixed(node.x);
+    let mut y = Fixed::ZERO;
+    let z = fixed(node.y);
+    let mut flash = Fixed::ZERO;
+    match node.kind {
+        BossNodeKind::ServerRack if node.aux < Fixed::ONE => {
+            // Burning unrepaired server rack pulses hot alert flash & subtle rattle.
+            let phase = (game.clock_ms / 90) as i32;
+            if phase % 2 == 0 {
+                flash = Fixed::from_ratio(45, 100);
+            }
+            x += if (phase / 2) % 2 == 0 {
+                Fixed::ONE
+            } else {
+                -Fixed::ONE
+            };
+        }
+        BossNodeKind::CryoCooler => {
+            let phase = Fixed::from_int(((game.clock_ms / 14) as i32 + slot as i32 * 60) % 360);
+            y = Fixed::sin_deg(phase).abs() * Fixed::from_ratio(3, 2);
+        }
+        _ => {}
+    }
+    StackVisual::new(Geometry::Sampled(model.stack))
+        .at(Pose {
+            position: [x, y, z],
+            yaw: Fixed::ZERO,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+        })
+        .with_flash(flash)
 }
 
 /// Levitating, rotating 3D reward model hovering above its pedestal plinth.

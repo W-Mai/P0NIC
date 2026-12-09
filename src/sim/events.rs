@@ -250,4 +250,11 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    /// Signature rule activation burst for one of the 5 three-piece transformations
+    /// (laser-cat launch, AGI ring broadcast, Zen Capybara bullet reflect, Mech breach/nova, Capital coin burst).
+    TransformPulse {
+        tag: TransformTag,
+        x: Fixed,
+        y: Fixed,
+    },
 }

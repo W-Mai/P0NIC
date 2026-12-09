@@ -897,6 +897,11 @@ impl Sim {
                         y: py,
                         radius: Fixed::from_int(320),
                     });
+                    self.emit(SimEvent::TransformPulse {
+                        tag: crate::data::TransformTag::HardwareOps,
+                        x: px,
+                        y: py,
+                    });
                 }
             }
         }

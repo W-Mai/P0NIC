@@ -298,6 +298,23 @@ pub fn paint_ground(
         {
             continue;
         }
+        if (crate::view::arena::stage::BOSS_NODE_UID_BASE
+            ..crate::view::arena::stage::PEDESTAL_REWARD_UID_BASE)
+            .contains(&uid)
+        {
+            let slot = (uid - crate::view::arena::stage::BOSS_NODE_UID_BASE) as usize;
+            if let Some(node) = game.sim.boss_arena.nodes.get(slot).filter(|n| n.active) {
+                shadow(
+                    &mut p,
+                    cam,
+                    view,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(11, 10),
+                );
+            }
+            continue;
+        }
         let (x, y, radius, model) = if uid == crate::view::arena::stage::PLAYER_UID {
             (
                 game.sim.player.x,

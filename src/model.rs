@@ -2692,7 +2692,10 @@ impl Game {
             let cine_enabled = self.save.read(|s| s.transform_cine);
             for tag in TransformTag::ALL {
                 if (newly & tag.bit()) != 0 {
-                    if cine_enabled && self.screen == Screen::Arena {
+                    if cine_enabled
+                        && self.screen == Screen::Arena
+                        && self.autoplay != Autoplay::All
+                    {
                         if self.sim.phase == Phase::Arena
                             && matches!(
                                 self.cine,

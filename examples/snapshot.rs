@@ -1558,6 +1558,122 @@ fn main() {
                 app.tick();
             }
         }
+        "boss_nodes_3d_pixel" => {
+            // Showcase real 3D voxel BossArena structures (StonePillar, ServerRack, CryoCooler)
+            // alongside crisp pixel-art sprites (Alarm, Sticky, GoldSticky, BugEgg, BillDrone, PayRaise, Decoy, Turret)!
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                let (cx, cy) = (Fixed::from_int(800), Fixed::from_int(500));
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(115);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                let nodes: [(sim::BossNodeKind, i32, i32, i32); 9] = [
+                    (sim::BossNodeKind::StonePillar, -180, -60, 34),
+                    (sim::BossNodeKind::ServerRack, 0, -80, 26),
+                    (sim::BossNodeKind::CryoCooler, 180, -60, 24),
+                    (sim::BossNodeKind::AlarmNode, -180, 45, 22),
+                    (sim::BossNodeKind::StickyNote, -95, 45, 22),
+                    (sim::BossNodeKind::GoldStickyNote, -10, 45, 24),
+                    (sim::BossNodeKind::BugEgg, 80, 45, 20),
+                    (sim::BossNodeKind::BillDrone, 165, 45, 20),
+                    (sim::BossNodeKind::PayRaisePack, 0, 12, 24),
+                ];
+                for (i, (kind, dx, dy, rad)) in nodes.into_iter().enumerate() {
+                    g.sim.boss_arena.nodes[i] = sim::BossNode {
+                        active: true,
+                        kind,
+                        x: cx + Fixed::from_int(dx),
+                        y: cy + Fixed::from_int(dy),
+                        radius: Fixed::from_int(rad),
+                        hp: Fixed::from_int(45),
+                        max_hp: Fixed::from_int(60),
+                        timer: Fixed::from_ratio(9, 10),
+                        aux: Fixed::ZERO,
+                    };
+                }
+                g.sim.active.decoy.active = true;
+                g.sim.active.decoy.x = cx - Fixed::from_int(105);
+                g.sim.active.decoy.y = cy + Fixed::from_int(115);
+                g.sim.active.decoy.timer = Fixed::from_int(6);
+                g.sim.active.turrets[0].active = true;
+                g.sim.active.turrets[0].x = cx + Fixed::from_int(105);
+                g.sim.active.turrets[0].y = cy + Fixed::from_int(115);
+                g.sim.active.turrets[0].timer = Fixed::from_int(8);
+            });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "xform_combat_juice" => {
+            // Showcase Zen Capybara rotating 8-petal lotus mandala + AGI scan-wave +
+            // Cyber Cat God pixel laser-cat missiles + Capital Reaper gold coin fountain!
+            enter_arena(&game);
+            game.read(|g| g.save.clone())
+                .update(|s| s.set_transform_cine(false));
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                let (cx, cy) = (Fixed::from_int(800), Fixed::from_int(500));
+                g.sim.player.x = cx;
+                g.sim.player.y = cy;
+                g.sim.player.vx = Fixed::ZERO;
+                g.sim.player.vy = Fixed::ZERO;
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.transformations = p0nic::data::TransformTag::SlackHeal.bit();
+                // Fire AGI scan-wave + Capital Reaper coin fountain + MiniCat missiles on screen!
+                g.fx.ingest(&sim::SimEvent::TransformPulse {
+                    tag: p0nic::data::TransformTag::AiCode,
+                    x: cx,
+                    y: cy,
+                });
+                g.fx.ingest(&sim::SimEvent::TransformPulse {
+                    tag: p0nic::data::TransformTag::CapitalDebt,
+                    x: cx + Fixed::from_int(95),
+                    y: cy - Fixed::from_int(20),
+                });
+                for (dx, dy) in [(-90, -40), (85, 35), (-70, 50)] {
+                    g.sim.projectiles.push(sim::Projectile {
+                        x: cx + Fixed::from_int(dx),
+                        y: cy + Fixed::from_int(dy),
+                        vx: Fixed::from_int(260),
+                        vy: Fixed::from_int(-80),
+                        radius: Fixed::from_int(8),
+                        damage: Fixed::from_int(24),
+                        crit: false,
+                        pierce_left: 0,
+                        life: Fixed::from_int(2),
+                        from_player: true,
+                        weapon: None,
+                        style: sim::ProjStyle::MiniCat,
+                        explosion: Fixed::from_int(48),
+                        burn: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        chain: 0,
+                        last_hit: 0,
+                        hit_count: 0,
+                        len: Fixed::ZERO,
+                        path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                        path_n: 0,
+                        accel: Fixed::ZERO,
+                        sway: Fixed::ZERO,
+                        delay: Fixed::ZERO,
+                        ast: sim::AstFlags::HOMING,
+                        slot: 0,
+                        recurse_depth: 0,
+                        bounce_left: 0,
+                        orbit_timer: Fixed::ZERO,
+                        orbit_angle: Fixed::ZERO,
+                    });
+                }
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "settings_transform_cine" => {
             // Settings overlay showing the new `Transform intro` / `变身运镜动画` toggle cleanly.
             p0nic::ui::settings::settings_ui().update(|s| s.open = true);

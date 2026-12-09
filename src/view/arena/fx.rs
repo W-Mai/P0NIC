@@ -1179,40 +1179,127 @@ impl Fx {
             }
             SimEvent::CleanArchitectureReward { x, y, .. } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring(
+                self.ring_kind(
                     x,
                     y,
                     fixed(118.0),
                     Color::rgb(110, 245, 190),
                     Fixed::from_ratio(7, 10),
+                    5,
                 );
-                self.ring(
+                self.ring_kind(
                     x,
                     y,
                     fixed(62.0),
                     Color::rgb(255, 224, 120),
                     Fixed::from_ratio(5, 10),
+                    5,
                 );
                 self.burst(x, y, Color::rgb(110, 245, 190), 8, fixed(130.0));
                 self.burst(x, y, Color::rgb(255, 224, 120), 6, fixed(95.0));
             }
             SimEvent::JustDodge { x, y } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring(
+                self.ring_kind(
                     x,
                     y,
                     fixed(86.0),
                     Color::rgb(255, 226, 98),
                     Fixed::from_ratio(4, 10),
+                    5,
                 );
-                self.ring(
+                self.ring_kind(
                     x,
                     y,
                     fixed(38.0),
                     Color::rgb(255, 252, 218),
                     Fixed::from_ratio(3, 10),
+                    5,
                 );
                 self.burst(x, y, Color::rgb(255, 224, 108), 10, fixed(145.0));
+            }
+            SimEvent::TransformPulse { tag, x, y } => {
+                use crate::data::TransformTag;
+                let (x, y) = (fixed(x), fixed(y));
+                match tag {
+                    TransformTag::MemeCat => {
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(52.0),
+                            Color::rgb(232, 104, 255),
+                            Fixed::from_ratio(32, 100),
+                            5,
+                        );
+                        self.burst(x, y, Color::rgb(98, 242, 255), 5, fixed(115.0));
+                    }
+                    TransformTag::AiCode => {
+                        // AGI 5s Global Ring Broadcast matrix scan-wave!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(148.0),
+                            Color::rgb(78, 236, 255),
+                            Fixed::from_ratio(55, 100),
+                            5,
+                        );
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(74.0),
+                            Color::rgb(220, 252, 255),
+                            Fixed::from_ratio(35, 100),
+                            5,
+                        );
+                        for _ in 0..10 {
+                            self.bit(x, y, Color::rgb(96, 236, 255), 8, fixed(155.0));
+                        }
+                    }
+                    TransformTag::SlackHeal => {
+                        // Zen Capybara 4x golden bullet-reflect lotus wave!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(88.0),
+                            Color::rgb(255, 218, 92),
+                            Fixed::from_ratio(4, 10),
+                            5,
+                        );
+                        self.burst(x, y, Color::rgb(255, 236, 138), 8, fixed(125.0));
+                    }
+                    TransformTag::HardwareOps => {
+                        // P0 Mech wall/prop breach rubble burst or shield-break cryo nova!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(112.0),
+                            Color::rgb(255, 96, 68),
+                            Fixed::from_ratio(45, 100),
+                            5,
+                        );
+                        for _ in 0..8 {
+                            self.bit(x, y, Color::rgb(255, 186, 82), 3, fixed(165.0));
+                            self.bit(x, y, Color::rgb(138, 228, 255), 1, fixed(140.0));
+                        }
+                        self.add_shake(1.1);
+                    }
+                    TransformTag::CapitalDebt => {
+                        // Capital Reaper golden pixel coin fountain & K-line sparks!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(58.0),
+                            Color::rgb(255, 204, 62),
+                            Fixed::from_ratio(35, 100),
+                            5,
+                        );
+                        for _ in 0..4 {
+                            self.bit(x, y, Color::rgb(255, 216, 78), 12, fixed(125.0));
+                        }
+                        self.bit(x, y, Color::rgb(82, 236, 128), 3, fixed(135.0));
+                        self.bit(x, y, Color::rgb(255, 78, 98), 3, fixed(135.0));
+                    }
+                }
             }
             SimEvent::OomFusion { x, y, .. } => {
                 let (x, y) = (fixed(x), fixed(y));

@@ -930,6 +930,12 @@ impl Sim {
                 for p in &mut self.ring_pulse {
                     *p = Fixed::from_ratio(4, 10);
                 }
+                let (px, py) = (self.player.x, self.player.y);
+                self.emit(SimEvent::TransformPulse {
+                    tag: TransformTag::AiCode,
+                    x: px,
+                    y: py,
+                });
             }
         }
 
@@ -946,6 +952,7 @@ impl Sim {
     /// player counter-bolts scaled by `mult`.
     pub(crate) fn reflect_nearby_enemy_bullets(&mut self, radius: Fixed, mult: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
+        let mut reflected = 0u32;
         for i in 0..self.projectiles.len() {
             if self.projectiles[i].from_player {
                 continue;
@@ -961,7 +968,15 @@ impl Sim {
                 self.projectiles[i].ast.insert(AstFlags::HOMING);
                 self.projectiles[i].life = Fixed::from_int(2);
                 self.projectiles[i].last_hit = 0;
+                reflected += 1;
             }
+        }
+        if reflected > 0 && self.has_transformation(TransformTag::SlackHeal) {
+            self.emit(SimEvent::TransformPulse {
+                tag: TransformTag::SlackHeal,
+                x: px,
+                y: py,
+            });
         }
     }
 
@@ -1064,6 +1079,12 @@ impl Sim {
                     orbit_timer: Fixed::ZERO,
                     orbit_angle: Fixed::ZERO,
                 });
+                let (px, py) = (self.player.x, self.player.y);
+                self.emit(SimEvent::TransformPulse {
+                    tag: TransformTag::MemeCat,
+                    x: px,
+                    y: py,
+                });
             }
         }
         if self.has_transformation(TransformTag::AiCode) {
@@ -1077,6 +1098,16 @@ impl Sim {
                     self.apply_direct_damage(ei, bolt_dmg, false, None);
                 }
             }
+        }
+        if self.has_transformation(TransformTag::CapitalDebt)
+            && self.player.materials >= 50
+            && self.rng.chance(Fixed::from_ratio(35, 100))
+        {
+            self.emit(SimEvent::TransformPulse {
+                tag: TransformTag::CapitalDebt,
+                x: tx,
+                y: ty,
+            });
         }
     }
 }

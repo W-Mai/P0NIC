@@ -27,7 +27,7 @@ pub struct ArenaEffects {
 pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
     hazards_ground(p, cam, view, &game.sim);
     world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
-    boss_arena_ground_fx(p, cam, view, &game.sim);
+    boss_arena_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     if !game.fx.rig.third_person {
         blueprint_graze_ring(p, cam, view, &game.sim);
     }
@@ -62,7 +62,14 @@ pub fn paint_effects(
         game.fx.rig.third_person,
         game.clock_ms,
     );
-    boss_arena_airborne_fx(&mut p, cam, view, &game.sim, game.fx.rig.third_person);
+    boss_arena_airborne_fx(
+        &mut p,
+        cam,
+        view,
+        &game.sim,
+        game.fx.rig.third_person,
+        game.clock_ms,
+    );
     synergy_airborne_fx(
         &mut p,
         cam,
@@ -708,6 +715,7 @@ fn boss_arena_ground_fx(
     cam: Camera,
     view: Rect,
     sim: &crate::sim::Sim,
+    clock_ms: u64,
 ) {
     use crate::sim::{BossNodeKind, BossRole, RouteForkKind};
 
@@ -825,7 +833,9 @@ fn boss_arena_ground_fx(
         }
     }
 
-    // 2. Ground-plane BossNode circles: ApprovalZone, CoolZone, PayRaisePack, ServerRack ring.
+    // 2. Ground-plane BossNode zones, tactical pads & PayRaisePack pixel drop.
+    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    let bob_px = Fixed::from_int((((clock_ms / 80) % 4) as i32 - 2).abs());
     for node in &sim.boss_arena.nodes {
         if !node.active {
             continue;
@@ -848,25 +858,66 @@ fn boss_arena_ground_fx(
                 p.soft_ring(c, r, Color::rgba(120, 234, 255, 215), Fixed::from_int(3));
             }
             BossNodeKind::PayRaisePack => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(6, 5),
-                    Color::rgba(255, 216, 78, 235),
-                    Fixed::from_int(3),
-                );
-                p.disc(c, r, Color::rgba(104, 236, 152, 220));
+                let pr = r * Fixed::from_ratio(115, 100) + bob_px;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 216, 78, 235), 2);
+                let sz = (((r * Fixed::from_ratio(21, 10)).to_int() + 1) & !1).clamp(24, 52);
+                let sx = (c.x.to_int() & !1) - sz / 2;
+                let sy = ((c.y - bob_px - Fixed::from_int(4)).to_int() & !1) - sz / 2;
+                crate::materials::with_pixel_fx(crate::materials::FX_NODE_PAY_RAISE, |tex| {
+                    p.blit(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(sz),
+                            Fixed::from_int(sz),
+                        ),
+                        tex,
+                    );
+                });
             }
-            BossNodeKind::ServerRack if !sim.boss_arena.blackout && node.aux < Fixed::ONE => {
-                let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
-                let prog = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
-                p.soft_ring(
+            BossNodeKind::SupportPillar | BossNodeKind::StonePillar => {
+                let pr = r * Fixed::from_ratio(11, 10);
+                pixel_floor_pad(
+                    p,
                     c,
-                    ring_r,
-                    Color::rgba(255, 196, 86, 165),
-                    Fixed::from_int(2),
+                    pr,
+                    pr * pad_squash,
+                    Color::rgba(164, 186, 224, 155),
+                    2,
                 );
-                if prog > Fixed::ZERO {
-                    p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
+            }
+            BossNodeKind::CryoCooler => {
+                let pr = r * Fixed::from_ratio(12, 10);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 228, 255, 215), 2);
+            }
+            BossNodeKind::ServerRack if !sim.boss_arena.blackout => {
+                let repaired = node.aux >= Fixed::ONE;
+                let pr = r * Fixed::from_ratio(115, 100);
+                pixel_floor_pad(
+                    p,
+                    c,
+                    pr,
+                    pr * pad_squash,
+                    if repaired {
+                        Color::rgba(92, 232, 146, 215)
+                    } else {
+                        Color::rgba(255, 136, 62, 220)
+                    },
+                    2,
+                );
+                if !repaired {
+                    let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
+                    let prog =
+                        (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+                    p.soft_ring(
+                        c,
+                        ring_r,
+                        Color::rgba(255, 196, 86, 165),
+                        Fixed::from_int(2),
+                    );
+                    if prog > Fixed::ZERO {
+                        p.disc(c, ring_r * prog, Color::rgba(98, 232, 152, 55));
+                    }
                 }
             }
             _ => {}
@@ -945,10 +996,57 @@ fn boss_arena_airborne_fx(
     view: Rect,
     sim: &crate::sim::Sim,
     third_person: bool,
+    clock_ms: u64,
 ) {
+    use crate::materials::{
+        FX_NODE_ALARM, FX_NODE_BILL_DRONE, FX_NODE_BUG_EGG, FX_NODE_STICKY, FX_NODE_STICKY_GOLD,
+        with_pixel_fx,
+    };
     use crate::sim::{BossNodeKind, BossRole};
 
-    // 1. Elevated Boss Arena Nodes (AlarmNodes, Pillars, StickyNotes, BugEggs, CryoCooler, ServerRack chassis, BillDrones, DbShards).
+    let bob_world =
+        Fixed::sin_deg(Fixed::from_int(((clock_ms / 8) % 360) as i32)) * Fixed::from_ratio(5, 2);
+    let draw_node_sprite = |p: &mut ArenaPainter<'_, '_>, c: Point, r: Fixed, idx: usize| {
+        let sz = (((r * Fixed::from_ratio(22, 10)).to_int() + 1) & !1).clamp(24, 56);
+        let sx = (c.x.to_int() & !1) - sz / 2;
+        let sy = (c.y.to_int() & !1) - sz / 2;
+        with_pixel_fx(idx, |tex| {
+            p.blit(
+                Rect::new(
+                    Fixed::from_int(sx),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(sz),
+                    Fixed::from_int(sz),
+                ),
+                tex,
+            );
+        });
+        sz
+    };
+    let draw_hp_bar =
+        |p: &mut ArenaPainter<'_, '_>, top: Point, hp: Fixed, max_hp: Fixed, col: Color| {
+            if max_hp <= Fixed::ZERO || hp >= max_hp {
+                return;
+            }
+            let bw = Fixed::from_int(30);
+            let bh = Fixed::from_int(4);
+            let frac = (hp / max_hp).clamp(Fixed::ZERO, Fixed::ONE);
+            let x = (top.x.to_int() & !1) - 15;
+            let y = (top.y.to_int() & !1) - 6;
+            p.fill(
+                Rect::new(Fixed::from_int(x), Fixed::from_int(y), bw, bh),
+                Color::rgba(12, 14, 24, 220),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(Fixed::from_int(x), Fixed::from_int(y), bw * frac, bh),
+                col,
+                Fixed::ZERO,
+            );
+        };
+
+    // 1. Elevated Boss Arena Nodes (pixel-art sprites for Alarm/Sticky/Egg/Drone;
+    //    real 3D voxel meshes for Pillars/ServerRack/CryoCooler live on StackStage!).
     let live_boss_pos = sim
         .boss_uid
         .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
@@ -957,7 +1055,7 @@ fn boss_arena_airborne_fx(
         if !node.active {
             continue;
         }
-        let base = [fixed(node.x), fixed(6.0), fixed(node.y)];
+        let base = [fixed(node.x), fixed(12.0) + bob_world, fixed(node.y)];
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -966,105 +1064,112 @@ fn boss_arena_airborne_fx(
         }
         let r = radius_px(cam, view, base, fixed(node.radius));
         match node.kind {
-            BossNodeKind::ApprovalZone | BossNodeKind::CoolZone | BossNodeKind::PayRaisePack => {}
+            BossNodeKind::ApprovalZone
+            | BossNodeKind::CoolZone
+            | BossNodeKind::PayRaisePack
+            | BossNodeKind::SupportPillar
+            | BossNodeKind::StonePillar => {}
             BossNodeKind::AlarmNode => {
-                p.disc(c, r, Color::rgba(242, 68, 78, 170));
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(6, 5),
-                    Color::rgba(255, 198, 72, 220),
-                    Fixed::from_int(2),
-                );
-            }
-            BossNodeKind::SupportPillar | BossNodeKind::StonePillar => {
-                p.disc(c, r, Color::rgba(108, 112, 132, 235));
-                p.soft_ring(c, r, Color::rgba(196, 202, 222, 220), Fixed::from_int(3));
-                p.disc(
-                    c,
-                    r * Fixed::from_ratio(55, 100),
-                    Color::rgba(156, 162, 184, 210),
+                let sz = draw_node_sprite(p, c, r, FX_NODE_ALARM);
+                draw_hp_bar(
+                    p,
+                    Point::new(c.x, c.y - Fixed::from_int(sz / 2)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(255, 92, 92, 245),
                 );
             }
             BossNodeKind::StickyNote => {
-                p.fill(
-                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
-                    Color::rgba(248, 224, 96, 215),
-                    Fixed::ZERO,
-                );
-                p.border(
-                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
-                    Color::rgba(92, 72, 22, 220),
-                    Fixed::from_int(2),
-                    Fixed::ZERO,
+                let sz = draw_node_sprite(p, c, r, FX_NODE_STICKY);
+                draw_hp_bar(
+                    p,
+                    Point::new(c.x, c.y - Fixed::from_int(sz / 2)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(255, 224, 96, 245),
                 );
             }
             BossNodeKind::GoldStickyNote => {
+                let sz =
+                    draw_node_sprite(p, c, r * Fixed::from_ratio(115, 100), FX_NODE_STICKY_GOLD);
                 p.soft_ring(
                     c,
-                    r * Fixed::from_ratio(7, 5),
-                    Color::rgba(255, 212, 72, 230),
-                    Fixed::from_int(3),
-                );
-                p.fill(
-                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
-                    Color::rgba(255, 196, 48, 245),
-                    Fixed::ZERO,
-                );
-                p.border(
-                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
-                    Color::rgba(255, 248, 192, 235),
+                    Fixed::from_int(sz * 65 / 100),
+                    Color::rgba(255, 214, 72, 210),
                     Fixed::from_int(2),
-                    Fixed::ZERO,
+                );
+                draw_hp_bar(
+                    p,
+                    Point::new(c.x, c.y - Fixed::from_int(sz / 2)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(255, 206, 62, 250),
                 );
             }
             BossNodeKind::BugEgg => {
                 if let Some((bx, by)) = live_boss_pos
-                    && let Some(bp) = project(cam, view, [fixed(bx), fixed(12.0), fixed(by)])
+                    && let Some(bp) = project(cam, view, [fixed(bx), fixed(14.0), fixed(by)])
                 {
                     p.line(bp, c, Color::rgba(192, 92, 255, 185), Fixed::from_int(3));
+                    p.line(bp, c, Color::rgba(238, 188, 255, 220), Fixed::ONE);
                 }
-                p.disc(c, r, Color::rgba(152, 226, 98, 220));
-                p.soft_ring(c, r, Color::rgba(208, 128, 255, 220), Fixed::from_int(2));
-            }
-            BossNodeKind::CryoCooler => {
-                p.disc(c, r, Color::rgba(76, 198, 255, 235));
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(5, 4),
-                    Color::rgba(220, 248, 255, 225),
-                    Fixed::from_int(2),
+                let sz = draw_node_sprite(p, c, r, FX_NODE_BUG_EGG);
+                draw_hp_bar(
+                    p,
+                    Point::new(c.x, c.y - Fixed::from_int(sz / 2)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(142, 236, 104, 245),
                 );
             }
+            BossNodeKind::CryoCooler => {
+                // 3D voxel CryoTank sits on StackStage; draw elevated HP bar above it when damaged.
+                if let Some(top) = project(
+                    cam,
+                    view,
+                    [fixed(node.x), Fixed::from_int(38), fixed(node.y)],
+                ) {
+                    draw_hp_bar(p, top, node.hp, node.max_hp, Color::rgba(88, 228, 255, 245));
+                }
+            }
             BossNodeKind::ServerRack => {
-                // Rendered below blackout only when blackout is off; during blackout,
-                // glowing burning servers are drawn AFTER the darkness overlay so they beacon!
-                if !sim.boss_arena.blackout {
-                    let repaired = node.aux >= Fixed::ONE;
-                    let col = if repaired {
-                        Color::rgba(92, 232, 146, 230)
-                    } else {
-                        Color::rgba(255, 120, 56, 235)
-                    };
+                // 3D voxel LootServerBlue sits on StackStage; show compact rollback progress above!
+                if !sim.boss_arena.blackout
+                    && node.aux < Fixed::ONE
+                    && node.timer > Fixed::ZERO
+                    && let Some(top) = project(
+                        cam,
+                        view,
+                        [fixed(node.x), Fixed::from_int(40), fixed(node.y)],
+                    )
+                {
+                    let bw = Fixed::from_int(34);
+                    let bh = Fixed::from_int(5);
+                    let frac =
+                        (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+                    let x = (top.x.to_int() & !1) - 17;
+                    let y = (top.y.to_int() & !1) - 6;
                     p.fill(
-                        Rect::new(
-                            c.x - r * Fixed::from_ratio(4, 5),
-                            c.y - r,
-                            r * Fixed::from_ratio(8, 5),
-                            r * 2,
-                        ),
-                        col,
+                        Rect::new(Fixed::from_int(x), Fixed::from_int(y), bw, bh),
+                        Color::rgba(12, 16, 26, 225),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(Fixed::from_int(x), Fixed::from_int(y), bw * frac, bh),
+                        Color::rgba(92, 238, 152, 245),
                         Fixed::ZERO,
                     );
                 }
             }
             BossNodeKind::BillDrone => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(5, 4),
-                    Color::rgba(248, 76, 112, 235),
-                    Fixed::from_int(2),
+                let sz = draw_node_sprite(p, c, r * Fixed::from_ratio(11, 10), FX_NODE_BILL_DRONE);
+                draw_hp_bar(
+                    p,
+                    Point::new(c.x, c.y - Fixed::from_int(sz / 2)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(255, 198, 72, 245),
                 );
-                p.disc(c, r, Color::rgba(248, 196, 72, 230));
             }
             BossNodeKind::DbShard => {
                 // 3D-projected faceted emerald DB Shard pylon + glowing data stream to LegacyMonolith!
@@ -1573,8 +1678,38 @@ fn synergy_ground_fx(
             && sim.player.vx == Fixed::ZERO
             && sim.player.vy == Fixed::ZERO
         {
+            // Rotating 8-petal golden Zen Capybara lotus mandala on the floor!
             let r = radius_px(cam, view, pbase, Fixed::from_int(68));
-            p.soft_ring(pc, r, Color::rgba(250, 210, 86, 170), Fixed::from_int(2));
+            let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+            p.soft_ring(pc, r, Color::rgba(255, 214, 86, 200), Fixed::from_int(2));
+            p.soft_ring(
+                pc,
+                r * Fixed::from_ratio(62, 100),
+                Color::rgba(255, 242, 168, 150),
+                Fixed::from_int(2),
+            );
+            let spin = ((clock_ms / 18) % 360) as i32;
+            for k in 0..8i32 {
+                let a = Fixed::from_int((spin + k * 45) % 360);
+                let px_o = pc.x + Fixed::cos_deg(a) * r * Fixed::from_ratio(86, 100);
+                let py_o = pc.y + Fixed::sin_deg(a) * r * squash * Fixed::from_ratio(86, 100);
+                let sx = (px_o.to_int() & !1) - 3;
+                let sy = (py_o.to_int() & !1) - 3;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(6),
+                        Fixed::from_int(6),
+                    ),
+                    if (k & 1) == 0 {
+                        Color::rgba(255, 224, 102, 225)
+                    } else {
+                        Color::rgba(255, 248, 198, 200)
+                    },
+                    Fixed::ZERO,
+                );
+            }
         }
         if sim.active.root_mode_timer > Fixed::ZERO {
             let r = radius_px(cam, view, pbase, Fixed::from_int(42));
@@ -1614,7 +1749,35 @@ fn synergy_ground_fx(
         }
     }
 
-    // 3. GC Singularity black holes on the floor plane.
+    // 3. Tactical floor pads for Punch-In Decoy & Docker-compose Turrets (strictly under sprites).
+    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+    if sim.active.decoy.active {
+        let base = [
+            fixed(sim.active.decoy.x),
+            fixed(2.0),
+            fixed(sim.active.decoy.y),
+        ];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, Fixed::from_int(22));
+            pixel_floor_pad(p, c, r, r * pad_squash, Color::rgba(116, 232, 156, 195), 2);
+        }
+    }
+    for t in &sim.active.turrets {
+        if !t.active {
+            continue;
+        }
+        let base = [fixed(t.x), fixed(2.0), fixed(t.y)];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, Fixed::from_int(16));
+            pixel_floor_pad(p, c, r, r * pad_squash, Color::rgba(92, 214, 255, 205), 2);
+        }
+    }
+
+    // 4. GC Singularity black holes on the floor plane.
     for bh in &sim.black_holes {
         if !bh.active {
             continue;
@@ -1674,43 +1837,60 @@ fn synergy_airborne_fx(
         }
     }
 
-    // 2. Punch-In Decoy dummy.
+    // 2. Punch-In Hologram Decoy standee (`pixel_fx.mirx`).
     if sim.active.decoy.active {
+        let bob =
+            Fixed::sin_deg(Fixed::from_int(((clock_ms / 10) % 360) as i32)) * Fixed::from_int(2);
         let base = [
             fixed(sim.active.decoy.x),
-            fixed(8.0),
+            fixed(12.0) + bob,
             fixed(sim.active.decoy.y),
         ];
         if let Some(c) = project(cam, view, base)
             && on_screen(view, c)
         {
             let r = radius_px(cam, view, base, Fixed::from_int(18));
-            p.soft_ring(
-                c,
-                r * Fixed::from_ratio(3, 2),
-                Color::rgba(116, 226, 152, 165),
-                Fixed::from_int(2),
-            );
-            p.disc(c, r, Color::rgba(116, 226, 152, 190));
+            let sz = (((r * Fixed::from_ratio(22, 10)).to_int() + 1) & !1).clamp(24, 52);
+            let sx = (c.x.to_int() & !1) - sz / 2;
+            let sy = (c.y.to_int() & !1) - sz / 2;
+            crate::materials::with_pixel_fx(crate::materials::FX_TACTICAL_DECOY, |tex| {
+                p.blit(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                );
+            });
         }
     }
 
-    // 4. Docker-compose worker turrets.
+    // 3. Docker-compose worker mini-turrets (`pixel_fx.mirx`).
     for t in &sim.active.turrets {
         if !t.active {
             continue;
         }
-        let base = [fixed(t.x), fixed(8.0), fixed(t.y)];
+        let base = [fixed(t.x), fixed(10.0), fixed(t.y)];
         if let Some(c) = project(cam, view, base)
             && on_screen(view, c)
         {
-            let r = radius_px(cam, view, base, Fixed::from_int(12));
-            p.soft_ring(c, r, Color::rgba(98, 196, 255, 220), Fixed::from_int(2));
-            p.disc(
-                c,
-                r * Fixed::from_ratio(6, 10),
-                Color::rgba(236, 244, 255, 220),
-            );
+            let r = radius_px(cam, view, base, Fixed::from_int(14));
+            let sz = (((r * Fixed::from_ratio(22, 10)).to_int() + 1) & !1).clamp(22, 46);
+            let sx = (c.x.to_int() & !1) - sz / 2;
+            let sy = (c.y.to_int() & !1) - sz / 2;
+            crate::materials::with_pixel_fx(crate::materials::FX_TACTICAL_TURRET, |tex| {
+                p.blit(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                );
+            });
         }
     }
 
@@ -2476,8 +2656,8 @@ fn pickups(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::s
 /// (`Keycap`, `Bsod`, `Regex`, `Merge`, `CtrlF`, `Laser`, `OomSupernova`, Touhou shells).
 fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
     use crate::materials::{
-        FX_PROJ_BOLT, FX_PROJ_BOSS, FX_PROJ_ENEMY, FX_PROJ_FIRE, FX_PROJ_ICE, FX_PROJ_PLAYER,
-        FX_PROJ_VENOM, FX_PROJ_VOID,
+        FX_PROJ_BOLT, FX_PROJ_BOSS, FX_PROJ_ENEMY, FX_PROJ_FIRE, FX_PROJ_ICE, FX_PROJ_MINICAT,
+        FX_PROJ_PLAYER, FX_PROJ_VENOM, FX_PROJ_VOID,
     };
     let bespoke = matches!(
         style,
@@ -2518,6 +2698,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
         ProjStyle::Spark | ProjStyle::Bolt | ProjStyle::ReflectedBolt => FX_PROJ_BOLT,
         ProjStyle::Orb | ProjStyle::BossOrb => FX_PROJ_VOID,
         ProjStyle::Spore | ProjStyle::Venom => FX_PROJ_VENOM,
+        ProjStyle::MiniCat => FX_PROJ_MINICAT,
         _ => FX_PROJ_PLAYER,
     })
 }
@@ -4004,6 +4185,24 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
                     c,
                     Fixed::from_int(2),
                 );
+            }
+            12 => {
+                // Capital Reaper gleaming pixel-art Gold Coin fountain!
+                let sz = (((Fixed::from_int(10) + Fixed::from_int(6) * t).to_int() + 1) & !1)
+                    .clamp(10, 18);
+                let sx = (center.x.to_int() & !1) - sz / 2;
+                let sy = (center.y.to_int() & !1) - sz / 2;
+                crate::materials::with_pixel_fx(crate::materials::FX_COIN_GOLD, |tex| {
+                    p.blit(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(sz),
+                            Fixed::from_int(sz),
+                        ),
+                        tex,
+                    );
+                });
             }
             8 => {
                 // Glitch pixel: a block with RGB-split slivers on both sides.
