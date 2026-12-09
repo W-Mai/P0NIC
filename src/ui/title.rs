@@ -885,8 +885,8 @@ fn best_wave_tile(save: model!(Save), character: CharacterId) -> Entity {
                 capacity: 16
             )
             ProgressBar (
-                height: Dimension::px(3),
-                border_radius: Fixed::from_int(2),
+                height: Dimension::px(4),
+                border_radius: Fixed::ZERO,
                 track_color: theme::TRACK,
                 fill_color: theme::METER_XP,
                 value: ${ ratio(i32::from(save.best_waves()[index]), FINAL_WAVE) }

@@ -807,7 +807,7 @@ fn confetti_bit(game: model!(Game), index: usize) -> Entity {
             top: ${ Dimension::Percent(confetti_y(game.clock_ms().saturating_sub(game.screen_ms()), seed)) },
             width: Dimension::px(size),
             height: Dimension::px(size),
-            border_radius: 1,
+            border_radius: 0,
             bg_color: ink,
             opacity: ${ confetti_alpha(game.clock_ms().saturating_sub(game.screen_ms()), seed) }
         )

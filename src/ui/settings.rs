@@ -393,7 +393,7 @@ fn segment(game: model!(Game), action: prop!(Action), lit: prop!(bool)) -> Entit
         View (
             width: @width { pick(width, Dimension::px(8), Dimension::px(13)) },
             height: @width { pick(width, Dimension::px(10), Dimension::px(16)) },
-            border_radius: Fixed::from_int(2),
+            border_radius: Fixed::ZERO,
             bg_color: ${ if lit.get() { ColorToken::Primary } else { theme::TRACK } }
         ) [InteractionFeedback] on Tap { apply_action(&game, action.get()); }
     }

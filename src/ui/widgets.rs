@@ -618,14 +618,14 @@ const KEYCAP_TEXT_ON_PRIMARY: StylePreset<Text> = style! {
 /// One tier pip.
 const PIP: StylePreset = style! {
     frame: (Dimension::px(6), Dimension::px(6)),
-    border_radius: Fixed::from_int(2),
+    border_radius: Fixed::ZERO,
     bg_color: ThemedColor::Token(theme::EDGE_SOFT),
 };
 
 /// One palette chip.
 const SWATCH: StylePreset = style! {
     frame: (Dimension::px(10), Dimension::px(10)),
-    border_radius: Fixed::from_int(3),
+    border_radius: Fixed::ZERO,
 };
 
 /// Digit key cap for the `1..=4` shortcuts. Cards past the fourth carry no

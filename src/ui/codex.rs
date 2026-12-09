@@ -14,8 +14,8 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
+use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::data::ACH_COUNT;
@@ -29,7 +29,7 @@ use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, card_width, gap, is_compact, key_cap, line_box, pad,
+    CAPTION, CAPTION_START, LABEL, TechIcon, card_width, gap, is_compact, key_cap, line_box, pad,
 };
 use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
 use crate::view::models::EntryKind;
@@ -1089,6 +1089,24 @@ fn codex_live(game: &Game) -> bool {
     state.open && !state.achievements
 }
 
+/// Pixel-art `tech_icons.mirx` sprite index for Tech Stack Codex entries
+/// (Middlewares, Active Artifacts, and Hotfix Macros).
+fn codex_tech_icon(_game: &Game, index: usize) -> Option<usize> {
+    if !is_tech_tab() || index >= TECH_COUNT {
+        return None;
+    }
+    match tech_entry(index) {
+        TechEntry::Middleware(id) => Some(crate::materials::middleware_icon_index(id)),
+        TechEntry::Active(id) => Some(crate::materials::active_icon_index(id)),
+        TechEntry::Macro(id) => Some(crate::materials::macro_icon_index(id)),
+        TechEntry::Transform(_) => None,
+    }
+}
+
+fn codex_has_tech_icon(index: usize) -> bool {
+    is_tech_tab() && index < TECH_COUNT && !matches!(tech_entry(index), TechEntry::Transform(_))
+}
+
 #[compose]
 fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
     let slot = (index - page_range(&game, WIDE_PER_PAGE).start) as u8;
@@ -1117,20 +1135,35 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if entry_met(&game, index) {
-                            ColorToken::OnSurface
-                        } else {
-                            ColorToken::OnSurfaceVariant
-                        }
-                    },
-                    text: ${ entry_name(&game, index) },
-                    capacity: 48
-                )
+                Row (gap: 4, align: AlignItems::Center, grow: 1, min_width: 0) {
+                    View (
+                        visible: ${ codex_has_tech_icon(index) },
+                        width: Dimension::px(18),
+                        height: Dimension::px(18),
+                        shrink: 0
+                    ) [
+                        TechIcon {
+                            game: game.clone(),
+                            slot: index,
+                            resolve: codex_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if entry_met(&game, index) {
+                                ColorToken::OnSurface
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${ entry_name(&game, index) },
+                        capacity: 48
+                    )
+                }
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1210,20 +1243,35 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if entry_met(&game, index) {
-                            ColorToken::OnSurface
-                        } else {
-                            ColorToken::OnSurfaceVariant
-                        }
-                    },
-                    text: ${ entry_name(&game, index) },
-                    capacity: 48
-                )
+                Row (gap: 4, align: AlignItems::Center, grow: 1, min_width: 0) {
+                    View (
+                        visible: ${ codex_has_tech_icon(index) },
+                        width: Dimension::px(18),
+                        height: Dimension::px(18),
+                        shrink: 0
+                    ) [
+                        TechIcon {
+                            game: game.clone(),
+                            slot: index,
+                            resolve: codex_tech_icon,
+                        },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if entry_met(&game, index) {
+                                ColorToken::OnSurface
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${ entry_name(&game, index) },
+                        capacity: 48
+                    )
+                }
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),

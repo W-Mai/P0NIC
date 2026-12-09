@@ -10,7 +10,7 @@
 
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
-use mirui::ui::widgets::Text;
+use mirui::ui::widgets::{ProgressBar, Text};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::i18n;
@@ -19,7 +19,18 @@ use crate::model::{Game, Screen};
 use crate::sim::Phase;
 use crate::theme;
 use crate::ui::surface::{Skin, Surface};
-use crate::ui::widgets::{CAPTION, LABEL, line_box, pick};
+use crate::ui::widgets::{CAPTION, LABEL, TechIcon, line_box, pick, ratio};
+use crate::view::arena::paint::ArenaPainter;
+
+fn touch_active_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
+    game.hud
+        .active_artifact
+        .map(crate::materials::active_icon_index)
+}
+
+fn touch_macro_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
+    game.hud.macro_slot.map(crate::materials::macro_icon_index)
+}
 
 const FADE_MS: u64 = 240;
 
@@ -30,7 +41,7 @@ pub struct VirtualJoystick {
 
 fn draw_circle(
     paint: &mut mirui::ui::view::PaintCtx<'_>,
-    transform: mirui::types::Transform,
+    _transform: mirui::types::Transform,
     cx: Fixed,
     cy: Fixed,
     radius: Fixed,
@@ -39,20 +50,13 @@ fn draw_circle(
     if color.a == 0 {
         return;
     }
-    let d = radius * 2;
-    paint.draw(&DrawCommand::Fill {
-        area: Rect::new(cx - radius, cy - radius, d, d),
-        transform,
-        quad: None,
-        color: Color::rgb(color.r, color.g, color.b),
-        radius,
-        opa: color.a,
-    });
+    let mut ap = ArenaPainter::new(paint);
+    ap.disc(Point::new(cx, cy), radius, color);
 }
 
 fn draw_ring(
     paint: &mut mirui::ui::view::PaintCtx<'_>,
-    transform: mirui::types::Transform,
+    _transform: mirui::types::Transform,
     cx: Fixed,
     cy: Fixed,
     radius: Fixed,
@@ -62,16 +66,8 @@ fn draw_ring(
     if color.a == 0 {
         return;
     }
-    let d = radius * 2;
-    paint.draw(&DrawCommand::Border {
-        area: Rect::new(cx - radius, cy - radius, d, d),
-        transform,
-        quad: None,
-        color: Color::rgb(color.r, color.g, color.b),
-        width,
-        radius,
-        opa: color.a,
-    });
+    let mut ap = ArenaPainter::new(paint);
+    ap.ring(Point::new(cx, cy), radius, color, width);
 }
 
 #[view(component = VirtualJoystick, name = "VirtualJoystick", priority = 70)]
@@ -305,39 +301,65 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
             }
         ) [IgnoreHitTest] {
             Row (gap: theme::GAP_SM, align: AlignItems::FlexEnd) {
-                // Satellite #2: Single-use Hotfix Macro (auto-hidden when empty).
+                // Satellite #2: Single-use Hotfix Macro pixel arcade button (auto-hidden when empty).
                 View (
                     visible: ${ game.hud().macro_slot.is_some() },
-                    width: @width { pick(width, 46, 56) },
-                    height: @width { pick(width, 46, 56) },
-                    border_radius: 28,
+                    width: @width { pick(width, 48, 58) },
+                    height: @width { pick(width, 48, 58) },
+                    padding: (Dimension::px(4), Dimension::px(4)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
                     InteractionFeedback,
                 ] on Tap { game.use_macro(); } {
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Tertiary,
-                        text: ${ i18n::MACRO_LABEL }
-                    )
+                    Column (align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
+                        View (
+                            width: @width { Dimension::px(pick(width, 20, 24)) },
+                            height: @width { Dimension::px(pick(width, 20, 24)) },
+                            shrink: 0
+                        ) [
+                            TechIcon {
+                                game: game.clone(),
+                                slot: 0,
+                                resolve: touch_macro_tech_icon,
+                            },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Tertiary,
+                            text: ${ i18n::MACRO_LABEL }
+                        )
+                    }
                 }
                 Column (row_gap: theme::GAP_SM, column_gap: theme::GAP_SM, align: AlignItems::FlexEnd) {
-                    // Satellite #1: Chargeable Active Artifact (only shown when equipped).
+                    // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
                     View (
                         visible: ${ game.hud().active_artifact.is_some() },
-                        width: @width { pick(width, 48, 58) },
-                        height: @width { pick(width, 48, 58) },
-                        border_radius: 29,
+                        width: @width { pick(width, 54, 64) },
+                        height: @width { pick(width, 54, 64) },
+                        padding: (Dimension::px(4), Dimension::px(4)),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.use_active(); } {
-                        Column (align: AlignItems::Center, row_gap: 0, column_gap: 0) [IgnoreHitTest] {
+                        Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
+                            View (
+                                width: @width { Dimension::px(pick(width, 20, 24)) },
+                                height: @width { Dimension::px(pick(width, 20, 24)) },
+                                shrink: 0
+                            ) [
+                                TechIcon {
+                                    game: game.clone(),
+                                    slot: 0,
+                                    resolve: touch_active_tech_icon,
+                                },
+                                IgnoreHitTest,
+                            ]
                             Text (
                                 style: CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -348,28 +370,37 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                                         ColorToken::OnSurfaceVariant
                                     }
                                 },
-                                text: ${ i18n::ACTIVE_LABEL }
-                            )
-                            Text (
-                                style: CAPTION,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ format_args!("{}/{}", game.hud().active_charge, game.hud().active_max_charge) },
                                 capacity: 8
                             )
+                            ProgressBar (
+                                width: Dimension::FULL,
+                                height: Dimension::px(4),
+                                border_radius: Fixed::ZERO,
+                                track_color: theme::TRACK,
+                                fill_color: ${
+                                    if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                        theme::COIN
+                                    } else {
+                                        theme::METER_SHIELD
+                                    }
+                                },
+                                value: ${ ratio(i32::from(game.hud().active_charge), i32::from(game.hud().active_max_charge.max(1))) }
+                            )
                         }
                     }
-                    // Primary large Panic Dash circular button.
+                    // Primary large Panic Dash pixel arcade keycap button + cooldown bar.
                     View (
-                        width: @width { pick(width, 62, 74) },
-                        height: @width { pick(width, 62, 74) },
-                        border_radius: 37,
+                        width: @width { pick(width, 66, 78) },
+                        height: @width { pick(width, 66, 78) },
+                        padding: (Dimension::px(6), Dimension::px(6)),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Primary, accent: ColorToken::Primary },
                         InteractionFeedback,
                     ] on Tap { game.dash(); } {
-                        Column (align: AlignItems::Center, row_gap: 0, column_gap: 0) [IgnoreHitTest] {
+                        Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
@@ -383,6 +414,14 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                                 text_color: ColorToken::OnPrimary,
                                 text: ${ format_args!("{}%", game.hud().dash_ready_pct) },
                                 capacity: 8
+                            )
+                            ProgressBar (
+                                width: Dimension::FULL,
+                                height: Dimension::px(4),
+                                border_radius: Fixed::ZERO,
+                                track_color: ColorToken::Surface,
+                                fill_color: ColorToken::OnPrimary,
+                                value: ${ ratio(game.hud().dash_ready_pct, 100) }
                             )
                         }
                     }
