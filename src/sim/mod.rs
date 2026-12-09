@@ -300,6 +300,8 @@ pub struct Sim {
     pub tainted: bool,
     pub(crate) tainted_glitch_epoch: u32,
     pub(crate) tainted_cycle_timer: Fixed,
+    /// Blueprint PM (`里·拼装产品经理`) fragment accumulator (`0..4`, forges T4 gear at 4).
+    pub blueprint_frags: u8,
 }
 
 impl Sim {
@@ -434,6 +436,7 @@ impl Sim {
             tainted: false,
             tainted_glitch_epoch: 0,
             tainted_cycle_timer: Fixed::ZERO,
+            blueprint_frags: 0,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;

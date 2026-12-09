@@ -649,6 +649,13 @@ pub const TAINTED_BROKER_DESC: Phrase = Phrase::new(
     "开局50%债+200币，每10%债加12%伤与5%暴击，击杀精英/Boss双倍币并消10%债",
 );
 pub const TAINTED_GLITCH_NAME: Phrase = Phrase::new("Null-Glitch Entity", "里·空指针异常体");
+pub const TAINTED_PM_NAME: Phrase = Phrase::new("Blueprint PM", "里·拼装产品经理");
+pub const TAINTED_PM_DESC: Phrase = Phrase::new(
+    "Dismantles pedestals & rooms into Blueprints; every 4 forges a guaranteed T4 Middleware/Relic +12 Shield",
+    "拆解3D底座与房间获蓝图碎片，每集满4片自动手搓1件T4中间件/破局神装并+12蓝盾",
+);
+pub const TAINTED_HUD_PILL: Phrase = Phrase::new("DARK", "里世界");
+pub const BLUEPRINT_FRAGS: Phrase = Phrase::new("BP", "蓝图");
 pub const TAINTED_GLITCH_DESC: Phrase = Phrase::new(
     "Every 6-ring weapon mutates random glitch AST flags each wave or floor",
     "每波/每层6环全武器随机突变故障代码词条（分裂/追踪/电弧/黑洞）",

@@ -1055,11 +1055,12 @@ fn hero_slot(character: CharacterId) -> usize {
 
 /// The hero's look, folded once per frame and shared by every part that reads it.
 fn hero_look(game: &Game) -> Look {
-    const IDLE: (u64, u32, u32, u8, Look) = (
+    const IDLE: (u64, u32, u32, u8, bool, Look) = (
         u64::MAX,
         0,
         0,
         0,
+        false,
         Look {
             scale: Fixed::ONE,
             tint: None,
@@ -1071,25 +1072,34 @@ fn hero_look(game: &Game) -> Look {
         },
     );
     thread_local! {
-        static CACHED: Cell<(u64, u32, u32, u8, Look)> = const { Cell::new(IDLE) };
+        static CACHED: Cell<(u64, u32, u32, u8, bool, Look)> = const { Cell::new(IDLE) };
     }
     CACHED.with(|slot| {
-        let (clock, items, weapons, xforms, look) = slot.get();
-        let (now_items, now_weapons, now_xforms) = (
+        let (clock, items, weapons, xforms, tainted, look) = slot.get();
+        let (now_items, now_weapons, now_xforms, now_tainted) = (
             game.sim.items.len() as u32,
             game.sim.weapons.len() as u32,
             game.sim.transformations,
+            game.sim.tainted,
         );
         if clock == game.clock_ms
             && items == now_items
             && weapons == now_weapons
             && xforms == now_xforms
+            && tainted == now_tainted
         {
             return look;
         }
         let look =
-            mutations::look_with_transformations(&game.sim.items, &game.sim.weapons, now_xforms);
-        slot.set((game.clock_ms, now_items, now_weapons, now_xforms, look));
+            mutations::look_for_hero(&game.sim.items, &game.sim.weapons, now_xforms, now_tainted);
+        slot.set((
+            game.clock_ms,
+            now_items,
+            now_weapons,
+            now_xforms,
+            now_tainted,
+            look,
+        ));
         look
     })
 }

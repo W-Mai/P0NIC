@@ -24,7 +24,9 @@ pub enum TaintedKind {
     LeverageBroker,
     /// Tainted Mage: every 6-ring weapon mutates random glitch AstFlags each wave/floor.
     NullGlitchEntity,
-    /// Universal Dark-Side Overclock for the remaining 13 heroes (+25% dmg, -15% max HP, free Hotfix Macro).
+    /// Tainted Tank: dismantles pedestals & clears into Blueprints; every 4 forges guaranteed T4 gear!
+    BlueprintPm,
+    /// Universal Dark-Side Overclock for the remaining 12 heroes (+25% dmg, -15% max HP, free Hotfix Macro).
     DarkOverclock,
 }
 
@@ -36,6 +38,7 @@ pub const fn tainted_kind(character: CharacterId) -> TaintedKind {
         CharacterId::Warrior => TaintedKind::BerserkMonk,
         CharacterId::Engineer => TaintedKind::LeverageBroker,
         CharacterId::Mage => TaintedKind::NullGlitchEntity,
+        CharacterId::Tank => TaintedKind::BlueprintPm,
         _ => TaintedKind::DarkOverclock,
     }
 }
@@ -74,6 +77,9 @@ impl Sim {
                 let pick = (self.config.character as usize) % HotfixMacroId::COUNT;
                 self.active.macro_slot = Some(HotfixMacroId::ALL[pick]);
             }
+            TaintedKind::BlueprintPm => {
+                self.blueprint_frags = 1;
+            }
             TaintedKind::MinimalistArchitect | TaintedKind::BerserkMonk => {}
         }
     }
@@ -92,7 +98,29 @@ impl Sim {
                 self.tainted_glitch_epoch = self.tainted_glitch_epoch.wrapping_add(1);
                 self.compile_ring();
             }
+            TaintedKind::BlueprintPm => {
+                self.gain_blueprint_frags(1);
+            }
             _ => {}
+        }
+    }
+
+    /// Blueprint PM: add `count` Blueprint fragments; every 4 fragments automatically
+    /// forges a guaranteed Tier-4 Middleware (or Tier-4 RuleBreaker if ring is full) + 12 Shield!
+    pub fn gain_blueprint_frags(&mut self, count: u8) {
+        if count == 0 {
+            return;
+        }
+        self.blueprint_frags = self.blueprint_frags.saturating_add(count);
+        while self.blueprint_frags >= 4 {
+            self.blueprint_frags -= 4;
+            let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+            if !self.grant_middleware(mw, 4) {
+                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.grant_item(it, 4);
+                self.emit(SimEvent::CrateOpened { item: it, tier: 4 });
+            }
+            self.add_shield(Fixed::from_int(12));
         }
     }
 

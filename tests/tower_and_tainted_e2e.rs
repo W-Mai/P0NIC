@@ -350,6 +350,7 @@ fn all_five_tainted_heroes_playable_in_tower_without_softlocks() {
         (CharacterId::Warrior, WeaponId::ShortClub),
         (CharacterId::Engineer, WeaponId::Missile),
         (CharacterId::Mage, WeaponId::Fireball),
+        (CharacterId::Tank, WeaponId::Missile),
     ];
     for (ch, w) in roster {
         let mut sim = Sim::new_with_options(

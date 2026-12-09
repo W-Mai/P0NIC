@@ -182,6 +182,17 @@ pub fn look_with_transformations(
     weapons: &[WeaponInst],
     transformations: u8,
 ) -> Look {
+    look_for_hero(items, weapons, transformations, false)
+}
+
+/// Folds items, weapons, unlocked 3-piece transformations, AND Tainted (`里世界`)
+/// dark-world corruption into the hero's live 3D voxel look without allocating.
+pub fn look_for_hero(
+    items: &[ItemInst],
+    weapons: &[WeaponInst],
+    transformations: u8,
+    tainted: bool,
+) -> Look {
     let mut stack = Stack::default();
     for item in items {
         stack.add(item_parts(item), item.def.def().rarity);
@@ -196,7 +207,16 @@ pub fn look_with_transformations(
             }
         }
     }
-    stack.finish()
+    let mut look = stack.finish();
+    if tainted {
+        if look.tint.is_none() {
+            look.tint = Some(TINT_HEX);
+        }
+        if look.aura.is_none() {
+            look.aura = Some(Aura::Hex);
+        }
+    }
+    look
 }
 
 /// Weapons sit between the uncommon and the rare items in the slot contest.

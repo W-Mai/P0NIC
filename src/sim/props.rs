@@ -661,16 +661,25 @@ impl Sim {
                 return false;
             }
         }
-        let granted = match ped.kind {
-            OfferKind::Weapon(id, tier) => self.grant_weapon(id, tier),
-            OfferKind::Item(id, tier) => {
-                self.grant_item(id, tier);
-                true
-            }
-            OfferKind::Middleware(id, tier) => self.grant_middleware(id, tier),
-            OfferKind::ActiveArtifact(id) => {
-                self.equip_active_artifact(id);
-                true
+        let granted = if self.tainted_kind() == Some(super::tainted::TaintedKind::BlueprintPm) {
+            // Blueprint PM dismantles 3D pedestals into Blueprint fragments + materials!
+            let tier = offer_effective_tier(ped.kind);
+            let frags = if tier >= 2 { 2 } else { 1 };
+            self.player.materials += 25;
+            self.gain_blueprint_frags(frags);
+            true
+        } else {
+            match ped.kind {
+                OfferKind::Weapon(id, tier) => self.grant_weapon(id, tier),
+                OfferKind::Item(id, tier) => {
+                    self.grant_item(id, tier);
+                    true
+                }
+                OfferKind::Middleware(id, tier) => self.grant_middleware(id, tier),
+                OfferKind::ActiveArtifact(id) => {
+                    self.equip_active_artifact(id);
+                    true
+                }
             }
         };
         if !granted {

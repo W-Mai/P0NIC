@@ -624,6 +624,7 @@ fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
         crate::sim::TaintedKind::NullGlitchEntity => {
             (i18n::TAINTED_GLITCH_NAME, i18n::TAINTED_GLITCH_DESC)
         }
+        crate::sim::TaintedKind::BlueprintPm => (i18n::TAINTED_PM_NAME, i18n::TAINTED_PM_DESC),
         crate::sim::TaintedKind::DarkOverclock => {
             (i18n::TAINTED_OVERCLOCK_NAME, i18n::TAINTED_OVERCLOCK_DESC)
         }

@@ -1211,6 +1211,23 @@ fn synergy_world_fx(
             let r = radius_px(cam, view, pbase, Fixed::from_int(42));
             p.soft_ring(pc, r, Color::rgba(244, 88, 128, 200), Fixed::from_int(2));
         }
+        // Tainted (`里世界`) dark-world corrupted glyph halo around the hero's feet.
+        if sim.tainted {
+            let r = radius_px(cam, view, pbase, Fixed::from_int(24));
+            let spin = ((clock_ms / 18) % 360) as i32;
+            p.soft_ring(pc, r, Color::rgba(196, 62, 232, 145), Fixed::from_int(2));
+            for k in 0..3i32 {
+                let a = Fixed::from_int((spin + k * 120) % 360);
+                let pt = [
+                    pbase[0] + Fixed::cos_deg(a) * Fixed::from_int(24),
+                    Fixed::from_int(6),
+                    pbase[2] + Fixed::sin_deg(a) * Fixed::from_int(24),
+                ];
+                if let Some(sp) = project(cam, view, pt) {
+                    p.disc(sp, Fixed::from_int(2), Color::rgba(248, 72, 168, 215));
+                }
+            }
+        }
         // 70%–100% Tech Debt overheating / OVERFLOW crimson-magenta glitch sparks around player.
         if sim.debt.pct >= 70 {
             let overflow = sim.debt.pct >= 100;

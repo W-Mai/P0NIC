@@ -1904,3 +1904,58 @@ fn shop_robbery_and_hidden_floor_endings_work() {
     sim.tower.prod_b2_defeated = true;
     assert_eq!(sim.evaluate_ending(), EndingId::DropDbEscape);
 }
+
+#[test]
+fn tainted_blueprint_pm_dismantles_pedestals_and_forges_t4_gear() {
+    use super::shop::OfferKind;
+    use super::tainted::TaintedKind;
+    use super::tower::RunMode;
+
+    let mut sim = Sim::new_with_options(
+        RunConfig {
+            character: CharacterId::Tank,
+            weapon: WeaponId::Missile,
+            danger: 0,
+            seed: 42,
+        },
+        RunMode::Tower,
+        true,
+    );
+    assert_eq!(sim.tainted_kind(), Some(TaintedKind::BlueprintPm));
+    assert_eq!(
+        sim.blueprint_frags, 2,
+        "BlueprintPm starts with 2 Blueprint fragments"
+    );
+    let (px, py) = (sim.player.x, sim.player.y);
+    for p in &mut sim.world_props.pedestals {
+        p.active = false;
+    }
+    // Dismantling one T2+ pedestal yields +2 fragments -> hits 4 -> auto-forges a T4 Middleware/Relic + 12 Shield!
+    sim.player.shield = Fixed::ZERO;
+    let mat_before = sim.player.materials;
+    assert!(sim.spawn_pedestal(
+        OfferKind::Item(ItemId::Overclock, 2),
+        px,
+        py,
+        0,
+        sim.tower.current_room,
+        false,
+        false,
+    ));
+    assert!(sim.interact_nearest_pedestal(false));
+    assert_eq!(sim.blueprint_frags, 0, "4 fragments must consume and forge");
+    assert_eq!(sim.player.materials, mat_before + 25);
+    assert!(
+        sim.player.shield >= Fixed::from_int(12),
+        "forging T4 gear must refill +12 Blue Shield"
+    );
+    let has_t4 = sim
+        .middlewares
+        .iter()
+        .any(|m| m.is_some_and(|mw| mw.tier == 4))
+        || sim.items.iter().any(|it| it.tier == 4);
+    assert!(
+        has_t4,
+        "BlueprintPm forge must grant a guaranteed Tier-4 Middleware or RuleBreaker"
+    );
+}

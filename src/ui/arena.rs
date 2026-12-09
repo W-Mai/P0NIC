@@ -364,6 +364,15 @@ fn vitals(game: model!(Game)) -> Entity {
                     text: ${ i18n::HP }
                 )
                 Text (
+                    visible: ${ game.hud().tainted },
+                    style: CAPTION,
+                    shrink: 0,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Tertiary,
+                    text: ${ i18n::TAINTED_HUD_PILL }
+                )
+                Text (
                     visible: ${ game.hud().clean_arch_ready },
                     style: CAPTION,
                     shrink: 0,
@@ -471,13 +480,23 @@ fn vitals(game: model!(Game)) -> Entity {
                     )
                 }
             }
-            Row (width: Dimension::FULL, align: AlignItems::Center) {
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ format_args!("{} {}", i18n::LEVEL.get(), game.hud().level) },
                     capacity: 24
+                )
+                Text (
+                    visible: ${ game.hud().blueprint_pm },
+                    style: CAPTION,
+                    shrink: 0,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ format_args!("{} {}/4", i18n::BLUEPRINT_FRAGS.get(), game.hud().blueprint_frags) },
+                    capacity: 16
                 )
                 Text (
                     style: LABEL,
