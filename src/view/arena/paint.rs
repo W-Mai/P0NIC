@@ -1,25 +1,44 @@
-//! A small vector painter over `PaintCtx`, shared by the ground and fx views.
-//! Discs are drawn from one static unit-circle path so they stay round at any
-//! size and allocate nothing per frame.
+//! A crisp pixel-stepped arena painter over `PaintCtx`, shared by the ground
+//! and fx views. Circles, rings, ellipses, and splats snap to `StackViewport`'s
+//! 2px voxel pixel grid using strictly non-overlapping axis-aligned spans so
+//! every effect matches the 3D voxel models and runs fast on both software and
+//! web renderers with zero per-frame heap allocation.
 
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
-use mirui::render::path::Path;
-use mirui::render::raster::FillRule;
-use mirui::render::scene::Paint;
 use mirui::render::texture::Texture;
 use mirui::types::Transform;
 use mirui::ui::view::PaintCtx;
-
-/// Radius-one circle, scaled per draw.
-static UNIT_DISC: Path = mirui::path!(
-    "M 1 0 C 1 0.5523 0.5523 1 0 1 C -0.5523 1 -1 0.5523 -1 0 C -1 -0.5523 -0.5523 -1 0 -1 C 0.5523 -1 1 -0.5523 1 0 Z"
-);
 
 /// Longest stroke piece in physical pixels. The stroker normalises a segment
 /// with `dx² + dy²` in Q24.8, which wraps past ~2900 px and can then divide by
 /// a zero length.
 const MAX_STROKE_SPAN: Fixed = Fixed::from_int(1024);
+
+/// Snap an integer coordinate down to the 2px voxel pixel grid.
+#[inline]
+const fn snap2(v: i32) -> i32 {
+    v & !1
+}
+
+/// Snap a positive half-extent to the nearest even pixel (`>= min_px`).
+#[inline]
+fn snap2_extent(v: Fixed, min_px: i32) -> i32 {
+    ((v.to_int() + 1) & !1).max(min_px)
+}
+
+/// Integer circle half-width at vertical offset `ym` for ellipse radii `(hx, hy)`,
+/// snapped to the 2px voxel grid.
+#[inline]
+fn ellipse_span_hw(hx: i32, hy: i32, ym: i32) -> i32 {
+    if ym >= hy || hy <= 0 || hx <= 0 {
+        return 0;
+    }
+    let hy2 = (hy as u128) * (hy as u128);
+    let rem = hy2.saturating_sub((ym as u128) * (ym as u128));
+    let hw = ((rem * (hx as u128) * (hx as u128)) / hy2).isqrt() as i32;
+    ((hw + 1) & !1).min(hx)
+}
 
 pub struct ArenaPainter<'paint, 'frame> {
     paint: &'paint mut PaintCtx<'frame>,
@@ -152,32 +171,105 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         });
     }
 
-    /// Filled ellipse centred at `center` with radii `rx`, `ry`. The colour's
-    /// own alpha is what makes it translucent: the rasterizer multiplies it
-    /// with `opa`, so forcing the paint opaque here would turn every glow,
-    /// shadow and ring into a flat sticker.
+    /// Crisp 2px-stepped pixel-art filled ellipse centred at `center` with
+    /// radii `rx`, `ry`. Strictly non-overlapping horizontal pixel bands keep
+    /// translucent glows completely free of double-alpha seams while locking
+    /// every silhouette to `StackViewport`'s 2px voxel grid.
     pub fn ellipse(&mut self, center: Point, rx: Fixed, ry: Fixed, color: Color) {
-        if rx <= Fixed::ZERO || ry <= Fixed::ZERO {
+        if rx <= Fixed::ZERO || ry <= Fixed::ZERO || color.a == 0 {
             return;
         }
-        let local = Transform::translate(center.x, center.y).compose(&Transform::scale(rx, ry));
-        self.paint.draw(&DrawCommand::FillPath {
-            path: &UNIT_DISC,
-            transform: self.transform.compose(&local),
-            paint: &Paint::Color(color.into()),
-            opa: 255,
-            fill_rule: FillRule::NonZero,
-        });
+        let cx = snap2(center.x.to_int());
+        let cy = snap2(center.y.to_int());
+        if rx < Fixed::from_int(2) && ry < Fixed::from_int(2) {
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(cx),
+                    Fixed::from_int(cy),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            return;
+        }
+        let hx = snap2_extent(rx, 2);
+        let hy = snap2_extent(ry, 2);
+        if hy <= 2 {
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(cx - hx),
+                    Fixed::from_int(cy - hy),
+                    Fixed::from_int(hx * 2),
+                    Fixed::from_int(hy * 2),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            return;
+        }
+        let step_y = if hy <= 16 {
+            2
+        } else if hy <= 40 {
+            4
+        } else if hy <= 88 {
+            6
+        } else {
+            8
+        };
+        let mut y_lo = 0i32;
+        while y_lo < hy {
+            let y_hi = (y_lo + step_y).min(hy);
+            let ym = (y_lo + y_hi) / 2;
+            let hw = ellipse_span_hw(hx, hy, ym).max(if y_lo == 0 { 2 } else { 0 });
+            if hw >= 2 {
+                let band_h = y_hi - y_lo;
+                if y_lo == 0 {
+                    // Combine center upper+lower bands into one seamless strip.
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw),
+                            Fixed::from_int(cy - y_hi),
+                            Fixed::from_int(hw * 2),
+                            Fixed::from_int(band_h * 2),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                } else {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw),
+                            Fixed::from_int(cy - y_hi),
+                            Fixed::from_int(hw * 2),
+                            Fixed::from_int(band_h),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw),
+                            Fixed::from_int(cy + y_lo),
+                            Fixed::from_int(hw * 2),
+                            Fixed::from_int(band_h),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            y_lo = y_hi;
+        }
     }
 
     pub fn disc(&mut self, center: Point, radius: Fixed, color: Color) {
         self.ellipse(center, radius, radius, color);
     }
 
-    /// Layered ground stain: three concentric translucent fills plus offset
-    /// blobs and radial streaks, so the silhouette stays soft and irregular
-    /// instead of a hard rounded slab. Fill squares alpha, so these alphas
-    /// compound to at most ~31% darkening at the core; `life` shrinks and fades.
+    /// Crisp 2px pixel-art ground splat: a stepped pixel core surrounded by
+    /// detached 4x4/6x4 pixel chunks and 2x2 droplets (no smooth rounded blobs).
     pub fn stain(
         &mut self,
         center: Point,
@@ -187,104 +279,211 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         life: Fixed,
         seed: u32,
     ) {
-        let s = Fixed::from_ratio(55, 100) + life * Fixed::from_ratio(45, 100);
-        for (rf, af) in [(100i32, 40i32), (72, 80), (45, 120)] {
-            let fx = rx * s * Fixed::from_int(rf) / 100;
-            let fy = ry * s * Fixed::from_int(rf) / 100;
-            self.fill(
-                Rect::new(center.x - fx, center.y - fy, fx * 2, fy * 2),
-                Color {
-                    a: (Fixed::from_int(af) * life).to_int().clamp(0, 255) as u8,
-                    ..color
-                },
-                fy,
-            );
+        if rx <= Fixed::ZERO || ry <= Fixed::ZERO || life <= Fixed::ZERO {
+            return;
         }
+        let s = Fixed::from_ratio(55, 100) + life * Fixed::from_ratio(45, 100);
+        let a_outer = (Fixed::from_int(76) * life).to_int().clamp(0, 255) as u8;
+        let a_core = (Fixed::from_int(138) * life).to_int().clamp(0, 255) as u8;
+        self.ellipse(
+            center,
+            rx * s * Fixed::from_ratio(86, 100),
+            ry * s * Fixed::from_ratio(86, 100),
+            Color {
+                a: a_outer,
+                ..color
+            },
+        );
+        self.ellipse(
+            center,
+            rx * s * Fixed::from_ratio(48, 100),
+            ry * s * Fixed::from_ratio(48, 100),
+            Color { a: a_core, ..color },
+        );
+        let a_drop = (Fixed::from_int(115) * life).to_int().clamp(0, 255) as u8;
+        let drop_col = Color { a: a_drop, ..color };
         for k in 0..4u32 {
             let ang = Fixed::from_int(((seed >> (k * 4)) % 360) as i32 + k as i32 * 90);
-            let d = Fixed::from_int(55 + ((seed >> (k * 3)) % 35) as i32) / 100;
-            let bx = center.x + Fixed::cos_deg(ang) * rx * s * d;
-            let by = center.y + Fixed::sin_deg(ang) * ry * s * d;
-            let br = rx * s * Fixed::from_ratio(3, 10);
-            let bh = br * Fixed::from_ratio(1, 2);
+            let d = Fixed::from_int(62 + ((seed >> (k * 3)) % 38) as i32) / 100;
+            let bx = snap2((center.x + Fixed::cos_deg(ang) * rx * s * d).to_int());
+            let by = snap2((center.y + Fixed::sin_deg(ang) * ry * s * d).to_int());
+            let bw = if (k & 1) == 0 { 6 } else { 4 };
+            let bh = 4;
             self.fill(
-                Rect::new(bx - br, by - bh, br * 2, bh * 2),
-                Color {
-                    a: (Fixed::from_int(50) * life).to_int().clamp(0, 255) as u8,
-                    ..color
-                },
-                bh,
+                Rect::new(
+                    Fixed::from_int(bx - bw / 2),
+                    Fixed::from_int(by - bh / 2),
+                    Fixed::from_int(bw),
+                    Fixed::from_int(bh),
+                ),
+                drop_col,
+                Fixed::ZERO,
             );
         }
         for k in 0..3u32 {
             let ang = Fixed::from_int(((seed >> (k * 5 + 2)) % 360) as i32);
-            let (sn, cs) = (Fixed::sin_deg(ang), Fixed::cos_deg(ang));
-            self.line(
-                Point::new(
-                    center.x + cs * rx * s * Fixed::from_ratio(5, 10),
-                    center.y + sn * ry * s * Fixed::from_ratio(5, 10),
+            let bx = snap2(
+                (center.x + Fixed::cos_deg(ang) * rx * s * Fixed::from_ratio(108, 100)).to_int(),
+            );
+            let by = snap2(
+                (center.y + Fixed::sin_deg(ang) * ry * s * Fixed::from_ratio(108, 100)).to_int(),
+            );
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(bx),
+                    Fixed::from_int(by),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
                 ),
-                Point::new(
-                    center.x + cs * rx * s * Fixed::from_ratio(95, 100),
-                    center.y + sn * ry * s * Fixed::from_ratio(95, 100),
-                ),
-                Color {
-                    a: (Fixed::from_int(45) * life).to_int().clamp(0, 255) as u8,
-                    ..color
-                },
-                Fixed::from_int(2),
+                drop_col,
+                Fixed::ZERO,
             );
         }
     }
 
-    /// A shock ring drawn as a soft band: three concentric strokes with an
-    /// alpha gradient, so it reads as a wave instead of a hairline sketch.
+    /// Crisp 2px pixel-stepped ring with a subtle outer retro neon pixel rim
+    /// (replaces 3 overlapping smooth anti-aliased vector arcs).
     pub fn soft_ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
-        self.ring(
-            center,
-            radius,
-            Color {
-                a: color.a / 3,
-                ..color
-            },
-            width,
-        );
-        self.ring(
-            center,
-            radius * Fixed::from_ratio(94, 100),
-            Color {
-                a: (u16::from(color.a) * 2 / 3) as u8,
-                ..color
-            },
-            width,
-        );
-        self.ring(
-            center,
-            radius * Fixed::from_ratio(88, 100),
-            color,
-            width * Fixed::from_ratio(2, 3),
-        );
-    }
-
-    /// Stroked circle outline (shockwave rings, hazard telegraphs).
-    ///
-    /// A native arc, not a unit disc scaled by the radius: the web canvas
-    /// applies the widget transform to the stroke width as well, so a scaled
-    /// path would come out as a ring hundreds of pixels thick there.
-    pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
-        if radius <= Fixed::ZERO {
+        if radius <= Fixed::ZERO || color.a == 0 {
             return;
         }
-        self.paint.draw(&DrawCommand::Arc {
+        let halo = Color {
+            a: color.a / 3,
+            ..color
+        };
+        self.ring(
             center,
-            transform: self.transform,
-            radius,
-            start_angle: Fixed::ZERO,
-            end_angle: Fixed::from_int(360),
-            color,
-            width,
-            opa: 255,
-        });
+            radius + Fixed::from_int(2),
+            halo,
+            Fixed::from_int(2),
+        );
+        self.ring(center, radius, color, width);
+    }
+
+    /// Crisp 2px pixel-stepped circular ring outline built from strictly
+    /// non-overlapping horizontal pixel spans (zero AA vector arcs, zero
+    /// double-alpha corner seams).
+    pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
+        if radius <= Fixed::ZERO || color.a == 0 {
+            return;
+        }
+        let cx = snap2(center.x.to_int());
+        let cy = snap2(center.y.to_int());
+        let r_out = snap2_extent(radius, 4);
+        let t = snap2_extent(width, 2).min(r_out);
+        let r_in = (r_out - t).max(0);
+        let step_y = if r_out <= 24 {
+            2
+        } else if r_out <= 72 {
+            4
+        } else {
+            6
+        };
+        let mut y_lo = 0i32;
+        while y_lo < r_out {
+            let y_hi = (y_lo + step_y).min(r_out);
+            let ym = (y_lo + y_hi) / 2;
+            let hw_out = ellipse_span_hw(r_out, r_out, ym).max(2);
+            let hw_next = if y_hi < r_out {
+                let ym_next = (y_hi + (y_hi + step_y).min(r_out)) / 2;
+                ellipse_span_hw(r_out, r_out, ym_next)
+            } else {
+                0
+            };
+            let mut hw_in = ellipse_span_hw(r_in, r_in, ym);
+            // Bridge cleanly to the next scanline's outer span so shallow top/bottom
+            // curves stay 100% continuous with zero dotted gaps!
+            let bridge_w = (hw_out - hw_next).max(t);
+            if hw_in > 0 {
+                hw_in = hw_in.min((hw_out - bridge_w).max(0));
+            }
+            let band_h = y_hi - y_lo;
+            if hw_in <= 0 {
+                // Solid top & bottom pixel cap bars.
+                if y_lo == 0 {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw_out),
+                            Fixed::from_int(cy - y_hi),
+                            Fixed::from_int(hw_out * 2),
+                            Fixed::from_int(band_h * 2),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                } else {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw_out),
+                            Fixed::from_int(cy - y_hi),
+                            Fixed::from_int(hw_out * 2),
+                            Fixed::from_int(band_h),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw_out),
+                            Fixed::from_int(cy + y_lo),
+                            Fixed::from_int(hw_out * 2),
+                            Fixed::from_int(band_h),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                }
+            } else {
+                // Left & right strictly disjoint pixel ring walls.
+                let side_w = (hw_out - hw_in).max(bridge_w).min(hw_out);
+                if y_lo == 0 {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx - hw_out),
+                            Fixed::from_int(cy - y_hi),
+                            Fixed::from_int(side_w),
+                            Fixed::from_int(band_h * 2),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(cx + hw_out - side_w),
+                            Fixed::from_int(cy - y_hi),
+                            Fixed::from_int(side_w),
+                            Fixed::from_int(band_h * 2),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                } else {
+                    for &sy in &[cy - y_hi, cy + y_lo] {
+                        self.fill(
+                            Rect::new(
+                                Fixed::from_int(cx - hw_out),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(side_w),
+                                Fixed::from_int(band_h),
+                            ),
+                            color,
+                            Fixed::ZERO,
+                        );
+                        self.fill(
+                            Rect::new(
+                                Fixed::from_int(cx + hw_out - side_w),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(side_w),
+                                Fixed::from_int(band_h),
+                            ),
+                            color,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+            y_lo = y_hi;
+        }
     }
 
     pub fn arc(

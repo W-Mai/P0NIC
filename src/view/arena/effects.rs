@@ -840,7 +840,13 @@ fn boss_arena_fx(
                 p.fill(
                     Rect::new(c.x - r, c.y - r, r * 2, r * 2),
                     Color::rgba(248, 224, 96, 215),
-                    Fixed::from_int(3),
+                    Fixed::ZERO,
+                );
+                p.border(
+                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
+                    Color::rgba(92, 72, 22, 220),
+                    Fixed::from_int(2),
+                    Fixed::ZERO,
                 );
             }
             BossNodeKind::GoldStickyNote => {
@@ -853,7 +859,13 @@ fn boss_arena_fx(
                 p.fill(
                     Rect::new(c.x - r, c.y - r, r * 2, r * 2),
                     Color::rgba(255, 196, 48, 245),
-                    Fixed::from_int(4),
+                    Fixed::ZERO,
+                );
+                p.border(
+                    Rect::new(c.x - r, c.y - r, r * 2, r * 2),
+                    Color::rgba(255, 248, 192, 235),
+                    Fixed::from_int(2),
+                    Fixed::ZERO,
                 );
             }
             BossNodeKind::BugEgg => {
@@ -896,7 +908,7 @@ fn boss_arena_fx(
                             r * 2,
                         ),
                         col,
-                        Fixed::from_int(3),
+                        Fixed::ZERO,
                     );
                     if !repaired {
                         let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
@@ -1006,7 +1018,7 @@ fn boss_arena_fx(
                             Fixed::from_int(4),
                         ),
                         Color::rgba(10, 18, 16, 220),
-                        Fixed::ONE,
+                        Fixed::ZERO,
                     );
                     p.fill(
                         Rect::new(
@@ -1016,7 +1028,7 @@ fn boss_arena_fx(
                             Fixed::from_int(4),
                         ),
                         Color::rgba(56, 248, 162, 245),
-                        Fixed::ONE,
+                        Fixed::ZERO,
                     );
                 }
             }
@@ -1136,6 +1148,36 @@ fn boss_arena_fx(
                 Color::rgba(248, 52, 92, 230),
                 Fixed::from_int(3),
             );
+            // Wall-breach crimson shock & pixel dust bursts during the Collector's entrance!
+            if e.anim < Fixed::from_ratio(14, 10) {
+                let burst_r = r * (Fixed::ONE + e.anim * Fixed::from_ratio(16, 10));
+                let ba = ((Fixed::from_ratio(14, 10) - e.anim) * 170)
+                    .to_int()
+                    .clamp(0, 240) as u8;
+                p.ring(
+                    c,
+                    burst_r,
+                    Color::rgba(255, 72, 108, ba),
+                    Fixed::from_int(4),
+                );
+                let cx = c.x.to_int() & !1;
+                let cy = c.y.to_int() & !1;
+                let br = burst_r.to_int() & !1;
+                for k in 0..4i32 {
+                    let dx = if (k & 1) == 0 { -br } else { br - 8 };
+                    let dy = if k < 2 { -br / 2 } else { br / 2 - 4 };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(cx + dx),
+                            Fixed::from_int(cy + dy),
+                            Fixed::from_int(8),
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(255, 198, 72, ba),
+                        Fixed::ZERO,
+                    );
+                }
+            }
         } else if e.boss_role == BossRole::MergeIncoming {
             p.soft_ring(
                 c,
@@ -1157,8 +1199,8 @@ fn boss_arena_fx(
                 Fixed::from_int(2),
             );
         } else if e.boss_role == BossRole::Undefined404 {
-            // Horizontal chromatic red/cyan pixel-tear scanline slices + dispersion rings!
-            let jx = Fixed::from_int(((e.anim * 18).to_int() % 11) - 5);
+            // Horizontal chromatic red/cyan pixel-tear scanline slices + stepped RGB dispersion rings!
+            let jx = Fixed::from_int((((e.anim * 18).to_int() % 11) - 5) & !1);
             p.soft_ring(
                 Point::new(c.x - jx, c.y),
                 r * Fixed::from_ratio(13, 10),
@@ -1172,17 +1214,26 @@ fn boss_arena_fx(
                 Fixed::from_int(3),
             );
             let tick = (e.anim * 24).to_int();
-            for band in 0..4i32 {
-                let shift = Fixed::from_int((((tick + band * 7) % 15) - 7) * 2);
-                let by = c.y - r + Fixed::from_int(band * 11);
-                let bw = r * Fixed::from_ratio(14, 10);
+            let cx = c.x.to_int() & !1;
+            let cy = c.y.to_int() & !1;
+            let r_px = (r.to_int() & !1).max(12);
+            for band in 0..6i32 {
+                let shift = ((((tick + band * 7) % 15) - 7) * 2) & !1;
+                let by = (cy - r_px - 10 + band * ((r_px * 2 / 5).max(6))) & !1;
+                let bw = (((r_px * (12 + (band % 3) * 3)) / 10) & !1).max(16);
+                let col = match band % 3 {
+                    0 => Color::rgba(64, 244, 255, 168),
+                    1 => Color::rgba(248, 58, 168, 168),
+                    _ => Color::rgba(255, 255, 255, 128),
+                };
                 p.fill(
-                    Rect::new(c.x - bw / 2 + shift, by, bw, Fixed::from_int(3)),
-                    if band % 2 == 0 {
-                        Color::rgba(64, 244, 255, 138)
-                    } else {
-                        Color::rgba(248, 58, 168, 138)
-                    },
+                    Rect::new(
+                        Fixed::from_int(cx - bw / 2 + shift),
+                        Fixed::from_int(by),
+                        Fixed::from_int(bw),
+                        Fixed::from_int(4),
+                    ),
+                    col,
                     Fixed::ZERO,
                 );
             }
@@ -1341,7 +1392,7 @@ fn boss_arena_fx(
                         sr * 2,
                     ),
                     Color::rgba(92, 238, 148, 245),
-                    Fixed::from_int(3),
+                    Fixed::ZERO,
                 );
             } else {
                 p.disc(sc, ring_r, Color::rgba(255, 118, 42, 48));
@@ -1354,7 +1405,7 @@ fn boss_arena_fx(
                         sr * 2,
                     ),
                     Color::rgba(255, 112, 48, 248),
-                    Fixed::from_int(3),
+                    Fixed::ZERO,
                 );
                 let prog = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
                 p.soft_ring(
