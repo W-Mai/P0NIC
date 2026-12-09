@@ -51,6 +51,7 @@ fn intro_slows_time_and_shields_the_player() {
     let mut app = App::headless(400, 225);
     let game = install(&mut app);
     app.add_system(sim_input_system::system());
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.confirm();
     game.confirm();
@@ -90,6 +91,7 @@ fn skip_jumps_to_the_return_and_restores_time() {
     let mut app = App::headless(400, 225);
     let game = install(&mut app);
     app.add_system(sim_input_system::system());
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.confirm();
     game.confirm();

@@ -17,8 +17,11 @@ use p0nic::data::ItemId;
 use p0nic::gamepad::{GamepadDriver, GamepadSnapshot, btn};
 use p0nic::input::{InputMode, NavDir, UiAction};
 use p0nic::install;
-use p0nic::model::Screen;
-use p0nic::sim::{Offer, OfferKind, Phase};
+use p0nic::model::{
+    Screen, TITLE_FOCUS_ACH, TITLE_FOCUS_CODEX, TITLE_FOCUS_MODE, TITLE_FOCUS_QUICK,
+    TITLE_FOCUS_RECORDS, TITLE_FOCUS_SETTINGS, TITLE_FOCUS_START,
+};
+use p0nic::sim::{Offer, OfferKind, Phase, RunMode};
 use p0nic::touch::{TouchPhase, TouchSample, apply_sample};
 use p0nic::ui::settings::settings_ui;
 
@@ -206,15 +209,67 @@ fn enter_always_triggers_primary_button_on_title_and_results() {
     mock::advance_ms(33);
     app.tick();
 
-    // Title: move focus to Codex (1), Enter still starts the game instead of opening Codex.
+    // Fresh Title starts focused on Play (TITLE_FOCUS_START) in Tower mode.
+    assert_eq!(game.focus_index(), TITLE_FOCUS_START);
+    assert_eq!(game.selected_mode(), RunMode::Tower);
+
+    // ArrowUp steps to Mode Selector (TITLE_FOCUS_MODE); Right/Left toggles Classic/Tower.
+    press(&mut app, PhysicalKey::ArrowUp);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_MODE);
+    press(&mut app, PhysicalKey::ArrowRight);
+    assert_eq!(game.selected_mode(), RunMode::Classic);
+    press(&mut app, PhysicalKey::ArrowLeft);
+    assert_eq!(game.selected_mode(), RunMode::Tower);
+
+    // ArrowDown walks the unified vertical menu spine: Start -> Records -> Codex -> Ach -> Settings.
     press(&mut app, PhysicalKey::ArrowDown);
-    assert_eq!(game.focus_index(), 1);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_START);
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_RECORDS);
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_CODEX);
     press(&mut app, PhysicalKey::Enter);
-    assert_eq!(game.screen(), Screen::CharSelect);
+    assert!(
+        p0nic::ui::codex::meta_ui().get().open && !p0nic::ui::codex::meta_ui().get().records,
+        "Enter on focused Codex row opens Codex cleanly"
+    );
+    press(&mut app, PhysicalKey::Escape);
     assert!(!p0nic::ui::codex::meta_ui().get().open);
 
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_ACH);
+    press(&mut app, PhysicalKey::ArrowDown);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_SETTINGS);
+
+    // Press R to open dedicated Career & Records overlay, Esc closes it.
+    press(&mut app, PhysicalKey::KeyR);
+    assert!(
+        p0nic::ui::codex::meta_ui().get().open && p0nic::ui::codex::meta_ui().get().records,
+        "R opens Career & Records overlay"
+    );
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!p0nic::ui::codex::meta_ui().get().open);
+
+    // Splash screen plays and skips cleanly to Title on Space/Enter.
+    game.enter_splash();
+    assert_eq!(game.screen(), Screen::Splash);
+    press(&mut app, PhysicalKey::Space);
+    assert_eq!(game.screen(), Screen::Title);
+
+    // Returning save promotes Quick Deploy (TITLE_FOCUS_QUICK) and launches directly into Arena.
+    game.update(|g| {
+        g.sim.meta.runs = 3;
+        g.focus_index = g.default_title_focus();
+    });
+    assert_eq!(game.focus_index(), TITLE_FOCUS_QUICK);
+    press(&mut app, PhysicalKey::Enter);
+    assert_eq!(
+        game.screen(),
+        Screen::Arena,
+        "Enter on Quick Deploy jumps directly into combat with remembered loadout"
+    );
+
     // Results: move focus to Back-to-Title (1), Enter still restarts instead of returning to Title.
-    game.start_run();
     game.update(|g| {
         g.screen = Screen::Results;
         g.focus_index = 0;

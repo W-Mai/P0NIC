@@ -49,6 +49,7 @@ fn results_show_the_dressed_hero_and_what_the_run_collected() {
     ));
     let game = install(&mut app);
     game.select_weapon(WeaponId::Missile);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.confirm();
     game.confirm();
     game.confirm();

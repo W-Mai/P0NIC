@@ -336,24 +336,39 @@ fn meta_codec_v4_roundtrips_and_decodes_legacy_v3_bytes() {
     };
     meta.record_item(ItemId::LifeStone, 4);
 
-    // 1. Exact v5 roundtrip (including tainted_unlocked bitmask).
+    // 1. Exact v6 roundtrip (including tainted_unlocked bitmask & Quick Deploy loadout).
     meta.unlock_tainted(CharacterId::Allrounder);
     meta.unlock_tainted(CharacterId::Mage);
-    let v5 = meta.encode();
-    assert_eq!(v5[0], 5);
-    let dec_v5 = MetaState::decode(&v5).expect("decode v5");
-    assert_eq!(dec_v5, meta);
-    assert!(dec_v5.has_tainted(CharacterId::Allrounder));
-    assert!(dec_v5.has_tainted(CharacterId::Mage));
+    meta.last_mode = 2;
+    meta.last_character = CharacterId::Mage as u8;
+    meta.last_weapon = 3;
+    meta.last_danger = 2;
+    meta.last_tainted = true;
+    let v6 = meta.encode();
+    assert_eq!(v6[0], 6);
+    let dec_v6 = MetaState::decode(&v6).expect("decode v6");
+    assert_eq!(dec_v6, meta);
+    assert!(dec_v6.has_tainted(CharacterId::Allrounder));
+    assert!(dec_v6.has_tainted(CharacterId::Mage));
+    assert_eq!(dec_v6.last_mode, 2);
+    assert!(dec_v6.last_tainted);
 
-    // 2. Synthesize a legacy v4 blob by switching version byte to 4 and stripping the 4 trailing v5 bytes.
+    // 2. Synthesize a legacy v5 blob by switching version byte to 5 and stripping the 5 trailing v6 bytes.
+    let mut v5 = v6[..v6.len() - 5].to_vec();
+    v5[0] = 5;
+    let dec_v5 = MetaState::decode(&v5).expect("decode v5");
+    assert!(dec_v5.has_tainted(CharacterId::Mage));
+    assert_eq!(dec_v5.last_mode, 0);
+    assert!(!dec_v5.last_tainted);
+
+    // 3. Synthesize a legacy v4 blob by switching version byte to 4 and stripping the 4 trailing v5 bytes.
     let mut v4 = v5[..v5.len() - 4].to_vec();
     v4[0] = 4;
     let dec_v4 = MetaState::decode(&v4).expect("decode v4");
     assert_eq!(dec_v4.tower_best_floor, 4);
     assert_eq!(dec_v4.tainted_unlocked, 0);
 
-    // 3. Synthesize a legacy v3 blob by switching version byte to 3 and stripping the 15 trailing v4+v5 bytes.
+    // 4. Synthesize a legacy v3 blob by switching version byte to 3 and stripping the 15 trailing v4+v5 bytes.
     let mut v3 = v5[..v5.len() - 15].to_vec();
     v3[0] = 3;
     let dec_v3 = MetaState::decode(&v3).expect("decode v3");

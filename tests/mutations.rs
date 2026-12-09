@@ -172,6 +172,7 @@ fn the_fold_never_allocates() {
 }
 
 fn enter_arena(game: &GameHandle) {
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.confirm();
     game.confirm();
     game.confirm();

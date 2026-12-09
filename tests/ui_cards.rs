@@ -165,6 +165,7 @@ fn the_boss_plate_borrows_a_stage_only_while_it_shows() {
         flush as fn(&[u8], PhysicalRect),
     ));
     let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.confirm();
     game.confirm();

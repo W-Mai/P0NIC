@@ -18,9 +18,12 @@ fn degrees(angle: Fixed) -> i32 {
 /// A finished run on the results screen, with the pointer parked at
 /// `(to_x, to_y)` and the turn left to settle.
 fn settled_facing(to_x: i32, to_y: i32) -> i32 {
+    let _clock = mock::install();
+    mock::set_ms(0);
     let mut app = App::headless(1280, 720);
     let game: GameHandle = install(&mut app);
     game.select_weapon(WeaponId::Missile);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.confirm();
     game.confirm();
     game.confirm();

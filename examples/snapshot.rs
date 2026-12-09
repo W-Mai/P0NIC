@@ -105,7 +105,103 @@ fn main() {
     game.set_lang(lang);
 
     match scene.as_str() {
-        "title" => {}
+        "title" => {
+            // Advance slightly so entrance stagger settles cleanly for inspection.
+            for _ in 0..24 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "title_classic" => {
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            for _ in 0..24 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "title_returning" => {
+            game.update(|g| {
+                g.sim.meta.runs = 14;
+                g.sim.meta.wins = 4;
+                g.sim.meta.best_wave = 20;
+                g.sim.meta.tower_best_floor = 7;
+                g.sim
+                    .meta
+                    .record_ending(p0nic::sim::EndingId::HostileTakeover);
+                g.sim.meta.record_ending(p0nic::sim::EndingId::DropDbEscape);
+                g.sim.meta.tainted_unlocked = 0b101101;
+                for (i, ch) in p0nic::data::CharacterId::ALL.iter().enumerate() {
+                    g.sim.meta.char_runs[i] = (i as u16 + 1) * 2;
+                    g.sim.meta.char_wins[i] = i as u16 % 3;
+                    g.sim.meta.char_best[i] = (6 + (i as u16 * 3) % 15).min(20);
+                    g.save
+                        .record_run(*ch, u32::from(g.sim.meta.char_best[i]), 320, i % 4 == 0);
+                }
+                for id in p0nic::data::ItemId::ALL.iter().take(48) {
+                    g.sim.meta.record_item(*id, 2);
+                }
+                for id in p0nic::data::WeaponId::ALL.iter().take(18) {
+                    g.sim.meta.record_weapon(*id, 2);
+                }
+                g.sim.meta.ach[0] = 0b1101_0111_0011;
+                g.sim.meta.last_mode = 2;
+                g.sim.meta.last_character = p0nic::data::CharacterId::Mage as u8;
+                g.sim.meta.last_weapon =
+                    p0nic::data::CharacterId::Mage.def().start_weapons[0] as u8;
+                g.sim.meta.last_danger = 2;
+                let encoded = g.sim.meta.encode();
+                g.save.update(|s| s.meta_bytes = encoded);
+                g.selected_mode = p0nic::sim::RunMode::Tower;
+                g.selected_character = p0nic::data::CharacterId::Mage;
+                g.selected_weapon = g.selected_character.def().start_weapons[0];
+                g.danger = 2;
+                g.focus_index = g.default_title_focus();
+            });
+            // Advance past 1.6s so entrance settles and an ambient stage speech bubble pops up.
+            for _ in 0..56 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "records" => {
+            game.update(|g| {
+                g.sim.meta.runs = 18;
+                g.sim.meta.wins = 5;
+                g.sim.meta.best_wave = 20;
+                g.sim.meta.tower_best_floor = 7;
+                g.sim
+                    .meta
+                    .record_ending(p0nic::sim::EndingId::HostileTakeover);
+                g.sim.meta.record_ending(p0nic::sim::EndingId::DropDbEscape);
+                g.sim.meta.tainted_unlocked = 0b101101;
+                for (i, ch) in p0nic::data::CharacterId::ALL.iter().enumerate() {
+                    g.sim.meta.char_runs[i] = (i as u16 + 1) * 2;
+                    g.sim.meta.char_wins[i] = i as u16 % 3;
+                    g.sim.meta.char_best[i] = (6 + (i as u16 * 3) % 15).min(20);
+                    g.save
+                        .record_run(*ch, u32::from(g.sim.meta.char_best[i]), 320, i % 4 == 0);
+                }
+            });
+            p0nic::ui::codex::meta_ui().update(|s| s.show_records());
+            for _ in 0..6 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "splash_spin" | "splash_blink" | "splash_final" => {
+            let target_ms: u64 = match scene.as_str() {
+                "splash_spin" => 1_040,
+                "splash_blink" => 1_570,
+                _ => 2_820,
+            };
+            game.enter_splash();
+            app.tick();
+            let steps = (target_ms / 16).max(1);
+            for _ in 0..steps {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "charselect" => game.confirm(),
         "weaponselect" => {
             game.confirm();

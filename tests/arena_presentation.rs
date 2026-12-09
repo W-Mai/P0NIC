@@ -14,6 +14,7 @@ use p0nic::view::arena::camera::{self, project};
 use p0nic::view::arena::ground::ArenaGround;
 
 fn enter_arena(game: &GameHandle) {
+    game.set_mode(sim::RunMode::Classic);
     game.confirm();
     game.confirm();
     game.confirm();

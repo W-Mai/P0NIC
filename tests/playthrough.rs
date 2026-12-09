@@ -12,7 +12,7 @@ use mirui::types::Fixed;
 use p0nic::data::{CharacterId, WeaponId};
 use p0nic::install;
 use p0nic::model::{Autoplay, DEFAULT_RUN_SEED, GameHandle, Screen};
-use p0nic::sim::Phase;
+use p0nic::sim::{Phase, RunMode};
 
 const STEP_MS: u64 = 33;
 const DIGITS: [PhysicalKey; 4] = [
@@ -82,6 +82,8 @@ fn full_flow_title_to_restart() {
     app.add_system(sim_input_system::system());
     app.tick();
     assert_eq!(game.screen(), Screen::Title);
+    // Classic 20-wave flow test: switch explicitly from default Tower mode.
+    game.set_mode(RunMode::Classic);
 
     // Title -> CharSelect; the digit keys move the selection.
     press(&mut app, PhysicalKey::Enter);
@@ -211,6 +213,8 @@ fn abandon_from_pause_reaches_results() {
     assert!(!game.summary().unwrap().victory);
     game.back_to_title();
     assert_eq!(game.screen(), Screen::Title);
+    // Classic 20-wave flow test: switch explicitly from default Tower mode.
+    game.set_mode(RunMode::Classic);
 }
 
 /// Model-level full run: `tick` is called on the handle without the frame
@@ -224,6 +228,7 @@ fn autoplay_run_reaches_the_results_screen() {
     mock::set_ms(0);
     let mut app = App::headless(64, 36);
     let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.set_run_seed(DEFAULT_RUN_SEED);
     game.start_run();
@@ -290,6 +295,7 @@ fn autoplay_completes_a_full_run() {
         mock::set_ms(0);
         let mut app = App::headless(400, 225);
         let game = install(&mut app);
+        game.set_mode(RunMode::Classic);
         app.add_system(sim_input_system::system());
         app.tick();
         press(&mut app, PhysicalKey::Enter);

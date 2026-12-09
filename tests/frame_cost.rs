@@ -22,6 +22,7 @@ fn measure(scale: u16, third_person: bool) -> std::time::Duration {
         flush,
     ));
     let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.start_run();
     game.set_autoplay(Autoplay::All);
@@ -80,6 +81,7 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
         flush,
     ));
     let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.start_run();
     game.set_autoplay(Autoplay::Off);

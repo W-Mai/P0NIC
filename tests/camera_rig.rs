@@ -255,6 +255,7 @@ fn camera_turns_toward_the_biggest_cluster() {
     mock::set_ms(0);
     let mut app = App::headless(640, 360);
     let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.start_run();
     game.set_autoplay(Autoplay::Off);
@@ -296,6 +297,7 @@ fn third_person_steering_is_camera_relative() {
     mock::set_ms(0);
     let mut app = App::headless(640, 360);
     let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
     game.select_weapon(WeaponId::Missile);
     game.start_run();
     game.set_autoplay(Autoplay::Off);
