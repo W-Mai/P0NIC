@@ -2412,6 +2412,7 @@ fn transform_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.transform_banner_tag().is_some()
+                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. })
                 && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS }
         ) [IgnoreHitTest] {
             Column (
@@ -2487,6 +2488,7 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.clean_arch_banner_ms() > 0
+                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. })
                 && game.clock_ms().saturating_sub(game.clean_arch_banner_ms()) < CLEAN_ARCH_BANNER_MS
                 && !(game.transform_banner_tag().is_some()
                     && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS) }

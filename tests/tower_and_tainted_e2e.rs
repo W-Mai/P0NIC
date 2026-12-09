@@ -104,6 +104,7 @@ fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
         }
         // Keep test harness alive during topology/anti-softlock endurance sweep
         // (separate mortal balance test below verifies fair survival without heals).
+        sim.player.max_hp = sim.player.max_hp.max(Fixed::from_int(120));
         sim.player.hp = sim.player.max_hp;
         if sim.player.shield < sim.player.max_shield * Fixed::HALF {
             sim.player.shield = sim.player.max_shield;
@@ -328,6 +329,14 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
         let (bx6, by6) = sim.tower.rooms[6].center_world();
         walk_and_fight_to(&mut sim, bx6, by6, 6400, "404 Undefined Boss");
         assert!(sim.tower.void_404_defeated);
+
+        // Also test B2 Core Prod Database (floor 7) end-to-end with LegacyMonolith!
+        sim.enter_tower_floor(7, 0);
+        let (cx7, cy7) = sim.tower.rooms[5].center_world();
+        walk_and_fight_to(&mut sim, cx7, cy7, 2800, "B2 Cubicles");
+        let (bx7, by7) = sim.tower.rooms[6].center_world();
+        walk_and_fight_to(&mut sim, bx7, by7, 6400, "B2 LegacyMonolith Boss");
+        assert!(sim.tower.prod_b2_defeated);
         assert!(sim.take_tower_elevator(false));
         assert_eq!(sim.phase, Phase::Victory);
     }

@@ -1750,7 +1750,9 @@ impl Sim {
             self.boss_arena.defeated_mask |= 1u16 << bit;
         }
         // Classic Clean Architecture flawless Boss kill reward (Tower uses Angel Pantry pedestals in `on_tower_boss_cleared`).
+        // Killing DebtCollector only happens at 100% Tech Debt OVERFLOW (which then wipes debt to 0%), so it never qualifies as Clean Architecture!
         if !self.tower.active
+            && role != BossRole::DebtCollector
             && self.player.real_hp_lost_wave == Fixed::ZERO
             && self.debt.pct < 30
             && !self.debt.clean_reward_claimed

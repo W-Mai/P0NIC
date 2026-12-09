@@ -518,6 +518,164 @@ fn main() {
                 game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
             }
         }
+        "b2_monolith_3d" | "b2_monolith_intro" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(7, 0);
+                let boss_room = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .position(|r| r.active && r.kind == p0nic::sim::RoomKind::BossHall)
+                    .unwrap_or(6);
+                let (cx, cy) = g.sim.tower.rooms[boss_room].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(170);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.shield = Fixed::from_int(20);
+                g.sim.player.max_shield = Fixed::from_int(20);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                for kind in [
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Fireball, 3),
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::ShortArrow, 3),
+                ] {
+                    let (px, py) = (g.sim.player.x, g.sim.player.y);
+                    g.sim.spawn_pedestal(kind, px, py, 0, 0, false, false);
+                    g.sim.interact_nearest_pedestal(false);
+                }
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::HomingRouter, 3);
+                g.sim.spawn_legacy_monolith(cx, cy - Fixed::from_int(40));
+                if let Some(bi) =
+                    g.sim.enemies.iter().position(|e| {
+                        e.alive && e.boss_role == p0nic::sim::BossRole::LegacyMonolith
+                    })
+                {
+                    g.sim.enemies[bi].state = p0nic::sim::AiState::Chase;
+                    g.sim.enemies[bi].facing = Fixed::PI * Fixed::HALF;
+                }
+            });
+            if scene == "b2_monolith_3d" {
+                game.toggle_camera();
+                for step in 0..90 {
+                    mock::advance_ms(48);
+                    app.tick();
+                    if step == 4 || step == 12 {
+                        game.update(|g| {
+                            g.skip_cine();
+                            g.transform_banner_tag = None;
+                        });
+                    }
+                    game.update(|g| {
+                        g.sim.player.hp = g.sim.player.max_hp;
+                        g.sim.player.real_hp_lost_wave = Fixed::ZERO;
+                    });
+                }
+            } else {
+                for _ in 0..145 {
+                    mock::advance_ms(16);
+                    app.tick();
+                    game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+                }
+            }
+        }
+        "debt_locked_hud" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(3, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(90);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.debt.pct = 100;
+                for kind in [
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Fireball, 3),
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::ShortArrow, 3),
+                ] {
+                    let (px, py) = (g.sim.player.x, g.sim.player.y);
+                    g.sim.spawn_pedestal(kind, px, py, 0, 0, false, false);
+                    g.sim.interact_nearest_pedestal(false);
+                }
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::CritCompiler, 3);
+                let uid = g.sim.spawn_debt_collector();
+                if let Some(bi) = g.sim.enemies.iter().position(|e| e.uid == uid) {
+                    g.sim.enemies[bi].x = cx;
+                    g.sim.enemies[bi].y = cy - Fixed::from_int(75);
+                    g.sim.enemies[bi].state = p0nic::sim::AiState::Chase;
+                }
+                g.sim.boss_arena.locked_ring_slot = Some(1);
+                g.sim.boss_arena.locked_slot_timer = Fixed::from_int(3);
+            });
+            for step in 0..75 {
+                mock::advance_ms(32);
+                app.tick();
+                if step == 3 || step == 10 {
+                    game.update(|g| {
+                        g.skip_cine();
+                        g.transform_banner_tag = None;
+                    });
+                }
+                game.update(|g| {
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    g.sim.debt.pct = 100;
+                    g.sim.boss_arena.locked_ring_slot = Some(1);
+                    g.sim.boss_arena.locked_slot_timer = Fixed::from_int(3);
+                });
+            }
+        }
+        "b2_rift_card" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(4, 0);
+                g.sim.debt.pct = 18;
+                g.sim.player.materials = 240;
+                g.sim.oom_fusions_count = 2;
+                let boss_room = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .position(|r| r.active && r.kind == p0nic::sim::RoomKind::BossHall)
+                    .unwrap_or(6);
+                let (cx, cy) = g.sim.tower.rooms[boss_room].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+            });
+            // Trigger boss hall, let BossIntro complete naturally, then clear cleanly to pop Angel Pantry + 3-branch 4F Glitch Rift!
+            for _ in 0..260 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
+            }
+            game.update(|g| {
+                g.sim.player.real_hp_lost_wave = Fixed::ZERO;
+                g.sim.enemies.clear();
+            });
+            for _ in 0..4 {
+                mock::advance_ms(20);
+                app.tick();
+            }
+            game.update(|g| {
+                g.sim.player.x = g.sim.tower.glitch_rift_x;
+                g.sim.player.y = g.sim.tower.glitch_rift_y + Fixed::from_int(42);
+            });
+            for _ in 0..12 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "results_rich" => {
             enter_arena(&game);
             game.update(|g| {

@@ -817,44 +817,75 @@ fn boss_arena_fx(
                 p.disc(c, r, Color::rgba(248, 196, 72, 230));
             }
             BossNodeKind::DbShard => {
-                // Linked emerald DB Shard pylon with data stream back to LegacyMonolith!
+                // 3D-projected faceted emerald DB Shard pylon + glowing data stream to LegacyMonolith!
+                let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+                let ry = (r * squash).max(Fixed::from_int(3));
+                p.ellipse(
+                    c,
+                    r * Fixed::from_ratio(11, 10),
+                    ry * Fixed::from_ratio(11, 10),
+                    Color::rgba(28, 178, 114, 72),
+                );
+                let top = project(cam, view, [fixed(node.x), fixed(38.0), fixed(node.y)])
+                    .unwrap_or(Point::new(c.x, c.y - r * Fixed::from_ratio(16, 10)));
+                let cap = project(cam, view, [fixed(node.x), fixed(46.0), fixed(node.y)])
+                    .unwrap_or(Point::new(top.x, top.y - Fixed::from_int(7)));
+                let w =
+                    (r * Fixed::from_ratio(42, 100)).clamp(Fixed::from_int(5), Fixed::from_int(14));
+                // Glowing data-stream tether from pylon crystal apex to LegacyMonolith core
                 if let Some(boss) = sim
                     .boss_uid
                     .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
                     && let Some(bc) =
-                        project(cam, view, [fixed(boss.x), fixed(24.0), fixed(boss.y)])
+                        project(cam, view, [fixed(boss.x), fixed(26.0), fixed(boss.y)])
                 {
-                    p.line(c, bc, Color::rgba(44, 244, 152, 165), Fixed::from_int(3));
-                    p.line(c, bc, Color::rgba(196, 255, 224, 210), Fixed::ONE);
+                    p.line(top, bc, Color::rgba(44, 244, 152, 165), Fixed::from_int(3));
+                    p.line(top, bc, Color::rgba(202, 255, 228, 220), Fixed::ONE);
                 }
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(13, 10),
-                    Color::rgba(48, 244, 152, 235),
-                    Fixed::from_int(3),
+                // Dark obsidian-steel shaft with emerald neon core spine + copper collar
+                p.quad(
+                    [
+                        Point::new(c.x - w, c.y),
+                        Point::new(c.x + w, c.y),
+                        Point::new(top.x + w * Fixed::from_ratio(8, 10), top.y),
+                        Point::new(top.x - w * Fixed::from_ratio(8, 10), top.y),
+                    ],
+                    Color::rgba(18, 42, 34, 242),
                 );
-                p.fill(
-                    Rect::new(
-                        c.x - r * Fixed::from_ratio(7, 10),
-                        c.y - r,
-                        r * Fixed::from_ratio(14, 10),
-                        r * 2,
-                    ),
-                    Color::rgba(20, 48, 38, 235),
-                    Fixed::from_int(3),
+                p.line(
+                    Point::new(c.x, c.y - Fixed::from_int(2)),
+                    top,
+                    Color::rgba(52, 248, 162, 235),
+                    (w * Fixed::from_ratio(45, 100)).max(Fixed::from_int(3)),
+                );
+                p.line(
+                    Point::new(c.x - w, c.y),
+                    Point::new(c.x + w, c.y),
+                    Color::rgba(196, 134, 58, 230),
+                    Fixed::from_int(2),
+                );
+                // Faceted emerald crystal beacon crown
+                p.quad(
+                    [
+                        cap,
+                        Point::new(top.x + w, top.y),
+                        Point::new(top.x, top.y + w * Fixed::from_ratio(6, 10)),
+                        Point::new(top.x - w, top.y),
+                    ],
+                    Color::rgba(76, 255, 178, 245),
                 );
                 p.disc(
-                    c,
-                    r * Fixed::from_ratio(55, 100),
-                    Color::rgba(76, 252, 174, 240),
+                    top,
+                    (w * Fixed::from_ratio(4, 10)).max(Fixed::from_int(2)),
+                    Color::rgba(226, 255, 242, 245),
                 );
                 if node.max_hp > Fixed::ZERO && node.hp < node.max_hp {
                     let bw = Fixed::from_int(30);
                     let frac = (node.hp / node.max_hp).clamp(Fixed::ZERO, Fixed::ONE);
                     p.fill(
                         Rect::new(
-                            c.x - bw / 2,
-                            c.y - r - Fixed::from_int(8),
+                            cap.x - bw / 2,
+                            cap.y - Fixed::from_int(9),
                             bw,
                             Fixed::from_int(4),
                         ),
@@ -863,8 +894,8 @@ fn boss_arena_fx(
                     );
                     p.fill(
                         Rect::new(
-                            c.x - bw / 2,
-                            c.y - r - Fixed::from_int(8),
+                            cap.x - bw / 2,
+                            cap.y - Fixed::from_int(9),
                             bw * frac,
                             Fixed::from_int(4),
                         ),
