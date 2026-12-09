@@ -1959,3 +1959,162 @@ fn tainted_blueprint_pm_dismantles_pedestals_and_forges_t4_gear() {
         "BlueprintPm forge must grant a guaranteed Tier-4 Middleware or RuleBreaker"
     );
 }
+
+#[test]
+fn tech_debt_tiers_world_mutations_black_market_rift_and_high_debt_flawless() {
+    use super::shop::OfferKind;
+    use super::tower::{RoomKind, RunMode};
+
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. Debt >= 30% accelerates normal enemies by +10%.
+    let mut sim_low = Sim::new(cfg(WeaponId::Missile));
+    sim_low.weapons.clear();
+    let mut sim_warn = Sim::new(cfg(WeaponId::Missile));
+    sim_warn.weapons.clear();
+    sim_warn.debt.pct = 45;
+    let u0 = sim_low.spawn_enemy(
+        EnemyId::Chaser,
+        Fixed::from_int(200),
+        Fixed::from_int(500),
+        false,
+    );
+    let u1 = sim_warn.spawn_enemy(
+        EnemyId::Chaser,
+        Fixed::from_int(200),
+        Fixed::from_int(500),
+        false,
+    );
+    for e in &mut sim_low.enemies {
+        if e.uid == u0 {
+            e.state = super::AiState::Chase;
+        }
+    }
+    for e in &mut sim_warn.enemies {
+        if e.uid == u1 {
+            e.state = super::AiState::Chase;
+        }
+    }
+    sim_low.step(FIXED_DT, idle);
+    sim_warn.step(FIXED_DT, idle);
+    assert!(
+        sim_warn.enemies[0].vx.abs() > sim_low.enemies[0].vx.abs(),
+        "Tech Debt >= 30% must accelerate normal enemies by +10%"
+    );
+
+    // 2. Tower Debt >= 70%: clearing 1st combat room spawns a Black-Market Glitch Rift
+    //    (opening drops 2 T3/T4 Middleware pedestals), and clearing 2nd spawns Code Auditor!
+    let mut tower = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    tower.debt.pct = 75;
+    let combat_rooms: Vec<usize> = (0..usize::from(tower.tower.room_count))
+        .filter(|&i| {
+            matches!(
+                tower.tower.rooms[i].kind,
+                RoomKind::CombatPantry | RoomKind::CombatCubicles | RoomKind::CombatMeeting
+            )
+        })
+        .collect();
+    assert!(combat_rooms.len() >= 2);
+    // Enter & clear room #1 -> spawns Bug elite + Black-Market Rift.
+    let (r1x, r1y) = tower.tower.rooms[combat_rooms[0]].center_world();
+    tower.player.x = r1x;
+    tower.player.y = r1y;
+    tower.step(FIXED_DT, idle);
+    assert!(
+        tower.enemies.iter().any(|e| e.alive && e.elite),
+        "Tech Debt >= 30% must spawn a high-bounty Bug elite in combat rooms"
+    );
+    // Drain both waves of room #1.
+    tower.tower.rooms[combat_rooms[0]].combat_waves_left = 0;
+    tower.enemies.clear();
+    tower.step(FIXED_DT, idle);
+    assert!(
+        tower.tower.black_market_rift_ready,
+        "Tech Debt >= 70% must tear open a Black-Market Glitch Rift on clearing a combat room"
+    );
+    tower.player.x = tower.tower.black_market_rift_x;
+    tower.player.y = tower.tower.black_market_rift_y;
+    assert!(tower.near_black_market_rift());
+    assert!(tower.open_black_market_rift());
+    let mw_pedestals = tower
+        .world_props
+        .pedestals
+        .iter()
+        .filter(|p| p.active && matches!(p.kind, OfferKind::Middleware(_, t) if t >= 3))
+        .count();
+    assert!(
+        mw_pedestals >= 2,
+        "Opening Black-Market Rift must drop 2 guaranteed T3/T4 Middleware pedestals"
+    );
+
+    // Enter & clear room #2 -> spawns Code Auditor hunter ambush!
+    let (r2x, r2y) = tower.tower.rooms[combat_rooms[1]].center_world();
+    tower.player.x = r2x;
+    tower.player.y = r2y;
+    tower.step(FIXED_DT, idle);
+    tower.tower.rooms[combat_rooms[1]].combat_waves_left = 0;
+    tower.enemies.clear();
+    tower.step(FIXED_DT, idle);
+    assert!(
+        tower
+            .enemies
+            .iter()
+            .any(|e| e.alive && e.elite && e.kind == EnemyId::Wraith),
+        "Clearing every 2nd room at Debt >= 70% must summon a Code Auditor hunter"
+    );
+
+    // 3. Flawless Boss clear at Debt >= 30%: free -25% Tech Debt refactor + T3 Middleware pedestal!
+    tower.enemies.clear();
+    tower.player.real_hp_lost_wave = Fixed::ZERO;
+    tower.debt.pct = 65;
+    tower.debt.clean_reward_claimed = false;
+    let boss_room = (0..usize::from(tower.tower.room_count))
+        .find(|&i| tower.tower.rooms[i].kind == RoomKind::BossHall)
+        .unwrap();
+    let (bx, by) = tower.tower.rooms[boss_room].center_world();
+    tower.player.x = bx;
+    tower.player.y = by;
+    tower.step(FIXED_DT, idle);
+    tower.enemies.clear();
+    let _ = tower.drain_events();
+    tower.step(FIXED_DT, idle);
+    assert_eq!(
+        tower.debt.pct, 40,
+        "Flawless floor at Debt >= 30% must cut -25% Debt"
+    );
+    let evs: Vec<_> = tower.drain_events().collect();
+    assert!(
+        evs.iter().any(|ev| matches!(
+            ev,
+            SimEvent::CleanArchitectureReward {
+                debt_refactored: 25,
+                ..
+            }
+        )),
+        "High-debt flawless Boss clear must emit CleanArchitectureReward with debt_refactored = 25"
+    );
+}
+
+#[test]
+fn debt_collector_drops_audit_stamp_and_scales_repeat_spells() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.debt.collectors_defeated = 1;
+    let uid = sim.spawn_debt_collector();
+    assert_ne!(uid, 0);
+    sim.boss_arena.gimmick_timer = Fixed::ZERO;
+    sim.hazards.clear();
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    sim.step(FIXED_DT, idle);
+    assert!(
+        sim.hazards
+            .iter()
+            .any(|h| h.kind == super::pickups::HazardKind::BossRing),
+        "Debt Collector must drop tracking Audit Red Stamp hazards"
+    );
+}

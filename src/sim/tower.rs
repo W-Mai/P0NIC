@@ -153,6 +153,13 @@ pub struct TowerState {
     pub prod_b2_defeated: bool,
     /// True once the Atrium Shopkeeper workbench has rolled its 4 floor offers.
     pub workbench_opened: bool,
+    /// Number of regular combat rooms cleared on this floor (drives 70%+ Code Auditor spawns).
+    pub rooms_cleared_count: u8,
+    /// Active 70%+ Tech Debt Red-Hot Black-Market Glitch Rift portal.
+    pub black_market_rift_ready: bool,
+    pub black_market_rift_spawned: bool,
+    pub black_market_rift_x: Fixed,
+    pub black_market_rift_y: Fixed,
 }
 
 impl Default for TowerState {
@@ -185,6 +192,11 @@ impl Default for TowerState {
             void_404_defeated: false,
             prod_b2_defeated: false,
             workbench_opened: false,
+            rooms_cleared_count: 0,
+            black_market_rift_ready: false,
+            black_market_rift_spawned: false,
+            black_market_rift_x: Fixed::ZERO,
+            black_market_rift_y: Fixed::ZERO,
         }
     }
 }
@@ -685,6 +697,67 @@ impl Sim {
         true
     }
 
+    /// True while the player stands close to a 70%+ Tech Debt Black-Market Glitch Rift.
+    pub fn near_black_market_rift(&self) -> bool {
+        if !self.tower.active
+            || !self.tower.black_market_rift_ready
+            || self.tower.active_combat_room.is_some()
+        {
+            return false;
+        }
+        super::dist(
+            self.player.x,
+            self.player.y,
+            self.tower.black_market_rift_x,
+            self.tower.black_market_rift_y,
+        ) <= Fixed::from_int(110)
+    }
+
+    /// Tear open the 70%+ Tech Debt Black-Market Glitch Rift: drops 2 guaranteed
+    /// T3/T4 Middleware pedestals (buyable with coins OR Force-Shippable on Debt)!
+    pub fn open_black_market_rift(&mut self) -> bool {
+        if !self.tower.active || !self.tower.black_market_rift_ready {
+            return false;
+        }
+        let (rx, ry) = (
+            self.tower.black_market_rift_x,
+            self.tower.black_market_rift_y,
+        );
+        self.tower.black_market_rift_ready = false;
+        for prop in &mut self.world_props.props {
+            if prop.active
+                && prop.kind == PropKind::GlitchRift
+                && super::dist(prop.x, prop.y, rx, ry) <= Fixed::from_int(36)
+            {
+                prop.active = false;
+                break;
+            }
+        }
+        let room_id = self.tower.current_room;
+        let py = ry + Fixed::from_int(60);
+        for k in 0..2 {
+            let tier = if k == 0 { 3 } else { 4 };
+            let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+            let px = rx + Fixed::from_int(if k == 0 { -56 } else { 56 });
+            let price = if tier >= 4 { 115 } else { 80 };
+            self.spawn_pedestal(
+                OfferKind::Middleware(mw, tier),
+                px,
+                py,
+                price,
+                room_id,
+                false,
+                false,
+            );
+        }
+        self.emit(SimEvent::Explosion {
+            x: rx,
+            y: ry,
+            radius: Fixed::from_int(110),
+        });
+        true
+    }
+
     /// True while the player stands close to the non-robbed Atrium Shopkeeper Workbench
     /// and no room combat lockout is active.
     pub fn near_shop_workbench(&self) -> bool {
@@ -1071,6 +1144,41 @@ impl Sim {
                     self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
                         self.on_tower_boss_cleared();
+                    } else {
+                        self.tower.rooms_cleared_count =
+                            self.tower.rooms_cleared_count.saturating_add(1);
+                        // Tech Debt 70%–99%+ (Red-Hot):
+                        // 1) Tear open a Black-Market Middleware Glitch Rift once per floor;
+                        // 2) Every 2 cleared rooms, ambush with a high-speed Code Auditor hunter!
+                        if self.debt.pct >= 70 {
+                            let (rcx, rcy) = self.tower.rooms[ri].center_world();
+                            if !self.tower.black_market_rift_spawned {
+                                let rift_y = Fixed::from_int(
+                                    (i32::from(self.tower.rooms[ri].y0) + 1) * TOWER_TILE + 44,
+                                );
+                                self.tower.black_market_rift_spawned = true;
+                                self.tower.black_market_rift_ready = true;
+                                self.tower.black_market_rift_x = rcx;
+                                self.tower.black_market_rift_y = rift_y;
+                                self.spawn_prop(
+                                    PropKind::GlitchRift,
+                                    rcx,
+                                    rift_y,
+                                    self.tower.rooms[ri].id,
+                                );
+                            }
+                            if self.tower.rooms_cleared_count.is_multiple_of(2) {
+                                let hx =
+                                    (rcx + Fixed::from_int(120)).clamp(min_x, max_x.max(min_x));
+                                let hy = rcy.clamp(min_y, max_y.max(min_y));
+                                self.spawn_enemy(EnemyId::Wraith, hx, hy, true);
+                                self.emit(SimEvent::Explosion {
+                                    x: hx,
+                                    y: hy,
+                                    radius: Fixed::from_int(72),
+                                });
+                            }
+                        }
                     }
                     if self.pending_levelups > 0 && self.phase == Phase::Arena {
                         self.phase = Phase::LevelUp;
@@ -1141,6 +1249,15 @@ impl Sim {
             let kind = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
             self.spawn_enemy(kind, sx, sy, k == 0 && self.tower.floor >= 2);
         }
+        // Tech Debt >= 30%: +1 high-bounty Legacy Bug Mutant elite on first wave of each combat room!
+        if self.debt.pct >= 30 && self.tower.rooms[ri].combat_waves_left == 1 {
+            let bug_kind = if self.rng.below(2) == 0 {
+                EnemyId::Splitter
+            } else {
+                EnemyId::Wraith
+            };
+            self.spawn_enemy(bug_kind, cx, cy, true);
+        }
     }
 
     fn on_tower_boss_cleared(&mut self) {
@@ -1171,30 +1288,44 @@ impl Sim {
                 );
             }
         }
-        // Clean Architecture Angel Pantry reward (real red HP untouched & Tech Debt < 30%)!
-        if self.player.real_hp_lost_wave == Fixed::ZERO
-            && self.debt.pct < 30
-            && !self.debt.clean_reward_claimed
-        {
+        // Clean Architecture flawless floor reward (`real_hp_lost_wave == 0`):
+        // - Tech Debt < 30%: Angel Pantry 3-pick free T4 pedestals + 20 Blue Shield.
+        // - Tech Debt >= 30%: Free -25% Tech Debt refactor + 12 Blue Shield + 1 free T3 Middleware pedestal!
+        if self.player.real_hp_lost_wave == Fixed::ZERO && !self.debt.clean_reward_claimed {
             self.debt.clean_reward_claimed = true;
-            self.add_shield(Fixed::from_int(20));
             let py = ey - Fixed::from_int(110);
-            for k in 0..3 {
-                let px = ex + Fixed::from_int((k - 1) * 90);
-                let offer = if k == 1 {
-                    let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
-                    OfferKind::Middleware(mw, 4)
-                } else {
-                    let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                    OfferKind::Item(it, 4)
-                };
-                self.spawn_pedestal(offer, px, py, 0, 6, false, true);
+            if self.debt.pct < 30 {
+                self.add_shield(Fixed::from_int(20));
+                for k in 0..3 {
+                    let px = ex + Fixed::from_int((k - 1) * 90);
+                    let offer = if k == 1 {
+                        let mw =
+                            MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                        OfferKind::Middleware(mw, 4)
+                    } else {
+                        let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                        OfferKind::Item(it, 4)
+                    };
+                    self.spawn_pedestal(offer, px, py, 0, 6, false, true);
+                }
+                self.emit(SimEvent::CleanArchitectureReward {
+                    x: ex,
+                    y: py,
+                    reward_item: None,
+                    debt_refactored: 0,
+                });
+            } else {
+                let cut = self.reduce_tech_debt(25);
+                self.add_shield(Fixed::from_int(12));
+                let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                self.spawn_pedestal(OfferKind::Middleware(mw, 3), ex, py, 0, 6, false, true);
+                self.emit(SimEvent::CleanArchitectureReward {
+                    x: ex,
+                    y: py,
+                    reward_item: None,
+                    debt_refactored: cut.max(1),
+                });
             }
-            self.emit(SimEvent::CleanArchitectureReward {
-                x: ex,
-                y: py,
-                reward_item: None,
-            });
         }
     }
 

@@ -363,13 +363,29 @@ impl Sim {
             return;
         }
         let kind = self.enemies[i].kind;
+        let role = self.enemies[i].boss_role;
         let Some(card) = crate::data::boss_card(kind, self.enemies[i].phase) else {
             return;
         };
-        self.spell_cd[i] = Fixed::from_int(6);
+        let base_cd = if role == super::boss_ai::BossRole::DebtCollector {
+            (6 - i32::from(self.debt.collectors_defeated.min(2))).max(4)
+        } else {
+            6
+        };
+        self.spell_cd[i] = Fixed::from_int(base_cd);
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
         let dmg = self.enemy_damage(&self.enemies[i]);
         self.cast_move(card.mv, ex, ey, dmg);
+        // Repeat Debt Collectors unlock an extra high-tier spell move per prior defeat!
+        if role == super::boss_ai::BossRole::DebtCollector && self.debt.collectors_defeated >= 1 {
+            let extra = match (self.rng.below(4) + u32::from(self.debt.collectors_defeated)) % 4 {
+                0 => MoveKind::MultiRing,
+                1 => MoveKind::LaserSweep(SkyKind::Calendar),
+                2 => MoveKind::MergeConflict,
+                _ => MoveKind::SkyFall(SkyKind::Calendar),
+            };
+            self.cast_move(extra, ex, ey, dmg);
+        }
         let _ = card.pattern; // legacy generator retained on the card, not cast
     }
 

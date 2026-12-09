@@ -231,8 +231,15 @@ impl Sim {
             } else {
                 Fixed::ONE
             };
+            // Tech Debt >= 30% (Warning / Red-Hot / Overflow): normal foes accelerate +10%.
+            let debt_speed = if self.debt.pct >= 30 && !def.boss {
+                Fixed::from_ratio(11, 10)
+            } else {
+                Fixed::ONE
+            };
             let speed = def.speed
                 * gamble_speed
+                * debt_speed
                 * if self.enemies[i].chill > Fixed::ZERO {
                     Fixed::HALF
                 } else {
@@ -793,6 +800,11 @@ impl Sim {
                     && self.rng.chance(Fixed::HALF))
                 {
                     self.drop_loot(kind, x, y, elite);
+                }
+                // Tech Debt >= 30%: Legacy Bug Mutant elites carry double bounty & Blue Shield!
+                if elite && !def.boss && self.debt.pct >= 30 {
+                    self.player.materials += 6;
+                    self.add_shield(Fixed::from_int(4));
                 }
                 self.meme_on_kill(x, y);
                 // P0NIC 2.0 kill hooks: active charge, Hotfix Macro refill on elites/bosses,

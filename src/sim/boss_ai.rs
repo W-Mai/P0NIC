@@ -290,6 +290,14 @@ impl Sim {
         self.spell_cd[idx] = Fixed::ZERO;
         self.boss_uid = Some(uid);
         self.debt.collector_active = true;
+        // Dramatic wall-breach entry: smash nearby office props & cracked walls on arrival!
+        self.hit_world_prop(sx, sy, Fixed::from_int(120), Fixed::from_int(90), true);
+        self.damage_tower_wall(sx, sy, Fixed::from_int(120), Fixed::from_int(90), true);
+        self.emit(SimEvent::Explosion {
+            x: sx,
+            y: sy,
+            radius: Fixed::from_int(140),
+        });
         self.emit(SimEvent::EnemySpawned {
             uid,
             kind: EnemyId::Tyrant,
@@ -1219,7 +1227,29 @@ impl Sim {
         if !staggered && self.boss_arena.gimmick_timer <= Fixed::ZERO {
             if role == BossRole::DebtCollector {
                 self.boss_arena.gimmick_timer = Fixed::from_int(6);
-                // Lock 1 random occupied ring slot for 3s & spawn a BillDrone to smash!
+                let (px, py) = (self.player.x, self.player.y);
+                let dmg = self.enemy_damage(&self.enemies[bi]);
+                // 1) Tracking Audit Red Stamp ("审计红章") slams player's position (+2nd stamp on repeats)!
+                self.spawn_boss_stamp_hazard(px, py, dmg);
+                if self.debt.collectors_defeated >= 1 {
+                    let ox = self.rng.range(Fixed::from_int(-110), Fixed::from_int(110));
+                    let oy = self.rng.range(Fixed::from_int(-110), Fixed::from_int(110));
+                    self.spawn_boss_stamp_hazard(px + ox, py + oy, dmg);
+                }
+                // 2) Fire crimson-violet Interest Chain volley toward player.
+                let aim = Fixed::atan2(py - by, px - bx);
+                for k in -1..=1i32 {
+                    let a = aim + Fixed::from_ratio(k * 18, 100);
+                    self.spawn_enemy_shot(
+                        bx,
+                        by,
+                        a,
+                        Fixed::from_int(300),
+                        dmg * Fixed::from_ratio(2, 3),
+                        super::projectiles::ProjStyle::BossOrb,
+                    );
+                }
+                // 3) Lock 1 random occupied ring slot for 3s & spawn a BillDrone to smash!
                 let mut occupied = [0u8; MAX_WEAPONS];
                 let mut occ_n = 0usize;
                 for s in 0..MAX_WEAPONS {
@@ -1750,23 +1780,42 @@ impl Sim {
             };
             self.boss_arena.defeated_mask |= 1u16 << bit;
         }
-        // Classic Clean Architecture flawless Boss kill reward (Tower uses Angel Pantry pedestals in `on_tower_boss_cleared`).
-        // Killing DebtCollector only happens at 100% Tech Debt OVERFLOW (which then wipes debt to 0%), so it never qualifies as Clean Architecture!
+        // Classic flawless Boss kill reward (Tower uses Angel Pantry / Refactor pedestals in `on_tower_boss_cleared`).
+        // Killing DebtCollector only happens at 100% Tech Debt OVERFLOW (which then wipes debt to 0%), so it never qualifies!
         if !self.tower.active
             && role != BossRole::DebtCollector
             && self.player.real_hp_lost_wave == Fixed::ZERO
-            && self.debt.pct < 30
             && !self.debt.clean_reward_claimed
         {
             self.debt.clean_reward_claimed = true;
-            self.add_shield(Fixed::from_int(20));
-            let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-            self.grant_item(reward, 4);
-            self.emit(SimEvent::CleanArchitectureReward {
-                x,
-                y,
-                reward_item: Some(reward),
-            });
+            if self.debt.pct < 30 {
+                self.add_shield(Fixed::from_int(20));
+                let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.grant_item(reward, 4);
+                self.emit(SimEvent::CleanArchitectureReward {
+                    x,
+                    y,
+                    reward_item: Some(reward),
+                    debt_refactored: 0,
+                });
+            } else {
+                let cut = self.reduce_tech_debt(25);
+                self.add_shield(Fixed::from_int(12));
+                let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                let reward_item = if self.grant_middleware(mw, 3) {
+                    None
+                } else {
+                    let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    self.grant_item(it, 3);
+                    Some(it)
+                };
+                self.emit(SimEvent::CleanArchitectureReward {
+                    x,
+                    y,
+                    reward_item,
+                    debt_refactored: cut.max(1),
+                });
+            }
         }
     }
 

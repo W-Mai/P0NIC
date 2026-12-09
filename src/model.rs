@@ -211,6 +211,7 @@ pub enum ContextPrompt {
         can_void_404: bool,
         can_prod_b2: bool,
     },
+    BlackMarketRift,
     ShopBench,
 }
 
@@ -488,11 +489,13 @@ pub struct Game {
     pub transform_banner_tag: Option<TransformTag>,
     #[observe]
     pub transform_banner_ms: u64,
-    /// Clean Architecture flawless Boss reward banner timestamp & Classic bonus item.
+    /// Clean Architecture flawless Boss reward banner timestamp, bonus item & debt refactored.
     #[observe]
     pub clean_arch_banner_ms: u64,
     #[observe]
     pub clean_arch_reward_item: Option<ItemId>,
+    #[observe]
+    pub clean_arch_debt_cut: u8,
     /// Atrium Shopkeeper Robbery crimson alert banner timestamp.
     #[observe]
     pub shop_robbed_banner_ms: u64,
@@ -617,6 +620,7 @@ impl Game {
             transform_banner_ms: 0,
             clean_arch_banner_ms: 0,
             clean_arch_reward_item: None,
+            clean_arch_debt_cut: 0,
             shop_robbed_banner_ms: 0,
             danger: 0,
             cine: Cine::None,
@@ -812,9 +816,14 @@ impl Game {
                         y,
                         ..
                     } => trig_death = Some((kind, x, y)),
-                    SimEvent::CleanArchitectureReward { reward_item, .. } => {
+                    SimEvent::CleanArchitectureReward {
+                        reward_item,
+                        debt_refactored,
+                        ..
+                    } => {
                         self.clean_arch_banner_ms = self.clock_ms.max(1);
                         self.clean_arch_reward_item = reward_item;
+                        self.clean_arch_debt_cut = debt_refactored;
                         if reward_item.is_some() {
                             items_dirty = true;
                         }
@@ -1666,6 +1675,7 @@ impl Game {
         self.transform_banner_ms = 0;
         self.clean_arch_banner_ms = 0;
         self.clean_arch_reward_item = None;
+        self.clean_arch_debt_cut = 0;
         self.shop_robbed_banner_ms = 0;
         self.sim = Sim::new_with_options(
             RunConfig {
@@ -1878,6 +1888,7 @@ impl Game {
                     false
                 }
             }
+            ContextPrompt::BlackMarketRift => self.sim.open_black_market_rift(),
             ContextPrompt::ShopBench => {
                 let opened = self.sim.open_tower_workbench();
                 if opened {
@@ -2555,6 +2566,8 @@ impl Game {
                     can_afford: player.materials >= pay_cost,
                     can_debt: self.sim.debt.pct < 100,
                 }
+            } else if self.sim.near_black_market_rift() {
+                ContextPrompt::BlackMarketRift
             } else if self.sim.near_glitch_rift() {
                 ContextPrompt::GlitchRift {
                     can_nasdaq: self.sim.tower.can_enter_nasdaq_5f,

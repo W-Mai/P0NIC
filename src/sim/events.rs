@@ -231,12 +231,14 @@ pub enum SimEvent {
     TaintedUnlocked {
         character: crate::data::CharacterId,
     },
-    /// Clean Architecture flawless Boss kill (`debt < 30%`, zero red HP lost):
-    /// refills +20 Blue Shield and spawns Angel Pantry 3-pick (Tower) or grants T4 relic (Classic).
+    /// Clean Architecture flawless Boss kill (`real_hp_lost_wave == 0`):
+    /// - `debt < 30%` (`debt_refactored == 0`): +20 Blue Shield + Angel Pantry 3-pick (Tower) or T4 relic (Classic).
+    /// - `debt >= 30%` (`debt_refactored > 0`): free -25% Tech Debt refactor + +12 Blue Shield + T3 Middleware.
     CleanArchitectureReward {
         x: Fixed,
         y: Fixed,
         reward_item: Option<ItemId>,
+        debt_refactored: u8,
     },
     /// Player attacked the Atrium Shopkeeper 3 times: pedestals turn FREE, +20% Debt, Legal enforcer spawns!
     ShopRobbed {

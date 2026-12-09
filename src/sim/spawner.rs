@@ -80,7 +80,12 @@ impl Sim {
                     self.early_meme_done = true;
                 }
             }
-            let elite = self.rng.chance(wdef.elite_chance);
+            let debt_elite_bonus = if self.debt.pct >= 30 {
+                Fixed::from_ratio(2, 25)
+            } else {
+                Fixed::ZERO
+            };
+            let elite = self.rng.chance(wdef.elite_chance + debt_elite_bonus);
             let (x, y) = self.edge_point();
             let r = kind.def().radius;
             self.add_hazard(Hazard {

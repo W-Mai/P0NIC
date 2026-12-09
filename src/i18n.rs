@@ -483,6 +483,14 @@ pub const CLEAN_ARCH_CLASSIC_DESC: Phrase = Phrase::new(
     "Flawless Boss kill · Granted free T4 RuleBreaker (+20 Shield)",
     "无红血损耗击杀Boss · 获赠T4神装 (+20蓝盾)",
 );
+pub const CLEAN_ARCH_REFACTOR_TITLE: Phrase = Phrase::new("Flawless Refactor", "无伤代码重构");
+pub const CLEAN_ARCH_REFACTOR_DESC: Phrase = Phrase::new(
+    "Flawless clear · Free -25% Tech Debt + T3 Middleware (+12 Shield)",
+    "无红血损耗通关 · 免费消25%债 + T3中间件 (+12蓝盾)",
+);
+pub const CTX_BLACK_RIFT_TITLE: Phrase =
+    Phrase::new("Black-Market Glitch Rift", "黑市中间件故障裂隙");
+pub const CTX_BLACK_RIFT_OPEN: Phrase = Phrase::new("Tear Open [G]", "撕开黑市裂隙 [G]");
 pub const SHOP_ROB_BADGE: Phrase = Phrase::new("LEGAL ENFORCEMENT", "中庭黑店警报");
 pub const SHOP_ROB_TITLE: Phrase = Phrase::new("Shopkeeper Robbed!", "强抢中庭商店！");
 pub const SHOP_ROB_DESC: Phrase = Phrase::new(

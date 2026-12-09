@@ -2235,6 +2235,7 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_TITLE,
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
+        ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_TITLE,
         ContextPrompt::ShopBench => i18n::CTX_BENCH_TITLE,
         ContextPrompt::None => Phrase::new("", ""),
     }
@@ -2260,6 +2261,7 @@ fn context_primary_label(prompt: ContextPrompt) -> String {
             can_void_404: true, ..
         } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
+        ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_OPEN.get().to_string(),
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::None => String::new(),
     }
@@ -2276,7 +2278,9 @@ fn context_secondary_label(prompt: ContextPrompt) -> String {
             can_void_404: true, ..
         } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
-        ContextPrompt::ShopBench | ContextPrompt::None => String::new(),
+        ContextPrompt::BlackMarketRift | ContextPrompt::ShopBench | ContextPrompt::None => {
+            String::new()
+        }
     }
 }
 
@@ -2290,7 +2294,7 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
             can_void_404,
             can_prod_b2,
         } => (can_nasdaq && can_void_404) || (can_nasdaq && !can_void_404 && can_prod_b2),
-        ContextPrompt::ShopBench | ContextPrompt::None => false,
+        ContextPrompt::BlackMarketRift | ContextPrompt::ShopBench | ContextPrompt::None => false,
     }
 }
 
@@ -2536,7 +2540,9 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                     height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
                     text_color: theme::COIN,
                     text: ${
-                        if let Some(item) = game.clean_arch_reward_item() {
+                        if game.clean_arch_debt_cut() > 0 {
+                            i18n::CLEAN_ARCH_REFACTOR_TITLE
+                        } else if let Some(item) = game.clean_arch_reward_item() {
                             i18n::phrase(item.def().name)
                         } else if game.hud().tower_active {
                             i18n::CLEAN_ARCH_TOWER_TITLE
@@ -2551,7 +2557,9 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
                     text: ${
-                        if game.hud().tower_active {
+                        if game.clean_arch_debt_cut() > 0 {
+                            i18n::CLEAN_ARCH_REFACTOR_DESC
+                        } else if game.hud().tower_active {
                             i18n::CLEAN_ARCH_TOWER_DESC
                         } else {
                             i18n::CLEAN_ARCH_CLASSIC_DESC
