@@ -95,6 +95,168 @@ fn on_screen(view: Rect, pt: Point) -> bool {
         && pt.y <= view.y + view.h + m
 }
 
+/// Perspective-squashed crisp pixel-stepped floor bracket pad aligned to the
+/// 2px voxel grid — replaces smooth vector `soft_ring` circles under props,
+/// pedestals, and explosions.
+fn pixel_floor_pad(
+    p: &mut ArenaPainter<'_, '_>,
+    c: Point,
+    rx: Fixed,
+    ry: Fixed,
+    col: Color,
+    thick: i32,
+) {
+    let cx = c.x.to_int() & !1;
+    let cy = c.y.to_int() & !1;
+    let hx = ((rx.to_int() + 1) & !1).max(6);
+    let hy = ((ry.to_int() + 1) & !1).max(4);
+    let t = (thick & !1).max(2);
+    let arm_x = ((hx * 45 / 100) & !1).max(4).min(hx);
+    let arm_y = ((hy * 45 / 100) & !1).max(4).min(hy);
+
+    // Subtle dim connecting perimeter rails so the pad reads as one unified floor decal.
+    let rail = Color {
+        a: (u16::from(col.a) * 2 / 5) as u8,
+        ..col
+    };
+    let x0 = cx - hx;
+    let x1 = cx + hx;
+    let y0 = cy - hy;
+    let y1 = cy + hy;
+    if hx > arm_x + 2 {
+        let mid_w = (hx - arm_x) * 2;
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx - (hx - arm_x)),
+                Fixed::from_int(y0),
+                Fixed::from_int(mid_w),
+                Fixed::from_int(2),
+            ),
+            rail,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(cx - (hx - arm_x)),
+                Fixed::from_int(y1 - 2),
+                Fixed::from_int(mid_w),
+                Fixed::from_int(2),
+            ),
+            rail,
+            Fixed::ZERO,
+        );
+    }
+    if hy > arm_y + 2 {
+        let mid_h = (hy - arm_y) * 2;
+        p.fill(
+            Rect::new(
+                Fixed::from_int(x0),
+                Fixed::from_int(cy - (hy - arm_y)),
+                Fixed::from_int(2),
+                Fixed::from_int(mid_h),
+            ),
+            rail,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(x1 - 2),
+                Fixed::from_int(cy - (hy - arm_y)),
+                Fixed::from_int(2),
+                Fixed::from_int(mid_h),
+            ),
+            rail,
+            Fixed::ZERO,
+        );
+    }
+
+    // Four bright crisp L-corner tactical brackets.
+    // Top-left
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x0),
+            Fixed::from_int(y0),
+            Fixed::from_int(arm_x),
+            Fixed::from_int(t),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x0),
+            Fixed::from_int(y0),
+            Fixed::from_int(t),
+            Fixed::from_int(arm_y),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    // Top-right
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x1 - arm_x),
+            Fixed::from_int(y0),
+            Fixed::from_int(arm_x),
+            Fixed::from_int(t),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x1 - t),
+            Fixed::from_int(y0),
+            Fixed::from_int(t),
+            Fixed::from_int(arm_y),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    // Bottom-left
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x0),
+            Fixed::from_int(y1 - t),
+            Fixed::from_int(arm_x),
+            Fixed::from_int(t),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x0),
+            Fixed::from_int(y1 - arm_y),
+            Fixed::from_int(t),
+            Fixed::from_int(arm_y),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    // Bottom-right
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x1 - arm_x),
+            Fixed::from_int(y1 - t),
+            Fixed::from_int(arm_x),
+            Fixed::from_int(t),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+    p.fill(
+        Rect::new(
+            Fixed::from_int(x1 - t),
+            Fixed::from_int(y1 - arm_y),
+            Fixed::from_int(t),
+            Fixed::from_int(arm_y),
+        ),
+        col,
+        Fixed::ZERO,
+    );
+}
+
 fn world_props_fx(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -142,24 +304,69 @@ fn world_props_fx(
             ^ (patch.y.to_int().unsigned_abs().wrapping_mul(151))) as i32;
         match patch.kind {
             SurfaceKind::BurningOil => {
-                // Animated flickering flame tongues rising straight up along world +Y!
+                // Chunky 3-tier pixel-art fire tongues flickering up along world +Y!
                 for k in 0..5i32 {
                     let a = Fixed::from_int((seed + k * 72 + anim_deg / 4) % 360);
-                    let d = fixed(patch.radius) * Fixed::from_ratio(30 + (k * 11) % 42, 100);
+                    let d = fixed(patch.radius) * Fixed::from_ratio(28 + (k * 11) % 42, 100);
                     let fx = base[0] + Fixed::cos_deg(a) * d;
                     let fz = base[2] + Fixed::sin_deg(a) * d;
-                    let flicker = Fixed::from_int(14 + ((anim_deg + k * 67) % 16));
-                    if let (Some(fb), Some(ft)) = (
-                        project(cam, view, [fx, Fixed::from_int(2), fz]),
-                        project(cam, view, [fx, flicker, fz]),
-                    ) {
-                        p.line(fb, ft, Color::rgba(255, 118, 32, 210), Fixed::from_int(4));
-                        p.line(fb, ft, Color::rgba(255, 232, 108, 225), Fixed::from_int(2));
+                    let sway = if ((anim_deg / 24 + k) & 1) == 0 {
+                        2
+                    } else {
+                        -2
+                    };
+                    let lift = ((anim_deg / 18 + k * 3) & 3) * 2;
+                    if let Some(fb) = project(cam, view, [fx, Fixed::from_int(3), fz]) {
+                        let bx = fb.x.to_int() & !1;
+                        let by = fb.y.to_int() & !1;
+                        // Dark crimson-orange base block (8x6)
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - 4),
+                                Fixed::from_int(by - 6),
+                                Fixed::from_int(8),
+                                Fixed::from_int(6),
+                            ),
+                            Color::rgba(232, 74, 24, 225),
+                            Fixed::ZERO,
+                        );
+                        // Bright orange-amber mid tongue (6x6)
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - 2 + sway / 2),
+                                Fixed::from_int(by - 12),
+                                Fixed::from_int(6),
+                                Fixed::from_int(6),
+                            ),
+                            Color::rgba(255, 146, 36, 235),
+                            Fixed::ZERO,
+                        );
+                        // White-gold flickering flame tip (4x4) + rising 2x2 ember
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - 2 + sway),
+                                Fixed::from_int(by - 16 - lift / 2),
+                                Fixed::from_int(4),
+                                Fixed::from_int(4),
+                            ),
+                            Color::rgba(255, 236, 118, 240),
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx + sway),
+                                Fixed::from_int(by - 20 - lift),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(255, 212, 86, 210),
+                            Fixed::ZERO,
+                        );
                     }
                 }
             }
             SurfaceKind::SteamMist => {
-                // Soft translucent vapor wisps drifting gently upward along world +Y.
+                // Chunky 2px-aligned translucent pixel vapor blocks drifting up along world +Y.
                 for k in 0..4i32 {
                     let a = Fixed::from_int((seed + k * 90 + anim_deg / 3) % 360);
                     let d = fixed(patch.radius) * Fixed::from_ratio(26 + (k * 13) % 40, 100);
@@ -173,13 +380,30 @@ fn world_props_fx(
                             base[2] + Fixed::sin_deg(a) * d,
                         ],
                     ) {
-                        let pr = (rx * Fixed::from_ratio(24, 100))
-                            .clamp(Fixed::from_int(4), Fixed::from_int(28));
-                        p.ellipse(
-                            sp,
-                            pr,
-                            (pr * Fixed::from_ratio(72, 100)).max(Fixed::from_int(3)),
-                            Color::rgba(226, 248, 255, 52),
+                        let pw =
+                            (((rx * Fixed::from_ratio(36, 100)).to_int() + 1) & !1).clamp(6, 26);
+                        let ph = ((pw * 2 / 3) & !1).max(4);
+                        let sx = (sp.x.to_int() & !1) - pw / 2;
+                        let sy = (sp.y.to_int() & !1) - ph / 2;
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx),
+                                Fixed::from_int(sy),
+                                Fixed::from_int(pw),
+                                Fixed::from_int(ph),
+                            ),
+                            Color::rgba(218, 244, 255, 62),
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(sx + 2),
+                                Fixed::from_int(sy - 2),
+                                Fixed::from_int((pw - 4).max(2)),
+                                Fixed::from_int(2),
+                            ),
+                            Color::rgba(236, 252, 255, 86),
+                            Fixed::ZERO,
                         );
                     }
                 }
@@ -253,8 +477,9 @@ fn world_props_fx(
         }
     }
 
-    // 2. Subtle aura rings, hazard telegraphs & damage micro-bars complementing the
-    //    3D voxel furniture mounted on the arena stage (no opaque 2D blobs!).
+    // 2. Crisp pixel-stepped tactical floor pads, hazard telegraphs & damage micro-bars
+    //    complementing the 3D voxel furniture mounted on the arena stage.
+    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     for prop in &sim.world_props.props {
         if !prop.active {
             continue;
@@ -270,88 +495,57 @@ fn world_props_fx(
         match prop.kind {
             PropKind::ExplosiveBattery => {
                 if prop.timer > Fixed::ZERO {
-                    // Pulsing crimson blast-radius warning ring while fusing!
+                    // Pulsing crimson pixel blast-radius warning bracket while fusing!
                     let blast_r = radius_px(cam, view, base, Fixed::from_int(128));
-                    p.soft_ring(
+                    pixel_floor_pad(
+                        p,
                         c,
                         blast_r,
-                        Color::rgba(255, 76, 62, 195),
-                        Fixed::from_int(3),
+                        blast_r * pad_squash,
+                        Color::rgba(255, 76, 62, 210),
+                        4,
                     );
-                    p.soft_ring(
-                        c,
-                        r * Fixed::from_ratio(13, 10) + bob,
-                        Color::rgba(255, 224, 88, 240),
-                        Fixed::from_int(3),
-                    );
+                    let pr = r * Fixed::from_ratio(13, 10) + bob;
+                    pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 224, 88, 245), 2);
                 } else {
-                    p.soft_ring(
-                        c,
-                        r * Fixed::from_ratio(11, 10),
-                        Color::rgba(255, 168, 62, 115),
-                        Fixed::from_int(2),
-                    );
+                    let pr = r * Fixed::from_ratio(11, 10);
+                    pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 168, 62, 130), 2);
                 }
             }
             PropKind::LootServerBlue => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(11, 10),
-                    Color::rgba(92, 228, 255, 130),
-                    Fixed::from_int(2),
-                );
+                let pr = r * Fixed::from_ratio(11, 10);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 228, 255, 145), 2);
             }
             PropKind::VendingShredder => {
-                p.soft_ring(
+                let pr = r * Fixed::from_ratio(11, 10);
+                pixel_floor_pad(
+                    p,
                     c,
-                    r * Fixed::from_ratio(11, 10),
-                    Color::rgba(222, 138, 255, 135),
-                    Fixed::from_int(2),
+                    pr,
+                    pr * pad_squash,
+                    Color::rgba(222, 138, 255, 150),
+                    2,
                 );
             }
             PropKind::Shopkeeper => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(13, 10),
-                    Color::rgba(92, 236, 224, 165),
-                    Fixed::from_int(2),
-                );
+                let pr = r * Fixed::from_ratio(13, 10);
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 236, 224, 180), 2);
             }
             PropKind::GlitchRift => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(13, 10) + bob,
-                    Color::rgba(198, 86, 255, 215),
-                    Fixed::from_int(3),
-                );
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(8, 10),
-                    Color::rgba(82, 242, 255, 185),
-                    Fixed::from_int(2),
-                );
+                let pr = r * Fixed::from_ratio(13, 10) + bob;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(198, 86, 255, 225), 4);
+                let ir = r * Fixed::from_ratio(8, 10);
+                pixel_floor_pad(p, c, ir, ir * pad_squash, Color::rgba(82, 242, 255, 195), 2);
             }
             PropKind::ElevatorPortal => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(14, 10) + bob,
-                    Color::rgba(255, 214, 78, 235),
-                    Fixed::from_int(3),
-                );
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(9, 10),
-                    Color::rgba(76, 238, 186, 185),
-                    Fixed::from_int(2),
-                );
+                let pr = r * Fixed::from_ratio(14, 10) + bob;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 214, 78, 240), 4);
+                let ir = r * Fixed::from_ratio(9, 10);
+                pixel_floor_pad(p, c, ir, ir * pad_squash, Color::rgba(76, 238, 186, 195), 2);
             }
             PropKind::TaintedCloset => {
-                p.soft_ring(
-                    c,
-                    r * Fixed::from_ratio(14, 10) + bob,
-                    Color::rgba(248, 66, 156, 225),
-                    Fixed::from_int(3),
-                );
+                let pr = r * Fixed::from_ratio(14, 10) + bob;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(248, 66, 156, 235), 4);
             }
             _ => {}
         }
@@ -372,18 +566,17 @@ fn world_props_fx(
             p.fill(
                 Rect::new(top.x - bw / 2, top.y - bh, bw, bh),
                 Color::rgba(14, 16, 28, 210),
-                Fixed::ONE,
+                Fixed::ZERO,
             );
             p.fill(
                 Rect::new(top.x - bw / 2, top.y - bh, bw * frac, bh),
                 Color::rgba(255, 186, 78, 235),
-                Fixed::ONE,
+                Fixed::ZERO,
             );
         }
     }
 
-    // 3. Rarity aura rings & focus indicator for 3D Pedestals (the 3D voxel plinth
-    //    and rotating 3D reward model are rendered on the arena stage!).
+    // 3. Rarity pixel floor pads & focus indicator for 3D Pedestals.
     let nearest = sim.nearest_pedestal();
     for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
         if !ped.active {
@@ -413,19 +606,37 @@ fn world_props_fx(
                 _ => Color::rgba(116, 232, 156, 225),
             }
         };
-        // Subtle base aura halo + translucent vertical hologram beam behind the floating 3D item.
-        p.soft_ring(c, r * Fixed::from_ratio(11, 10), glow, Fixed::from_int(2));
+        // Crisp pixel floor pad + translucent vertical pixel light column behind floating 3D item.
+        let pr = r * Fixed::from_ratio(11, 10);
+        pixel_floor_pad(p, c, pr, pr * pad_squash, glow, 2);
         if let Some(beam_top) =
             project(cam, view, [fixed(ped.x), Fixed::from_int(42), fixed(ped.y)])
         {
-            p.line(c, beam_top, Color { a: 58, ..glow }, Fixed::from_int(8));
+            let bx = (c.x.to_int() & !1) - 4;
+            let top_y = beam_top.y.to_int() & !1;
+            let bot_y = c.y.to_int() & !1;
+            if bot_y > top_y {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(bx),
+                        Fixed::from_int(top_y),
+                        Fixed::from_int(8),
+                        Fixed::from_int(bot_y - top_y),
+                    ),
+                    Color { a: 46, ..glow },
+                    Fixed::ZERO,
+                );
+            }
         }
         if nearest == Some(pi) {
-            p.soft_ring(
+            let fr = r * Fixed::from_ratio(145, 100) + bob;
+            pixel_floor_pad(
+                p,
                 c,
-                r * Fixed::from_ratio(15, 10) + bob,
+                fr,
+                fr * pad_squash,
                 Color::rgba(255, 248, 178, 245),
-                Fixed::from_int(3),
+                4,
             );
         }
     }
@@ -2063,73 +2274,104 @@ fn conflict_bars(p: &mut ArenaPainter<'_, '_>, c: Point, r: Fixed, alpha: u8) {
 }
 
 fn pickups(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    use crate::materials::{FX_PICKUP_CRATE, FX_PICKUP_HEAL, FX_PICKUP_MAT, with_pixel_fx};
+
     for pickup in &sim.pickups {
         let bob = Fixed::sin_rad(pickup.age * Fixed::from_int(4)) * Fixed::from_int(2);
-        let base = [fixed(pickup.x), bob, fixed(pickup.y)];
+        let base = [fixed(pickup.x), bob + Fixed::from_int(4), fixed(pickup.y)];
         let Some(center) = project(cam, view, base) else {
             continue;
         };
         if !on_screen(view, center) {
             continue;
         }
-        let (color, r) = match pickup.kind {
-            PickupKind::Material => (Color::rgb(140, 215, 250), fixed(5.0)),
-            PickupKind::Health => (Color::rgb(140, 230, 150), fixed(6.0)),
-            PickupKind::Crate => (Color::rgb(240, 200, 120), fixed(8.0)),
+        let (fx_idx, r) = match pickup.kind {
+            PickupKind::Material => (FX_PICKUP_MAT, fixed(6.0)),
+            PickupKind::Health => (FX_PICKUP_HEAL, fixed(7.0)),
+            PickupKind::Crate => (FX_PICKUP_CRATE, fixed(9.0)),
         };
         let rp = radius_px(cam, view, base, r);
         let Some(ground) = project(cam, view, [fixed(pickup.x), Fixed::ZERO, fixed(pickup.y)])
         else {
             continue;
         };
-        // Soft contact shadow, then a crisp two-facet cut: lighter upper-left
-        // half, darker lower-right half, a ridge between them and a glint.
+        // Crisp pixel contact shadow on the ground, then dark-outlined 16x16 pixel sprite.
+        let sw = (((rp * Fixed::from_ratio(18, 10)).to_int() + 1) & !1).clamp(8, 28);
+        let sh = (((rp * Fixed::from_ratio(6, 10)).to_int() + 1) & !1).clamp(4, 12);
+        let gx = (ground.x.to_int() & !1) - sw / 2;
+        let gy = (ground.y.to_int() & !1) - sh / 2;
         p.fill(
             Rect::new(
-                ground.x - rp * Fixed::from_ratio(11, 10),
-                ground.y - rp * Fixed::from_ratio(4, 10),
-                rp * Fixed::from_ratio(22, 10),
-                rp * Fixed::from_ratio(8, 10),
+                Fixed::from_int(gx),
+                Fixed::from_int(gy),
+                Fixed::from_int(sw),
+                Fixed::from_int(sh),
             ),
-            Color::rgba(8, 6, 10, 70),
-            rp * Fixed::from_ratio(4, 10),
+            Color::rgba(8, 6, 12, 92),
+            Fixed::ZERO,
         );
-        let dark = Color::rgb(color.r / 3, color.g / 3, color.b / 3);
-        let light = Color::rgb(color.r / 2 + 128, color.g / 2 + 128, color.b / 2 + 128);
-        let top = Point::new(center.x, center.y - rp);
-        let left = Point::new(center.x - rp, center.y);
-        let right = Point::new(center.x + rp, center.y);
-        let bottom = Point::new(center.x, center.y + rp);
-        p.quad([top, right, bottom, left], dark);
-        p.quad(
-            [
-                top,
-                left,
-                center,
-                Point::new(center.x, center.y - rp * Fixed::from_ratio(2, 10)),
-            ],
-            light,
+        let sz = (((rp * Fixed::from_ratio(25, 10)).to_int() + 1) & !1).clamp(12, 34);
+        let sx = (center.x.to_int() & !1) - sz / 2;
+        let sy = (center.y.to_int() & !1) - sz / 2;
+        let dst = Rect::new(
+            Fixed::from_int(sx),
+            Fixed::from_int(sy),
+            Fixed::from_int(sz),
+            Fixed::from_int(sz),
         );
-        p.quad(
-            [
-                top,
-                right,
-                center,
-                Point::new(center.x, center.y - rp * Fixed::from_ratio(2, 10)),
-            ],
-            color,
-        );
-        p.line(left, right, Color::rgba(255, 255, 255, 160), Fixed::ONE);
-        p.line(top, bottom, Color::rgba(0, 0, 0, 90), Fixed::ONE);
-        p.disc(
-            Point::new(
-                center.x - rp * Fixed::from_ratio(35, 100),
-                center.y - rp * Fixed::from_ratio(45, 100),
-            ),
-            (rp * Fixed::from_ratio(2, 10)).max(Fixed::ONE),
-            Color::rgba(255, 255, 255, 235),
-        );
+        with_pixel_fx(fx_idx, |tex| p.blit(dst, tex));
     }
+}
+
+/// Map standard bullet/elemental projectile families to their crisp 16x16 dark-outlined
+/// sprites in `pixel_fx.mirx`. Returns `None` for bespoke meme/danmaku/laser silhouettes
+/// (`Keycap`, `Bsod`, `Regex`, `Merge`, `CtrlF`, `Laser`, `OomSupernova`, Touhou shells).
+fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
+    use crate::materials::{
+        FX_PROJ_BOLT, FX_PROJ_BOSS, FX_PROJ_ENEMY, FX_PROJ_FIRE, FX_PROJ_ICE, FX_PROJ_PLAYER,
+        FX_PROJ_VENOM, FX_PROJ_VOID,
+    };
+    let bespoke = matches!(
+        style,
+        ProjStyle::Keycap
+            | ProjStyle::Copy
+            | ProjStyle::Bsod
+            | ProjStyle::Regex
+            | ProjStyle::Merge
+            | ProjStyle::CtrlF
+            | ProjStyle::Grenade
+            | ProjStyle::OomSupernova
+            | ProjStyle::Laser
+            | ProjStyle::CurveLaser
+            | ProjStyle::BigOrb
+            | ProjStyle::Ring
+            | ProjStyle::Rice
+            | ProjStyle::Kunai
+            | ProjStyle::Scale
+            | ProjStyle::Star
+            | ProjStyle::Heart
+            | ProjStyle::Butterfly
+            | ProjStyle::Ofuda
+            | ProjStyle::Magatama
+            | ProjStyle::Needle
+    );
+    if bespoke {
+        return None;
+    }
+    if !from_player {
+        return Some(match style {
+            ProjStyle::BossOrb | ProjStyle::Orb => FX_PROJ_BOSS,
+            _ => FX_PROJ_ENEMY,
+        });
+    }
+    Some(match style {
+        ProjStyle::Fireball => FX_PROJ_FIRE,
+        ProjStyle::IceShard => FX_PROJ_ICE,
+        ProjStyle::Spark | ProjStyle::Bolt | ProjStyle::ReflectedBolt => FX_PROJ_BOLT,
+        ProjStyle::Orb | ProjStyle::BossOrb => FX_PROJ_VOID,
+        ProjStyle::Spore | ProjStyle::Venom => FX_PROJ_VENOM,
+        _ => FX_PROJ_PLAYER,
+    })
 }
 
 fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
@@ -2216,60 +2458,166 @@ fn projectiles(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crat
         };
         let spin = fixed(proj.x + proj.y) + proj.life * 8;
         // LOD: tiny or far shots (and anything past the full-detail budget)
-        // collapse to one rotated quad plus a bright core.
+        // collapse to a crisp dark-outlined pixel bullet block.
         let lod_exempt = matches!(
             proj.style,
             ProjStyle::Laser | ProjStyle::CurveLaser | ProjStyle::BigOrb | ProjStyle::OomSupernova
         );
         if !lod_exempt && (r < Fixed::from_int(4) || full >= 96) {
-            let (sn, cs) = (Fixed::sin_rad(spin), Fixed::cos_rad(spin));
-            p.quad(
-                [
-                    Point::new(center.x + (cs - sn) * r, center.y + (sn + cs) * r),
-                    Point::new(center.x - (cs + sn) * r, center.y + (cs - sn) * r),
-                    Point::new(center.x - (cs - sn) * r, center.y - (sn + cs) * r),
-                    Point::new(center.x + (cs + sn) * r, center.y - (cs - sn) * r),
-                ],
-                color,
+            let sz = ((r.to_int() * 2) & !1).clamp(6, 12);
+            let cx = (center.x.to_int() & !1) - sz / 2;
+            let cy = (center.y.to_int() & !1) - sz / 2;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(cx - 2),
+                    Fixed::from_int(cy - 2),
+                    Fixed::from_int(sz + 4),
+                    Fixed::from_int(sz + 4),
+                ),
+                Color::rgba(10, 8, 18, 220),
+                Fixed::ZERO,
             );
-            p.disc(center, Fixed::ONE, Color::rgb(255, 255, 255));
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(cx),
+                    Fixed::from_int(cy),
+                    Fixed::from_int(sz),
+                    Fixed::from_int(sz),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(cx + 2),
+                    Fixed::from_int(cy + 2),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                Color::rgb(255, 255, 255),
+                Fixed::ZERO,
+            );
             continue;
         }
         full += 1;
         // 100% Tech Debt OVERFLOW: crimson-magenta glitch sparks trailing player projectiles!
         if proj.from_player && sim.debt.pct >= 100 {
-            let tail_x = center.x - dir[0] * (r * 2 + Fixed::from_int(4));
-            let tail_y = center.y - dir[1] * (r * 2 + Fixed::from_int(4));
-            p.line(
-                center,
-                Point::new(tail_x, tail_y),
-                Color::rgba(255, 52, 118, 165),
-                Fixed::from_int(2),
+            let tail_x = (center.x - dir[0] * (r * 2 + Fixed::from_int(4))).to_int() & !1;
+            let tail_y = (center.y - dir[1] * (r * 2 + Fixed::from_int(4))).to_int() & !1;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(tail_x - 2),
+                    Fixed::from_int(tail_y - 2),
+                    Fixed::from_int(6),
+                    Fixed::from_int(4),
+                ),
+                Color::rgba(255, 52, 118, 195),
+                Fixed::ZERO,
             );
             p.fill(
                 Rect::new(
-                    tail_x - Fixed::from_int(2),
-                    tail_y - Fixed::from_int(2),
+                    Fixed::from_int(tail_x - 4),
+                    Fixed::from_int(tail_y + 2),
                     Fixed::from_int(4),
                     Fixed::from_int(4),
                 ),
-                Color::rgba(232, 68, 255, 195),
-                Fixed::ONE,
+                Color::rgba(232, 68, 255, 210),
+                Fixed::ZERO,
             );
         }
-        // Material depth: contact shadow on the floor, outer glow halo and a
-        // tapering three-segment trail instead of a flat line.
+        // Crisp 2px-aligned ground contact shadow under every projectile.
         if let Some(ground) = project(cam, view, [fixed(proj.x), Fixed::ZERO, fixed(proj.y)]) {
+            let sw = (((r * Fixed::from_ratio(16, 10)).to_int() + 1) & !1).clamp(6, 22);
+            let sh = (((r * Fixed::from_ratio(6, 10)).to_int() + 1) & !1).clamp(2, 8);
             p.fill(
                 Rect::new(
-                    ground.x - r * Fixed::from_ratio(9, 10),
-                    ground.y - r * Fixed::from_ratio(35, 100),
-                    r * Fixed::from_ratio(18, 10),
-                    r * Fixed::from_ratio(7, 10),
+                    Fixed::from_int((ground.x.to_int() & !1) - sw / 2),
+                    Fixed::from_int((ground.y.to_int() & !1) - sh / 2),
+                    Fixed::from_int(sw),
+                    Fixed::from_int(sh),
                 ),
-                Color::rgba(8, 6, 10, 90),
-                r * Fixed::from_ratio(35, 100),
+                Color::rgba(8, 6, 12, 92),
+                Fixed::ZERO,
             );
+        }
+        // Fast, razor-sharp 16x16 dark-outlined pixel-art sprite path for standard bullets
+        // and elemental shots (skips blurry vector halos & rings completely!).
+        if let Some(fx_idx) = pixel_proj_sprite(proj.style, proj.from_player) {
+            // Two crisp 2px pixel trail motes behind the shot.
+            for seg in 1..=2i32 {
+                let d_off = r * Fixed::from_int(seg) * Fixed::from_ratio(11, 10);
+                let tx = (center.x - dir[0] * d_off).to_int() & !1;
+                let ty = (center.y - dir[1] * d_off).to_int() & !1;
+                let tsz = if seg == 1 { 4 } else { 2 };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(tx - tsz / 2),
+                        Fixed::from_int(ty - tsz / 2),
+                        Fixed::from_int(tsz),
+                        Fixed::from_int(tsz),
+                    ),
+                    Color {
+                        a: if seg == 1 { 155 } else { 95 },
+                        ..color
+                    },
+                    Fixed::ZERO,
+                );
+            }
+            let sz = (((r * Fixed::from_ratio(26, 10)).to_int() + 1) & !1).clamp(10, 34);
+            let sx = (center.x.to_int() & !1) - sz / 2;
+            let sy = (center.y.to_int() & !1) - sz / 2;
+            let dst = Rect::new(
+                Fixed::from_int(sx),
+                Fixed::from_int(sy),
+                Fixed::from_int(sz),
+                Fixed::from_int(sz),
+            );
+            crate::materials::with_pixel_fx(fx_idx, |tex| p.blit(dst, tex));
+            if proj.crit {
+                // Crisp 4-corner white pixel crit glint around the projectile.
+                let gl = Color::rgb(255, 255, 255);
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
+                    ),
+                    gl,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx + sz - 2),
+                        Fixed::from_int(sy - 2),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
+                    ),
+                    gl,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy + sz),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
+                    ),
+                    gl,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx + sz - 2),
+                        Fixed::from_int(sy + sz),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
+                    ),
+                    gl,
+                    Fixed::ZERO,
+                );
+            }
+            continue;
         }
         p.disc(
             center,
@@ -3898,6 +4246,8 @@ fn health_bars(
 }
 
 fn sparks(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    use crate::materials::{FX_SPARK_CYAN, FX_SPARK_GOLD, with_pixel_fx};
+
     for (pos, t, color) in fx.sparks() {
         let base = [pos.x, fixed(4.0), pos.y];
         let Some(center) = project(cam, view, base) else {
@@ -3906,12 +4256,25 @@ fn sparks(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
         if !on_screen(view, center) {
             continue;
         }
-        let alpha = (t * 255).to_int().clamp(0, 255) as u8;
-        p.disc(
-            center,
-            Fixed::from_int(2) * t + Fixed::ONE,
-            Color { a: alpha, ..color },
-        );
+        let sz = (((t * 14).to_int() + 5) & !1).clamp(6, 18);
+        let sx = (center.x.to_int() & !1) - sz / 2;
+        let sy = (center.y.to_int() & !1) - sz / 2;
+        let idx = if color.b > color.r {
+            FX_SPARK_CYAN
+        } else {
+            FX_SPARK_GOLD
+        };
+        with_pixel_fx(idx, |tex| {
+            p.blit(
+                Rect::new(
+                    Fixed::from_int(sx),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(sz),
+                    Fixed::from_int(sz),
+                ),
+                tex,
+            );
+        });
     }
 }
 
@@ -4195,44 +4558,54 @@ fn rings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view
             );
             continue;
         }
-        p.soft_ring(
+        // Crisp 4-frame chunky arcade pixel explosion (`pixel_fx.mirx`) + stepped pixel shock frame!
+        let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+        let blast_r = rp * grow;
+        pixel_floor_pad(
+            p,
             center,
-            rp * grow,
+            blast_r,
+            blast_r * squash,
             Color { a: alpha, ..color },
-            Fixed::from_int(4) * t + Fixed::ONE,
+            if radius >= fixed(30.0) { 4 } else { 2 },
         );
         if radius >= fixed(30.0) {
-            // Explosion depth: white-hot core collapsing in ~120 ms, then a
-            // dark smoke ring expanding as the shock fades.
-            if t > Fixed::from_ratio(7, 10) {
-                let k = (t - Fixed::from_ratio(7, 10)) * Fixed::from_ratio(10, 3);
-                p.disc(
-                    center,
-                    rp * Fixed::from_ratio(6, 10) * k,
-                    Color::rgba(255, 250, 235, (k * 230).to_int().clamp(0, 255) as u8),
+            let frame = ((Fixed::ONE - t) * 4).to_int().clamp(0, 3) as usize;
+            let sz = (((rp * Fixed::from_ratio(225, 100)).to_int() + 1) & !1).clamp(24, 168);
+            let sx = (center.x.to_int() & !1) - sz / 2;
+            let sy = (center.y.to_int() & !1) - sz / 2;
+            crate::materials::with_pixel_fx(crate::materials::FX_EXPLOSION_BASE + frame, |tex| {
+                p.blit(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
                 );
-            }
-            let smoke = ((Fixed::ONE - t) * 120).to_int().clamp(0, 255) as u8;
-            p.soft_ring(
-                center,
-                rp * grow * Fixed::from_ratio(115, 100),
-                Color::rgba(60, 56, 62, smoke),
-                Fixed::from_int(5) * (Fixed::ONE - t) + Fixed::ONE,
-            );
+            });
+        } else if t > Fixed::from_ratio(55, 100) {
+            let sz = (((rp * Fixed::from_ratio(160, 100)).to_int() + 1) & !1).clamp(12, 48);
+            let sx = (center.x.to_int() & !1) - sz / 2;
+            let sy = (center.y.to_int() & !1) - sz / 2;
+            let idx = if color.b > color.r {
+                crate::materials::FX_SPARK_CYAN
+            } else {
+                crate::materials::FX_SPARK_GOLD
+            };
+            crate::materials::with_pixel_fx(idx, |tex| {
+                p.blit(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(sz),
+                        Fixed::from_int(sz),
+                    ),
+                    tex,
+                );
+            });
         }
-        // A trailing echo and a soft ground splash give the shock two layers.
-        p.soft_ring(
-            center,
-            rp * grow * Fixed::from_ratio(7, 10),
-            Color {
-                a: alpha / 2,
-                ..color
-            },
-            Fixed::from_int(3) * t + Fixed::ONE,
-        );
-        let grx = rp * grow;
-        let gry = grx * Fixed::from_ratio(1, 2);
-        p.stain(center, grx, gry, color, t, 91);
     }
 }
 
