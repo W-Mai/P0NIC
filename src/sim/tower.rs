@@ -148,6 +148,7 @@ pub struct TowerState {
     pub can_enter_nasdaq_5f: bool,
     pub can_enter_void_404: bool,
     pub can_enter_prod_b2: bool,
+    pub nasdaq_5f_defeated: bool,
     pub void_404_defeated: bool,
     pub prod_b2_defeated: bool,
     /// True once the Atrium Shopkeeper workbench has rolled its 4 floor offers.
@@ -180,6 +181,7 @@ impl Default for TowerState {
             can_enter_nasdaq_5f: false,
             can_enter_void_404: false,
             can_enter_prod_b2: false,
+            nasdaq_5f_defeated: false,
             void_404_defeated: false,
             prod_b2_defeated: false,
             workbench_opened: false,

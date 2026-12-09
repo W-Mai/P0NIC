@@ -213,6 +213,7 @@ pub fn arena(game: model!(Game)) -> Entity {
             wave_banner (game.clone())
             transform_banner (game.clone())
             clean_arch_banner (game.clone())
+            shop_robbed_banner (game.clone())
             wave_feedback (game.clone())
             full_floor_map (game.clone())
             levelup (game.clone())
@@ -2537,6 +2538,66 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                             i18n::CLEAN_ARCH_CLASSIC_DESC
                         }
                     }
+                )
+            }
+        }
+    }
+}
+
+const SHOP_ROB_BANNER_MS: u64 = 4_200;
+
+/// Non-blocking 4.2s crimson alert banner when the player robs the Atrium Shopkeeper.
+#[compose]
+fn shop_robbed_banner(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::FlexStart,
+            padding: @width { Padding {
+                top: Dimension::px(pick(width, 64, 156)),
+                right: Dimension::px(12),
+                bottom: Dimension::px(0),
+                left: Dimension::px(12),
+            } },
+            visible: ${ game.shop_robbed_banner_ms() > 0
+                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. })
+                && game.clock_ms().saturating_sub(game.shop_robbed_banner_ms()) < SHOP_ROB_BANNER_MS }
+        ) [IgnoreHitTest] {
+            Column (
+                padding: @width { pad(width, 6, 12) },
+                row_gap: 2,
+                column_gap: 2,
+                align: AlignItems::Center
+            ) [
+                Surface { skin: Skin::Panel, accent: ColorToken::Error },
+                Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 600 },
+                IgnoreHitTest,
+            ] {
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Error,
+                    text: ${ i18n::SHOP_ROB_BADGE }
+                )
+                Text (
+                    style: TITLE,
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    text_color: theme::COIN,
+                    text: ${ i18n::SHOP_ROB_TITLE }
+                )
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::SHOP_ROB_DESC }
                 )
             }
         }

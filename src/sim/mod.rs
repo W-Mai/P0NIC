@@ -530,8 +530,14 @@ impl Sim {
     pub fn evaluate_ending(&self) -> EndingId {
         if self.phase == Phase::Victory {
             let has_item = |id: ItemId| self.items.iter().any(|it| it.def == id);
-            if has_item(ItemId::DropDb) || has_item(ItemId::ShitMountain) {
+            if has_item(ItemId::DropDb)
+                || has_item(ItemId::ShitMountain)
+                || (self.tower.active && self.tower.prod_b2_defeated)
+            {
                 return EndingId::DropDbEscape;
+            }
+            if self.tower.active && self.tower.nasdaq_5f_defeated {
+                return EndingId::HostileTakeover;
             }
             if (self.tower.active && (self.tower.lap >= 1 || self.tower.void_404_defeated))
                 || self.debt.collectors_defeated >= 1

@@ -483,6 +483,12 @@ pub const CLEAN_ARCH_CLASSIC_DESC: Phrase = Phrase::new(
     "Flawless Boss kill · Granted free T4 RuleBreaker (+20 Shield)",
     "无红血损耗击杀Boss · 获赠T4神装 (+20蓝盾)",
 );
+pub const SHOP_ROB_BADGE: Phrase = Phrase::new("LEGAL ENFORCEMENT", "中庭黑店警报");
+pub const SHOP_ROB_TITLE: Phrase = Phrase::new("Shopkeeper Robbed!", "强抢中庭商店！");
+pub const SHOP_ROB_DESC: Phrase = Phrase::new(
+    "Atrium pedestals are now FREE · Legal Enforcer deployed (+20% Debt)",
+    "本层中庭底座全部免费 · 精英执法官出动 (+20%技术债)",
+);
 pub const FORCE_SHIP: Phrase = Phrase::new("Debt", "挂账");
 pub const OVERDRAFT_REROLL: Phrase = Phrase::new("Debt Reroll", "透支刷新");
 pub const REFACTOR_DEBT: Phrase = Phrase::new("Refactor -20%", "重构 -20%债");

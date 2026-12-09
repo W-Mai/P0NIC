@@ -487,6 +487,9 @@ pub struct Game {
     pub clean_arch_banner_ms: u64,
     #[observe]
     pub clean_arch_reward_item: Option<ItemId>,
+    /// Atrium Shopkeeper Robbery crimson alert banner timestamp.
+    #[observe]
+    pub shop_robbed_banner_ms: u64,
     #[observe]
     pub danger: u8,
     /// The camera's story beat, if one is playing.
@@ -608,6 +611,7 @@ impl Game {
             transform_banner_ms: 0,
             clean_arch_banner_ms: 0,
             clean_arch_reward_item: None,
+            shop_robbed_banner_ms: 0,
             danger: 0,
             cine: Cine::None,
             cine_ms: 0,
@@ -808,6 +812,9 @@ impl Game {
                         if reward_item.is_some() {
                             items_dirty = true;
                         }
+                    }
+                    SimEvent::ShopRobbed { .. } => {
+                        self.shop_robbed_banner_ms = self.clock_ms.max(1);
                     }
                     _ => {}
                 }
@@ -1653,6 +1660,7 @@ impl Game {
         self.transform_banner_ms = 0;
         self.clean_arch_banner_ms = 0;
         self.clean_arch_reward_item = None;
+        self.shop_robbed_banner_ms = 0;
         self.sim = Sim::new_with_options(
             RunConfig {
                 character: self.selected_character,

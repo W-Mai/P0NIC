@@ -1852,3 +1852,55 @@ fn void_projector_absorbs_pedestal_artifacts_and_chains_activation() {
         "subsequent VoidProjector activations must keep firing absorbed Active Artifacts"
     );
 }
+
+#[test]
+fn shop_robbery_and_hidden_floor_endings_work() {
+    use super::EndingId;
+    use super::props::PropKind;
+    use super::tower::RunMode;
+
+    // 1. Hitting Atrium Shopkeeper 3 times triggers ShopRobbed, free atrium pedestals, +20% debt, & enforcer!
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let sk = sim
+        .world_props
+        .props
+        .iter()
+        .copied()
+        .find(|p| p.active && p.kind == PropKind::Shopkeeper)
+        .expect("Atrium Shopkeeper must exist");
+    let _ = sim.drain_events();
+    let debt_before = sim.debt.pct;
+    for _ in 0..3 {
+        assert!(sim.hit_world_prop(sk.x, sk.y, Fixed::from_int(30), Fixed::from_int(10), false));
+    }
+    assert!(sim.world_props.shop_robbed);
+    assert_eq!(sim.debt.pct, debt_before + 20);
+    assert!(
+        sim.enemies.iter().any(|e| e.alive && e.elite),
+        "Shop robbery must spawn an elite Legal enforcer"
+    );
+    assert!(
+        sim.world_props
+            .pedestals
+            .iter()
+            .filter(|p| p.active && !p.is_vault)
+            .all(|p| p.price == 0),
+        "All non-vault pedestals must turn free on robbery"
+    );
+    let events: Vec<_> = sim.drain_events().collect();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, SimEvent::ShopRobbed { .. })),
+        "Shop robbery must emit SimEvent::ShopRobbed"
+    );
+
+    // 2. Hidden floor victories route to their thematic endings:
+    // B2 Prod Database -> DropDbEscape; 5F Nasdaq -> HostileTakeover.
+    sim.phase = Phase::Victory;
+    sim.tower.nasdaq_5f_defeated = true;
+    sim.tower.prod_b2_defeated = false;
+    assert_eq!(sim.evaluate_ending(), EndingId::HostileTakeover);
+    sim.tower.prod_b2_defeated = true;
+    assert_eq!(sim.evaluate_ending(), EndingId::DropDbEscape);
+}

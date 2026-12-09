@@ -1709,6 +1709,7 @@ impl Sim {
                 defeated_total: self.debt.collectors_defeated,
             });
         } else if role == BossRole::NasdaqBehemoth {
+            self.tower.nasdaq_5f_defeated = true;
             self.player.materials += 250;
             for _ in 0..2 {
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);

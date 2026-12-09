@@ -243,7 +243,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
             ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
             ACHIEVEMENT
         }
-        SimEvent::VaultBreached { .. } => BOSS_SPAWN,
+        SimEvent::VaultBreached { .. } | SimEvent::ShopRobbed { .. } => BOSS_SPAWN,
         SimEvent::CleanArchitectureReward { .. } => LEVEL_UP,
         _ => return None,
     })

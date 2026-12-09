@@ -529,14 +529,21 @@ impl Sim {
                 ped.price = 0;
             }
         }
-        // Spawn an angry "Legal Director" elite enforcer!
-        self.spawn_enemy(crate::data::EnemyId::Tank, x, y, true);
+        // Spawn an angry "Legal Director" elite enforcer scaled to current floor!
+        let uid = self.spawn_enemy(crate::data::EnemyId::Tank, x, y, true);
+        if let Some(e) = self.enemies.iter_mut().find(|e| e.uid == uid) {
+            let mult =
+                Fixed::ONE + Fixed::from_int(i32::from(self.tower.floor)) * Fixed::from_ratio(1, 3);
+            e.max_hp = e.max_hp * mult;
+            e.hp = e.max_hp;
+        }
         self.add_tech_debt(20, false);
         self.emit(SimEvent::Explosion {
             x,
             y,
             radius: Fixed::from_int(110),
         });
+        self.emit(SimEvent::ShopRobbed { x, y });
     }
 
     fn on_prop_destroyed(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) {

@@ -238,4 +238,9 @@ pub enum SimEvent {
         y: Fixed,
         reward_item: Option<ItemId>,
     },
+    /// Player attacked the Atrium Shopkeeper 3 times: pedestals turn FREE, +20% Debt, Legal enforcer spawns!
+    ShopRobbed {
+        x: Fixed,
+        y: Fixed,
+    },
 }

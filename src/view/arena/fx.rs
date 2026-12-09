@@ -1160,6 +1160,26 @@ impl Fx {
                 );
                 self.burst(x, y, Color::rgb(112, 238, 255), 8, fixed(125.0));
             }
+            SimEvent::ShopRobbed { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring_glitch(
+                    x,
+                    y,
+                    fixed(135.0),
+                    Color::rgb(255, 58, 72),
+                    Fixed::from_ratio(7, 10),
+                );
+                self.ring(
+                    x,
+                    y,
+                    fixed(72.0),
+                    Color::rgb(255, 206, 78),
+                    Fixed::from_ratio(5, 10),
+                );
+                self.burst(x, y, Color::rgb(255, 72, 92), 10, fixed(165.0));
+                self.burst(x, y, Color::rgb(255, 214, 92), 6, fixed(115.0));
+                self.add_shake(2.0);
+            }
             _ => {}
         }
     }
