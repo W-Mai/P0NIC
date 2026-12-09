@@ -1787,3 +1787,68 @@ fn hidden_floor_b2_rift_and_legacy_monolith_shards_fight() {
     assert!(sim.tower.elevator_ready);
     assert!(sim.player.materials >= mat_before + 320);
 }
+
+#[test]
+fn void_projector_absorbs_pedestal_artifacts_and_chains_activation() {
+    use super::shop::OfferKind;
+    use super::tower::RunMode;
+    use crate::data::ActiveArtifactId;
+
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.equip_active_artifact(ActiveArtifactId::VoidProjector);
+    let (px, py) = (sim.player.x, sim.player.y);
+    let room = sim.tower.current_room;
+    // Clear default paid atrium pedestals and drop 1 free gear pedestal + 1 ActiveArtifact pedestal!
+    for p in &mut sim.world_props.pedestals {
+        p.active = false;
+    }
+    assert!(sim.spawn_pedestal(
+        OfferKind::Item(ItemId::LifeStone, 1),
+        px + Fixed::from_int(60),
+        py,
+        0,
+        room,
+        false,
+        false,
+    ));
+    assert!(sim.spawn_pedestal(
+        OfferKind::ActiveArtifact(ActiveArtifactId::RollbackShield),
+        px - Fixed::from_int(60),
+        py,
+        0,
+        room,
+        false,
+        false,
+    ));
+    let atk_before = sim.stat(Stat::AttackSpeed);
+    let shield_max_before = sim.player.max_shield;
+    assert!(sim.trigger_active_artifact());
+    assert!(
+        sim.stat(Stat::AttackSpeed) >= atk_before + 6,
+        "consuming a free 3D pedestal must grant +6% permanent AttackSpeed"
+    );
+    assert!(
+        sim.player.max_shield >= shield_max_before + Fixed::from_int(6),
+        "consuming a free 3D pedestal must grant +6 permanent Max Shield"
+    );
+    assert!(
+        (sim.active.void_absorbed_mask & (1u8 << (ActiveArtifactId::RollbackShield as u8))) != 0,
+        "VoidProjector must permanently absorb ActiveArtifact pedestal"
+    );
+    assert!(
+        sim.active.rollback_shield_timer > Fixed::ZERO,
+        "VoidProjector must immediately chain-fire absorbed RollbackShield"
+    );
+    assert!(
+        sim.world_props.pedestals.iter().all(|p| !p.active),
+        "both consumed pedestals must disappear"
+    );
+    // Re-charging & firing VoidProjector in an empty room STILL triggers absorbed RollbackShield!
+    sim.active.rollback_shield_timer = Fixed::ZERO;
+    sim.active.charge = sim.active.max_charge;
+    assert!(sim.trigger_active_artifact());
+    assert!(
+        sim.active.rollback_shield_timer > Fixed::ZERO,
+        "subsequent VoidProjector activations must keep firing absorbed Active Artifacts"
+    );
+}

@@ -138,6 +138,8 @@ pub struct ActiveState {
     pub revert_idx: usize,
     pub revert_accum: Fixed,
     pub hitstop_timer: Fixed,
+    /// Bitmask of `ActiveArtifactId`s permanently absorbed by `VoidProjector`.
+    pub void_absorbed_mask: u8,
 }
 
 impl Default for ActiveState {
@@ -160,6 +162,7 @@ impl Default for ActiveState {
             revert_idx: 0,
             revert_accum: Fixed::ZERO,
             hitstop_timer: Fixed::ZERO,
+            void_absorbed_mask: 0,
         }
     }
 }
@@ -297,6 +300,96 @@ impl Sim {
             return false;
         }
         self.active.charge = 0;
+        if id == ActiveArtifactId::VoidProjector {
+            self.trigger_void_projector();
+        } else {
+            self.execute_single_active(id);
+        }
+        self.emit(SimEvent::ActiveUsed { artifact: id });
+        true
+    }
+
+    fn trigger_void_projector(&mut self) {
+        let (px, py) = (self.player.x, self.player.y);
+        let cur_room = self.tower.current_room;
+        let mut consumed_pedestals = 0u8;
+        let mut absorbed_any_artifact = false;
+        let mut stat_stacks = 0i32;
+
+        // 1. Scan active free/unlocked 3D pedestals in the current room (within 360u).
+        for pi in 0..super::props::MAX_PEDESTALS {
+            let ped = self.world_props.pedestals[pi];
+            if !ped.active || ped.price > 0 {
+                continue;
+            }
+            if self.tower.active && ped.room_id != cur_room {
+                continue;
+            }
+            if dist(px, py, ped.x, ped.y) > Fixed::from_int(360) {
+                continue;
+            }
+            match ped.kind {
+                super::shop::OfferKind::ActiveArtifact(other)
+                    if other != ActiveArtifactId::VoidProjector =>
+                {
+                    self.world_props.pedestals[pi].active = false;
+                    self.active.void_absorbed_mask |= 1u8 << (other as u8);
+                    absorbed_any_artifact = true;
+                    consumed_pedestals = consumed_pedestals.saturating_add(1);
+                }
+                _ if consumed_pedestals < 2 => {
+                    self.world_props.pedestals[pi].active = false;
+                    if ped.is_angel {
+                        for other in &mut self.world_props.pedestals {
+                            if other.active && other.is_angel && other.room_id == ped.room_id {
+                                other.active = false;
+                            }
+                        }
+                    }
+                    consumed_pedestals = consumed_pedestals.saturating_add(1);
+                    stat_stacks += 1;
+                }
+                _ => {}
+            }
+        }
+
+        if stat_stacks > 0 {
+            self.upgrade_bonus[Stat::AttackSpeed as usize] += 6 * stat_stacks;
+            self.upgrade_bonus[Stat::CritChance as usize] += 4 * stat_stacks;
+            self.extra_shield_bonus += Fixed::from_int(6 * stat_stacks);
+            self.recompute_stats();
+            self.add_shield(Fixed::from_int(6 * stat_stacks));
+        } else if !absorbed_any_artifact && self.active.void_absorbed_mask == 0 {
+            // Classic / empty room fallback: recycle lowest-tier item or grant baseline boost.
+            if let Some((idx, _)) = self.items.iter().enumerate().min_by_key(|(_, it)| it.tier) {
+                self.items.swap_remove(idx);
+                self.upgrade_bonus[Stat::AttackSpeed as usize] += 6;
+                self.upgrade_bonus[Stat::CritChance as usize] += 4;
+                self.extra_shield_bonus += Fixed::from_int(6);
+                self.recompute_stats();
+                self.add_shield(Fixed::from_int(6));
+            } else {
+                self.upgrade_bonus[Stat::AttackSpeed as usize] += 3;
+                self.upgrade_bonus[Stat::CritChance as usize] += 2;
+                self.extra_shield_bonus += Fixed::from_int(4);
+                self.recompute_stats();
+                self.add_shield(Fixed::from_int(4));
+            }
+        }
+
+        // 2. Simultaneously chain-fire every permanently absorbed Active Artifact!
+        let mask = self.active.void_absorbed_mask;
+        if mask != 0 {
+            for other in ActiveArtifactId::ALL {
+                if other != ActiveArtifactId::VoidProjector && (mask & (1u8 << (other as u8))) != 0
+                {
+                    self.execute_single_active(other);
+                }
+            }
+        }
+    }
+
+    fn execute_single_active(&mut self, id: ActiveArtifactId) {
         let (px, py) = (self.player.x, self.player.y);
         match id {
             ActiveArtifactId::CtrlZDice => {
@@ -392,27 +485,8 @@ impl Sim {
                 self.active.rollback_shield_timer = Fixed::from_ratio(7, 2);
                 self.add_shield(Fixed::from_int(8));
             }
-            ActiveArtifactId::VoidProjector => {
-                // Absorb lowest-tier item (if any) or grant smaller baseline permanent stat boost.
-                if let Some((idx, _)) = self.items.iter().enumerate().min_by_key(|(_, it)| it.tier)
-                {
-                    self.items.swap_remove(idx);
-                    self.upgrade_bonus[Stat::AttackSpeed as usize] += 6;
-                    self.upgrade_bonus[Stat::CritChance as usize] += 4;
-                    self.extra_shield_bonus += Fixed::from_int(6);
-                    self.recompute_stats();
-                    self.add_shield(Fixed::from_int(6));
-                } else {
-                    self.upgrade_bonus[Stat::AttackSpeed as usize] += 3;
-                    self.upgrade_bonus[Stat::CritChance as usize] += 2;
-                    self.extra_shield_bonus += Fixed::from_int(4);
-                    self.recompute_stats();
-                    self.add_shield(Fixed::from_int(4));
-                }
-            }
+            ActiveArtifactId::VoidProjector => {}
         }
-        self.emit(SimEvent::ActiveUsed { artifact: id });
-        true
     }
 
     /// Consume and fire the held single-use Hotfix Macro (`Q` / `RB` / satellite #2).
