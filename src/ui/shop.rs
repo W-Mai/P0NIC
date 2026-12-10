@@ -41,7 +41,7 @@ const PANEL_W_WIDE: i32 = 1080;
 /// Offer cards per row, at both sizes.
 const PER_ROW: i32 = 4;
 const CARD_H_COMPACT: i32 = 46;
-const CARD_H_WIDE: i32 = 196;
+const CARD_H_WIDE: i32 = 204;
 const GRANT_ROWS: usize = 3;
 const ACTION_H_COMPACT: i32 = 18;
 /// Paged owned items per page (desktop shows 8 in one clean full-width row; compact shows 4).

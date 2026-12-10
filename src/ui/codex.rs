@@ -29,8 +29,8 @@ use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, PROMPT_BACK, TechIcon, card_width, gap, is_compact, line_box,
-    pad, prompt_cap, ratio,
+    CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, TechIcon, card_width, gap, is_compact,
+    line_box, pad, prompt_cap, ratio,
 };
 use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
 use crate::view::models::EntryKind;
@@ -1159,11 +1159,13 @@ fn codex_head(game: model!(Game)) -> Entity {
                 }
                 View (
                     visible: @width { !is_compact(width) },
-                    width: Dimension::px(180)
+                    width: Dimension::px(200),
+                    height: Dimension::px(8),
+                    align: AlignItems::Stretch
                 ) [IgnoreHitTest] {
                     ProgressBar (
-                        height: Dimension::px(6),
-                        border_radius: Fixed::ZERO,
+                        style: METER_BAR,
+                        height: Dimension::px(8),
                         track_color: theme::TRACK,
                         fill_color: theme::COIN,
                         value: ${

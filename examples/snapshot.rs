@@ -1986,6 +1986,113 @@ fn main() {
                 app.tick();
             }
         }
+        "multi_set_5x_hero" => {
+            game.set_mode(sim::RunMode::Tower);
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(3, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(30);
+                g.sim.player.facing = Fixed::from_int(-65) * Fixed::PI / Fixed::from_int(180);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.enemies.clear();
+                let mut all_sets = 0u8;
+                for tag in p0nic::data::TransformTag::ALL {
+                    all_sets |= tag.bit();
+                }
+                g.save.update(|s| s.transform_cine = false);
+                g.sim.transformations = all_sets;
+                g.fast_speed = true;
+                g.transform_banner_tag = None;
+                g.skip_cine();
+            });
+            for _ in 0..42 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.enemies.clear();
+                    g.transform_banner_tag = None;
+                    g.skip_cine();
+                });
+            }
+        }
+        "codex_redesign" => {
+            game.update(|g| {
+                // Populate realistic discoveries across all 4 tiers & exclusive items.
+                for (i, &id) in p0nic::data::ItemId::ALL.iter().enumerate() {
+                    if i % 3 != 2 {
+                        g.sim.meta.record_item(id, ((i % 4) + 1) as u8);
+                    }
+                }
+                for (i, &id) in p0nic::data::WeaponId::ALL.iter().enumerate() {
+                    if i % 2 == 0 {
+                        g.sim.meta.record_weapon(id, ((i % 4) + 1) as u8);
+                    }
+                }
+            });
+            p0nic::ui::codex::meta_ui().update(|m| m.show(false));
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            p0nic::view::menu::pin_card(1);
+            for _ in 0..6 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "achievements_redesign" => {
+            game.update(|g| {
+                // Unlock a realistic subset of achievements so both done & locked cards show.
+                for id in [0u16, 1, 2, 3, 5, 8, 12, 17, 24, 31, 40, 48] {
+                    g.sim.meta.ach[usize::from(id) / 64] |= 1u64 << (usize::from(id) % 64);
+                }
+                g.sim.meta.boss_kills = 6;
+                g.sim.meta.runs = 14;
+                g.sim.meta.wins = 3;
+                g.sim.meta.best_wave = 18;
+            });
+            p0nic::ui::codex::meta_ui().update(|m| m.show(true));
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            p0nic::view::menu::pin_card(0);
+            for _ in 0..6 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "arena_2x_materials_3d" => {
+            game.set_mode(sim::RunMode::Tower);
+            enter_arena(&game);
+            game.toggle_camera();
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(2, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx - Fixed::from_int(40);
+                g.sim.player.y = cy + Fixed::from_int(70);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.player.max_hp = Fixed::from_int(140);
+                g.sim.player.hp = Fixed::from_int(128);
+                g.sim.add_shield(Fixed::from_int(20));
+                g.fast_speed = true;
+                g.skip_cine();
+            });
+            for _ in 0..42 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.player.hp = Fixed::from_int(128);
+                    g.skip_cine();
+                });
+            }
+        }
         "results_rich" => {
             enter_arena(&game);
             game.update(|g| {

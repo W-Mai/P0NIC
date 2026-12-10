@@ -25,8 +25,8 @@ use crate::theme;
 use crate::ui::codex::{jump_page, last_page_of, meta_ui, turn_page};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, PROMPT_BACK, card_width, gap, is_compact, line_box, pad, pick,
-    prompt_cap, ratio,
+    CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, card_width, gap, is_compact, line_box,
+    pad, pick, prompt_cap, ratio,
 };
 use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
 use crate::view::models::EntryKind;
@@ -501,11 +501,13 @@ fn achievements_head(game: model!(Game)) -> Entity {
                 }
                 View (
                     visible: @width { !is_compact(width) },
-                    width: Dimension::px(180)
+                    width: Dimension::px(200),
+                    height: Dimension::px(8),
+                    align: AlignItems::Stretch
                 ) [IgnoreHitTest] {
                     ProgressBar (
-                        height: Dimension::px(6),
-                        border_radius: Fixed::ZERO,
+                        style: METER_BAR,
+                        height: Dimension::px(8),
                         track_color: theme::TRACK,
                         fill_color: theme::COIN,
                         value: ${ ratio(game.read(|g| done_count(&g.sim.meta)) as i32, ACH_COUNT as i32) }
@@ -874,15 +876,24 @@ fn card_lines(game: model!(Game), slot: usize) -> Entity {
                     capacity: 56
                 )
             }
-            View (visible: @width { !is_compact(width) }, width: Dimension::FULL) [IgnoreHitTest] {
+            View (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                height: Dimension::px(4),
+                align: AlignItems::Stretch
+            ) [IgnoreHitTest] {
                 ProgressBar (
-                    height: Dimension::px(3),
-                    border_radius: Fixed::ZERO,
+                    style: METER_BAR,
+                    height: Dimension::px(4),
                     track_color: theme::TRACK,
                     fill_color: ${ if slot_reached(&game, slot) { theme::COIN } else { theme::METER_XP } },
                     value: ${
-                        let (c, t) = slot_progress(&game, slot);
-                        ratio(c as i32, t.max(1) as i32)
+                        if slot_reached(&game, slot) {
+                            1.0
+                        } else {
+                            let (c, t) = slot_progress(&game, slot);
+                            ratio(c as i32, t.max(1) as i32)
+                        }
                     }
                 )
             }

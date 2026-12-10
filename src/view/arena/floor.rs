@@ -1558,24 +1558,24 @@ fn backdrop(
         }
         // Yaw-scrolling pixel-art corporate cyber-skyline silhouettes & twinkling office lights.
         let win_col = match fl {
-            1 => Color::rgba(96, 186, 255, 130),
-            2 => Color::rgba(76, 232, 190, 130),
-            3 => Color::rgba(190, 128, 255, 135),
-            4 => Color::rgba(255, 204, 102, 135),
-            5 => Color::rgba(255, 118, 86, 145),
-            6 => Color::rgba(240, 88, 255, 145),
-            _ => Color::rgba(68, 246, 162, 145),
+            1 => Color::rgba(96, 196, 255, 195),
+            2 => Color::rgba(82, 240, 198, 195),
+            3 => Color::rgba(196, 136, 255, 195),
+            4 => Color::rgba(255, 210, 108, 195),
+            5 => Color::rgba(255, 124, 92, 205),
+            6 => Color::rgba(244, 96, 255, 205),
+            _ => Color::rgba(74, 248, 168, 205),
         };
         let bldg_col = Color::rgb(
-            (fr / 2 + 2).clamp(4, 24) as u8,
-            (fg / 2 + 2).clamp(4, 24) as u8,
-            (fb / 2 + 5).clamp(8, 34) as u8,
+            (fr / 2 + 4).clamp(6, 28) as u8,
+            (fg / 2 + 4).clamp(6, 28) as u8,
+            (fb / 2 + 8).clamp(12, 42) as u8,
         );
         let rim_col = Color::rgba(
-            (fr + 28).clamp(24, 110) as u8,
-            (fg + 28).clamp(24, 110) as u8,
-            (fb + 36).clamp(32, 130) as u8,
-            96,
+            (fr + 42).clamp(32, 138) as u8,
+            (fg + 42).clamp(32, 138) as u8,
+            (fb + 52).clamp(42, 158) as u8,
+            150,
         );
         let vw_i = view.w.to_int().max(64);
         let hh_i = height.to_int().max(16);
@@ -1584,9 +1584,9 @@ fn backdrop(
         let blink_phase = (clock_ms / 900) as u32;
         for b in 0..14i32 {
             let hash = cell_hash(b * 7 + i32::from(fl) * 13, 31);
-            let bw = 26 + ((hash & 7) as i32) * 6;
-            let bh = (hh_i * (24 + (((hash >> 3) & 15) as i32) * 3) / 100)
-                .clamp(12, hh_i.saturating_sub(4).max(12));
+            let bw = 28 + ((hash & 7) as i32) * 6;
+            let bh = (hh_i * (34 + (((hash >> 3) & 15) as i32) * 3) / 100)
+                .clamp(16, hh_i.saturating_sub(4).max(16));
             let base_x = (b * span) / 14 + (((hash >> 7) & 31) as i32);
             let sx = ((base_x - yaw_shift).rem_euclid(span)) - 64;
             let bx = view.x + Fixed::from_int(sx & !1);
