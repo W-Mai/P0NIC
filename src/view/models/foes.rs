@@ -193,8 +193,11 @@ const fn tank() -> Scratch {
     let plane = eyes(&mut g, 25, 2, 4, 4, 1);
     brow(&mut g, 29, 2, 5, STEEL_LO, plane);
     paint_front(&mut g, 25, 25, 6, 14, 1, INK);
-    paint_front(&mut g, 26, 27, 10, 10, 1, INK);
+    paint_front(&mut g, 26, 27, 10, 10, 1, GLOW);
     paint_front(&mut g, 31, 31, 8, 12, 1, INK);
+    // Gilded rivets along steel pauldrons + specular highlight edge.
+    paint_top(&mut g, 14, 16, 26, 29, 0, GOLD);
+    paint_top(&mut g, 39, 41, 26, 29, 0, GOLD);
     g
 }
 
@@ -203,8 +206,9 @@ const fn shooter() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY + 4, 18], [21, 19, 16], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 13, 4);
-    cyl(&mut g, 1, [CX, 2 * 8 + 1], 7, 17, 24, TRIM);
-    cyl(&mut g, 1, [CX, 2 * 8 + 1], 4, 16, 17, INK);
+    cyl(&mut g, 1, [CX, 2 * 8 + 1], 7, 17, 24, STEEL_LO);
+    cyl(&mut g, 1, [CX, 2 * 8 + 1], 6, 16, 17, GOLD);
+    cyl(&mut g, 1, [CX, 2 * 8 + 1], 4, 16, 17, GLOW);
     limb(&mut g, [CX, CY + 12, 32], [CX, CY + 22, 44], 4, ACCENT);
     feet(&mut g, [21, 19, 16], 10, 4, TRIM);
     let plane = eyes(&mut g, 11, 3, 4, 4, 1);
@@ -237,8 +241,8 @@ const fn charger() -> Scratch {
     block(&mut g, [18, 34, 0], [24, 42, 6], TRIM);
     block(&mut g, [32, 34, 0], [38, 42, 6], TRIM);
     let plane = eyes(&mut g, 9, 2, 4, 4, 1);
-    brow(&mut g, 13, 2, 5, TRIM, plane);
-    paint_front(&mut g, 26, 29, 4, 5, 1, TRIM);
+    brow(&mut g, 13, 2, 5, STEEL, plane);
+    paint_front(&mut g, 26, 29, 4, 5, 1, GOLD);
     g
 }
 
@@ -248,8 +252,10 @@ const fn exploder() -> Scratch {
     blob(&mut g, [CX, CY, 20], [22, 22, 18], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 14, 4);
     ring(&mut g, [CX, CY], [0, 0], [14, 14], 0, 1, TRIM);
+    ring(&mut g, [CX, CY], [4, 4], [8, 8], 18, 19, GOLD);
     limb(&mut g, [CX, CY, 38], [CX + 4, CY + 2, 48], 2, TRIM);
-    blob(&mut g, [CX + 6, CY + 2, 52], [4, 4, 4], 2, GLOW);
+    blob(&mut g, [CX + 6, CY + 2, 52], [4, 4, 4], 2, EMBER);
+    put(&mut g, 31, 29, 26, EYE);
     paint_top(&mut g, 26, 29, 22, 34, 0, EMBER);
     paint_top(&mut g, 20, 24, 26, 28, 0, EMBER);
     paint_front(&mut g, 22, 23, 5, 10, 1, GLOW);
@@ -446,7 +452,9 @@ const fn butcher_sculpt() -> Scratch {
     bands(&mut g, BODY, BODY_HI, BODY_LO, 21, 6);
     paint_front(&mut g, 19, 36, 5, 19, 1, BONE);
     paint_front(&mut g, 24, 26, 8, 10, 2, ACCENT);
-    paint_front(&mut g, 30, 33, 12, 13, 2, ACCENT);
+    paint_front(&mut g, 30, 33, 12, 13, 2, EMBER);
+    // Brass apron buckle & spiked shoulder collar rivets.
+    paint_front(&mut g, 26, 29, 17, 18, 2, GOLD);
     blob(&mut g, [CX, CY - 6, 56], [12, 12, 8], 2, BODY_HI);
     limb(
         &mut g,
@@ -465,8 +473,12 @@ const fn butcher_sculpt() -> Scratch {
     block(&mut g, [17, 22, 0], [25, 34, 6], TRIM);
     block(&mut g, [31, 22, 0], [39, 34, 6], TRIM);
     limb(&mut g, [CX + 24, CY, 40], [CX + 30, CY - 6, 30], 5, BODY_LO);
+    // Razor-sharp gleaming cleaver blade with brass hilt rivets & specular edge.
     block(&mut g, [40, 18, 20], [42, 32, 40], STEEL);
-    block(&mut g, [40, 18, 20], [42, 20, 40], STEEL_LO);
+    block(&mut g, [40, 18, 20], [42, 20, 40], EYE);
+    block(&mut g, [40, 30, 20], [42, 32, 40], STEEL_LO);
+    put(&mut g, 41, 27, 23, GOLD);
+    put(&mut g, 41, 27, 36, GOLD);
     limb(&mut g, [CX - 24, CY, 40], [CX - 30, CY - 6, 28], 5, BODY_LO);
     limb(
         &mut g,
@@ -494,13 +506,28 @@ const fn brood_sculpt() -> Scratch {
     blob(&mut g, [CX, CY + 4, 24], [32, 30, 24], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 17, 4);
     blob(&mut g, [CX - 14, CY + 12, 46], [8, 8, 8], 2, ACCENT);
+    blob(&mut g, [CX - 14, CY + 12, 50], [3, 3, 3], 2, GLOW);
     blob(&mut g, [CX + 12, CY + 16, 44], [7, 7, 7], 2, ACCENT_HI);
+    blob(&mut g, [CX + 12, CY + 16, 48], [3, 3, 3], 2, EYE);
     blob(&mut g, [CX - 2, CY + 24, 42], [7, 7, 7], 2, ACCENT);
+    blob(&mut g, [CX - 2, CY + 24, 46], [3, 3, 3], 2, GLOW);
     blob(&mut g, [CX + 20, CY + 2, 40], [6, 6, 6], 2, ACCENT_HI);
     blob(&mut g, [CX - 22, CY - 2, 40], [6, 6, 6], 2, ACCENT);
     blob(&mut g, [CX, CY - 22, 18], [14, 12, 12], 2, BODY_LO);
-    limb(&mut g, [CX - 8, CY - 30, 14], [CX - 5, CY - 30, 8], 3, BONE);
-    limb(&mut g, [CX + 8, CY - 30, 14], [CX + 5, CY - 30, 8], 3, BONE);
+    limb(
+        &mut g,
+        [CX - 8, CY - 30, 14],
+        [CX - 5, CY - 30, 8],
+        3,
+        STEEL,
+    );
+    limb(
+        &mut g,
+        [CX + 8, CY - 30, 14],
+        [CX + 5, CY - 30, 8],
+        3,
+        STEEL,
+    );
     legs6(&mut g, 10, 34, 4, TRIM);
     paint_front(&mut g, 24, 26, 12, 14, 1, GLOW);
     paint_front(&mut g, 30, 32, 12, 14, 1, GLOW);
@@ -522,24 +549,33 @@ const fn golem_sculpt() -> Scratch {
     limb(&mut g, [CX + 30, CY, 38], [CX + 32, CY - 8, 16], 7, BODY_LO);
     blob(&mut g, [CX - 32, CY - 10, 10], [9, 9, 9], 4, BODY_LO);
     blob(&mut g, [CX + 32, CY - 10, 10], [9, 9, 9], 4, BODY_LO);
+    // Glowing magma knuckle veins & gilded shoulder rune plates.
+    paint_front(&mut g, 11, 13, 4, 6, 1, EMBER);
+    paint_front(&mut g, 42, 44, 4, 6, 1, EMBER);
+    paint_top(&mut g, 13, 16, 26, 30, 0, GOLD);
+    paint_top(&mut g, 39, 42, 26, 30, 0, GOLD);
     blob(&mut g, [CX, CY - 2, 58], [13, 12, 9], 4, BODY_LO);
     paint_front(&mut g, 24, 31, 13, 21, 1, GLOW);
     paint_front(&mut g, 26, 29, 15, 19, 2, EMBER);
+    paint_front(&mut g, 27, 28, 16, 18, 2, EYE);
     paint_top(&mut g, 20, 35, 27, 29, 0, GLOW);
     eyes(&mut g, 25, 2, 4, 4, 1);
     g
 }
 
-/// Tyrant: crowned, horned and caped, with shoulder spikes and a chest gem.
+/// Tyrant: crowned, horned and caped, with shoulder spikes, gilded trim and a chest gem.
 const fn tyrant_sculpt() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 28], [30, 24, 26], 2, BODY);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 20, 5);
     block(&mut g, [14, 40, 2], [42, 44, 26], TRIM);
+    // Gilded royal cloak trim along hem and shoulders.
+    block(&mut g, [14, 40, 2], [42, 44, 4], GOLD);
+    block(&mut g, [14, 40, 24], [42, 44, 26], GOLD);
     block(&mut g, [17, 20, 0], [26, 34, 8], TRIM);
     block(&mut g, [30, 20, 0], [39, 34, 8], TRIM);
-    limb(&mut g, [CX - 28, CY, 44], [CX - 38, CY, 56], 4, BODY_LO);
-    limb(&mut g, [CX + 28, CY, 44], [CX + 38, CY, 56], 4, BODY_LO);
+    limb(&mut g, [CX - 28, CY, 44], [CX - 38, CY, 56], 4, STEEL);
+    limb(&mut g, [CX + 28, CY, 44], [CX + 38, CY, 56], 4, STEEL);
     limb(&mut g, [CX - 30, CY, 40], [CX - 34, CY - 8, 20], 6, BODY_LO);
     limb(&mut g, [CX + 30, CY, 40], [CX + 34, CY - 8, 20], 6, BODY_LO);
     blob(&mut g, [CX, CY - 2, 54], [16, 15, 10], 2, BODY_HI);
@@ -552,6 +588,9 @@ const fn tyrant_sculpt() -> Scratch {
         put(&mut g, x, y, 31, GOLD);
         i += 1;
     }
+    // Crown centerpiece jewel + armored steel chest ribs around the glowing heart.
+    paint_front(&mut g, 27, 28, 29, 30, 1, GLOW);
+    paint_front(&mut g, 27, 27, 30, 30, 2, EYE);
     limb(
         &mut g,
         [CX - 16, CY - 2, 54],
@@ -573,7 +612,9 @@ const fn tyrant_sculpt() -> Scratch {
     let fang_r = front_of(&g, 30, 21) - 1;
     put(&mut g, 25, fang_l, 21, BONE);
     put(&mut g, 30, fang_r, 21, BONE);
-    paint_front(&mut g, 26, 29, 12, 16, 1, GLOW);
+    paint_front(&mut g, 24, 31, 11, 17, 1, STEEL);
+    paint_front(&mut g, 26, 29, 12, 16, 2, GLOW);
+    paint_front(&mut g, 27, 28, 13, 15, 2, EYE);
     g
 }
 

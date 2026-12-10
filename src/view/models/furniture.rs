@@ -42,13 +42,18 @@ const fn cubicle_desk() -> Scratch {
     block(&mut g, [26, 30, 12], [29, 32, 14], STEEL_LO);
     block(&mut g, [20, 29, 14], [35, 32, 23], STEEL_LO);
     block(&mut g, [21, 28, 15], [34, 29, 22], ACCENT);
-    // Subtle code lines on the screen
+    // Subtle code lines + glowing status LED on the monitor bezel
     paint_front(&mut g, 23, 30, 20, 20, 1, GLOW);
     paint_front(&mut g, 23, 32, 18, 18, 1, EYE);
     paint_front(&mut g, 23, 28, 16, 16, 1, GLOW);
-    // Tiny mug on the left corner
+    put(&mut g, 33, 28, 14, GOLD);
+    // Brass desk drawer pulls along the front apron
+    put(&mut g, 19, 19, 10, GOLD);
+    put(&mut g, 36, 19, 10, GOLD);
+    // Tiny steaming mug on the left corner
     block(&mut g, [17, 23, 12], [19, 25, 14], BONE);
-    put(&mut g, 18, 24, 14, TRIM);
+    put(&mut g, 18, 24, 14, EMBER);
+    put(&mut g, 18, 24, 16, EYE);
     g
 }
 
@@ -74,8 +79,10 @@ const fn loot_server_blue() -> Scratch {
         block(&mut g, [28, 19, z], [32, 19, z], ACCENT);
         z += 4;
     }
-    // Top roof + glowing blue ventilation fan ring
+    // Top roof + gold power bus bar + glowing blue ventilation fan ring
     block(&mut g, [20, 20, 26], [35, 35, 27], STEEL_LO);
+    block(&mut g, [22, 20, 27], [33, 21, 27], GOLD);
+    put(&mut g, 21, 20, 24, EYE);
     ring(&mut g, [CX, CY], [4, 4], [7, 7], 27, 28, ACCENT_HI);
     blob(&mut g, [CX, CY, 27], [3, 3, 2], 2, GLOW);
     g
@@ -109,24 +116,32 @@ const fn coffee_machine() -> Scratch {
     // Drip tray base (z = 0..2)
     block(&mut g, [19, 19, 0], [36, 35, 2], STEEL_LO);
     paint_top(&mut g, 21, 34, 20, 25, 0, STEEL);
-    // Back boiler column (z = 2..22)
+    // Back boiler column with chrome side panels & copper-gold trim (z = 2..22)
     block(&mut g, [20, 26, 2], [35, 35, 22], BODY);
+    block(&mut g, [20, 27, 5], [21, 34, 19], STEEL);
+    block(&mut g, [34, 27, 5], [35, 34, 19], STEEL);
+    block(&mut g, [20, 26, 21], [35, 35, 22], GOLD);
     block(&mut g, [21, 27, 22], [34, 34, 24], TRIM);
     // Overhanging brew head (z = 15..22)
     block(&mut g, [20, 20, 15], [35, 27, 22], BODY_HI);
     // Glowing amber pressure gauge + power indicator on front brew head
     block(&mut g, [25, 19, 17], [30, 20, 20], INK);
     block(&mut g, [26, 19, 18], [29, 19, 19], GOLD);
+    put(&mut g, 26, 19, 19, EYE);
     put(&mut g, 22, 19, 19, ACCENT_HI);
     put(&mut g, 33, 19, 19, GLOW);
-    // Brewing spout + coffee carafe resting on drip tray
+    // Brewing spout + glass coffee carafe with specular highlight & rising steam
     block(&mut g, [27, 22, 12], [28, 24, 15], STEEL);
     cyl(&mut g, 2, [CX, 46], 5, 3, 10, TRIM_HI);
     cyl(&mut g, 2, [CX, 46], 4, 3, 8, INK);
+    put(&mut g, 26, 20, 8, EYE);
     paint_top(&mut g, 26, 29, 22, 24, 0, EMBER);
-    // Top cup warmer rim with two white espresso cups
+    put(&mut g, 27, 23, 11, EYE);
+    // Top cup warmer rim with two white espresso cups & warm crema
     block(&mut g, [22, 29, 24], [24, 31, 26], BONE);
+    put(&mut g, 23, 30, 26, EMBER);
     block(&mut g, [31, 29, 24], [33, 31, 26], BONE);
+    put(&mut g, 32, 30, 26, EMBER);
     g
 }
 
@@ -184,12 +199,15 @@ const fn stone_pillar() -> Scratch {
     block(&mut g, [26, 37, 6], [29, 39, 24], BODY_LO);
     block(&mut g, [16, 26, 6], [18, 29, 24], BODY_HI);
     block(&mut g, [37, 26, 6], [39, 29, 24], BODY_LO);
-    // Subtle glowing gold corporate band near top
-    ring(&mut g, [CX, CY], [10, 10], [12, 12], 22, 23, TRIM);
+    // Subtle glowing gold corporate band & glowing circuit ribs near top
+    ring(&mut g, [CX, CY], [10, 10], [12, 12], 22, 23, GOLD);
+    block(&mut g, [27, 16, 10], [28, 16, 19], GLOW);
+    block(&mut g, [16, 27, 10], [16, 28, 19], GLOW);
     // Flared capital crown (z = 26..30)
     block(&mut g, [17, 17, 26], [38, 38, 27], STEEL_LO);
     block(&mut g, [15, 15, 28], [40, 40, 30], BODY_HI);
     paint_top(&mut g, 18, 37, 18, 37, 0, STEEL);
+    put(&mut g, 18, 18, 30, EYE);
     g
 }
 
@@ -215,13 +233,15 @@ const fn vending_shredder() -> Scratch {
 /// workbench terminal.
 const fn shopkeeper_counter() -> Scratch {
     let mut g = blank();
-    // Sleek Atrium Workbench counter wrapping the front (z = 0..10)
+    // Sleek Atrium Workbench counter with gilded molding & glowing neon front strip
     block(&mut g, [14, 17, 0], [41, 25, 9], STEEL_LO);
     block(&mut g, [13, 16, 9], [42, 26, 11], BODY);
+    block(&mut g, [13, 16, 11], [42, 17, 11], GOLD);
     // Glowing cyan neon front strip along the workbench
     block(&mut g, [15, 16, 5], [40, 17, 7], ACCENT_HI);
-    // Small glowing holo-pad on right side of counter
+    // Small glowing holo-pad + catchlight on right side of counter
     block(&mut g, [34, 18, 12], [39, 23, 13], GLOW);
+    put(&mut g, 35, 19, 13, EYE);
     // Merchant torso & cloak behind counter (z = 2..19)
     cyl(&mut g, 2, [CX, 62], 8, 2, 16, TRIM);
     // Merchant hooded head (z = 16..26)
@@ -229,16 +249,17 @@ const fn shopkeeper_counter() -> Scratch {
     // Shadowed hood cavity + two bright glowing gold eyes looking forward
     block(&mut g, [24, 24, 18], [31, 26, 22], INK);
     put(&mut g, 25, 24, 20, GOLD);
-    put(&mut g, 26, 24, 20, GOLD);
+    put(&mut g, 26, 24, 20, EYE);
     put(&mut g, 29, 24, 20, GOLD);
-    put(&mut g, 30, 24, 20, GOLD);
+    put(&mut g, 30, 24, 20, EYE);
     // Floating gold coin badge above the hood
     ring(&mut g, [CX, 62], [2, 2], [4, 4], 27, 29, GOLD);
+    put(&mut g, 27, 29, 29, EYE);
     g
 }
 
 /// PedestalPlinth: stepped obsidian & chrome altar pedestal with glowing
-/// cyan/gold energy conduit ring (the rotating 3D reward hovers above).
+/// cyan/gold energy conduit ring and 4 gilded emitter prongs (the rotating 3D reward hovers above).
 const fn pedestal_plinth() -> Scratch {
     let mut g = blank();
     // Broad octagonal base (z = 0..3)
@@ -248,9 +269,14 @@ const fn pedestal_plinth() -> Scratch {
     ring(&mut g, [CX, CY], [10, 10], [12, 12], 4, 5, ACCENT_HI);
     // Mid-pedestal column (z = 6..10)
     cyl(&mut g, 4, [CX, CY], 9, 6, 10, BODY);
-    // Top display cap with bright glowing emitter pad (z = 11..13)
+    // Top display cap with 4 gilded emitter prongs & bright glowing emitter core (z = 11..14)
     cyl(&mut g, 4, [CX, CY], 11, 11, 12, STEEL);
+    block(&mut g, [22, 22, 12], [23, 23, 14], GOLD);
+    block(&mut g, [32, 22, 12], [33, 23, 14], GOLD);
+    block(&mut g, [22, 32, 12], [23, 33, 14], GOLD);
+    block(&mut g, [32, 32, 12], [33, 33, 14], GOLD);
     cyl(&mut g, 2, [CX, CY], 7, 13, 13, GLOW);
+    block(&mut g, [27, 27, 13], [28, 28, 13], EYE);
     g
 }
 

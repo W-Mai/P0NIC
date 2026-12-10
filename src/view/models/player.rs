@@ -59,6 +59,14 @@ struct Hero {
     accessory_style: i32,
 }
 
+const fn max_i(a: i32, b: i32) -> i32 {
+    if a > b { a } else { b }
+}
+
+const fn min_i(a: i32, b: i32) -> i32 {
+    if a < b { a } else { b }
+}
+
 const fn build(h: Hero) -> Scratch {
     let mut g = blank();
     let rz = h.body[2];
@@ -85,6 +93,10 @@ const fn build(h: Hero) -> Scratch {
     paint_top(&mut g, 21, 23, 31, 33, 0, BODY_LO);
     paint_top(&mut g, 32, 34, 25, 27, 0, BODY_LO);
     paint_top(&mut g, 27, 29, 34, 36, 0, BODY_LO);
+    // Tactile waist belt & gleaming gold buckle painted cleanly on the lower torso.
+    let belt_z = max_i(h.lift + 2, 2);
+    paint_front(&mut g, 21, 34, belt_z, belt_z + 1, 0, STEEL_LO);
+    paint_front(&mut g, 27, 28, belt_z, belt_z + 1, 1, GOLD);
     if h.boots > 0 {
         boots(&mut g, h);
     }
@@ -114,6 +126,17 @@ const fn boots(g: &mut Scratch, h: Hero) {
             [h.boots, h.boots, h.lift + 4],
             2,
             TRIM,
+        );
+        // Reinforced dark-iron sole & gleaming metallic toe cap glint.
+        let bx = cell(fx);
+        let by = cell(fy);
+        block(g, [bx - 1, by - 1, 0], [bx + 1, by + 1, 1], STEEL_LO);
+        put(
+            g,
+            bx,
+            max_i(by - 1, 0),
+            min_i(h.lift + 1, H as i32 - 1),
+            GOLD,
         );
         side += 2;
     }
@@ -167,20 +190,25 @@ const fn cap(g: &mut Scratch, h: Hero, base: i32, style: i32) {
         TRIM,
     );
     blob(g, [CX, CY - ry + 1, 2 * base + 1], [rx, 4, 2], 2, TRIM_HI);
+    // Gleaming metallic badge pin on cap front crown.
+    paint_front(g, 27, 28, base + 2, base + 3, 1, GOLD);
     if style == 1 {
         paint_top(g, 27, 28, 23, 32, 0, ACCENT);
         paint_top(g, 23, 32, 27, 28, 0, ACCENT);
+        paint_top(g, 27, 28, 27, 28, 0, EYE);
     } else if style == 2 {
         limb(
             g,
             [CX, CY, 2 * base + 12],
             [CX, CY, 2 * base + 18],
             2,
-            STEEL_LO,
+            STEEL,
         );
         blob(g, [CX, CY, 2 * base + 20], [4, 4, 4], 2, GLOW);
+        put(g, 27, 27, min_i(base + 11, H as i32 - 1), EYE);
     } else {
         blob(g, [CX, CY, 2 * base + 12], [3, 4, 4], 2, ACCENT);
+        put(g, 27, 26, min_i(base + 7, H as i32 - 1), EYE);
     }
 }
 
@@ -207,13 +235,21 @@ const fn helm(g: &mut Scratch, h: Hero, base: i32, style: i32) {
             [rx + 1, ry + 1],
             base,
             base + 1,
-            STEEL,
+            GOLD,
         );
+        paint_front(g, 24, 31, base + 2, base + 2, 1, INK);
         block(
             g,
             [27, cell(CY - ry), base + 10],
             [28, cell(CY + ry), base + 12],
             ACCENT,
+        );
+        put(
+            g,
+            27,
+            cell(CY - ry) + 2,
+            min_i(base + 12, H as i32 - 1),
+            EYE,
         );
     } else {
         blob_z(
@@ -226,7 +262,18 @@ const fn helm(g: &mut Scratch, h: Hero, base: i32, style: i32) {
             H as i32 - 1,
             STEEL,
         );
+        // Gilded brow band + crisp steel specular glint on helmet dome.
+        ring(
+            g,
+            [CX, CY],
+            [rx - 2, ry - 2],
+            [rx + 1, ry + 1],
+            base,
+            base,
+            GOLD,
+        );
         paint_front(g, 27, 28, base - 4, base - 1, 1, STEEL);
+        paint_front(g, 23, 24, base + 4, base + 5, 1, EYE);
         if style == 0 {
             limb(
                 g,
@@ -345,6 +392,27 @@ const fn wizard(g: &mut Scratch, h: Hero, base: i32) {
         base + 3,
         ACCENT,
     );
+    // Gleaming gold wizard hat buckle + arcane starlight glints on the cone.
+    paint_front(g, 26, 29, base + 2, base + 3, 1, GOLD);
+    paint_front(g, 27, 28, base + 2, base + 3, 2, EYE);
+    paint_front(
+        g,
+        24,
+        24,
+        min_i(base + 6, top),
+        min_i(base + 6, top),
+        1,
+        GLOW,
+    );
+    paint_front(
+        g,
+        31,
+        31,
+        min_i(base + 8, top),
+        min_i(base + 8, top),
+        1,
+        EYE,
+    );
     limb(g, [CX, CY, 2 * top - 2], [CX + 7, CY + 3, 2 * top], 2, TRIM);
 }
 
@@ -430,18 +498,23 @@ const fn charm(g: &mut Scratch, h: Hero, cz: i32, style: i32) {
             cell(z) + 5,
             ACCENT_HI,
         );
+        put(g, cell(CX + h.body[0] + 8), cell(CY - 4), cell(z) + 2, EYE);
     } else {
         let ez = cell(cz + h.body[2] / 8);
-        paint_front(g, 23, 32, ez - 8, ez - 2, 1, STEEL);
-        paint_front(g, 25, 30, ez - 7, ez - 3, 1, ACCENT);
+        paint_front(g, 23, 32, ez - 8, ez - 2, 1, GOLD);
+        paint_front(g, 24, 31, ez - 7, ez - 3, 1, STEEL);
+        paint_front(g, 26, 29, ez - 6, ez - 4, 1, GLOW);
     }
 }
 
-/// Visor: a band across the eyes with two glowing lenses.
+/// Visor: a brushed-steel band across the eyes with glowing neon lenses & specular catchlights.
 const fn visor(g: &mut Scratch, ez: i32) {
-    paint_front(g, 19, 36, ez, ez + 1, 1, ACCENT);
+    paint_front(g, 19, 36, ez, ez + 1, 1, STEEL_LO);
+    paint_front(g, 20, 35, ez, ez + 1, 1, ACCENT);
     paint_front(g, 22, 24, ez, ez + 1, 2, GLOW);
     paint_front(g, 31, 33, ez, ez + 1, 2, GLOW);
+    paint_front(g, 22, 22, ez + 1, ez + 1, 2, EYE);
+    paint_front(g, 31, 31, ez + 1, ez + 1, 2, EYE);
     paint_front(g, 23, 23, ez, ez + 1, 0, PUPIL);
     paint_front(g, 32, 32, ez, ez + 1, 0, PUPIL);
 }
