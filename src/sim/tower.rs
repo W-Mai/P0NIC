@@ -12,12 +12,12 @@ use super::{Phase, Sim, SimEvent};
 use crate::data::{ActiveArtifactId, EnemyId, ItemPool, MiddlewareId, TransformTag};
 
 pub const TOWER_TILE: i32 = 80;
-pub const TOWER_COLS: usize = 48;
-pub const TOWER_ROWS: usize = 32;
+pub const TOWER_COLS: usize = 64;
+pub const TOWER_ROWS: usize = 44;
 pub const TOWER_CELLS: usize = TOWER_COLS * TOWER_ROWS;
 pub const TOWER_W: Fixed = Fixed::from_int(TOWER_COLS as i32 * TOWER_TILE);
 pub const TOWER_H: Fixed = Fixed::from_int(TOWER_ROWS as i32 * TOWER_TILE);
-pub const MAX_ROOMS: usize = 8;
+pub const MAX_ROOMS: usize = 14;
 pub const TOWER_LAYOUT_COUNT: usize = 6;
 
 /// Game mode selector: classic 20-wave arena or seamless Tower of Crunch dungeon.
@@ -256,105 +256,234 @@ impl TowerState {
         Self::generate_with_layout(floor, lap, layout_id, mirror_x)
     }
 
-    /// Generate a specific Tower floor layout (`layout_id: 0..6`, optional horizontal mirror).
+    /// How many extra expansion wing rooms a given `(floor, lap)` adds on top
+    /// of the 7 canonical base zones, so maps grow progressively larger and more
+    /// labyrinthine as the run climbs deeper into the corporate tower:
+    /// - 1F: 7 rooms (compact onboarding)
+    /// - 2F: 9 rooms (+2 branch wings & flanking loops)
+    /// - 3F: 10 rooms (+3 wings + interior breakable glass baffles)
+    /// - 4F: 11 rooms (+4 wings + multi-loop annex + cover pillars)
+    /// - 5F / 404 / B2: 12 rooms (+5 grand citadel wings)
+    /// - Victory Lap 1+: 12–13 rooms (full interconnected megacomplex)
+    pub const fn extra_rooms_for_floor(floor: u8, lap: u8) -> usize {
+        if lap > 0 {
+            let extra = 4usize + lap as usize;
+            if extra > 6 { 6 } else { extra }
+        } else {
+            match floor {
+                0 | 1 => 0,
+                2 => 2,
+                3 => 3,
+                4 => 4,
+                _ => 5,
+            }
+        }
+    }
+
+    /// Total room count for a given `(floor, lap)`.
+    pub const fn expected_room_count(floor: u8, lap: u8) -> u8 {
+        (7 + Self::extra_rooms_for_floor(floor, lap)) as u8
+    }
+
+    /// Generate a specific Tower floor layout (`layout_id: 0..6`, optional horizontal mirror),
+    /// progressively expanding with extra branch wings, flanking loops, and interior
+    /// tactical glass partitions as `floor` and `lap` climb higher.
     pub fn generate_with_layout(floor: u8, lap: u8, layout_id: u8, mirror_x: bool) -> Self {
         struct FloorBlueprint {
+            /// Canonical base 7 zones:
+            /// 0: Atrium, 1: Vault, 2: CombatPantry, 3: CombatMeeting,
+            /// 4: Secret, 5: CombatCubicles, 6: BossHall.
             rooms: [(RoomKind, u8, u8, u8, u8, u8); 7],
             doors: &'static [(usize, usize)],
             secret_host: usize,
+            /// Progressive expansion wing rooms (`7..13`), strictly disjoint and
+            /// abutting earlier rooms so each floor unlocks deeper loops & wings.
+            extra_rooms: [(RoomKind, u8, u8, u8, u8, u8); 6],
+            /// Doors added when each expansion room is unlocked: `(room_index, partner_index)`.
+            extra_doors: &'static [(usize, usize)],
         }
-        // Canonical indices across all 6 templates:
-        // 0: Atrium, 1: Vault, 2: CombatPantry, 3: CombatMeeting,
-        // 4: Secret, 5: CombatCubicles, 6: BossHall.
         const BLUEPRINTS: [FloorBlueprint; TOWER_LAYOUT_COUNT] = [
-            // 0: Classic Cross — Boss South, Secret East of Meeting.
+            // 0: Classic Cross -> Expanding Corporate Quad (7..13 rooms)
             FloorBlueprint {
                 rooms: [
-                    (RoomKind::Atrium, 19, 8, 10, 7, 0),
-                    (RoomKind::Vault, 19, 3, 10, 5, 0),
-                    (RoomKind::CombatPantry, 10, 8, 9, 7, 2),
-                    (RoomKind::CombatMeeting, 29, 8, 9, 7, 2),
-                    (RoomKind::Secret, 38, 9, 6, 5, 0),
-                    (RoomKind::CombatCubicles, 18, 15, 12, 6, 2),
-                    (RoomKind::BossHall, 17, 21, 14, 9, 1),
+                    (RoomKind::Atrium, 27, 14, 10, 7, 0),
+                    (RoomKind::Vault, 27, 9, 10, 5, 0),
+                    (RoomKind::CombatPantry, 18, 14, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 37, 14, 9, 7, 2),
+                    (RoomKind::Secret, 46, 15, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 26, 21, 12, 6, 2),
+                    (RoomKind::BossHall, 25, 27, 14, 9, 1),
                 ],
                 doors: &[(0, 2), (0, 3), (0, 5), (5, 6)],
                 secret_host: 3,
+                extra_rooms: [
+                    (RoomKind::CombatCubicles, 15, 21, 11, 6, 2), // 7: SW Loop Wing
+                    (RoomKind::CombatPantry, 38, 21, 11, 6, 2),   // 8: SE Loop Wing
+                    (RoomKind::CombatMeeting, 18, 7, 9, 7, 2),    // 9: NW Annex
+                    (RoomKind::CombatCubicles, 8, 14, 10, 7, 3),  // 10: Far West Wing
+                    (RoomKind::CombatMeeting, 37, 7, 10, 7, 3),   // 11: NE Annex
+                    (RoomKind::CombatPantry, 39, 27, 10, 8, 3),   // 12: South-East Vault Flank
+                ],
+                extra_doors: &[
+                    (7, 2),
+                    (7, 5),
+                    (8, 3),
+                    (8, 5),
+                    (9, 2),
+                    (10, 2),
+                    (11, 3),
+                    (12, 8),
+                ],
             },
-            // 1: Courtyard Loop — flanking Pantry/Meeting wings converge on panoramic Cubicles.
+            // 1: Courtyard Loop -> Grand Double-Ring Atrium with North Skybridge (7..13 rooms)
             FloorBlueprint {
                 rooms: [
-                    (RoomKind::Atrium, 18, 8, 10, 8, 0),
-                    (RoomKind::Vault, 18, 3, 10, 5, 0),
-                    (RoomKind::CombatPantry, 9, 9, 9, 7, 2),
-                    (RoomKind::CombatMeeting, 28, 9, 9, 7, 2),
-                    (RoomKind::Secret, 3, 10, 6, 5, 0),
-                    (RoomKind::CombatCubicles, 12, 16, 22, 6, 2),
-                    (RoomKind::BossHall, 16, 22, 14, 9, 1),
+                    (RoomKind::Atrium, 26, 14, 10, 8, 0),
+                    (RoomKind::Vault, 26, 9, 10, 5, 0),
+                    (RoomKind::CombatPantry, 17, 15, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 36, 15, 9, 7, 2),
+                    (RoomKind::Secret, 11, 16, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 20, 22, 22, 6, 2),
+                    (RoomKind::BossHall, 24, 28, 14, 9, 1),
                 ],
                 doors: &[(0, 2), (0, 3), (2, 5), (3, 5), (5, 6)],
                 secret_host: 2,
+                extra_rooms: [
+                    (RoomKind::CombatMeeting, 36, 8, 9, 7, 2),    // 7: NE Wing
+                    (RoomKind::CombatCubicles, 45, 15, 10, 8, 2), // 8: East Grand Wing
+                    (RoomKind::CombatPantry, 17, 8, 9, 7, 2),     // 9: NW Wing
+                    (RoomKind::CombatPantry, 10, 22, 10, 7, 3),   // 10: SW Courtyard
+                    (RoomKind::CombatMeeting, 42, 23, 11, 6, 3),  // 11: SE Courtyard Loop
+                    (RoomKind::CombatCubicles, 21, 2, 20, 6, 3),  // 12: North Skybridge Loop
+                ],
+                extra_doors: &[
+                    (7, 3),
+                    (8, 3),
+                    (9, 2),
+                    (10, 5),
+                    (11, 5),
+                    (11, 8),
+                    (12, 9),
+                    (12, 7),
+                ],
             },
-            // 2: Executive East-West Spine — lateral sweep into Eastern BossHall.
+            // 2: Executive East-West Spine -> Multi-Wing Tech Campus (7..13 rooms)
             FloorBlueprint {
                 rooms: [
-                    (RoomKind::Atrium, 4, 12, 10, 8, 0),
-                    (RoomKind::Vault, 4, 7, 10, 5, 0),
-                    (RoomKind::CombatPantry, 4, 20, 10, 7, 2),
-                    (RoomKind::CombatMeeting, 14, 5, 11, 7, 2),
-                    (RoomKind::Secret, 25, 5, 7, 6, 0),
-                    (RoomKind::CombatCubicles, 14, 12, 11, 8, 2),
-                    (RoomKind::BossHall, 25, 11, 15, 10, 1),
+                    (RoomKind::Atrium, 12, 18, 10, 8, 0),
+                    (RoomKind::Vault, 12, 13, 10, 5, 0),
+                    (RoomKind::CombatPantry, 12, 26, 10, 7, 2),
+                    (RoomKind::CombatMeeting, 22, 11, 11, 7, 2),
+                    (RoomKind::Secret, 33, 11, 7, 6, 0),
+                    (RoomKind::CombatCubicles, 22, 18, 11, 8, 2),
+                    (RoomKind::BossHall, 33, 17, 15, 10, 1),
                 ],
                 doors: &[(0, 2), (0, 5), (5, 3), (5, 6)],
                 secret_host: 3,
+                extra_rooms: [
+                    (RoomKind::CombatCubicles, 22, 26, 11, 7, 2), // 7: South Spine Loop
+                    (RoomKind::CombatMeeting, 22, 4, 11, 7, 2),   // 8: North Executive Wing
+                    (RoomKind::CombatPantry, 2, 18, 10, 8, 2),    // 9: West Annex
+                    (RoomKind::CombatCubicles, 2, 26, 10, 7, 3),  // 10: SW Loop Wing
+                    (RoomKind::CombatPantry, 33, 27, 12, 7, 3),   // 11: SE Wing
+                    (RoomKind::CombatMeeting, 11, 4, 11, 7, 3),   // 12: NW Executive Annex
+                ],
+                extra_doors: &[
+                    (7, 2),
+                    (7, 5),
+                    (8, 3),
+                    (9, 0),
+                    (10, 9),
+                    (10, 2),
+                    (11, 7),
+                    (12, 8),
+                ],
             },
-            // 3: Twin Sanctuary Cascade — staggered diagonal climb with Secret off Cubicles.
+            // 3: Twin Sanctuary Cascade -> Layered Terraces & North Arch (7..13 rooms)
             FloorBlueprint {
                 rooms: [
-                    (RoomKind::Atrium, 12, 8, 10, 7, 0),
-                    (RoomKind::Vault, 12, 3, 10, 5, 0),
-                    (RoomKind::CombatPantry, 3, 8, 9, 7, 2),
-                    (RoomKind::CombatMeeting, 22, 8, 10, 7, 2),
-                    (RoomKind::Secret, 10, 16, 6, 5, 0),
-                    (RoomKind::CombatCubicles, 16, 15, 11, 7, 2),
-                    (RoomKind::BossHall, 27, 15, 14, 10, 1),
+                    (RoomKind::Atrium, 20, 14, 10, 7, 0),
+                    (RoomKind::Vault, 20, 9, 10, 5, 0),
+                    (RoomKind::CombatPantry, 11, 14, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 30, 14, 10, 7, 2),
+                    (RoomKind::Secret, 18, 22, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 24, 21, 11, 7, 2),
+                    (RoomKind::BossHall, 35, 21, 14, 10, 1),
                 ],
                 doors: &[(0, 2), (0, 3), (0, 5), (3, 5), (5, 6)],
                 secret_host: 5,
+                extra_rooms: [
+                    (RoomKind::CombatMeeting, 30, 7, 10, 7, 2),   // 7: NE Wing
+                    (RoomKind::CombatCubicles, 40, 14, 10, 7, 2), // 8: Far East Wing
+                    (RoomKind::CombatPantry, 11, 7, 9, 7, 2),     // 9: NW Wing
+                    (RoomKind::CombatCubicles, 2, 14, 9, 7, 3),   // 10: Far West Wing
+                    (RoomKind::CombatPantry, 24, 28, 11, 7, 3),   // 11: South Terrace
+                    (RoomKind::CombatMeeting, 15, 1, 20, 6, 3),   // 12: North Sky-Arch Loop
+                ],
+                extra_doors: &[(7, 3), (8, 3), (9, 2), (10, 2), (11, 5), (12, 9), (12, 7)],
             },
-            // 4: Central Vault Fortress — Vault dead-center wrapped on all 4 sides, BossHall NORTH!
+            // 4: Central Vault Fortress -> Outer Perimeter Bastion (7..13 rooms)
             FloorBlueprint {
                 rooms: [
-                    (RoomKind::Atrium, 19, 21, 10, 7, 0),
-                    (RoomKind::Vault, 19, 16, 10, 5, 0),
-                    (RoomKind::CombatPantry, 10, 16, 9, 10, 2),
-                    (RoomKind::CombatMeeting, 29, 16, 9, 10, 2),
-                    (RoomKind::Secret, 38, 17, 6, 5, 0),
-                    (RoomKind::CombatCubicles, 12, 10, 24, 6, 2),
-                    (RoomKind::BossHall, 17, 1, 14, 9, 1),
+                    (RoomKind::Atrium, 27, 27, 10, 7, 0),
+                    (RoomKind::Vault, 27, 22, 10, 5, 0),
+                    (RoomKind::CombatPantry, 18, 22, 9, 10, 2),
+                    (RoomKind::CombatMeeting, 37, 22, 9, 10, 2),
+                    (RoomKind::Secret, 46, 23, 6, 5, 0),
+                    (RoomKind::CombatCubicles, 20, 16, 24, 6, 2),
+                    (RoomKind::BossHall, 25, 7, 14, 9, 1),
                 ],
                 doors: &[(0, 2), (0, 3), (2, 5), (3, 5), (5, 6)],
                 secret_host: 3,
+                extra_rooms: [
+                    (RoomKind::CombatCubicles, 8, 22, 10, 8, 2), // 7: West Bastion
+                    (RoomKind::CombatMeeting, 10, 15, 10, 7, 2), // 8: NW Bastion Loop
+                    (RoomKind::CombatPantry, 44, 15, 10, 7, 2),  // 9: NE Bastion
+                    (RoomKind::CombatMeeting, 27, 34, 10, 7, 3), // 10: South Promenade
+                    (RoomKind::CombatPantry, 17, 32, 10, 7, 3),  // 11: SW Loop
+                    (RoomKind::CombatCubicles, 37, 32, 10, 7, 3), // 12: SE Loop
+                ],
+                extra_doors: &[
+                    (7, 2),
+                    (8, 7),
+                    (8, 5),
+                    (9, 5),
+                    (10, 0),
+                    (11, 2),
+                    (11, 10),
+                    (12, 3),
+                    (12, 10),
+                ],
             },
-            // 5: Zigzag Skybridge — dramatic S-bend climb with South horizontal Secret wall!
+            // 5: Zigzag Skybridge -> Cascading S-Labyrinth (7..13 rooms)
             FloorBlueprint {
                 rooms: [
-                    (RoomKind::Atrium, 5, 14, 10, 7, 0),
-                    (RoomKind::Vault, 5, 9, 10, 5, 0),
-                    (RoomKind::CombatPantry, 15, 16, 9, 7, 2),
-                    (RoomKind::CombatMeeting, 24, 13, 9, 8, 2),
-                    (RoomKind::Secret, 16, 23, 7, 5, 0),
-                    (RoomKind::CombatCubicles, 20, 6, 13, 7, 2),
-                    (RoomKind::BossHall, 33, 5, 13, 10, 1),
+                    (RoomKind::Atrium, 13, 20, 10, 7, 0),
+                    (RoomKind::Vault, 13, 15, 10, 5, 0),
+                    (RoomKind::CombatPantry, 23, 22, 9, 7, 2),
+                    (RoomKind::CombatMeeting, 32, 19, 9, 8, 2),
+                    (RoomKind::Secret, 24, 29, 7, 5, 0),
+                    (RoomKind::CombatCubicles, 28, 12, 13, 7, 2),
+                    (RoomKind::BossHall, 41, 11, 13, 10, 1),
                 ],
                 doors: &[(0, 2), (2, 3), (3, 5), (5, 6)],
                 secret_host: 2,
+                extra_rooms: [
+                    (RoomKind::CombatCubicles, 41, 21, 10, 7, 2), // 7: SE Wing
+                    (RoomKind::CombatMeeting, 28, 5, 13, 7, 2),   // 8: North Wing
+                    (RoomKind::CombatPantry, 3, 20, 10, 7, 2),    // 9: West Annex
+                    (RoomKind::CombatCubicles, 13, 27, 10, 7, 3), // 10: SW Annex
+                    (RoomKind::CombatMeeting, 32, 27, 9, 7, 3),   // 11: Far SE Annex
+                    (RoomKind::CombatPantry, 17, 6, 11, 7, 3),    // 12: NW Skybridge
+                ],
+                extra_doors: &[(7, 3), (8, 5), (9, 0), (10, 0), (11, 3), (12, 8)],
             },
         ];
 
         let idx = usize::from(layout_id) % TOWER_LAYOUT_COUNT;
         let bp = &BLUEPRINTS[idx];
+        let extra_count = Self::extra_rooms_for_floor(floor, lap);
+        let total_rooms = 7 + extra_count;
         let mut t = Self {
             active: true,
             floor,
@@ -364,11 +493,18 @@ impl TowerState {
             ..Default::default()
         };
 
-        for (i, &(kind, rx0, ry0, rw, rh, waves)) in bp.rooms.iter().enumerate() {
+        let carve_room = |t: &mut Self, i: usize, spec: (RoomKind, u8, u8, u8, u8, u8)| {
+            let (kind, rx0, ry0, rw, rh, base_waves) = spec;
             let x0 = if mirror_x {
                 (TOWER_COLS as u8).saturating_sub(rx0 + rw)
             } else {
                 rx0
+            };
+            // On deeper floors (4F+ or Lap 1+), combat rooms keep brisk escalation without slog.
+            let waves = if base_waves >= 2 && (floor >= 5 || lap >= 1) && i >= 7 {
+                base_waves.max(3)
+            } else {
+                base_waves
             };
             t.rooms[i] = RoomDef {
                 active: true,
@@ -383,7 +519,6 @@ impl TowerState {
                 discovered: kind == RoomKind::Atrium || kind == RoomKind::Vault,
                 combat_waves_left: waves,
             };
-            // Carve perimeter walls and interior walkable floor.
             for r in usize::from(ry0)..usize::from(ry0 + rh) {
                 for c in usize::from(x0)..usize::from(x0 + rw) {
                     let edge = c == usize::from(x0)
@@ -399,19 +534,62 @@ impl TowerState {
                     }
                 }
             }
+        };
+
+        for (i, &spec) in bp.rooms.iter().enumerate() {
+            carve_room(&mut t, i, spec);
         }
-        t.room_count = 7;
+        for (k, &spec) in bp.extra_rooms.iter().enumerate().take(extra_count) {
+            carve_room(&mut t, 7 + k, spec);
+        }
+        t.room_count = total_rooms as u8;
 
         // 1. Glass wall between Vault (1) & Atrium (0) + centered 2-tile DoorVault.
         t.carve_vault_glass_edge(0, 1);
 
-        // 2. Wide open doorways between abutting rooms.
+        // 2. Wide open doorways between abutting base rooms.
         for &(a, b) in bp.doors {
             t.carve_shared_edge(a, b, TileKind::DoorOpen, 2);
         }
 
-        // 3. Cracked Secret Wall between host combat room and Secret Room (4).
+        // 3. Doorways connecting every unlocked expansion wing (creates multi-path loops!).
+        for &(a, b) in bp.extra_doors {
+            if a < total_rooms && b < total_rooms {
+                t.carve_shared_edge(a, b, TileKind::DoorOpen, 2);
+            }
+        }
+
+        // 4. Cracked Secret Wall between host combat room and Secret Room (4).
         t.carve_shared_edge(bp.secret_host, 4, TileKind::WallCracked, 3);
+
+        // 5. Escalating interior tactical architecture on deeper floors (3F+ or Victory Lap):
+        //    Carve symmetric breakable frosted-glass partitions inside spacious combat rooms
+        //    while strictly keeping room centers and 2-tile perimeter doorway lanes open.
+        if floor >= 3 || lap > 0 {
+            for ri in 0..total_rooms {
+                let rm = t.rooms[ri];
+                let is_combat = matches!(
+                    rm.kind,
+                    RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles
+                );
+                if !is_combat || rm.w < 9 || rm.h < 6 {
+                    continue;
+                }
+                let cx = usize::from(rm.x0) + usize::from(rm.w) / 2;
+                let cy = usize::from(rm.y0) + usize::from(rm.h) / 2;
+                let offset = if rm.w >= 14 { 3 } else { 2 };
+                // Leave a wide central corridor around `(cx, cy)` and >= 1 walkable lane from walls.
+                for side in [-1isize, 1isize] {
+                    let gx = (cx as isize + side * offset) as usize;
+                    if gx >= usize::from(rm.x0) + 2 && gx + 2 < usize::from(rm.x0 + rm.w) {
+                        t.set_tile(gx, cy, TileKind::WallGlass);
+                        if (floor >= 4 || lap > 0) && rm.h >= 7 && cy >= usize::from(rm.y0) + 3 {
+                            t.set_tile(gx, cy - 1, TileKind::WallGlass);
+                        }
+                    }
+                }
+            }
+        }
 
         // Elevator spawns at BossHall center.
         let (ex, ey) = t.rooms[6].center_world();
@@ -719,17 +897,27 @@ impl Sim {
                         cy - Fixed::from_int(55),
                         room.id,
                     );
+                    // Deeper expansion wings earn an extra Loot Server reward.
+                    if ri >= 7 {
+                        self.spawn_prop(
+                            PropKind::LootServerBlue,
+                            cx - Fixed::from_int(85),
+                            cy + Fixed::from_int(55),
+                            room.id,
+                        );
+                    }
                 }
                 RoomKind::CombatCubicles => {
+                    let spread = if room.w >= 11 { 120 } else { 85 };
                     self.spawn_prop(
                         PropKind::CubicleDesk,
-                        cx - Fixed::from_int(140),
+                        cx - Fixed::from_int(spread),
                         cy,
                         room.id,
                     );
                     self.spawn_prop(
                         PropKind::CubicleDesk,
-                        cx + Fixed::from_int(140),
+                        cx + Fixed::from_int(spread),
                         cy,
                         room.id,
                     );
@@ -740,6 +928,14 @@ impl Sim {
                         cy + Fixed::from_int(70),
                         room.id,
                     );
+                    if ri >= 7 {
+                        self.spawn_prop(
+                            PropKind::LootServerBlue,
+                            cx - Fixed::from_int(spread),
+                            cy - Fixed::from_int(70),
+                            room.id,
+                        );
+                    }
                 }
                 RoomKind::BossHall => {
                     self.spawn_prop(

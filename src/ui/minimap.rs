@@ -7,7 +7,7 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::i18n;
 use crate::model::{Game, Screen};
-use crate::sim::{Phase, RoomKind, TOWER_COLS, TOWER_ROWS};
+use crate::sim::{Phase, RoomKind, TOWER_COLS, TOWER_ROWS, TileKind};
 use crate::theme;
 use crate::ui::surface::{Skin, Surface, fill_linear};
 use crate::ui::widgets::{CAPTION, DIM, LABEL, TITLE, is_compact, line_box, pad, pick};
@@ -42,11 +42,48 @@ pub fn paint_minimap(
         Fixed::from_int(4),
     );
 
-    let sx = rect.w / Fixed::from_int(TOWER_COLS as i32);
-    let sy = rect.h / Fixed::from_int(TOWER_ROWS as i32);
+    // Compute tight active floor bounds so 1F's compact 7-room wing fills the
+    // blueprint cleanly while 4F/5F/B2's 11-13 room citadels zoom out gracefully.
+    let mut min_c = TOWER_COLS as i32;
+    let mut max_c = 0i32;
+    let mut min_r = TOWER_ROWS as i32;
+    let mut max_r = 0i32;
+    for &rm in tower.rooms.iter().take(usize::from(tower.room_count)) {
+        if !rm.active || (!rm.discovered && rm.kind == RoomKind::Secret) {
+            continue;
+        }
+        min_c = min_c.min(i32::from(rm.x0));
+        max_c = max_c.max(i32::from(rm.x0 + rm.w));
+        min_r = min_r.min(i32::from(rm.y0));
+        max_r = max_r.max(i32::from(rm.y0 + rm.h));
+    }
+    if min_c >= max_c || min_r >= max_r {
+        min_c = 0;
+        max_c = TOWER_COLS as i32;
+        min_r = 0;
+        max_r = TOWER_ROWS as i32;
+    }
+    let span_c = (max_c - min_c + 2).max(16);
+    let span_r = (max_r - min_r + 2).max(12);
+    let pad_px = if canvas.full {
+        Fixed::from_int(10)
+    } else {
+        Fixed::from_int(4)
+    };
+    let avail_w = (rect.w - pad_px * 2).max(Fixed::from_int(16));
+    let avail_h = (rect.h - pad_px * 2).max(Fixed::from_int(12));
+    // Preserve 1:1 square tile aspect ratio centered inside the minimap frame.
+    let cell = (avail_w / Fixed::from_int(span_c)).min(avail_h / Fixed::from_int(span_r));
+    let used_w = cell * Fixed::from_int(span_c);
+    let used_h = cell * Fixed::from_int(span_r);
+    let origin_x = rect.x + (rect.w - used_w) / 2;
+    let origin_y = rect.y + (rect.h - used_h) / 2;
+    let c_off = min_c - 1;
+    let r_top_bound = max_r + 1;
+    let map_x = |col: i32| origin_x + Fixed::from_int(col - c_off) * cell;
     // Top-down camera maps larger sim `y` toward the top of the screen, so mirror
     // Y on the blueprint to match on-screen movement directions 1:1.
-    let map_y = |row_top: i32| rect.y + Fixed::from_int(TOWER_ROWS as i32 - row_top) * sy;
+    let map_y = |row_top: i32| origin_y + Fixed::from_int(r_top_bound - row_top) * cell;
 
     // Draw every room: full color when discovered, faint blueprint silhouette when undiscovered.
     for ri in 0..usize::from(tower.room_count) {
@@ -54,10 +91,10 @@ pub fn paint_minimap(
         if !rm.active {
             continue;
         }
-        let rx = rect.x + Fixed::from_int(i32::from(rm.x0)) * sx;
+        let rx = map_x(i32::from(rm.x0));
         let ry = map_y(i32::from(rm.y0) + i32::from(rm.h));
-        let rw = (Fixed::from_int(i32::from(rm.w)) * sx).max(Fixed::from_int(4));
-        let rh = (Fixed::from_int(i32::from(rm.h)) * sy).max(Fixed::from_int(4));
+        let rw = (Fixed::from_int(i32::from(rm.w)) * cell).max(Fixed::from_int(4));
+        let rh = (Fixed::from_int(i32::from(rm.h)) * cell).max(Fixed::from_int(4));
 
         let fill = if !rm.discovered {
             // Secret rooms stay completely hidden until breached!
@@ -95,7 +132,7 @@ pub fn paint_minimap(
             }
         };
         let inset = if canvas.full {
-            Fixed::from_int(3)
+            Fixed::from_int(2)
         } else {
             Fixed::ONE
         };
@@ -109,15 +146,42 @@ pub fn paint_minimap(
                 (rh - inset * 2).max(Fixed::from_int(2)),
             ),
             fill,
-            Fixed::from_int(2),
+            Fixed::ZERO,
         );
+    }
+
+    // Crisp doorway connectors on the full schematic (and key vault/laser gates on corner map)
+    // so multi-branch loops and shortcuts read immediately!
+    let pip = if canvas.full {
+        (cell * Fixed::from_ratio(95, 100)).max(Fixed::from_int(3))
+    } else {
+        (cell * Fixed::from_ratio(80, 100)).max(Fixed::from_int(2))
+    };
+    for r in (min_r.max(0) as usize)..(max_r.min(TOWER_ROWS as i32) as usize) {
+        for c in (min_c.max(0) as usize)..(max_c.min(TOWER_COLS as i32) as usize) {
+            let color = match tower.tile(c, r) {
+                TileKind::DoorOpen if canvas.full => Color::rgba(202, 236, 255, 215),
+                TileKind::DoorVault => Color::rgba(255, 210, 74, 240),
+                TileKind::DoorLaser => Color::rgba(248, 84, 92, 245),
+                _ => continue,
+            };
+            let dx = map_x(c as i32) + (cell - pip) / 2;
+            let dy = map_y(r as i32 + 1) + (cell - pip) / 2;
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(dx, dy, pip, pip),
+                color,
+                Fixed::ZERO,
+            );
+        }
     }
 
     // Elevator golden beacon once Boss is cleared.
     if tower.elevator_ready {
         let (ec, er) = crate::sim::TowerState::world_to_tile(tower.elevator_x, tower.elevator_y);
-        let ex = rect.x + (Fixed::from_int(ec as i32) + Fixed::HALF) * sx;
-        let ey = rect.y + (Fixed::from_int(TOWER_ROWS as i32 - er as i32) - Fixed::HALF) * sy;
+        let ex = map_x(ec as i32) + cell / 2;
+        let ey = map_y(er as i32 + 1) + cell / 2;
         let sz = if canvas.full {
             Fixed::from_int(12)
         } else {
@@ -134,8 +198,8 @@ pub fn paint_minimap(
 
     // Pulsing cyan player dot.
     let (pc, pr) = crate::sim::TowerState::world_to_tile(game.sim.player.x, game.sim.player.y);
-    let px = rect.x + (Fixed::from_int(pc as i32) + Fixed::HALF) * sx;
-    let py = rect.y + (Fixed::from_int(TOWER_ROWS as i32 - pr as i32) - Fixed::HALF) * sy;
+    let px = map_x(pc as i32) + cell / 2;
+    let py = map_y(pr as i32 + 1) + cell / 2;
     let dot = if canvas.full {
         Fixed::from_int(12)
     } else {

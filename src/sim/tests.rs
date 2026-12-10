@@ -1083,7 +1083,7 @@ fn tower_floor_generator_is_deterministic_and_tight_knit_over_100_seeds() {
         let a = TowerState::generate(floor, 0, seed * 0x9E37_79B9);
         let b = TowerState::generate(floor, 0, seed * 0x9E37_79B9);
         assert_eq!(a.tiles, b.tiles, "seed {seed} must be byte-identical");
-        assert_eq!(a.room_count, 7);
+        assert_eq!(a.room_count, TowerState::expected_room_count(floor, 0));
 
         let mut glass_count = 0usize;
         let mut vault_door_count = 0usize;
@@ -1122,6 +1122,152 @@ fn tower_floor_generator_is_deterministic_and_tight_knit_over_100_seeds() {
         let (ac, ar) = TowerState::world_to_tile(ax, ay);
         assert!(a.tile(ac, ar).walkable());
         assert_eq!(a.rooms[0].kind, RoomKind::Atrium);
+    }
+}
+
+#[test]
+fn tower_floors_scale_progressively_with_zero_overlap_and_full_bfs_reachability() {
+    use super::tower::{
+        RoomKind, TOWER_CELLS, TOWER_COLS, TOWER_LAYOUT_COUNT, TOWER_ROWS, TileKind, TowerState,
+    };
+
+    assert_eq!(TowerState::expected_room_count(1, 0), 7);
+    assert_eq!(TowerState::expected_room_count(2, 0), 9);
+    assert_eq!(TowerState::expected_room_count(3, 0), 10);
+    assert_eq!(TowerState::expected_room_count(4, 0), 11);
+    assert_eq!(TowerState::expected_room_count(5, 0), 12);
+    assert_eq!(TowerState::expected_room_count(6, 0), 12);
+    assert_eq!(TowerState::expected_room_count(7, 0), 12);
+    assert_eq!(TowerState::expected_room_count(1, 1), 12);
+    assert_eq!(TowerState::expected_room_count(1, 2), 13);
+
+    for layout_id in 0..TOWER_LAYOUT_COUNT as u8 {
+        for mirror in [false, true] {
+            let mut prev_floor_tiles = 0usize;
+            for (floor, lap) in [
+                (1, 0),
+                (2, 0),
+                (3, 0),
+                (4, 0),
+                (5, 0),
+                (6, 0),
+                (7, 0),
+                (1, 1),
+                (1, 2),
+            ] {
+                let t = TowerState::generate_with_layout(floor, lap, layout_id, mirror);
+                let n = usize::from(t.room_count);
+                assert_eq!(
+                    t.room_count,
+                    TowerState::expected_room_count(floor, lap),
+                    "layout={layout_id} mirror={mirror} floor={floor} lap={lap}"
+                );
+
+                // 1. Bounds & strict zero-overlap check across all rooms.
+                let mut owner = [u8::MAX; TOWER_CELLS];
+                for ri in 0..n {
+                    let rm = t.rooms[ri];
+                    assert!(rm.active);
+                    assert!(
+                        rm.x0 >= 1
+                            && rm.y0 >= 1
+                            && usize::from(rm.x0 + rm.w) < TOWER_COLS
+                            && usize::from(rm.y0 + rm.h) < TOWER_ROWS,
+                        "room {ri} out of bounds on layout={layout_id} mirror={mirror} floor={floor} lap={lap}: {rm:?}"
+                    );
+                    for r in usize::from(rm.y0)..usize::from(rm.y0 + rm.h) {
+                        for c in usize::from(rm.x0)..usize::from(rm.x0 + rm.w) {
+                            let idx = r * TOWER_COLS + c;
+                            assert_eq!(
+                                owner[idx],
+                                u8::MAX,
+                                "room {ri} overlaps room {} at ({c},{r}) on layout={layout_id} mirror={mirror} floor={floor}",
+                                owner[idx]
+                            );
+                            owner[idx] = ri as u8;
+                        }
+                    }
+                    let (cx, cy) = rm.center_world();
+                    let (cc, cr) = TowerState::world_to_tile(cx, cy);
+                    assert!(
+                        t.tile(cc, cr).walkable(),
+                        "room {ri} center ({cc},{cr}) must stay walkable on layout={layout_id} floor={floor}"
+                    );
+                }
+
+                // 2. BFS from Atrium center must reach EVERY non-Vault, non-Secret room center!
+                let (ax, ay) = t.rooms[0].center_world();
+                let (ac, ar) = TowerState::world_to_tile(ax, ay);
+                let mut seen = [false; TOWER_CELLS];
+                let mut q = [0usize; TOWER_CELLS];
+                let mut head = 0usize;
+                let mut tail = 0usize;
+                let start = ar * TOWER_COLS + ac;
+                seen[start] = true;
+                q[tail] = start;
+                tail += 1;
+                while head < tail {
+                    let cur = q[head];
+                    head += 1;
+                    let c = cur % TOWER_COLS;
+                    let r = cur / TOWER_COLS;
+                    for (dc, dr) in [(-1isize, 0), (1, 0), (0, -1), (0, 1)] {
+                        let nc = c as isize + dc;
+                        let nr = r as isize + dr;
+                        if nc >= 0
+                            && nr >= 0
+                            && (nc as usize) < TOWER_COLS
+                            && (nr as usize) < TOWER_ROWS
+                        {
+                            let ni = nr as usize * TOWER_COLS + nc as usize;
+                            if !seen[ni] && t.tile(nc as usize, nr as usize).walkable() {
+                                seen[ni] = true;
+                                q[tail] = ni;
+                                tail += 1;
+                            }
+                        }
+                    }
+                }
+                for (ri, &rm) in t.rooms.iter().enumerate().take(n) {
+                    let (cx, cy) = rm.center_world();
+                    let (cc, cr) = TowerState::world_to_tile(cx, cy);
+                    let reachable = seen[cr * TOWER_COLS + cc];
+                    if matches!(rm.kind, RoomKind::Vault | RoomKind::Secret) {
+                        assert!(
+                            !reachable,
+                            "locked {:?} room {ri} leaked open on layout={layout_id} floor={floor}",
+                            rm.kind
+                        );
+                    } else {
+                        assert!(
+                            reachable,
+                            "room {ri} ({:?}) unreachable from Atrium on layout={layout_id} mirror={mirror} floor={floor} lap={lap}",
+                            rm.kind
+                        );
+                    }
+                }
+
+                // 3. Monotonically increasing floor footprint across 1F -> 5F -> Lap 2.
+                if floor <= 5 && lap == 0 {
+                    assert!(
+                        tail > prev_floor_tiles,
+                        "floor {floor} walkable area ({tail}) must exceed previous floor ({prev_floor_tiles}) on layout={layout_id}"
+                    );
+                    prev_floor_tiles = tail;
+                }
+
+                // 4. Interior tactical glass baffles exist on 3F+.
+                if floor >= 3 && lap == 0 {
+                    let glass_total = (0..TOWER_CELLS)
+                        .filter(|&i| TileKind::from_u8(t.tiles[i]) == TileKind::WallGlass)
+                        .count();
+                    assert!(
+                        glass_total >= 14,
+                        "3F+ should include interior tactical glass cover (got {glass_total}) on layout={layout_id} floor={floor}"
+                    );
+                }
+            }
+        }
     }
 }
 
