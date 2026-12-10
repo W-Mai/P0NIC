@@ -2201,6 +2201,29 @@ fn main() {
                 app.tick();
             }
         }
+        "tower_floor4_map" => {
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.enter_tower_floor(4, 0);
+                // Discover every non-secret room on 4F so the full 11-room blueprint shows clearly.
+                let n = usize::from(g.sim.tower.room_count);
+                for rm in g.sim.tower.rooms.iter_mut().take(n) {
+                    if rm.kind != p0nic::sim::RoomKind::Secret {
+                        rm.discovered = true;
+                    }
+                }
+                g.sim.tower.rooms[2].cleared = true;
+                g.sim.tower.rooms[7].cleared = true;
+            });
+            game.toggle_full_map();
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         other => panic!("unknown scene {other:?}"),
     }
 

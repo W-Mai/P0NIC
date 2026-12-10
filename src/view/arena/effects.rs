@@ -3936,8 +3936,8 @@ fn norm(v: [Fixed; 2]) -> [Fixed; 2] {
     }
 }
 
-/// Melee feedback: swing arcs sampled in world space (so they follow the
-/// camera), thrust lanes, and two fading afterimages for heavy/blunt swings.
+/// Melee feedback: crisp pixel-arcade layered slash crescents & glowing spear
+/// thrusts sampled in world space, with white-hot blade cores and tip sparks.
 fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
     let mut drawn = 0;
     for (pos, aim, arc, thrust, wide, color, t) in fx.swings() {
@@ -3952,30 +3952,71 @@ fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             continue;
         }
         drawn += 1;
-        let reach = if thrust { fixed(46.0) } else { fixed(30.0) };
-        let alpha = (t * 220).to_int().clamp(0, 255) as u8;
+        let reach = if thrust { fixed(48.0) } else { fixed(32.0) };
+        let alpha = (t * 235).to_int().clamp(0, 255) as u8;
+        let core_col = Color::rgba(255, 250, 226, alpha);
         if thrust {
             let tip = [
                 pos.x + Fixed::cos_rad(aim) * reach,
                 pos.y + Fixed::sin_rad(aim) * reach,
             ];
             if let Some(tp) = project(cam, view, [tip[0], fixed(4.0), tip[1]]) {
+                let sheath = Color {
+                    a: (u16::from(alpha) * 44 / 100) as u8,
+                    ..color
+                };
+                p.line(center, tp, sheath, Fixed::from_int(6));
                 p.line(center, tp, Color { a: alpha, ..color }, Fixed::from_int(3));
-                p.disc(tp, Fixed::from_int(3), Color { a: alpha, ..color });
+                p.line(center, tp, core_col, Fixed::ONE);
+                // Crisp 2px pixel-stepped diamond tip flash.
+                let tx = tp.x.to_int() & !1;
+                let ty = tp.y.to_int() & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(tx - 4),
+                        Fixed::from_int(ty - 2),
+                        Fixed::from_int(8),
+                        Fixed::from_int(4),
+                    ),
+                    Color { a: alpha, ..color },
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(tx - 2),
+                        Fixed::from_int(ty - 4),
+                        Fixed::from_int(4),
+                        Fixed::from_int(8),
+                    ),
+                    core_col,
+                    Fixed::ZERO,
+                );
             }
         } else {
             let half = arc / 2;
-            for (scale, fade) in [
-                (Fixed::ONE, alpha),
-                (Fixed::from_ratio(8, 10), alpha / 2),
-                (Fixed::from_ratio(6, 10), alpha / 4),
-            ] {
-                if !wide && fade != alpha {
+            let bands: [(Fixed, u8, i32, bool); 3] = [
+                (Fixed::ONE, alpha, if wide { 6 } else { 4 }, true),
+                (
+                    Fixed::from_ratio(82, 100),
+                    (u16::from(alpha) * 58 / 100) as u8,
+                    if wide { 4 } else { 2 },
+                    false,
+                ),
+                (
+                    Fixed::from_ratio(62, 100),
+                    (u16::from(alpha) * 28 / 100) as u8,
+                    2,
+                    false,
+                ),
+            ];
+            for (scale, fade, width_px, leading) in bands {
+                if !wide && !leading && scale < Fixed::from_ratio(70, 100) {
                     continue;
                 }
                 let mut prev: Option<Point> = None;
-                for i in 0..=4 {
-                    let a = aim - half + arc * Fixed::from_int(i) / 4;
+                let mut last_pt: Option<Point> = None;
+                for i in 0..=6 {
+                    let a = aim - half + arc * Fixed::from_int(i) / 6;
                     let w = [
                         pos.x + Fixed::cos_rad(a) * reach * scale,
                         pos.y + Fixed::sin_rad(a) * reach * scale,
@@ -3988,14 +4029,29 @@ fn swings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
                             pr,
                             pt,
                             Color { a: fade, ..color },
-                            if wide {
-                                Fixed::from_int(4)
-                            } else {
-                                Fixed::from_int(2)
-                            },
+                            Fixed::from_int(width_px),
                         );
+                        if leading {
+                            p.line(pr, pt, core_col, Fixed::from_int(2));
+                        }
                     }
                     prev = Some(pt);
+                    last_pt = Some(pt);
+                }
+                // Detached 2x2 pixel spark droplet flying off the leading slash tip.
+                if leading && let Some(tip_pt) = last_pt {
+                    let sx = tip_pt.x.to_int() & !1;
+                    let sy = tip_pt.y.to_int() & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - 2),
+                            Fixed::from_int(sy - 2),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        core_col,
+                        Fixed::ZERO,
+                    );
                 }
             }
         }
@@ -4988,21 +5044,50 @@ fn chains(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             continue;
         };
         let alpha = (life * 5 * 255).to_int().clamp(0, 255) as u8;
-        let bolt = Color::rgba(180, 220, 255, alpha);
-        let mut prev = a;
+        let aura = Color::rgba(72, 188, 255, (u16::from(alpha) * 45 / 100) as u8);
+        let bolt = Color::rgba(232, 248, 255, alpha);
+        let mut pts = [a; 5];
+        pts[4] = b;
         for k in 1..4i32 {
             let f = Fixed::from_int(k) / 4;
             let side = if k % 2 == 0 { Fixed::ONE } else { -Fixed::ONE };
-            let mid = Point::new(
-                a.x + (b.x - a.x) * f + (b.y - a.y) * side * Fixed::from_ratio(6, 100),
-                a.y + (b.y - a.y) * f - (b.x - a.x) * side * Fixed::from_ratio(6, 100),
+            pts[k as usize] = Point::new(
+                a.x + (b.x - a.x) * f + (b.y - a.y) * side * Fixed::from_ratio(7, 100),
+                a.y + (b.y - a.y) * f - (b.x - a.x) * side * Fixed::from_ratio(7, 100),
             );
-            p.line(prev, mid, bolt, Fixed::from_int(2));
-            prev = mid;
         }
-        p.line(prev, b, bolt, Fixed::from_int(2));
-        p.disc(a, Fixed::from_int(3), Color::rgba(255, 255, 255, alpha));
-        p.disc(b, Fixed::from_int(3), Color::rgba(255, 255, 255, alpha));
+        // Two-pass electric arc: outer cyan plasma halo + razor-bright white-cyan core.
+        for i in 0..4 {
+            p.line(pts[i], pts[i + 1], aura, Fixed::from_int(5));
+        }
+        for i in 0..4 {
+            p.line(pts[i], pts[i + 1], bolt, Fixed::from_int(2));
+        }
+        // Pixel-stepped spark crosshairs at both impact nodes.
+        for end in [a, b] {
+            let ex = end.x.to_int() & !1;
+            let ey = end.y.to_int() & !1;
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(ex - 4),
+                    Fixed::from_int(ey - 1),
+                    Fixed::from_int(8),
+                    Fixed::from_int(2),
+                ),
+                aura,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(ex - 1),
+                    Fixed::from_int(ey - 4),
+                    Fixed::from_int(2),
+                    Fixed::from_int(8),
+                ),
+                bolt,
+                Fixed::ZERO,
+            );
+        }
     }
 }
 

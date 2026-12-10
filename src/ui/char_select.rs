@@ -495,6 +495,18 @@ fn character_detail(game: model!(Game)) -> Entity {
             Surface { skin: Skin::Panel, accent: ColorToken::Primary },
             Glint { game: game.clone(), period_ms: 2600 },
         ] {
+            View (
+                visible: ${ game.selected_tainted() },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Hero, accent: ColorToken::Tertiary },
+                Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 2200 },
+                IgnoreHitTest,
+            ]
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                 big_swatch (${ game.selected_character().def().look.palette() })
                 Column (align: AlignItems::FlexStart) {

@@ -10,7 +10,7 @@ use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
-use crate::data::Stat;
+use crate::data::{ItemId, Stat};
 use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
@@ -73,15 +73,38 @@ fn levelup_live(game: &Game) -> bool {
     game.screen == Screen::Arena && game.hud.phase == crate::sim::Phase::LevelUp
 }
 
-/// The entry a choice card shows: the weapon it grants, in the choice's tier.
-/// A stat upgrade has nothing to model, so its slot stays empty.
+/// Representative 3D voxel relic for each stat upgrade so stat choice cards
+/// gleam inside the same 3D pedestal bay as weapon offers.
+fn stat_preview_item(stat: Stat) -> ItemId {
+    match stat {
+        Stat::MaxHp => ItemId::LifeStone,
+        Stat::HpRegen => ItemId::RegenRing,
+        Stat::LifeSteal => ItemId::HitRing,
+        Stat::Damage => ItemId::DamageRing,
+        Stat::MeleeDamage => ItemId::MeleeRing,
+        Stat::RangedDamage => ItemId::RangedRing,
+        Stat::AttackSpeed => ItemId::SpeedRing,
+        Stat::CritChance => ItemId::CritRing,
+        Stat::Armor => ItemId::ArmorRing,
+        Stat::Dodge => ItemId::DodgeRing,
+        Stat::Speed => ItemId::MoveRing,
+        Stat::Luck => ItemId::LuckRing,
+        Stat::Harvest => ItemId::HarvestRing,
+        Stat::Range => ItemId::RangeRing,
+        Stat::Explosion => ItemId::BlastRing,
+    }
+}
+
+/// The entry a choice card shows: either the weapon it grants or the matching
+/// 3D relic for a stat upgrade, lit in the choice's rarity tier.
 fn choice_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let choice = game.choices.get(usize::from(slot))?;
-    let crate::sim::UpgradeKind::Weapon(weapon, _) = choice.kind else {
-        return None;
+    let kind = match choice.kind {
+        crate::sim::UpgradeKind::Weapon(weapon, _) => EntryKind::Weapon(weapon),
+        crate::sim::UpgradeKind::Stat(stat) => EntryKind::Item(stat_preview_item(stat)),
     };
     Some(SlotEntryData {
-        kind: EntryKind::Weapon(weapon),
+        kind,
         tier: choice.tier,
         met: true,
         picked: false,

@@ -291,6 +291,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                         border_width: 1,
                         border_color: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } },
                         gap: 4,
+                        shrink: 0,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
