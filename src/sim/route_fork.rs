@@ -149,7 +149,7 @@ impl Sim {
             }
             RouteForkKind::PantryIncident => {
                 self.world_props.clear();
-                self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(150));
+                self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(92));
                 self.spawn_prop(PropKind::CoffeeMachine, cx - Fixed::from_int(210), cy, 0);
                 self.spawn_prop(PropKind::CoffeeMachine, cx + Fixed::from_int(210), cy, 0);
                 self.spawn_prop(PropKind::LootServerBlue, cx, cy - Fixed::from_int(210), 0);

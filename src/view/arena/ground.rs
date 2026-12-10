@@ -2397,10 +2397,8 @@ fn elemental_surfaces(
             SurfaceKind::SteamMist => FX_PUDDLE_STEAM,
             SurfaceKind::IcedAmericano => FX_PUDDLE_ICED_AMERICANO,
         };
-        let dw = ((rx * Fixed::from_ratio(210, 100)).to_int() + 1) & !1;
-        let dh = ((ry * Fixed::from_ratio(210, 100)).to_int() + 1) & !1;
-        let dw = dw.max(8);
-        let dh = dh.max(6);
+        let dw = (((rx * Fixed::from_ratio(205, 100)).to_int() + 1) & !1).clamp(8, 288);
+        let dh = (((ry * Fixed::from_ratio(205, 100)).to_int() + 1) & !1).clamp(6, 224);
         let cx = c.x.to_int() & !1;
         let cy = c.y.to_int() & !1;
         let dst = Rect::new(

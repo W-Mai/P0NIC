@@ -329,13 +329,13 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
             Text (
                 style: FIGURE,
                 visible: ${ choice_is_stat(game.choices()[index]) },
-                height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                 text: ${ format_args!("{}", choice_grant(game.choices()[index])) },
                 capacity: 12
             )
             Row (
                 width: Dimension::FULL,
-                height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                 align: AlignItems::Center,
                 visible: ${ !choice_is_stat(game.choices()[index]) }
             ) {

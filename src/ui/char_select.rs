@@ -512,9 +512,9 @@ fn character_detail(game: model!(Game)) -> Entity {
                 Column (align: AlignItems::FlexStart) {
                     Text (
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                         height: @width {
-                            Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE)))
+                            Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE)))
                         },
                         text_color: ${
                             if game.selected_tainted() {
@@ -715,7 +715,8 @@ fn stat_chip(game: model!(Game), slot: usize) -> Entity {
             )
             Text (
                 style: FIGURE,
-                height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                font_size: theme::TEXT_BODY,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
                 text: ${ format_args!("{:+}", mod_value(game.selected_character(), slot)) },
                 capacity: 8
             )

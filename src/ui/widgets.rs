@@ -171,7 +171,7 @@ pub fn control_height(width: Fixed) -> i32 {
 
 /// Screen title size at the current size.
 pub fn title_size(width: Fixed) -> u16 {
-    pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE)
+    pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE)
 }
 
 /// Line box for a type-scale size. Every label sits centred in its box, so a
@@ -427,8 +427,10 @@ pub const CAPTION_START: StylePreset<Text> = style! {
 };
 
 /// The figure a tile leads with: value over caption.
+/// Uses `TEXT_HEADLINE` (24px = exact 2× integer multiple of the 12px pixel font)
+/// so numeric readouts stay razor-sharp with zero 1.5× scanline dropouts.
 pub const FIGURE: StylePreset<Text> = style! {
-    font_size: FontSize::pixels(theme::TEXT_TITLE),
+    font_size: FontSize::pixels(theme::TEXT_HEADLINE),
     text_color: ColorToken::Primary,
     paragraph: ParagraphStyle::new()
         .with_align(TextAlign::Center)
@@ -493,7 +495,7 @@ pub const STAT_VALUE: StylePreset<Text> = style! {
 
 /// The number a card grants: the one large figure on a choice or offer.
 pub const GRANT: StylePreset<Text> = style! {
-    font_size: FontSize::pixels(theme::TEXT_TITLE),
+    font_size: FontSize::pixels(theme::TEXT_HEADLINE),
     text_color: ColorToken::Primary,
     paragraph: ParagraphStyle::label(),
 };
@@ -538,7 +540,7 @@ pub const METER_VALUE: StylePreset<Text> = style! {
 
 /// The one large read-out on a HUD plate (wave, timer).
 pub const HUD_FIGURE: StylePreset<Text> = style! {
-    font_size: FontSize::pixels(theme::TEXT_TITLE),
+    font_size: FontSize::pixels(theme::TEXT_HEADLINE),
     text_color: ColorToken::OnSurface,
     paragraph: ParagraphStyle::label(),
 };

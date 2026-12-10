@@ -306,8 +306,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: theme::COIN,
                         text: ${ transform_stage_phrase(game.cine_ms()) }
                     )
@@ -374,8 +374,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                     )
                     Text (
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ transform_typed_desc(game.cine(), game.cine_ms(), game.lang()) },
                         capacity: 160
@@ -450,8 +450,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Error,
                         text: ${ warn_text(game.cine(), game.hud().boss_role, game.lang()) },
                         capacity: 48
@@ -500,8 +500,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                     )
                     Text (
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_TITLE))) },
+                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ typed_of(game.cine(), game.hud().boss_role, game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
@@ -538,8 +538,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_TITLE), line_box(theme::TEXT_HEADLINE))) },
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Primary,
                         text: ${ card_name_of(game.cine(), game.lang()) },
                         capacity: 48
@@ -568,8 +568,8 @@ pub fn cine(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: theme::TEXT_TITLE,
-                        height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                        font_size: theme::TEXT_HEADLINE,
+                        height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                         text_color: ColorToken::Success,
                         text: ${ i18n::CINE_BOSS_CLEARED }
                     )

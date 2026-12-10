@@ -341,8 +341,8 @@ pub fn full_floor_map(game: model!(Game)) -> Entity {
                 ) {
                     Text (
                         style: TITLE,
-                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
-                        height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                        height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                         text: ${ i18n::MAP_TITLE }
                     )
                     Text (

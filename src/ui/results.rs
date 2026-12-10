@@ -886,8 +886,8 @@ fn stat_tile(
         ] {
             Text (
                 style: FIGURE,
-                font_size: theme::TEXT_TITLE,
-                height: Dimension::px(line_box(theme::TEXT_TITLE) + 4),
+                font_size: theme::TEXT_HEADLINE,
+                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                 text_color: ${ ink.get() },
                 text: ${ format_args!("{}", rolled(value.get(), game.clock_ms().saturating_sub(game.screen_ms()))) },
                 capacity: 16

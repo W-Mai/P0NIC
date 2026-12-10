@@ -1061,8 +1061,8 @@ fn purse(game: model!(Game)) -> Entity {
         Text (
             style: FIGURE,
             text_color: theme::COIN,
-            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE) },
-            height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_TITLE))) },
+            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_HEADLINE) },
+            height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_HEADLINE))) },
             text: ${ format_args!("{} {}", i18n::MATERIALS.get(), game.hud().materials) },
             capacity: 48
         )

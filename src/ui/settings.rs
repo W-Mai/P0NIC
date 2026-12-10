@@ -201,8 +201,8 @@ pub fn settings(game: model!(Game)) -> Entity {
                 Row (style: PANEL_HEAD) {
                     Text (
                         style: TITLE,
-                        font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                        height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                        height: @width { pick(width, Dimension::px(line_box(theme::TEXT_BODY)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
                         text: ${ i18n::SETTINGS }
                     )
                     View (

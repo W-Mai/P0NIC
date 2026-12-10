@@ -124,8 +124,8 @@ pub fn records(game: model!(Game)) -> Entity {
                     ) {
                         Text (
                             style: TITLE,
-                            font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_TITLE) },
-                            height: @width { Dimension::px(line_box(pick(width, theme::TEXT_HEADLINE, theme::TEXT_TITLE))) },
+                            font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                            height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                             text: ${ i18n::CAREER_RECORDS }
                         )
                         View (
@@ -286,8 +286,8 @@ fn stat_box(value: prop!(String), label: prop!(Phrase), accent: ColorToken) -> E
         ] {
             Text (
                 style: FIGURE,
-                font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_TITLE) },
-                height: @width { Dimension::px(line_box(pick(width, theme::TEXT_HEADLINE, theme::TEXT_TITLE))) },
+                font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                 text: ${ value.get() },
                 capacity: 16
             )

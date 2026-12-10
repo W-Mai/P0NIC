@@ -132,7 +132,7 @@ fn wave_banner_text(lang: crate::i18n::Lang, wave: u32, tower: bool, floor: u8, 
 #[compose]
 fn wave_banner(game: model!(Game)) -> Entity {
     ui! {
-        View (
+        Column (
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -140,7 +140,12 @@ fn wave_banner(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width { Padding::px(pick(width, 46, 124)) },
+            padding: @width { Padding {
+                top: Dimension::px(pick(width, 46, 118)),
+                right: Dimension::px(12),
+                bottom: Dimension::px(0),
+                left: Dimension::px(12),
+            } },
             visible: ${ game.hud().phase == Phase::Arena
                 && game.cine() == crate::model::Cine::None
                 && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
@@ -148,8 +153,8 @@ fn wave_banner(game: model!(Game)) -> Entity {
         ) [IgnoreHitTest] {
             Text (
                 style: TITLE,
-                font_size: @width { pick(width, theme::TEXT_TITLE, theme::TEXT_HEADLINE) },
-                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_TITLE)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
+                font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_BODY)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
                 text: ${ wave_banner_text(
                     game.lang(),
                     game.hud().wave,
@@ -657,8 +662,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_TITLE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text_color: theme::COIN,
                     text: ${ format_args!("{}", game.hud().materials) },
                     capacity: 12
@@ -676,7 +681,7 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                     text: ${ format_args!("{}", game.hud().kills) },
                     capacity: 12
                 )
@@ -693,7 +698,7 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    height: Dimension::px(line_box(theme::TEXT_TITLE)),
+                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                     text: ${ format_args!("{}", game.hud().enemy_count) },
                     capacity: 12
                 )
@@ -2905,8 +2910,8 @@ fn transform_banner(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
-                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                     text_color: ColorToken::OnSurface,
                     text: ${
                         game.transform_banner_tag()
@@ -2989,8 +2994,8 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
-                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                     text_color: theme::COIN,
                     text: ${
                         if game.clean_arch_debt_cut() > 0 {
@@ -3067,8 +3072,8 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
-                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                     text_color: theme::COIN,
                     text: ${ i18n::SHOP_ROB_TITLE }
                 )
@@ -3128,8 +3133,8 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: TITLE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_TITLE) },
-                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_TITLE))) },
+                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(line_box(pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE))) },
                     text_color: theme::COIN,
                     text: ${
                         game.tainted_unlock_char()
