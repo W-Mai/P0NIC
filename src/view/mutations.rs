@@ -178,74 +178,85 @@ impl Accessory {
             Accessory::Bald => (Fixed::from_ratio(92, 100), Fixed::ZERO),
             Accessory::ScreenFace => (Fixed::from_ratio(62, 100), Fixed::from_int(9)),
             Accessory::Fangs => (Fixed::from_ratio(40, 100), Fixed::from_int(10)),
-            // Head zone stratified bottom-to-top when stacked:
-            // ExecShades (0.58) < AgiVisor (0.71) < MechHelm (0.82) < CatEars (0.94) < Tangerine (1.07).
+            // Head zone stratified bottom-to-top & front-to-back when stacked so
+            // all 5 transformation headgear pieces stay readable with zero clipping:
+            // ExecShades (0.52,+11) < AgiVisor (0.68,+8) < MechHelm (0.80,+1) < CatEars (0.96,0) < Tangerine (1.12,0).
             Accessory::ExecShades => {
                 if multi {
-                    (Fixed::from_ratio(58, 100), Fixed::from_int(9))
+                    (Fixed::from_ratio(52, 100), Fixed::from_int(11))
                 } else {
                     (Fixed::from_ratio(62, 100), Fixed::from_int(9))
                 }
             }
             Accessory::AgiVisor => {
                 if has_reaper {
-                    (Fixed::from_ratio(71, 100), Fixed::from_int(8))
+                    (Fixed::from_ratio(68, 100), Fixed::from_int(8))
+                } else if multi {
+                    (Fixed::from_ratio(66, 100), Fixed::from_int(8))
                 } else {
                     (Fixed::from_ratio(66, 100), Fixed::from_int(7))
                 }
             }
-            Accessory::MechHelm => (Fixed::from_ratio(82, 100), Fixed::from_int(2)),
+            Accessory::MechHelm => {
+                if multi {
+                    (Fixed::from_ratio(80, 100), Fixed::from_int(1))
+                } else {
+                    (Fixed::from_ratio(82, 100), Fixed::from_int(2))
+                }
+            }
             Accessory::CatEars => {
                 if has_mech {
-                    (Fixed::from_ratio(94, 100), Fixed::from_int(-1))
+                    (Fixed::from_ratio(96, 100), Fixed::ZERO)
                 } else {
                     (Fixed::from_ratio(84, 100), Fixed::ZERO)
                 }
             }
             Accessory::Tangerine => {
                 if has_mech || has_cat {
-                    (Fixed::from_ratio(107, 100), Fixed::ZERO)
+                    (Fixed::from_ratio(112, 100), Fixed::ZERO)
                 } else {
                     (Fixed::from_ratio(96, 100), Fixed::ZERO)
                 }
             }
-            // Back zone stratified bottom-to-top when stacked:
-            // CyberTail (0.24) < CapitalCape (0.42) < MechPauldrons (0.50) < NeuralWings (0.58) < LotusHalo (0.82).
+            // Back zone depth-stepped front-to-back AND low-to-high so wearing
+            // 2..5 sets forms a layered mecha-seraph silhouette with zero mesh pileup:
+            // CyberTail (0.14,-12) < CapitalCape (0.26,-13) < MechPauldrons (0.48,-3)
+            // < NeuralWings (0.68,-20) < LotusHalo (1.02,-26).
             Accessory::FeatherWings
             | Accessory::Keyboard
             | Accessory::Database
             | Accessory::ShieldPlates => (Fixed::from_ratio(48, 100), Fixed::from_int(-10)),
             Accessory::CyberTail => {
                 if multi {
-                    (Fixed::from_ratio(24, 100), Fixed::from_int(-12))
+                    (Fixed::from_ratio(14, 100), Fixed::from_int(-12))
                 } else {
                     (Fixed::from_ratio(28, 100), Fixed::from_int(-10))
                 }
             }
             Accessory::CapitalCape => {
                 if multi {
-                    (Fixed::from_ratio(42, 100), Fixed::from_int(-13))
+                    (Fixed::from_ratio(26, 100), Fixed::from_int(-13))
                 } else {
                     (Fixed::from_ratio(46, 100), Fixed::from_int(-10))
                 }
             }
             Accessory::MechPauldrons => {
                 if multi {
-                    (Fixed::from_ratio(50, 100), Fixed::from_int(-5))
+                    (Fixed::from_ratio(48, 100), Fixed::from_int(-3))
                 } else {
                     (Fixed::from_ratio(48, 100), Fixed::from_int(-9))
                 }
             }
             Accessory::NeuralWings => {
                 if multi {
-                    (Fixed::from_ratio(58, 100), Fixed::from_int(-12))
+                    (Fixed::from_ratio(68, 100), Fixed::from_int(-20))
                 } else {
                     (Fixed::from_ratio(48, 100), Fixed::from_int(-10))
                 }
             }
             Accessory::LotusHalo => {
                 if multi {
-                    (Fixed::from_ratio(82, 100), Fixed::from_int(-11))
+                    (Fixed::from_ratio(102, 100), Fixed::from_int(-26))
                 } else {
                     (Fixed::from_ratio(52, 100), Fixed::from_int(-9))
                 }

@@ -1047,6 +1047,14 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
                 }
             }
         }
+        let worn_count = look.transformations.count_ones();
+        let armor_scale = if worn_count >= 3 {
+            (look.scale * Fixed::from_ratio(74, 100)).min(Fixed::from_ratio(92, 100))
+        } else if worn_count == 2 {
+            (look.scale * Fixed::from_ratio(86, 100)).min(Fixed::from_ratio(102, 100))
+        } else {
+            look.scale.min(Fixed::from_ratio(112, 100))
+        };
         (
             models::accessory_model(part),
             HERO_SLOTS + usize::from(part as u8),
@@ -1056,16 +1064,18 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
                 pitch: Fixed::ZERO,
                 roll: motion.roll,
             },
-            look.scale,
+            armor_scale,
         )
     } else if slot < PART_AURA {
         let index = usize::from(slot - PART_ORBIT);
         let Some(part) = look.orbit_ring.get(index).copied().flatten() else {
             return retired_part_visual(slot);
         };
+        let worn_count = look.transformations.count_ones();
         let step_deg = 360 / i32::from(look.orbit_count.max(1));
         let mut phase = Fixed::from_int(index as i32 * step_deg) + spin;
-        let mut ring = radius + Fixed::from_int(14);
+        let extra_ring = (i32::from(look.orbit_count).saturating_sub(3)) * 4;
+        let mut ring = radius + Fixed::from_int(14 + extra_ring);
         let mut lift = Fixed::ZERO;
         let animate_this = frame.transform_ms.is_some()
             && frame.transform_tag.is_some()
@@ -1088,6 +1098,11 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             }
         }
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
+        let orbit_scale = if worn_count >= 2 {
+            (look.scale * Fixed::from_ratio(80, 100)).min(Fixed::from_ratio(96, 100))
+        } else {
+            look.scale.min(Fixed::from_ratio(108, 100))
+        };
         (
             models::accessory_model(part),
             HERO_SLOTS + usize::from(part as u8),
@@ -1101,16 +1116,16 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
                 pitch: Fixed::ZERO,
                 roll: Fixed::ZERO,
             },
-            look.scale,
+            orbit_scale,
         )
-    } else if slot < PART_SPARK {
+    } else if slot < PART_AURA + AURA_CUBES {
         let index = usize::from(slot - PART_AURA);
         let Some(aura) = look.aura_cubes[index] else {
             return retired_part_visual(slot);
         };
         let phase = Fixed::from_int(index as i32 * 60) - spin;
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
-        let mut ring = radius + Fixed::from_int(8);
+        let mut ring = radius + Fixed::from_int(9);
         let animate_this = frame.transform_ms.is_some()
             && frame.transform_tag.is_some()
             && look.aura_tags[index] == frame.transform_tag;
@@ -1122,16 +1137,17 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             ));
             ring = ring * (Fixed::from_ratio(2, 10) + Fixed::from_ratio(8, 10) * e);
         }
+        let aura_scale = (look.scale * Fixed::from_ratio(72, 100)).min(Fixed::from_ratio(88, 100));
         (
             models::aura_model(aura),
             HERO_SLOTS + ACCESSORY_COUNT + usize::from(aura as u8),
             Pose {
-                position: [x + c * ring, Fixed::from_int(3), z + s * ring],
+                position: [x + c * ring, Fixed::from_int(4), z + s * ring],
                 yaw: phase,
                 pitch: Fixed::ZERO,
                 roll: Fixed::ZERO,
             },
-            look.scale,
+            aura_scale,
         )
     } else {
         // The morph pop's sparkles fly outward and shrink as the pop runs out.
@@ -1785,17 +1801,27 @@ pub fn portrait_camera(game: &GameHandle, size: i32) -> Camera {
         let model = models::model(ModelKind::Player(g.sim.config.character));
         let spacing = Fixed::from_ratio(model.stack.spacing_q8(), 256);
         let height = Fixed::from_int(i32::from(model.layers)) * spacing * look.scale;
-        // Leave generous headroom so 3-piece transformation wings, horns, and
-        // orbiters frame cleanly inside the portrait plate without edge clipping.
-        let extra = if g.sim.transformations != 0 {
-            Fixed::from_int(8)
+        // Leave generous headroom so 3-piece transformation wings, halo, and
+        // multi-set orbiters frame cleanly inside the portrait plate without clipping.
+        let worn = g.sim.transformations.count_ones();
+        let extra = if worn >= 4 {
+            Fixed::from_int(18)
+        } else if worn >= 2 {
+            Fixed::from_int(14)
+        } else if worn == 1 {
+            Fixed::from_int(9)
         } else {
             Fixed::ZERO
+        };
+        let center_y = if worn >= 2 {
+            height * Fixed::from_ratio(58, 100)
+        } else {
+            height / 2
         };
         let reach = (model.radius * look.scale + Fixed::from_int(15) + extra)
             .max(height / 2 + Fixed::from_int(12) + extra);
         Camera {
-            center: [Fixed::ZERO, height / 2, Fixed::ZERO],
+            center: [Fixed::ZERO, center_y, Fixed::ZERO],
             yaw: Fixed::ZERO,
             pitch: Fixed::from_int(PORTRAIT_PITCH_DEG),
             scale: Fixed::from_int(size.max(1)) / (reach * 2),

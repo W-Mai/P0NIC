@@ -1880,6 +1880,14 @@ impl Game {
                         }
                         true
                     }
+                    UiAction::TabPrev => {
+                        self.step_item_page(-1, 18);
+                        true
+                    }
+                    UiAction::TabNext => {
+                        self.step_item_page(1, 18);
+                        true
+                    }
                     UiAction::Back => {
                         self.back_to_title();
                         self.cues.push(crate::audio::UI_MOVE);
@@ -2663,6 +2671,7 @@ impl Game {
         let next = (i32::from(self.item_page) + i32::from(delta)).clamp(0, pages - 1) as u8;
         if next != self.item_page {
             self.item_page = next;
+            self.revision = self.revision.wrapping_add(1);
             self.cues.push(crate::audio::UI_MOVE);
         }
     }
@@ -3667,6 +3676,7 @@ impl Game {
                 summary.victory,
             );
             self.summary = Some(summary);
+            self.item_page = 0;
             self.screen = Screen::Results;
             self.paused = false;
             self.stats_panel = false;

@@ -15,14 +15,14 @@ use mirui_sprite_stack::{Resolution, StackViewport};
 use crate::audio;
 use crate::i18n;
 use crate::input::InputMode;
-use crate::model::{Game, GameHandle, Screen, fixed};
+use crate::model::{Game, GameHandle, RingSlotKind, Screen, fixed};
 use crate::sim::{EndingId, UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, PROMPT_REROLL, TITLE, control_height,
-    gap, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
+    CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, PROMPT_REROLL, TITLE, TechIcon,
+    control_height, gap, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
 };
 use crate::view::arena::stage::{PortraitPlate, portrait_camera, portrait_stage};
 use crate::view::menu::{
@@ -545,7 +545,7 @@ fn collected(game: model!(Game)) -> Entity {
                 visible: @width { !is_compact(width) },
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ format_args!("{} {}/{}", i18n::WEAPON.get(), game.read(|g| g.sim.weapons.len()), WEAPON_SLOTS) },
+                text: ${ format_args!("{} {}/{}", i18n::RING_CIRCUIT.get(), results_ring_count(&game), WEAPON_SLOTS) },
                 capacity: 32
             )
             Row (
@@ -562,13 +562,68 @@ fn collected(game: model!(Game)) -> Entity {
                     }
                 }
             }
-            Text (
+            Row (
                 visible: @width { !is_compact(width) },
-                style: CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ items_label(&game) },
-                capacity: 32
-            )
+                gap: theme::GAP_SM,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) {
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ items_label(&game) },
+                    capacity: 32
+                )
+                Row (
+                    visible: ${ results_item_pages(&game) > 1 },
+                    gap: 4,
+                    align: AlignItems::Center
+                ) {
+                    View (
+                        width: Dimension::px(22),
+                        height: Dimension::px(20),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.step_item_page(-1, ITEM_SLOTS); } {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::OnSurface,
+                            text: "<"
+                        ) [IgnoreHitTest]
+                    }
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: theme::COIN,
+                        text: ${
+                            let pages = results_item_pages(&game);
+                            let page = usize::from(game.item_page()).min(pages - 1) + 1;
+                            format!("{page}/{pages}")
+                        },
+                        capacity: 12
+                    )
+                    View (
+                        width: Dimension::px(22),
+                        height: Dimension::px(20),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.step_item_page(1, ITEM_SLOTS); } {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::OnSurface,
+                            text: ">"
+                        ) [IgnoreHitTest]
+                    }
+                }
+            }
             Row (
                 visible: @width { !is_compact(width) },
                 width: Dimension::px(ITEM_COLUMNS * WIDE_CELL + (ITEM_COLUMNS - 1) * WIDE_CELL_GAP),
@@ -703,6 +758,21 @@ fn cell_at(game: model!(Game), slot: usize, size: i32) -> Entity {
                 IgnoreHitTest,
             ]
             card_model_entry (game.clone(), slot as u8, Some(results_slot), size, 0, 0)
+            View (
+                visible: ${ slot < WEAPON_SLOTS && results_is_middleware(&game, slot) },
+                position: Position::Absolute,
+                top: Dimension::px((size - (size * 65 / 100)).max(2) / 2),
+                left: Dimension::px((size - (size * 65 / 100)).max(2) / 2),
+                width: Dimension::px((size * 65 / 100).max(12)),
+                height: Dimension::px((size * 65 / 100).max(12))
+            ) [
+                TechIcon {
+                    game: game.clone(),
+                    slot,
+                    resolve: results_ring_tech_icon,
+                },
+                IgnoreHitTest,
+            ]
             Row (
                 visible: ${ show_pips && results_tier(&game, slot) > 0 },
                 position: Position::Absolute,
@@ -735,16 +805,53 @@ fn cell_at(game: model!(Game), slot: usize, size: i32) -> Entity {
     }
 }
 
+/// Total non-empty slots in the 6-Ring Execution Circuit (weapons + middlewares).
+fn results_ring_count(game: &GameHandle) -> usize {
+    game.ring_slots()
+        .iter()
+        .filter(|s| s.kind != RingSlotKind::Empty)
+        .count()
+}
+
+/// Number of desktop item pages (`18` items per page, minimum `1`).
+fn results_item_pages(game: &GameHandle) -> usize {
+    let _ = game.revision();
+    game.read(|g| g.sim.items.len().div_ceil(ITEM_SLOTS).max(1))
+}
+
+/// Whether `slot` in `0..WEAPON_SLOTS` holds a Middleware plugin.
+fn results_is_middleware(game: &GameHandle, slot: usize) -> bool {
+    game.ring_slots()
+        .get(slot)
+        .is_some_and(|s| matches!(s.kind, RingSlotKind::Middleware(_)))
+}
+
+/// Pixel-art `TechIcon` resolver for Middleware plugins mounted in the 6-Ring.
+fn results_ring_tech_icon(game: &Game, slot: usize) -> Option<usize> {
+    match game.ring_slots.get(slot)?.kind {
+        RingSlotKind::Middleware(id) => Some(crate::materials::middleware_icon_index(id)),
+        _ => None,
+    }
+}
+
 /// The rarity tier (`1..=4`) of a results cell, or `0` when the slot is empty.
 fn results_tier(game: &GameHandle, slot: usize) -> u8 {
     let _ = game.revision();
-    game.read(|g| results_slot(g, slot as u8).map_or(0, |data| data.tier))
+    game.read(|g| {
+        if slot < WEAPON_SLOTS {
+            let r = g.ring_slots.get(slot)?;
+            (r.kind != RingSlotKind::Empty).then_some(r.tier.clamp(1, 4))
+        } else {
+            results_slot(g, slot as u8).map(|data| data.tier)
+        }
+    })
+    .unwrap_or(0)
 }
 
 /// Whether this occupied results cell is currently hovered or pinned.
 fn results_cell_focused(game: &GameHandle, slot: usize) -> bool {
     let _ = game.revision();
-    card_focus() == Some(slot as u8) && game.read(|g| results_slot(g, slot as u8).is_some())
+    card_focus() == Some(slot as u8) && results_tier(game, slot) > 0
 }
 
 /// The cells `count` slots from `first`.
@@ -757,15 +864,21 @@ fn results_live(game: &Game) -> bool {
     game.screen == Screen::Results
 }
 
-/// The entry a results cell shows: the run's weapons first, then its items in
-/// the order they were picked up. An empty cell has no entry.
+/// The 3D model entry a results cell shows: 6-Ring weapons first (middlewares
+/// render via `TechIcon`), then the current page of collected items (`18`/page).
 fn results_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let slot = usize::from(slot);
     let (kind, tier) = if slot < WEAPON_SLOTS {
-        let weapon = game.sim.weapons.get(slot)?;
-        (EntryKind::Weapon(weapon.def), weapon.tier)
+        let r = game.ring_slots.get(slot)?;
+        match r.kind {
+            RingSlotKind::Weapon(id) => (EntryKind::Weapon(id), r.tier),
+            _ => return None,
+        }
     } else {
-        let item = game.sim.items.get(slot - WEAPON_SLOTS)?;
+        let pages = game.sim.items.len().div_ceil(ITEM_SLOTS).max(1);
+        let page = usize::from(game.item_page).min(pages - 1);
+        let idx = page * ITEM_SLOTS + (slot - WEAPON_SLOTS);
+        let item = game.sim.items.get(idx)?;
         (EntryKind::Item(item.def), item.tier)
     };
     Some(SlotEntryData {
@@ -776,19 +889,42 @@ fn results_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     })
 }
 
-/// The focused cell's entry: the one under the pointer, or the pinned one.
-fn focused_entry(game: &GameHandle) -> Option<SlotEntryData> {
+/// The focused cell's `(name, desc)` — supports Weapons, Middlewares, and paged Items.
+fn focused_phrases(game: &GameHandle) -> (Phrase, Phrase) {
     let _ = game.revision();
-    let slot = card_focus()?;
-    game.read(|g| results_slot(g, slot))
+    let Some(slot) = card_focus() else {
+        return (HOVER_HINT, NOTHING);
+    };
+    game.read(|g| {
+        let idx = usize::from(slot);
+        if idx < WEAPON_SLOTS
+            && let Some(r) = g.ring_slots.get(idx)
+        {
+            return match r.kind {
+                RingSlotKind::Weapon(id) => {
+                    (i18n::phrase(id.def().name), i18n::phrase(id.def().desc))
+                }
+                RingSlotKind::Middleware(id) => {
+                    (i18n::phrase(id.def().name), i18n::phrase(id.def().desc))
+                }
+                RingSlotKind::Empty => (HOVER_HINT, NOTHING),
+            };
+        }
+        results_slot(g, slot).map_or((HOVER_HINT, NOTHING), |data| {
+            (
+                entry_phrase(data.kind, false),
+                entry_phrase(data.kind, true),
+            )
+        })
+    })
 }
 
 fn focused_name(game: &GameHandle) -> Phrase {
-    focused_entry(game).map_or(HOVER_HINT, |data| entry_phrase(data.kind, false))
+    focused_phrases(game).0
 }
 
 fn focused_desc(game: &GameHandle) -> Phrase {
-    focused_entry(game).map_or(NOTHING, |data| entry_phrase(data.kind, true))
+    focused_phrases(game).1
 }
 
 /// An entry's name, or its description.
@@ -802,15 +938,11 @@ fn entry_phrase(kind: EntryKind, desc: bool) -> Phrase {
     }
 }
 
-/// The items label: how many the run collected, and how many the shelf has no
-/// cell for.
+/// The items label: total items collected during the run (paginated at 18/page).
 fn items_label(game: &GameHandle) -> String {
+    let _ = game.revision();
     let items = game.read(|g| g.sim.items.len());
-    if items > ITEM_SLOTS {
-        format!("{} {} (+{})", i18n::ITEM.get(), items, items - ITEM_SLOTS)
-    } else {
-        format!("{} {}", i18n::ITEM.get(), items)
-    }
+    format!("{} {}", i18n::ITEM.get(), items)
 }
 
 /// How many collected items the headless size leaves out, as `+N`; empty

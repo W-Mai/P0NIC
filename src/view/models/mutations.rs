@@ -184,10 +184,14 @@ const fn spikes() -> Scratch {
     g
 }
 
-/// One cube of an aura ring.
+/// One faceted crystal shard of a ground aura ring (bright core + tapering tips).
 const fn aura_cube() -> Scratch {
     let mut g = blank();
-    block(&mut g, [26, 26, 1], [29, 29, 4], GLOW);
+    block(&mut g, [27, 27, 1], [28, 28, 6], BODY_HI);
+    block(&mut g, [26, 27, 3], [29, 28, 4], GLOW);
+    block(&mut g, [27, 26, 3], [28, 29, 4], GLOW);
+    put(&mut g, 27, 27, 4, EYE);
+    put(&mut g, 28, 28, 4, EYE);
     g
 }
 
@@ -523,20 +527,20 @@ const fn capital_cape() -> Scratch {
         );
         z += 1;
     }
-    // Upturned villainous gold-trimmed collar wings.
-    limb(&mut g, [CX - 10, CY, 30], [CX - 18, CY - 2, 42], 3, BODY);
-    limb(&mut g, [CX + 10, CY, 30], [CX + 18, CY - 2, 42], 3, BODY);
+    // Sleek upturned gold-trimmed executive collar wings (kept clear of stacked helmets).
+    limb(&mut g, [CX - 10, CY, 22], [CX - 16, CY - 2, 33], 3, BODY);
+    limb(&mut g, [CX + 10, CY, 22], [CX + 16, CY - 2, 33], 3, BODY);
     limb(
         &mut g,
-        [CX - 10, CY - 1, 32],
-        [CX - 17, CY - 3, 42],
+        [CX - 10, CY - 1, 24],
+        [CX - 15, CY - 3, 33],
         2,
         GOLD,
     );
     limb(
         &mut g,
-        [CX + 10, CY - 1, 32],
-        [CX + 17, CY - 3, 42],
+        [CX + 10, CY - 1, 24],
+        [CX + 15, CY - 3, 33],
         2,
         GOLD,
     );
