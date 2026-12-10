@@ -635,6 +635,7 @@ fn main() {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
                 g.skip_cine();
                 g.sim.enter_tower_floor(7, 0);
                 let boss_room = g
@@ -1303,6 +1304,7 @@ fn main() {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
                 g.skip_cine();
                 g.sim.enter_tower_floor(7, 0);
                 let boss_room = g
@@ -1505,6 +1507,7 @@ fn main() {
             enter_arena(&game);
             game.toggle_camera();
             game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
                 g.sim.enter_tower_floor(6, 0);
                 g.sim
                     .world_props

@@ -797,7 +797,22 @@ pub const BANTER_MILK_FROG: Phrase = Phrase::new("Hehehe... overtime!", "桀桀�
 pub const BANTER_CAPYBARA: Phrase = Phrase::new("Zero panic. Just soak.", "情绪稳定，先泡个澡。");
 pub const BANTER_MALOU: Phrase = Phrase::new("Clocking in on time!", "吗喽准点打卡报到！");
 pub const BANTER_MAMBO: Phrase = Phrase::new("Drifting... flop!", "漂着漂着就拍下来！");
-pub const ENGINE_FOOTER: Phrase = Phrase::new("P0NIC v0.7 · mirui", "P0NIC v0.7 · mirui");
+pub const ENGINE_FOOTER: Phrase = Phrase::new(
+    concat!(
+        "P0NIC v",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        " · mirui"
+    ),
+    concat!(
+        "P0NIC v",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ".",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        " · mirui"
+    ),
+);
 
 // Redesigned Shop UX, Safe Equipment Inspector & Deterministic Feedback copy.
 pub const RING_MOVE_LEFT: Phrase = Phrase::new("< Left", "< 左移");

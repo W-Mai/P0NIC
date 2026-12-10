@@ -46,8 +46,8 @@ Tap `V` at any moment to snap between **tactical top-down** and **3D over-the-sh
 - **3D View**: Dive straight down the corridor with boosted forward range and pierce—snipe towering boss weakpoints head-on to shatter their guard!
 
 ### Wire Your Own 6-Ring Execution Loop
-Weapons and middleware plugins don't just add flat numbers—they wire together into a live **6-slot circular chain**.
-- Swap any two slots for free, even mid-fight: chain **Splits, Wall Bounces, High-Voltage Arcs, Black Holes, Igniting Blasts, and Homing Routers**. Close all 6 slots into a full loop to supercharge fire rate and turn the arena into pure fireworks!
+Weapons and middleware plugins don't just add flat numbers—they wire together into a live **illuminated 6-slot circuit deck**.
+- Swap any two slots for free and safely inspect, force-merge, or sell gear right in the shop: chain **Splits, Wall Bounces, High-Voltage Arcs, Black Holes, Igniting Blasts, and Homing Routers**. Close all 6 slots into a full loop to supercharge fire rate and turn the arena into pure fireworks!
 
 ### Debt Is Power: Force-Buy Anything, Dare the Collector
 Short on cash for a game-breaking relic? **Put it on Tech Debt!**
@@ -57,12 +57,12 @@ Short on cash for a game-breaking relic? **Put it on Tech Debt!**
 
 ### Elemental Chain Reactions & 5 Full 3D Transformations
 - **Wreck the Office**: Smash coffee machines to flood the floor with espresso, zap it with lightning for **300% Electro-Charge**, detonate batteries to ignite oil pools, or flash-freeze hot spills into stealth steam!
-- **5 Game-Changing 3D Transformations**: Collect 3 matching set pieces to physically morph your voxel hero and rewrite your combat style—ascend into the hovering **Cyber Cat God**, sprout neural wings as **AGI Singularity**, meditate into the **Zen Capybara**, plow straight through walls as the **P0 Firefight Mech**, or rain gold as the **Capital Reaper**!
+- **5 Stackable 3D Transformations + Piece-by-Piece Assembly Cinematics**: Collect 3 matching set pieces to trigger a dramatic 3D gear-assembly showcase (skippable anytime)—morph into the hovering **Cyber Cat God**, sprout neural wings as **AGI Singularity**, meditate into the **Zen Capybara**, plow straight through walls as the **P0 Firefight Mech**, or rain gold as the **Capital Reaper**! Stack multiple sets simultaneously to wear EVERY transformation at once!
 
 ### Two Modes, 18 Office Survivors & Hidden Tainted Forms
 - **Tower Ascent**: Raid 7 handcrafted floors from 1F cubicles up to **5F Nasdaq**, the **404 Void**, and the secret **B2 Core Prod Database**, facing 9 multi-phase bosses and 8 wild endings.
-- **Classic 20 Waves**: High-octane survival with high-stakes 3-way route forks every 4 waves.
-- **18 Playable Heroes + Dark Tainted Forms**: 300 absurd weapons and 800 stackable items. Breach secret rooms to awaken rule-rewriting **Tainted** variants—1-HP infinite-shield runners, blueprint crafters, decoy-spawning shadow assassins, and kill-triggered black-hole reapers!
+- **Classic 20 Waves + `2x` Turbo Speed**: High-octane survival with escalating late-game swarms, high-stakes 3-way route forks every 4 waves, Victory Lap scaling, and on-demand **`1x / 2x` speed mode (`T`)**!
+- **18 Playable Heroes + Dark Tainted Forms + Bespoke Voices**: 300 absurd weapons, 800 handcrafted multi-material 3D voxel relics, and 18 distinct per-hero hurt voices. Breach secret rooms to awaken rule-rewriting **Tainted** variants—1-HP infinite-shield runners, blueprint crafters, decoy-spawning shadow assassins, and kill-triggered black-hole reapers!
 
 ---
 
@@ -98,6 +98,7 @@ cargo install p0nic
 | `Q` / `R` / `RB` | Fire single-use **Hotfix Macro** |
 | `V` / `Y` | Flip **Top-Down** / **3D View** |
 | `F` | Toggle **Auto-Aim** / **Manual Crosshair** |
+| `T` | Toggle **`1x` / `2x` Combat Speed** |
 | `G` / `H` | Take or buy pedestal / **Force-Buy on Debt** |
 | `Tab` / `M` | Toggle Stats & Sets / Full-floor Minimap |
 | `Esc` / `P` | Pause (freely rearrange your 6-Ring anytime) |

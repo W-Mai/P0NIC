@@ -554,7 +554,12 @@ pub fn title(game: model!(Game)) -> Entity {
                                 style: CAPTION,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: "v0.7"
+                                text: concat!(
+                                    "v",
+                                    env!("CARGO_PKG_VERSION_MAJOR"),
+                                    ".",
+                                    env!("CARGO_PKG_VERSION_MINOR")
+                                )
                             )
                         }
                     }
