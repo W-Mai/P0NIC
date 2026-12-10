@@ -23,8 +23,8 @@ use mirui_sprite_stack::{
 };
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, GLOW, GOLD, SLOTS, TRIM, dark_bank,
-    light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, SLOTS, STEEL,
+    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
 };
 use super::sculpt::{
     CX, CY, Cells, EMPTY, H, Scratch, blank, blob, block, footprint_radius, pack, put,
@@ -33,7 +33,7 @@ use super::sculpt::{
 use super::{ModelKind, VoxelModel, model};
 use crate::data::{
     ActiveArtifactId, CharacterId, EnemyId, HotfixMacroId, ItemDef, ItemId, MiddlewareId, Palette,
-    Stat, TransformTag, WeaponId, WeaponLook,
+    Stat, TransformTag, WeaponId, WeaponLook, item_transform_tag,
 };
 
 /// What a collection entry shows.
@@ -52,13 +52,15 @@ pub enum EntryKind {
     Trophy(u8),
 }
 
-/// One model with the palette and outline it is drawn in. The sampled
-/// renderer takes its colours from the visual's own palette, so a prop is
-/// recoloured by handing it a table; an actor keeps the one it was baked with.
+/// One model with the palette, directional lighting banks and outline it is
+/// drawn in. Every recoloured prop brings its own lit/shaded banks so 3D faces
+/// shade in rich material hues instead of falling back to the grey placeholder.
 #[derive(Clone, Copy)]
 pub struct Prop {
     pub model: &'static VoxelModel,
     pub palette: Option<&'static [[u8; 4]]>,
+    pub light: Option<&'static [u32]>,
+    pub dark: Option<&'static [u32]>,
     pub outline: u32,
 }
 
@@ -297,18 +299,174 @@ const SILVER: Palette = Palette::new([198, 204, 214], [120, 126, 140], [250, 250
 const GOLDEN: Palette = Palette::new([246, 200, 88], [170, 120, 40], [255, 240, 170]);
 const JEWEL: Palette = Palette::new([120, 220, 200], [60, 130, 140], [220, 255, 250]);
 const UNKNOWN: Palette = Palette::new([74, 70, 86], [46, 42, 56], [100, 94, 112]);
-/// Rarity tiers 1..=4, the colours the card pips use.
-const TIER_TINT: [Palette; 4] = [
-    Palette::new([168, 160, 150], [96, 92, 88], [220, 214, 204]),
-    Palette::new([122, 162, 247], [64, 88, 150], [190, 214, 255]),
-    Palette::new([192, 132, 240], [110, 70, 150], [230, 190, 255]),
-    Palette::new([240, 140, 70], [150, 80, 36], [255, 200, 140]),
-];
+/// Curated multi-material relic palettes: each item gets a vivid thematic
+/// material look (forged steel, ruby crystal, glacial sapphire, royal gold,
+/// espresso ceramic, cyber neon, emerald elixir, amethyst) modulated subtly
+/// by rarity tier so items never collapse into 4 flat monochrome colours!
+fn item_palette(id: ItemId) -> Palette {
+    use crate::data::EffectSpec as E;
+    let def = id.def();
+    let mut h: u32 = 2_166_136_261;
+    for b in def.name.0.bytes().chain(def.name.1.bytes()) {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(16_777_619);
+    }
+    let var = (h as usize) % 3;
 
-/// One entry's colours: the model, its palette table and its outline.
+    // 1. High-signal elemental / iconic keyword palettes first.
+    let name_en = def.name.0;
+    let name_zh = def.name.1;
+    let mut base: Option<Palette> = None;
+    for spec in def.effects {
+        match spec {
+            E::BurnOnHit | E::DodgeBlast | E::P0Incident | E::DropDb => {
+                base = Some(match var {
+                    0 => Palette::new([224, 78, 54], [62, 42, 56], [255, 206, 72]),
+                    1 => Palette::new([240, 108, 48], [86, 44, 42], [255, 232, 112]),
+                    _ => Palette::new([198, 58, 72], [54, 44, 68], [255, 168, 64]),
+                });
+                break;
+            }
+            E::ChillOnHit => {
+                base = Some(match var {
+                    0 => Palette::new([82, 194, 248], [38, 72, 134], [192, 250, 255]),
+                    1 => Palette::new([108, 166, 252], [46, 58, 128], [164, 244, 255]),
+                    _ => Palette::new([74, 218, 224], [34, 86, 118], [218, 255, 255]),
+                });
+                break;
+            }
+            E::Revive | E::Hotfix | E::StatAdd(Stat::MaxHp, _) | E::StatMul(Stat::MaxHp, _) => {
+                base = Some(match var {
+                    0 => Palette::new([228, 72, 102], [96, 44, 58], [255, 214, 128]),
+                    1 => Palette::new([72, 214, 146], [38, 92, 72], [214, 255, 186]),
+                    _ => Palette::new([238, 94, 124], [82, 46, 76], [148, 246, 222]),
+                });
+                break;
+            }
+            E::SlackRegen | E::LieFlat | E::Leisurely | E::Graceful | E::MentalResign => {
+                base = Some(match var {
+                    0 => Palette::new([188, 118, 68], [82, 46, 32], [114, 238, 174]),
+                    1 => Palette::new([86, 216, 158], [44, 96, 78], [252, 218, 108]),
+                    _ => Palette::new([166, 128, 86], [72, 52, 42], [136, 228, 255]),
+                });
+                break;
+            }
+            E::Interest | E::HarvestBonus | E::BuckPass | E::Goods | E::CrateLuck => {
+                base = Some(match var {
+                    0 => Palette::new([244, 192, 66], [138, 48, 56], [255, 244, 162]),
+                    1 => Palette::new([234, 164, 58], [94, 56, 42], [116, 244, 206]),
+                    _ => Palette::new([214, 176, 84], [76, 54, 92], [255, 224, 112]),
+                });
+                break;
+            }
+            E::Magnet | E::WorksOnMyMachine | E::LegacyBug | E::MemLeak | E::AcceptAll => {
+                base = Some(match var {
+                    0 => Palette::new([76, 176, 248], [44, 52, 92], [108, 248, 255]),
+                    1 => Palette::new([112, 232, 134], [42, 78, 66], [244, 228, 98]),
+                    _ => Palette::new([148, 114, 248], [48, 44, 96], [96, 242, 255]),
+                });
+                break;
+            }
+            E::BlameShield | E::Thorns | E::StatAdd(Stat::Armor, _) => {
+                base = Some(match var {
+                    0 => Palette::new([146, 166, 198], [58, 66, 94], [255, 164, 68]),
+                    1 => Palette::new([118, 148, 186], [52, 58, 82], [96, 238, 255]),
+                    _ => Palette::new([168, 142, 116], [66, 56, 62], [255, 206, 86]),
+                });
+                break;
+            }
+            _ => {}
+        }
+    }
+    let pal = base.unwrap_or_else(|| {
+        if name_en.contains("Fire") || name_zh.contains("火") || name_zh.contains("炎") {
+            Palette::new([228, 82, 52], [68, 42, 52], [255, 212, 82])
+        } else if name_en.contains("Ice") || name_zh.contains("冰") || name_zh.contains("寒") {
+            Palette::new([84, 198, 248], [38, 76, 138], [198, 252, 255])
+        } else if name_en.contains("Coffee") || name_zh.contains("咖啡") {
+            Palette::new([182, 112, 64], [78, 44, 28], [255, 216, 124])
+        } else {
+            // Harmonized multi-material palette from the item's 3-piece Set identity!
+            match (item_transform_tag(id), var) {
+                (TransformTag::MemeCat, 0) => {
+                    Palette::new([214, 102, 246], [76, 44, 118], [255, 206, 84])
+                }
+                (TransformTag::MemeCat, 1) => {
+                    Palette::new([244, 118, 162], [86, 46, 98], [116, 244, 255])
+                }
+                (TransformTag::MemeCat, _) => {
+                    Palette::new([248, 158, 74], [98, 48, 96], [255, 234, 128])
+                }
+                (TransformTag::AiCode, 0) => {
+                    Palette::new([74, 184, 248], [40, 56, 102], [116, 252, 238])
+                }
+                (TransformTag::AiCode, 1) => {
+                    Palette::new([126, 118, 252], [46, 48, 104], [92, 242, 255])
+                }
+                (TransformTag::AiCode, _) => {
+                    Palette::new([78, 218, 198], [38, 78, 96], [244, 218, 96])
+                }
+                (TransformTag::SlackHeal, 0) => {
+                    Palette::new([78, 212, 152], [42, 92, 76], [255, 224, 118])
+                }
+                (TransformTag::SlackHeal, 1) => {
+                    Palette::new([192, 132, 78], [84, 52, 36], [126, 242, 184])
+                }
+                (TransformTag::SlackHeal, _) => {
+                    Palette::new([98, 206, 214], [44, 82, 98], [248, 236, 148])
+                }
+                (TransformTag::HardwareOps, 0) => {
+                    Palette::new([152, 172, 204], [58, 66, 96], [255, 148, 64])
+                }
+                (TransformTag::HardwareOps, 1) => {
+                    Palette::new([224, 96, 68], [68, 64, 86], [108, 240, 255])
+                }
+                (TransformTag::HardwareOps, _) => {
+                    Palette::new([176, 146, 108], [68, 56, 62], [255, 214, 78])
+                }
+                (TransformTag::CapitalDebt, 0) => {
+                    Palette::new([246, 194, 68], [134, 44, 58], [255, 246, 168])
+                }
+                (TransformTag::CapitalDebt, 1) => {
+                    Palette::new([214, 78, 96], [92, 42, 62], [255, 214, 84])
+                }
+                (TransformTag::CapitalDebt, _) => {
+                    Palette::new([166, 218, 96], [58, 86, 52], [255, 224, 96])
+                }
+            }
+        }
+    });
+
+    // Subtle rarity prestige modulation: T3/T4 gain crisp radiant luster & gilded accent punch.
+    let rarity = def.rarity.clamp(1, 4);
+    let lift = |c: [u8; 3], target: [u8; 3], k: i32| -> [u8; 3] {
+        [
+            ((i32::from(c[0]) * (256 - k) + i32::from(target[0]) * k) / 256) as u8,
+            ((i32::from(c[1]) * (256 - k) + i32::from(target[1]) * k) / 256) as u8,
+            ((i32::from(c[2]) * (256 - k) + i32::from(target[2]) * k) / 256) as u8,
+        ]
+    };
+    match rarity {
+        4 => Palette::new(
+            lift(pal.primary, [255, 218, 96], 44),
+            pal.secondary,
+            lift(pal.accent, [255, 248, 178], 64),
+        ),
+        3 => Palette::new(
+            lift(pal.primary, [232, 168, 255], 26),
+            pal.secondary,
+            lift(pal.accent, [255, 242, 210], 34),
+        ),
+        _ => pal,
+    }
+}
+
+/// One entry's colours: the model, its palette table, directional light/dark banks and outline.
 struct Entry {
     model: &'static VoxelModel,
     palette: [[u8; 4]; SLOTS],
+    light: [u32; SLOTS],
+    dark: [u32; SLOTS],
     outline: u32,
 }
 
@@ -318,6 +476,38 @@ impl Entry {
         Self {
             model,
             palette,
+            light: light_bank(palette),
+            dark: dark_bank(palette),
+            outline: outline_color(palette),
+        }
+    }
+
+    /// True unified dark-obsidian mystery silhouette across all 16 material
+    /// slots so locked `???` entries never leak bright gold, chrome, or ember.
+    fn unknown(model: &'static VoxelModel) -> Self {
+        let palette: [[u8; 4]; SLOTS] = [
+            [56, 54, 74, 255],    // BODY
+            [78, 76, 102, 255],   // BODY_HI
+            [36, 34, 50, 255],    // BODY_LO
+            [44, 42, 60, 255],    // TRIM
+            [66, 64, 88, 255],    // TRIM_HI
+            [68, 66, 92, 255],    // ACCENT
+            [86, 84, 114, 255],   // ACCENT_HI
+            [102, 100, 130, 255], // EYE
+            [20, 18, 30, 255],    // PUPIL
+            [24, 22, 36, 255],    // INK
+            [76, 76, 100, 255],   // STEEL
+            [42, 42, 60, 255],    // STEEL_LO
+            [70, 68, 92, 255],    // BONE
+            [90, 88, 120, 255],   // GLOW
+            [74, 72, 98, 255],    // EMBER
+            [82, 80, 108, 255],   // GOLD
+        ];
+        Self {
+            model,
+            palette,
+            light: light_bank(palette),
+            dark: dark_bank(palette),
             outline: outline_color(palette),
         }
     }
@@ -326,6 +516,8 @@ impl Entry {
         Prop {
             model: self.model,
             palette: Some(&self.palette),
+            light: Some(&self.light),
+            dark: Some(&self.dark),
             outline: self.outline,
         }
     }
@@ -517,8 +709,7 @@ fn table() -> &'static [Entry] {
         }
         for id in ItemId::ALL {
             let def = id.def();
-            let tier = usize::from(def.rarity.clamp(1, 4)) - 1;
-            entries.push(Entry::new(shape_model(item_shape(def)), TIER_TINT[tier]));
+            entries.push(Entry::new(shape_model(item_shape(def)), item_palette(id)));
         }
         for id in MiddlewareId::ALL {
             let (shape, tint) = middleware_shape_and_palette(id);
@@ -539,7 +730,7 @@ fn table() -> &'static [Entry] {
         for tint in [BRONZE, SILVER, GOLDEN, JEWEL] {
             entries.push(Entry::new(&CUP, tint));
         }
-        entries.push(Entry::new(&GEM, UNKNOWN));
+        entries.push(Entry::unknown(&GEM));
         Box::leak(entries.into_boxed_slice())
     })
 }
@@ -556,6 +747,8 @@ pub fn entry_prop(kind: EntryKind) -> Prop {
             Prop {
                 model: m,
                 palette: None,
+                light: None,
+                dark: None,
                 outline: m.outline,
             }
         }
@@ -572,6 +765,8 @@ pub fn entry_prop(kind: EntryKind) -> Prop {
                 Prop {
                     model: &CUP_GEM,
                     palette: Some(&entry.palette),
+                    light: Some(&entry.light),
+                    dark: Some(&entry.dark),
                     outline: entry.outline,
                 }
             } else {
@@ -597,6 +792,8 @@ pub fn unknown_prop(kind: EntryKind) -> Prop {
     Prop {
         model: entry_prop(kind).model,
         palette: Some(&entry.palette),
+        light: Some(&entry.light),
+        dark: Some(&entry.dark),
         outline: entry.outline,
     }
 }
@@ -606,6 +803,8 @@ fn actor_prop(kind: ModelKind) -> Prop {
     Prop {
         model,
         palette: None,
+        light: None,
+        dark: None,
         outline: model.outline,
     }
 }
@@ -638,7 +837,10 @@ pub fn visual(prop: Prop, pose: Pose, zoom: Fixed, flash: Fixed) -> SampledVisua
             opacity: Fixed::ONE,
             outline: Some(prop.outline),
         },
-        palettes: [prop.model.light, prop.model.dark],
+        palettes: [
+            prop.light.unwrap_or(prop.model.light),
+            prop.dark.unwrap_or(prop.model.dark),
+        ],
     };
     let mut visual = StackVisual::new(Geometry::Sampled(prop.model.stack)).at(pose);
     if let Some(palette) = prop.palette {
@@ -651,50 +853,79 @@ pub fn visual(prop: Prop, pose: Pose, zoom: Fixed, flash: Fixed) -> SampledVisua
 
 // --- Shapes ---------------------------------------------------------------
 //
-// Every shape is painted in cells around the grid centre, standing on layer 0.
+// Every shape is sculpted as a multi-material pixel-art relic (forged steel,
+// royal gold trim, dark ink seams, glowing cores & specular catchlights)
+// standing around the grid centre on layer 0.
 
 const fn sword() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [CX, CY, 5], [3, 3, 3], 2, GOLD);
+    // Gilded pommel + wrapped grip + ornate winged crossguard.
+    blob(&mut g, [CX, CY, 4], [3, 3, 3], 2, GOLD);
     block(&mut g, [27, 27, 5], [28, 28, 10], TRIM);
-    block(&mut g, [22, 27, 11], [33, 28, 12], ACCENT);
+    put(&mut g, 27, 27, 7, GOLD);
+    put(&mut g, 28, 28, 9, GOLD);
+    block(&mut g, [21, 26, 11], [34, 29, 12], GOLD);
+    block(&mut g, [26, 26, 11], [29, 29, 13], ACCENT);
+    put(&mut g, 27, 26, 12, GLOW);
+    // Double-beveled forged blade with gleaming steel edge & rune fuller.
+    block(&mut g, [25, 27, 13], [30, 28, 23], STEEL);
     block(&mut g, [26, 27, 13], [29, 28, 22], BODY);
-    block(&mut g, [26, 27, 13], [26, 28, 22], BODY_HI);
-    block(&mut g, [27, 27, 23], [28, 28, 25], BODY_HI);
+    block(&mut g, [27, 27, 14], [28, 28, 20], GLOW);
+    block(&mut g, [25, 27, 14], [25, 28, 22], EYE);
+    block(&mut g, [26, 27, 24], [29, 28, 25], STEEL);
+    block(&mut g, [27, 27, 26], [28, 28, 28], EYE);
     g
 }
 
 const fn hammer() -> Scratch {
     let mut g = blank();
-    block(&mut g, [27, 27, 0], [28, 28, 14], TRIM);
-    block(&mut g, [20, 25, 15], [35, 30, 21], BODY);
-    block(&mut g, [20, 25, 21], [35, 30, 21], BODY_HI);
-    block(&mut g, [20, 25, 17], [35, 30, 17], ACCENT);
-    block(&mut g, [19, 25, 16], [19, 30, 20], BODY_LO);
-    block(&mut g, [36, 25, 16], [36, 30, 20], BODY_LO);
+    block(&mut g, [26, 26, 0], [29, 29, 2], GOLD);
+    block(&mut g, [27, 27, 2], [28, 28, 14], TRIM);
+    block(&mut g, [26, 26, 13], [29, 29, 14], GOLD);
+    // Heavy chamfered warhead with forged iron faces, gold bands & plasma core.
+    block(&mut g, [19, 24, 15], [36, 31, 22], BODY);
+    block(&mut g, [19, 24, 22], [36, 31, 22], BODY_HI);
+    block(&mut g, [22, 24, 15], [23, 31, 22], GOLD);
+    block(&mut g, [32, 24, 15], [33, 31, 22], GOLD);
+    block(&mut g, [26, 24, 17], [29, 31, 20], ACCENT);
+    block(&mut g, [27, 24, 18], [28, 24, 19], GLOW);
+    block(&mut g, [18, 25, 16], [18, 30, 21], STEEL_LO);
+    block(&mut g, [37, 25, 16], [37, 30, 21], STEEL);
+    put(&mut g, 37, 25, 21, EYE);
     g
 }
 
 const fn spear() -> Scratch {
     let mut g = blank();
     block(&mut g, [27, 27, 0], [28, 28, 17], TRIM);
-    block(&mut g, [24, 27, 18], [31, 28, 19], ACCENT);
-    block(&mut g, [26, 27, 18], [29, 28, 22], BODY);
-    block(&mut g, [27, 27, 23], [28, 28, 25], BODY_HI);
+    block(&mut g, [26, 26, 0], [29, 29, 2], GOLD);
+    block(&mut g, [24, 26, 16], [31, 29, 18], GOLD);
+    block(&mut g, [25, 27, 18], [30, 28, 22], BODY);
+    block(&mut g, [27, 27, 19], [28, 28, 23], GLOW);
+    block(&mut g, [25, 27, 19], [25, 28, 22], EYE);
+    block(&mut g, [26, 27, 23], [29, 28, 25], STEEL);
+    block(&mut g, [27, 27, 26], [28, 28, 29], EYE);
     g
 }
 
 const fn gun() -> Scratch {
     let mut g = blank();
-    block(&mut g, [18, 26, 8], [35, 29, 11], BODY);
-    block(&mut g, [18, 26, 11], [35, 29, 11], BODY_HI);
-    block(&mut g, [20, 27, 2], [23, 28, 7], TRIM);
-    block(&mut g, [25, 27, 5], [26, 28, 7], ACCENT);
-    block(&mut g, [22, 27, 12], [24, 28, 13], ACCENT);
+    // Cyber sidearm: dark gunmetal receiver, chrome top rail, glowing plasma cell.
+    block(&mut g, [17, 26, 9], [36, 29, 13], BODY);
+    block(&mut g, [17, 26, 13], [36, 29, 13], STEEL);
+    block(&mut g, [18, 26, 11], [35, 26, 11], INK);
+    block(&mut g, [36, 26, 10], [38, 29, 12], STEEL_LO);
+    block(&mut g, [38, 27, 10], [38, 28, 11], GLOW);
+    block(&mut g, [19, 26, 2], [23, 29, 8], TRIM);
+    block(&mut g, [20, 26, 2], [22, 29, 3], GOLD);
+    block(&mut g, [25, 26, 6], [28, 29, 8], STEEL_LO);
+    block(&mut g, [22, 26, 10], [27, 29, 12], ACCENT);
+    put(&mut g, 24, 26, 11, GLOW);
+    block(&mut g, [20, 27, 14], [23, 28, 15], GOLD);
     g
 }
 
-/// A bow: the right half of a hoop in the x-z plane, strung with bone.
+/// Recurve energy bow with gilded grip, metallic limb tips, and luminous arrow rest.
 const fn bow() -> Scratch {
     let mut g = blank();
     let mut z = 0;
@@ -702,94 +933,115 @@ const fn bow() -> Scratch {
         let mut x = 0;
         while x < 56 {
             let dx = 2 * x + 1 - CX;
-            let dz = 2 * z + 1 - 20;
+            let dz = 2 * z + 1 - 22;
             let d2 = dx * dx + dz * dz;
-            if dx >= -2 && d2 <= 19 * 19 && d2 >= 15 * 15 {
-                put(&mut g, x, 27, z, BODY);
-                put(&mut g, x, 28, z, BODY);
+            if dx >= -2 && d2 <= 21 * 21 && d2 >= 16 * 16 {
+                let col = if d2 >= 19 * 19 { BODY_HI } else { BODY };
+                put(&mut g, x, 27, z, col);
+                put(&mut g, x, 28, z, col);
             }
             x += 1;
         }
         z += 1;
     }
-    block(&mut g, [28, 27, 2], [28, 28, 18], BONE);
-    block(&mut g, [36, 26, 9], [37, 29, 11], ACCENT);
+    // Glowing bowstring + gold limb caps + glowing grip core.
+    block(&mut g, [27, 27, 2], [27, 28, 20], BONE);
+    put(&mut g, 27, 27, 11, GLOW);
+    block(&mut g, [27, 26, 1], [30, 29, 3], GOLD);
+    block(&mut g, [27, 26, 19], [30, 29, 21], GOLD);
+    block(&mut g, [36, 26, 9], [38, 29, 13], GOLD);
+    block(&mut g, [37, 26, 10], [38, 29, 12], ACCENT);
+    put(&mut g, 38, 26, 11, GLOW);
     g
 }
 
-/// A staff: a shaft, a collar and the orb it carries. The stage is 32 layers
-/// tall, so the orb sits right on the collar.
+/// Arcane staff: banded shaft, gilded cradle prongs, and radiant floating crystal orb.
 const fn staff() -> Scratch {
     let mut g = blank();
-    block(&mut g, [26, 26, 0], [28, 28, 13], TRIM);
-    block(&mut g, [24, 24, 14], [31, 31, 15], ACCENT);
-    blob(&mut g, [CX, CY, 23], [8, 8, 7], 2, GLOW);
+    block(&mut g, [26, 26, 0], [29, 29, 2], GOLD);
+    block(&mut g, [27, 27, 2], [28, 28, 14], TRIM);
+    block(&mut g, [26, 26, 7], [29, 29, 8], GOLD);
+    block(&mut g, [23, 23, 14], [32, 32, 16], GOLD);
+    block(&mut g, [23, 26, 16], [24, 29, 22], GOLD);
+    block(&mut g, [31, 26, 16], [32, 29, 22], GOLD);
+    blob(&mut g, [CX, CY, 23], [8, 8, 8], 2, ACCENT);
+    blob(&mut g, [CX, CY, 24], [5, 5, 5], 2, GLOW);
+    put(&mut g, 26, 25, 26, EYE);
     g
 }
 
-/// A light orb: a sphere on a stand, its glow showing through the crown.
+/// A light orb: gilded pedestal ring cradling a faceted luminous energy sphere.
 const fn orb() -> Scratch {
     let mut g = blank();
-    annulus(&mut g, [CX, CY], [6, 6], [10, 10], 1, 2, TRIM);
-    blob(&mut g, [CX, CY, 17], [11, 11, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 23], [7, 7, 7], 2, GLOW);
+    annulus(&mut g, [CX, CY], [6, 6], [11, 11], 0, 2, GOLD);
+    annulus(&mut g, [CX, CY], [5, 5], [9, 9], 3, 4, TRIM);
+    blob(&mut g, [CX, CY, 16], [12, 12, 11], 2, BODY);
+    annulus(&mut g, [CX, CY], [11, 11], [13, 13], 15, 16, GOLD);
+    blob(&mut g, [CX, CY, 18], [8, 8, 8], 2, ACCENT);
+    blob(&mut g, [CX, CY, 22], [5, 5, 5], 2, GLOW);
+    put(&mut g, 25, 24, 24, EYE);
     g
 }
 
-/// A fireball: a hot core breaking through the top, licking up to a tip.
+/// A fireball: a hot core breaking through the top, licking up to a bright tip.
 const fn flame() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 12], [12, 12, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 18], [8, 8, 7], 2, EMBER);
-    blob(&mut g, [CX + 2, CY, 24], [5, 5, 6], 2, GLOW);
-    blob(&mut g, [CX - 3, CY + 1, 28], [3, 3, 3], 2, GLOW);
+    blob(&mut g, [CX, CY, 16], [9, 9, 8], 2, EMBER);
+    blob(&mut g, [CX + 2, CY, 22], [6, 6, 7], 2, GLOW);
+    blob(&mut g, [CX - 3, CY + 1, 27], [3, 3, 4], 2, EYE);
     g
 }
 
-/// An ice shard: a stepped crystal with two splinters at its foot.
+/// Faceted crystalline ice shard set in a dark iron base with bright specular crown.
 const fn shard() -> Scratch {
     let mut g = blank();
-    block(&mut g, [24, 25, 0], [31, 30, 5], BODY_LO);
-    block(&mut g, [23, 24, 6], [32, 31, 12], BODY);
-    block(&mut g, [25, 25, 13], [30, 30, 20], BODY_HI);
+    block(&mut g, [23, 24, 0], [32, 31, 4], STEEL_LO);
+    block(&mut g, [24, 25, 4], [31, 30, 6], BODY_LO);
+    block(&mut g, [23, 24, 7], [32, 31, 13], BODY);
+    block(&mut g, [25, 25, 14], [30, 30, 20], BODY_HI);
     block(&mut g, [26, 26, 21], [29, 29, 27], ACCENT_HI);
     block(&mut g, [27, 27, 28], [28, 28, 31], GLOW);
+    put(&mut g, 25, 25, 19, EYE);
+    put(&mut g, 27, 26, 28, EYE);
     block(&mut g, [34, 26, 0], [37, 29, 7], BODY);
-    block(&mut g, [35, 27, 8], [36, 28, 12], BODY_HI);
+    block(&mut g, [35, 27, 8], [36, 28, 13], GLOW);
     block(&mut g, [18, 27, 0], [20, 29, 5], BODY_LO);
-    block(&mut g, [19, 27, 6], [19, 29, 9], BODY);
+    block(&mut g, [19, 27, 6], [19, 29, 10], ACCENT);
     g
 }
 
-/// A spark orb: a charged ball, its glow at the crown, and four short spikes
-/// dark against it, each tipped upward.
+/// Charged tesla sphere with dark iron emitter spires and glowing arc crowns.
 const fn spark() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 14], [12, 12, 12], 2, BODY);
-    blob(&mut g, [CX, CY, 22], [7, 7, 6], 2, GLOW);
-    block(&mut g, [17, 27, 12], [22, 29, 14], TRIM);
-    block(&mut g, [34, 27, 12], [39, 29, 14], TRIM);
-    block(&mut g, [27, 17, 12], [29, 22, 14], TRIM);
-    block(&mut g, [27, 34, 12], [29, 39, 14], TRIM);
-    block(&mut g, [17, 27, 15], [19, 29, 19], GLOW);
-    block(&mut g, [37, 27, 15], [39, 29, 19], GLOW);
-    block(&mut g, [27, 17, 15], [29, 19, 19], GLOW);
-    block(&mut g, [27, 37, 15], [29, 39, 19], GLOW);
+    blob(&mut g, [CX, CY, 21], [7, 7, 6], 2, GLOW);
+    put(&mut g, 26, 25, 24, EYE);
+    block(&mut g, [16, 27, 12], [22, 29, 14], STEEL_LO);
+    block(&mut g, [34, 27, 12], [40, 29, 14], STEEL_LO);
+    block(&mut g, [27, 16, 12], [29, 22, 14], STEEL_LO);
+    block(&mut g, [27, 34, 12], [29, 40, 14], STEEL_LO);
+    block(&mut g, [16, 27, 15], [18, 29, 19], GLOW);
+    block(&mut g, [38, 27, 15], [40, 29, 19], GLOW);
+    block(&mut g, [27, 16, 15], [29, 18, 19], GLOW);
+    block(&mut g, [27, 38, 15], [29, 40, 19], GLOW);
     g
 }
 
-/// A bomb: a banded ball, a cap, a fuse and its spark.
+/// Riveted iron bomb with gold hazard band, collar cap, burning wick & ember spark.
 const fn bomb() -> Scratch {
     let mut g = blank();
     blob(&mut g, [CX, CY, 12], [11, 11, 11], 2, BODY);
-    annulus(&mut g, [CX, CY], [0, 0], [12, 12], 10, 11, ACCENT);
-    block(&mut g, [26, 26, 22], [29, 29, 24], TRIM);
-    block(&mut g, [27, 27, 25], [28, 28, 27], BONE);
-    blob(&mut g, [CX + 4, CY, 28], [4, 4, 3], 2, GLOW);
+    annulus(&mut g, [CX, CY], [10, 10], [12, 12], 10, 12, GOLD);
+    put(&mut g, 24, 23, 17, EYE);
+    block(&mut g, [25, 25, 21], [30, 30, 24], STEEL);
+    block(&mut g, [27, 27, 24], [28, 28, 27], BONE);
+    blob(&mut g, [CX + 4, CY, 28], [4, 4, 3], 2, EMBER);
+    put(&mut g, 29, 27, 29, EYE);
     g
 }
 
-/// A ring standing upright, with a stone set on top.
+/// Gilded jewel-set signet ring: beveled metallic band, flush 4-prong crown, faceted glowing gem.
 const fn ring_shape() -> Scratch {
     let mut g = blank();
     let mut z = 0;
@@ -797,80 +1049,16 @@ const fn ring_shape() -> Scratch {
         let mut x = 0;
         while x < 56 {
             let dx = 2 * x + 1 - CX;
-            let dz = 2 * z + 1 - 14;
+            let dz = 2 * z + 1 - 19;
             let d2 = dx * dx + dz * dz;
-            if d2 <= 15 * 15 && d2 >= 9 * 9 {
-                put(&mut g, x, 27, z, BODY);
-                put(&mut g, x, 28, z, BODY);
-            }
-            x += 1;
-        }
-        z += 1;
-    }
-    blob(&mut g, [CX, CY, 17], [4, 4, 4], 2, ACCENT);
-    g
-}
-
-/// Carved rune obelisk with stepped base, glowing gold glyph core, and faceted crown.
-const fn stone() -> Scratch {
-    let mut g = blank();
-    block(&mut g, [21, 23, 0], [34, 32, 3], TRIM);
-    block(&mut g, [23, 24, 4], [32, 31, 18], BODY);
-    block(&mut g, [24, 25, 19], [31, 30, 23], BODY_HI);
-    block(&mut g, [26, 26, 24], [29, 29, 26], ACCENT_HI);
-    block(&mut g, [27, 23, 7], [28, 24, 17], GLOW);
-    block(&mut g, [25, 23, 12], [30, 24, 13], GOLD);
-    g
-}
-
-const fn seed() -> Scratch {
-    let mut g = blank();
-    blob(&mut g, [CX, CY, 13], [9, 9, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 24], [5, 5, 6], 2, BODY_HI);
-    block(&mut g, [29, 27, 22], [32, 28, 24], ACCENT);
-    g
-}
-
-const fn magnet() -> Scratch {
-    let mut g = blank();
-    block(&mut g, [20, 26, 8], [23, 29, 20], BODY);
-    block(&mut g, [32, 26, 8], [35, 29, 20], BODY);
-    block(&mut g, [20, 26, 4], [35, 29, 7], BODY);
-    block(&mut g, [20, 26, 20], [23, 29, 22], ACCENT);
-    block(&mut g, [32, 26, 20], [35, 29, 22], ACCENT);
-    g
-}
-
-const fn heart() -> Scratch {
-    let mut g = blank();
-    blob(&mut g, [50, CY, 19], [9, 7, 9], 2, BODY);
-    blob(&mut g, [62, CY, 19], [9, 7, 9], 2, BODY);
-    blob(&mut g, [CX, CY, 11], [11, 7, 11], 2, BODY);
-    blob(&mut g, [50, 53, 26], [4, 3, 3], 2, BODY_HI);
-    g
-}
-
-const fn stamp() -> Scratch {
-    let mut g = blank();
-    block(&mut g, [20, 24, 0], [35, 31, 5], BODY);
-    block(&mut g, [20, 24, 5], [35, 31, 5], BODY_HI);
-    block(&mut g, [27, 27, 6], [28, 28, 14], TRIM);
-    blob(&mut g, [CX, CY, 19], [6, 6, 6], 2, ACCENT);
-    g
-}
-
-/// A coin standing on edge, rimmed in the accent colour.
-const fn coin() -> Scratch {
-    let mut g = blank();
-    let mut z = 0;
-    while z < H as i32 {
-        let mut x = 0;
-        while x < 56 {
-            let dx = 2 * x + 1 - CX;
-            let dz = 2 * z + 1 - 18;
-            let d2 = dx * dx + dz * dz;
-            if d2 <= 17 * 17 {
-                let col = if d2 > 13 * 13 { ACCENT } else { BODY };
+            if d2 <= 16 * 16 && d2 >= 10 * 10 {
+                let col = if d2 >= 14 * 14 {
+                    GOLD
+                } else if dz < -6 {
+                    BODY_LO
+                } else {
+                    BODY
+                };
                 put(&mut g, x, 26, z, col);
                 put(&mut g, x, 27, z, col);
                 put(&mut g, x, 28, z, col);
@@ -880,23 +1068,159 @@ const fn coin() -> Scratch {
         }
         z += 1;
     }
+    // Ornate 4-prong gold bezel sitting flush on top of the ring + glowing faceted gem.
+    block(&mut g, [24, 25, 16], [31, 30, 19], GOLD);
+    block(&mut g, [25, 25, 19], [30, 30, 22], ACCENT);
+    block(&mut g, [26, 26, 21], [29, 29, 24], GLOW);
+    put(&mut g, 26, 25, 23, EYE);
     g
 }
 
+/// Carved rune obelisk with stepped iron plinth, glowing gold glyph core, and crystal crown.
+const fn stone() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [20, 22, 0], [35, 33, 3], STEEL_LO);
+    block(&mut g, [21, 23, 3], [34, 32, 4], GOLD);
+    block(&mut g, [23, 24, 5], [32, 31, 18], BODY);
+    block(&mut g, [24, 25, 19], [31, 30, 23], BODY_HI);
+    block(&mut g, [26, 26, 24], [29, 29, 27], ACCENT_HI);
+    block(&mut g, [27, 23, 7], [28, 24, 18], GLOW);
+    block(&mut g, [25, 23, 12], [30, 24, 13], GOLD);
+    put(&mut g, 27, 23, 15, EYE);
+    g
+}
+
+/// Luminous arcane energy pod nestled in a dark husk cradle with glowing twin sprouts.
+const fn seed() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [23, 24, 0], [32, 31, 5], TRIM);
+    block(&mut g, [24, 25, 4], [31, 30, 6], GOLD);
+    blob(&mut g, [CX, CY, 13], [10, 10, 10], 2, BODY);
+    blob(&mut g, [CX, CY, 15], [6, 6, 7], 2, ACCENT);
+    blob(&mut g, [CX, CY, 22], [5, 5, 5], 2, GLOW);
+    put(&mut g, 26, 25, 23, EYE);
+    // Twin radiant leaves curving out at crown.
+    block(&mut g, [29, 27, 22], [34, 28, 24], BODY_HI);
+    block(&mut g, [21, 27, 21], [25, 28, 23], ACCENT_HI);
+    g
+}
+
+/// High-voltage horseshoe electromagnet: forged body, copper gold coils, chrome tips & electric arc.
+const fn magnet() -> Scratch {
+    let mut g = blank();
+    // Base curve & thick upright arms
+    block(&mut g, [19, 25, 3], [36, 30, 8], BODY);
+    block(&mut g, [22, 26, 8], [33, 29, 9], STEEL_LO);
+    block(&mut g, [19, 25, 8], [24, 30, 19], BODY);
+    block(&mut g, [31, 25, 8], [36, 30, 19], BODY);
+    // Copper-gold induction coil bands around both arms
+    block(&mut g, [18, 25, 11], [24, 30, 13], GOLD);
+    block(&mut g, [31, 25, 11], [37, 30, 13], GOLD);
+    // Gleaming brushed chrome pole tips with specular glints
+    block(&mut g, [19, 25, 19], [24, 30, 23], STEEL);
+    block(&mut g, [31, 25, 19], [36, 30, 23], STEEL);
+    put(&mut g, 20, 25, 22, EYE);
+    put(&mut g, 32, 25, 22, EYE);
+    // Crackling glowing energy arc bridging the two poles!
+    block(&mut g, [25, 27, 20], [27, 28, 21], GLOW);
+    block(&mut g, [28, 27, 21], [30, 28, 22], ACCENT_HI);
+    put(&mut g, 27, 27, 21, EYE);
+    g
+}
+
+/// Faceted ruby-crystal heart bound by a gold filigree band and bright starlight glint.
+const fn heart() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [50, CY, 19], [9, 7, 9], 2, BODY);
+    blob(&mut g, [62, CY, 19], [9, 7, 9], 2, BODY);
+    blob(&mut g, [CX, CY, 11], [11, 7, 11], 2, BODY);
+    // Gold filigree belt + radiant inner core + twin specular glints.
+    block(&mut g, [23, 24, 12], [32, 31, 14], GOLD);
+    blob(&mut g, [CX, CY, 15], [5, 5, 5], 2, ACCENT);
+    blob(&mut g, [50, 52, 24], [4, 3, 3], 2, GLOW);
+    put(&mut g, 24, 24, 24, EYE);
+    g
+}
+
+/// Heavy brass-and-enamel audit stamp with gilded base bezel, steel collar & glowing jewel handle.
+const fn stamp() -> Scratch {
+    let mut g = blank();
+    block(&mut g, [19, 23, 0], [36, 32, 2], GOLD);
+    block(&mut g, [20, 24, 2], [35, 31, 6], BODY);
+    block(&mut g, [21, 25, 6], [34, 30, 7], BODY_HI);
+    block(&mut g, [25, 25, 7], [30, 30, 9], STEEL);
+    block(&mut g, [26, 26, 9], [29, 29, 15], TRIM);
+    block(&mut g, [25, 25, 15], [30, 30, 16], GOLD);
+    blob(&mut g, [CX, CY, 20], [6, 6, 6], 2, ACCENT);
+    blob(&mut g, [CX, CY, 22], [3, 3, 3], 2, GLOW);
+    put(&mut g, 26, 25, 22, EYE);
+    g
+}
+
+/// Minted imperial gold coin standing upright with raised milled rim, recessed field & embossed crest.
+const fn coin() -> Scratch {
+    let mut g = blank();
+    let mut z = 0;
+    while z < H as i32 {
+        let mut x = 0;
+        while x < 56 {
+            let dx = 2 * x + 1 - CX;
+            let dz = 2 * z + 1 - 23;
+            let d2 = dx * dx + dz * dz;
+            if d2 <= 18 * 18 {
+                if d2 >= 14 * 14 {
+                    // Thick raised outer milled gold rim
+                    put(&mut g, x, 26, z, GOLD);
+                    put(&mut g, x, 27, z, GOLD);
+                    put(&mut g, x, 28, z, GOLD);
+                    put(&mut g, x, 29, z, GOLD);
+                } else {
+                    // Recessed inner face with dark groove ring for crisp depth
+                    let col = if d2 >= 11 * 11 { BODY_LO } else { BODY };
+                    put(&mut g, x, 27, z, col);
+                    put(&mut g, x, 28, z, col);
+                }
+            }
+            x += 1;
+        }
+        z += 1;
+    }
+    // Embossed central star crest & specular rim glint centered at (x=28, z=11).
+    block(&mut g, [27, 26, 8], [28, 29, 14], GOLD);
+    block(&mut g, [25, 26, 10], [30, 29, 12], GOLD);
+    block(&mut g, [27, 26, 10], [28, 29, 12], GLOW);
+    put(&mut g, 23, 26, 18, EYE);
+    g
+}
+
+/// Layered iridescent cyber-plume with gold quill shaft & glowing luminous tip.
 const fn feather() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [50, CY, 12], [5, 4, 7], 2, BODY);
-    blob(&mut g, [54, CY, 19], [6, 4, 8], 2, BODY);
-    blob(&mut g, [58, CY, 25], [5, 4, 6], 2, BODY_HI);
-    block(&mut g, [26, 27, 2], [27, 28, 6], TRIM);
+    block(&mut g, [24, 27, 1], [26, 28, 7], GOLD);
+    blob(&mut g, [50, CY, 11], [6, 4, 7], 2, BODY);
+    blob(&mut g, [54, CY, 18], [7, 4, 8], 2, ACCENT);
+    blob(&mut g, [58, CY, 24], [5, 4, 6], 2, BODY_HI);
+    blob(&mut g, [60, CY, 28], [3, 3, 3], 2, GLOW);
+    // Central gold rachis spine & specular glint.
+    block(&mut g, [26, 27, 7], [27, 28, 17], GOLD);
+    block(&mut g, [28, 27, 17], [29, 28, 24], GOLD);
+    put(&mut g, 29, 26, 27, EYE);
     g
 }
 
+/// Octahedral faceted artifact gemstone cradled in a gilded 4-claw crown setting.
 const fn gem() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [CX, CY, 13], [10, 10, 11], 2, BODY);
-    blob(&mut g, [CX, CY, 23], [6, 6, 7], 2, BODY_HI);
-    blob(&mut g, [CX, CY, 13], [5, 5, 5], 2, ACCENT);
+    // Gilded claw pedestal base
+    block(&mut g, [23, 23, 0], [32, 32, 3], GOLD);
+    block(&mut g, [21, 26, 3], [22, 29, 10], GOLD);
+    block(&mut g, [33, 26, 3], [34, 29, 10], GOLD);
+    // Stepped diamond crystal facets
+    blob(&mut g, [CX, CY, 14], [11, 11, 10], 2, BODY);
+    blob(&mut g, [CX, CY, 16], [8, 8, 8], 2, ACCENT);
+    blob(&mut g, [CX, CY, 23], [6, 6, 6], 2, GLOW);
+    put(&mut g, 25, 24, 24, EYE);
+    put(&mut g, 26, 24, 25, EYE);
     g
 }
 
@@ -922,149 +1246,246 @@ const fn cup_gem() -> Scratch {
     g
 }
 
+/// Bioluminescent cyber-mushroom with ribbed cream stem, glowing dome spots & luminous gills.
 const fn mushroom() -> Scratch {
     let mut g = blank();
-    block(&mut g, [26, 27, 0], [29, 28, 8], BONE);
-    blob(&mut g, [CX, CY, 12], [9, 9, 5], 2, ACCENT);
-    blob(&mut g, [CX, CY, 14], [7, 7, 3], 2, BODY_HI);
-    put(&mut g, 24, 26, 13, BODY);
-    put(&mut g, 31, 28, 12, BODY);
+    block(&mut g, [24, 25, 0], [31, 30, 2], TRIM);
+    block(&mut g, [25, 26, 2], [30, 29, 11], BONE);
+    block(&mut g, [23, 24, 11], [32, 31, 13], ACCENT);
+    blob(&mut g, [CX, CY, 16], [12, 12, 6], 2, BODY);
+    blob(&mut g, [CX, CY, 19], [9, 9, 4], 2, BODY_HI);
+    // Glowing bioluminescent cap spots
+    block(&mut g, [22, 25, 16], [24, 27, 18], GLOW);
+    block(&mut g, [31, 27, 16], [33, 29, 18], GLOW);
+    block(&mut g, [27, 23, 19], [29, 25, 21], EYE);
     g
 }
 
+/// Faceted alchemical crystal flask: gold base collar, swirling glowing elixir, chrome glass glint & cork.
 const fn potion() -> Scratch {
     let mut g = blank();
-    blob(&mut g, [CX, CY, 6], [6, 6, 6], 2, GLOW);
-    block(&mut g, [26, 27, 12], [29, 28, 16], BONE);
-    block(&mut g, [25, 26, 17], [30, 29, 18], TRIM);
-    blob(&mut g, [CX, CY, 5], [4, 4, 4], 2, ACCENT);
+    // Heavy gold filigree base cup
+    block(&mut g, [23, 23, 0], [32, 32, 3], GOLD);
+    // Translucent crystal bulb filled with luminous swirling fluid
+    blob(&mut g, [CX, CY, 10], [11, 11, 9], 2, BODY);
+    blob(&mut g, [CX, CY, 9], [8, 8, 6], 2, ACCENT);
+    blob(&mut g, [CX, CY, 11], [5, 5, 4], 2, GLOW);
+    // Crisp specular glass reflection pixels on upper-left shoulder
+    block(&mut g, [22, 23, 12], [23, 24, 14], EYE);
+    put(&mut g, 23, 23, 15, STEEL);
+    // Narrow crystal bottle neck + gold collar + warm cork stopper
+    block(&mut g, [25, 25, 17], [30, 30, 22], STEEL);
+    block(&mut g, [24, 24, 18], [31, 31, 19], GOLD);
+    block(&mut g, [25, 25, 22], [30, 30, 25], TRIM);
+    block(&mut g, [26, 26, 25], [29, 29, 26], TRIM_HI);
     g
 }
 
+/// Ornate gilded parchment scroll: dark mahogany rollers with gold endcaps, inked runes & glowing wax seal!
 const fn scroll() -> Scratch {
     let mut g = blank();
-    block(&mut g, [20, 26, 4], [35, 29, 14], BONE);
-    block(&mut g, [18, 25, 3], [20, 30, 15], TRIM);
-    block(&mut g, [35, 25, 3], [37, 30, 15], TRIM);
-    block(&mut g, [23, 26, 8], [32, 26, 8], BODY_LO);
-    block(&mut g, [23, 26, 11], [30, 26, 11], BODY_LO);
+    // Chunkier rolled parchment body with warm cream face & shaded lower curl
+    block(&mut g, [19, 24, 5], [36, 31, 19], BONE);
+    block(&mut g, [19, 24, 4], [36, 31, 6], BODY_LO);
+    // Left & right carved mahogany wooden rollers + gleaming gold endcaps
+    block(&mut g, [17, 23, 3], [19, 32, 20], TRIM);
+    block(&mut g, [36, 23, 3], [38, 32, 20], TRIM);
+    block(&mut g, [16, 23, 2], [20, 32, 4], GOLD);
+    block(&mut g, [16, 23, 19], [20, 32, 21], GOLD);
+    block(&mut g, [35, 23, 2], [39, 32, 4], GOLD);
+    block(&mut g, [35, 23, 19], [39, 32, 21], GOLD);
+    // Dark inked script glyphs on front & back faces
+    block(&mut g, [22, 24, 15], [33, 24, 16], INK);
+    block(&mut g, [22, 24, 11], [31, 24, 12], INK);
+    block(&mut g, [22, 31, 15], [33, 31, 16], INK);
+    block(&mut g, [22, 31, 11], [31, 31, 12], INK);
+    // Bold crimson/accent wax ribbon belt wrapping all 4 sides + glowing seal crest
+    block(&mut g, [25, 23, 7], [30, 32, 11], ACCENT);
+    block(&mut g, [26, 23, 8], [29, 23, 10], GLOW);
+    block(&mut g, [26, 32, 8], [29, 32, 10], GLOW);
+    put(&mut g, 27, 23, 9, EYE);
     g
 }
 
+/// Ornate gilded cyber-key with glowing jewel bow, chrome fluted shaft & stepped wards.
 const fn key() -> Scratch {
     let mut g = blank();
-    annulus(&mut g, [CX, 20], [4, 4], [7, 7], 27, 28, GOLD);
-    block(&mut g, [27, 27, 0], [28, 28, 14], GOLD);
-    block(&mut g, [29, 27, 2], [32, 28, 3], GOLD);
-    block(&mut g, [29, 27, 6], [31, 28, 7], GOLD);
+    // Heavy gold ring bow at top with glowing core jewel
+    block(&mut g, [22, 26, 17], [33, 29, 26], GOLD);
+    block(&mut g, [24, 26, 19], [31, 29, 24], EMPTY);
+    block(&mut g, [26, 26, 20], [29, 29, 23], ACCENT);
+    put(&mut g, 27, 26, 21, GLOW);
+    put(&mut g, 23, 26, 25, EYE);
+    // Brushed steel shaft + gold collar + dual stepped bit teeth
+    block(&mut g, [26, 26, 15], [29, 29, 17], GOLD);
+    block(&mut g, [27, 27, 1], [28, 28, 15], STEEL);
+    block(&mut g, [29, 27, 2], [34, 28, 4], GOLD);
+    block(&mut g, [29, 27, 7], [33, 28, 9], GOLD);
+    block(&mut g, [32, 27, 2], [34, 28, 3], ACCENT);
     g
 }
 
+/// Armored cyber-greave boot: heavy iron tread sole, gold buckle strap, glowing heel thruster & neon cuff.
 const fn boot() -> Scratch {
     let mut g = blank();
-    block(&mut g, [24, 26, 0], [33, 29, 3], BODY_LO);
-    block(&mut g, [24, 26, 4], [29, 29, 14], BODY);
-    block(&mut g, [24, 26, 14], [29, 29, 15], ACCENT);
-    block(&mut g, [30, 26, 0], [33, 29, 2], TRIM);
+    // Heavy treaded dark iron sole + reinforced steel toe cap
+    block(&mut g, [21, 25, 0], [35, 30, 3], STEEL_LO);
+    block(&mut g, [21, 25, 0], [35, 30, 1], INK);
+    block(&mut g, [31, 25, 2], [36, 30, 6], STEEL);
+    put(&mut g, 35, 25, 5, EYE);
+    // Armored boot shaft & shin plate
+    block(&mut g, [21, 25, 3], [31, 30, 18], BODY);
+    block(&mut g, [22, 25, 10], [31, 30, 12], GOLD);
+    // Glowing heel thruster vent + bright knee cuff trim
+    block(&mut g, [20, 26, 4], [21, 29, 7], GLOW);
+    block(&mut g, [21, 25, 18], [32, 30, 21], ACCENT);
+    block(&mut g, [22, 25, 21], [31, 30, 22], GOLD);
     g
 }
 
+/// Ornate golden pocket chronometer: heavy gold bezel, recessed dark-sapphire dial, crisp ivory hands & crown ring.
 const fn clock() -> Scratch {
     let mut g = blank();
-    annulus(&mut g, [CX, CY], [7, 7], [10, 10], 4, 10, GOLD);
-    blob(&mut g, [CX, CY, 7], [6, 6, 2], 2, BONE);
-    block(&mut g, [27, 27, 7], [28, 28, 12], BODY_LO);
-    block(&mut g, [28, 27, 7], [32, 28, 8], BODY_LO);
+    // Standing pocket watch centered at (x=28, z=10), radius 8 voxels (z=2..=18).
+    let mut z = 0;
+    while z < H as i32 {
+        let mut x = 0;
+        while x < 56 {
+            let dx = 2 * x + 1 - CX;
+            let dz = 2 * z + 1 - 21;
+            let d2 = dx * dx + dz * dz;
+            if d2 <= 16 * 16 {
+                if d2 >= 12 * 12 {
+                    // Thick polished gold outer bezel
+                    put(&mut g, x, 26, z, GOLD);
+                    put(&mut g, x, 27, z, GOLD);
+                    put(&mut g, x, 28, z, GOLD);
+                    put(&mut g, x, 29, z, GOLD);
+                } else {
+                    // Recessed dark obsidian-sapphire dial face for crisp contrast
+                    let col = if d2 >= 10 * 10 { INK } else { STEEL_LO };
+                    put(&mut g, x, 27, z, col);
+                    put(&mut g, x, 28, z, col);
+                }
+            }
+            x += 1;
+        }
+        z += 1;
+    }
+    // Winding stem, hollow crown bow & twin accent side bells on top of bezel (z=18..=24).
+    block(&mut g, [26, 26, 18], [29, 29, 20], GOLD);
+    block(&mut g, [25, 26, 20], [30, 29, 24], GOLD);
+    block(&mut g, [26, 26, 21], [29, 29, 22], EMPTY);
+    block(&mut g, [20, 26, 16], [22, 29, 19], ACCENT);
+    block(&mut g, [33, 26, 16], [35, 29, 19], ACCENT);
+    // Crisp ivory & glowing hands sitting squarely inside the dial (center x=28, z=10)!
+    block(&mut g, [27, 26, 10], [28, 29, 15], EYE);
+    block(&mut g, [28, 26, 10], [32, 29, 11], ACCENT_HI);
+    block(&mut g, [27, 26, 10], [28, 29, 11], GLOW);
     g
 }
 
-/// Silicon microchip with 8 gleaming gold pins and a glowing circuit core.
+/// Silicon microchip with 8 gleaming gold pins, dark ceramic die & glowing circuit core.
 const fn chip() -> Scratch {
     let mut g = blank();
-    // Gold pins along left and right edges
-    let mut y = 22;
+    let mut y = 21;
     while y <= 34 {
-        block(&mut g, [17, y, 6], [20, y + 1, 7], GOLD);
-        block(&mut g, [35, y, 6], [38, y + 1, 7], GOLD);
+        block(&mut g, [16, y, 6], [20, y + 1, 8], GOLD);
+        block(&mut g, [35, y, 6], [39, y + 1, 8], GOLD);
         y += 4;
     }
-    // Dark silicon chassis
-    block(&mut g, [21, 21, 4], [34, 34, 12], BODY_LO);
-    block(&mut g, [22, 22, 12], [33, 33, 14], BODY);
-    // Glowing circuit trace + gold core die on top
-    block(&mut g, [25, 25, 14], [30, 30, 16], ACCENT);
-    block(&mut g, [27, 27, 16], [28, 28, 17], GLOW);
+    block(&mut g, [20, 20, 4], [35, 35, 12], STEEL_LO);
+    block(&mut g, [21, 21, 12], [34, 34, 15], BODY);
+    block(&mut g, [23, 23, 15], [32, 32, 16], GOLD);
+    block(&mut g, [24, 24, 16], [31, 31, 17], ACCENT);
+    block(&mut g, [26, 26, 17], [29, 29, 19], GLOW);
+    put(&mut g, 26, 26, 19, EYE);
     g
 }
 
-/// Steaming chunky office coffee mug with side handle and golden crema.
+/// Steaming chunky office coffee mug with gilded rim, espresso crema & glowing steam wisps.
 const fn mug() -> Scratch {
     let mut g = blank();
-    block(&mut g, [21, 22, 0], [33, 33, 16], BODY);
-    block(&mut g, [22, 23, 15], [32, 32, 17], BODY_HI);
-    block(&mut g, [23, 24, 16], [31, 31, 16], TRIM);
-    // Mug handle on the right
-    block(&mut g, [34, 26, 4], [38, 29, 5], ACCENT);
-    block(&mut g, [34, 26, 12], [38, 29, 13], ACCENT);
-    block(&mut g, [37, 26, 5], [38, 29, 12], ACCENT);
-    // Rising steam wisps
-    block(&mut g, [25, 27, 19], [26, 28, 23], BONE);
-    block(&mut g, [29, 27, 20], [30, 28, 25], GLOW);
+    block(&mut g, [20, 21, 0], [34, 34, 2], STEEL_LO);
+    block(&mut g, [20, 21, 2], [34, 34, 16], BODY);
+    block(&mut g, [20, 21, 15], [34, 34, 17], GOLD);
+    block(&mut g, [22, 23, 16], [32, 32, 17], TRIM);
+    block(&mut g, [24, 25, 17], [30, 30, 17], EMBER);
+    put(&mut g, 22, 21, 13, EYE);
+    // Ceramic side handle
+    block(&mut g, [34, 26, 4], [39, 29, 6], ACCENT);
+    block(&mut g, [34, 26, 12], [39, 29, 14], ACCENT);
+    block(&mut g, [37, 26, 6], [39, 29, 12], ACCENT);
+    // Rising luminous steam curls
+    block(&mut g, [25, 27, 19], [26, 28, 24], BONE);
+    block(&mut g, [29, 27, 20], [30, 28, 26], GLOW);
     g
 }
 
-/// Open cyber-laptop with glowing display panel and tilted keyboard deck.
+/// Open cyber-laptop with brushed aluminum deck, glowing terminal code screen & status LEDs.
 const fn laptop() -> Scratch {
     let mut g = blank();
-    // Base keyboard deck
-    block(&mut g, [17, 20, 2], [38, 33, 4], TRIM);
-    block(&mut g, [19, 21, 5], [36, 29, 5], BODY_LO);
-    // Upright glowing screen lid at the rear
-    block(&mut g, [17, 31, 5], [38, 34, 22], BODY);
-    block(&mut g, [19, 30, 7], [36, 31, 20], ACCENT);
-    block(&mut g, [21, 29, 15], [32, 30, 16], GLOW);
-    block(&mut g, [21, 29, 11], [29, 30, 12], BONE);
+    block(&mut g, [16, 19, 1], [39, 34, 4], STEEL_LO);
+    block(&mut g, [17, 20, 4], [38, 33, 5], STEEL);
+    block(&mut g, [19, 21, 5], [36, 29, 6], INK);
+    block(&mut g, [21, 22, 6], [34, 27, 6], BODY_LO);
+    // Upright armored display lid + glowing code lines
+    block(&mut g, [16, 31, 5], [39, 35, 23], BODY);
+    block(&mut g, [17, 30, 6], [38, 31, 22], STEEL_LO);
+    block(&mut g, [19, 29, 7], [36, 30, 20], ACCENT);
+    block(&mut g, [21, 28, 16], [33, 29, 17], GLOW);
+    block(&mut g, [21, 28, 12], [30, 29, 13], EYE);
+    block(&mut g, [21, 28, 9], [27, 29, 10], GOLD);
     g
 }
 
-/// Kite cyber-aegis shield with gold rim and glowing central crest.
+/// Kite cyber-aegis shield with riveted gold rim, forged steel plates & glowing central crest.
 const fn shield() -> Scratch {
     let mut g = blank();
-    block(&mut g, [26, 26, 2], [29, 29, 6], GOLD);
-    block(&mut g, [23, 26, 6], [32, 29, 11], BODY);
-    block(&mut g, [20, 26, 11], [35, 29, 22], BODY);
-    block(&mut g, [20, 25, 21], [35, 30, 23], GOLD);
-    block(&mut g, [26, 25, 9], [29, 26, 19], GLOW);
+    block(&mut g, [25, 26, 1], [30, 29, 6], GOLD);
+    block(&mut g, [22, 26, 6], [33, 29, 11], BODY);
+    block(&mut g, [19, 26, 11], [36, 29, 22], BODY);
+    // Gilded outer frame & riveted top brow
+    block(&mut g, [19, 25, 21], [36, 30, 24], GOLD);
+    block(&mut g, [19, 25, 11], [20, 30, 21], GOLD);
+    block(&mut g, [35, 25, 11], [36, 30, 21], GOLD);
+    // Glowing vertical cross crest + specular centerpiece
+    block(&mut g, [26, 25, 8], [29, 26, 20], GLOW);
     block(&mut g, [23, 25, 14], [32, 26, 16], ACCENT_HI);
+    put(&mut g, 27, 25, 15, EYE);
     g
 }
 
-/// Upright high-voltage lithium battery cell with twin gold caps and charge core.
+/// High-voltage lithium cell with brushed chrome rings, glowing charge core & twin gold terminals.
 const fn battery() -> Scratch {
     let mut g = blank();
-    block(&mut g, [22, 22, 0], [33, 33, 3], TRIM);
-    block(&mut g, [22, 22, 4], [33, 33, 18], BODY);
-    block(&mut g, [21, 21, 9], [34, 34, 12], ACCENT);
-    block(&mut g, [26, 21, 6], [29, 22, 16], GLOW);
-    block(&mut g, [22, 22, 19], [33, 33, 21], BODY_HI);
-    block(&mut g, [25, 25, 22], [30, 30, 25], GOLD);
+    block(&mut g, [21, 21, 0], [34, 34, 3], STEEL_LO);
+    block(&mut g, [21, 21, 3], [34, 34, 5], GOLD);
+    block(&mut g, [22, 22, 5], [33, 33, 18], BODY);
+    block(&mut g, [21, 21, 9], [34, 34, 13], ACCENT);
+    block(&mut g, [26, 21, 6], [29, 22, 17], GLOW);
+    put(&mut g, 27, 21, 14, EYE);
+    block(&mut g, [21, 21, 18], [34, 34, 21], STEEL);
+    block(&mut g, [24, 24, 21], [31, 31, 25], GOLD);
+    put(&mut g, 25, 24, 24, EYE);
     g
 }
 
-/// Curved neon cyber-headset with twin earcups and angled mic boom.
+/// Curved neon cyber-headset with chrome earcup rings, glowing LED grilles & gold mic boom.
 const fn headset() -> Scratch {
     let mut g = blank();
-    // Twin thick earcups on left and right
-    block(&mut g, [17, 24, 5], [22, 31, 14], BODY);
-    block(&mut g, [33, 24, 5], [38, 31, 14], BODY);
-    block(&mut g, [16, 26, 7], [17, 29, 12], GLOW);
-    block(&mut g, [38, 26, 7], [39, 29, 12], GLOW);
-    // Over-the-head arch band
-    block(&mut g, [19, 26, 15], [22, 29, 21], TRIM);
-    block(&mut g, [33, 26, 15], [36, 29, 21], TRIM);
-    block(&mut g, [21, 26, 21], [34, 29, 24], BODY_HI);
-    // Front mic boom
-    block(&mut g, [18, 20, 6], [25, 24, 7], ACCENT);
+    block(&mut g, [17, 24, 5], [22, 31, 15], BODY);
+    block(&mut g, [33, 24, 5], [38, 31, 15], BODY);
+    block(&mut g, [16, 25, 6], [17, 30, 14], GOLD);
+    block(&mut g, [38, 25, 6], [39, 30, 14], GOLD);
+    block(&mut g, [15, 26, 8], [16, 29, 12], GLOW);
+    block(&mut g, [39, 26, 8], [40, 29, 12], GLOW);
+    block(&mut g, [19, 26, 15], [22, 29, 22], STEEL_LO);
+    block(&mut g, [33, 26, 15], [36, 29, 22], STEEL_LO);
+    block(&mut g, [21, 25, 21], [34, 30, 25], BODY_HI);
+    block(&mut g, [24, 25, 24], [31, 30, 25], ACCENT);
+    block(&mut g, [18, 19, 6], [25, 24, 8], GOLD);
+    put(&mut g, 25, 19, 7, GLOW);
     g
 }
 

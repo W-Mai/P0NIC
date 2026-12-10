@@ -1155,16 +1155,18 @@ const TILT_MAX_DEG: i32 = 26;
 const TILT_TAU_MS: i32 = 130;
 const ZOOM_TAU_MS: i32 = 110;
 /// A model's share of its slot at rest and while hovered, in percent.
-const ZOOM_REST: i32 = 80;
-const ZOOM_HOVER: i32 = 100;
+const ZOOM_REST: i32 = 86;
+const ZOOM_HOVER: i32 = 104;
 /// How far a hovered model is mixed toward white, in percent.
-const FLASH_HOVER: i32 = 12;
-/// The halo a hovered card paints behind its model.
-const GLOW_COLOR: Color = Color::rgba(255, 208, 112, 64);
+const FLASH_HOVER: i32 = 14;
+/// The warm museum halo a hovered/picked card paints behind its model.
+const GLOW_COLOR: Color = Color::rgba(255, 208, 112, 86);
+/// Resting museum backlight for met entries without a rarity tier (codex/trophies).
+const MUSEUM_GLOW_COLOR: Color = Color::rgba(132, 152, 224, 54);
 /// How much of the full halo a rarity-coloured one shows at rest, in percent.
-const RARITY_GLOW_REST: i32 = 62;
-/// The camera looks a little down on a model so it reads as solid.
-const CARD_PITCH_DEG: i32 = 14;
+const RARITY_GLOW_REST: i32 = 68;
+/// The camera tilts down enough to reveal top catchlights and 3D side facets.
+const CARD_PITCH_DEG: i32 = 20;
 /// No card.
 const NO_SLOT: u8 = u8::MAX;
 
@@ -1361,6 +1363,9 @@ struct Cards {
     mounted: u32,
     /// The screen that owns the model on each slot this tick.
     member_resolvers: [Option<SlotEntry>; CARD_SLOTS],
+    /// The resolved entry on each mounted slot this tick (used by `CardGlow`
+    /// for codex/achievement slots without a direct resolver).
+    entries: [Option<SlotEntryData>; CARD_SLOTS],
     last_ms: u64,
 }
 
@@ -1375,6 +1380,7 @@ impl Cards {
             glow: [Fixed::ZERO; CARD_SLOTS],
             mounted: 0,
             member_resolvers: [None; CARD_SLOTS],
+            entries: [None; CARD_SLOTS],
             last_ms: 0,
         }
     }
@@ -1548,6 +1554,7 @@ fn reconcile_cards(
         cards.mounted = mounted;
         cards.hover = hover;
         cards.compact = compact;
+        cards.entries = entries;
         let tilt_ease = Fixed::from_ratio(dt, TILT_TAU_MS);
         let zoom_ease = Fixed::from_ratio(dt, ZOOM_TAU_MS);
         let reach = Fixed::from_int(TILT_REACH);
@@ -1706,8 +1713,9 @@ fn slot_entry(game: &GameHandle, slot: usize) -> (EntryKind, bool) {
     }
 }
 
-/// The halo behind a card's model: always on in the entry's rarity colour,
-/// brighter while the card is hovered, pinned or the screen's pick.
+/// The display halo and contact shadow behind a card's 3D voxel model:
+/// a crisp 2-tier pixel-stepped spotlight + glowing display pad rim + grounded
+/// shadow disc so every relic reads like a lit museum artifact.
 #[view(component = CardGlow, invalidation = Visual)]
 pub fn paint_card_glow(
     card: component!(),
@@ -1716,40 +1724,112 @@ pub fn paint_card_glow(
 ) {
     let _ = game.clock_ms;
     let slot = usize::from(card.slot);
-    let glow = CARDS.with(|cards| {
-        cards
-            .borrow()
-            .glow
-            .get(slot)
-            .copied()
-            .unwrap_or(Fixed::ZERO)
+    let (cached, glow) = CARDS.with(|cards| {
+        let cards = cards.borrow();
+        (
+            cards.entries.get(slot).copied().flatten(),
+            cards.glow.get(slot).copied().unwrap_or(Fixed::ZERO),
+        )
     });
-    let data = card.resolve.and_then(|resolve| resolve(game, card.slot));
-    let (tier, picked) = data.map_or((0, false), |data| (data.tier, data.picked));
-    let base = if picked {
-        Fixed::ONE
-    } else if tier > 0 {
-        Fixed::from_ratio(RARITY_GLOW_REST, 100)
-    } else {
-        Fixed::ZERO
-    };
-    let level = base + (Fixed::ONE - base) * glow;
-    if level < Fixed::from_ratio(2, 100) {
+    let Some(data) = card
+        .resolve
+        .map_or(cached, |resolve| resolve(game, card.slot))
+    else {
         return;
-    }
-    let color = if tier > 0 {
-        crate::theme::RARITY_GLOW[usize::from(tier.min(4)) - 1]
-    } else {
-        GLOW_COLOR
     };
     let rect = paint.rect();
+    let min_dim = rect.w.min(rect.h);
+    if min_dim < Fixed::from_int(8) {
+        return;
+    }
+    let cx = rect.x + rect.w / 2;
+    let cy = rect.y + rect.h / 2;
+    let half = min_dim / 2;
+    let shadow_cy = cy + min_dim * Fixed::from_ratio(28, 100);
     let mut painter = ArenaPainter::new(paint);
-    let radius = rect.w.min(rect.h) / 2 * level;
+
+    if data.met {
+        let (base, color) = if data.tier > 0 {
+            let base = if data.picked {
+                Fixed::ONE
+            } else {
+                Fixed::from_ratio(RARITY_GLOW_REST, 100)
+            };
+            (
+                base,
+                crate::theme::RARITY_GLOW[usize::from(data.tier.min(4)) - 1],
+            )
+        } else {
+            let base = if data.picked {
+                Fixed::ONE
+            } else {
+                Fixed::from_ratio(48, 100)
+            };
+            let t = (glow * Fixed::from_int(256)).to_int().clamp(0, 256);
+            let mix = |a: u8, b: u8| -> u8 {
+                (i32::from(a) + (i32::from(b) - i32::from(a)) * t / 256) as u8
+            };
+            let color = Color::rgba(
+                mix(MUSEUM_GLOW_COLOR.r, GLOW_COLOR.r),
+                mix(MUSEUM_GLOW_COLOR.g, GLOW_COLOR.g),
+                mix(MUSEUM_GLOW_COLOR.b, GLOW_COLOR.b),
+                mix(MUSEUM_GLOW_COLOR.a, GLOW_COLOR.a),
+            );
+            (base, color)
+        };
+        let level = base + (Fixed::ONE - base) * glow;
+        if level >= Fixed::from_ratio(2, 100) {
+            let glow_cy = cy - min_dim * Fixed::from_ratio(4, 100);
+            let outer_r = half * (Fixed::from_ratio(24, 100) + Fixed::from_ratio(70, 100) * level);
+            let inner_r = outer_r * Fixed::from_ratio(54, 100);
+            // Outer soft stepped rarity/museum aura.
+            painter.ellipse(
+                Point::new(cx, glow_cy),
+                outer_r,
+                outer_r,
+                Color {
+                    a: (u16::from(color.a) * 68 / 100) as u8,
+                    ..color
+                },
+            );
+            // Brighter jewel spotlight core behind the relic's silhouette.
+            painter.ellipse(
+                Point::new(cx, glow_cy),
+                inner_r,
+                inner_r,
+                Color::rgba(
+                    color.r.saturating_add(30),
+                    color.g.saturating_add(24),
+                    color.b.saturating_add(14),
+                    color.a.saturating_add(16),
+                ),
+            );
+            // Lit holographic display pad rim beneath the hovering model.
+            let pad_rx = (half
+                * Fixed::from_ratio(72, 100)
+                * (Fixed::from_ratio(82, 100) + level * Fixed::from_ratio(18, 100)))
+            .max(Fixed::from_int(4));
+            let pad_ry = (half * Fixed::from_ratio(22, 100)).max(Fixed::from_int(2));
+            painter.ellipse(
+                Point::new(cx, shadow_cy),
+                pad_rx,
+                pad_ry,
+                Color {
+                    a: (u16::from(color.a) * 58 / 100) as u8,
+                    ..color
+                },
+            );
+        }
+    }
+
+    // Grounded contact shadow directly underneath the hovering 3D voxel relic.
+    let shadow_rx = (half * Fixed::from_ratio(58, 100)).max(Fixed::from_int(4));
+    let shadow_ry = (half * Fixed::from_ratio(18, 100)).max(Fixed::from_int(2));
     painter.ellipse(
-        Point::new(rect.x + rect.w / 2, rect.y + rect.h / 2),
-        radius,
-        radius,
-        color,
+        Point::new(cx, shadow_cy),
+        shadow_rx,
+        shadow_ry,
+        Color::rgba(4, 3, 12, 128),
     );
 }
 

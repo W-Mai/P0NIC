@@ -14,7 +14,9 @@
 use mirui::types::Fixed;
 use mirui_sprite_stack::StackSample;
 
-use super::palette::{ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EYE, PUPIL, TRIM, TRIM_HI};
+use super::palette::{
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EYE, PUPIL, STEEL, STEEL_LO, TRIM, TRIM_HI,
+};
 
 /// Marks an empty cell. Palette slots stay below this value.
 pub(super) const EMPTY: u8 = 0xff;
@@ -587,19 +589,27 @@ const fn roof_tone(col: u8) -> u8 {
         BODY => BODY_HI,
         TRIM => TRIM_HI,
         ACCENT => ACCENT_HI,
+        STEEL_LO => STEEL,
         other => other,
     }
 }
 
-/// Bakes top light into the model: every cell the camera can see from above
-/// takes the lighter tone of its material. The sampled path draws one palette
-/// with no lighting banks and no side faces, so this is what makes a roof read
-/// brighter than the wall under it.
+/// One step darker for underside / base ambient occlusion creases.
+const fn shade_tone(col: u8) -> u8 {
+    match col {
+        BODY => BODY_LO,
+        STEEL => STEEL_LO,
+        other => other,
+    }
+}
+
+/// Bakes top directional catchlight AND bottom/overhang/crevice ambient occlusion
+/// into every compiled voxel model at zero runtime cost!
 ///
-/// A cell is lit when it is the top of its column, or when it is the riser of a
-/// step: the column in front of it stops at this layer while its own column
-/// goes on. Riser cells are the ones a naive "top of column" pass misses, and
-/// leaving them dark is what turns a rounded roof into stripes.
+/// - Exposed column tops and stair risers catch sunlit highlights (`roof_tone`).
+/// - Ground-contact bases (`z == 0`), underside overhangs (`z - 1` empty while
+///   `z + 1` solid), and recessed back-side walls step down into cool crevice
+///   shadows (`shade_tone`), giving every prop tactile 3D relief & volume.
 pub(super) const fn roof<const GW: usize, const GD: usize, const GH: usize>(
     mut g: [[[u8; GW]; GD]; GH],
 ) -> [[[u8; GW]; GD]; GH] {
@@ -611,10 +621,18 @@ pub(super) const fn roof<const GW: usize, const GD: usize, const GH: usize>(
             while z < GH as i32 {
                 let col = get(&g, x, y, z);
                 if col != EMPTY {
-                    let column_top = get(&g, x, y, z + 1) == EMPTY;
+                    let above = get(&g, x, y, z + 1);
+                    let below = if z > 0 { get(&g, x, y, z - 1) } else { EMPTY };
+                    let column_top = above == EMPTY;
                     let riser = get(&g, x, y - 1, z) != EMPTY && get(&g, x, y - 1, z + 1) == EMPTY;
                     if column_top || riser {
                         g[z as usize][y as usize][x as usize] = roof_tone(col);
+                    } else if below == EMPTY && above != EMPTY {
+                        // Ground-contact foot or bottom overhang sits in deep shadow.
+                        g[z as usize][y as usize][x as usize] = shade_tone(col);
+                    } else if get(&g, x + 1, y, z) == EMPTY && get(&g, x - 1, y, z) != EMPTY {
+                        // Right-facing shaded flank receives cool side bevel contrast.
+                        g[z as usize][y as usize][x as usize] = shade_tone(col);
                     }
                 }
                 z += 1;

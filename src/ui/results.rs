@@ -475,15 +475,47 @@ fn panel(game: model!(Game)) -> Entity {
     }
 }
 
-/// The hero as the run left it: the body and every part its items gave it, on
-/// a plate of its own.
+/// The hero as the run left it: the body and every part its items gave it, in
+/// a riveted brushed-steel trophy showcase case lit by Victory gold or Defeat crimson.
 #[compose]
 fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
+    let inset = if wide { 8 } else { 3 };
     ui! {
         View (width: Dimension::px(size), height: Dimension::px(size), clip_children: true) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
             PortraitPlate { wide },
         ] {
+            View (
+                visible: ${ game.summary().map(|s| s.victory).unwrap_or(false) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Hero, accent: ColorToken::Primary },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ !game.summary().map(|s| s.victory).unwrap_or(false) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Hero, accent: ColorToken::Error },
+                IgnoreHitTest,
+            ]
+            View (
+                position: Position::Absolute,
+                top: Dimension::px(inset),
+                left: Dimension::px(inset),
+                width: Dimension::px(size - inset * 2),
+                height: Dimension::px(size - inset * 2)
+            ) [
+                Surface { skin: Skin::Well, accent: theme::EDGE_SOFT },
+                IgnoreHitTest,
+            ]
             StackViewport (
                 position: Position::Absolute,
                 top: 0,
@@ -603,21 +635,116 @@ fn cell_compact(game: model!(Game), slot: usize) -> Entity {
     }
 }
 
-/// A cell: an empty slot until the run holds something for it, then that
-/// weapon's or item's model. A tap pins its description.
+/// A cell: a recessed muted well when empty, or a rarity-coded machined PCB
+/// bay with tier LED pips when occupied. A tap pins its description.
 #[compose]
 fn cell_at(game: model!(Game), slot: usize, size: i32) -> Entity {
+    let show_pips = size >= WIDE_CELL;
     ui! {
         View (width: Dimension::px(size), height: Dimension::px(size)) [
-            Surface { skin: Skin::Slot, accent: ColorToken::Primary },
             CardSlot { slot: slot as u8, live: results_live },
             CardEntry { slot: slot as u8, resolve: results_slot },
         ] on Tap {
             pin_card(slot as u8);
         } {
+            View (
+                visible: ${ results_tier(&game, slot) == 0 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::CardMuted, accent: theme::EDGE_SOFT },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ results_tier(&game, slot) == 1 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Slot, accent: theme::TIER[0] },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ results_tier(&game, slot) == 2 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Slot, accent: theme::TIER[1] },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ results_tier(&game, slot) == 3 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Slot, accent: theme::TIER[2] },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ results_tier(&game, slot) >= 4 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Slot, accent: theme::TIER[3] },
+                IgnoreHitTest,
+            ]
             card_model_entry (game.clone(), slot as u8, Some(results_slot), size, 0, 0)
+            Row (
+                visible: ${ show_pips && results_tier(&game, slot) > 0 },
+                position: Position::Absolute,
+                left: Dimension::px(4),
+                top: Dimension::px(size - 6),
+                gap: Dimension::px(2),
+                align: AlignItems::Center
+            ) [IgnoreHitTest] {
+                walk ${ 1u8..=4u8 } with pip by pip {
+                    View (
+                        visible: ${ results_tier(&game, slot) >= pip },
+                        width: Dimension::px(4),
+                        height: Dimension::px(2),
+                        bg_color: ${ theme::tier(results_tier(&game, slot)) }
+                    ) [IgnoreHitTest]
+                }
+            }
+            View (
+                visible: ${ results_cell_focused(&game, slot) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                IgnoreHitTest,
+            ]
         }
     }
+}
+
+/// The rarity tier (`1..=4`) of a results cell, or `0` when the slot is empty.
+fn results_tier(game: &GameHandle, slot: usize) -> u8 {
+    let _ = game.revision();
+    game.read(|g| results_slot(g, slot as u8).map_or(0, |data| data.tier))
+}
+
+/// Whether this occupied results cell is currently hovered or pinned.
+fn results_cell_focused(game: &GameHandle, slot: usize) -> bool {
+    let _ = game.revision();
+    card_focus() == Some(slot as u8) && game.read(|g| results_slot(g, slot as u8).is_some())
 }
 
 /// The cells `count` slots from `first`.

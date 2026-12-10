@@ -145,13 +145,13 @@ pub fn arena() -> Theme {
 pub const VIGNETTE: Color = Color::rgba(226, 92, 80, 76);
 pub const HIT_MARK: Color = Color::rgba(240, 110, 96, 235);
 
-/// Halo behind a card's model, per rarity tier (index `tier - 1`): the tier
-/// accent at a quarter opacity, so the model sits in its own colour.
+/// Halo behind a card's model, per rarity tier (index `tier - 1`): crisp jewel
+/// tones so each 3D voxel relic gleams inside its display bay.
 pub const RARITY_GLOW: [Color; 4] = [
-    Color::rgba(168, 160, 150, 70),
-    Color::rgba(122, 162, 247, 78),
-    Color::rgba(192, 132, 240, 86),
-    Color::rgba(240, 140, 70, 94),
+    Color::rgba(168, 178, 210, 68),
+    Color::rgba(92, 174, 255, 82),
+    Color::rgba(202, 126, 255, 90),
+    Color::rgba(255, 162, 64, 102),
 ];
 /// The off-screen boss arrow: the boss meter's red, near opaque so it reads
 /// over the battlefield.

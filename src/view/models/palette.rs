@@ -28,14 +28,18 @@ pub(super) const GLOW: u8 = 13;
 pub(super) const EMBER: u8 = 14;
 pub(super) const GOLD: u8 = 15;
 
-const EYE_WHITE: [u8; 3] = [250, 248, 240];
-const PUPIL_INK: [u8; 3] = [26, 22, 30];
-const MOUTH_INK: [u8; 3] = [44, 36, 48];
-const STEEL_LIGHT: [u8; 3] = [178, 186, 198];
-const STEEL_DARK: [u8; 3] = [96, 102, 116];
-const BONE_CREAM: [u8; 3] = [238, 228, 202];
-const GOLD_LEAF: [u8; 3] = [250, 204, 72];
-const HOT: [u8; 3] = [255, 126, 48];
+const EYE_WHITE: [u8; 3] = [254, 252, 244];
+const PUPIL_INK: [u8; 3] = [20, 16, 28];
+const MOUTH_INK: [u8; 3] = [34, 28, 44];
+const STEEL_LIGHT: [u8; 3] = [212, 224, 244];
+const STEEL_DARK: [u8; 3] = [66, 76, 106];
+const BONE_CREAM: [u8; 3] = [246, 236, 206];
+const GOLD_LEAF: [u8; 3] = [255, 214, 72];
+const HOT: [u8; 3] = [255, 134, 42];
+/// Warm sunlit key-light target for hue-shifted pixel-art highlights.
+const SUN_WARM: [u8; 3] = [255, 248, 212];
+/// Cool deep indigo-obsidian target for rich pixel-art shadow crevices.
+const SHADOW_COOL: [u8; 3] = [14, 10, 36];
 
 /// `k` is the share of `b` in 256ths.
 const fn mix8(a: u8, b: u8, k: i32) -> u8 {
@@ -50,12 +54,14 @@ const fn mix3(a: [u8; 3], b: [u8; 3], k: i32) -> [u8; 3] {
     ]
 }
 
+/// Hue-shifted highlight: warms toward sunlit cream-gold instead of chalky grey-white.
 const fn lighten(c: [u8; 3], k: i32) -> [u8; 3] {
-    mix3(c, [255, 255, 255], k)
+    mix3(c, SUN_WARM, k)
 }
 
+/// Hue-shifted shadow: deepens toward cool obsidian-indigo for rich metallic/jewel contrast.
 const fn darken(c: [u8; 3], k: i32) -> [u8; 3] {
-    mix3(c, [0, 0, 0], k)
+    mix3(c, SHADOW_COOL, k)
 }
 
 const fn rgba(c: [u8; 3]) -> [u8; 4] {
@@ -67,19 +73,19 @@ const fn pack(c: [u8; 3]) -> u32 {
 }
 
 /// Fills the slot table for one look: the three palette colours plus their
-/// lighter and darker tones, the fixed neutrals, and two self-lit slots derived
-/// from the accent colour.
+/// hue-shifted warm highlights and cool shadows, metallic/neutral materials,
+/// and two luminous self-lit slots derived from the accent colour.
 pub(super) const fn slots(p: Palette) -> [[u8; 4]; SLOTS] {
-    let glow = lighten(p.accent, 140);
-    let ember = mix3(p.accent, HOT, 128);
+    let glow = mix3(p.accent, [255, 254, 238], 148);
+    let ember = mix3(p.accent, HOT, 136);
     [
         rgba(p.primary),
-        rgba(lighten(p.primary, 56)),
-        rgba(darken(p.primary, 60)),
+        rgba(lighten(p.primary, 84)),
+        rgba(darken(p.primary, 92)),
         rgba(p.secondary),
-        rgba(lighten(p.secondary, 64)),
+        rgba(lighten(p.secondary, 88)),
         rgba(p.accent),
-        rgba(lighten(p.accent, 96)),
+        rgba(lighten(p.accent, 118)),
         rgba(EYE_WHITE),
         rgba(PUPIL_INK),
         rgba(MOUTH_INK),
@@ -92,8 +98,8 @@ pub(super) const fn slots(p: Palette) -> [[u8; 4]; SLOTS] {
     ]
 }
 
-/// Self-lit slots keep their colour in the shaded bank so eyes and embers stay
-/// readable on the dark half of a model.
+/// Self-lit slots keep their colour in the shaded bank so eyes, gems and embers
+/// stay vibrant on the dark half of a model.
 const fn self_lit(slot: usize) -> bool {
     slot == EYE as usize || slot == GLOW as usize || slot == EMBER as usize
 }
@@ -109,8 +115,8 @@ pub(super) const fn light_bank(pal: [[u8; 4]; SLOTS]) -> [u32; SLOTS] {
     out
 }
 
-/// Shaded bank: lit x 0.62 with a slight cool shift (red dimmed most, blue
-/// least), which reads as sky fill rather than a flat multiply.
+/// Shaded bank: punchier cool-shifted sky shadow (red dimmed most, blue kept
+/// deeper and richer) so 3D faces separate sharply like crafted pixel-art metal & stone.
 pub(super) const fn dark_bank(pal: [[u8; 4]; SLOTS]) -> [u32; SLOTS] {
     let mut out = [0u32; SLOTS];
     let mut i = 0;
@@ -120,9 +126,9 @@ pub(super) const fn dark_bank(pal: [[u8; 4]; SLOTS]) -> [u32; SLOTS] {
             u32::from_le_bytes([r, g, b, 255])
         } else {
             pack([
-                (r as i32 * 158 / 256) as u8,
-                (g as i32 * 166 / 256) as u8,
-                (b as i32 * 178 / 256) as u8,
+                (r as i32 * 142 / 256) as u8,
+                (g as i32 * 154 / 256) as u8,
+                (b as i32 * 182 / 256) as u8,
             ])
         };
         i += 1;
