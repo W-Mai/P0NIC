@@ -65,13 +65,16 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     pub fn fill(&mut self, area: Rect, color: Color, radius: Fixed) {
+        if color.a == 0 {
+            return;
+        }
         self.paint.draw(&DrawCommand::Fill {
             area,
             transform: self.transform,
             quad: None,
-            color,
+            color: Color::rgb(color.r, color.g, color.b),
             radius,
-            opa: 255,
+            opa: color.a,
         });
     }
 
@@ -120,14 +123,17 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     pub fn border(&mut self, area: Rect, color: Color, width: Fixed, radius: Fixed) {
+        if color.a == 0 {
+            return;
+        }
         self.paint.draw(&DrawCommand::Border {
             area,
             transform: self.transform,
             quad: None,
-            color,
+            color: Color::rgb(color.r, color.g, color.b),
             width,
             radius,
-            opa: 255,
+            opa: color.a,
         });
     }
 
@@ -161,13 +167,16 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     }
 
     fn stroke(&mut self, p1: Point, p2: Point, color: Color, width: Fixed) {
+        if color.a == 0 {
+            return;
+        }
         self.paint.draw(&DrawCommand::Line {
             p1,
             p2,
             transform: self.transform,
-            color,
+            color: Color::rgb(color.r, color.g, color.b),
             width,
-            opa: 255,
+            opa: color.a,
         });
     }
 

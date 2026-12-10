@@ -226,6 +226,7 @@ fn main() {
             );
         }
         "boss" => {
+            game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);
             play_until(
                 &mut app,
@@ -235,10 +236,12 @@ fn main() {
             );
         }
         "levelup" => {
+            game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);
             advance_to_phase(&mut app, &game, Phase::LevelUp);
         }
         "shop" => {
+            game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);
             advance_to_phase(&mut app, &game, Phase::LevelUp);
             game.choose_upgrade(0);
