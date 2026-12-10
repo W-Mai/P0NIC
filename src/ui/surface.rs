@@ -570,7 +570,8 @@ fn pixel_box_border(
 }
 
 /// Tile a seamless pixel-art `.mirx` UI chrome pattern inside `body` at crisp
-/// exact integer pixel scale (NEVER stretched blurry across giant panels!).
+/// exact integer pixel scale, using zero-copy row slices so short cards (`40..60px`)
+/// and residual panel strips stay 1:1 pixel-crisp from edge to edge with zero squash!
 fn tile_ui_chrome(
     paint: &mut PaintCtx<'_>,
     transform: Transform,
@@ -591,58 +592,76 @@ fn tile_ui_chrome(
     let y1 = (body.y + body.h - ins).ceil().to_int();
     let avail_w = x1 - x0;
     let avail_h = y1 - y0;
-    if avail_w < 32 || avail_h < 22 {
+    if avail_w < 24 || avail_h < 14 {
         return;
     }
-    crate::materials::with_ui_chrome(idx, |tex| {
-        let tw0 = i32::from(tex.width());
-        let th0 = i32::from(tex.height());
-        // Use exact 2x nearest-neighbor pixel scale on large panels so UI grain
-        // matches the 2x voxel world pixel grid; 1x on compact cards/buttons.
-        let scale = if avail_w >= tw0 * 3 && avail_h >= th0 * 2 {
-            2
-        } else {
-            1
-        };
-        let tw = tw0 * scale;
-        let th = th0 * scale;
-        if avail_w < tw || avail_h < th {
-            // Compact slot/button: blit once neatly centered at natural width/height if it fits.
-            let dw = avail_w.min(tw);
-            let dh = avail_h.min(th);
-            paint.draw(&DrawCommand::Blit {
-                pos: Point::new(Fixed::from_int(x0), Fixed::from_int(y0)),
-                size: Point::new(Fixed::from_int(dw), Fixed::from_int(dh)),
-                transform,
-                quad: None,
-                texture: tex,
-                opa: 255,
-                radius: Fixed::ZERO,
-                composite: CompositeMode::SourceOver,
-            });
-            return;
-        }
-        let cols = (avail_w / tw).min(12);
-        let rows = (avail_h / th).min(8);
-        let ox = x0 + (avail_w - cols * tw) / 2;
-        let oy = y0 + (avail_h - rows * th) / 2;
-        let size = Point::new(Fixed::from_int(tw), Fixed::from_int(th));
-        for row in 0..rows {
-            let py = Fixed::from_int(oy + row * th);
+    let dims =
+        crate::materials::with_ui_chrome(idx, |t| (i32::from(t.width()), i32::from(t.height())));
+    let Some((tw0, th0)) = dims else {
+        return;
+    };
+    if tw0 <= 0 || th0 <= 0 {
+        return;
+    }
+    // Use exact 2x nearest-neighbor pixel scale on large panels so UI grain
+    // matches the 2x voxel world pixel grid; 1x on cards/buttons/slots.
+    let scale = if avail_w >= tw0 * 3 && avail_h >= th0 * 2 {
+        2
+    } else {
+        1
+    };
+    let tw = tw0 * scale;
+    let th = th0 * scale;
+    let cols = (avail_w / tw).clamp(1, 16);
+    let draw_w = avail_w.min(tw);
+    let ox = if avail_w >= tw {
+        x0 + (avail_w - cols * tw) / 2
+    } else {
+        x0
+    };
+    let full_rows = (avail_h / th).min(10);
+    let rem_h = (avail_h - full_rows * th).max(0);
+
+    if full_rows > 0 {
+        crate::materials::with_ui_chrome(idx, |tex| {
+            let size = Point::new(Fixed::from_int(draw_w), Fixed::from_int(th));
+            for row in 0..full_rows {
+                let py = Fixed::from_int(y0 + row * th);
+                for col in 0..cols {
+                    paint.draw(&DrawCommand::Blit {
+                        pos: Point::new(Fixed::from_int(ox + col * tw), py),
+                        size,
+                        transform,
+                        quad: None,
+                        texture: tex,
+                        opa: 255,
+                        radius: Fixed::ZERO,
+                        composite: CompositeMode::SourceOver,
+                    });
+                }
+            }
+        });
+    }
+    if rem_h >= 6 {
+        let src_rows = ((rem_h + scale - 1) / scale).clamp(1, th0) as u16;
+        let actual_h = (i32::from(src_rows) * scale).min(rem_h);
+        let py = Fixed::from_int(y0 + full_rows * th);
+        let size = Point::new(Fixed::from_int(draw_w), Fixed::from_int(actual_h));
+        crate::materials::with_ui_chrome_slice(idx, src_rows, |slice_tex| {
             for col in 0..cols {
                 paint.draw(&DrawCommand::Blit {
                     pos: Point::new(Fixed::from_int(ox + col * tw), py),
                     size,
                     transform,
                     quad: None,
-                    texture: tex,
+                    texture: slice_tex,
                     opa: 255,
                     radius: Fixed::ZERO,
                     composite: CompositeMode::SourceOver,
                 });
             }
-        }
-    });
+        });
+    }
 }
 
 #[view(component = Surface, name = "Surface", priority = 60)]
@@ -776,8 +795,12 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         );
     }
 
-    // 7. Stepped pixel bevel shading (top/left bright catchlight, bottom/right dark undercut).
+    // 7. True 4-sided machined pixel bevel shading (top/left warm catchlight,
+    // bottom/right cool undercut shadow, plus 3-band stepped vertical hardware sheen).
+    let b_off = Fixed::from_int(look.border.max(1));
+    let inner_h = (body.h - inner_ins * 2).max(Fixed::ONE);
     if look.recessed {
+        // Carved 4-sided recessed OLED/hardware well: dark top+left shadow, bright bottom+right lip.
         fill_linear(
             &mut *paint,
             transform,
@@ -787,9 +810,35 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 inner_w,
                 Fixed::from_int(4),
             ),
-            Color::rgba(0, 0, 0, 96),
+            Color::rgba(0, 0, 0, 108),
             Fixed::ZERO,
         );
+        if body.h >= Fixed::from_int(18) {
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + b_off,
+                    body.y + inner_ins,
+                    Fixed::from_int(3),
+                    inner_h,
+                ),
+                Color::rgba(0, 0, 0, 76),
+                Fixed::ZERO,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + body.w - b_off - Fixed::from_int(2),
+                    body.y + inner_ins,
+                    Fixed::from_int(2),
+                    inner_h,
+                ),
+                Color::rgba(204, 212, 255, 28),
+                Fixed::ZERO,
+            );
+        }
         fill_linear(
             &mut *paint,
             transform,
@@ -799,17 +848,16 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 inner_w,
                 Fixed::from_int(2),
             ),
-            Color::rgba(210, 206, 252, 34),
+            Color::rgba(210, 214, 255, 42),
             Fixed::ZERO,
         );
     } else if look.sheen > 0 {
-        let (rim_hi, rim_lo, top_a) = match look.sheen {
-            3 => (178u8, 102u8, 34u8), // Glossy gold arcade button
-            2 => (96u8, 86u8, 18u8),   // Hardware panels, cards & secondary buttons
-            _ => (56u8, 64u8, 10u8),   // Quiet chips & compact slots
+        let (rim_hi, rim_lo, top_a, bot_a) = match look.sheen {
+            3 => (192u8, 114u8, 38u8, 22u8), // Glossy gold arcade button
+            2 => (108u8, 94u8, 20u8, 18u8),  // Hardware panels, cards & secondary buttons
+            _ => (66u8, 72u8, 12u8, 12u8),   // Quiet chips & compact slots
         };
-        // Crisp 2px pixel highlight bar along upper bevel + 2px dark shadow along lower bevel.
-        let b_off = Fixed::from_int(look.border.max(1));
+        // Top 2px sunlit catchlight + left 2px vertical directional catchlight.
         fill_linear(
             &mut *paint,
             transform,
@@ -819,10 +867,38 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 inner_w,
                 Fixed::from_int(2),
             ),
-            Color::rgba(255, 252, 240, rim_hi),
+            Color::rgba(255, 252, 236, rim_hi),
             Fixed::ZERO,
         );
+        if body.h >= Fixed::from_int(18) {
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + b_off,
+                    body.y + inner_ins,
+                    Fixed::from_int(2),
+                    inner_h,
+                ),
+                Color::rgba(255, 250, 234, ((u16::from(rim_hi) * 65) / 100) as u8),
+                Fixed::ZERO,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + body.w - b_off - Fixed::from_int(2),
+                    body.y + inner_ins,
+                    Fixed::from_int(2),
+                    inner_h,
+                ),
+                Color::rgba(4, 3, 14, ((u16::from(rim_lo) * 78) / 100) as u8),
+                Fixed::ZERO,
+            );
+        }
+        // 3-band stepped vertical hardware body shading (upper sheen + lower grounded shade).
         if body.h >= Fixed::from_int(24) {
+            let band_h = (body.h / 4).min(Fixed::from_int(16)).round();
             fill_linear(
                 &mut *paint,
                 transform,
@@ -830,12 +906,25 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                     body.x + inner_ins,
                     body.y + b_off + Fixed::from_int(2),
                     inner_w,
-                    (body.h / 4).min(Fixed::from_int(14)).round(),
+                    band_h,
                 ),
                 Color::rgba(255, 250, 236, top_a),
                 Fixed::ZERO,
             );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + inner_ins,
+                    body.y + body.h - b_off - Fixed::from_int(2) - band_h,
+                    inner_w,
+                    band_h,
+                ),
+                Color::rgba(4, 3, 16, bot_a),
+                Fixed::ZERO,
+            );
         }
+        // Bottom 2px deep undercut shadow.
         fill_linear(
             &mut *paint,
             transform,
@@ -848,6 +937,27 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
             Color::rgba(0, 0, 0, rim_lo),
             Fixed::ZERO,
         );
+        // Subtle 1px inner dark hardware seam inset on panels and cards.
+        if body.w >= Fixed::from_int(72) && body.h >= Fixed::from_int(38) && look.border >= 2 {
+            let g = Fixed::from_int(4);
+            let gw = (body.w - g * 2).max(Fixed::ONE);
+            let gh = (body.h - g * 2).max(Fixed::ONE);
+            let groove = Color::rgba(6, 5, 16, 86);
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(body.x + g, body.y + g, gw, Fixed::ONE),
+                groove,
+                Fixed::ZERO,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(body.x + g, body.y + g + gh - Fixed::ONE, gw, Fixed::ONE),
+                groove,
+                Fixed::ZERO,
+            );
+        }
     }
 
     // 8. Chunky pixel-art corner rivets & inner hardware seam on panels & HUD plates.
@@ -1422,9 +1532,9 @@ pub fn paint_backdrop(
         fill_linear(
             &mut *paint,
             transform,
-            Rect::new(ex, ey, size, size),
+            Rect::new(ex.floor(), ey.floor(), size.ceil(), size.ceil()),
             alpha(warm, a),
-            size / 2,
+            Fixed::ZERO,
         );
     }
 

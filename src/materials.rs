@@ -161,11 +161,173 @@ fn decode_i4_to_rgba(
     }
 }
 
-/// Bake a smooth radial warm lantern halo once (`96×96` `RGBA8888`) so the
-/// arena ground blits a single aligned texture instead of five screen-sized
-/// rounded-rect SDF fills every frame.
+/// Decode-time directional pixel-art relief & warm/cool hue-shifted bevel shading.
+/// Runs ONCE on load or biome palette swap — zero per-frame cost!
+fn apply_pixel_relief(
+    rgba: &mut [u8],
+    w: usize,
+    h: usize,
+    strength: i32,
+    wrap: bool,
+    tile_seam: bool,
+) {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return;
+    }
+    let src = rgba.to_vec();
+    let lum_at = |x: usize, y: usize| -> i32 {
+        let i = (y * w + x) * 4;
+        if src[i + 3] < 24 {
+            return -1;
+        }
+        (i32::from(src[i]) * 30 + i32::from(src[i + 1]) * 59 + i32::from(src[i + 2]) * 11) / 100
+    };
+    for y in 0..h {
+        let py = if y > 0 {
+            y - 1
+        } else if wrap {
+            h - 1
+        } else {
+            0
+        };
+        let ny = if y + 1 < h {
+            y + 1
+        } else if wrap {
+            0
+        } else {
+            h - 1
+        };
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            if src[i + 3] < 24 {
+                continue;
+            }
+            let px = if x > 0 {
+                x - 1
+            } else if wrap {
+                w - 1
+            } else {
+                0
+            };
+            let nx = if x + 1 < w {
+                x + 1
+            } else if wrap {
+                0
+            } else {
+                w - 1
+            };
+            let lc = lum_at(x, y);
+            let ll = lum_at(px, y);
+            let lu = lum_at(x, py);
+            let lr = lum_at(nx, y);
+            let ld = lum_at(x, ny);
+            let mut grad = 0i32;
+            if ll >= 0 {
+                grad += lc - ll;
+            }
+            if lu >= 0 {
+                grad += lc - lu;
+            }
+            if lr >= 0 {
+                grad += (lc - lr) / 3;
+            }
+            if ld >= 0 {
+                grad += (lc - ld) / 3;
+            }
+            let delta = (grad * strength / 100).clamp(-26, 26);
+
+            let mut r = i32::from(src[i]);
+            let mut g = i32::from(src[i + 1]);
+            let mut b = i32::from(src[i + 2]);
+
+            // Warm top-left catchlight / cool bottom-right crevice hue shift.
+            if delta > 0 {
+                r += (delta * 11) / 10;
+                g += delta;
+                b += (delta * 7) / 10;
+            } else if delta < 0 {
+                let d = -delta;
+                r -= (d * 11) / 10;
+                g -= d;
+                b -= (d * 6) / 10;
+            }
+
+            if tile_seam {
+                // Crisp machined architectural grout groove on north/west tile edge
+                // paired with 1px sunlit inner catchlight and subtle surface micro-grit.
+                if x == 0 || y == 0 {
+                    r = (r * 82) / 100 - 2;
+                    g = (g * 83) / 100 - 2;
+                    b = (b * 88) / 100;
+                } else if x == 1 || y == 1 {
+                    r += 11;
+                    g += 10;
+                    b += 7;
+                } else if x + 1 == w || y + 1 == h {
+                    r = (r * 92) / 100;
+                    g = (g * 92) / 100;
+                    b = (b * 95) / 100;
+                } else if delta.abs() <= 2 {
+                    let h = ((x as u32).wrapping_mul(73_856_093)
+                        ^ (y as u32).wrapping_mul(19_349_663))
+                        >> 12;
+                    let grit = (h & 3) as i32 - 1;
+                    r += grit * 2;
+                    g += grit * 2;
+                    b += grit * 2;
+                }
+            }
+
+            rgba[i] = r.clamp(0, 255) as u8;
+            rgba[i + 1] = g.clamp(0, 255) as u8;
+            rgba[i + 2] = b.clamp(0, 255) as u8;
+        }
+    }
+}
+
+/// Amplify tactile grain & subtle scanline relief on baked `.mirx` UI chrome sheets
+/// once on load so machined metal, PCB traces, hazard stripes and gold plates pop.
+fn enhance_ui_chrome(rgba: &mut [u8], w: usize, h: usize) {
+    if w == 0 || h == 0 || rgba.len() < w * h * 4 {
+        return;
+    }
+    for y in 0..h {
+        let scan_boost = if (y & 3) == 0 {
+            6
+        } else if (y & 3) == 2 {
+            -4
+        } else {
+            0
+        };
+        for x in 0..w {
+            let i = (y * w + x) * 4;
+            let a = i32::from(rgba[i + 3]);
+            if a == 0 {
+                continue;
+            }
+            let r = i32::from(rgba[i]);
+            let g = i32::from(rgba[i + 1]);
+            let b = i32::from(rgba[i + 2]);
+            let lum = (r * 30 + g * 59 + b * 11) / 100;
+            // Push highlights warmer and recesses crisper while lifting overlay visibility gently.
+            let boost = if lum > 130 { 14 } else { -6 } + scan_boost;
+            rgba[i] = (r + boost).clamp(0, 255) as u8;
+            rgba[i + 1] = (g + boost).clamp(0, 255) as u8;
+            rgba[i + 2] = (b + (boost * 9) / 10).clamp(0, 255) as u8;
+            rgba[i + 3] = ((a * 135) / 100).clamp(a, 148) as u8;
+        }
+    }
+}
+
+/// Bake a smooth, Bayer-dithered two-zone warm lantern halo once (`96×96` `RGBA8888`)
+/// so the arena ground blits a single aligned texture with rich cream-to-amber falloff
+/// and zero 8-bit concentric banding.
 fn bake_lantern_glow() -> Option<Texture<'static>> {
     const SIZE: usize = 96;
+    const BAYER4: [f32; 16] = [
+        -0.46, 0.04, -0.34, 0.16, 0.29, -0.21, 0.41, -0.09, -0.28, 0.22, -0.40, 0.10, 0.47, -0.03,
+        0.35, -0.15,
+    ];
     let mut px = vec![0u8; SIZE * SIZE * 4];
     let half = SIZE as f32 * 0.5;
     for y in 0..SIZE {
@@ -177,12 +339,18 @@ fn bake_lantern_glow() -> Option<Texture<'static>> {
                 continue;
             }
             let t = 1.0 - d2;
-            let a = (t * t * 32.0).round().clamp(0.0, 255.0) as u8;
+            let dither = BAYER4[((y & 3) << 2) | (x & 3)];
+            let a = (t * t * 44.0 + dither).round().clamp(0.0, 255.0) as u8;
             if a == 0 {
                 continue;
             }
+            // Warm cream core smoothly shifting to deeper amber-ochre outer rim.
+            let core = t * t;
+            let r = (232.0 + 23.0 * core).round() as u8;
+            let g = (172.0 + 66.0 * core).round() as u8;
+            let b = (102.0 + 88.0 * core).round() as u8;
             let i = (y * SIZE + x) * 4;
-            px[i..i + 4].copy_from_slice(&[255, 220, 160, a]);
+            px[i..i + 4].copy_from_slice(&[r, g, b, a]);
         }
     }
     Texture::from_vec(px, SIZE as u16, SIZE as u16, ColorFormat::RGBA8888).ok()
@@ -198,6 +366,7 @@ struct ParsedAssets {
     tower_wall_rgba: [Vec<u8>; WALL_TILE_COUNT],
     tech_icons: [Option<Texture<'static>>; TECH_ICON_COUNT],
     ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT],
+    ui_chrome_rgba: [(u16, u16, Vec<u8>); UI_CHROME_COUNT],
     pixel_fx: [Option<Texture<'static>>; PIXEL_FX_COUNT],
     ui_metal: Option<Texture<'static>>,
     lantern_glow: Option<Texture<'static>>,
@@ -254,6 +423,14 @@ impl ParsedAssets {
                                 usize::from(FLOOR_TILE_SIZE),
                                 &pal,
                                 &mut rgba,
+                            );
+                            apply_pixel_relief(
+                                &mut rgba,
+                                usize::from(FLOOR_TILE_SIZE),
+                                usize::from(FLOOR_TILE_SIZE),
+                                38,
+                                true,
+                                true,
                             );
                             tower_floor_rgba[fl][v] = rgba.clone();
                             tower_floors[fl][v] = Texture::from_vec(
@@ -324,6 +501,16 @@ impl ParsedAssets {
                     pal.copy_from_slice(slice.palette);
                     let mut rgba = Vec::new();
                     slice.decode_rgba(&pal, &mut rgba);
+                    if idx != WALL_GLASS && idx != WALL_VAULT_GATE {
+                        apply_pixel_relief(
+                            &mut rgba,
+                            usize::from(slice.width),
+                            usize::from(slice.height),
+                            44,
+                            false,
+                            idx == WALL_ROOF,
+                        );
+                    }
                     tower_wall_rgba[idx] = rgba.clone();
                     tower_walls[idx] =
                         Texture::from_vec(rgba, slice.width, slice.height, ColorFormat::RGBA8888)
@@ -335,15 +522,30 @@ impl ParsedAssets {
 
         let mut ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT] =
             core::array::from_fn(|_| None);
+        let mut ui_chrome_rgba: [(u16, u16, Vec<u8>); UI_CHROME_COUNT] =
+            core::array::from_fn(|_| (0, 0, Vec::new()));
         if let Ok(reader) = mirx::Reader::open(UI_CHROME_MIRX) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
                 if idx >= UI_CHROME_COUNT {
                     break;
                 }
-                if let Ok(Some(img)) = entry.image() {
+                if let Ok(Some(img)) = entry.image()
+                    && let Some(slice) = IndexedSlice::from_image(img)
+                {
+                    let mut pal = [0u8; 16 * 4];
+                    pal.copy_from_slice(slice.palette);
+                    let mut rgba = Vec::new();
+                    slice.decode_rgba(&pal, &mut rgba);
+                    enhance_ui_chrome(
+                        &mut rgba,
+                        usize::from(slice.width),
+                        usize::from(slice.height),
+                    );
+                    ui_chrome_rgba[idx] = (slice.width, slice.height, rgba.clone());
                     ui_chrome[idx] =
-                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_rgba_texture);
+                        Texture::from_vec(rgba, slice.width, slice.height, ColorFormat::RGBA8888)
+                            .ok();
                     idx += 1;
                 }
             }
@@ -400,6 +602,7 @@ impl ParsedAssets {
             tower_wall_rgba,
             tech_icons,
             ui_chrome,
+            ui_chrome_rgba,
             pixel_fx,
             ui_metal,
             lantern_glow,
@@ -534,6 +737,64 @@ pub fn with_lantern_glow<R>(f: impl FnOnce(&Texture<'static>) -> R) -> Option<R>
     with_assets(|assets| assets.lantern_glow.as_ref().map(f))
 }
 
+/// Refresh the cached 8 Classic stone floor tiles for `target_slab` with
+/// luminance-preserving biome tinting (keeping mortar crevices deep!) and
+/// decode-time directional pixel relief.
+fn refresh_floor_cache(
+    cache: &mut FloorRgbaCache,
+    floor: IndexedSlice,
+    target_slab: (i32, i32, i32),
+) -> Option<()> {
+    if cache.ready && cache.tint == target_slab {
+        return Some(());
+    }
+    const BASE: (i32, i32, i32) = (68, 62, 100);
+    let dr = target_slab.0 - BASE.0;
+    let dg = target_slab.1 - BASE.1;
+    let db = target_slab.2 - BASE.2;
+    cache.rgba.copy_from_slice(floor.palette);
+    for c in cache.rgba.as_chunks_mut::<4>().0 {
+        let lum = (i32::from(c[0]) * 30 + i32::from(c[1]) * 59 + i32::from(c[2]) * 11) / 100;
+        // Preserve deep mortar shadows while tinting mid/bright slab stone richly.
+        let weight = (56 + (lum * 200) / 110).clamp(56, 256);
+        c[0] = (i32::from(c[0]) + (dr * weight) / 256).clamp(0, 255) as u8;
+        c[1] = (i32::from(c[1]) + (dg * weight) / 256).clamp(0, 255) as u8;
+        c[2] = (i32::from(c[2]) + (db * weight) / 256).clamp(0, 255) as u8;
+        c[3] = 255;
+    }
+    let total_bytes = FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES;
+    if cache.tiles.len() != total_bytes {
+        cache.tiles.resize(total_bytes, 0);
+    }
+    let pal = &cache.rgba;
+    let tiles = &mut cache.tiles;
+    let side = usize::from(FLOOR_TILE_SIZE);
+    let stride = side / 2;
+    for tile in 0..FLOOR_TILE_COUNT {
+        let s0 = tile * FLOOR_TILE_BYTES;
+        let tile_samples = floor.samples.get(s0..s0 + FLOOR_TILE_BYTES)?;
+        let dst = &mut tiles[tile * FLOOR_TILE_RGBA_BYTES..(tile + 1) * FLOOR_TILE_RGBA_BYTES];
+        for y in 0..side {
+            let src_row = &tile_samples[y * stride..(y + 1) * stride];
+            let dst_row = &mut dst[y * side * 4..(y + 1) * side * 4];
+            for x in 0..side {
+                let byte = src_row[x >> 1];
+                let pi = if (x & 1) == 0 {
+                    (byte >> 4) as usize
+                } else {
+                    (byte & 0x0F) as usize
+                } * 4;
+                let di = x * 4;
+                dst_row[di..di + 4].copy_from_slice(&pal[pi..pi + 4]);
+            }
+        }
+        apply_pixel_relief(dst, side, side, 42, true, true);
+    }
+    cache.tint = target_slab;
+    cache.ready = true;
+    Some(())
+}
+
 /// Borrow one of the 8 baked `48×48` stone floor tiles decoded as opaque
 /// `RGBA8888` and tinted to the current wave mood (`target_slab`). The cache
 /// refreshes only when `target_slab` changes (once per 5-wave biome or boss).
@@ -547,51 +808,7 @@ pub fn with_floor_tile<R>(
 
     FLOOR_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
-        if !cache.ready || cache.tint != target_slab {
-            // Baseline average of the baked indigo-slate floor palette.
-            const BASE: (i32, i32, i32) = (68, 62, 100);
-            let dr = target_slab.0 - BASE.0;
-            let dg = target_slab.1 - BASE.1;
-            let db = target_slab.2 - BASE.2;
-            cache.rgba.copy_from_slice(floor.palette);
-            for c in cache.rgba.as_chunks_mut::<4>().0 {
-                c[0] = (i32::from(c[0]) + dr).clamp(0, 255) as u8;
-                c[1] = (i32::from(c[1]) + dg).clamp(0, 255) as u8;
-                c[2] = (i32::from(c[2]) + db).clamp(0, 255) as u8;
-                c[3] = 255;
-            }
-            let total_bytes = FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES;
-            if cache.tiles.len() != total_bytes {
-                cache.tiles.resize(total_bytes, 0);
-            }
-            let cache_mut = &mut *cache;
-            let pal = &cache_mut.rgba;
-            let tiles = &mut cache_mut.tiles;
-            let side = usize::from(FLOOR_TILE_SIZE);
-            let stride = side / 2;
-            for tile in 0..FLOOR_TILE_COUNT {
-                let s0 = tile * FLOOR_TILE_BYTES;
-                let tile_samples = floor.samples.get(s0..s0 + FLOOR_TILE_BYTES)?;
-                let dst =
-                    &mut tiles[tile * FLOOR_TILE_RGBA_BYTES..(tile + 1) * FLOOR_TILE_RGBA_BYTES];
-                for y in 0..side {
-                    let src_row = &tile_samples[y * stride..(y + 1) * stride];
-                    let dst_row = &mut dst[y * side * 4..(y + 1) * side * 4];
-                    for x in 0..side {
-                        let byte = src_row[x >> 1];
-                        let pi = if (x & 1) == 0 {
-                            (byte >> 4) as usize
-                        } else {
-                            (byte & 0x0F) as usize
-                        } * 4;
-                        let di = x * 4;
-                        dst_row[di..di + 4].copy_from_slice(&pal[pi..pi + 4]);
-                    }
-                }
-            }
-            cache.tint = target_slab;
-            cache.ready = true;
-        }
+        refresh_floor_cache(&mut cache, floor, target_slab)?;
         let start = idx * FLOOR_TILE_RGBA_BYTES;
         let tile_rgba = cache.tiles.get_mut(start..start + FLOOR_TILE_RGBA_BYTES)?;
         let tex = Texture::new(
@@ -614,50 +831,7 @@ pub fn with_classic_floor_pixels<R>(
     let floor = with_assets(|assets| assets.floor)?;
     FLOOR_CACHE.with(|cell| {
         let mut cache = cell.borrow_mut();
-        if !cache.ready || cache.tint != target_slab {
-            const BASE: (i32, i32, i32) = (68, 62, 100);
-            let dr = target_slab.0 - BASE.0;
-            let dg = target_slab.1 - BASE.1;
-            let db = target_slab.2 - BASE.2;
-            cache.rgba.copy_from_slice(floor.palette);
-            for c in cache.rgba.as_chunks_mut::<4>().0 {
-                c[0] = (i32::from(c[0]) + dr).clamp(0, 255) as u8;
-                c[1] = (i32::from(c[1]) + dg).clamp(0, 255) as u8;
-                c[2] = (i32::from(c[2]) + db).clamp(0, 255) as u8;
-                c[3] = 255;
-            }
-            let total_bytes = FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES;
-            if cache.tiles.len() != total_bytes {
-                cache.tiles.resize(total_bytes, 0);
-            }
-            let cache_mut = &mut *cache;
-            let pal = &cache_mut.rgba;
-            let tiles = &mut cache_mut.tiles;
-            let side = usize::from(FLOOR_TILE_SIZE);
-            let stride = side / 2;
-            for tile in 0..FLOOR_TILE_COUNT {
-                let s0 = tile * FLOOR_TILE_BYTES;
-                let tile_samples = floor.samples.get(s0..s0 + FLOOR_TILE_BYTES)?;
-                let dst =
-                    &mut tiles[tile * FLOOR_TILE_RGBA_BYTES..(tile + 1) * FLOOR_TILE_RGBA_BYTES];
-                for y in 0..side {
-                    let src_row = &tile_samples[y * stride..(y + 1) * stride];
-                    let dst_row = &mut dst[y * side * 4..(y + 1) * side * 4];
-                    for x in 0..side {
-                        let byte = src_row[x >> 1];
-                        let pi = if (x & 1) == 0 {
-                            (byte >> 4) as usize
-                        } else {
-                            (byte & 0x0F) as usize
-                        } * 4;
-                        let di = x * 4;
-                        dst_row[di..di + 4].copy_from_slice(&pal[pi..pi + 4]);
-                    }
-                }
-            }
-            cache.tint = target_slab;
-            cache.ready = true;
-        }
+        refresh_floor_cache(&mut cache, floor, target_slab)?;
         if cache.tiles.len() < FLOOR_TILE_COUNT * FLOOR_TILE_RGBA_BYTES {
             return None;
         }
@@ -727,6 +901,27 @@ pub fn with_ui_chrome<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -
         return None;
     }
     with_assets(|assets| assets.ui_chrome[index].as_ref().map(f))
+}
+
+/// Borrow a zero-copy top-`rows` sub-slice of a cached UI chrome texture so short
+/// cards, buttons and residual bottom tile bands blit at exact 1:1 pixel ratio
+/// without squashing or leaving bare strips.
+pub fn with_ui_chrome_slice<R>(
+    index: usize,
+    max_rows: u16,
+    f: impl FnOnce(&Texture<'_>) -> R,
+) -> Option<R> {
+    if index >= UI_CHROME_COUNT || max_rows == 0 {
+        return None;
+    }
+    with_assets(|assets| {
+        let (w, h, ref bytes) = assets.ui_chrome_rgba[index];
+        let rows = max_rows.min(h);
+        let needed = usize::from(w) * usize::from(rows) * 4;
+        let slice = bytes.get(..needed)?;
+        let tex = Texture::from_ref(slice, w, rows, ColorFormat::RGBA8888).ok()?;
+        Some(f(&tex))
+    })
 }
 
 /// Borrow a cached `32×32` `RGBA8888` architectural wall/roof/glass texture (`tower_walls.mirx`).

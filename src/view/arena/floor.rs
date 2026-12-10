@@ -217,6 +217,27 @@ impl WallCam {
     }
 }
 
+/// Per-floor atmospheric distance fog color harmonized with each Tower biome.
+pub(super) fn tower_biome_fog(floor: u8) -> (i32, i32, i32) {
+    match floor {
+        1 => (12, 16, 30), // 1F Code Cubicles: deep slate-indigo
+        2 => (10, 22, 26), // 2F Ops & Pantry: cool server-room teal
+        3 => (18, 12, 32), // 3F AI Lab: neural violet haze
+        4 => (24, 18, 14), // 4F Exec Suite: warm mahogany-amber
+        5 => (26, 12, 18), // 5F Nasdaq: crimson-gold trading floor
+        6 => (22, 8, 30),  // 404 Void: glitch magenta
+        _ => (8, 22, 16),  // B2 Core DB: obsidian emerald
+    }
+}
+
+/// Vertical wall shading LUT (0 = top cornice, 31 = floor baseboard contact):
+/// adds crisp sunlit parapet cornice rim (+14%) and deep floor-contact base AO (-35%)
+/// at zero extra multiply cost inside `rasterize_uv_tri`.
+const WALL_VERT_SHADE: [i32; 32] = [
+    292, 280, 268, 260, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256,
+    256, 256, 254, 250, 246, 240, 234, 224, 214, 202, 190, 178, 166,
+];
+
 #[allow(clippy::too_many_arguments)]
 fn rasterize_uv_tri(
     buf: &mut [u8],
@@ -228,6 +249,8 @@ fn rasterize_uv_tri(
     tex: &[u8],
     shade_256: i32,
     alpha_scale_256: i32,
+    fog_rgb: (i32, i32, i32),
+    wall_vert_ao: bool,
     dirty_y0: &mut usize,
     dirty_y1: &mut usize,
 ) {
@@ -252,6 +275,7 @@ fn rasterize_uv_tri(
         0
     };
     let inv_fog = 256 - fog;
+    let (fog_r, fog_g, fog_b) = fog_rgb;
 
     // Edge equation partial derivatives for O(1) incremental barycentric stepping.
     let e0_dx = v1.y - v2.y;
@@ -297,17 +321,22 @@ fn rasterize_uv_tri(
                     let w = 1.0 / iw;
                     let u = (b0 * v0.u_w + b1 * v1.u_w + b2 * v2.u_w) * w;
                     let v = (b0 * v0.v_w + b1 * v1.v_w + b2 * v2.v_w) * w;
-                    let tx = ((u * 32.0).floor() as i32).rem_euclid(32) as usize;
-                    let ty = ((v * 32.0).floor() as i32).rem_euclid(32) as usize;
+                    let tx = ((u * 32.0).floor() as i32 & 31) as usize;
+                    let ty = ((v * 32.0).floor() as i32 & 31) as usize;
                     let ti = (ty * 32 + tx) * 4;
                     let ta = (i32::from(tex[ti + 3]) * alpha_scale_256) >> 8;
                     if ta > 0 {
-                        let sr = ((i32::from(tex[ti]) * shade_256) >> 8).min(255);
-                        let sg = ((i32::from(tex[ti + 1]) * shade_256) >> 8).min(255);
-                        let sb = ((i32::from(tex[ti + 2]) * shade_256) >> 8).min(255);
-                        let fr = ((sr * inv_fog + 10 * fog) >> 8) as u8;
-                        let fg = ((sg * inv_fog + 12 * fog) >> 8) as u8;
-                        let fb = ((sb * inv_fog + 22 * fog) >> 8) as u8;
+                        let eff_shade = if wall_vert_ao {
+                            (shade_256 * WALL_VERT_SHADE[ty]) >> 8
+                        } else {
+                            shade_256
+                        };
+                        let sr = ((i32::from(tex[ti]) * eff_shade) >> 8).min(255);
+                        let sg = ((i32::from(tex[ti + 1]) * eff_shade) >> 8).min(255);
+                        let sb = ((i32::from(tex[ti + 2]) * eff_shade) >> 8).min(255);
+                        let fr = ((sr * inv_fog + fog_r * fog) >> 8) as u8;
+                        let fg = ((sg * inv_fog + fog_g * fog) >> 8) as u8;
+                        let fb = ((sb * inv_fog + fog_b * fog) >> 8) as u8;
                         let di = row_off + px as usize * 4;
                         if ta >= 250 {
                             buf[di] = fr;
@@ -356,6 +385,8 @@ fn emit_textured_world_quad(
     tex: &[u8],
     shade_256: i32,
     alpha_scale_256: i32,
+    fog_rgb: (i32, i32, i32),
+    wall_vert_ao: bool,
     dirty_y0: &mut usize,
     dirty_y1: &mut usize,
 ) {
@@ -427,6 +458,8 @@ fn emit_textured_world_quad(
             tex,
             shade_256,
             alpha_scale_256,
+            fog_rgb,
+            wall_vert_ao,
             dirty_y0,
             dirty_y1,
         );
@@ -460,6 +493,7 @@ pub(super) fn rasterize_tower_walls_3d(
     let ez = f64::from(eye_z.to_f32());
     let wh = f64::from(wall_h.to_f32());
     let floor_panel = usize::from(tower.floor.saturating_sub(1)).min(6);
+    let fog_rgb = tower_biome_fog(tower.floor);
     let pulse = ((clock_ms / 18) % 60) as i32;
     let gate_alpha = (180 + (30 - (pulse - 30).abs()) * 2).clamp(160, 255);
     let is_solid = |c: usize, r: usize| {
@@ -520,6 +554,8 @@ pub(super) fn rasterize_tower_walls_3d(
                                     tex,
                                     256,
                                     256,
+                                    fog_rgb,
+                                    true,
                                     &mut y0,
                                     &mut y1,
                                 );
@@ -538,6 +574,8 @@ pub(super) fn rasterize_tower_walls_3d(
                                     tex,
                                     226,
                                     256,
+                                    fog_rgb,
+                                    true,
                                     &mut y0,
                                     &mut y1,
                                 );
@@ -556,6 +594,8 @@ pub(super) fn rasterize_tower_walls_3d(
                                     tex,
                                     272,
                                     256,
+                                    fog_rgb,
+                                    true,
                                     &mut y0,
                                     &mut y1,
                                 );
@@ -574,11 +614,18 @@ pub(super) fn rasterize_tower_walls_3d(
                                     tex,
                                     206,
                                     256,
+                                    fog_rgb,
+                                    true,
                                     &mut y0,
                                     &mut y1,
                                 );
                             }
-                            // Riveted industrial steel roof deck cap.
+                            // Riveted industrial steel roof deck cap (slightly brighter on exposed parapet corners).
+                            let exposed_edges = i32::from(south_open)
+                                + i32::from(north_open)
+                                + i32::from(west_open)
+                                + i32::from(east_open);
+                            let roof_shade = 236 + exposed_edges * 7;
                             emit_textured_world_quad(
                                 &mut buf,
                                 &wcam,
@@ -590,8 +637,10 @@ pub(super) fn rasterize_tower_walls_3d(
                                 ],
                                 UV_ROOF,
                                 roof_tex,
-                                244,
+                                roof_shade,
                                 256,
+                                fog_rgb,
+                                false,
                                 &mut y0,
                                 &mut y1,
                             );
@@ -608,7 +657,8 @@ pub(super) fn rasterize_tower_walls_3d(
                                 [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
                             };
                             emit_textured_world_quad(
-                                &mut buf, &wcam, quad, UV_QUAD, tex, 256, 220, &mut y0, &mut y1,
+                                &mut buf, &wcam, quad, UV_QUAD, tex, 256, 220, fog_rgb, false,
+                                &mut y0, &mut y1,
                             );
                         }
                         TileKind::DoorVault | TileKind::DoorLaser => {
@@ -631,6 +681,8 @@ pub(super) fn rasterize_tower_walls_3d(
                                 tex,
                                 if tk == TileKind::DoorVault { 256 } else { 220 },
                                 gate_alpha,
+                                fog_rgb,
+                                false,
                                 &mut y0,
                                 &mut y1,
                             );
@@ -702,6 +754,12 @@ fn rasterize_classic_walls_3d(
             let mut y1 = 0usize;
             const UV_WALL: [[f64; 2]; 4] = [[0.0, 1.0], [2.0, 1.0], [2.0, 0.0], [0.0, 0.0]];
 
+            let th_void = theme().void;
+            let fog_rgb = (
+                i32::from(th_void.r),
+                i32::from(th_void.g),
+                i32::from(th_void.b),
+            );
             let mut x = 0.0;
             while x < w {
                 let x2 = (x + seg).min(w);
@@ -714,6 +772,8 @@ fn rasterize_classic_walls_3d(
                         brick,
                         220,
                         256,
+                        fog_rgb,
+                        true,
                         &mut y0,
                         &mut y1,
                     );
@@ -727,6 +787,8 @@ fn rasterize_classic_walls_3d(
                         brick,
                         244,
                         256,
+                        fog_rgb,
+                        true,
                         &mut y0,
                         &mut y1,
                     );
@@ -745,6 +807,8 @@ fn rasterize_classic_walls_3d(
                         brick,
                         256,
                         256,
+                        fog_rgb,
+                        true,
                         &mut y0,
                         &mut y1,
                     );
@@ -758,6 +822,8 @@ fn rasterize_classic_walls_3d(
                         brick,
                         206,
                         256,
+                        fog_rgb,
+                        true,
                         &mut y0,
                         &mut y1,
                     );
@@ -834,7 +900,7 @@ pub fn projected_floor(
     tower: Option<&crate::sim::TowerState>,
     clock: u64,
 ) {
-    backdrop(p, cam, view, tower.is_some());
+    backdrop(p, cam, view, tower.map(|t| t.floor), clock);
     let aw = fixed(bounds[0]);
     let ah = fixed(bounds[1]);
 
@@ -1038,6 +1104,10 @@ fn rasterize_textured_floor(
         let glitch_tick = (clock / 180) as usize;
         let is_f6 = t.floor == 6;
         let is_b2 = t.floor == 7;
+        let (fog_r, fog_g, fog_b) = tower_biome_fog(t.floor);
+        let inv_tile = 1.0 / (TILE as f64);
+        let cols_i = TOWER_COLS as i32;
+        let rows_i = TOWER_ROWS as i32;
         return crate::materials::with_tower_floor_pixels(t.floor, |tiles| {
             FLOOR_BUF.with(|cell| {
                 let mut buf = cell.borrow_mut();
@@ -1070,12 +1140,14 @@ fn rasterize_textured_floor(
                     let right_0 = (0.5 - half_w) * step_r;
                     let wx_0 = cx + forward * syaw + right_0 * cyaw;
                     let wz_0 = cz + forward * cyaw - right_0 * syaw;
-                    let dwx = (step_r * cyaw * FP_SCALE) as i64;
-                    let dwz = (-step_r * syaw * FP_SCALE) as i64;
-                    let mut wx_fp = (wx_0 * FP_SCALE) as i64;
-                    let mut wz_fp = (wz_0 * FP_SCALE) as i64;
+                    // Step directly in Q48.16 tile-space (`wx / 80`) to eliminate ALL
+                    // 4 integer divisions per floor pixel!
+                    let dtx = (step_r * cyaw * inv_tile * FP_SCALE) as i64;
+                    let dtz = (-step_r * syaw * inv_tile * FP_SCALE) as i64;
+                    let mut tx_fp = (wx_0 * inv_tile * FP_SCALE) as i64;
+                    let mut tz_fp = (wz_0 * inv_tile * FP_SCALE) as i64;
 
-                    // Gentle atmospheric depth fog toward dark architectural void `(10, 12, 22)`.
+                    // Per-floor atmospheric depth fog toward biome void.
                     let fog = if depth > 420.0 {
                         (((depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
                     } else {
@@ -1085,17 +1157,19 @@ fn rasterize_textured_floor(
 
                     let row_out = &mut buf[py * fw * 4..(py + 1) * fw * 4];
                     for px in 0..fw {
-                        let wx_i = (wx_fp >> 16) as i32;
-                        let wz_i = (wz_fp >> 16) as i32;
-                        wx_fp = wx_fp.wrapping_add(dwx);
-                        wz_fp = wz_fp.wrapping_add(dwz);
+                        let ix_i = (tx_fp >> 16) as i32;
+                        let iz_i = (tz_fp >> 16) as i32;
+                        let fx = (tx_fp & 0xFFFF) as usize;
+                        let fz = (tz_fp & 0xFFFF) as usize;
+                        tx_fp = tx_fp.wrapping_add(dtx);
+                        tz_fp = tz_fp.wrapping_add(dtz);
                         let dst = &mut row_out[px * 4..px * 4 + 4];
-                        if wx_i < 0 || wz_i < 0 || wx_i >= aw_i || wz_i >= ah_i {
+                        if ix_i < 0 || iz_i < 0 || ix_i >= cols_i || iz_i >= rows_i {
                             dst.copy_from_slice(&[0, 0, 0, 0]);
                             continue;
                         }
-                        let ix = (wx_i / TILE) as usize;
-                        let iz = (wz_i / TILE) as usize;
+                        let ix = ix_i as usize;
+                        let iz = iz_i as usize;
                         let cell_idx = iz * TOWER_COLS + ix;
                         let tk = TileKind::from_u8(t.tiles[cell_idx]);
                         if matches!(
@@ -1105,16 +1179,9 @@ fn rasterize_textured_floor(
                             dst.copy_from_slice(&[0, 0, 0, 0]);
                             continue;
                         }
-                        let lx = wx_i - (ix as i32) * TILE;
-                        let lz = wz_i - (iz as i32) * TILE;
-                        let u = ((lx * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1)
-                            as usize;
-                        let v = (tile_side as i32
-                            - 1
-                            - ((lz * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1))
-                            as usize;
-                        let variant = (cell_hash(ix as i32, iz as i32) as usize)
-                            % crate::materials::TOWER_FLOOR_VARIANTS;
+                        let u = (fx * tile_side) >> 16;
+                        let v = (tile_side - 1) - ((fz * tile_side) >> 16);
+                        let variant = (cell_hash(ix_i, iz_i) as usize) & 3;
                         let si = (v * tile_side + u) * 4;
                         let src = &tiles[variant][si..si + 4];
                         let mut r = i32::from(src[0]);
@@ -1168,21 +1235,43 @@ fn rasterize_textured_floor(
                             b = (b * 228 + 152 * 28) >> 8;
                         }
 
-                        // Soft 4-sided 3D wall-base contact ambient occlusion.
-                        let ao = (meta & (1 << 3) != 0 && lx < 12)
-                            || (meta & (1 << 4) != 0 && lx >= TILE - 12)
-                            || (meta & (1 << 5) != 0 && lz < 12)
-                            || (meta & (1 << 6) != 0 && lz >= TILE - 12);
-                        if ao {
-                            r = (r * 188) >> 8;
-                            g = (g * 188) >> 8;
-                            b = (b * 188) >> 8;
+                        // Smooth 4-sided + corner distance ambient occlusion (`0..18u` ramp).
+                        let wall_flags = meta & 0x78;
+                        if wall_flags != 0 {
+                            let lx = ((fx * 80) >> 16) as i32;
+                            let lz = ((fz * 80) >> 16) as i32;
+                            let mut dx_w = 24i32;
+                            let mut dz_w = 24i32;
+                            if (wall_flags & (1 << 3)) != 0 {
+                                dx_w = dx_w.min(lx);
+                            }
+                            if (wall_flags & (1 << 4)) != 0 {
+                                dx_w = dx_w.min(TILE - 1 - lx);
+                            }
+                            if (wall_flags & (1 << 5)) != 0 {
+                                dz_w = dz_w.min(lz);
+                            }
+                            if (wall_flags & (1 << 6)) != 0 {
+                                dz_w = dz_w.min(TILE - 1 - lz);
+                            }
+                            let min_d = dx_w.min(dz_w);
+                            if min_d < 18 {
+                                let mut shade = 152 + min_d * 6;
+                                // Deepen inside-corner pockets where two walls meet.
+                                if dx_w < 14 && dz_w < 14 {
+                                    shade -= (14 - dx_w.max(dz_w)) * 3;
+                                }
+                                shade = shade.clamp(128, 256);
+                                r = (r * shade) >> 8;
+                                g = (g * shade) >> 8;
+                                b = (b * shade) >> 8;
+                            }
                         }
 
                         if fog > 0 {
-                            r = (r * inv_fog + 10 * fog) >> 8;
-                            g = (g * inv_fog + 12 * fog) >> 8;
-                            b = (b * inv_fog + 22 * fog) >> 8;
+                            r = (r * inv_fog + fog_r * fog) >> 8;
+                            g = (g * inv_fog + fog_g * fog) >> 8;
+                            b = (b * inv_fog + fog_b * fog) >> 8;
                         }
                         dst[0] = r.clamp(0, 255) as u8;
                         dst[1] = g.clamp(0, 255) as u8;
@@ -1213,7 +1302,7 @@ fn rasterize_textured_floor(
     }
 
     // Classic Arena 3D: sample the tinted `floor_tiles.mirx` 8-tile stone atlas
-    // plus soft apron haze outside the arena boundary.
+    // using zero-division Q48.16 tile stepping plus soft apron haze outside the arena.
     let th = theme();
     let mid_r = ((th.slab_a.0 + th.slab_b.0) / 2).clamp(0, 255);
     let mid_g = ((th.slab_a.1 + th.slab_b.1) / 2).clamp(0, 255);
@@ -1224,6 +1313,10 @@ fn rasterize_textured_floor(
     let edge_r = i32::from(th.edge.r);
     let edge_g = i32::from(th.edge.g);
     let edge_b = i32::from(th.edge.b);
+    let inv_tile = 1.0 / (TILE as f64);
+    let aw_tile_fp = ((aw_i as f64) * inv_tile * FP_SCALE) as i64;
+    let ah_tile_fp = ((ah_i as f64) * inv_tile * FP_SCALE) as i64;
+    let border_tile_fp = ((3.0 * inv_tile) * FP_SCALE) as i64;
 
     crate::materials::with_classic_floor_pixels(th.slab_a, |classic_tiles| {
         FLOOR_BUF.with(|cell| {
@@ -1257,10 +1350,10 @@ fn rasterize_textured_floor(
                 let right_0 = (0.5 - half_w) * step_r;
                 let wx_0 = cx + forward * syaw + right_0 * cyaw;
                 let wz_0 = cz + forward * cyaw - right_0 * syaw;
-                let dwx = (step_r * cyaw * FP_SCALE) as i64;
-                let dwz = (-step_r * syaw * FP_SCALE) as i64;
-                let mut wx_fp = (wx_0 * FP_SCALE) as i64;
-                let mut wz_fp = (wz_0 * FP_SCALE) as i64;
+                let dtx = (step_r * cyaw * inv_tile * FP_SCALE) as i64;
+                let dtz = (-step_r * syaw * inv_tile * FP_SCALE) as i64;
+                let mut tx_fp = (wx_0 * inv_tile * FP_SCALE) as i64;
+                let mut tz_fp = (wz_0 * inv_tile * FP_SCALE) as i64;
 
                 let fog = if depth > 460.0 {
                     (((depth - 460.0) / 1100.0).clamp(0.0, 0.45) * 256.0) as i32
@@ -1271,12 +1364,14 @@ fn rasterize_textured_floor(
 
                 let row_out = &mut buf[py * fw * 4..(py + 1) * fw * 4];
                 for px in 0..fw {
-                    let wx_i = (wx_fp >> 16) as i32;
-                    let wz_i = (wz_fp >> 16) as i32;
-                    wx_fp = wx_fp.wrapping_add(dwx);
-                    wz_fp = wz_fp.wrapping_add(dwz);
+                    let cur_tx = tx_fp;
+                    let cur_tz = tz_fp;
+                    tx_fp = tx_fp.wrapping_add(dtx);
+                    tz_fp = tz_fp.wrapping_add(dtz);
                     let dst = &mut row_out[px * 4..px * 4 + 4];
-                    if wx_i < 0 || wz_i < 0 || wx_i >= aw_i || wz_i >= ah_i {
+                    if cur_tx < 0 || cur_tz < 0 || cur_tx >= aw_tile_fp || cur_tz >= ah_tile_fp {
+                        let wx_i = ((cur_tx * TILE as i64) >> 16) as i32;
+                        let wz_i = ((cur_tz * TILE as i64) >> 16) as i32;
                         let out_x = if wx_i < 0 {
                             -wx_i
                         } else if wx_i >= aw_i {
@@ -1305,28 +1400,28 @@ fn rasterize_textured_floor(
                         continue;
                     }
                     // Crisp glowing arena perimeter line right inside the border.
-                    if wx_i < 3 || wx_i >= aw_i - 3 || wz_i < 3 || wz_i >= ah_i - 3 {
+                    if cur_tx < border_tile_fp
+                        || cur_tx >= aw_tile_fp - border_tile_fp
+                        || cur_tz < border_tile_fp
+                        || cur_tz >= ah_tile_fp - border_tile_fp
+                    {
                         dst[0] = ((edge_r * inv_fog + vr * fog) >> 8) as u8;
                         dst[1] = ((edge_g * inv_fog + vg * fog) >> 8) as u8;
                         dst[2] = ((edge_b * inv_fog + vb * fog) >> 8) as u8;
                         dst[3] = 255;
                         continue;
                     }
-                    let ix = wx_i / TILE;
-                    let iz = wz_i / TILE;
-                    let lx = wx_i - ix * TILE;
-                    let lz = wz_i - iz * TILE;
-                    let u =
-                        ((lx * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1) as usize;
-                    let v = (tile_side as i32
-                        - 1
-                        - ((lz * tile_side as i32) / TILE).clamp(0, tile_side as i32 - 1))
-                        as usize;
+                    let ix = (cur_tx >> 16) as i32;
+                    let iz = (cur_tz >> 16) as i32;
+                    let fx = (cur_tx & 0xFFFF) as usize;
+                    let fz = (cur_tz & 0xFFFF) as usize;
+                    let u = (fx * tile_side) >> 16;
+                    let v = (tile_side - 1) - ((fz * tile_side) >> 16);
                     let h = cell_hash(ix, iz);
                     let variant = if (h % 10) < 7 {
-                        (h as usize) % 4
+                        (h as usize) & 3
                     } else {
-                        4 + ((h >> 4) as usize) % 4
+                        4 + (((h >> 4) as usize) & 3)
                     };
                     let si = variant * tile_bytes + (v * tile_side + u) * 4;
                     let src = &classic_tiles[si..si + 4];
@@ -1404,10 +1499,17 @@ fn mix(a: Color, b: Color, t: Fixed) -> Color {
     Color::rgb(ch(a.r, b.r), ch(a.g, b.g), ch(a.b, b.b))
 }
 
-/// Void everywhere, then sky bands down to the horizon.
-fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, tower: bool) {
-    let void_col = if tower {
-        Color::rgb(10, 12, 22)
+/// Void everywhere, then biome-harmonized sky bands and parallax skyline down to the horizon.
+fn backdrop(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    tower_floor: Option<u8>,
+    clock_ms: u64,
+) {
+    let void_col = if let Some(fl) = tower_floor {
+        let (fr, fg, fb) = tower_biome_fog(fl);
+        Color::rgb(fr as u8, fg as u8, fb as u8)
     } else {
         theme().void
     };
@@ -1419,13 +1521,30 @@ fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, tower: bool) 
     if height <= Fixed::ZERO {
         return;
     }
-    if tower {
-        // Dark corporate night ceiling above the horizon in Tower mode.
+    if let Some(fl) = tower_floor {
+        // Biome-tinted corporate night sky above the horizon in Tower 3D mode.
+        let (fr, fg, fb) = tower_biome_fog(fl);
         let sky = [
-            Color::rgb(8, 10, 18),
-            Color::rgb(11, 14, 25),
-            Color::rgb(15, 19, 34),
-            Color::rgb(20, 24, 42),
+            Color::rgb(
+                (fr / 2).clamp(4, 30) as u8,
+                (fg / 2).clamp(4, 30) as u8,
+                (fb / 2 + 4).clamp(8, 38) as u8,
+            ),
+            Color::rgb(
+                (fr * 3 / 4).clamp(6, 40) as u8,
+                (fg * 3 / 4).clamp(6, 40) as u8,
+                (fb * 3 / 4 + 6).clamp(10, 48) as u8,
+            ),
+            Color::rgb(
+                fr.clamp(8, 52) as u8,
+                fg.clamp(8, 52) as u8,
+                (fb + 8).clamp(14, 62) as u8,
+            ),
+            Color::rgb(
+                (fr + 10).clamp(12, 68) as u8,
+                (fg + 10).clamp(12, 68) as u8,
+                (fb + 16).clamp(20, 80) as u8,
+            ),
         ];
         let bands = sky.len() as i32;
         for (i, color) in sky.iter().enumerate() {
@@ -1436,6 +1555,76 @@ fn backdrop(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, tower: bool) 
                 *color,
                 Fixed::ZERO,
             );
+        }
+        // Yaw-scrolling pixel-art corporate cyber-skyline silhouettes & twinkling office lights.
+        let win_col = match fl {
+            1 => Color::rgba(96, 186, 255, 130),
+            2 => Color::rgba(76, 232, 190, 130),
+            3 => Color::rgba(190, 128, 255, 135),
+            4 => Color::rgba(255, 204, 102, 135),
+            5 => Color::rgba(255, 118, 86, 145),
+            6 => Color::rgba(240, 88, 255, 145),
+            _ => Color::rgba(68, 246, 162, 145),
+        };
+        let bldg_col = Color::rgb(
+            (fr / 2 + 2).clamp(4, 24) as u8,
+            (fg / 2 + 2).clamp(4, 24) as u8,
+            (fb / 2 + 5).clamp(8, 34) as u8,
+        );
+        let rim_col = Color::rgba(
+            (fr + 28).clamp(24, 110) as u8,
+            (fg + 28).clamp(24, 110) as u8,
+            (fb + 36).clamp(32, 130) as u8,
+            96,
+        );
+        let vw_i = view.w.to_int().max(64);
+        let hh_i = height.to_int().max(16);
+        let yaw_shift = ((cam.yaw.to_f32() / 360.0) * (vw_i as f32) * 1.4).round() as i32;
+        let span = vw_i + 128;
+        let blink_phase = (clock_ms / 900) as u32;
+        for b in 0..14i32 {
+            let hash = cell_hash(b * 7 + i32::from(fl) * 13, 31);
+            let bw = 26 + ((hash & 7) as i32) * 6;
+            let bh = (hh_i * (24 + (((hash >> 3) & 15) as i32) * 3) / 100)
+                .clamp(12, hh_i.saturating_sub(4).max(12));
+            let base_x = (b * span) / 14 + (((hash >> 7) & 31) as i32);
+            let sx = ((base_x - yaw_shift).rem_euclid(span)) - 64;
+            let bx = view.x + Fixed::from_int(sx & !1);
+            let by = (horizon - Fixed::from_int(bh)).floor();
+            if bx + Fixed::from_int(bw) <= view.x || bx >= view.x + view.w {
+                continue;
+            }
+            p.fill(
+                Rect::new(bx, by, Fixed::from_int(bw), Fixed::from_int(bh + 2)),
+                bldg_col,
+                Fixed::ZERO,
+            );
+            // Crisp 2px pixel cornice catchlight on skyscraper roof.
+            p.fill(
+                Rect::new(bx, by, Fixed::from_int(bw), Fixed::from_int(2)),
+                rim_col,
+                Fixed::ZERO,
+            );
+            // Sparse lit 2x2 pixel office windows.
+            let cols = ((bw - 8) / 8).clamp(1, 5);
+            let rows = ((bh - 8) / 8).clamp(1, 5);
+            for wy in 0..rows {
+                for wx in 0..cols {
+                    let wh = hash ^ ((wx as u32) * 37) ^ ((wy as u32) * 91);
+                    if wh.is_multiple_of(5) || (wh + blink_phase).is_multiple_of(19) {
+                        p.fill(
+                            Rect::new(
+                                bx + Fixed::from_int(4 + wx * 8),
+                                by + Fixed::from_int(6 + wy * 8),
+                                Fixed::from_int(4),
+                                Fixed::from_int(2),
+                            ),
+                            win_col,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
         }
         return;
     }

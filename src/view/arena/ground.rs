@@ -30,7 +30,6 @@ pub(super) const FLECK_DARK: Color = Color::rgba(44, 38, 72, 128);
 pub(super) const FLECK_LIGHT: Color = Color::rgba(104, 96, 150, 128);
 pub(super) const CRACK: Color = Color::rgb(34, 29, 54);
 const EDGE: Color = Color::rgb(136, 122, 196);
-const SHADOW: Color = Color::rgba(10, 8, 12, 90);
 const SUN: [Fixed; 2] = [Fixed::from_int(5), Fixed::from_int(4)];
 
 #[component]
@@ -173,16 +172,19 @@ pub fn paint_ground(
                 }
             }
 
-            // Classic arena grid and boundary (Tower floors carry their own baked
-            // architectural tile seams and extruded room walls).
+            // Classic arena subtle grid overlay (softened so baked stone bevel relief breathes).
             if !game.sim.tower.active {
+                let grid_col = Color {
+                    a: 46,
+                    ..theme().grid
+                };
                 let mut x = (x0.to_int() / TILE) * TILE;
                 while x <= x1.to_int() {
                     if let (Some(a), Some(b)) = (
                         project(cam, view, [fixed(x as f32), Fixed::ZERO, z0]),
                         project(cam, view, [fixed(x as f32), Fixed::ZERO, z1]),
                     ) {
-                        p.line(a, b, theme().grid, Fixed::ONE);
+                        p.line(a, b, grid_col, Fixed::ONE);
                     }
                     x += TILE;
                 }
@@ -192,7 +194,7 @@ pub fn paint_ground(
                         project(cam, view, [x0, Fixed::ZERO, fixed(z as f32)]),
                         project(cam, view, [x1, Fixed::ZERO, fixed(z as f32)]),
                     ) {
-                        p.line(a, b, theme().grid, Fixed::ONE);
+                        p.line(a, b, grid_col, Fixed::ONE);
                     }
                     z += TILE;
                 }
@@ -351,26 +353,55 @@ pub fn paint_ground(
     // mounds, melee sweeps, and explosion blasts so none ever obscure the hero.
     crate::view::arena::effects::paint_ground_fx(&mut p, cam, view, game);
 
-    // Edge vignette (four non-overlapping aligned bands scaled proportionally
-    // so narrow mobile viewports never get oversized side curtains).
-    let band = (view.w.min(view.h) / Fixed::from_int(14))
-        .clamp(Fixed::from_int(20), Fixed::from_int(56))
+    // Smooth 3-step concentric pixel edge vignette (non-overlapping rings,
+    // replaces harsh single-step rectangle border while keeping narrow screens open).
+    let base_band = (view.w.min(view.h) / Fixed::from_int(16))
+        .clamp(Fixed::from_int(16), Fixed::from_int(48))
         .floor();
-    let vig = Color::rgba(8, 6, 10, 68);
     let vx = view.x.floor();
     let vy = view.y.floor();
     let vw = view.w.ceil();
     let vh = view.h.ceil();
-    p.fill(Rect::new(vx, vy, vw, band), vig, Fixed::ZERO);
-    p.fill(Rect::new(vx, vy + vh - band, vw, band), vig, Fixed::ZERO);
-    let mid_h = (vh - band * 2).max(Fixed::ZERO);
-    if mid_h > Fixed::ZERO {
-        p.fill(Rect::new(vx, vy + band, band, mid_h), vig, Fixed::ZERO);
+    let rings: [(Fixed, u8); 3] = [
+        (
+            (base_band * Fixed::from_ratio(45, 100))
+                .max(Fixed::from_int(8))
+                .floor(),
+            54,
+        ),
+        (
+            (base_band * Fixed::from_ratio(45, 100))
+                .max(Fixed::from_int(8))
+                .floor(),
+            28,
+        ),
+        (
+            (base_band * Fixed::from_ratio(50, 100))
+                .max(Fixed::from_int(8))
+                .floor(),
+            12,
+        ),
+    ];
+    let mut inset = Fixed::ZERO;
+    for (thick, a) in rings {
+        let rx = vx + inset;
+        let ry = vy + inset;
+        let rw = (vw - inset * 2).max(Fixed::ZERO);
+        let rh = (vh - inset * 2).max(Fixed::ZERO);
+        if rw <= thick * 2 || rh <= thick * 2 {
+            break;
+        }
+        let vig = Color::rgba(6, 5, 12, a);
+        p.fill(Rect::new(rx, ry, rw, thick), vig, Fixed::ZERO);
+        p.fill(Rect::new(rx, ry + rh - thick, rw, thick), vig, Fixed::ZERO);
+        let mid_h = rh - thick * 2;
+        p.fill(Rect::new(rx, ry + thick, thick, mid_h), vig, Fixed::ZERO);
         p.fill(
-            Rect::new(vx + vw - band, vy + band, band, mid_h),
+            Rect::new(rx + rw - thick, ry + thick, thick, mid_h),
             vig,
             Fixed::ZERO,
         );
+        inset += thick;
     }
 }
 
@@ -544,19 +575,56 @@ fn tower_floor_overlay(
                         if let Some(tint) = room_tint {
                             p.fill(tile_rect, tint, Fixed::ZERO);
                         }
-                        // Grounded soft ambient shadow cast immediately south (toward
-                        // the camera) of a solid north wall (`r + 1`).
+                        // Grounded 4-sided 2-step architectural ambient occlusion against adjacent walls.
                         if r + 1 < TOWER_ROWS
                             && is_solid_wall(c, r + 1)
                             && let Some(sh_pt) = project(
                                 cam,
                                 view,
-                                [cam.center[0], Fixed::ZERO, wz1 - Fixed::from_int(14)],
+                                [cam.center[0], Fixed::ZERO, wz1 - Fixed::from_int(18)],
                             )
                         {
+                            let cast_y = sh_pt.y.round();
+                            let crease_h =
+                                ((cast_y - yb_n).abs() / 3).max(Fixed::from_int(3)).floor();
                             p.fill(
-                                rect_from(x0, yb_n, x1, sh_pt.y.round()),
-                                Color::rgba(6, 8, 16, 92),
+                                rect_from(x0, yb_n, x1, cast_y),
+                                Color::rgba(6, 8, 16, 52),
+                                Fixed::ZERO,
+                            );
+                            p.fill(
+                                rect_from(x0, yb_n, x1, (yb_n + crease_h).min(cast_y)),
+                                Color::rgba(4, 6, 14, 92),
+                                Fixed::ZERO,
+                            );
+                        }
+                        if c > 0 && is_solid_wall(c - 1, r) {
+                            let seam_w = ((x1 - x0) / 8)
+                                .clamp(Fixed::from_int(4), Fixed::from_int(10))
+                                .floor();
+                            p.fill(
+                                rect_from(x0, yb_n, x0 + seam_w, yb_s),
+                                Color::rgba(5, 7, 15, 64),
+                                Fixed::ZERO,
+                            );
+                        }
+                        if c + 1 < TOWER_COLS && is_solid_wall(c + 1, r) {
+                            let seam_w = ((x1 - x0) / 8)
+                                .clamp(Fixed::from_int(4), Fixed::from_int(10))
+                                .floor();
+                            p.fill(
+                                rect_from(x1 - seam_w, yb_n, x1, yb_s),
+                                Color::rgba(5, 7, 15, 72),
+                                Fixed::ZERO,
+                            );
+                        }
+                        if r > 0 && is_solid_wall(c, r - 1) {
+                            let seam_h = ((yb_s - yb_n) / 10)
+                                .clamp(Fixed::from_int(3), Fixed::from_int(8))
+                                .floor();
+                            p.fill(
+                                rect_from(x0, yb_s - seam_h, x1, yb_s),
+                                Color::rgba(5, 7, 15, 58),
                                 Fixed::ZERO,
                             );
                         }
@@ -1885,7 +1953,8 @@ fn shadow(
     let ry = project(cam, view, [base[0] + s * r, Fixed::ZERO, base[2] + c * r])
         .map(|q| (q.y - center.y).abs())
         .unwrap_or(r);
-    // Crisp 3-band pixel-stepped oval contact shadow locked to the 2px voxel grid.
+    // Crisp 2-tier pixel-stepped oval contact shadow (soft outer penumbra +
+    // deep inner umbra core) locked to the 2px voxel grid.
     let cx = (center.x + SUN[0]).to_int() & !1;
     let cy = (center.y + SUN[1]).to_int() & !1;
     let hw = ((rx.to_int() + 1) & !1).max(4);
@@ -1893,6 +1962,8 @@ fn shadow(
     let mid_h = (hh & !1).max(2);
     let cap_h = ((hh / 2) & !1).max(2);
     let cap_w = ((hw * 3 / 4) & !1).max(2);
+    let penumbra = Color::rgba(6, 5, 16, 72);
+    let umbra = Color::rgba(4, 3, 12, 132);
     p.fill(
         Rect::new(
             Fixed::from_int(cx - hw),
@@ -1900,7 +1971,7 @@ fn shadow(
             Fixed::from_int(hw * 2),
             Fixed::from_int(mid_h),
         ),
-        SHADOW,
+        penumbra,
         Fixed::ZERO,
     );
     if hh >= 4 {
@@ -1911,7 +1982,7 @@ fn shadow(
                 Fixed::from_int(cap_w * 2),
                 Fixed::from_int(cap_h),
             ),
-            SHADOW,
+            penumbra,
             Fixed::ZERO,
         );
         p.fill(
@@ -1921,10 +1992,23 @@ fn shadow(
                 Fixed::from_int(cap_w * 2),
                 Fixed::from_int(cap_h),
             ),
-            SHADOW,
+            penumbra,
             Fixed::ZERO,
         );
     }
+    // Tight dark contact umbra directly beneath the actor's feet.
+    let uw = ((hw * 58 / 100) & !1).max(2);
+    let uh = ((mid_h * 66 / 100) & !1).max(2);
+    p.fill(
+        Rect::new(
+            Fixed::from_int(cx - uw),
+            Fixed::from_int(cy - uh / 2),
+            Fixed::from_int(uw * 2),
+            Fixed::from_int(uh),
+        ),
+        umbra,
+        Fixed::ZERO,
+    );
 }
 
 /// Screen rectangle of a world-space floor cell, clipped to the view. Exact
