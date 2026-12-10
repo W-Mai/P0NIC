@@ -658,9 +658,21 @@ impl Sim {
                 self.stats.values[ci] =
                     clamp_stat(Stat::CritChance, self.stats.values[ci] + tens * 5);
             }
-            Some(TaintedKind::DarkOverclock) => {
+            Some(TaintedKind::BountySniper) => {
+                let ci = Stat::CritChance as usize;
+                let ri = Stat::Range as usize;
+                self.stats.values[ci] = clamp_stat(Stat::CritChance, self.stats.values[ci] + 25);
+                self.stats.values[ri] = clamp_stat(Stat::Range, self.stats.values[ri] + 35);
+            }
+            Some(TaintedKind::ZenAscetic) => {
                 let di = Stat::Damage as usize;
-                self.stats.values[di] = clamp_stat(Stat::Damage, self.stats.values[di] + 25);
+                self.stats.values[di] = clamp_stat(Stat::Damage, self.stats.values[di] + 35);
+            }
+            Some(TaintedKind::MidnightCrawler) => {
+                let si = Stat::Speed as usize;
+                let dgi = Stat::Dodge as usize;
+                self.stats.values[si] = clamp_stat(Stat::Speed, self.stats.values[si] + 30);
+                self.stats.values[dgi] = clamp_stat(Stat::Dodge, self.stats.values[dgi] + 15);
             }
             _ => {}
         }
@@ -673,8 +685,8 @@ impl Sim {
         let mut new_max = Fixed::from_int(self.stat(Stat::MaxHp));
         if self.tainted_kind() == Some(TaintedKind::ZeroMarginIntern) {
             new_max = Fixed::ONE;
-        } else if self.tainted_kind() == Some(TaintedKind::DarkOverclock) {
-            new_max = (new_max * Fixed::from_ratio(85, 100)).max(Fixed::ONE);
+        } else if self.tainted_kind() == Some(TaintedKind::UnpaidClone) {
+            new_max = (new_max * Fixed::from_ratio(75, 100)).max(Fixed::ONE);
         }
         self.player.max_hp = new_max;
         if new_max > old_max {
@@ -778,14 +790,20 @@ impl Sim {
         if amount <= Fixed::ZERO || !self.player.alive {
             return;
         }
-        self.player.hp = (self.player.hp + amount).min(self.player.max_hp);
+        let before = self.player.hp;
+        let next = before + amount;
+        self.player.hp = next.min(self.player.max_hp);
+        // BloodBanker (Tainted Healer): 100% of overheal beyond max HP converts to Blue Shield!
+        if self.tainted_kind() == Some(TaintedKind::BloodBanker) && next > self.player.max_hp {
+            self.add_shield(next - self.player.max_hp);
+        }
     }
 
     pub(crate) fn gain_xp(&mut self, value: i32) {
         if value <= 0 {
             return;
         }
-        let mult = if !self.tower.active
+        let mut mult = if !self.tower.active
             && self.wave >= 3
             && self.route_fork.active == RouteForkKind::ServerAnomaly
         {
@@ -793,6 +811,9 @@ impl Sim {
         } else {
             1
         };
+        if self.tainted_kind() == Some(TaintedKind::UnpaidClone) {
+            mult *= 2;
+        }
         self.player.xp += value * mult;
         while self.player.xp >= self.player.xp_next {
             self.player.xp -= self.player.xp_next;
@@ -803,6 +824,7 @@ impl Sim {
                 level: self.player.level,
             });
             self.meme_on_levelup();
+            self.tainted_on_levelup();
         }
     }
 

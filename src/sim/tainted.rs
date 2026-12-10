@@ -1,6 +1,6 @@
-//! Tainted Roster (`里·黑化角色`): 10 bespoke rule-rewriting alternate forms
-//! (plus a Dark-Side Overclock kit for the rest of the 18-hero roster), unlocked
-//! by breaching the 3F/4F Secret Room Dark Closet or clearing a run with that hero.
+//! Tainted Roster (`里·黑化角色`): 18/18 bespoke rule-rewriting alternate forms,
+//! one unique subversion kit for every playable hero, unlocked by breaching the
+//! 3F/4F Secret Room Dark Closet or clearing a run with that hero.
 
 use mirui::types::Fixed;
 
@@ -13,6 +13,7 @@ use crate::data::{ActiveArtifactId, CharacterId, HotfixMacroId, ItemPool, Middle
 pub const TAINTED_ARCHITECT_ITEM_CAP: usize = 8;
 
 /// Which rule-rewriting Tainted kit applies when `sim.tainted == true`.
+/// Every single one of the 18 playable heroes has its own unique Tainted archetype!
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TaintedKind {
     /// Tainted Allrounder: 1 real HP, +20 auto-refreshing shield, flight, CtrlZDice, debt purchases capped at 89%.
@@ -35,11 +36,25 @@ pub enum TaintedKind {
     OvertimePyro,
     /// Tainted GarbageCollector: starts T2 GcSingularity; every 8 kills collapses a Black Hole + 10 materials.
     GcReaper,
-    /// Universal Dark-Side Overclock for the remaining 8 heroes (+25% dmg, -15% max HP, free Hotfix Macro).
-    DarkOverclock,
+    /// Tainted Guardian: +18 Max Shield + RollbackShield; shield hits unleash a 150u Cryo shockwave & reflect 24 dmg.
+    IronFirewall,
+    /// Tainted Healer: 100% overheal converts into Blue Shield; every wave/room pulses a 180u wave + 6 Shield.
+    BloodBanker,
+    /// Tainted Hunter: starts T2 HomingRouter, +25% Crit & +35% Range; crit kills drop +3 bonus materials & trim Dash CD.
+    BountySniper,
+    /// Tainted Intern: starts T2 RecurseProxy, 2x XP gain, -25% Max HP; every Level Up blasts 160u shockwave + 8 Shield.
+    UnpaidClone,
+    /// Tainted OvertimeMonk: +20% Dmg; standing still 0.5s+ enters Zen Asceticism (+3 Shield/s + periodic radial pulse).
+    ZenAscetic,
+    /// Tainted NightOwl: starts T2 PointerBus + SudoSu macro, +30% Speed / +15% Dodge; Dash zaps 4 foes with chain lightning.
+    MidnightCrawler,
+    /// Tainted StackFrame: starts T2 EventLoop + Kill9 macro; every cleared room/wave refills an empty Macro slot!
+    RecursiveMacro,
+    /// Tainted NullPointer: starts VoidProjector + T2 MemoryLeak; Dash grants +1s phase invuln & spawns stealth SteamMist.
+    VoidDeref,
 }
 
-/// Map any character to its Tainted archetype.
+/// Map every one of the 18 playable characters to its bespoke Tainted archetype.
 pub const fn tainted_kind(character: CharacterId) -> TaintedKind {
     match character {
         CharacterId::Allrounder => TaintedKind::ZeroMarginIntern,
@@ -52,7 +67,14 @@ pub const fn tainted_kind(character: CharacterId) -> TaintedKind {
         CharacterId::RubberDuck => TaintedKind::ZenDuck,
         CharacterId::Burnout => TaintedKind::OvertimePyro,
         CharacterId::GarbageCollector => TaintedKind::GcReaper,
-        _ => TaintedKind::DarkOverclock,
+        CharacterId::Guardian => TaintedKind::IronFirewall,
+        CharacterId::Healer => TaintedKind::BloodBanker,
+        CharacterId::Hunter => TaintedKind::BountySniper,
+        CharacterId::Intern => TaintedKind::UnpaidClone,
+        CharacterId::OvertimeMonk => TaintedKind::ZenAscetic,
+        CharacterId::NightOwl => TaintedKind::MidnightCrawler,
+        CharacterId::StackFrame => TaintedKind::RecursiveMacro,
+        CharacterId::NullPointer => TaintedKind::VoidDeref,
     }
 }
 
@@ -86,10 +108,6 @@ impl Sim {
                 self.tainted_glitch_epoch = 1;
                 self.compile_ring();
             }
-            TaintedKind::DarkOverclock => {
-                let pick = (self.config.character as usize) % HotfixMacroId::COUNT;
-                self.active.macro_slot = Some(HotfixMacroId::ALL[pick]);
-            }
             TaintedKind::BlueprintPm => {
                 self.blueprint_frags = 1;
             }
@@ -109,6 +127,36 @@ impl Sim {
             }
             TaintedKind::GcReaper => {
                 self.grant_middleware(MiddlewareId::GcBlackHole, 2);
+            }
+            TaintedKind::IronFirewall => {
+                self.equip_active_artifact(ActiveArtifactId::RollbackShield);
+                self.extra_shield_bonus += Fixed::from_int(18);
+                self.recompute_stats();
+                self.player.shield = self.player.max_shield;
+            }
+            TaintedKind::BloodBanker => {
+                self.add_shield(Fixed::from_int(10));
+            }
+            TaintedKind::BountySniper => {
+                self.grant_middleware(MiddlewareId::HomingRouter, 2);
+            }
+            TaintedKind::UnpaidClone => {
+                self.grant_middleware(MiddlewareId::RecurseProxy, 2);
+            }
+            TaintedKind::ZenAscetic => {
+                self.add_shield(Fixed::from_int(8));
+            }
+            TaintedKind::MidnightCrawler => {
+                self.grant_middleware(MiddlewareId::PointerBus, 2);
+                self.active.macro_slot = Some(HotfixMacroId::SudoSu);
+            }
+            TaintedKind::RecursiveMacro => {
+                self.grant_middleware(MiddlewareId::EventLoop, 2);
+                self.active.macro_slot = Some(HotfixMacroId::Kill9);
+            }
+            TaintedKind::VoidDeref => {
+                self.equip_active_artifact(ActiveArtifactId::VoidProjector);
+                self.grant_middleware(MiddlewareId::MemoryLeak, 2);
             }
             TaintedKind::MinimalistArchitect | TaintedKind::BerserkMonk => {}
         }
@@ -134,6 +182,34 @@ impl Sim {
             TaintedKind::ZenDuck => {
                 let (px, py) = (self.player.x, self.player.y);
                 self.spawn_surface(SurfaceKind::IcedAmericano, px, py, Fixed::from_int(56));
+            }
+            TaintedKind::BloodBanker => {
+                // Radiant room/wave pulse: +6 Shield & blasts nearby enemies in 180u!
+                let (px, py) = (self.player.x, self.player.y);
+                let r = Fixed::from_int(180);
+                self.add_shield(Fixed::from_int(6));
+                for ei in 0..self.enemies.len() {
+                    if self.enemies[ei].alive
+                        && dist(px, py, self.enemies[ei].x, self.enemies[ei].y)
+                            <= r + self.enemies[ei].radius
+                    {
+                        self.apply_direct_damage(ei, Fixed::from_int(35), false, None);
+                    }
+                }
+                self.emit(SimEvent::Explosion {
+                    x: px,
+                    y: py,
+                    radius: r,
+                });
+            }
+            TaintedKind::RecursiveMacro => {
+                // Auto-refill empty Hotfix Macro slot on every wave/room clear!
+                if self.active.macro_slot.is_none() {
+                    let pick = self.rng.below(HotfixMacroId::COUNT as u32) as usize;
+                    let mid = HotfixMacroId::ALL[pick];
+                    self.active.macro_slot = Some(mid);
+                    self.emit(SimEvent::MacroGained { macro_id: mid });
+                }
             }
             _ => {}
         }
@@ -224,6 +300,19 @@ impl Sim {
                     self.tainted_cycle_timer = Fixed::ZERO;
                 }
             }
+            Some(TaintedKind::ZenAscetic) => {
+                // Standing still 0.5s+ enters Zen Asceticism: +3 Shield/sec (+1 every 0.33s)!
+                let still = self.player.vx == Fixed::ZERO && self.player.vy == Fixed::ZERO;
+                if still {
+                    self.tainted_cycle_timer += dt;
+                    if self.tainted_cycle_timer >= Fixed::from_ratio(5, 6) {
+                        self.tainted_cycle_timer -= Fixed::from_ratio(1, 3);
+                        self.add_shield(Fixed::ONE);
+                    }
+                } else {
+                    self.tainted_cycle_timer = Fixed::ZERO;
+                }
+            }
             _ => {}
         }
     }
@@ -243,33 +332,123 @@ impl Sim {
             Some(TaintedKind::OvertimePyro) => {
                 self.spawn_surface(SurfaceKind::BurningOil, ox, oy, Fixed::from_int(48));
             }
+            Some(TaintedKind::MidnightCrawler) => {
+                // High-voltage Dash lightning chain zapping up to 4 nearest foes!
+                let (px, py) = (self.player.x, self.player.y);
+                let mut hits = 0usize;
+                let range = Fixed::from_int(260);
+                let mut prev_x = px;
+                let mut prev_y = py;
+                for ei in 0..self.enemies.len() {
+                    if hits >= 4 {
+                        break;
+                    }
+                    if self.enemies[ei].alive
+                        && dist(px, py, self.enemies[ei].x, self.enemies[ei].y) <= range
+                    {
+                        let (ex, ey) = (self.enemies[ei].x, self.enemies[ei].y);
+                        self.apply_direct_damage(ei, Fixed::from_int(24), true, None);
+                        self.emit(SimEvent::Chain {
+                            x0: prev_x,
+                            y0: prev_y,
+                            x1: ex,
+                            y1: ey,
+                        });
+                        prev_x = ex;
+                        prev_y = ey;
+                        hits += 1;
+                    }
+                }
+            }
+            Some(TaintedKind::VoidDeref) => {
+                // Extended phase invulnerability + stealth SteamMist cloud at departure point!
+                self.player.invuln = self.player.invuln.max(Fixed::from_ratio(11, 10));
+                self.spawn_surface(SurfaceKind::SteamMist, ox, oy, Fixed::from_int(72));
+            }
             _ => {}
         }
     }
 
-    /// Overtime Pyro: whenever Blue Shield absorbs incoming damage, unleash a
-    /// fiery 160u thermal shockwave that ignites nearby enemies and triggers Fire chains!
+    /// Shield-hit retaliation hooks:
+    /// - `OvertimePyro`: 160u thermal Fire shockwave + burn.
+    /// - `IronFirewall`: 150u Cryo shockwave + chill + frozen puddle + 24 reflected damage.
     pub(crate) fn tainted_on_shield_hit(&mut self) {
-        if self.tainted_kind() != Some(TaintedKind::OvertimePyro) {
+        let Some(kind) = self.tainted_kind() else {
+            return;
+        };
+        let (px, py) = (self.player.x, self.player.y);
+        match kind {
+            TaintedKind::OvertimePyro => {
+                let blast_r = Fixed::from_int(160);
+                self.react_surface_at(px, py, ElementStimulus::Fire, Fixed::from_int(28));
+                for ei in 0..self.enemies.len() {
+                    if self.enemies[ei].alive
+                        && dist(px, py, self.enemies[ei].x, self.enemies[ei].y)
+                            <= blast_r + self.enemies[ei].radius
+                    {
+                        self.enemies[ei].burn = self.enemies[ei].burn.max(Fixed::from_int(3));
+                        self.apply_direct_damage(ei, Fixed::from_int(28), false, None);
+                    }
+                }
+                self.emit(SimEvent::Explosion {
+                    x: px,
+                    y: py,
+                    radius: blast_r,
+                });
+            }
+            TaintedKind::IronFirewall => {
+                let blast_r = Fixed::from_int(150);
+                self.spawn_surface(SurfaceKind::Cryo, px, py, Fixed::from_int(54));
+                self.react_surface_at(px, py, ElementStimulus::Cryo, Fixed::from_int(24));
+                for ei in 0..self.enemies.len() {
+                    if self.enemies[ei].alive
+                        && dist(px, py, self.enemies[ei].x, self.enemies[ei].y)
+                            <= blast_r + self.enemies[ei].radius
+                    {
+                        self.enemies[ei].chill = self.enemies[ei].chill.max(Fixed::from_int(3));
+                        self.apply_direct_damage(ei, Fixed::from_int(24), false, None);
+                    }
+                }
+                self.emit(SimEvent::Explosion {
+                    x: px,
+                    y: py,
+                    radius: blast_r,
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// `UnpaidClone`: every Level Up unleashes a 160u overwork shockwave + restores +8 Shield!
+    pub(crate) fn tainted_on_levelup(&mut self) {
+        if self.tainted_kind() != Some(TaintedKind::UnpaidClone) {
             return;
         }
         let (px, py) = (self.player.x, self.player.y);
-        let blast_r = Fixed::from_int(160);
-        self.react_surface_at(px, py, ElementStimulus::Fire, Fixed::from_int(28));
+        let r = Fixed::from_int(160);
+        self.add_shield(Fixed::from_int(8));
         for ei in 0..self.enemies.len() {
             if self.enemies[ei].alive
                 && dist(px, py, self.enemies[ei].x, self.enemies[ei].y)
-                    <= blast_r + self.enemies[ei].radius
+                    <= r + self.enemies[ei].radius
             {
-                self.enemies[ei].burn = self.enemies[ei].burn.max(Fixed::from_int(3));
-                self.apply_direct_damage(ei, Fixed::from_int(28), false, None);
+                self.apply_direct_damage(ei, Fixed::from_int(42), true, None);
             }
         }
         self.emit(SimEvent::Explosion {
             x: px,
             y: py,
-            radius: blast_r,
+            radius: r,
         });
+    }
+
+    /// `BountySniper`: critical kills pay +3 bonus materials & trim Panic Dash cooldown by 0.25s!
+    pub(crate) fn tainted_on_crit_kill(&mut self) {
+        if self.tainted_kind() != Some(TaintedKind::BountySniper) {
+            return;
+        }
+        self.player.materials += 3;
+        self.dash.cooldown = (self.dash.cooldown - Fixed::from_ratio(1, 4)).max(Fixed::ZERO);
     }
 
     /// Berserk Monk: melee strikes bowl enemies at 3x knockback and erupt a 75u

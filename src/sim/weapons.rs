@@ -567,7 +567,11 @@ impl Sim {
         if dmg <= Fixed::ZERO {
             return;
         }
+        let was_alive = self.enemies[idx].hp > Fixed::ZERO;
         self.enemies[idx].hp -= dmg;
+        if crit && was_alive && self.enemies[idx].hp <= Fixed::ZERO {
+            self.tainted_on_crit_kill();
+        }
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
         if knockback > Fixed::ZERO {

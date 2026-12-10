@@ -743,10 +743,45 @@ pub const TAINTED_GLITCH_DESC: Phrase = Phrase::new(
     "Every 6-ring weapon mutates random glitch AST flags each wave or floor",
     "每波/每层6环全武器随机突变故障代码词条（分裂/追踪/电弧/黑洞）",
 );
-pub const TAINTED_OVERCLOCK_NAME: Phrase = Phrase::new("Dark Overclock", "里·暗黑过载态");
-pub const TAINTED_OVERCLOCK_DESC: Phrase = Phrase::new(
-    "+25% Damage, -15% Max HP, starts with a free Hotfix Macro",
-    "全伤害+25%、最大生命-15%，开局自带一枚免费热修复宏",
+pub const TAINTED_FIREWALL_NAME: Phrase = Phrase::new("Iron Firewall", "里·铁壁防火墙");
+pub const TAINTED_FIREWALL_DESC: Phrase = Phrase::new(
+    "+18 Max Shield & Rollback Shield; shield hits unleash 150u Cryo shockwave & reflect 24 dmg",
+    "开局+18蓝盾上限与回滚盾，蓝盾受击爆发液氮急冻冲击并反伤周围敌人",
+);
+pub const TAINTED_BLOOD_NAME: Phrase = Phrase::new("Blood Banker", "里·血库治疗者");
+pub const TAINTED_BLOOD_DESC: Phrase = Phrase::new(
+    "100% overheal converts to Blue Shield; each wave/room blasts 180u pulse +6 Shield",
+    "过量回血全额转为蓝盾，每波/每房释放全屏冲击并回盾+6",
+);
+pub const TAINTED_SNIPER_NAME: Phrase = Phrase::new("Bounty Sniper", "里·赏金猎手");
+pub const TAINTED_SNIPER_DESC: Phrase = Phrase::new(
+    "Starts T2 Homing Router, +25% Crit & +35% Range; crit kills drop +3 coins & trim Dash CD",
+    "开局T2追踪路由，暴击率+25%且射程+35%，暴击击杀额外掉落+3材料",
+);
+pub const TAINTED_CLONE_NAME: Phrase = Phrase::new("Unpaid Clone", "里·外包卷王");
+pub const TAINTED_CLONE_DESC: Phrase = Phrase::new(
+    "Starts T2 Recursion Split, 2x XP, -25% Max HP; every Level Up blasts shockwave +8 Shield",
+    "开局T2递归分裂，经验翻倍但最大生命-25%，每次升级爆发震荡波并+8蓝盾",
+);
+pub const TAINTED_ASCETIC_NAME: Phrase = Phrase::new("Zen Ascetic", "里·通宵禅僧");
+pub const TAINTED_ASCETIC_DESC: Phrase = Phrase::new(
+    "+35% Damage; standing still 0.5s+ enters Zen mode and regens +3 Blue Shield/s",
+    "伤害+35%，静止0.5秒进入通宵禅定：每秒+3蓝盾",
+);
+pub const TAINTED_OWL_NAME: Phrase = Phrase::new("Midnight Crawler", "里·深夜猎枭");
+pub const TAINTED_OWL_DESC: Phrase = Phrase::new(
+    "Starts T2 Pointer Bus & SudoSu, +30% Speed/+15% Dodge; Dash zaps 4 foes with lightning",
+    "开局T2指针总线与超管宏，移速+30%/闪避+15%，冲刺释放高压雷链",
+);
+pub const TAINTED_STACK_NAME: Phrase = Phrase::new("Recursive Macro", "里·递归栈帧");
+pub const TAINTED_STACK_DESC: Phrase = Phrase::new(
+    "Starts T2 Event Loop & Kill-9; every cleared wave/room refills an empty Hotfix Macro slot",
+    "开局T2事件循环与强杀宏，每波/每房结束空槽自动生成一枚热修复宏",
+);
+pub const TAINTED_VOID_NAME: Phrase = Phrase::new("Void Deref", "里·虚空解引用");
+pub const TAINTED_VOID_DESC: Phrase = Phrase::new(
+    "Starts Void Projector & T2 Memory Leak; Dash extends invuln and spawns stealth Steam cloud",
+    "开局虚空投影仪与T2内存泄漏，冲刺延长无敌并生成隐身蒸汽云",
 );
 
 // Splash screen, redesigned Title menu & Career Records copy.

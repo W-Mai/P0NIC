@@ -3155,3 +3155,134 @@ fn late_game_spawn_density_tower_rosters_and_lap_scaling() {
         "Lap 1 HP ({hp1:?}) must exceed Lap 0 HP ({hp0:?}) by ~35%"
     );
 }
+
+#[test]
+fn all_18_tainted_heroes_have_distinct_bespoke_kits() {
+    use super::props::SurfaceKind;
+    use super::tainted::{TaintedKind, tainted_kind};
+    use crate::data::{ActiveArtifactId, CharacterId, HotfixMacroId, MiddlewareId};
+
+    // 1. Every single one of the 18 playable heroes maps to a unique TaintedKind!
+    let mut kinds = std::collections::HashSet::new();
+    for ch in CharacterId::ALL {
+        assert!(
+            kinds.insert(tainted_kind(ch)),
+            "duplicate TaintedKind for {ch:?}"
+        );
+    }
+    assert_eq!(kinds.len(), CharacterId::COUNT);
+
+    let mk = |ch: CharacterId| {
+        let mut c = cfg(WeaponId::ShortClub);
+        c.character = ch;
+        Sim::new_with_options(c, super::tower::RunMode::Classic, true)
+    };
+
+    // 2. IronFirewall (Guardian): +18 Max Shield, RollbackShield, shield hit spawns Cryo + chills!
+    let mut fw = mk(CharacterId::Guardian);
+    assert_eq!(fw.tainted_kind(), Some(TaintedKind::IronFirewall));
+    assert_eq!(fw.active.artifact, Some(ActiveArtifactId::RollbackShield));
+    let (fx, fy) = (fw.player.x + Fixed::from_int(50), fw.player.y);
+    fw.spawn_enemy(EnemyId::Chaser, fx, fy, false);
+    fw.hurt_player(Fixed::from_int(5), fx, fy);
+    assert!(
+        fw.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::Cryo)
+    );
+    assert!(fw.enemies[0].chill > Fixed::ZERO);
+
+    // 3. BloodBanker (Healer): overheal converts 100% into Blue Shield!
+    let mut bb = mk(CharacterId::Healer);
+    assert_eq!(bb.tainted_kind(), Some(TaintedKind::BloodBanker));
+    bb.player.hp = bb.player.max_hp;
+    bb.player.shield = Fixed::ZERO;
+    bb.heal_player(Fixed::from_int(7));
+    assert!(bb.player.shield >= Fixed::from_int(7));
+
+    // 4. BountySniper (Hunter): starts T2 HomingRouter, crit kill pays +3 bonus coins!
+    let mut bs = mk(CharacterId::Hunter);
+    assert_eq!(bs.tainted_kind(), Some(TaintedKind::BountySniper));
+    assert!(
+        bs.middlewares
+            .iter()
+            .any(|m| matches!(m, Some(i) if i.id == MiddlewareId::HomingRouter))
+    );
+    let m0 = bs.player.materials;
+    bs.spawn_enemy(
+        EnemyId::Swarm,
+        bs.player.x + Fixed::from_int(40),
+        bs.player.y,
+        false,
+    );
+    bs.damage_enemy(
+        0,
+        Fixed::from_int(999),
+        true,
+        None,
+        Fixed::ZERO,
+        Fixed::ZERO,
+        Fixed::ZERO,
+        0,
+        Fixed::ZERO,
+        bs.player.x,
+        bs.player.y,
+    );
+    assert_eq!(bs.player.materials, m0 + 3);
+
+    // 5. UnpaidClone (Intern): 2x XP & Level Up blasts +8 Shield!
+    let mut uc = mk(CharacterId::Intern);
+    assert_eq!(uc.tainted_kind(), Some(TaintedKind::UnpaidClone));
+    uc.player.shield = Fixed::ZERO;
+    let need = uc.player.xp_next;
+    uc.gain_xp((need + 1) / 2);
+    assert!(uc.player.level >= 2, "2x XP should level up in half raw XP");
+    assert!(uc.player.shield >= Fixed::from_int(8));
+
+    // 6. ZenAscetic (OvertimeMonk): standing still regens Blue Shield!
+    let mut za = mk(CharacterId::OvertimeMonk);
+    assert_eq!(za.tainted_kind(), Some(TaintedKind::ZenAscetic));
+    za.player.shield = Fixed::ZERO;
+    za.player.vx = Fixed::ZERO;
+    za.player.vy = Fixed::ZERO;
+    for _ in 0..60 {
+        za.update_tainted(FIXED_DT);
+    }
+    assert!(za.player.shield >= Fixed::ONE);
+
+    // 7. MidnightCrawler (NightOwl): Dash chains lightning onto nearby enemies!
+    let mut mc = mk(CharacterId::NightOwl);
+    assert_eq!(mc.tainted_kind(), Some(TaintedKind::MidnightCrawler));
+    assert_eq!(mc.active.macro_slot, Some(HotfixMacroId::SudoSu));
+    mc.spawn_enemy(
+        EnemyId::Tank,
+        mc.player.x + Fixed::from_int(80),
+        mc.player.y,
+        false,
+    );
+    let hp_before = mc.enemies[0].hp;
+    mc.tainted_on_dash(mc.player.x, mc.player.y);
+    assert!(mc.enemies[0].hp < hp_before);
+
+    // 8. RecursiveMacro (StackFrame): wave/room clear refills empty Macro slot!
+    let mut rm = mk(CharacterId::StackFrame);
+    assert_eq!(rm.tainted_kind(), Some(TaintedKind::RecursiveMacro));
+    assert_eq!(rm.active.macro_slot, Some(HotfixMacroId::Kill9));
+    rm.active.macro_slot = None;
+    rm.tainted_wave_or_room_hook();
+    assert!(rm.active.macro_slot.is_some());
+
+    // 9. VoidDeref (NullPointer): VoidProjector + Dash spawns SteamMist & extends invuln!
+    let mut vd = mk(CharacterId::NullPointer);
+    assert_eq!(vd.tainted_kind(), Some(TaintedKind::VoidDeref));
+    assert_eq!(vd.active.artifact, Some(ActiveArtifactId::VoidProjector));
+    vd.tainted_on_dash(vd.player.x, vd.player.y);
+    assert!(vd.player.invuln >= Fixed::ONE);
+    assert!(
+        vd.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::SteamMist)
+    );
+}

@@ -648,9 +648,28 @@ pub(crate) fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
         crate::sim::TaintedKind::ZenDuck => (i18n::TAINTED_DUCK_NAME, i18n::TAINTED_DUCK_DESC),
         crate::sim::TaintedKind::OvertimePyro => (i18n::TAINTED_PYRO_NAME, i18n::TAINTED_PYRO_DESC),
         crate::sim::TaintedKind::GcReaper => (i18n::TAINTED_GC_NAME, i18n::TAINTED_GC_DESC),
-        crate::sim::TaintedKind::DarkOverclock => {
-            (i18n::TAINTED_OVERCLOCK_NAME, i18n::TAINTED_OVERCLOCK_DESC)
+        crate::sim::TaintedKind::IronFirewall => {
+            (i18n::TAINTED_FIREWALL_NAME, i18n::TAINTED_FIREWALL_DESC)
         }
+        crate::sim::TaintedKind::BloodBanker => {
+            (i18n::TAINTED_BLOOD_NAME, i18n::TAINTED_BLOOD_DESC)
+        }
+        crate::sim::TaintedKind::BountySniper => {
+            (i18n::TAINTED_SNIPER_NAME, i18n::TAINTED_SNIPER_DESC)
+        }
+        crate::sim::TaintedKind::UnpaidClone => {
+            (i18n::TAINTED_CLONE_NAME, i18n::TAINTED_CLONE_DESC)
+        }
+        crate::sim::TaintedKind::ZenAscetic => {
+            (i18n::TAINTED_ASCETIC_NAME, i18n::TAINTED_ASCETIC_DESC)
+        }
+        crate::sim::TaintedKind::MidnightCrawler => {
+            (i18n::TAINTED_OWL_NAME, i18n::TAINTED_OWL_DESC)
+        }
+        crate::sim::TaintedKind::RecursiveMacro => {
+            (i18n::TAINTED_STACK_NAME, i18n::TAINTED_STACK_DESC)
+        }
+        crate::sim::TaintedKind::VoidDeref => (i18n::TAINTED_VOID_NAME, i18n::TAINTED_VOID_DESC),
     }
 }
 
