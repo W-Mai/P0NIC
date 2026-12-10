@@ -966,29 +966,28 @@ fn mode_card(
                 )
                 View (
                     visible: ${ featured },
-                    padding: (Dimension::px(5), Dimension::px(1)),
+                    height: Dimension::px(18),
+                    padding: Padding::hv_px(6, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
-                    bg_color: ${
-                        if game.selected_mode() == mode {
-                            accent
-                        } else {
-                            ColorToken::SurfaceVariant
-                        }
-                    }
-                ) {
+                    shrink: 0
+                ) [
+                    Surface { skin: Skin::Badge, accent },
+                    IgnoreHitTest,
+                ] {
                     Text (
                         style: CAPTION,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
                             if game.selected_mode() == mode {
-                                ColorToken::OnPrimary
+                                accent
                             } else {
                                 ColorToken::OnSurfaceVariant
                             }
                         },
-                        text: ${ i18n::MODE_BADGE_MAIN }
+                        text: ${ i18n::MODE_BADGE_MAIN },
+                        shrink: 0
                     )
                 }
             }

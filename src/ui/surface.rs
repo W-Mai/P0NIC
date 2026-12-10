@@ -57,6 +57,13 @@ pub enum Skin {
     Plate,
     /// HUD weapon slot: translucent, edged in the weapon's tier accent.
     Slot,
+    /// Tactical notification banner (loot pickups, merges, elemental reactions):
+    /// chamfered brushed-steel plate with glowing top LED + left status pillar.
+    Toast,
+    /// Compact machined hardware badge / status pill (buffs, set counters, synergy tags).
+    Badge,
+    /// Critical danger alert banner with diagonal hazard-stripe chrome & rivets.
+    Alert,
 }
 
 /// Which seamless pixel-art `.mirx` pattern tiles inside a [`Surface`].
@@ -65,6 +72,7 @@ enum ChromeKind {
     None,
     Steel,
     Pcb,
+    Hazard,
     Gold,
 }
 
@@ -78,6 +86,8 @@ struct Look {
     accent_glow: bool,
     /// Whether `accent` paints a top-edge metallic header stripe & tint wash.
     accent_band: bool,
+    /// Whether `accent` draws a bold 4px left vertical status LED pillar + wash.
+    left_pillar: bool,
     /// Carved inset well (inverted top-dark / bottom-light bevel).
     recessed: bool,
     /// Corner metallic pixel brackets & rivets on large panels and HUD plates.
@@ -101,6 +111,7 @@ const fn look(skin: Skin) -> Look {
         accent_edge: false,
         accent_glow: false,
         accent_band: false,
+        left_pillar: false,
         recessed: false,
         rivets: false,
         chrome: ChromeKind::None,
@@ -271,6 +282,40 @@ const fn look(skin: Skin) -> Look {
             border: 2,
             lift: 1,
             sheen: 1,
+            ..plain
+        },
+        Skin::Toast => Look {
+            tone: theme::PLATE,
+            edge: theme::EDGE,
+            chrome: ChromeKind::Steel,
+            notch: 2,
+            border: 2,
+            lift: 3,
+            sheen: 2,
+            ..plain
+        },
+        Skin::Badge => Look {
+            tone: theme::CARD,
+            accent_edge: true,
+            chrome: ChromeKind::Steel,
+            notch: 0,
+            border: 1,
+            lift: 1,
+            lip: 1,
+            sheen: 2,
+            ..plain
+        },
+        Skin::Alert => Look {
+            tone: ColorToken::SurfaceVariant,
+            accent_edge: true,
+            accent_band: true,
+            left_pillar: true,
+            rivets: true,
+            chrome: ChromeKind::Hazard,
+            notch: 2,
+            border: 2,
+            lift: 3,
+            sheen: 2,
             ..plain
         },
     }
@@ -583,6 +628,7 @@ fn tile_ui_chrome(
         ChromeKind::None => return,
         ChromeKind::Steel => crate::materials::UI_CHROME_STEEL,
         ChromeKind::Pcb => crate::materials::UI_CHROME_PCB,
+        ChromeKind::Hazard => crate::materials::UI_CHROME_HAZARD,
         ChromeKind::Gold => crate::materials::UI_CHROME_GOLD,
     };
     let ins = Fixed::from_int(inset.max(2));
@@ -726,19 +772,21 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
         );
     }
 
-    // 2. Crisp 2px outer obsidian pixel keyline (matches voxel sprite dark outlines!).
+    // 2. Crisp outer obsidian pixel keyline (1px on compact badges/chips, 2px on panels/cards).
     if !look.recessed && body.w >= Fixed::from_int(10) && body.h >= Fixed::from_int(10) {
+        let k = if look.border <= 1 && notch == 0 { 1 } else { 2 };
+        let kf = Fixed::from_int(k);
         let chassis = Rect::new(
-            body.x - Fixed::from_int(2),
-            body.y - Fixed::from_int(2),
-            body.w + Fixed::from_int(4),
-            body.h + lip + Fixed::from_int(4),
+            body.x - kf,
+            body.y - kf,
+            body.w + kf * 2,
+            body.h + lip + kf * 2,
         );
         pixel_box_fill(
             &mut *paint,
             transform,
             chassis,
-            notch + 2,
+            notch + k,
             Color::rgba(6, 5, 16, 232),
         );
     }
@@ -791,6 +839,49 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 Fixed::from_int(2),
             ),
             alpha(accent, 215),
+            Fixed::ZERO,
+        );
+    }
+    if look.left_pillar && body.h >= Fixed::from_int(18) {
+        let accent = theme.resolve(surface.accent);
+        let ph = (body.h - Fixed::from_int(6)).max(Fixed::from_int(6));
+        let py = body.y + Fixed::from_int(3);
+        // Subtle left-side glowing accent wash behind badge/icon.
+        let wash_w = (body.w / 4).min(Fixed::from_int(64)).round();
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(body.x + Fixed::from_int(6), py, wash_w, ph),
+            alpha(accent, 28),
+            Fixed::ZERO,
+        );
+        // Bold 4px vertical glowing LED pillar + bright 1px specular spine.
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(body.x + Fixed::from_int(2), py, Fixed::from_int(4), ph),
+            alpha(accent, 240),
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(body.x + Fixed::from_int(2), py, Fixed::ONE, ph),
+            Color::rgba(255, 252, 240, 175),
+            Fixed::ZERO,
+        );
+        // Matching 2x6 decorative telemetry pip on right edge.
+        let pip_h = ph.min(Fixed::from_int(10));
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                body.x + body.w - Fixed::from_int(6),
+                body.y + ((body.h - pip_h) / 2).round(),
+                Fixed::from_int(2),
+                pip_h,
+            ),
+            alpha(accent, 195),
             Fixed::ZERO,
         );
     }

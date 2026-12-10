@@ -465,10 +465,10 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                         text_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::METER_SHIELD } },
                         text: ${ i18n::RING_CIRCUIT }
                     )
-                    // Closed-Loop active badge OR deterministic X/4 link progress pill!
+                    // Closed-Loop active badge OR deterministic X/4 link progress machined chip!
                     View (
-                        padding: (Dimension::px(6), Dimension::px(1)),
-                        border_radius: theme::RADIUS_CHIP,
+                        height: Dimension::px(20),
+                        padding: Padding::hv_px(7, 0),
                         border_width: 1,
                         border_color: ${
                             if game.hud().ring_closed_loop {
@@ -477,16 +477,22 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                                 theme::EDGE_SOFT
                             }
                         },
-                        bg_color: ${
-                            if game.hud().ring_closed_loop {
-                                theme::CARD_SELECTED
-                            } else {
-                                ColorToken::SurfaceVariant
-                            }
-                        },
                         align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [IgnoreHitTest] {
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: theme::COIN },
+                        IgnoreHitTest,
+                    ] {
+                        View (
+                            visible: ${ game.hud().ring_closed_loop },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::px(2),
+                            bg_color: theme::COIN
+                        ) [IgnoreHitTest]
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
@@ -554,12 +560,11 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                 walk ${ 0..6usize } with slot by slot {
                     ring_node_wide (game.clone(), slot)
                 }
-                // Explicit glowing clockwise return bus (`-> #1`).
+                // Explicit glowing clockwise return bus (`-> #1`) hardware cap.
                 View (
                     shrink: 0,
-                    height: Dimension::px(36),
-                    padding: (Dimension::px(6), Dimension::px(0)),
-                    border_radius: theme::RADIUS_CHIP,
+                    height: Dimension::px(38),
+                    padding: Padding::hv_px(7, 0),
                     border_width: 1,
                     border_color: ${
                         if game.hud().ring_closed_loop || ring_wraps_active(&game) {
@@ -568,16 +573,21 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                             theme::EDGE_SOFT
                         }
                     },
-                    bg_color: ${
-                        if game.hud().ring_closed_loop || ring_wraps_active(&game) {
-                            theme::CARD_SELECTED
-                        } else {
-                            ColorToken::SurfaceVariant
-                        }
-                    },
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
-                ) [IgnoreHitTest] {
+                ) [
+                    Surface { skin: Skin::Quiet, accent: theme::COIN },
+                    IgnoreHitTest,
+                ] {
+                    View (
+                        visible: ${ game.hud().ring_closed_loop || ring_wraps_active(&game) },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::px(2),
+                        bg_color: theme::COIN
+                    ) [IgnoreHitTest]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -627,21 +637,30 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                     text_color: ColorToken::OnSurfaceVariant,
                     text: ${ i18n::RING_ACTIVE_COMBOS }
                 )
-                View (
+                Row (
                     visible: ${ game.hud().oom_disaster_resonance },
-                    padding: (Dimension::px(5), Dimension::px(1)),
-                    border_radius: theme::RADIUS_CHIP,
-                    border_width: 1,
-                    border_color: theme::COIN,
-                    bg_color: theme::CARD_SELECTED,
+                    height: Dimension::px(20),
+                    padding: Padding::hv_px(6, 0),
+                    gap: 4,
                     align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) {
+                    justify: JustifyContent::Center,
+                    shrink: 0
+                ) [
+                    Surface { skin: Skin::Badge, accent: theme::COIN },
+                    IgnoreHitTest,
+                ] {
+                    View (
+                        width: Dimension::px(3),
+                        height: Dimension::px(3),
+                        bg_color: theme::COIN,
+                        shrink: 0
+                    ) [IgnoreHitTest]
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: theme::COIN,
-                        text: ${ i18n::SYN_OOM_160 }
+                        text: ${ i18n::SYN_OOM_160 },
+                        shrink: 0
                     )
                 }
                 walk ${ SYNERGY_PILLS.iter().enumerate() } with entry by entry.0 {
@@ -692,19 +711,21 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                             capacity: 40
                         )
                         View (
-                            padding: (Dimension::px(5), Dimension::px(1)),
-                            border_radius: theme::RADIUS_CHIP,
-                            border_width: 1,
-                            border_color: theme::COIN,
-                            bg_color: theme::CARD_SELECTED,
+                            height: Dimension::px(20),
+                            padding: Padding::hv_px(6, 0),
                             align: AlignItems::Center,
-                            justify: JustifyContent::Center
-                        ) [IgnoreHitTest] {
+                            justify: JustifyContent::Center,
+                            shrink: 0
+                        ) [
+                            Surface { skin: Skin::Badge, accent: theme::COIN },
+                            IgnoreHitTest,
+                        ] {
                             Text (
                                 style: CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: theme::COIN,
-                                text: ${ selected_tag_phrase(&game) }
+                                text: ${ selected_tag_phrase(&game) },
+                                shrink: 0
                             )
                         }
                         Text (
@@ -857,18 +878,28 @@ fn synergy_combo_pill(game: model!(Game), bit: u32, label: Phrase, accent: Color
     ui! {
         Row (
             visible: ${ (game.hud().ring_active_flags & bit) != 0 },
-            padding: (Dimension::px(5), Dimension::px(1)),
-            border_radius: theme::RADIUS_CHIP,
-            border_width: 1,
-            border_color: accent,
-            bg_color: ColorToken::SurfaceVariant,
-            align: AlignItems::Center
-        ) [IgnoreHitTest] {
+            height: Dimension::px(20),
+            padding: Padding::hv_px(6, 0),
+            gap: 4,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            Surface { skin: Skin::Badge, accent },
+            IgnoreHitTest,
+        ] {
+            View (
+                width: Dimension::px(3),
+                height: Dimension::px(3),
+                bg_color: accent,
+                shrink: 0
+            ) [IgnoreHitTest]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: accent,
-                text: ${ label }
+                text: ${ label },
+                shrink: 0
             )
         }
     }
@@ -882,8 +913,8 @@ fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
     ui! {
         Row (
             visible: ${ game.hud().tag_counts[idx] > 0 || (game.hud().transformations & bit) != 0 },
-            padding: (Dimension::px(5), Dimension::px(2)),
-            border_radius: theme::RADIUS_CHIP,
+            height: Dimension::px(20),
+            padding: Padding::hv_px(6, 0),
             border_width: 1,
             border_color: ${
                 if (game.hud().transformations & bit) != 0 {
@@ -892,15 +923,27 @@ fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
                     theme::EDGE
                 }
             },
-            bg_color: ${
-                if (game.hud().transformations & bit) != 0 {
-                    theme::CARD_SELECTED
-                } else {
-                    ColorToken::SurfaceVariant
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            Surface { skin: Skin::Quiet, accent: theme::COIN },
+            IgnoreHitTest,
+        ] {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(2),
+                bg_color: ${
+                    if (game.hud().transformations & bit) != 0 {
+                        theme::COIN
+                    } else {
+                        theme::TIER[1]
+                    }
                 }
-            },
-            align: AlignItems::Center
-        ) [IgnoreHitTest] {
+            ) [IgnoreHitTest]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -912,7 +955,8 @@ fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
                     }
                 },
                 text: ${ format_args!("{} {}/3", short.get(), game.hud().tag_counts[idx].min(3)) },
-                capacity: 16
+                capacity: 16,
+                shrink: 0
             )
         }
     }

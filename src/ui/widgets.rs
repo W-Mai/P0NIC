@@ -603,7 +603,8 @@ const KEYCAP_TEXT: StylePreset<Text> = style! {
     text_color: ThemedColor::Token(theme::KEYCAP_INK),
     paragraph: ParagraphStyle::new()
         .with_align(TextAlign::Center)
-        .with_vertical_align(TextVerticalAlign::Center),
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1),
 };
 
 /// Key-cap ink on a primary button.
@@ -612,7 +613,8 @@ const KEYCAP_TEXT_ON_PRIMARY: StylePreset<Text> = style! {
     text_color: ColorToken::OnPrimary,
     paragraph: ParagraphStyle::new()
         .with_align(TextAlign::Center)
-        .with_vertical_align(TextVerticalAlign::Center),
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1),
 };
 
 /// One tier pip.
@@ -657,12 +659,13 @@ pub fn key_cap(label: &'static str) -> Entity {
             height: Dimension::px(20),
             padding: (Dimension::px(6), Dimension::px(0)),
             align: AlignItems::Center,
-            justify: JustifyContent::Center
+            justify: JustifyContent::Center,
+            shrink: 0
         ) [
             Surface { skin: Skin::Key, accent: ColorToken::Primary },
             IgnoreHitTest,
         ] {
-            Text (style: KEYCAP_TEXT, text: label)
+            Text (style: KEYCAP_TEXT, text: label, shrink: 0)
         }
     }
 }
@@ -782,7 +785,8 @@ pub fn prompt_cap(game: model!(Game), kind: PromptKind) -> Entity {
             min_width: Dimension::px(22),
             padding: (Dimension::px(6), Dimension::px(0)),
             align: AlignItems::Center,
-            justify: JustifyContent::Center
+            justify: JustifyContent::Center,
+            shrink: 0
         ) [
             Surface { skin: Skin::Key, accent: ColorToken::Primary },
             IgnoreHitTest,
@@ -790,7 +794,8 @@ pub fn prompt_cap(game: model!(Game), kind: PromptKind) -> Entity {
             Text (
                 style: KEYCAP_TEXT,
                 text: ${ prompt_text(game.input_mode(), kind) },
-                capacity: 8
+                capacity: 8,
+                shrink: 0
             )
         }
     }
@@ -806,7 +811,8 @@ pub fn prompt_cap_on_primary(game: model!(Game), kind: PromptKind) -> Entity {
             min_width: Dimension::px(22),
             padding: (Dimension::px(6), Dimension::px(0)),
             align: AlignItems::Center,
-            justify: JustifyContent::Center
+            justify: JustifyContent::Center,
+            shrink: 0
         ) [
             Surface { skin: Skin::KeyOnPrimary, accent: ColorToken::Primary },
             IgnoreHitTest,
@@ -814,7 +820,8 @@ pub fn prompt_cap_on_primary(game: model!(Game), kind: PromptKind) -> Entity {
             Text (
                 style: KEYCAP_TEXT_ON_PRIMARY,
                 text: ${ prompt_text(game.input_mode(), kind) },
-                capacity: 8
+                capacity: 8,
+                shrink: 0
             )
         }
     }
@@ -828,12 +835,13 @@ pub fn key_cap_on_primary(label: &'static str) -> Entity {
             height: Dimension::px(20),
             padding: (Dimension::px(6), Dimension::px(0)),
             align: AlignItems::Center,
-            justify: JustifyContent::Center
+            justify: JustifyContent::Center,
+            shrink: 0
         ) [
             Surface { skin: Skin::KeyOnPrimary, accent: ColorToken::Primary },
             IgnoreHitTest,
         ] {
-            Text (style: KEYCAP_TEXT_ON_PRIMARY, text: label)
+            Text (style: KEYCAP_TEXT_ON_PRIMARY, text: label, shrink: 0)
         }
     }
 }

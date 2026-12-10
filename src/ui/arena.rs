@@ -1158,19 +1158,26 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
     cards[active_segment(game)].map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
 }
 
-/// Bottom strip: the 6-slot Execution Ring (weapons + middlewares), desktop
-/// combat skill pills (Dash / Active / Macro / Aim), and the camera toggle.
+/// Bottom strip: the 6-slot Execution Ring (weapons + middlewares) on the left,
+/// paired with a crisp 2-row right-aligned tactical dock (top: Hotfix Macro,
+/// Aim, Camera; bottom: Dash & Active Artifact) whose height matches the 6-Ring
+/// so all pills & keycaps NEVER collide or wrap even with all 6 slots full.
 #[compose]
 fn hud_bottom(game: model!(Game)) -> Entity {
     ui! {
         Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::FlexEnd, shrink: 0) {
-            Row (column_gap: @width { pick(width, theme::GAP_XS, 0) }, align: AlignItems::Center) [IgnoreHitTest] {
+            Row (
+                column_gap: @width { pick(width, theme::GAP_XS, 0) },
+                align: AlignItems::Center,
+                shrink: 0
+            ) [IgnoreHitTest] {
                 walk ${ 0..6usize } with slot by slot {
                     weapon_ring_node (game.clone(), slot)
                 }
                 // Closed-loop 6-Ring badge right at the end of the circuit strip.
                 View (
                     visible: @width { !is_compact(width) },
+                    shrink: 0,
                     padding: Padding {
                         top: Dimension::px(0),
                         right: Dimension::px(0),
@@ -1180,166 +1187,194 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                 ) [IgnoreHitTest] {
                     View (
                         visible: ${ game.hud().ring_closed_loop },
-                        padding: (Dimension::px(6), Dimension::px(3)),
-                        border_radius: theme::RADIUS_CHIP,
-                        border_width: 1,
-                        border_color: theme::COIN,
-                        bg_color: theme::CARD_SELECTED,
+                        shrink: 0,
+                        height: Dimension::px(22),
+                        padding: Padding::hv_px(8, 0),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
-                    ) [IgnoreHitTest] {
+                    ) [
+                        Surface { skin: Skin::Badge, accent: theme::COIN },
+                        Glint { game: game.clone(), period_ms: 2400 },
+                        IgnoreHitTest,
+                    ] {
                         Text (
                             style: CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: theme::COIN,
-                            text: ${ HUD_CLOSED_LOOP }
+                            text: ${ HUD_CLOSED_LOOP },
+                            shrink: 0
                         )
                     }
                 }
             }
             View (grow: 1) [IgnoreHitTest]
-            // Desktop/gamepad active-control pills (hidden in Touch mode, where Touch Action Arc lives).
-            Row (
-                visible: ${ game.input_mode() != InputMode::Touch },
-                gap: theme::GAP_XS,
-                align: AlignItems::Center
+            // Right-aligned 2-row tactical dock matching the 6-Ring height (~54px).
+            Column (
+                row_gap: 4,
+                column_gap: 4,
+                align: AlignItems::FlexEnd,
+                shrink: 0
             ) {
-                // Panic Dash chip (Shift / RT).
-                View (
-                    height: @width { pick(width, 24, 28) },
-                    padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
+                // Top utility & consumable row: Hotfix Macro + Aim + Camera toggle.
+                Row (
+                    gap: theme::GAP_XS,
                     align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap { game.dash(); } {
-                    Row (gap: 4, align: AlignItems::Center) [IgnoreHitTest] {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${
-                                if game.hud().dash_ready_pct >= 100 { theme::COIN } else { ColorToken::OnSurfaceVariant }
-                            },
-                            text: ${ format_args!("{} {}%", i18n::DASH_LABEL.get(), game.hud().dash_ready_pct) },
-                            capacity: 18
-                        )
-                        View (visible: @width { !is_compact(width) }) {
-                            prompt_cap (game.clone(), PROMPT_DASH)
-                        }
-                    }
-                }
-                // Chargeable Active Artifact chip (Space / LB).
-                View (
-                    visible: ${ game.hud().active_artifact.is_some() },
-                    height: @width { pick(width, 24, 28) },
-                    padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap { game.use_active(); } {
-                    Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
-                        View (
-                            width: @width { Dimension::px(pick(width, 16, 20)) },
-                            height: @width { Dimension::px(pick(width, 16, 20)) },
-                            shrink: 0
-                        ) [
-                            TechIcon {
-                                game: game.clone(),
-                                slot: 0,
-                                resolve: hud_active_tech_icon,
-                            },
-                            IgnoreHitTest,
-                        ]
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${
-                                if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
-                                    ColorToken::Secondary
-                                } else {
-                                    ColorToken::OnSurfaceVariant
-                                }
-                            },
-                            text: ${ format_args!("{} {}/{}", i18n::ACTIVE_LABEL.get(), game.hud().active_charge, game.hud().active_max_charge) },
-                            capacity: 24
-                        )
-                        View (visible: @width { !is_compact(width) }) {
-                            prompt_cap (game.clone(), PROMPT_ACTIVE)
-                        }
-                    }
-                }
-                // Hotfix Macro chip (Q / R / RB, auto-hidden when empty).
-                View (
-                    visible: ${ game.hud().macro_slot.is_some() },
-                    height: @width { pick(width, 24, 28) },
-                    padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
-                    InteractionFeedback,
-                ] on Tap { game.use_macro(); } {
-                    Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
-                        View (
-                            width: @width { Dimension::px(pick(width, 16, 20)) },
-                            height: @width { Dimension::px(pick(width, 16, 20)) },
-                            shrink: 0
-                        ) [
-                            TechIcon {
-                                game: game.clone(),
-                                slot: 0,
-                                resolve: hud_macro_tech_icon,
-                            },
-                            IgnoreHitTest,
-                        ]
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::Tertiary,
-                            text: ${
-                                game.hud()
-                                    .macro_slot
-                                    .map(|m| i18n::phrase(m.def().name))
-                                    .unwrap_or(i18n::MACRO_LABEL)
+                    shrink: 0
+                ) {
+                    // Hotfix Macro chip (R / RB, auto-hidden when empty or in Touch mode).
+                    View (
+                        visible: ${ game.input_mode() != InputMode::Touch && game.hud().macro_slot.is_some() },
+                        height: @width { pick(width, 22, 24) },
+                        padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                        InteractionFeedback,
+                    ] on Tap { game.use_macro(); } {
+                        Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                            View (
+                                width: @width { Dimension::px(pick(width, 14, 16)) },
+                                height: @width { Dimension::px(pick(width, 14, 16)) },
+                                shrink: 0
+                            ) [
+                                TechIcon {
+                                    game: game.clone(),
+                                    slot: 0,
+                                    resolve: hud_macro_tech_icon,
+                                },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::Tertiary,
+                                text: ${
+                                    game.hud()
+                                        .macro_slot
+                                        .map(|m| i18n::phrase(m.def().name))
+                                        .unwrap_or(i18n::MACRO_LABEL)
+                                },
+                                shrink: 0
+                            )
+                            View (visible: @width { !is_compact(width) }, shrink: 0) {
+                                prompt_cap (game.clone(), PROMPT_MACRO)
                             }
-                        )
-                        View (visible: @width { !is_compact(width) }) {
-                            prompt_cap (game.clone(), PROMPT_MACRO)
                         }
                     }
+                    // Auto / Manual Aim toggle (F / R3, hidden in Touch mode).
+                    View (
+                        visible: ${ game.input_mode() != InputMode::Touch },
+                        shrink: 0
+                    ) {
+                        View (
+                            visible: @width { !is_compact(width) },
+                            height: Dimension::px(24),
+                            padding: Padding::hv_px(8, 0),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            shrink: 0
+                        ) [
+                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.toggle_aim(); } {
+                            Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                                Text (
+                                    style: CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ${
+                                        if game.hud().aim_manual { ColorToken::Primary } else { ColorToken::OnSurfaceVariant }
+                                    },
+                                    text: ${ if game.hud().aim_manual { i18n::AIM_MANUAL } else { i18n::AIM_AUTO } },
+                                    shrink: 0
+                                )
+                                prompt_cap (game.clone(), PROMPT_AIM)
+                            }
+                        }
+                    }
+                    camera_toggle (game.clone())
                 }
-                // Auto / Manual Aim toggle (F / R3).
-                View (
-                    visible: @width { !is_compact(width) },
-                    height: Dimension::px(28),
-                    padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+                // Bottom core combat skills row: Dash + Active Artifact (hidden in Touch mode).
+                Row (
+                    visible: ${ game.input_mode() != InputMode::Touch },
+                    gap: theme::GAP_XS,
                     align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap { game.toggle_aim(); } {
-                    Row (gap: 4, align: AlignItems::Center) [IgnoreHitTest] {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${
-                                if game.hud().aim_manual { ColorToken::Primary } else { ColorToken::OnSurfaceVariant }
-                            },
-                            text: ${ if game.hud().aim_manual { i18n::AIM_MANUAL } else { i18n::AIM_AUTO } }
-                        )
-                        prompt_cap (game.clone(), PROMPT_AIM)
+                    shrink: 0
+                ) {
+                    // Panic Dash chip (Shift / RT).
+                    View (
+                        height: @width { pick(width, 22, 26) },
+                        padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.dash(); } {
+                        Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if game.hud().dash_ready_pct >= 100 { theme::COIN } else { ColorToken::OnSurfaceVariant }
+                                },
+                                text: ${ format_args!("{} {}%", i18n::DASH_LABEL.get(), game.hud().dash_ready_pct) },
+                                capacity: 18,
+                                shrink: 0
+                            )
+                            View (visible: @width { !is_compact(width) }, shrink: 0) {
+                                prompt_cap (game.clone(), PROMPT_DASH)
+                            }
+                        }
+                    }
+                    // Chargeable Active Artifact chip (Space / LB).
+                    View (
+                        visible: ${ game.hud().active_artifact.is_some() },
+                        height: @width { pick(width, 22, 26) },
+                        padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center,
+                        shrink: 0
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.use_active(); } {
+                        Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                            View (
+                                width: @width { Dimension::px(pick(width, 14, 18)) },
+                                height: @width { Dimension::px(pick(width, 14, 18)) },
+                                shrink: 0
+                            ) [
+                                TechIcon {
+                                    game: game.clone(),
+                                    slot: 0,
+                                    resolve: hud_active_tech_icon,
+                                },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    if game.hud().active_charge >= game.hud().active_max_charge && game.hud().active_max_charge > 0 {
+                                        ColorToken::Secondary
+                                    } else {
+                                        ColorToken::OnSurfaceVariant
+                                    }
+                                },
+                                text: ${ format_args!("{} {}/{}", i18n::ACTIVE_LABEL.get(), game.hud().active_charge, game.hud().active_max_charge) },
+                                capacity: 24,
+                                shrink: 0
+                            )
+                            View (visible: @width { !is_compact(width) }, shrink: 0) {
+                                prompt_cap (game.clone(), PROMPT_ACTIVE)
+                            }
+                        }
                     }
                 }
             }
-            camera_toggle (game.clone())
         }
     }
 }
@@ -1349,35 +1384,40 @@ fn hud_bottom(game: model!(Game)) -> Entity {
 #[compose]
 fn camera_toggle(game: model!(Game)) -> Entity {
     ui! {
-        Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-            View (visible: @width { !is_compact(width) }) {
+        Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) {
+            View (visible: @width { !is_compact(width) }, shrink: 0) {
                 Text (
                     visible: ${ { let _ = game.revision(); game.input_mode() != InputMode::Touch && game.read(|g| g.fx.rig.third_person) } },
                     style: CAPTION,
                     text: ${ prompt_text(game.input_mode(), PromptKind::Turn) },
                     capacity: 8,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION))
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    shrink: 0
                 ) [IgnoreHitTest]
             }
             View (
-                height: @width { pick(width, 24, 28) },
-                padding: @width { pad(width, theme::GAP_XS, theme::GAP_SM) },
+                height: @width { pick(width, 22, 24) },
+                padding: @width { Padding::hv_px(pick(width, 6, 8), 0) },
                 align: AlignItems::Center,
-                justify: JustifyContent::Center
+                justify: JustifyContent::Center,
+                shrink: 0
             ) [
                 Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                 Glint { game: game.clone(), period_ms: 2600 },
                 InteractionFeedback,
             ] on Tap { game.toggle_camera(); } {
-                Text (
-                    style: LABEL,
-                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: Dimension::px(line_box(theme::TEXT_BODY)),
-                    text: ${ { let _ = game.revision(); if game.read(|g| g.fx.rig.third_person) { i18n::THIRD_PERSON } else { i18n::TOP_DOWN } } }
-                )
-            }
-            View (visible: @width { !is_compact(width) }) {
-                prompt_cap (game.clone(), PROMPT_CAMERA)
+                Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                    Text (
+                        style: CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ColorToken::OnSurface,
+                        text: ${ { let _ = game.revision(); if game.read(|g| g.fx.rig.third_person) { i18n::THIRD_PERSON } else { i18n::TOP_DOWN } } },
+                        shrink: 0
+                    )
+                    View (visible: @width { !is_compact(width) }, shrink: 0) {
+                        prompt_cap (game.clone(), PROMPT_CAMERA)
+                    }
+                }
             }
         }
     }
@@ -1455,11 +1495,31 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
     }
 }
 
+/// Single-line centred caption for 6-Ring HUD slots so narrow widths clip cleanly with ellipsis.
+const SLOT_CAPTION: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::new()
+        .with_align(TextAlign::Center)
+        .with_vertical_align(TextVerticalAlign::Center)
+        .with_max_lines(1)
+        .with_overflow(TextOverflow::Ellipsis),
+};
+
 #[compose]
 fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
-            width: @width { pick(width, 46, 102) },
+            width: @width {
+                if is_compact(width) {
+                    Dimension::px(46)
+                } else if width < Fixed::from_int(1120) {
+                    Dimension::px(82)
+                } else {
+                    Dimension::px(108)
+                }
+            },
+            shrink: 0,
             gap: theme::GAP_XS,
             padding: Padding::px(theme::GAP_XS),
             border_width: 1,
@@ -1535,7 +1595,7 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 Text (
                     grow: 1,
                     min_width: 0,
-                    style: CAPTION,
+                    style: SLOT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${
                         let s = game.ring_slots()[slot];
@@ -1828,11 +1888,25 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     Row (
                         visible: ${ game.hud().ring_closed_loop },
                         width: Dimension::FULL,
-                        padding: (Dimension::px(6), Dimension::px(2)),
-                        border_radius: theme::RADIUS_CHIP,
-                        bg_color: theme::CARD_SELECTED,
+                        padding: Padding {
+                            top: Dimension::px(3),
+                            right: Dimension::px(8),
+                            bottom: Dimension::px(3),
+                            left: Dimension::px(10),
+                        },
                         align: AlignItems::Center
-                    ) {
+                    ) [
+                        Surface { skin: Skin::Well, accent: theme::COIN },
+                        IgnoreHitTest,
+                    ] {
+                        View (
+                            position: Position::Absolute,
+                            top: 2,
+                            left: 2,
+                            width: Dimension::px(3),
+                            height: Dimension::px(16),
+                            bg_color: theme::COIN
+                        ) [IgnoreHitTest]
                         Text (
                             style: CAPTION_START,
                             grow: 1,
@@ -1845,11 +1919,25 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     Row (
                         visible: ${ game.hud().oom_disaster_resonance },
                         width: Dimension::FULL,
-                        padding: (Dimension::px(6), Dimension::px(2)),
-                        border_radius: theme::RADIUS_CHIP,
-                        bg_color: ColorToken::SurfaceVariant,
+                        padding: Padding {
+                            top: Dimension::px(3),
+                            right: Dimension::px(8),
+                            bottom: Dimension::px(3),
+                            left: Dimension::px(10),
+                        },
                         align: AlignItems::Center
-                    ) {
+                    ) [
+                        Surface { skin: Skin::Well, accent: theme::TIER[2] },
+                        IgnoreHitTest,
+                    ] {
+                        View (
+                            position: Position::Absolute,
+                            top: 2,
+                            left: 2,
+                            width: Dimension::px(3),
+                            height: Dimension::px(16),
+                            bg_color: theme::TIER[2]
+                        ) [IgnoreHitTest]
                         Text (
                             style: CAPTION_START,
                             grow: 1,
@@ -1872,11 +1960,30 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     // Clear Tech Debt threshold & 3D Camera tactical bonus rules right inside Stats!
                     Row (
                         width: Dimension::FULL,
-                        padding: (Dimension::px(6), Dimension::px(2)),
-                        border_radius: theme::RADIUS_CHIP,
-                        bg_color: ColorToken::SurfaceVariant,
+                        padding: Padding {
+                            top: Dimension::px(3),
+                            right: Dimension::px(8),
+                            bottom: Dimension::px(3),
+                            left: Dimension::px(10),
+                        },
                         align: AlignItems::Center
-                    ) {
+                    ) [
+                        Surface { skin: Skin::Well, accent: theme::METER_DEBT },
+                        IgnoreHitTest,
+                    ] {
+                        View (
+                            position: Position::Absolute,
+                            top: 2,
+                            left: 2,
+                            width: Dimension::px(3),
+                            height: Dimension::px(16),
+                            bg_color: ${
+                                let d = game.hud().debt_pct;
+                                if d >= 70 { ColorToken::Error }
+                                else if d >= 30 { theme::METER_DEBT }
+                                else { ColorToken::Success }
+                            }
+                        ) [IgnoreHitTest]
                         Text (
                             style: CAPTION_START,
                             grow: 1,
@@ -1937,8 +2044,8 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
         Row (
             grow: 1,
             min_width: 0,
-            padding: (Dimension::px(2), Dimension::px(2)),
-            border_radius: theme::RADIUS_CHIP,
+            height: Dimension::px(22),
+            padding: Padding::hv_px(3, 0),
             border_width: 1,
             border_color: ${
                 let hud = game.hud();
@@ -1950,16 +2057,27 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
                     theme::EDGE_SOFT
                 }
             },
-            bg_color: ${
-                if (game.hud().transformations & bit) != 0 {
-                    theme::CARD_SELECTED
-                } else {
-                    ColorToken::SurfaceVariant
-                }
-            },
             align: AlignItems::Center,
             justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(2),
+                visible: ${ (game.hud().transformations & bit) != 0 || game.hud().tag_counts[idx] > 0 },
+                bg_color: ${
+                    if (game.hud().transformations & bit) != 0 {
+                        theme::COIN
+                    } else {
+                        theme::TIER[1]
+                    }
+                }
+            ) [IgnoreHitTest]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1990,10 +2108,14 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
             // Show BOTH active (3/3) AND in-progress (1/3..2/3) set previews so players know what 3/3 unlocks!
             visible: ${ (game.hud().transformations & bit) != 0 || game.hud().tag_counts[idx] > 0 },
             width: Dimension::FULL,
-            padding: (Dimension::px(6), Dimension::px(2)),
+            padding: Padding {
+                top: Dimension::px(3),
+                right: Dimension::px(8),
+                bottom: Dimension::px(3),
+                left: Dimension::px(10),
+            },
             row_gap: 1,
             column_gap: 1,
-            border_radius: theme::RADIUS_CHIP,
             border_width: 1,
             border_color: ${
                 if (game.hud().transformations & bit) != 0 {
@@ -2002,15 +2124,25 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
                     theme::EDGE_SOFT
                 }
             },
-            bg_color: ${
-                if (game.hud().transformations & bit) != 0 {
-                    theme::CARD_SELECTED
-                } else {
-                    ColorToken::SurfaceVariant
-                }
-            },
             align: AlignItems::Stretch
-        ) [IgnoreHitTest] {
+        ) [
+            Surface { skin: Skin::Well, accent: theme::COIN },
+            IgnoreHitTest,
+        ] {
+            View (
+                position: Position::Absolute,
+                top: 2,
+                left: 2,
+                width: Dimension::px(3),
+                height: Dimension::px(28),
+                bg_color: ${
+                    if (game.hud().transformations & bit) != 0 {
+                        theme::COIN
+                    } else {
+                        theme::TIER[1]
+                    }
+                }
+            ) [IgnoreHitTest]
             Text (
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -2921,7 +3053,7 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
                 column_gap: 2,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Error },
+                Surface { skin: Skin::Alert, accent: ColorToken::Error },
                 Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 600 },
                 IgnoreHitTest,
             ] {
@@ -3047,22 +3179,31 @@ fn surface_buff_strip(game: model!(Game)) -> Entity {
 #[compose]
 fn surface_buff_pill(game: model!(Game), bit: u8, label: Phrase, accent: ColorToken) -> Entity {
     ui! {
-        View (
+        Row (
             visible: ${ (game.hud().surface_buffs & bit) != 0 },
-            padding: (Dimension::px(6), Dimension::px(2)),
-            border_radius: theme::RADIUS_CHIP,
-            border_width: 1,
-            border_color: accent,
-            bg_color: theme::PLATE,
+            height: Dimension::px(22),
+            padding: Padding::hv_px(8, 0),
+            gap: 5,
             align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+            justify: JustifyContent::Center,
+            shrink: 0
+        ) [
+            Surface { skin: Skin::Badge, accent },
+            IgnoreHitTest,
+        ] {
+            View (
+                width: Dimension::px(4),
+                height: Dimension::px(4),
+                bg_color: accent,
+                shrink: 0
+            ) [IgnoreHitTest]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: accent,
-                text: ${ label }
+                text: ${ label },
+                shrink: 0
             )
         }
     }
@@ -3118,124 +3259,221 @@ fn toast_live(entry: ToastEntry, clock_ms: u64) -> bool {
         && clock_ms.saturating_sub(entry.at_ms) < TOAST_LIFE_MS
 }
 
-fn toast_format(entry: ToastEntry, lang: Lang) -> (String, ColorToken) {
+fn toast_life_ratio(entry: ToastEntry, clock_ms: u64) -> f32 {
+    if !toast_live(entry, clock_ms) {
+        return 0.0;
+    }
+    let elapsed = clock_ms.saturating_sub(entry.at_ms);
+    (1.0 - (elapsed as f32 / TOAST_LIFE_MS as f32)).clamp(0.0, 1.0)
+}
+
+fn toast_tech_icon(game: &Game, slot: usize) -> Option<usize> {
+    let entry = game.toasts.get(slot).copied()?;
     match entry.kind {
-        ToastKind::None => (String::new(), ColorToken::OnSurface),
+        ToastKind::MiddlewareInstalled { id, .. } => {
+            Some(crate::materials::middleware_icon_index(id))
+        }
+        ToastKind::ActiveEquipped { id } | ToastKind::VoidAbsorbed(id) => {
+            Some(crate::materials::active_icon_index(id))
+        }
+        ToastKind::MacroGained { id } => Some(crate::materials::macro_icon_index(id)),
+        _ => None,
+    }
+}
+
+fn toast_has_tech_icon(entry: ToastEntry) -> bool {
+    matches!(
+        entry.kind,
+        ToastKind::MiddlewareInstalled { .. }
+            | ToastKind::ActiveEquipped { .. }
+            | ToastKind::VoidAbsorbed(_)
+            | ToastKind::MacroGained { .. }
+    )
+}
+
+/// Structured tactical toast readout: `(tag_badge, headline, detail_desc, accent_color)`.
+fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, String, ColorToken) {
+    match entry.kind {
+        ToastKind::None => (
+            String::new(),
+            String::new(),
+            String::new(),
+            ColorToken::OnSurface,
+        ),
         ToastKind::ItemGained { item, tier } => {
             let def = item.def();
             let name = i18n::phrase(def.name).get();
-            let tag = i18n::phrase(crate::data::item_transform_tag(item).def().short).get();
-            let msg = match lang {
-                Lang::Zh => format!(
-                    "获得 [{name} T{}] ({tag}) · {}",
-                    tier.max(1),
-                    i18n::phrase(def.desc).get()
-                ),
-                Lang::En => format!(
-                    "Got [{name} T{}] ({tag}) · {}",
-                    tier.max(1),
-                    i18n::phrase(def.desc).get()
-                ),
+            let set_short = i18n::phrase(crate::data::item_transform_tag(item).def().short).get();
+            let t = tier.max(1);
+            let badge = match lang {
+                Lang::Zh => format!("道具 T{t}"),
+                Lang::En => format!("ITEM T{t}"),
             };
-            (msg, theme::tier(tier))
+            let title = format!("{name} ({set_short})");
+            let desc = i18n::phrase(def.desc).get().to_string();
+            (badge, title, desc, theme::tier(tier))
         }
         ToastKind::WeaponGained { weapon, tier } => {
-            let name = i18n::phrase(weapon.def().name).get();
-            let msg = match lang {
-                Lang::Zh => format!("装备武器 [{name} T{}]", tier.max(1)),
-                Lang::En => format!("Equipped [{name} T{}]", tier.max(1)),
+            let def = weapon.def();
+            let name = i18n::phrase(def.name).get();
+            let t = tier.max(1);
+            let badge = match lang {
+                Lang::Zh => format!("武器 T{t}"),
+                Lang::En => format!("WEP T{t}"),
             };
-            (msg, theme::tier(tier))
+            let title = name.to_string();
+            let desc = i18n::phrase(def.desc).get().to_string();
+            (badge, title, desc, theme::tier(tier))
         }
         ToastKind::WeaponMerged { weapon, tier } => {
             let name = i18n::phrase(weapon.def().name).get();
-            let msg = match lang {
-                Lang::Zh => format!("自动合成升星 [{name} -> T{}]!", tier.max(1)),
-                Lang::En => format!("Merged [{name} -> T{}]!", tier.max(1)),
+            let t = tier.max(1);
+            let (badge, title, desc) = match lang {
+                Lang::Zh => (
+                    format!("升星 T{t}"),
+                    format!("{name} -> T{t}"),
+                    String::from("同名武器自动合成升级!"),
+                ),
+                Lang::En => (
+                    format!("MERGE T{t}"),
+                    format!("{name} -> T{t}"),
+                    String::from("Auto-merged to higher tier!"),
+                ),
             };
-            (msg, theme::COIN)
+            (badge, title, desc, theme::COIN)
         }
         ToastKind::MiddlewareInstalled { id, tier, slot } => {
             let def = id.def();
             let name = i18n::phrase(def.name).get();
             let short = i18n::phrase(def.short).get();
-            let msg = match lang {
-                Lang::Zh => format!("装配 #{} [{name} T{}] · {short}", slot + 1, tier.max(1)),
-                Lang::En => format!("Plug #{} [{name} T{}] · {short}", slot + 1, tier.max(1)),
+            let t = tier.max(1);
+            let badge = match lang {
+                Lang::Zh => format!("#{} T{t}", slot + 1),
+                Lang::En => format!("#{} T{t}", slot + 1),
             };
-            (msg, theme::TIER[2])
+            (badge, name.to_string(), short.to_string(), theme::TIER[2])
         }
         ToastKind::ActiveEquipped { id } => {
             let def = id.def();
             let name = i18n::phrase(def.name).get();
-            let msg = match lang {
-                Lang::Zh => format!("装备主动 [{name}] · 充能 {}", def.charge_cost),
-                Lang::En => format!("Active [{name}] · Charge {}", def.charge_cost),
+            let (badge, desc) = match lang {
+                Lang::Zh => (
+                    String::from("主动"),
+                    format!("充能 {} · Space / LB 释放", def.charge_cost),
+                ),
+                Lang::En => (
+                    String::from("ACTIVE"),
+                    format!("Charge {} · Space / LB", def.charge_cost),
+                ),
             };
-            (msg, theme::COIN)
+            (badge, name.to_string(), desc, theme::COIN)
         }
         ToastKind::MacroGained { id } => {
             let name = i18n::phrase(id.def().name).get();
-            let msg = match lang {
-                Lang::Zh => format!("获得热修宏 [{name}] · R / RB 释放"),
-                Lang::En => format!("Macro [{name}] · Press R / RB"),
+            let (badge, desc) = match lang {
+                Lang::Zh => (String::from("热修"), String::from("按 R / RB 释放")),
+                Lang::En => (String::from("MACRO"), String::from("Press R / RB to cast")),
             };
-            (msg, ColorToken::Tertiary)
+            (badge, name.to_string(), desc, ColorToken::Tertiary)
         }
-        ToastKind::RingFull => (i18n::TOAST_RING_FULL.get().to_string(), ColorToken::Error),
-        ToastKind::SurfaceReaction(rk) => match rk {
-            ElementReactionKind::CoffeeShock => (
-                i18n::REACT_COFFEE_SHOCK.get().to_string(),
-                theme::METER_SHIELD,
-            ),
-            ElementReactionKind::IcedAmericano => {
-                (i18n::REACT_ICED_AMERICANO.get().to_string(), theme::COIN)
-            }
-            ElementReactionKind::BurningOil => {
-                (i18n::REACT_BURNING_OIL.get().to_string(), ColorToken::Error)
-            }
-            ElementReactionKind::SteamMist => (
-                i18n::REACT_STEAM_MIST.get().to_string(),
-                ColorToken::Tertiary,
-            ),
-            ElementReactionKind::CryoShatter => (
-                i18n::REACT_CRYO_SHATTER.get().to_string(),
-                theme::METER_SHIELD,
-            ),
-        },
-        ToastKind::DebtOverflow => (
-            i18n::TOAST_DEBT_OVERFLOW.get().to_string(),
-            ColorToken::Error,
-        ),
+        ToastKind::RingFull => {
+            let badge = match lang {
+                Lang::Zh => String::from("警报"),
+                Lang::En => String::from("FULL"),
+            };
+            (
+                badge,
+                i18n::TOAST_RING_FULL.get().to_string(),
+                String::new(),
+                ColorToken::Error,
+            )
+        }
+        ToastKind::SurfaceReaction(rk) => {
+            let badge = match lang {
+                Lang::Zh => String::from("反应"),
+                Lang::En => String::from("REACT"),
+            };
+            let (msg, col) = match rk {
+                ElementReactionKind::CoffeeShock => (
+                    i18n::REACT_COFFEE_SHOCK.get().to_string(),
+                    theme::METER_SHIELD,
+                ),
+                ElementReactionKind::IcedAmericano => {
+                    (i18n::REACT_ICED_AMERICANO.get().to_string(), theme::COIN)
+                }
+                ElementReactionKind::BurningOil => {
+                    (i18n::REACT_BURNING_OIL.get().to_string(), ColorToken::Error)
+                }
+                ElementReactionKind::SteamMist => (
+                    i18n::REACT_STEAM_MIST.get().to_string(),
+                    ColorToken::Tertiary,
+                ),
+                ElementReactionKind::CryoShatter => (
+                    i18n::REACT_CRYO_SHATTER.get().to_string(),
+                    theme::METER_SHIELD,
+                ),
+            };
+            (badge, msg, String::new(), col)
+        }
+        ToastKind::DebtOverflow => {
+            let badge = match lang {
+                Lang::Zh => String::from("爆仓"),
+                Lang::En => String::from("OVERFLOW"),
+            };
+            (
+                badge,
+                i18n::TOAST_DEBT_OVERFLOW.get().to_string(),
+                String::new(),
+                ColorToken::Error,
+            )
+        }
         ToastKind::VoidAbsorbed(id) => {
             let name = i18n::phrase(id.def().name).get();
-            let msg = match lang {
-                Lang::Zh => format!("虚空投影永久吸收 [{name}] · 触发即同步连发！"),
-                Lang::En => format!("Void Projector absorbed [{name}] — chain-fires every cast!"),
+            let (badge, title, desc) = match lang {
+                Lang::Zh => (
+                    String::from("虚空吸收"),
+                    name.to_string(),
+                    String::from("永久写入投影仪 · 每次触发同步连发!"),
+                ),
+                Lang::En => (
+                    String::from("ABSORB"),
+                    name.to_string(),
+                    String::from("Chain-fires every Void Projector cast!"),
+                ),
             };
-            (msg, theme::COIN)
+            (badge, title, desc, theme::COIN)
         }
         ToastKind::VoidBoosted(stacks) => {
-            let msg = match lang {
-                Lang::Zh => format!(
-                    "虚空投影吞噬增益：永久 +{0}%攻速 / +{1}%暴击 / +{0}蓝盾！",
-                    i32::from(stacks) * 6,
-                    i32::from(stacks) * 4
+            let (badge, title, desc) = match lang {
+                Lang::Zh => (
+                    String::from("虚空吞噬"),
+                    format!("永久强化 x{stacks}"),
+                    format!(
+                        "+{}%攻速 / +{}%暴击 / +{}蓝盾",
+                        i32::from(stacks) * 6,
+                        i32::from(stacks) * 4,
+                        i32::from(stacks) * 6
+                    ),
                 ),
-                Lang::En => format!(
-                    "Void Projector boost: +{0}% AS / +{1}% Crit / +{0} Shield!",
-                    i32::from(stacks) * 6,
-                    i32::from(stacks) * 4
+                Lang::En => (
+                    String::from("DEVOUR"),
+                    format!("Permanent x{stacks}"),
+                    format!(
+                        "+{}% AS / +{}% Crit / +{} Shield",
+                        i32::from(stacks) * 6,
+                        i32::from(stacks) * 4,
+                        i32::from(stacks) * 6
+                    ),
                 ),
             };
-            (msg, ColorToken::Secondary)
+            (badge, title, desc, ColorToken::Secondary)
         }
     }
 }
 
 /// Non-intrusive 3-slot live acquisition, fusion & clarity toast feed.
-/// Sits bottom-left above the 6-Ring bar in Arena, and top-center above the
-/// Shop panel during Shop so forged items / merges are always immediately visible!
+/// Sits top-center in Arena (dropping cleanly below Boss plate when active),
+/// and top-center above the Shop panel during Shop.
 #[compose]
 fn loot_toast_feed(game: model!(Game)) -> Entity {
     ui! {
@@ -3249,9 +3487,6 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL
         ) [IgnoreHitTest] {
-            // Combat Arena position: top-center in the open gap between Vitals and Wave plate
-            // (dropping cleanly below Boss HP bar whenever a Boss is active), so it NEVER collides
-            // with the centered 3D Pedestal Hover Card, 6-Ring bar, or side HUD!
             Column (
                 visible: ${ game.hud().phase == Phase::Arena && !plate_visible(&game) },
                 position: Position::Absolute,
@@ -3265,8 +3500,8 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                     bottom: Dimension::px(0),
                     left: Dimension::px(12),
                 } },
-                row_gap: 4,
-                column_gap: 4,
+                row_gap: 6,
+                column_gap: 6,
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexStart
             ) [IgnoreHitTest] {
@@ -3282,13 +3517,13 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 padding: @width { Padding {
-                    top: Dimension::px(pick(width, 54, 84)),
+                    top: Dimension::px(pick(width, 54, 88)),
                     right: Dimension::px(12),
                     bottom: Dimension::px(0),
                     left: Dimension::px(12),
                 } },
-                row_gap: 4,
-                column_gap: 4,
+                row_gap: 6,
+                column_gap: 6,
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexStart
             ) [IgnoreHitTest] {
@@ -3296,7 +3531,6 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                     toast_pill (game.clone(), slot)
                 }
             }
-            // Shop overlay position: top-center in the open dark scrim above the panel.
             Column (
                 visible: ${ game.hud().phase == Phase::Shop },
                 position: Position::Absolute,
@@ -3305,13 +3539,13 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 padding: Padding {
-                    top: Dimension::px(10),
+                    top: Dimension::px(8),
                     right: Dimension::px(12),
                     bottom: Dimension::px(0),
                     left: Dimension::px(12),
                 },
-                row_gap: 3,
-                column_gap: 3,
+                row_gap: 4,
+                column_gap: 4,
                 align: AlignItems::Center,
                 justify: JustifyContent::FlexStart
             ) [IgnoreHitTest] {
@@ -3321,26 +3555,113 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
     }
 }
 
+/// Machined pixel-arcade tactical telemetry toast: chamfered brushed-steel plate,
+/// obsidian keyline, drop shadow, dynamic rarity LED top rail + left 4px status pillar,
+/// optional pixel-art icon, recessed category badge, two-tone title/desc, Glint sweep,
+/// and live draining countdown bar.
 #[compose]
 fn toast_pill(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        View (
+        Column (
             visible: ${ toast_live(game.toasts()[slot], game.clock_ms()) },
-            max_width: @width { Dimension::px(pick(width, 320, 560)) },
-            padding: (Dimension::px(12), Dimension::px(3)),
-            border_radius: theme::RADIUS_CHIP,
-            border_width: 1,
-            border_color: ${ toast_format(game.toasts()[slot], game.lang()).1 },
-            bg_color: theme::PLATE,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
-            Text (
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${ toast_format(game.toasts()[slot], game.lang()).1 },
-                text: ${ toast_format(game.toasts()[slot], game.lang()).0 },
-                capacity: 192
+            max_width: @width { Dimension::px(pick(width, 340, 620)) },
+            padding: Padding {
+                top: Dimension::px(6),
+                right: Dimension::px(14),
+                bottom: Dimension::px(5),
+                left: Dimension::px(13),
+            },
+            row_gap: 3,
+            column_gap: 3,
+            align: AlignItems::Stretch,
+            shrink: 0
+        ) [
+            Surface { skin: Skin::Toast, accent: ColorToken::Primary },
+            Glint { game: game.clone(), period_ms: 2100 },
+            IgnoreHitTest,
+        ] {
+            // Dynamic rarity/semantic 2px top LED rail flush across the toast frame.
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(2),
+                bg_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 }
+            ) [IgnoreHitTest]
+            // Dynamic 4px glowing vertical status pillar on the left edge.
+            View (
+                position: Position::Absolute,
+                top: 3,
+                left: 3,
+                width: Dimension::px(4),
+                height: Dimension::px(22),
+                bg_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 }
+            ) [IgnoreHitTest]
+            Row (gap: 7, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+                View (
+                    visible: ${ toast_has_tech_icon(game.toasts()[slot]) },
+                    width: Dimension::px(18),
+                    height: Dimension::px(18),
+                    shrink: 0
+                ) [
+                    TechIcon {
+                        game: game.clone(),
+                        slot,
+                        resolve: toast_tech_icon,
+                    },
+                    IgnoreHitTest,
+                ]
+                // Recessed category chip (`道具 T4` / `武器 T2` / `反应` / `升星`).
+                View (
+                    height: Dimension::px(18),
+                    padding: Padding::hv_px(6, 0),
+                    border_width: 1,
+                    border_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center,
+                    shrink: 0
+                ) [
+                    Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
+                        text: ${ toast_parts(game.toasts()[slot], game.lang()).0 },
+                        capacity: 32,
+                        shrink: 0
+                    )
+                }
+                // Highlighted item/event headline in rarity/semantic accent.
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
+                    text: ${ toast_parts(game.toasts()[slot], game.lang()).1 },
+                    capacity: 160,
+                    shrink: 0
+                )
+                // Effect description in crisp bright surface ink for instant readability.
+                Text (
+                    visible: ${ !toast_parts(game.toasts()[slot], game.lang()).2.is_empty() },
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurface,
+                    text: ${ format_args!("· {}", toast_parts(game.toasts()[slot], game.lang()).2) },
+                    capacity: 192
+                )
+            }
+            // Live draining 2px lifetime progress bar at the base of the telemetry plate.
+            ProgressBar (
+                style: METER_BAR,
+                height: Dimension::px(2),
+                track_color: theme::TRACK,
+                fill_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
+                value: ${ toast_life_ratio(game.toasts()[slot], game.clock_ms()) }
             )
         }
     }

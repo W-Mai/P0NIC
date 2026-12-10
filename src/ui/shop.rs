@@ -506,16 +506,31 @@ pub fn shop(game: model!(Game)) -> Entity {
                             text_color: theme::COIN,
                             text: ${ i18n::SHOP_DISCOUNT }
                         )
-                        // Tech Debt badge with clear mechanical threshold readout.
+                        // Tech Debt machined telemetry badge with left LED status bar.
                         Row (
-                            padding: (Dimension::px(8), Dimension::px(2)),
+                            height: Dimension::px(24),
+                            padding: Padding {
+                                top: Dimension::px(0),
+                                right: Dimension::px(10),
+                                bottom: Dimension::px(0),
+                                left: Dimension::px(10),
+                            },
                             gap: theme::GAP_XS,
-                            border_radius: theme::RADIUS_CHIP,
                             border_width: 1,
                             border_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
-                            bg_color: ColorToken::SurfaceVariant,
                             align: AlignItems::Center
-                        ) [IgnoreHitTest] {
+                        ) [
+                            Surface { skin: Skin::Well, accent: theme::METER_DEBT },
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                position: Position::Absolute,
+                                top: 2,
+                                left: 2,
+                                width: Dimension::px(3),
+                                height: Dimension::px(18),
+                                bg_color: ${ debt_tier_caption(game.hud().debt_pct).1 }
+                            ) [IgnoreHitTest]
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,

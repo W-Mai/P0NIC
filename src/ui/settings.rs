@@ -401,17 +401,28 @@ fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
     }
 }
 
-/// One tenth of a mix level: lit while the level reaches it, and a tap sets
-/// the level to its own step.
+/// One tenth of a mix level: machined LED VU-meter block with crisp frame and
+/// specular top highlight while lit.
 #[compose]
 fn segment(game: model!(Game), action: prop!(Action), lit: prop!(bool)) -> Entity {
     ui! {
         View (
             width: @width { pick(width, Dimension::px(8), Dimension::px(13)) },
             height: @width { pick(width, Dimension::px(10), Dimension::px(16)) },
-            border_radius: Fixed::ZERO,
+            border_width: 1,
+            border_color: ${ if lit.get() { theme::COIN } else { theme::EDGE_SOFT } },
             bg_color: ${ if lit.get() { ColorToken::Primary } else { theme::TRACK } }
-        ) [InteractionFeedback] on Tap { apply_action(&game, action.get()); }
+        ) [InteractionFeedback] on Tap { apply_action(&game, action.get()); } {
+            View (
+                visible: ${ lit.get() },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(2),
+                bg_color: theme::COIN
+            ) [IgnoreHitTest]
+        }
     }
 }
 

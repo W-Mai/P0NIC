@@ -252,6 +252,7 @@ fn main() {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
                 g.sim.player.shield = Fixed::from_int(14);
                 g.sim.player.max_shield = Fixed::from_int(24);
                 g.sim.stats.values[p0nic::data::Stat::Damage as usize] = 35;
@@ -2091,6 +2092,91 @@ fn main() {
                     g.sim.player.hp = Fixed::from_int(128);
                     g.skip_cine();
                 });
+            }
+        }
+        "hud_toast_and_bottom_full" => {
+            game.set_mode(sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.enter_tower_floor(3, 0);
+                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy;
+                g.sim.player.max_hp = Fixed::from_int(140);
+                g.sim.player.hp = Fixed::from_int(128);
+                g.sim.add_shield(Fixed::from_int(20));
+                g.sim.weapons.clear();
+                for (w, t) in [
+                    (p0nic::data::WeaponId::ShortClub, 3),
+                    (p0nic::data::WeaponId::Missile, 3),
+                    (p0nic::data::WeaponId::Shock, 2),
+                ] {
+                    g.sim
+                        .spawn_pedestal(sim::OfferKind::Weapon(w, t), cx, cy, 0, 0, false, false);
+                    g.sim.interact_nearest_pedestal(false);
+                }
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 4);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EventLoop, 3);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EspressoPump, 3);
+                g.sim.compile_ring();
+                g.sim
+                    .equip_active_artifact(p0nic::data::ActiveArtifactId::VoidProjector);
+                g.sim.active.charge = g.sim.active.max_charge;
+                g.sim
+                    .grant_hotfix_macro(p0nic::data::HotfixMacroId::HotfixShield);
+                g.sim.enemies.clear();
+                g.skip_cine();
+            });
+            for _ in 0..16 {
+                mock::advance_ms(20);
+                app.tick();
+                game.update(|g| {
+                    g.sim.enemies.clear();
+                    g.skip_cine();
+                });
+            }
+            mock::advance_ms(2500);
+            app.tick();
+            game.update(|g| {
+                let (px, py) = (g.sim.player.x, g.sim.player.y);
+                g.sim
+                    .spawn_surface(sim::SurfaceKind::IcedAmericano, px, py, Fixed::from_int(60));
+                let now = g.clock_ms.max(2500);
+                g.toasts = [
+                    p0nic::model::ToastEntry {
+                        kind: p0nic::model::ToastKind::ItemGained {
+                            item: p0nic::data::ItemId::CatStrikeBow,
+                            tier: 4,
+                        },
+                        at_ms: now.saturating_sub(420).max(1),
+                    },
+                    p0nic::model::ToastEntry {
+                        kind: p0nic::model::ToastKind::MiddlewareInstalled {
+                            id: p0nic::data::MiddlewareId::RecurseProxy,
+                            tier: 3,
+                            slot: 3,
+                        },
+                        at_ms: now.saturating_sub(1100).max(1),
+                    },
+                    p0nic::model::ToastEntry {
+                        kind: p0nic::model::ToastKind::SurfaceReaction(
+                            sim::ElementReactionKind::CoffeeShock,
+                        ),
+                        at_ms: now.saturating_sub(1800).max(1),
+                    },
+                ];
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
             }
         }
         "results_rich" => {
