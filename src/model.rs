@@ -2247,14 +2247,15 @@ impl Game {
                 PhysicalKey::Escape | PhysicalKey::Backspace => {
                     self.dispatch_action(UiAction::Back)
                 }
+                PhysicalKey::Space | PhysicalKey::Enter => self.dispatch_action(UiAction::Confirm),
                 PhysicalKey::PageDown => self.dispatch_action(UiAction::PageNext),
                 PhysicalKey::PageUp => self.dispatch_action(UiAction::PagePrev),
                 PhysicalKey::Home => {
-                    crate::ui::codex::jump_meta_end(false);
+                    crate::ui::codex::jump_meta_end(self, false);
                     true
                 }
                 PhysicalKey::End => {
-                    crate::ui::codex::jump_meta_end(true);
+                    crate::ui::codex::jump_meta_end(self, true);
                     true
                 }
                 PhysicalKey::KeyR => self.dispatch_action(UiAction::Reroll),

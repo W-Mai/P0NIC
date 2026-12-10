@@ -14,23 +14,23 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
+use mirui::ui::widgets::{ProgressBar, Text};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::data::ACH_COUNT;
 use crate::data::{
     ActiveArtifactId, CharacterId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, TransformTag,
-    WeaponId,
+    WeaponId, item_transform_tag, weapon_transform_tag,
 };
-use crate::i18n;
+use crate::i18n::{self, Lang};
 use crate::input::{InputMode, NavDir, UiAction};
 use crate::model::{Game, GameHandle, Screen};
 use crate::theme;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, LABEL, PROMPT_BACK, TechIcon, card_width, gap, is_compact, line_box,
-    pad, prompt_cap,
+    pad, prompt_cap, ratio,
 };
 use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
 use crate::view::models::EntryKind;
@@ -49,14 +49,14 @@ const WIDE_COLUMNS: i32 = 4;
 const COMPACT_COLUMNS: i32 = 2;
 const WIDE_ROWS: i32 = 6;
 const COMPACT_ROWS: i32 = 3;
-const WIDE_CARD_H: i32 = 40;
-const COMPACT_CARD_H: i32 = 38;
+const WIDE_CARD_H: i32 = 44;
+const COMPACT_CARD_H: i32 = 32;
 const WIDE_GAP: i32 = 6;
 const COMPACT_GAP: i32 = 3;
 /// The square a card gives its entry's model, at each size. The model is
 /// framed inside it, so hovering grows the model without leaving the card.
-const WIDE_SLOT: i32 = 32;
-const COMPACT_SLOT: i32 = 28;
+const WIDE_SLOT: i32 = 34;
+const COMPACT_SLOT: i32 = 24;
 
 /// Height of a wrapping grid: its rows, their gaps and nothing else.
 const fn grid_h(rows: i32, card: i32, gap: i32) -> i32 {
@@ -113,15 +113,40 @@ const PAGE: Phrase = Phrase::new("Page", "页");
 /// Items-tab filter chips: every rarity, then one chip per tier.
 const TIER_CHIP: [Phrase; 5] = [
     Phrase::new("All", "全部"),
-    Phrase::new("1", "1"),
-    Phrase::new("2", "2"),
-    Phrase::new("3", "3"),
-    Phrase::new("4", "4"),
+    Phrase::new("T1", "T1"),
+    Phrase::new("T2", "T2"),
+    Phrase::new("T3", "T3"),
+    Phrase::new("T4", "T4"),
 ];
 const BACK: Phrase = Phrase::new("Back", "返回");
 /// What the detail strip shows while no card is focused.
 const NOTHING: Phrase = Phrase::new("", "");
 const EXCLUSIVE: Phrase = Phrase::new("Exclusive", "专属");
+const COLLECTED: Phrase = Phrase::new("Collected", "已收录");
+const CODEX_IDLE_PROMPT: Phrase = Phrase::new(
+    "Hover or tap a card (Space / A) to inspect full stats & set synergy",
+    "悬停、点击卡片或按 Space / A 查看完整属性与套装归属",
+);
+const CODEX_UNMET_HINT: Phrase = Phrase::new(
+    "Not yet encountered - discover in battle or tower runs to unlock record",
+    "尚未遭遇 - 深入战斗或探索楼层即可解锁图鉴记录",
+);
+const TAB_SUB_WEAPONS: Phrase = Phrase::new(
+    "Hover or tap any weapon to inspect damage, cooldown & 3-pc set tag",
+    "悬停或点击武器查看基础伤害、冷却与所属三件套标签",
+);
+const TAB_SUB_ENEMIES: Phrase = Phrase::new(
+    "Boss threats highlighted in crimson - inspect HP, speed & attack power",
+    "Boss 威胁以猩红框高亮 - 点击查看生命、移速与攻击力",
+);
+const TAB_SUB_HEROES: Phrase = Phrase::new(
+    "Career runs, victories & best wave achieved per playable engineer",
+    "展示每位角色的历史局数、胜场与最高波次记录",
+);
+const TAB_SUB_TECH: Phrase = Phrase::new(
+    "3-pc Set Forms · 6-Ring Plugins · Active Artifacts · Hotfix Macros",
+    "五大三件套变身 · 6 环执行插件 · 主动神器 · 热修宏全索引",
+);
 
 /// Which meta screen is open and where it is looking. One signal drives both
 /// screens and the title's two entries, so a page turn repaints at once
@@ -142,6 +167,8 @@ pub struct MetaUi {
     /// keeps only the entries a single character owns.
     pub rarity: u8,
     pub exclusive: bool,
+    /// Achievements status filter: `0` All, `1` Unlocked, `2` Locked, `3` With Reward.
+    pub ach_filter: u8,
     /// Gamepad/keyboard card-inspection cursor on the current page.
     pub cursor: u8,
 }
@@ -157,6 +184,7 @@ impl MetaUi {
         self.page_compact = 0;
         self.rarity = 0;
         self.exclusive = false;
+        self.ach_filter = 0;
         self.cursor = 0;
     }
 
@@ -168,6 +196,7 @@ impl MetaUi {
         self.tab = 0;
         self.page = 0;
         self.page_compact = 0;
+        self.ach_filter = 0;
         self.cursor = 0;
     }
 }
@@ -228,7 +257,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
     };
     let last = |per_page: usize, total: usize| last_page_of(total, per_page) as u8;
     let total = if achievements {
-        ACH_COUNT
+        crate::ui::achievements::filtered_count(&game.sim.meta, state.ach_filter)
     } else {
         visible_len_raw(usize::from(state.tab))
     };
@@ -268,10 +297,12 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
         }
         UiAction::PageNext => {
             jump_page(5, last(wide_per, total), last(compact_per, total));
+            meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::PagePrev => {
             jump_page(-5, last(wide_per, total), last(compact_per, total));
+            meta_ui().update(|s| s.cursor = 0);
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Reroll if !achievements && state.tab == 0 => {
@@ -279,6 +310,25 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
                 s.rarity = (s.rarity + 1) % 5;
                 s.page = 0;
                 s.page_compact = 0;
+                s.cursor = 0;
+            });
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::Reroll | UiAction::TabNext | UiAction::Nav(NavDir::Down) if achievements => {
+            meta_ui().update(|s| {
+                s.ach_filter = (s.ach_filter + 1) % 4;
+                s.page = 0;
+                s.page_compact = 0;
+                s.cursor = 0;
+            });
+            game.cues.push(crate::audio::UI_MOVE);
+        }
+        UiAction::TabPrev | UiAction::Nav(NavDir::Up) if achievements => {
+            meta_ui().update(|s| {
+                s.ach_filter = (s.ach_filter + 3) % 4;
+                s.page = 0;
+                s.page_compact = 0;
+                s.cursor = 0;
             });
             game.cues.push(crate::audio::UI_MOVE);
         }
@@ -287,6 +337,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
                 s.exclusive = !s.exclusive;
                 s.page = 0;
                 s.page_compact = 0;
+                s.cursor = 0;
             });
             game.cues.push(crate::audio::UI_MOVE);
         }
@@ -295,6 +346,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
                 s.tab = (s.tab + 1) % TABS as u8;
                 s.page = 0;
                 s.page_compact = 0;
+                s.cursor = 0;
             });
             game.cues.push(crate::audio::UI_MOVE);
         }
@@ -303,6 +355,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
                 s.tab = (s.tab + TABS as u8 - 1) % TABS as u8;
                 s.page = 0;
                 s.page_compact = 0;
+                s.cursor = 0;
             });
             game.cues.push(crate::audio::UI_MOVE);
         }
@@ -312,13 +365,13 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
 }
 
 /// Jump directly to the first or last page of the active collection overlay.
-pub fn jump_meta_end(to_end: bool) {
+pub fn jump_meta_end(game: &Game, to_end: bool) {
     let state = meta_ui().get();
     if !state.open {
         return;
     }
     let total = if state.achievements {
-        ACH_COUNT
+        crate::ui::achievements::filtered_count(&game.sim.meta, state.ach_filter)
     } else {
         visible_len_raw(usize::from(state.tab))
     };
@@ -335,6 +388,7 @@ pub fn jump_meta_end(to_end: bool) {
         last_page_of(total, wide_per) as u8,
         last_page_of(total, compact_per) as u8,
     );
+    meta_ui().update(|s| s.cursor = 0);
 }
 
 fn visible_len_raw(tab: usize) -> usize {
@@ -360,46 +414,58 @@ pub fn meta_key(key: &Key, achievements: bool, game: &GameHandle) -> bool {
     };
     let last = |per_page: usize, total: usize| last_page_of(total, per_page) as u8;
     let (wide_total, compact_total) = if achievements {
-        (ACH_COUNT, ACH_COUNT)
+        let filter = meta_ui().get().ach_filter;
+        let total = game
+            .read(|g| crate::ui::achievements::filtered_count(&g.sim.meta, filter))
+            .min(ACH_COUNT);
+        (total, total)
     } else {
         // The bounds follow the filters: an unfiltered count would let End and
         // the arrows run past the last page the filtered tab really has.
         let total = visible_len(game, usize::from(meta_ui().get().tab));
         (total, total)
     };
+    let (wide_per, compact_per) = if achievements {
+        (
+            crate::ui::achievements::WIDE_PER_PAGE,
+            crate::ui::achievements::COMPACT_PER_PAGE,
+        )
+    } else {
+        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
+    };
     match physical {
         PhysicalKey::Escape => meta_ui().update(|state| state.open = false),
         PhysicalKey::ArrowRight => turn_page(
             true,
-            last(WIDE_PER_PAGE, wide_total),
-            last(COMPACT_PER_PAGE, compact_total),
+            last(wide_per, wide_total),
+            last(compact_per, compact_total),
         ),
         PhysicalKey::ArrowLeft => turn_page(
             false,
-            last(WIDE_PER_PAGE, wide_total),
-            last(COMPACT_PER_PAGE, compact_total),
+            last(wide_per, wide_total),
+            last(compact_per, compact_total),
         ),
         // A long list needs more than one-page steps: PageUp / PageDown jump
         // five pages, Home / End go to the ends.
         PhysicalKey::PageDown => jump_page(
             5,
-            last(WIDE_PER_PAGE, wide_total),
-            last(COMPACT_PER_PAGE, compact_total),
+            last(wide_per, wide_total),
+            last(compact_per, compact_total),
         ),
         PhysicalKey::PageUp => jump_page(
             -5,
-            last(WIDE_PER_PAGE, wide_total),
-            last(COMPACT_PER_PAGE, compact_total),
+            last(wide_per, wide_total),
+            last(compact_per, compact_total),
         ),
         PhysicalKey::Home => jump_page(
             i32::MIN,
-            last(WIDE_PER_PAGE, wide_total),
-            last(COMPACT_PER_PAGE, compact_total),
+            last(wide_per, wide_total),
+            last(compact_per, compact_total),
         ),
         PhysicalKey::End => jump_page(
             i32::MAX,
-            last(WIDE_PER_PAGE, wide_total),
-            last(COMPACT_PER_PAGE, compact_total),
+            last(wide_per, wide_total),
+            last(compact_per, compact_total),
         ),
         // `R` walks the rarity filter, `X` toggles the exclusive one; both
         // belong to the items tab.
@@ -717,58 +783,288 @@ fn focused_index(game: &GameHandle) -> Option<usize> {
     (index < range.end).then_some(index)
 }
 
+/// Discovery progress `(collected, total)` for a single codex tab.
+fn tab_progress(game: &GameHandle, tab: usize) -> (usize, usize) {
+    let _ = game.revision();
+    game.read(|g| {
+        let meta = &g.sim.meta;
+        match tab {
+            0 => (
+                ItemId::ALL
+                    .iter()
+                    .filter(|&&id| meta.item_discovered(id))
+                    .count(),
+                ItemId::COUNT,
+            ),
+            1 => (
+                WeaponId::ALL
+                    .iter()
+                    .filter(|&&id| meta.weapon_discovered(id))
+                    .count(),
+                WeaponId::COUNT,
+            ),
+            2 => (
+                EnemyId::ALL
+                    .iter()
+                    .filter(|&&id| meta.enemy_seen(id) > 0)
+                    .count(),
+                EnemyId::COUNT,
+            ),
+            3 => (
+                CharacterId::ALL
+                    .iter()
+                    .filter(|&&id| meta.char_runs(id) > 0)
+                    .count(),
+                CharacterId::COUNT,
+            ),
+            _ => (TECH_COUNT, TECH_COUNT),
+        }
+    })
+}
+
+/// Rarity / semantic accent color for an entry card's top LED bar and detail title.
+fn entry_accent(game: &GameHandle, index: usize) -> ColorToken {
+    if !entry_met(game, index) {
+        return theme::EDGE_SOFT;
+    }
+    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+    let entry = visible_index(game, tab, index);
+    if entry >= tab_len(tab) {
+        return theme::EDGE_SOFT;
+    }
+    match tab {
+        0 => theme::tier(ItemId::ALL[entry].def().rarity),
+        1 => {
+            if WeaponId::ALL[entry].def().owner.is_some() {
+                theme::COIN
+            } else {
+                theme::TIER[1]
+            }
+        }
+        2 => {
+            if EnemyId::ALL[entry].def().boss {
+                theme::METER_BOSS
+            } else {
+                theme::EDGE
+            }
+        }
+        3 => theme::METER_HP,
+        _ => match tech_entry(entry) {
+            TechEntry::Transform(_) => theme::COIN,
+            TechEntry::Middleware(id) => theme::tier(id.def().rarity),
+            TechEntry::Active(_) => theme::METER_SHIELD,
+            TechEntry::Macro(_) => theme::TIER[2],
+        },
+    }
+}
+
+/// Card border color: bright cyan while focused/pinned, else semantic accent.
+fn card_border(game: &GameHandle, index: usize, slot: u8) -> ColorToken {
+    if card_focus() == Some(slot) {
+        theme::METER_SHIELD
+    } else {
+        entry_accent(game, index)
+    }
+}
+
+/// Whether the card should draw an emphasized 2px frame (focused, T4/Boss/Set).
+fn card_emphasized(game: &GameHandle, index: usize, slot: u8) -> bool {
+    if card_focus() == Some(slot) {
+        return true;
+    }
+    if !entry_met(game, index) {
+        return false;
+    }
+    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+    let entry = visible_index(game, tab, index);
+    if entry >= tab_len(tab) {
+        return false;
+    }
+    match tab {
+        0 => ItemId::ALL[entry].def().rarity >= 4,
+        1 => WeaponId::ALL[entry].def().owner.is_some(),
+        2 => EnemyId::ALL[entry].def().boss,
+        4 => matches!(tech_entry(entry), TechEntry::Transform(_)),
+        _ => false,
+    }
+}
+
 /// The focused entry's name, or nothing while no card is focused.
 fn detail_name(game: &GameHandle) -> Phrase {
     focused_index(game).map_or(NOTHING, |index| entry_name(game, index))
 }
 
-/// The focused entry's description. An unmet entry keeps its text hidden.
-fn detail_desc(game: &GameHandle) -> Phrase {
+fn detail_title_color(game: &GameHandle) -> ColorToken {
+    focused_index(game).map_or(ColorToken::Primary, |index| entry_accent(game, index))
+}
+
+/// Context metadata string shown on the top-right of the framed Codex Inspector Well.
+fn detail_badge(game: &GameHandle) -> String {
     let Some(index) = focused_index(game) else {
-        return NOTHING;
+        return String::new();
     };
+    if !entry_met(game, index) {
+        return String::new();
+    }
     let state = meta_ui().get();
     let tab = usize::from(state.tab.min(TABS as u8 - 1));
     let entry = visible_index(game, tab, index);
-    if !entry_met(game, index) || entry >= tab_len(tab) {
-        return NOTHING;
+    if entry >= tab_len(tab) {
+        return String::new();
     }
+    let lang = game.lang();
     match tab {
-        0 => i18n::phrase(ItemId::ALL[entry].def().desc),
-        1 => i18n::phrase(WeaponId::ALL[entry].def().desc),
-        // An enemy has no description in the data; its figures have their own
-        // line on the strip.
-        2 => NOTHING,
-        3 => i18n::phrase(CharacterId::ALL[entry].def().desc),
+        0 => {
+            let id = ItemId::ALL[entry];
+            let def = id.def();
+            let set_short = i18n::phrase(item_transform_tag(id).def().short).get();
+            if let Some(owner) = def.owner {
+                let owner_name = i18n::phrase(owner.def().name).get();
+                match lang {
+                    Lang::Zh => {
+                        format!("T{} · 专属:{} · 套装:{}", def.rarity, owner_name, set_short)
+                    }
+                    Lang::En => format!("T{} · {} · Set:{}", def.rarity, owner_name, set_short),
+                }
+            } else {
+                match lang {
+                    Lang::Zh => format!("T{} · 套装:{}", def.rarity, set_short),
+                    Lang::En => format!("T{} · Set:{}", def.rarity, set_short),
+                }
+            }
+        }
+        1 => {
+            let id = WeaponId::ALL[entry];
+            let def = id.def();
+            let dmg = def.damage[0].to_int();
+            let cd10 = (def.cooldown[0].to_f32() * 10.0).round() as i32;
+            let set_short = i18n::phrase(weapon_transform_tag(id).def().short).get();
+            match lang {
+                Lang::Zh => format!(
+                    "伤 {} · 冷却 {}.{}s · 套装:{}",
+                    dmg,
+                    cd10 / 10,
+                    cd10 % 10,
+                    set_short
+                ),
+                Lang::En => format!(
+                    "DMG {} · CD {}.{}s · Set:{}",
+                    dmg,
+                    cd10 / 10,
+                    cd10 % 10,
+                    set_short
+                ),
+            }
+        }
+        2 => {
+            let def = EnemyId::ALL[entry].def();
+            let prefix = if def.boss { "BOSS · " } else { "" };
+            format!(
+                "{prefix}{} {} · {} {} · {} {}",
+                i18n::ENEMY_HP.get(),
+                def.hp.to_int(),
+                i18n::ENEMY_SPD.get(),
+                def.speed.to_int(),
+                i18n::ENEMY_DMG.get(),
+                def.damage.to_int(),
+            )
+        }
+        3 => {
+            let id = CharacterId::ALL[entry];
+            game.read(|g| {
+                format!(
+                    "{} {} · {} {} · {} {}",
+                    RUNS.get(),
+                    g.sim.meta.char_runs(id),
+                    WINS.get(),
+                    g.sim.meta.char_wins(id),
+                    BEST.get(),
+                    g.sim.meta.char_best(id),
+                )
+            })
+        }
         _ => match tech_entry(entry) {
-            TechEntry::Transform(tag) => i18n::phrase(tag.def().desc),
-            TechEntry::Middleware(id) => i18n::phrase(id.def().desc),
-            TechEntry::Active(id) => i18n::phrase(id.def().desc),
-            TechEntry::Macro(id) => i18n::phrase(id.def().desc),
+            TechEntry::Transform(_) => format!("{} · {}", TECH_SET.get(), TECH_SET_REQ.get()),
+            TechEntry::Middleware(id) => format!(
+                "T{} {} · {} · {} {}",
+                id.def().rarity,
+                TECH_PLUGIN.get(),
+                i18n::phrase(id.def().tag.def().short).get(),
+                TECH_COST.get(),
+                id.def().price[0].max(0)
+            ),
+            TechEntry::Active(id) => format!(
+                "{} · {} · {} {}",
+                TECH_ACTIVE.get(),
+                i18n::phrase(id.def().tag.def().short).get(),
+                TECH_CHARGE.get(),
+                id.def().charge_cost
+            ),
+            TechEntry::Macro(_) => format!("{} · {}", TECH_MACRO.get(), TECH_MACRO_TAG.get()),
         },
     }
 }
 
-/// Whether the focused entry is an enemy, whose strip shows figures.
-fn detail_is_enemy(game: &GameHandle) -> bool {
+/// Body text inside the framed Codex Inspector Well.
+fn detail_body_text(game: &GameHandle) -> String {
     let Some(index) = focused_index(game) else {
-        return false;
+        return CODEX_IDLE_PROMPT.get().to_string();
     };
-    let state = meta_ui().get();
-    state.tab.min(TABS as u8 - 1) == 2 && entry_met(game, index)
-}
-
-/// The focused enemy's hit points, speed and damage.
-fn enemy_figures(game: &GameHandle) -> (i32, i32, i32) {
-    let Some(index) = focused_index(game) else {
-        return (0, 0, 0);
-    };
-    let entry = visible_index(game, 2, index);
-    if entry >= EnemyId::COUNT {
-        return (0, 0, 0);
+    if !entry_met(game, index) {
+        return CODEX_UNMET_HINT.get().to_string();
     }
-    let def = EnemyId::ALL[entry].def();
-    (def.hp.to_int(), def.speed.to_int(), def.damage.to_int())
+    let state = meta_ui().get();
+    let tab = usize::from(state.tab.min(TABS as u8 - 1));
+    let entry = visible_index(game, tab, index);
+    if entry >= tab_len(tab) {
+        return CODEX_IDLE_PROMPT.get().to_string();
+    }
+    match tab {
+        0 => i18n::phrase(ItemId::ALL[entry].def().desc)
+            .get()
+            .to_string(),
+        1 => i18n::phrase(WeaponId::ALL[entry].def().desc)
+            .get()
+            .to_string(),
+        2 => {
+            let def = EnemyId::ALL[entry].def();
+            let id = EnemyId::ALL[entry];
+            game.read(|g| {
+                let seen = g.sim.meta.enemy_seen(id);
+                let kills = g.sim.meta.enemy_kills(id);
+                let armor = def.armor.to_int();
+                match game.lang() {
+                    Lang::Zh => format!(
+                        "{} {} · {} {} · 护甲 {} · 掉落材料 {}",
+                        SEEN.get(),
+                        seen,
+                        KILLS.get(),
+                        kills,
+                        armor,
+                        def.drop
+                    ),
+                    Lang::En => format!(
+                        "{} {} · {} {} · Armor {} · Drop {}",
+                        SEEN.get(),
+                        seen,
+                        KILLS.get(),
+                        kills,
+                        armor,
+                        def.drop
+                    ),
+                }
+            })
+        }
+        3 => i18n::phrase(CharacterId::ALL[entry].def().desc)
+            .get()
+            .to_string(),
+        _ => match tech_entry(entry) {
+            TechEntry::Transform(tag) => i18n::phrase(tag.def().desc).get().to_string(),
+            TechEntry::Middleware(id) => i18n::phrase(id.def().desc).get().to_string(),
+            TechEntry::Active(id) => i18n::phrase(id.def().desc).get().to_string(),
+            TechEntry::Macro(id) => i18n::phrase(id.def().desc).get().to_string(),
+        },
+    }
 }
 
 /// The codex screen: a backdrop, a panel, and the tab's page of cards.
@@ -794,15 +1090,15 @@ pub fn codex(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                padding: @width { pad(width, 6, 24) },
+                padding: @width { pad(width, 4, 24) },
                 container: true
             ) {
                 Column (
                     width: Dimension::FULL,
                     max_width: 1040,
-                    padding: @width { pad(width, 6, 16) },
-                    row_gap: @width { gap(width, 4, 8) },
-                    column_gap: @width { gap(width, 4, 8) },
+                    padding: @width { pad(width, 4, 16) },
+                    row_gap: @width { gap(width, 3, 8) },
+                    column_gap: @width { gap(width, 3, 8) },
                     align: AlignItems::Stretch,
                     container: true
                 ) [
@@ -824,22 +1120,65 @@ pub fn codex(game: model!(Game)) -> Entity {
     }
 }
 
-/// Panel head: the screen's name and its tab row.
+/// Panel head: 2-row hierarchy with active tab completion bar + 5 equal full-width tabs.
 #[compose]
 fn codex_head(game: model!(Game)) -> Entity {
     ui! {
-        Row (
+        Column (
             width: Dimension::FULL,
-            gap: theme::GAP_SM,
-            align: AlignItems::Center,
-            justify: JustifyContent::SpaceBetween
+            row_gap: @width { gap(width, 2, 4) },
+            column_gap: 4,
+            align: AlignItems::Stretch
         ) {
-            Text (
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ CODEX_TITLE }
-            )
-            Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_SM,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween
+            ) {
+                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                    Text (
+                        style: LABEL,
+                        font_size: @width { if is_compact(width) { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
+                        height: @width { Dimension::px(if is_compact(width) { 14 } else { line_box(theme::TEXT_BODY) }) },
+                        text_color: ColorToken::OnSurface,
+                        text: ${ CODEX_TITLE }
+                    )
+                    Text (
+                        style: CAPTION,
+                        height: @width { Dimension::px(if is_compact(width) { 14 } else { line_box(theme::TEXT_CAPTION) }) },
+                        text_color: theme::COIN,
+                        text: ${
+                            let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+                            let (got, total) = tab_progress(&game, tab);
+                            let pct = (got * 100) / total.max(1);
+                            format_args!("{} {}/{} ({}%)", COLLECTED.get(), got, total, pct)
+                        },
+                        capacity: 36
+                    )
+                }
+                View (
+                    visible: @width { !is_compact(width) },
+                    width: Dimension::px(180)
+                ) [IgnoreHitTest] {
+                    ProgressBar (
+                        height: Dimension::px(6),
+                        border_radius: Fixed::ZERO,
+                        track_color: theme::TRACK,
+                        fill_color: theme::COIN,
+                        value: ${
+                            let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+                            let (got, total) = tab_progress(&game, tab);
+                            ratio(got as i32, total.max(1) as i32)
+                        }
+                    )
+                }
+            }
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center
+            ) {
                 walk ${ 0..TABS } with index by index {
                     codex_tab (game.clone(), index)
                 }
@@ -848,7 +1187,7 @@ fn codex_head(game: model!(Game)) -> Entity {
     }
 }
 
-/// One tab: a quiet plate that turns primary while its tab is showing.
+/// One full-width equal tab with bottom active highlight bar and tab count.
 #[compose]
 fn codex_tab(game: model!(Game), index: usize) -> Entity {
     let label = match index {
@@ -860,244 +1199,267 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
     };
     ui! {
         View (
-            width: @width { if is_compact(width) { Dimension::px(50) } else { Dimension::px(62) } },
-            height: Dimension::px(22)
-        ) {
+            grow: 1,
+            min_width: 0,
+            height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            border_width: ${ if meta_ui().get().tab == index as u8 { 2 } else { 1 } },
+            border_color: ${
+                if meta_ui().get().tab == index as u8 {
+                    theme::COIN
+                } else {
+                    theme::EDGE_SOFT
+                }
+            }
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|state| {
+                state.tab = index as u8;
+                state.page = 0;
+                state.page_compact = 0;
+                state.cursor = 0;
+            });
+        } {
             View (
                 visible: ${ meta_ui().get().tab == index as u8 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| {
-                    state.tab = index as u8;
-                    state.page = 0;
-                    state.page_compact = 0;
-                });
-            } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnPrimary,
-                    text: ${ label }
-                )
-            }
-            View (
-                visible: ${ meta_ui().get().tab != index as u8 },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| {
-                    state.tab = index as u8;
-                    state.page = 0;
-                    state.page_compact = 0;
-                });
-            } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ label }
-                )
-            }
-        }
-    }
-}
-
-/// The items tab's filter row: one chip per rarity and the exclusive toggle.
-#[compose]
-fn codex_filters(game: model!(Game)) -> Entity {
-    ui! {
-        Row (
-            visible: ${ meta_ui().get().tab == 0 },
-            width: Dimension::FULL,
-            gap: theme::GAP_XS,
-            align: AlignItems::Center
-        ) {
-            walk ${ 0..5usize } with tier by tier {
-                rarity_chip (game.clone(), tier)
-            }
-            exclusive_chip (game.clone())
-        }
-    }
-}
-
-/// One rarity chip; it lights while its tier is the filter.
-#[compose]
-fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
-    ui! {
-        View (width: Dimension::px(34), height: Dimension::px(20)) {
-            View (
-                visible: ${ meta_ui().get().rarity == tier as u8 },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| {
-                    state.rarity = tier as u8;
-                    state.page = 0;
-                    state.page_compact = 0;
-                });
-            } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnPrimary,
-                    text: ${ TIER_CHIP[tier] }
-                )
-            }
-            View (
-                visible: ${ meta_ui().get().rarity != tier as u8 },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| {
-                    state.rarity = tier as u8;
-                    state.page = 0;
-                    state.page_compact = 0;
-                });
-            } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ TIER_CHIP[tier] }
-                )
-            }
-        }
-    }
-}
-
-/// The exclusive-only toggle.
-#[compose]
-fn exclusive_chip(game: model!(Game)) -> Entity {
-    ui! {
-        View (width: Dimension::px(58), height: Dimension::px(20)) {
-            View (
-                visible: ${ meta_ui().get().exclusive },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| {
-                    state.exclusive = false;
-                    state.page = 0;
-                    state.page_compact = 0;
-                });
-            } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnPrimary,
-                    text: ${ EXCLUSIVE }
-                )
-            }
-            View (
-                visible: ${ !meta_ui().get().exclusive },
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                align: AlignItems::Center,
-                justify: JustifyContent::Center
-            ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| {
-                    state.exclusive = true;
-                    state.page = 0;
-                    state.page_compact = 0;
-                });
-            } {
-                Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ EXCLUSIVE }
-                )
-            }
-        }
-    }
-}
-
-/// The entry the pointer is over, or the one a tap pinned: its name and what
-/// it does. The strip keeps its height either way, so a description never
-/// moves the grid or covers a card.
-#[compose]
-fn codex_detail(game: model!(Game)) -> Entity {
-    ui! {
-        Row (
-            width: Dimension::FULL,
-            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-            align: AlignItems::Center,
-            gap: theme::GAP_SM
-        ) {
+                height: Dimension::px(2),
+                bg_color: theme::COIN
+            ) [IgnoreHitTest]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::Primary,
-                text: ${ detail_name(&game) },
-                capacity: 48
+                text_color: ${
+                    if meta_ui().get().tab == index as u8 {
+                        theme::COIN
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ label }
             )
+        }
+    }
+}
+
+/// Fixed-height filter & tab context bar so switching between all 5 tabs causes zero layout jump.
+#[compose]
+fn codex_filters(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            width: Dimension::FULL,
+            height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
+            gap: theme::GAP_XS,
+            align: AlignItems::Center,
+            justify: JustifyContent::SpaceBetween
+        ) {
+            Row (
+                visible: ${ meta_ui().get().tab == 0 },
+                gap: theme::GAP_XS,
+                align: AlignItems::Center
+            ) {
+                walk ${ 0..5usize } with tier by tier {
+                    rarity_chip (game.clone(), tier)
+                }
+                exclusive_chip (game.clone())
+            }
             Text (
-                style: CAPTION,
+                visible: ${ meta_ui().get().tab != 0 },
+                style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ detail_is_enemy(&game) },
                 text: ${
-                    format_args!(
-                        "{} {} · {} {} · {} {}",
-                        i18n::ENEMY_HP.get(),
-                        enemy_figures(&game).0,
-                        i18n::ENEMY_SPD.get(),
-                        enemy_figures(&game).1,
-                        i18n::ENEMY_DMG.get(),
-                        enemy_figures(&game).2
-                    )
+                    match meta_ui().get().tab {
+                        1 => TAB_SUB_WEAPONS,
+                        2 => TAB_SUB_ENEMIES,
+                        3 => TAB_SUB_HEROES,
+                        _ => TAB_SUB_TECH,
+                    }
                 },
                 capacity: 96
             )
             Text (
+                visible: @width { !is_compact(width) },
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ !detail_is_enemy(&game) },
-                text: ${ detail_desc(&game) },
-                capacity: 160
+                text: ${
+                    let tab = usize::from(meta_ui().get().tab.min(TABS as u8 - 1));
+                    let shown = visible_len(&game, tab);
+                    match game.lang() {
+                        Lang::Zh => format!("共 {shown} 项"),
+                        Lang::En => format!("{shown} entries"),
+                    }
+                },
+                capacity: 24
+            )
+        }
+    }
+}
+
+fn tier_chip_color(tier: usize) -> ColorToken {
+    match tier {
+        1 => theme::TIER[0],
+        2 => theme::TIER[1],
+        3 => theme::TIER[2],
+        4 => theme::TIER[3],
+        _ => theme::COIN,
+    }
+}
+
+/// One color-coded rarity chip; its border and text light up in its tier color when active.
+#[compose]
+fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
+    ui! {
+        View (
+            height: @width { Dimension::px(if is_compact(width) { 18 } else { 22 }) },
+            padding: (Dimension::px(8), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            border_width: 1,
+            border_color: ${
+                if meta_ui().get().rarity == tier as u8 {
+                    tier_chip_color(tier)
+                } else {
+                    theme::EDGE_SOFT
+                }
+            }
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|state| {
+                state.rarity = tier as u8;
+                state.page = 0;
+                state.page_compact = 0;
+                state.cursor = 0;
+            });
+        } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if meta_ui().get().rarity == tier as u8 {
+                        tier_chip_color(tier)
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ TIER_CHIP[tier] }
+            )
+        }
+    }
+}
+
+/// The exclusive-only toggle chip.
+#[compose]
+fn exclusive_chip(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            height: @width { Dimension::px(if is_compact(width) { 18 } else { 22 }) },
+            padding: (Dimension::px(10), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            border_width: 1,
+            border_color: ${
+                if meta_ui().get().exclusive {
+                    theme::COIN
+                } else {
+                    theme::EDGE_SOFT
+                }
+            }
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|state| {
+                state.exclusive = !state.exclusive;
+                state.page = 0;
+                state.page_compact = 0;
+                state.cursor = 0;
+            });
+        } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if meta_ui().get().exclusive {
+                        theme::COIN
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ EXCLUSIVE }
+            )
+        }
+    }
+}
+
+/// Framed 2-line Codex Inspector Well: shows entry title + context badge on row 1,
+/// and full description or idle prompt on row 2 without shifting the grid.
+#[compose]
+fn codex_detail(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            width: Dimension::FULL,
+            height: @width { Dimension::px(if is_compact(width) { 20 } else { 48 }) },
+            padding: @width {
+                if is_compact(width) {
+                    Padding::hv_px(6, 2)
+                } else {
+                    Padding::hv_px(10, 5)
+                }
+            },
+            row_gap: 4,
+            column_gap: 4,
+            align: AlignItems::Stretch,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+        ] {
+            Row (
+                width: Dimension::FULL,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                gap: theme::GAP_SM
+            ) {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ detail_title_color(&game) },
+                    text: ${ detail_name(&game) },
+                    capacity: 48
+                )
+                Text (
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: theme::COIN,
+                    text: ${ detail_badge(&game) },
+                    capacity: 96
+                )
+            }
+            Text (
+                visible: @width { !is_compact(width) },
+                width: Dimension::FULL,
+                style: CAPTION_START,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurface,
+                text: ${ detail_body_text(&game) },
+                capacity: 220
             )
         }
     }
@@ -1145,8 +1507,6 @@ fn codex_body_compact(game: model!(Game)) -> Entity {
     }
 }
 
-/// One entry card on a desktop viewport: its name over its figure, or `???`
-/// when it has not been met.
 /// Whether the codex's own cards are on screen: the meta screen is open and
 /// showing a collection tab rather than the achievement list.
 fn codex_live(game: &Game) -> bool {
@@ -1183,18 +1543,29 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
             padding: Padding {
                 left: Dimension::px(8 + WIDE_SLOT + 6),
                 right: Dimension::px(8),
-                top: Dimension::px(4),
+                top: Dimension::px(6),
                 bottom: Dimension::px(4)
             },
             align: AlignItems::Stretch,
+            justify: JustifyContent::SpaceBetween,
             row_gap: 0,
-            column_gap: 0
+            column_gap: 0,
+            border_width: ${ if card_emphasized(&game, index, slot) { 2 } else { 1 } },
+            border_color: ${ card_border(&game, index, slot) }
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
             CardSlot { slot, live: codex_live },
         ] on Tap {
             pin_card(slot);
         } {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(2),
+                bg_color: ${ card_border(&game, index, slot) }
+            ) [IgnoreHitTest]
             card_model (game.clone(), slot, WIDE_SLOT, 8, (WIDE_CARD_H - WIDE_SLOT) / 2)
             Row (
                 width: Dimension::FULL,
@@ -1204,8 +1575,8 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 Row (gap: 4, align: AlignItems::Center, grow: 1, min_width: 0) {
                     View (
                         visible: ${ codex_has_tech_icon(index) },
-                        width: Dimension::px(18),
-                        height: Dimension::px(18),
+                        width: Dimension::px(16),
+                        height: Dimension::px(16),
                         shrink: 0
                     ) [
                         TechIcon {
@@ -1216,8 +1587,9 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                         IgnoreHitTest,
                     ]
                     Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
+                        grow: 1,
+                        min_width: 0,
+                        style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
                             if entry_met(&game, index) {
@@ -1233,7 +1605,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurfaceVariant,
+                    text_color: theme::COIN,
                     visible: ${ figure_c(&game, index).is_some() },
                     text: ${
                         format_args!(
@@ -1265,7 +1637,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
             Text (
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::Primary,
+                text_color: ${ entry_accent(&game, index) },
                 visible: ${ entry_met(&game, index) && is_tech_tab() },
                 text: ${
                     format_args!(
@@ -1291,12 +1663,15 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
             padding: Padding {
                 left: Dimension::px(6 + COMPACT_SLOT + 4),
                 right: Dimension::px(6),
-                top: Dimension::px(3),
-                bottom: Dimension::px(3)
+                top: Dimension::px(2),
+                bottom: Dimension::px(2)
             },
             align: AlignItems::Stretch,
+            justify: JustifyContent::Center,
             row_gap: 0,
-            column_gap: 0
+            column_gap: 0,
+            border_width: 1,
+            border_color: ${ card_border(&game, index, slot) }
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
             CardSlot { slot, live: codex_live },
@@ -1312,8 +1687,8 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                 Row (gap: 4, align: AlignItems::Center, grow: 1, min_width: 0) {
                     View (
                         visible: ${ codex_has_tech_icon(index) },
-                        width: Dimension::px(18),
-                        height: Dimension::px(18),
+                        width: Dimension::px(14),
+                        height: Dimension::px(14),
                         shrink: 0
                     ) [
                         TechIcon {
@@ -1324,8 +1699,9 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                         IgnoreHitTest,
                     ]
                     Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
+                        grow: 1,
+                        min_width: 0,
+                        style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
                             if entry_met(&game, index) {
@@ -1353,42 +1729,11 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                     capacity: 24
                 )
             }
-            Text (
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::OnSurfaceVariant,
-                visible: ${ entry_met(&game, index) && !is_tech_tab() },
-                text: ${
-                    format_args!(
-                        "{} {} · {} {}{}",
-                        figure_a(&game, index).map_or(ACQUIRED, |figure| figure.0).get(),
-                        figure_a(&game, index).map_or(0, |figure| figure.1),
-                        figure_b(&game, index).map_or(LEVEL, |figure| figure.0).get(),
-                        figure_b(&game, index).map_or(0, |figure| figure.1),
-                        if entry_exclusive(&game, index) { " ★" } else { "" }
-                    )
-                },
-                capacity: 48
-            )
-            Text (
-                style: CAPTION_START,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::Primary,
-                visible: ${ entry_met(&game, index) && is_tech_tab() },
-                text: ${
-                    format_args!(
-                        "{} · {}",
-                        tech_badges(index).0.get(),
-                        tech_badges(index).1.get()
-                    )
-                },
-                capacity: 48
-            )
         }
     }
 }
 
-/// Panel foot: the way back and the page turner.
+/// Panel foot: Back button, adaptive KB/Gamepad hints, and fixed-width `<< < Page X/Y > >>` pager.
 #[compose]
 fn codex_foot(game: model!(Game)) -> Entity {
     ui! {
@@ -1399,7 +1744,7 @@ fn codex_foot(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween
         ) {
             View (
-                height: Dimension::px(22),
+                height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
                 padding: (Dimension::px(8), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
@@ -1420,14 +1765,21 @@ fn codex_foot(game: model!(Game)) -> Entity {
             }
             View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
                 Text (
-                    visible: ${ game.input_mode() == InputMode::Gamepad },
+                    visible: ${ game.input_mode() != InputMode::Touch },
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
-                    text: ${ i18n::CODEX_PAD_HINT }
+                    text: ${
+                        if game.input_mode() == InputMode::Gamepad {
+                            i18n::CODEX_PAD_HINT
+                        } else {
+                            i18n::CODEX_KB_HINT
+                        }
+                    }
                 )
             }
             Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                codex_jump_btn (game.clone(), -5)
                 page_arrow (game.clone(), false)
                 Text (
                     style: CAPTION,
@@ -1458,19 +1810,19 @@ fn codex_foot(game: model!(Game)) -> Entity {
                     capacity: 32
                 )
                 page_arrow (game.clone(), true)
+                codex_jump_btn (game.clone(), 5)
             }
         }
     }
 }
 
-/// One page arrow; the left one is hidden on the first page.
 #[compose]
-fn page_arrow(game: model!(Game), forward: bool) -> Entity {
+fn codex_jump_btn(game: model!(Game), delta: i32) -> Entity {
     ui! {
         View (
-            visible: ${ forward || meta_ui().get().page > 0 || meta_ui().get().page_compact > 0 },
+            visible: @width { !is_compact(width) },
             width: Dimension::px(28),
-            height: Dimension::px(22),
+            height: Dimension::px(24),
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
@@ -1478,20 +1830,56 @@ fn page_arrow(game: model!(Game), forward: bool) -> Entity {
             InteractionFeedback,
         ] on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            turn_page(
-                forward,
-                last_page_of(visible_len(&game, usize::from(meta_ui().get().tab)), WIDE_PER_PAGE)
-                    as u8,
-                last_page_of(
-                    visible_len(&game, usize::from(meta_ui().get().tab)),
-                    COMPACT_PER_PAGE,
-                ) as u8,
+            let total = visible_len(&game, usize::from(meta_ui().get().tab));
+            jump_page(
+                delta,
+                last_page_of(total, WIDE_PER_PAGE) as u8,
+                last_page_of(total, COMPACT_PER_PAGE) as u8,
             );
+            meta_ui().update(|s| s.cursor = 0);
         } {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                text: ${ if delta > 0 { ">>" } else { "<<" } }
+            )
+        }
+    }
+}
+
+/// Fixed-width page arrow (dims cleanly at page boundaries without jumping).
+#[compose]
+fn page_arrow(game: model!(Game), forward: bool) -> Entity {
+    ui! {
+        View (
+            width: Dimension::px(28),
+            height: @width { Dimension::px(if is_compact(width) { 18 } else { 24 }) },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            let total = visible_len(&game, usize::from(meta_ui().get().tab));
+            turn_page(
+                forward,
+                last_page_of(total, WIDE_PER_PAGE) as u8,
+                last_page_of(total, COMPACT_PER_PAGE) as u8,
+            );
+            meta_ui().update(|s| s.cursor = 0);
+        } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    let (cur, max_p) = page_label(&game, WIDE_PER_PAGE);
+                    let enabled = if forward { cur < max_p } else { cur > 1 };
+                    if enabled { ColorToken::OnSurface } else { ColorToken::OnSurfaceVariant }
+                },
                 text: ${ if forward { ">" } else { "<" } }
             )
         }

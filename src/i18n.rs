@@ -848,6 +848,18 @@ pub const CODEX_PAD_HINT: Phrase = Phrase::new(
     "A Inspect · Left/Right Page · LB/RB Tab · B Back",
     "A 检视详情 · 左右翻页 · LB/RB 切页签 · B 返回",
 );
+pub const CODEX_KB_HINT: Phrase = Phrase::new(
+    "Arrows Tab/Page · Space Inspect · R/X Filter · Esc Back",
+    "方向键 切页/翻页 · Space 检视 · R/X 筛选 · Esc 返回",
+);
+pub const ACH_PAD_HINT: Phrase = Phrase::new(
+    "A Inspect · Left/Right Page · LB/RB Filter · B Back",
+    "A 检视详情 · 左右翻页 · LB/RB 筛选 · B 返回",
+);
+pub const ACH_KB_HINT: Phrase = Phrase::new(
+    "Left/Right Page · Q/E Filter · Space Inspect · Esc Back",
+    "左右翻页 · Q/E 筛选 · Space 检视 · Esc 返回",
+);
 
 // Live acquisition / fusion toasts, elemental standing buffs & tactical clarity legends.
 pub const TOAST_RING_FULL: Phrase = Phrase::new(
