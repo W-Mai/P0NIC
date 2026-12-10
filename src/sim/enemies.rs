@@ -80,11 +80,20 @@ impl Sim {
         } else {
             Fixed::ONE
         };
+        let lap_hp = if self.tower.active && self.tower.lap > 0 {
+            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(35, 100)
+        } else {
+            Fixed::ONE
+        };
         let hp = if def.boss {
-            def.hp * (Fixed::ONE + danger * Fixed::from_ratio(22, 100)) * self.boss_gear_factor()
+            def.hp
+                * lap_hp
+                * (Fixed::ONE + danger * Fixed::from_ratio(22, 100))
+                * self.boss_gear_factor()
         } else {
             def.hp
                 * wdef.hp_mult
+                * lap_hp
                 * gamble_hp
                 * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
                 * if elite {
@@ -151,8 +160,14 @@ impl Sim {
     pub(crate) fn enemy_damage(&self, e: &Enemy) -> Fixed {
         let def = e.kind.def();
         let wdef = self.wave_def();
+        let lap_dmg = if self.tower.active && self.tower.lap > 0 {
+            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(18, 100)
+        } else {
+            Fixed::ONE
+        };
         def.damage
             * wdef.dmg_mult
+            * lap_dmg
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 5))
             * if e.elite {
                 Fixed::from_ratio(3, 2)

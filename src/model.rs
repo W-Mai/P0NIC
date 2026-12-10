@@ -534,6 +534,9 @@ pub struct Game {
     pub lang: Lang,
     #[observe]
     pub paused: bool,
+    /// Player-controlled `2x` combat speed mode (steps sim cleanly in 2 physics-safe substeps).
+    #[observe]
+    pub fast_speed: bool,
     #[observe]
     pub stats_panel: bool,
     /// Last active input device (drives keycap/gamepad/touch prompts).
@@ -748,6 +751,7 @@ impl Game {
             screen: Screen::Title,
             lang,
             paused: false,
+            fast_speed: false,
             stats_panel: false,
             input_mode: InputMode::Keyboard,
             focus_index: initial_focus,
@@ -911,7 +915,10 @@ impl Game {
             && self.input.focused
             && !self.input.suspended
         {
-            self.fx.tick(elapsed_ms);
+            let fast_combat =
+                self.fast_speed && self.sim.phase == Phase::Arena && !self.blocks_sim_cine();
+            let sub_steps = if fast_combat { 2usize } else { 1usize };
+            self.fx.tick(elapsed_ms.saturating_mul(sub_steps as u32));
             if self.cine != Cine::None {
                 self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
                 self.tick_transform_cine_beats();
@@ -955,6 +962,17 @@ impl Game {
             self.sync_cine_camera();
 
             let prev_real_hp_lost = self.sim.player.real_hp_lost_wave;
+            let mut trig_intro: Option<EnemyId> = None;
+            let mut trig_phase: Option<(EnemyId, u8)> = None;
+            let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
+            let mut items_dirty = false;
+            let mut player_hit = false;
+            let mut shield_broke = false;
+            let mut merged_this_tick = false;
+            let mut pending_toasts = [ToastKind::None; 6];
+            let mut pending_toast_n = 0usize;
+            let mut regular_cues = [None; CUE_SLOTS];
+            let mut regular_n = 0usize;
             if self.sim.phase == Phase::Arena {
                 let turn = self.input.turn_input_fixed();
                 if !turn.is_zero() {
@@ -995,7 +1013,157 @@ impl Game {
                 let yaw_deg = self.fx.rig.yaw();
                 self.sim.cam_yaw_rad =
                     Fixed::atan2(Fixed::cos_deg(yaw_deg), Fixed::sin_deg(yaw_deg));
-                self.sim.step(dt * self.time_scale(), move_input);
+                let step_dt = dt * self.time_scale();
+                // Physics-safe 2x sub-stepping: runs 2 equal sim steps and drains
+                // events between sub-steps so fire-rate, dodge windows, collision,
+                // and MAX_EVENTS stay 100% lossless!
+                for sub in 0..sub_steps {
+                    if sub > 0 && (self.sim.phase != Phase::Arena || self.blocks_sim_cine()) {
+                        break;
+                    }
+                    self.sim.step(step_dt, move_input);
+                    for event in self.sim.drain_events() {
+                        self.fx.ingest(&event);
+                        let suppress_plain = matches!(
+                            event,
+                            SimEvent::BossSpawned { .. }
+                                | SimEvent::EnemyKilled { boss: true, .. }
+                                | SimEvent::PlayerHit { .. }
+                                | SimEvent::ShieldBroken { .. }
+                        );
+                        if !suppress_plain
+                            && let Some(cue) = crate::audio::cue_for(&event)
+                            && regular_n < CUE_SLOTS
+                        {
+                            regular_cues[regular_n] = Some(cue);
+                            regular_n += 1;
+                        }
+                        match event {
+                            SimEvent::PlayerHit { .. } => player_hit = true,
+                            SimEvent::ShieldBroken { .. } => shield_broke = true,
+                            SimEvent::WeaponMerged { weapon, tier } => {
+                                merged_this_tick = true;
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::WeaponMerged { weapon, tier };
+                                    pending_toast_n += 1;
+                                }
+                                if regular_n < CUE_SLOTS {
+                                    regular_cues[regular_n] =
+                                        Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
+                                    regular_n += 1;
+                                }
+                            }
+                            SimEvent::CrateOpened { item, tier } => {
+                                items_dirty = true;
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::ItemGained { item, tier };
+                                    pending_toast_n += 1;
+                                }
+                                if regular_n < CUE_SLOTS {
+                                    regular_cues[regular_n] =
+                                        Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
+                                    regular_n += 1;
+                                }
+                            }
+                            SimEvent::MiddlewareInstalled { id, tier, slot } => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::MiddlewareInstalled { id, tier, slot };
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::PedestalClaimed { kind, .. } => {
+                                let tk = match kind {
+                                    OfferKind::Weapon(weapon, tier) if !merged_this_tick => {
+                                        ToastKind::WeaponGained { weapon, tier }
+                                    }
+                                    OfferKind::Item(item, tier) => {
+                                        ToastKind::ItemGained { item, tier }
+                                    }
+                                    OfferKind::ActiveArtifact(id) => {
+                                        ToastKind::ActiveEquipped { id }
+                                    }
+                                    _ => ToastKind::None,
+                                };
+                                if tk != ToastKind::None && pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] = tk;
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::RingFull => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] = ToastKind::RingFull;
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::SurfaceReaction { kind, .. } => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::SurfaceReaction(kind);
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::TechDebtOverflow => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] = ToastKind::DebtOverflow;
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::VoidArtifactAbsorbed { artifact } => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::VoidAbsorbed(artifact);
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::VoidStatsBoosted { stacks } => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::VoidBoosted(stacks);
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::MacroGained { macro_id } => {
+                                if pending_toast_n < pending_toasts.len() {
+                                    pending_toasts[pending_toast_n] =
+                                        ToastKind::MacroGained { id: macro_id };
+                                    pending_toast_n += 1;
+                                }
+                            }
+                            SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
+                            SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
+                            SimEvent::EnemyKilled {
+                                boss: true,
+                                kind,
+                                x,
+                                y,
+                                ..
+                            } => trig_death = Some((kind, x, y)),
+                            SimEvent::CleanArchitectureReward {
+                                reward_item,
+                                debt_refactored,
+                                ..
+                            } => {
+                                self.clean_arch_banner_ms = self.clock_ms.max(1);
+                                self.clean_arch_reward_item = reward_item;
+                                self.clean_arch_debt_cut = debt_refactored;
+                                if reward_item.is_some() {
+                                    items_dirty = true;
+                                }
+                            }
+                            SimEvent::ShopRobbed { .. } => {
+                                self.shop_robbed_banner_ms = self.clock_ms.max(1);
+                            }
+                            SimEvent::TaintedUnlocked { character } => {
+                                self.tainted_unlock_ms = self.clock_ms.max(1);
+                                self.tainted_unlock_char = Some(character);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
                 self.sync_items();
@@ -1010,148 +1178,14 @@ impl Game {
                 let deg = Fixed::atan2(bx - px, by - py) * Fixed::from_int(180) / Fixed::PI;
                 self.fx.rig.cine_look(deg, elapsed_ms);
             }
-            let mut trig_intro: Option<EnemyId> = None;
-            let mut trig_phase: Option<(EnemyId, u8)> = None;
-            let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
-            let mut items_dirty = false;
-            let mut player_hit = false;
-            let mut shield_broke = false;
-            let mut merged_this_tick = false;
-            let mut pending_toasts = [ToastKind::None; 6];
-            let mut pending_toast_n = 0usize;
-            let mut regular_cues = [None; CUE_SLOTS];
-            let mut regular_n = 0usize;
+            // Drain any residual events emitted outside `Phase::Arena` (e.g. menu/bot actions).
             for event in self.sim.drain_events() {
                 self.fx.ingest(&event);
-                let suppress_plain = matches!(
-                    event,
-                    SimEvent::BossSpawned { .. }
-                        | SimEvent::EnemyKilled { boss: true, .. }
-                        | SimEvent::PlayerHit { .. }
-                        | SimEvent::ShieldBroken { .. }
-                );
-                if !suppress_plain
-                    && let Some(cue) = crate::audio::cue_for(&event)
+                if let Some(cue) = crate::audio::cue_for(&event)
                     && regular_n < CUE_SLOTS
                 {
                     regular_cues[regular_n] = Some(cue);
                     regular_n += 1;
-                }
-                match event {
-                    SimEvent::PlayerHit { .. } => player_hit = true,
-                    SimEvent::ShieldBroken { .. } => shield_broke = true,
-                    SimEvent::WeaponMerged { weapon, tier } => {
-                        merged_this_tick = true;
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] =
-                                ToastKind::WeaponMerged { weapon, tier };
-                            pending_toast_n += 1;
-                        }
-                        if regular_n < CUE_SLOTS {
-                            regular_cues[regular_n] =
-                                Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
-                            regular_n += 1;
-                        }
-                    }
-                    SimEvent::CrateOpened { item, tier } => {
-                        items_dirty = true;
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = ToastKind::ItemGained { item, tier };
-                            pending_toast_n += 1;
-                        }
-                        if regular_n < CUE_SLOTS {
-                            regular_cues[regular_n] =
-                                Some(crate::audio::scaled_sfx(crate::audio::SHOP_BUY));
-                            regular_n += 1;
-                        }
-                    }
-                    SimEvent::MiddlewareInstalled { id, tier, slot } => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] =
-                                ToastKind::MiddlewareInstalled { id, tier, slot };
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::PedestalClaimed { kind, .. } => {
-                        let tk = match kind {
-                            OfferKind::Weapon(weapon, tier) if !merged_this_tick => {
-                                ToastKind::WeaponGained { weapon, tier }
-                            }
-                            OfferKind::Item(item, tier) => ToastKind::ItemGained { item, tier },
-                            OfferKind::ActiveArtifact(id) => ToastKind::ActiveEquipped { id },
-                            _ => ToastKind::None,
-                        };
-                        if tk != ToastKind::None && pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = tk;
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::RingFull => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = ToastKind::RingFull;
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::SurfaceReaction { kind, .. } => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = ToastKind::SurfaceReaction(kind);
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::TechDebtOverflow => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = ToastKind::DebtOverflow;
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::VoidArtifactAbsorbed { artifact } => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = ToastKind::VoidAbsorbed(artifact);
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::VoidStatsBoosted { stacks } => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] = ToastKind::VoidBoosted(stacks);
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::MacroGained { macro_id } => {
-                        if pending_toast_n < pending_toasts.len() {
-                            pending_toasts[pending_toast_n] =
-                                ToastKind::MacroGained { id: macro_id };
-                            pending_toast_n += 1;
-                        }
-                    }
-                    SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
-                    SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
-                    SimEvent::EnemyKilled {
-                        boss: true,
-                        kind,
-                        x,
-                        y,
-                        ..
-                    } => trig_death = Some((kind, x, y)),
-                    SimEvent::CleanArchitectureReward {
-                        reward_item,
-                        debt_refactored,
-                        ..
-                    } => {
-                        self.clean_arch_banner_ms = self.clock_ms.max(1);
-                        self.clean_arch_reward_item = reward_item;
-                        self.clean_arch_debt_cut = debt_refactored;
-                        if reward_item.is_some() {
-                            items_dirty = true;
-                        }
-                    }
-                    SimEvent::ShopRobbed { .. } => {
-                        self.shop_robbed_banner_ms = self.clock_ms.max(1);
-                    }
-                    SimEvent::TaintedUnlocked { character } => {
-                        self.tainted_unlock_ms = self.clock_ms.max(1);
-                        self.tainted_unlock_char = Some(character);
-                    }
-                    _ => {}
                 }
             }
             if items_dirty {
@@ -1543,7 +1577,7 @@ impl Game {
                         UiAction::Nav(NavDir::Up) => {
                             let prev = self.focus_index;
                             if prev >= ring_base {
-                                self.focus_index = 3;
+                                self.focus_index = 4;
                             } else {
                                 self.focus_index = prev.saturating_sub(1);
                             }
@@ -1554,9 +1588,9 @@ impl Game {
                         }
                         UiAction::Nav(NavDir::Down) => {
                             let prev = self.focus_index;
-                            if prev < 3 {
+                            if prev < 4 {
                                 self.focus_index = prev + 1;
-                            } else if prev == 3 {
+                            } else if prev == 4 {
                                 self.focus_index = ring_base;
                                 self.selected_ring_slot = Some(0);
                                 self.ring_swap_armed = false;
@@ -1574,6 +1608,18 @@ impl Game {
                         UiAction::Nav(NavDir::Right) if self.focus_index == 3 => {
                             self.set_lang(Lang::En);
                             self.cues.push(crate::audio::UI_MOVE);
+                            true
+                        }
+                        UiAction::Nav(NavDir::Left) if self.focus_index == 4 => {
+                            if self.fast_speed {
+                                self.toggle_speed();
+                            }
+                            true
+                        }
+                        UiAction::Nav(NavDir::Right) if self.focus_index == 4 => {
+                            if !self.fast_speed {
+                                self.toggle_speed();
+                            }
                             true
                         }
                         UiAction::Nav(NavDir::Left) if self.focus_index >= ring_base => {
@@ -1650,6 +1696,9 @@ impl Game {
                                 3 => {
                                     self.set_lang(self.lang.toggle());
                                     self.cues.push(crate::audio::UI_MOVE);
+                                }
+                                4 => {
+                                    self.toggle_speed();
                                 }
                                 _ => {
                                     self.toggle_pause();
@@ -2289,6 +2338,10 @@ impl Game {
             }
             PhysicalKey::Space if in_combat => self.dispatch_action(UiAction::UseActive),
             PhysicalKey::KeyF if in_combat => self.dispatch_action(UiAction::ToggleAim),
+            PhysicalKey::KeyT if in_combat => {
+                self.toggle_speed();
+                true
+            }
             PhysicalKey::KeyR if in_combat => self.dispatch_action(UiAction::UseMacro),
             PhysicalKey::KeyQ if in_combat && !self.fx.rig.third_person => {
                 self.dispatch_action(UiAction::UseMacro)
@@ -2922,6 +2975,12 @@ impl Game {
             self.input.clear();
             self.last_ms = clock_now_ns() / 1_000_000;
         }
+    }
+
+    /// Toggle `1x / 2x` physics-safe combat speed mode.
+    pub fn toggle_speed(&mut self) {
+        self.fast_speed = !self.fast_speed;
+        self.cues.push(crate::audio::UI_MOVE);
     }
 
     /// Vertical offset of the logo's `index`-th letter in pixels: an idle

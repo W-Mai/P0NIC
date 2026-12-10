@@ -42,17 +42,52 @@ impl Sim {
             }
             self.boss_pending = false;
         }
-        let budget = Fixed64::from_fixed(wdef.budget) * Fixed64::from_fixed(dt) + self.spawn_frac;
-        let whole = budget.to_fixed();
-        self.spawn_frac = budget - Fixed64::from_fixed(whole);
-        self.spawn_accum += whole;
+        // Controlled late-game density pacing (Waves 1–5 untouched for clean onboarding):
+        // - W6..=9: +15%, W10..=14: +35%, W15..=20: +65%
+        // - Danger scaling: +10% per Danger level
+        // - Climax surge: +30% in the final 35% of the wave
+        // - Anti-drought floor (W8+): gently refills if a monster build wipes the screen bare
+        let wave_mult = if self.wave >= 15 {
+            Fixed::from_ratio(165, 100)
+        } else if self.wave >= 10 {
+            Fixed::from_ratio(135, 100)
+        } else if self.wave >= 6 {
+            Fixed::from_ratio(115, 100)
+        } else {
+            Fixed::ONE
+        };
+        let danger_mult = Fixed::ONE + self.danger() * Fixed::from_ratio(1, 10);
+        let climax_mult = if self.wave >= 6
+            && self.wave_len > Fixed::ZERO
+            && self.wave_time >= self.wave_len * Fixed::from_ratio(65, 100)
+        {
+            Fixed::from_ratio(13, 10)
+        } else {
+            Fixed::ONE
+        };
         let mut pending = self
             .hazards
             .iter()
             .filter(|h| matches!(h.kind, HazardKind::Spawn(..)))
             .count();
+        let floor_target = (4 + (self.wave / 3) as usize).min(12);
+        let drought_mult = if self.wave >= 8
+            && self.enemies.len() + pending < floor_target
+            && self.wave_len - self.wave_time >= Fixed::from_int(4)
+        {
+            Fixed::from_ratio(3, 2)
+        } else {
+            Fixed::ONE
+        };
+        let eff_rate = wdef.budget * wave_mult * danger_mult * climax_mult * drought_mult;
+        let budget = Fixed64::from_fixed(eff_rate) * Fixed64::from_fixed(dt) + self.spawn_frac;
+        let whole = budget.to_fixed();
+        self.spawn_frac = budget - Fixed64::from_fixed(whole);
+        self.spawn_accum += whole;
+        // Keep active Classic crowd readable & blazing fast well below MAX_ENEMIES.
+        let classic_cap = if self.wave >= 10 { 96 } else { MAX_ENEMIES };
         loop {
-            if self.enemies.len() + pending >= MAX_ENEMIES {
+            if self.enemies.len() + pending >= classic_cap.min(MAX_ENEMIES) {
                 break;
             }
             let Some(&picked) = self.rng.weighted(wdef.pool) else {
@@ -100,6 +135,49 @@ impl Sim {
                 palm: false,
             });
             pending += 1;
+
+            // Wave 8+: form cohesive 3-unit flanking squads for fodder mobs instead of
+            // isolated 1-by-1 trickles — deeply satisfying to cleave without random spam!
+            let squad_fodder = matches!(
+                kind,
+                EnemyId::Chaser
+                    | EnemyId::Runner
+                    | EnemyId::Swarm
+                    | EnemyId::BigSwarm
+                    | EnemyId::MilkFrog
+                    | EnemyId::Hakimi
+                    | EnemyId::Malou
+            );
+            if self.wave >= 8
+                && !elite
+                && squad_fodder
+                && self.enemies.len() + pending + 2 <= classic_cap
+                && self.rng.chance(Fixed::from_ratio(45, 100))
+            {
+                let wing_cost = cost * Fixed::from_ratio(3, 4);
+                for side in [-1i32, 1i32] {
+                    if self.spawn_accum < wing_cost {
+                        break;
+                    }
+                    self.spawn_accum -= wing_cost;
+                    let sx = (x + Fixed::from_int(side * 34))
+                        .clamp(Fixed::from_int(20), ARENA_W - Fixed::from_int(20));
+                    let sy = (y + Fixed::from_int(-side * 24))
+                        .clamp(Fixed::from_int(20), ARENA_H - Fixed::from_int(20));
+                    self.add_hazard(Hazard {
+                        x: sx,
+                        y: sy,
+                        radius: r,
+                        delay: Fixed::from_ratio(4, 5),
+                        total: Fixed::from_ratio(4, 5),
+                        damage: Fixed::ZERO,
+                        kind: HazardKind::Spawn(kind, false),
+                        sky: None,
+                        palm: false,
+                    });
+                    pending += 1;
+                }
+            }
         }
     }
 

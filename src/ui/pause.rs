@@ -224,7 +224,40 @@ pub fn pause(game: model!(Game)) -> Entity {
                             text: ${ i18n::ABANDON }
                         )
                     }
-                    language_switch (game.clone())
+                    Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                        language_switch (game.clone())
+                        // 1x / 2x combat speed toggle (accessible on Gamepad/Touch too!).
+                        View (
+                            width: Dimension::px(116),
+                            height: Dimension::px(34),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            border_width: 1,
+                            border_color: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } }
+                        ) [
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.toggle_speed(); } {
+                            View (
+                                position: Position::Absolute,
+                                top: 0,
+                                left: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                visible: ${ game.focus_index() == 4 && game.input_mode() != InputMode::Touch }
+                            ) [
+                                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${ if game.fast_speed() { theme::COIN } else { ColorToken::OnSurface } },
+                                text: ${ if game.fast_speed() { i18n::COMBAT_SPEED_2X } else { i18n::COMBAT_SPEED_1X } }
+                            )
+                        }
+                    }
                 }
                 // Interactive 6-Ring Execution Circuit inspector & swapper
                 // (always visible on wide desktop; on compact/mobile via the [6-Ring] tab!).

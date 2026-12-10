@@ -2879,3 +2879,72 @@ fn four_new_tainted_kits_rewrite_core_combat_rules() {
         "GcReaper 8th kill must compact +10 bonus materials"
     );
 }
+
+#[test]
+fn late_game_spawn_density_tower_rosters_and_lap_scaling() {
+    use super::tower::{RoomKind, RunMode};
+
+    // 1. Classic late waves (W16) spawn meaningfully denser squads than early waves (W3) without overflowing caps.
+    let mut late = Sim::new(cfg(WeaponId::Missile));
+    late.wave = 16;
+    late.wave_len = crate::data::WAVES[15].duration;
+    late.wave_time = Fixed::ZERO;
+    for _ in 0..600 {
+        late.player.hp = late.player.max_hp;
+        late.update_spawner(FIXED_DT);
+        late.update_hazards(FIXED_DT);
+        late.wave_time += FIXED_DT;
+    }
+    assert!(
+        late.enemies.len() >= 35 && late.enemies.len() <= 96,
+        "Classic W16 should sustain dense, readable crowds (35..=96), got {}",
+        late.enemies.len()
+    );
+
+    // 2. Tower 3F combat rooms spawn curated tactical rosters beyond early 5-fodder & scale headcount cleanly.
+    let mut t3 = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    t3.enter_tower_floor(3, 0);
+    let ri = t3
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::CombatPantry)
+        .expect("3F pantry room");
+    let (cx, cy) = t3.tower.rooms[ri].center_world();
+    t3.player.x = cx;
+    t3.player.y = cy;
+    t3.update_tower(FIXED_DT);
+    assert!(
+        t3.enemies.len() >= 14,
+        "3F room wave should spawn >= 14 enemies, got {}",
+        t3.enemies.len()
+    );
+    assert!(
+        t3.enemies.iter().any(|e| matches!(
+            e.kind,
+            EnemyId::HeavyChaser
+                | EnemyId::Charger
+                | EnemyId::Splitter
+                | EnemyId::Wraith
+                | EnemyId::Healer
+                | EnemyId::Burrower
+                | EnemyId::Turret
+        )),
+        "3F room must field upgraded tactical enemy roster"
+    );
+
+    // 3. Victory Lap scales Tower enemy HP cleanly (+35%/lap).
+    let mut lap0 = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    lap0.enter_tower_floor(1, 0);
+    let uid0 = lap0.spawn_enemy(EnemyId::Chaser, lap0.player.x, lap0.player.y, false);
+    let hp0 = lap0.enemies.iter().find(|e| e.uid == uid0).unwrap().max_hp;
+
+    let mut lap1 = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    lap1.enter_tower_floor(1, 1);
+    let uid1 = lap1.spawn_enemy(EnemyId::Chaser, lap1.player.x, lap1.player.y, false);
+    let hp1 = lap1.enemies.iter().find(|e| e.uid == uid1).unwrap().max_hp;
+    assert!(
+        hp1 > hp0 * Fixed::from_ratio(13, 10),
+        "Lap 1 HP ({hp1:?}) must exceed Lap 0 HP ({hp0:?}) by ~35%"
+    );
+}

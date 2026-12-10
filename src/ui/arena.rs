@@ -277,6 +277,43 @@ fn hud_top(game: model!(Game)) -> Entity {
             }
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
+                    // Quick 1x / 2x combat speed toggle pill (`[T]` hotkey or click).
+                    View (
+                        height: @width { pick(width, 22, 28) },
+                        padding: @width {
+                            Padding {
+                                top: Dimension::px(0),
+                                right: Dimension::px(pick(width, 6, 8)),
+                                bottom: Dimension::px(0),
+                                left: Dimension::px(pick(width, 6, 8)),
+                            }
+                        },
+                        border_width: 1,
+                        border_color: ${ if game.fast_speed() { theme::COIN } else { theme::EDGE_SOFT } },
+                        gap: 4,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap { game.toggle_speed(); } {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${ if game.fast_speed() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                            text: ${ if game.fast_speed() { i18n::SPEED_2X } else { i18n::SPEED_1X } }
+                        )
+                        View (visible: @width { !is_compact(width) }) {
+                            Text (
+                                visible: ${ game.input_mode() == InputMode::Keyboard },
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnSurfaceVariant,
+                                text: "T"
+                            )
+                        }
+                    }
                     View (
                         padding: @width {
                             Padding {

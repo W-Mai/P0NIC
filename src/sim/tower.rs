@@ -1321,7 +1321,13 @@ impl Sim {
                     e.y = e.y.clamp(min_y, max_y.max(min_y));
                 }
             }
-            if self.enemies.is_empty() {
+            // Kinetic wave reinforcement on 2F+: trigger the next wave smoothly as
+            // soon as <= 2 foes remain so late-floor rooms keep flowing without dead air!
+            let reinforce_now = self.tower.rooms[ri].combat_waves_left > 0
+                && (self.enemies.is_empty() || (self.tower.floor >= 2 && self.enemies.len() <= 2));
+            if reinforce_now {
+                self.spawn_tower_room_wave(ri);
+            } else if self.enemies.is_empty() {
                 if self.tower.rooms[ri].combat_waves_left > 0 {
                     self.spawn_tower_room_wave(ri);
                 } else {
@@ -1433,21 +1439,77 @@ impl Sim {
             }
             return;
         }
-        let count = 5 + usize::from(self.tower.floor) * 2 + usize::from(self.tower.lap) * 2;
-        let pool = [
-            EnemyId::Chaser,
-            EnemyId::Runner,
-            EnemyId::Shooter,
-            EnemyId::Hakimi,
-            EnemyId::Malou,
-        ];
+        // Curated floor-themed tactical rosters + controlled late-floor density!
+        // 1F (Lap 0) stays welcoming at 7 foes; 2F..B2 & Victory Laps escalate
+        // cleanly into richer squads without turning rooms into unreadable spam.
+        let count = if self.tower.floor == 1 && self.tower.lap == 0 {
+            7
+        } else {
+            (6 + usize::from(self.tower.floor) * 3 + usize::from(self.tower.lap) * 4).min(28)
+        };
+        let pool: &[EnemyId] = match self.tower.floor {
+            1 => &[
+                EnemyId::Chaser,
+                EnemyId::Runner,
+                EnemyId::Shooter,
+                EnemyId::Hakimi,
+                EnemyId::Malou,
+            ],
+            2 => &[
+                EnemyId::Chaser,
+                EnemyId::Runner,
+                EnemyId::Shooter,
+                EnemyId::Charger,
+                EnemyId::Splitter,
+                EnemyId::Exploder,
+                EnemyId::Tank,
+                EnemyId::Hakimi,
+            ],
+            3 => &[
+                EnemyId::HeavyChaser,
+                EnemyId::Runner,
+                EnemyId::Shooter,
+                EnemyId::Charger,
+                EnemyId::Splitter,
+                EnemyId::Wraith,
+                EnemyId::Healer,
+                EnemyId::Burrower,
+                EnemyId::Turret,
+            ],
+            _ => &[
+                EnemyId::BigSwarm,
+                EnemyId::HeavyChaser,
+                EnemyId::Charger,
+                EnemyId::Splitter,
+                EnemyId::Wraith,
+                EnemyId::Tank,
+                EnemyId::Exploder,
+                EnemyId::Healer,
+                EnemyId::Shooter,
+                EnemyId::Burrower,
+            ],
+        };
+        let elites = match self.tower.floor {
+            0 | 1 => 0usize,
+            2 => 1,
+            _ => 2,
+        };
+        let (sx_span, sy_span) = if self.tower.floor <= 1 {
+            (180, 120)
+        } else {
+            (200, 130)
+        };
         for k in 0..count {
-            let ox = self.rng.range(Fixed::from_int(-180), Fixed::from_int(180));
-            let oy = self.rng.range(Fixed::from_int(-120), Fixed::from_int(120));
+            let ox = self
+                .rng
+                .range(Fixed::from_int(-sx_span), Fixed::from_int(sx_span));
+            let oy = self
+                .rng
+                .range(Fixed::from_int(-sy_span), Fixed::from_int(sy_span));
             let sx = (cx + ox).clamp(Fixed::from_int(80), TOWER_W - Fixed::from_int(80));
             let sy = (cy + oy).clamp(Fixed::from_int(80), TOWER_H - Fixed::from_int(80));
             let kind = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
-            self.spawn_enemy(kind, sx, sy, k == 0 && self.tower.floor >= 2);
+            self.spawn_enemy(kind, sx, sy, k < elites);
         }
         // Tech Debt >= 30%: +1 high-bounty Legacy Bug Mutant elite on first wave of each combat room!
         if self.debt.pct >= 30 && self.tower.rooms[ri].combat_waves_left == 1 {
