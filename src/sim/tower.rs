@@ -933,6 +933,22 @@ impl Sim {
         })
     }
 
+    /// True while the player stands near the Atrium workbench counter after
+    /// robbing the Shopkeeper on the current floor (used to show an explicit
+    /// "Closed for this floor — reopens next floor" status card instead of
+    /// silently doing nothing).
+    pub fn near_robbed_shop_workbench(&self) -> bool {
+        if !self.tower.active
+            || self.tower.active_combat_room.is_some()
+            || !self.world_props.shop_robbed
+        {
+            return false;
+        }
+        let (cx, cy) = self.tower.rooms[0].center_world();
+        super::dist(self.player.x, self.player.y, cx, cy + Fixed::from_int(75))
+            <= Fixed::from_int(105)
+    }
+
     /// Open the 6-Ring & Refactor Workbench shop inside Tower of Crunch.
     /// Rolls 4 floor offers on the first visit per floor; reopening on the same
     /// floor preserves offers so there is no infinite free-reroll exploit.

@@ -142,7 +142,15 @@ impl Sim {
             if self.p0_timer >= Fixed::from_int(45) {
                 self.p0_timer = Fixed::ZERO;
                 // P0Incident 2.0 synergy: carries BREACH_FORCE to smash props, cracked walls & ignite oil!
-                self.hit_world_prop(px, py, Fixed::from_int(400), Fixed::from_int(80), true);
+                // Never harms the Atrium Shopkeeper (passive blast must not accidentally rob the shop).
+                self.hit_world_prop_opts(
+                    px,
+                    py,
+                    Fixed::from_int(400),
+                    Fixed::from_int(80),
+                    true,
+                    false,
+                );
                 self.damage_tower_wall(px, py, Fixed::from_int(400), Fixed::from_int(80), true);
                 self.react_surface_at(
                     px,

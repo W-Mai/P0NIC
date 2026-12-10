@@ -1613,7 +1613,11 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween
             ) {
-                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                Row (
+                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
+                    gap: theme::GAP_SM,
+                    align: AlignItems::Center
+                ) {
                     Text (
                         style: LABEL,
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
@@ -2345,6 +2349,7 @@ fn context_title(prompt: ContextPrompt) -> Phrase {
         ContextPrompt::BlackMarketRift => i18n::CTX_BLACK_RIFT_TITLE,
         ContextPrompt::VendingShredder { .. } => i18n::CTX_SHREDDER_TITLE,
         ContextPrompt::ShopBench => i18n::CTX_BENCH_TITLE,
+        ContextPrompt::ShopBenchRobbed => i18n::CTX_BENCH_ROBBED_TITLE,
         ContextPrompt::None => Phrase::new("", ""),
     }
 }
@@ -2360,6 +2365,7 @@ fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
         ContextPrompt::VaultGate { .. } => Some(i18n::CTX_VAULT_BLAST),
         ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
         ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
+        ContextPrompt::ShopBenchRobbed => Some(i18n::CTX_BENCH_ROBBED_DESC),
         ContextPrompt::Elevator { .. }
         | ContextPrompt::GlitchRift { .. }
         | ContextPrompt::ShopBench
@@ -2426,7 +2432,7 @@ fn context_accent(prompt: ContextPrompt) -> ColorToken {
                 theme::tier(t)
             }
         },
-        ContextPrompt::BlackMarketRift => ColorToken::Error,
+        ContextPrompt::BlackMarketRift | ContextPrompt::ShopBenchRobbed => ColorToken::Error,
         _ => theme::COIN,
     }
 }
@@ -2467,7 +2473,7 @@ fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
             format!("{} ({cost})", i18n::CTX_SHREDDER_USE.get())
         }
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
-        ContextPrompt::None => String::new(),
+        ContextPrompt::ShopBenchRobbed | ContextPrompt::None => String::new(),
     };
     adapt_prompt_key(raw, mode)
 }
@@ -2486,6 +2492,7 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
         ContextPrompt::BlackMarketRift
         | ContextPrompt::VendingShredder { .. }
         | ContextPrompt::ShopBench
+        | ContextPrompt::ShopBenchRobbed
         | ContextPrompt::None => String::new(),
     };
     adapt_prompt_key(raw, mode)
@@ -2504,6 +2511,7 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
         ContextPrompt::BlackMarketRift
         | ContextPrompt::VendingShredder { .. }
         | ContextPrompt::ShopBench
+        | ContextPrompt::ShopBenchRobbed
         | ContextPrompt::None => false,
     }
 }
@@ -2590,7 +2598,11 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     text_color: ColorToken::OnSurface,
                     text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
                 )
-                Row (gap: theme::GAP_SM, align: AlignItems::Center) {
+                Row (
+                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
+                    gap: theme::GAP_SM,
+                    align: AlignItems::Center
+                ) {
                     View (
                         height: @width { pick(width, 22, 28) },
                         padding: (Dimension::px(10), Dimension::px(0)),

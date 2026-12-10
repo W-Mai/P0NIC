@@ -1025,7 +1025,7 @@ impl Sim {
         self.emit(SimEvent::Explosion { x, y, radius: r });
         // Natural bomb-free physics: explosions shatter cryo ice into 6 shards,
         // breach nearby props/cracked walls/vault gates, and ignite oil!
-        self.hit_world_prop(x, y, r, damage, true);
+        self.hit_world_prop_opts(x, y, r, damage, true, false);
         self.damage_tower_wall(x, y, r, damage, true);
         self.react_surface_at(x, y, ElementStimulus::PhysicalCrit, damage);
         self.react_surface_at(x, y, ElementStimulus::Fire, damage);

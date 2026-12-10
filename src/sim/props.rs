@@ -179,6 +179,7 @@ impl WorldPropsState {
         self.player_cryo_skate = false;
         self.player_steam_dodge = false;
         self.player_iced_americano = false;
+        self.shop_robbed = false;
     }
 }
 
@@ -561,6 +562,22 @@ impl Sim {
         dmg: Fixed,
         breach: bool,
     ) -> bool {
+        self.hit_world_prop_opts(x, y, r, dmg, breach, true)
+    }
+
+    /// Hit any destructible 3D world prop; when `allow_shopkeeper` is `false`
+    /// (all passive blasts, explosions, screen-clears, and auto-aim shots),
+    /// the Atrium Shopkeeper is completely immune so stray AoE can never
+    /// accidentally lock the player out of the shop.
+    pub(crate) fn hit_world_prop_opts(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        r: Fixed,
+        dmg: Fixed,
+        breach: bool,
+        allow_shopkeeper: bool,
+    ) -> bool {
         let mut destroyed: Option<(PropKind, Fixed, Fixed, u8)> = None;
         let mut shop_aggro = false;
         let mut hit_any = false;
@@ -570,21 +587,27 @@ impl Sim {
                 continue;
             }
             if dist(x, y, prop.x, prop.y) <= r + prop.radius {
-                hit_any = true;
                 if prop.kind == PropKind::Shopkeeper {
-                    // Shopkeeper ducks behind the counter during Atrium combat
-                    // (e.g. Vault Lockdown / Debt Collector) so stray AoE never
-                    // triggers an accidental robbery.
-                    if !self.enemies.is_empty() || self.tower.vault_lockdown_timer > Fixed::ZERO {
+                    // Shopkeeper ignores indirect AoE / auto-aim and ducks during
+                    // Atrium combat, plus has a 0.45s per-hit i-frame so a single
+                    // piercing/orbiting projectile can never multi-hit into robbery.
+                    if !allow_shopkeeper
+                        || !self.enemies.is_empty()
+                        || self.tower.vault_lockdown_timer > Fixed::ZERO
+                        || prop.timer > Fixed::ZERO
+                    {
                         continue;
                     }
+                    hit_any = true;
                     prop.hits = prop.hits.saturating_add(1);
+                    prop.timer = Fixed::from_ratio(45, 100);
                     if prop.hits >= 3 && !self.world_props.shop_robbed {
                         prop.active = false;
                         shop_aggro = true;
                     }
                     break;
                 }
+                hit_any = true;
                 prop.hp -= eff_dmg;
                 if prop.hp <= Fixed::ZERO {
                     if prop.kind == PropKind::ExplosiveBattery && prop.timer <= Fixed::ZERO {
@@ -857,6 +880,9 @@ impl Sim {
                 continue;
             }
             let prop = self.world_props.props[i];
+            if prop.kind == PropKind::Shopkeeper && prop.timer > Fixed::ZERO {
+                self.world_props.props[i].timer = (prop.timer - dt).max(Fixed::ZERO);
+            }
             if prop.kind == PropKind::ExplosiveBattery && prop.timer > Fixed::ZERO {
                 self.world_props.props[i].timer -= dt;
                 if self.world_props.props[i].timer <= Fixed::ZERO {
@@ -985,7 +1011,7 @@ impl Sim {
         weapon: Option<WeaponId>,
     ) {
         self.explode(x, y, radius, damage, weapon);
-        self.hit_world_prop(x, y, radius, damage, true);
+        self.hit_world_prop_opts(x, y, radius, damage, true, false);
         self.damage_tower_wall(x, y, radius, damage, true);
         self.react_surface_at(x, y, ElementStimulus::Fire, damage);
     }

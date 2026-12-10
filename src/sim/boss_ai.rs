@@ -305,7 +305,14 @@ impl Sim {
         self.boss_uid = Some(uid);
         self.debt.collector_active = true;
         // Dramatic wall-breach entry: smash nearby office props & cracked walls on arrival!
-        self.hit_world_prop(sx, sy, Fixed::from_int(120), Fixed::from_int(90), true);
+        self.hit_world_prop_opts(
+            sx,
+            sy,
+            Fixed::from_int(120),
+            Fixed::from_int(90),
+            true,
+            false,
+        );
         self.damage_tower_wall(sx, sy, Fixed::from_int(120), Fixed::from_int(90), true);
         self.emit(SimEvent::Explosion {
             x: sx,

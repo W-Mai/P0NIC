@@ -1859,7 +1859,7 @@ fn shop_robbery_and_hidden_floor_endings_work() {
     use super::props::PropKind;
     use super::tower::RunMode;
 
-    // 1. Hitting Atrium Shopkeeper 3 times triggers ShopRobbed, free atrium pedestals, +20% debt, & enforcer!
+    // 1. Passive AoE / explosions / rapid multi-frame hits NEVER accidentally rob the Shopkeeper!
     let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
     let sk = sim
         .world_props
@@ -1870,7 +1870,28 @@ fn shop_robbery_and_hidden_floor_endings_work() {
         .expect("Atrium Shopkeeper must exist");
     let _ = sim.drain_events();
     let debt_before = sim.debt.pct;
-    for _ in 0..3 {
+    // Indirect AoE (`allow_shopkeeper = false`) & `explode()` must never touch the Shopkeeper.
+    sim.explode(sk.x, sk.y, Fixed::from_int(120), Fixed::from_int(50), None);
+    assert!(!sim.hit_world_prop_opts(
+        sk.x,
+        sk.y,
+        Fixed::from_int(400),
+        Fixed::from_int(80),
+        true,
+        false,
+    ));
+    assert!(!sim.world_props.shop_robbed);
+    // Single-frame rapid hits (e.g. a piercing projectile crossing 3 frames) are throttled by 0.45s i-frames!
+    assert!(sim.hit_world_prop(sk.x, sk.y, Fixed::from_int(30), Fixed::from_int(10), false));
+    assert!(!sim.hit_world_prop(sk.x, sk.y, Fixed::from_int(30), Fixed::from_int(10), false));
+    assert!(!sim.hit_world_prop(sk.x, sk.y, Fixed::from_int(30), Fixed::from_int(10), false));
+    assert!(
+        !sim.world_props.shop_robbed,
+        "rapid consecutive hits inside 0.45s i-frame must not insta-rob the shop"
+    );
+    // 2 more deliberate spaced hits (>= 0.45s apart) complete the robbery on this floor!
+    for _ in 0..2 {
+        sim.update_world_props(Fixed::from_ratio(1, 2));
         assert!(sim.hit_world_prop(sk.x, sk.y, Fixed::from_int(30), Fixed::from_int(10), false));
     }
     assert!(sim.world_props.shop_robbed);
@@ -1887,6 +1908,12 @@ fn shop_robbery_and_hidden_floor_endings_work() {
             .all(|p| p.price == 0),
         "All non-vault pedestals must turn free on robbery"
     );
+    // Robbed workbench on current floor closes shop & reports `near_robbed_shop_workbench()`.
+    sim.player.x = sk.x;
+    sim.player.y = sk.y;
+    assert!(!sim.near_shop_workbench());
+    assert!(sim.near_robbed_shop_workbench());
+    assert!(!sim.open_tower_workbench());
     let events: Vec<_> = sim.drain_events().collect();
     assert!(
         events
@@ -1894,6 +1921,25 @@ fn shop_robbery_and_hidden_floor_endings_work() {
             .any(|e| matches!(e, SimEvent::ShopRobbed { .. })),
         "Shop robbery must emit SimEvent::ShopRobbed"
     );
+    // Advancing to the next floor resets `shop_robbed` so the next floor's shop opens normally!
+    sim.enter_tower_floor(2, 0);
+    assert!(
+        !sim.world_props.shop_robbed,
+        "new Tower floor must reset shop_robbed so the workbench reopens"
+    );
+    let sk2 = sim
+        .world_props
+        .props
+        .iter()
+        .copied()
+        .find(|p| p.active && p.kind == PropKind::Shopkeeper)
+        .expect("Floor 2 Shopkeeper must exist");
+    sim.player.x = sk2.x;
+    sim.player.y = sk2.y;
+    assert!(sim.near_shop_workbench());
+    assert!(sim.open_tower_workbench());
+    assert_eq!(sim.phase, Phase::Shop);
+    sim.phase = Phase::Arena;
 
     // 2. Hidden floor victories route to their thematic endings:
     // B2 Prod Database -> DropDbEscape; 5F Nasdaq -> HostileTakeover.

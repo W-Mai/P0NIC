@@ -471,7 +471,14 @@ impl Sim {
                         pi += 1;
                     }
                 }
-                self.hit_world_prop(px, py, Fixed::from_int(320), Fixed::from_int(200), true);
+                self.hit_world_prop_opts(
+                    px,
+                    py,
+                    Fixed::from_int(320),
+                    Fixed::from_int(200),
+                    true,
+                    false,
+                );
                 self.damage_tower_wall(px, py, Fixed::from_int(320), Fixed::from_int(200), true);
                 self.emit(SimEvent::Explosion {
                     x: px,

@@ -228,6 +228,7 @@ pub enum ContextPrompt {
         can_afford: bool,
     },
     ShopBench,
+    ShopBenchRobbed,
 }
 
 /// Live acquisition, fusion & clarity toast entry (fixed-size, zero heap alloc).
@@ -2744,7 +2745,7 @@ impl Game {
                 }
                 opened
             }
-            ContextPrompt::None => false,
+            ContextPrompt::ShopBenchRobbed | ContextPrompt::None => false,
         };
         if ok {
             self.cues.push(crate::audio::SHOP_BUY);
@@ -3739,6 +3740,8 @@ impl Game {
                 }
             } else if self.sim.near_shop_workbench() {
                 ContextPrompt::ShopBench
+            } else if self.sim.near_robbed_shop_workbench() {
+                ContextPrompt::ShopBenchRobbed
             } else {
                 ContextPrompt::None
             }

@@ -293,7 +293,15 @@ impl Sim {
         let sweep_y = py + sin * (range * Fixed::HALF);
         self.hit_boss_node(sweep_x, sweep_y, range * Fixed::HALF, base);
         let breach = spec.flags.contains(AstFlags::BREACH_FORCE);
-        self.hit_world_prop(sweep_x, sweep_y, range * Fixed::HALF, base, breach);
+        let manual_aim = self.active.aim_mode == AimMode::Manual;
+        self.hit_world_prop_opts(
+            sweep_x,
+            sweep_y,
+            range * Fixed::HALF,
+            base,
+            breach,
+            manual_aim,
+        );
         self.damage_tower_wall(sweep_x, sweep_y, range * Fixed::HALF, base, breach);
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].state == AiState::Burrowed {

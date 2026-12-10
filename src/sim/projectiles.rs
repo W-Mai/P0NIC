@@ -279,8 +279,10 @@ impl Sim {
                 let rslot = usize::from(self.projectiles[i].slot);
                 let breach = explosion > Fixed::ZERO || ast.contains(AstFlags::BREACH_FORCE);
                 // Player projectiles can destroy shootable Boss Arena Nodes & 3D World Props!
+                // Shopkeeper robbery requires intentional Manual Aim so stray auto/orbit shots never lock the shop.
+                let manual_aim = self.active.aim_mode == super::active::AimMode::Manual;
                 if self.hit_boss_node(x, y, radius, damage)
-                    || self.hit_world_prop(x, y, radius, damage, breach)
+                    || self.hit_world_prop_opts(x, y, radius, damage, breach, manual_aim)
                 {
                     if explosion > Fixed::ZERO {
                         self.explode(x, y, explosion, damage * Fixed::from_ratio(3, 5), weapon);

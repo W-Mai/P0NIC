@@ -855,6 +855,15 @@ fn main() {
                             Fixed::from_int(10),
                             false,
                         );
+                        for _ in 0..5 {
+                            g.sim.step(
+                                Fixed::from_ratio(1, 10),
+                                MoveInput {
+                                    x: Fixed::ZERO,
+                                    y: Fixed::ZERO,
+                                },
+                            );
+                        }
                     }
                 }
                 g.sim.blueprint_frags = 3;

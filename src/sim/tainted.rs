@@ -298,7 +298,7 @@ impl Sim {
             self.enemies[idx].y = ny;
         }
         let shock_r = Fixed::from_int(75);
-        self.hit_world_prop(nx, ny, shock_r, dmg, true);
+        self.hit_world_prop_opts(nx, ny, shock_r, dmg, true, false);
         self.damage_tower_wall(nx, ny, shock_r, dmg, true);
         self.react_surface_at(nx, ny, ElementStimulus::PhysicalCrit, dmg);
         self.emit(SimEvent::Explosion {
