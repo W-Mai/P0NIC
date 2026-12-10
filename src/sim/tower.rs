@@ -84,6 +84,12 @@ pub enum RoomKind {
     Vault = 4,
     Secret = 5,
     BossHall = 6,
+    /// High-risk elite gauntlet (2F+): spawns extra elites, clearing drops a free T3/T4 3D pedestal!
+    EliteTrial = 7,
+    /// Datacenter server aisle (2F+): dense LootServerBlue racks + Cryo/Battery chain demolition!
+    ServerRack = 8,
+    /// Peaceful break oasis (3F+): VendingShredder, CoffeeMachine, Heal pickups & half-price pedestal!
+    BreakLounge = 9,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -317,12 +323,12 @@ impl TowerState {
                 doors: &[(0, 2), (0, 3), (0, 5), (5, 6)],
                 secret_host: 3,
                 extra_rooms: [
-                    (RoomKind::CombatCubicles, 15, 21, 11, 6, 2), // 7: SW Loop Wing
-                    (RoomKind::CombatPantry, 38, 21, 11, 6, 2),   // 8: SE Loop Wing
-                    (RoomKind::CombatMeeting, 18, 7, 9, 7, 2),    // 9: NW Annex
-                    (RoomKind::CombatCubicles, 8, 14, 10, 7, 3),  // 10: Far West Wing
-                    (RoomKind::CombatMeeting, 37, 7, 10, 7, 3),   // 11: NE Annex
-                    (RoomKind::CombatPantry, 39, 27, 10, 8, 3),   // 12: South-East Vault Flank
+                    (RoomKind::ServerRack, 15, 21, 11, 6, 2), // 7: SW Server Aisle
+                    (RoomKind::EliteTrial, 38, 21, 11, 6, 2), // 8: SE Elite Trial
+                    (RoomKind::BreakLounge, 18, 7, 9, 7, 0),  // 9: NW Break Oasis
+                    (RoomKind::ServerRack, 8, 14, 10, 7, 3),  // 10: Far West Server Wing
+                    (RoomKind::EliteTrial, 37, 7, 10, 7, 3),  // 11: NE Apex Elite Trial
+                    (RoomKind::BreakLounge, 39, 27, 10, 8, 0), // 12: South-East Sanctuary Lounge
                 ],
                 extra_doors: &[
                     (7, 2),
@@ -349,12 +355,12 @@ impl TowerState {
                 doors: &[(0, 2), (0, 3), (2, 5), (3, 5), (5, 6)],
                 secret_host: 2,
                 extra_rooms: [
-                    (RoomKind::CombatMeeting, 36, 8, 9, 7, 2),    // 7: NE Wing
-                    (RoomKind::CombatCubicles, 45, 15, 10, 8, 2), // 8: East Grand Wing
-                    (RoomKind::CombatPantry, 17, 8, 9, 7, 2),     // 9: NW Wing
-                    (RoomKind::CombatPantry, 10, 22, 10, 7, 3),   // 10: SW Courtyard
-                    (RoomKind::CombatMeeting, 42, 23, 11, 6, 3),  // 11: SE Courtyard Loop
-                    (RoomKind::CombatCubicles, 21, 2, 20, 6, 3),  // 12: North Skybridge Loop
+                    (RoomKind::ServerRack, 36, 8, 9, 7, 2),   // 7: NE Server Aisle
+                    (RoomKind::EliteTrial, 45, 15, 10, 8, 2), // 8: East Elite Trial
+                    (RoomKind::BreakLounge, 17, 8, 9, 7, 0),  // 9: NW Break Oasis
+                    (RoomKind::ServerRack, 10, 22, 10, 7, 3), // 10: SW Server Wing
+                    (RoomKind::EliteTrial, 42, 23, 11, 6, 3), // 11: SE Elite Loop
+                    (RoomKind::BreakLounge, 21, 2, 20, 6, 0), // 12: North Sanctuary Skybridge
                 ],
                 extra_doors: &[
                     (7, 3),
@@ -381,12 +387,12 @@ impl TowerState {
                 doors: &[(0, 2), (0, 5), (5, 3), (5, 6)],
                 secret_host: 3,
                 extra_rooms: [
-                    (RoomKind::CombatCubicles, 22, 26, 11, 7, 2), // 7: South Spine Loop
-                    (RoomKind::CombatMeeting, 22, 4, 11, 7, 2),   // 8: North Executive Wing
-                    (RoomKind::CombatPantry, 2, 18, 10, 8, 2),    // 9: West Annex
-                    (RoomKind::CombatCubicles, 2, 26, 10, 7, 3),  // 10: SW Loop Wing
-                    (RoomKind::CombatPantry, 33, 27, 12, 7, 3),   // 11: SE Wing
-                    (RoomKind::CombatMeeting, 11, 4, 11, 7, 3),   // 12: NW Executive Annex
+                    (RoomKind::ServerRack, 22, 26, 11, 7, 2), // 7: South Server Loop
+                    (RoomKind::EliteTrial, 22, 4, 11, 7, 2),  // 8: North Executive Elite Trial
+                    (RoomKind::BreakLounge, 2, 18, 10, 8, 0), // 9: West Break Lounge
+                    (RoomKind::ServerRack, 2, 26, 10, 7, 3),  // 10: SW Server Loop
+                    (RoomKind::EliteTrial, 33, 27, 12, 7, 3), // 11: SE Apex Elite Trial
+                    (RoomKind::BreakLounge, 11, 4, 11, 7, 0), // 12: NW Sanctuary Lounge
                 ],
                 extra_doors: &[
                     (7, 2),
@@ -413,12 +419,12 @@ impl TowerState {
                 doors: &[(0, 2), (0, 3), (0, 5), (3, 5), (5, 6)],
                 secret_host: 5,
                 extra_rooms: [
-                    (RoomKind::CombatMeeting, 30, 7, 10, 7, 2),   // 7: NE Wing
-                    (RoomKind::CombatCubicles, 40, 14, 10, 7, 2), // 8: Far East Wing
-                    (RoomKind::CombatPantry, 11, 7, 9, 7, 2),     // 9: NW Wing
-                    (RoomKind::CombatCubicles, 2, 14, 9, 7, 3),   // 10: Far West Wing
-                    (RoomKind::CombatPantry, 24, 28, 11, 7, 3),   // 11: South Terrace
-                    (RoomKind::CombatMeeting, 15, 1, 20, 6, 3),   // 12: North Sky-Arch Loop
+                    (RoomKind::ServerRack, 30, 7, 10, 7, 2), // 7: NE Server Aisle
+                    (RoomKind::EliteTrial, 40, 14, 10, 7, 2), // 8: Far East Elite Trial
+                    (RoomKind::BreakLounge, 11, 7, 9, 7, 0), // 9: NW Break Oasis
+                    (RoomKind::ServerRack, 2, 14, 9, 7, 3),  // 10: Far West Server Wing
+                    (RoomKind::EliteTrial, 24, 28, 11, 7, 3), // 11: South Elite Terrace
+                    (RoomKind::BreakLounge, 15, 1, 20, 6, 0), // 12: North Sky-Arch Lounge
                 ],
                 extra_doors: &[(7, 3), (8, 3), (9, 2), (10, 2), (11, 5), (12, 9), (12, 7)],
             },
@@ -436,12 +442,12 @@ impl TowerState {
                 doors: &[(0, 2), (0, 3), (2, 5), (3, 5), (5, 6)],
                 secret_host: 3,
                 extra_rooms: [
-                    (RoomKind::CombatCubicles, 8, 22, 10, 8, 2), // 7: West Bastion
-                    (RoomKind::CombatMeeting, 10, 15, 10, 7, 2), // 8: NW Bastion Loop
-                    (RoomKind::CombatPantry, 44, 15, 10, 7, 2),  // 9: NE Bastion
-                    (RoomKind::CombatMeeting, 27, 34, 10, 7, 3), // 10: South Promenade
-                    (RoomKind::CombatPantry, 17, 32, 10, 7, 3),  // 11: SW Loop
-                    (RoomKind::CombatCubicles, 37, 32, 10, 7, 3), // 12: SE Loop
+                    (RoomKind::ServerRack, 8, 22, 10, 8, 2), // 7: West Server Bastion
+                    (RoomKind::EliteTrial, 10, 15, 10, 7, 2), // 8: NW Elite Loop
+                    (RoomKind::BreakLounge, 44, 15, 10, 7, 0), // 9: NE Break Oasis
+                    (RoomKind::ServerRack, 27, 34, 10, 7, 3), // 10: South Server Promenade
+                    (RoomKind::EliteTrial, 17, 32, 10, 7, 3), // 11: SW Elite Loop
+                    (RoomKind::BreakLounge, 37, 32, 10, 7, 0), // 12: SE Sanctuary Loop
                 ],
                 extra_doors: &[
                     (7, 2),
@@ -469,12 +475,12 @@ impl TowerState {
                 doors: &[(0, 2), (2, 3), (3, 5), (5, 6)],
                 secret_host: 2,
                 extra_rooms: [
-                    (RoomKind::CombatCubicles, 41, 21, 10, 7, 2), // 7: SE Wing
-                    (RoomKind::CombatMeeting, 28, 5, 13, 7, 2),   // 8: North Wing
-                    (RoomKind::CombatPantry, 3, 20, 10, 7, 2),    // 9: West Annex
-                    (RoomKind::CombatCubicles, 13, 27, 10, 7, 3), // 10: SW Annex
-                    (RoomKind::CombatMeeting, 32, 27, 9, 7, 3),   // 11: Far SE Annex
-                    (RoomKind::CombatPantry, 17, 6, 11, 7, 3),    // 12: NW Skybridge
+                    (RoomKind::ServerRack, 41, 21, 10, 7, 2), // 7: SE Server Wing
+                    (RoomKind::EliteTrial, 28, 5, 13, 7, 2),  // 8: North Elite Trial
+                    (RoomKind::BreakLounge, 3, 20, 10, 7, 0), // 9: West Break Lounge
+                    (RoomKind::ServerRack, 13, 27, 10, 7, 3), // 10: SW Server Annex
+                    (RoomKind::EliteTrial, 32, 27, 9, 7, 3),  // 11: Far SE Elite Trial
+                    (RoomKind::BreakLounge, 17, 6, 11, 7, 0), // 12: NW Sanctuary Skybridge
                 ],
                 extra_doors: &[(7, 3), (8, 5), (9, 0), (10, 0), (11, 3), (12, 8)],
             },
@@ -570,7 +576,11 @@ impl TowerState {
                 let rm = t.rooms[ri];
                 let is_combat = matches!(
                     rm.kind,
-                    RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles
+                    RoomKind::CombatPantry
+                        | RoomKind::CombatMeeting
+                        | RoomKind::CombatCubicles
+                        | RoomKind::ServerRack
+                        | RoomKind::EliteTrial
                 );
                 if !is_combat || rm.w < 9 || rm.h < 6 {
                     continue;
@@ -961,6 +971,110 @@ impl Sim {
                         cx + Fixed::from_int(220),
                         cy + Fixed::from_int(130),
                         room.id,
+                    );
+                }
+                RoomKind::EliteTrial => {
+                    // High-risk trial arena: twin cover pillars + explosive combo barrels.
+                    self.spawn_prop(
+                        PropKind::StonePillar,
+                        cx - Fixed::from_int(120),
+                        cy - Fixed::from_int(70),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::StonePillar,
+                        cx + Fixed::from_int(120),
+                        cy + Fixed::from_int(70),
+                        room.id,
+                    );
+                    self.spawn_prop(PropKind::ExplosiveBattery, cx, cy, room.id);
+                    self.spawn_prop(
+                        PropKind::OilDrum,
+                        cx + Fixed::from_int(95),
+                        cy - Fixed::from_int(60),
+                        room.id,
+                    );
+                }
+                RoomKind::ServerRack => {
+                    // High-yield datacenter demolition aisle: 3 blue shield servers + cryo/battery chain!
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx - Fixed::from_int(110),
+                        cy - Fixed::from_int(50),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx,
+                        cy - Fixed::from_int(65),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx + Fixed::from_int(110),
+                        cy - Fixed::from_int(50),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::CryoTank,
+                        cx - Fixed::from_int(70),
+                        cy + Fixed::from_int(60),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::ExplosiveBattery,
+                        cx + Fixed::from_int(70),
+                        cy + Fixed::from_int(60),
+                        room.id,
+                    );
+                }
+                RoomKind::BreakLounge => {
+                    // Strategic rest oasis (3F+): Shredder reroll kiosk, coffee brewer, heals & discounted relic!
+                    self.spawn_prop(
+                        PropKind::VendingShredder,
+                        cx - Fixed::from_int(115),
+                        cy - Fixed::from_int(45),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::CoffeeMachine,
+                        cx + Fixed::from_int(115),
+                        cy - Fixed::from_int(45),
+                        room.id,
+                    );
+                    self.spawn_prop(
+                        PropKind::LootServerBlue,
+                        cx,
+                        cy + Fixed::from_int(75),
+                        room.id,
+                    );
+                    let tier = (floor + self.tower.lap).clamp(2, 4);
+                    let item = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    let half_price = if self.tower.lap > 0 {
+                        0
+                    } else {
+                        (item.def().price[(tier - 1) as usize] / 2).max(12)
+                    };
+                    self.spawn_pedestal(
+                        OfferKind::Item(item, tier),
+                        cx,
+                        cy - Fixed::from_int(15),
+                        half_price,
+                        room.id,
+                        false,
+                        false,
+                    );
+                    self.spawn_pickup(
+                        super::pickups::PickupKind::Health,
+                        cx - Fixed::from_int(70),
+                        cy + Fixed::from_int(40),
+                        10,
+                    );
+                    self.spawn_pickup(
+                        super::pickups::PickupKind::Health,
+                        cx + Fixed::from_int(70),
+                        cy + Fixed::from_int(40),
+                        10,
                     );
                 }
             }
@@ -1537,6 +1651,34 @@ impl Sim {
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
                         self.on_tower_boss_cleared();
                     } else {
+                        if self.tower.rooms[ri].kind == RoomKind::EliteTrial {
+                            // High-risk Elite Trial payoff: guaranteed FREE T3/T4 3D pedestal + bonus bounty!
+                            let (rcx, rcy) = self.tower.rooms[ri].center_world();
+                            let tier = (self.tower.floor + 1 + self.tower.lap).clamp(3, 4);
+                            let offer = if self.rng.below(2) == 0 {
+                                let mw = MiddlewareId::ALL
+                                    [self.rng.below(MiddlewareId::COUNT as u32) as usize];
+                                OfferKind::Middleware(mw, tier)
+                            } else {
+                                let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                                OfferKind::Item(it, tier)
+                            };
+                            self.spawn_pedestal(
+                                offer,
+                                rcx,
+                                rcy,
+                                0,
+                                self.tower.rooms[ri].id,
+                                false,
+                                false,
+                            );
+                            self.player.materials += 30;
+                            self.emit(SimEvent::Explosion {
+                                x: rcx,
+                                y: rcy,
+                                radius: Fixed::from_int(96),
+                            });
+                        }
                         self.tower.rooms_cleared_count =
                             self.tower.rooms_cleared_count.saturating_add(1);
                         // Tech Debt 70%–99%+ (Red-Hot):
@@ -1638,10 +1780,15 @@ impl Sim {
         // Curated floor-themed tactical rosters + controlled late-floor density!
         // 1F (Lap 0) stays welcoming at 7 foes; 2F..B2 & Victory Laps escalate
         // cleanly into richer squads without turning rooms into unreadable spam.
-        let count = if self.tower.floor == 1 && self.tower.lap == 0 {
+        let base_count = if self.tower.floor == 1 && self.tower.lap == 0 {
             7
         } else {
             (6 + usize::from(self.tower.floor) * 3 + usize::from(self.tower.lap) * 4).min(28)
+        };
+        let count = if room.kind == RoomKind::EliteTrial {
+            (base_count + 3).min(30)
+        } else {
+            base_count
         };
         let pool: &[EnemyId] = match self.tower.floor {
             1 => &[
@@ -1685,10 +1832,15 @@ impl Sim {
                 EnemyId::Burrower,
             ],
         };
-        let elites = match self.tower.floor {
+        let base_elites = match self.tower.floor {
             0 | 1 => 0usize,
             2 => 1,
             _ => 2,
+        };
+        let elites = if room.kind == RoomKind::EliteTrial {
+            (base_elites + 2).min(count)
+        } else {
+            base_elites
         };
         let (sx_span, sy_span) = if self.tower.floor <= 1 {
             (180, 120)

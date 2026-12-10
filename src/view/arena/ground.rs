@@ -571,6 +571,9 @@ fn tower_floor_overlay(
                                 RoomKind::CombatCubicles => Color::rgba(116, 104, 172, 18),
                                 RoomKind::Secret => Color::rgba(166, 98, 255, 38),
                                 RoomKind::BossHall => Color::rgba(210, 56, 78, 32),
+                                RoomKind::EliteTrial => Color::rgba(246, 134, 52, 34),
+                                RoomKind::ServerRack => Color::rgba(54, 212, 242, 28),
+                                RoomKind::BreakLounge => Color::rgba(86, 222, 148, 30),
                             });
                         if let Some(tint) = room_tint {
                             p.fill(tile_rect, tint, Fixed::ZERO);

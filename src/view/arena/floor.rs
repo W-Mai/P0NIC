@@ -1085,11 +1085,11 @@ fn rasterize_textured_floor(
             let code = match rm.kind {
                 RoomKind::Atrium => 1u8,
                 RoomKind::Vault => 2u8,
-                RoomKind::CombatPantry => 3u8,
-                RoomKind::CombatMeeting => 4u8,
+                RoomKind::CombatPantry | RoomKind::BreakLounge => 3u8,
+                RoomKind::CombatMeeting | RoomKind::ServerRack => 4u8,
                 RoomKind::CombatCubicles => 5u8,
                 RoomKind::Secret => 6u8,
-                RoomKind::BossHall => 7u8,
+                RoomKind::BossHall | RoomKind::EliteTrial => 7u8,
             };
             let r_end = usize::from(rm.y0 + rm.h).min(TOWER_ROWS);
             let c_end = usize::from(rm.x0 + rm.w).min(TOWER_COLS);
@@ -1699,6 +1699,9 @@ fn tower_slab_palette(tower: &crate::sim::TowerState, ix: i32, iz: i32) -> (Colo
             RoomKind::Vault => (22, 16, -6),
             RoomKind::Secret => (14, -4, 22),
             RoomKind::BossHall => (22, -6, -4),
+            RoomKind::EliteTrial => (20, 8, -8),
+            RoomKind::ServerRack => (-4, 14, 22),
+            RoomKind::BreakLounge => (-4, 18, 10),
             RoomKind::Atrium => (4, 8, 12),
             _ => (0, 0, 0),
         })

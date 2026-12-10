@@ -120,6 +120,25 @@ pub fn paint_minimap(
                         Color::rgba(232, 64, 86, 225)
                     }
                 }
+                RoomKind::EliteTrial => {
+                    if rm.cleared {
+                        Color::rgba(72, 178, 138, 210)
+                    } else if tower.active_combat_room == Some(rm.id) {
+                        Color::rgba(255, 166, 62, 245)
+                    } else {
+                        Color::rgba(238, 126, 48, 225)
+                    }
+                }
+                RoomKind::ServerRack => {
+                    if rm.cleared {
+                        Color::rgba(72, 178, 138, 210)
+                    } else if tower.active_combat_room == Some(rm.id) {
+                        Color::rgba(242, 118, 72, 235)
+                    } else {
+                        Color::rgba(58, 198, 232, 215)
+                    }
+                }
+                RoomKind::BreakLounge => Color::rgba(92, 224, 152, 225),
                 RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles => {
                     if rm.cleared {
                         Color::rgba(72, 178, 138, 210)

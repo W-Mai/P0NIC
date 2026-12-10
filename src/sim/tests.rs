@@ -1266,9 +1266,70 @@ fn tower_floors_scale_progressively_with_zero_overlap_and_full_bfs_reachability(
                         "3F+ should include interior tactical glass cover (got {glass_total}) on layout={layout_id} floor={floor}"
                     );
                 }
+
+                // 5. Specialty room archetypes appear progressively on 2F+ / 3F+.
+                if floor >= 2 && lap == 0 {
+                    assert!(
+                        t.rooms[..n].iter().any(|r| r.kind == RoomKind::ServerRack),
+                        "2F+ must include a ServerRack room"
+                    );
+                    assert!(
+                        t.rooms[..n].iter().any(|r| r.kind == RoomKind::EliteTrial),
+                        "2F+ must include an EliteTrial room"
+                    );
+                }
+                if floor >= 3 && lap == 0 {
+                    assert!(
+                        t.rooms[..n].iter().any(|r| r.kind == RoomKind::BreakLounge),
+                        "3F+ must include a peaceful BreakLounge room"
+                    );
+                }
             }
         }
     }
+}
+
+#[test]
+fn tower_elite_trial_clear_spawns_free_high_tier_pedestal_and_break_lounge_is_peaceful() {
+    use super::tower::{RoomKind, RunMode};
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.enter_tower_floor(3, 0);
+    let n = usize::from(sim.tower.room_count);
+    let lounge = sim.tower.rooms[..n]
+        .iter()
+        .find(|r| r.kind == RoomKind::BreakLounge)
+        .expect("3F BreakLounge");
+    assert!(lounge.cleared, "BreakLounge starts peaceful/cleared");
+    let trial_idx = sim.tower.rooms[..n]
+        .iter()
+        .position(|r| r.kind == RoomKind::EliteTrial)
+        .expect("3F EliteTrial");
+    let (tx, ty) = sim.tower.rooms[trial_idx].center_world();
+    let peds_before = sim
+        .world_props
+        .pedestals
+        .iter()
+        .filter(|p| p.active && p.price == 0)
+        .count();
+    sim.player.x = tx;
+    sim.player.y = ty;
+    sim.update_tower(Fixed::from_ratio(1, 60));
+    assert_eq!(sim.tower.active_combat_room, Some(trial_idx as u8));
+    // Clear all waves in EliteTrial and confirm a free T3/T4 pedestal spawns!
+    sim.tower.rooms[trial_idx].combat_waves_left = 0;
+    sim.enemies.clear();
+    sim.update_tower(Fixed::from_ratio(1, 60));
+    assert!(sim.tower.rooms[trial_idx].cleared);
+    let peds_after = sim
+        .world_props
+        .pedestals
+        .iter()
+        .filter(|p| p.active && p.price == 0)
+        .count();
+    assert!(
+        peds_after > peds_before,
+        "clearing EliteTrial must spawn a guaranteed free T3/T4 3D pedestal"
+    );
 }
 
 #[test]

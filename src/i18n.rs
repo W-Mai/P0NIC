@@ -592,8 +592,8 @@ pub const FORK_DOUBLE_DESC: Phrase = Phrase::new("2 Boss -> 2x T4", "双Boss掉2
 pub const MAP_TITLE: Phrase = Phrase::new("Floor Blueprint", "楼层蓝图");
 pub const MAP_HINT: Phrase = Phrase::new("Tap or M to close", "点击或按 M 关闭");
 pub const MAP_LEGEND: Phrase = Phrase::new(
-    "Blue Atrium  Gold Vault  Violet Secret  Red Boss",
-    "蓝:中庭  金:宝库  紫:暗室  红:Boss厅",
+    "Blue Atrium  Gold Vault  Violet Secret  Red Boss  Orange Elite  Green Lounge",
+    "蓝:中庭  金:宝库  紫:暗室  红:Boss厅  橙:精英  绿:补给",
 );
 pub const CTX_PICK_FREE: Phrase = Phrase::new("Pick [G]", "拾取 [G]");
 pub const CTX_BUY: Phrase = Phrase::new("Buy [G]", "购买 [G]");
