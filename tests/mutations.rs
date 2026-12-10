@@ -470,4 +470,46 @@ fn three_piece_transformations_dress_the_hero_with_zero_allocs() {
     assert_eq!(reaper.head, Some(Accessory::ExecShades));
     assert_eq!(reaper.back, Some(Accessory::CapitalCape));
     assert!(reaper.orbit.contains(&Some(Accessory::KlineHalo)));
+
+    // Stacking ALL 5 sets simultaneously wears EVERY head, EVERY back, and ALL 5
+    // distinct orbiters without overwriting earlier sets, at stratified non-clashing heights!
+    let all_bits = TransformTag::ALL.iter().fold(0u8, |m, t| m | t.bit());
+    let before_all = ALLOCS.with(std::cell::Cell::get);
+    let stacked = mutations::look_for_hero_layered(
+        &[],
+        &[],
+        all_bits,
+        false,
+        Some(TransformTag::HardwareOps),
+    );
+    let after_all = ALLOCS.with(std::cell::Cell::get);
+    assert_eq!(
+        after_all, before_all,
+        "5-set layered look must not allocate"
+    );
+    assert_eq!(stacked.transformations, all_bits);
+    assert!(
+        stacked.set_heads.iter().all(Option::is_some),
+        "all 5 set heads must be worn simultaneously: {:?}",
+        stacked.set_heads
+    );
+    assert!(
+        stacked.set_backs.iter().all(Option::is_some),
+        "all 5 set backs must be worn simultaneously: {:?}",
+        stacked.set_backs
+    );
+    assert_eq!(stacked.orbit_count, 5);
+    assert!(stacked.orbit_ring.iter().all(Option::is_some));
+    assert_eq!(stacked.tint, Some(mutations::TINT_RED));
+    // Verify stratified head heights (ExecShades < AgiVisor < MechHelm < CatEars < Tangerine).
+    let h = |a: Accessory| a.mount_layered(all_bits).0;
+    assert!(h(Accessory::ExecShades) < h(Accessory::AgiVisor));
+    assert!(h(Accessory::AgiVisor) < h(Accessory::MechHelm));
+    assert!(h(Accessory::MechHelm) < h(Accessory::CatEars));
+    assert!(h(Accessory::CatEars) < h(Accessory::Tangerine));
+    // Verify stratified back heights (CyberTail < CapitalCape < MechPauldrons < NeuralWings < LotusHalo).
+    assert!(h(Accessory::CyberTail) < h(Accessory::CapitalCape));
+    assert!(h(Accessory::CapitalCape) < h(Accessory::MechPauldrons));
+    assert!(h(Accessory::MechPauldrons) < h(Accessory::NeuralWings));
+    assert!(h(Accessory::NeuralWings) < h(Accessory::LotusHalo));
 }

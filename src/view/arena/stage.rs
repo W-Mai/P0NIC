@@ -59,17 +59,21 @@ const MAX_VISIBLE_PROPS: usize = 24;
 const MAX_VISIBLE_PEDESTALS: usize = 8;
 /// Maximum simultaneous stage members (player + nearest enemies + the hero's parts).
 pub const CAP: usize = 128;
-/// The hero's own stage members: shadow, head, back, three orbiters, six aura
-/// cubes and four sparkles.
-pub const HERO_PARTS: usize = 16;
+/// The hero's own stage members: shadow, base head/back (non-set items),
+/// 5 layered set heads, 5 layered set backs, up to 5 orbiters, 6 aura cubes,
+/// and 4 pop sparkles (`28 <= 31`, fitting cleanly in `u32` stage & portrait masks).
+pub const HERO_PARTS: usize = 28;
 /// Actors the stage shows at once, leaving room for the hero's parts inside `CAP`.
 const ACTOR_CAP: usize = CAP - HERO_PARTS;
 
 const PART_SHADOW: u8 = 0;
 const PART_HEAD: u8 = 1;
 const PART_BACK: u8 = 2;
-const PART_ORBIT: u8 = 3;
-const ORBIT_SLOTS: u8 = 3;
+const PART_SET_HEAD: u8 = 3;
+const SET_SLOTS: u8 = 5;
+const PART_SET_BACK: u8 = PART_SET_HEAD + SET_SLOTS;
+const PART_ORBIT: u8 = PART_SET_BACK + SET_SLOTS;
+const ORBIT_SLOTS: u8 = 5;
 const PART_AURA: u8 = PART_ORBIT + ORBIT_SLOTS;
 const AURA_CUBES: u8 = 6;
 const PART_SPARK: u8 = PART_AURA + AURA_CUBES;
@@ -261,41 +265,69 @@ pub fn reconcile(
 }
 
 /// The hero's parts this frame, as a bitmask over the part slots.
+/// During `Cine::Transform { tag }`, all previously worn sets stay mounted from
+/// frame 0 while ONLY `tag`'s new modules fly in across Stages 1..3!
 fn wanted_parts(game: &Game) -> u32 {
     if !game.sim.player.alive {
         return 0;
     }
     let look = hero_look(game);
-    let xform_ms =
-        matches!(game.cine, crate::model::Cine::Transform { .. }).then_some(game.cine_ms);
+    let assembling = match game.cine {
+        crate::model::Cine::Transform { tag } => Some((tag, game.cine_ms)),
+        _ => None,
+    };
     // The stage only draws the shadow the ground view has let go of.
     let mut wanted = if ground_shadows_hero(game) {
         0
     } else {
         1u32 << PART_SHADOW
     };
-    if look.head.is_some() && xform_ms.is_none_or(|ms| ms >= crate::model::TRANSFORM_HEAD_START_MS)
-    {
-        wanted |= 1 << PART_HEAD;
+    if look.transformations == 0 {
+        if look.head.is_some() {
+            wanted |= 1 << PART_HEAD;
+        }
+        if look.back.is_some() {
+            wanted |= 1 << PART_BACK;
+        }
+    } else {
+        for tag in crate::data::TransformTag::ALL {
+            let idx = tag as usize;
+            let is_new = assembling.is_some_and(|(t, _)| t == tag);
+            let ms = assembling.map_or(u32::MAX, |(_, m)| m);
+            if look.set_heads[idx].is_some()
+                && (!is_new || ms >= crate::model::TRANSFORM_HEAD_START_MS)
+            {
+                wanted |= 1 << (PART_SET_HEAD + idx as u8);
+            }
+            if look.set_backs[idx].is_some()
+                && (!is_new || ms >= crate::model::TRANSFORM_BACK_START_MS)
+            {
+                wanted |= 1 << (PART_SET_BACK + idx as u8);
+            }
+        }
     }
-    if look.back.is_some() && xform_ms.is_none_or(|ms| ms >= crate::model::TRANSFORM_BACK_START_MS)
-    {
-        wanted |= 1 << PART_BACK;
-    }
-    if xform_ms.is_none_or(|ms| ms >= crate::model::TRANSFORM_ORBIT_START_MS) {
-        for index in 0..ORBIT_SLOTS {
-            if look.orbit[usize::from(index)].is_some() {
+    for index in 0..ORBIT_SLOTS {
+        let i = usize::from(index);
+        if look.orbit_ring[i].is_some() {
+            let is_new = assembling.is_some_and(|(t, _)| look.orbit_tags[i] == Some(t));
+            let ms = assembling.map_or(u32::MAX, |(_, m)| m);
+            if !is_new || ms >= crate::model::TRANSFORM_ORBIT_START_MS {
                 wanted |= 1 << (PART_ORBIT + index);
             }
         }
-        if look.aura.is_some() {
-            for index in 0..AURA_CUBES {
+    }
+    for index in 0..AURA_CUBES {
+        let i = usize::from(index);
+        if look.aura_cubes[i].is_some() {
+            let is_new = assembling.is_some_and(|(t, _)| look.aura_tags[i] == Some(t));
+            let ms = assembling.map_or(u32::MAX, |(_, m)| m);
+            if !is_new || ms >= crate::model::TRANSFORM_ORBIT_START_MS {
                 wanted |= 1 << (PART_AURA + index);
             }
         }
     }
     if pop(game.clock_ms, game.sim.items.len() as u32) > Fixed::ZERO
-        || xform_ms.is_some_and(|ms| transform_beat_pop(ms) > Fixed::ZERO)
+        || assembling.is_some_and(|(_, ms)| transform_beat_pop(ms) > Fixed::ZERO)
     {
         for index in 0..SPARKS {
             wanted |= 1 << (PART_SPARK + index);
@@ -812,8 +844,9 @@ struct HeroFrame {
     /// The morph pop, for the sparkles.
     pop: Fixed,
     flash: Fixed,
-    /// Active `Cine::Transform` elapsed milliseconds (drives piece-by-piece assembly).
+    /// Active `Cine::Transform` elapsed milliseconds & target set (drives additive piece-by-piece assembly).
     transform_ms: Option<u32>,
+    transform_tag: Option<crate::data::TransformTag>,
 }
 
 impl HeroFrame {
@@ -824,13 +857,24 @@ impl HeroFrame {
         let mut pop = pop(game.clock_ms, game.sim.items.len() as u32);
         let mut flash = fixed(player.hurt_flash);
         let mut facing = player.facing;
-        let transform_ms =
-            matches!(game.cine, crate::model::Cine::Transform { .. }).then_some(game.cine_ms);
-        if let Some(ms) = transform_ms {
-            // Delay the body's scale & colour transformation until Piece 2 (Back Chassis) locks on!
+        let (transform_tag, transform_ms) = match game.cine {
+            crate::model::Cine::Transform { tag } => (Some(tag), Some(game.cine_ms)),
+            _ => (None, None),
+        };
+        if let (Some(tag), Some(ms)) = (transform_tag, transform_ms) {
+            // Preserve previously worn sets' scale & tint until the NEW set's
+            // Back Chassis locks on at `TRANSFORM_BACK_LOCK_MS`!
             if ms < crate::model::TRANSFORM_BACK_LOCK_MS {
-                look.tint = None;
-                look.scale = Fixed::ONE;
+                let prev_xforms = look.transformations & !tag.bit();
+                let prev_look = mutations::look_for_hero_layered(
+                    &game.sim.items,
+                    &game.sim.weapons,
+                    prev_xforms,
+                    game.sim.tainted,
+                    None,
+                );
+                look.tint = prev_look.tint;
+                look.scale = prev_look.scale;
             }
             let beat_pop = transform_beat_pop(ms);
             pop = pop.max(beat_pop);
@@ -874,6 +918,7 @@ impl HeroFrame {
             pop,
             flash: flash.clamp(Fixed::ZERO, Fixed::ONE),
             transform_ms,
+            transform_tag,
         }
     }
 }
@@ -934,21 +979,33 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             },
             look.scale * hero.radius / SHADOW_RADIUS * (Fixed::ONE - lift),
         )
-    } else if slot == PART_HEAD || slot == PART_BACK {
-        let Some(part) = (if slot == PART_HEAD {
-            look.head
+    } else if slot == PART_HEAD || slot == PART_BACK || (PART_SET_HEAD..PART_ORBIT).contains(&slot)
+    {
+        let (is_head, set_idx, part) = if slot == PART_HEAD {
+            (true, None, look.head)
+        } else if slot == PART_BACK {
+            (false, None, look.back)
+        } else if slot < PART_SET_BACK {
+            let ti = usize::from(slot - PART_SET_HEAD);
+            (true, Some(ti), look.set_heads[ti])
         } else {
-            look.back
-        }) else {
+            let ti = usize::from(slot - PART_SET_BACK);
+            (false, Some(ti), look.set_backs[ti])
+        };
+        let Some(part) = part else {
             return retired_part_visual(slot);
         };
-        let (up, out) = part.mount();
+        let (up, out) = part.mount_layered(look.transformations);
         let mut px = x + fwd_x * out * look.scale;
         let mut py = motion.bob + height * up;
         let mut pz = z + fwd_z * out * look.scale;
         let mut pyaw = yaw;
-        if let Some(ms) = frame.transform_ms {
-            if slot == PART_HEAD {
+        let animate_this = frame.transform_ms.is_some()
+            && frame
+                .transform_tag
+                .is_some_and(|t| set_idx == Some(t as usize));
+        if animate_this && let Some(ms) = frame.transform_ms {
+            if is_head {
                 let e = ease_out_cubic(segment_progress(
                     ms,
                     crate::model::TRANSFORM_HEAD_START_MS,
@@ -1002,14 +1059,18 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             look.scale,
         )
     } else if slot < PART_AURA {
-        let index = slot - PART_ORBIT;
-        let Some(part) = look.orbit.get(usize::from(index)).copied().flatten() else {
+        let index = usize::from(slot - PART_ORBIT);
+        let Some(part) = look.orbit_ring.get(index).copied().flatten() else {
             return retired_part_visual(slot);
         };
-        let mut phase = Fixed::from_int(i32::from(index) * 120) + spin;
+        let step_deg = 360 / i32::from(look.orbit_count.max(1));
+        let mut phase = Fixed::from_int(index as i32 * step_deg) + spin;
         let mut ring = radius + Fixed::from_int(14);
         let mut lift = Fixed::ZERO;
-        if let Some(ms) = frame.transform_ms {
+        let animate_this = frame.transform_ms.is_some()
+            && frame.transform_tag.is_some()
+            && look.orbit_tags[index] == frame.transform_tag;
+        if animate_this && let Some(ms) = frame.transform_ms {
             let e = ease_out_cubic(segment_progress(
                 ms,
                 crate::model::TRANSFORM_ORBIT_START_MS,
@@ -1043,14 +1104,17 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             look.scale,
         )
     } else if slot < PART_SPARK {
-        let index = slot - PART_AURA;
-        let Some(aura) = look.aura else {
+        let index = usize::from(slot - PART_AURA);
+        let Some(aura) = look.aura_cubes[index] else {
             return retired_part_visual(slot);
         };
-        let phase = Fixed::from_int(i32::from(index) * 60) - spin;
+        let phase = Fixed::from_int(index as i32 * 60) - spin;
         let (s, c) = (Fixed::sin_deg(phase), Fixed::cos_deg(phase));
         let mut ring = radius + Fixed::from_int(8);
-        if let Some(ms) = frame.transform_ms {
+        let animate_this = frame.transform_ms.is_some()
+            && frame.transform_tag.is_some()
+            && look.aura_tags[index] == frame.transform_tag;
+        if animate_this && let Some(ms) = frame.transform_ms {
             let e = ease_out_cubic(segment_progress(
                 ms,
                 crate::model::TRANSFORM_ORBIT_START_MS,
@@ -1315,13 +1379,24 @@ fn hero_slot(character: CharacterId) -> usize {
 
 /// The hero's look, folded once per frame and shared by every part that reads it.
 fn hero_look(game: &Game) -> Look {
-    const IDLE: (u64, u32, u32, u8, bool, Look) = (
-        u64::MAX,
-        0,
-        0,
-        0,
-        false,
-        Look {
+    #[derive(Clone, Copy)]
+    struct LookCache {
+        clock: u64,
+        items: u32,
+        weapons: u32,
+        xforms: u8,
+        tainted: bool,
+        latest: Option<crate::data::TransformTag>,
+        look: Look,
+    }
+    const IDLE: LookCache = LookCache {
+        clock: u64::MAX,
+        items: 0,
+        weapons: 0,
+        xforms: 0,
+        tainted: false,
+        latest: None,
+        look: Look {
             scale: Fixed::ONE,
             tint: None,
             gait: Gait::Walk,
@@ -1329,37 +1404,57 @@ fn hero_look(game: &Game) -> Look {
             back: None,
             orbit: [None; 3],
             aura: None,
+            transformations: 0,
+            set_heads: [None; 5],
+            set_backs: [None; 5],
+            orbit_ring: [None; 5],
+            orbit_tags: [None; 5],
+            orbit_count: 3,
+            aura_cubes: [None; 6],
+            aura_tags: [None; 6],
         },
-    );
+    };
     thread_local! {
-        static CACHED: Cell<(u64, u32, u32, u8, bool, Look)> = const { Cell::new(IDLE) };
+        static CACHED: Cell<LookCache> = const { Cell::new(IDLE) };
     }
     CACHED.with(|slot| {
-        let (clock, items, weapons, xforms, tainted, look) = slot.get();
+        let cached = slot.get();
+        let visible_xforms = game.sim.transformations & !game.pending_transform_queue;
+        let now_latest = match game.cine {
+            crate::model::Cine::Transform { tag } => Some(tag),
+            _ => game.latest_transform,
+        };
         let (now_items, now_weapons, now_xforms, now_tainted) = (
             game.sim.items.len() as u32,
             game.sim.weapons.len() as u32,
-            game.sim.transformations,
+            visible_xforms,
             game.sim.tainted,
         );
-        if clock == game.clock_ms
-            && items == now_items
-            && weapons == now_weapons
-            && xforms == now_xforms
-            && tainted == now_tainted
+        if cached.clock == game.clock_ms
+            && cached.items == now_items
+            && cached.weapons == now_weapons
+            && cached.xforms == now_xforms
+            && cached.tainted == now_tainted
+            && cached.latest == now_latest
         {
-            return look;
+            return cached.look;
         }
-        let look =
-            mutations::look_for_hero(&game.sim.items, &game.sim.weapons, now_xforms, now_tainted);
-        slot.set((
-            game.clock_ms,
-            now_items,
-            now_weapons,
+        let look = mutations::look_for_hero_layered(
+            &game.sim.items,
+            &game.sim.weapons,
             now_xforms,
             now_tainted,
+            now_latest,
+        );
+        slot.set(LookCache {
+            clock: game.clock_ms,
+            items: now_items,
+            weapons: now_weapons,
+            xforms: now_xforms,
+            tainted: now_tainted,
+            latest: now_latest,
             look,
-        ));
+        });
         look
     })
 }
@@ -1750,19 +1845,31 @@ pub fn reconcile_portrait(
 fn portrait_parts(game: &Game) -> u32 {
     let look = hero_look(game);
     let mut wanted = 1u32 << PORTRAIT_BODY | 1 << (1 + PART_SHADOW);
-    if look.head.is_some() {
-        wanted |= 1 << (1 + PART_HEAD);
-    }
-    if look.back.is_some() {
-        wanted |= 1 << (1 + PART_BACK);
+    if look.transformations == 0 {
+        if look.head.is_some() {
+            wanted |= 1 << (1 + PART_HEAD);
+        }
+        if look.back.is_some() {
+            wanted |= 1 << (1 + PART_BACK);
+        }
+    } else {
+        for idx in 0..SET_SLOTS {
+            let i = usize::from(idx);
+            if look.set_heads[i].is_some() {
+                wanted |= 1 << (1 + PART_SET_HEAD + idx);
+            }
+            if look.set_backs[i].is_some() {
+                wanted |= 1 << (1 + PART_SET_BACK + idx);
+            }
+        }
     }
     for index in 0..ORBIT_SLOTS {
-        if look.orbit[usize::from(index)].is_some() {
+        if look.orbit_ring[usize::from(index)].is_some() {
             wanted |= 1 << (1 + PART_ORBIT + index);
         }
     }
-    if look.aura.is_some() {
-        for index in 0..AURA_CUBES {
+    for index in 0..AURA_CUBES {
+        if look.aura_cubes[usize::from(index)].is_some() {
             wanted |= 1 << (1 + PART_AURA + index);
         }
     }
@@ -1799,6 +1906,7 @@ fn portrait_frame(game: &Game) -> HeroFrame {
         pop: Fixed::ZERO,
         flash: Fixed::ZERO,
         transform_ms: None,
+        transform_tag: None,
     }
 }
 

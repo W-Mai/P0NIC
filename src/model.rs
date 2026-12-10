@@ -593,8 +593,11 @@ pub struct Game {
     pub transform_banner_tag: Option<TransformTag>,
     #[observe]
     pub transform_banner_ms: u64,
-    /// Transformation completed while in Shop/LevelUp waiting to play on Arena entry.
-    pending_transform_cine: Option<TransformTag>,
+    /// Bitmask of newly unlocked 3-piece transformations waiting to play their
+    /// assembly cinematic on Arena entry (never drops a 2nd simultaneous unlock!).
+    pub(crate) pending_transform_queue: u8,
+    /// Most recently unlocked 3-piece transformation (drives multi-set chassis tint).
+    pub(crate) latest_transform: Option<TransformTag>,
     /// Highest assembly beat fired (`0..=3`) during active `Cine::Transform`.
     transform_cine_stage: u8,
     /// Clean Architecture flawless Boss reward banner timestamp, bonus item & debt refactored.
@@ -778,7 +781,8 @@ impl Game {
             selected_fork: 0,
             transform_banner_tag: None,
             transform_banner_ms: 0,
-            pending_transform_cine: None,
+            pending_transform_queue: 0,
+            latest_transform: None,
             transform_cine_stage: 0,
             clean_arch_banner_ms: 0,
             clean_arch_reward_item: None,
@@ -917,8 +921,13 @@ impl Game {
             }
             if matches!(self.cine, Cine::None | Cine::StoryBeat { .. })
                 && self.sim.phase == Phase::Arena
-                && let Some(tag) = self.pending_transform_cine.take()
+                && self.pending_transform_queue != 0
+                && let Some(tag) = TransformTag::ALL
+                    .into_iter()
+                    .find(|t| (self.pending_transform_queue & t.bit()) != 0)
             {
+                self.pending_transform_queue &= !tag.bit();
+                self.latest_transform = Some(tag);
                 if self.save.read(|s| s.transform_cine) {
                     self.start_cine(Cine::Transform { tag }, TRANSFORM_CINE_MS);
                 } else {
@@ -2360,7 +2369,8 @@ impl Game {
         self.full_map_open = false;
         self.transform_banner_tag = None;
         self.transform_banner_ms = 0;
-        self.pending_transform_cine = None;
+        self.pending_transform_queue = 0;
+        self.latest_transform = None;
         self.transform_cine_stage = 0;
         self.clean_arch_banner_ms = 0;
         self.clean_arch_reward_item = None;
@@ -3647,31 +3657,36 @@ impl Game {
         let newly = now_xforms & !prev_xforms;
         if newly != 0 {
             let cine_enabled = self.save.read(|s| s.transform_cine);
+            let mut started_now = false;
             for tag in TransformTag::ALL {
                 if (newly & tag.bit()) != 0 {
                     if cine_enabled
                         && self.screen == Screen::Arena
                         && self.autoplay != Autoplay::All
                     {
-                        if self.sim.phase == Phase::Arena
+                        if !started_now
+                            && self.sim.phase == Phase::Arena
                             && matches!(
                                 self.cine,
                                 Cine::None | Cine::StoryBeat { .. } | Cine::PhaseBeat { .. }
                             )
                         {
+                            self.latest_transform = Some(tag);
                             self.start_cine(Cine::Transform { tag }, TRANSFORM_CINE_MS);
                             self.sim.cinematic = self.blocks_sim_cine();
                             self.sync_cine_camera();
+                            started_now = true;
                         } else {
-                            // Completed inside Shop/LevelUp or during BossIntro: queue for next Arena frame!
-                            self.pending_transform_cine = Some(tag);
+                            // Completed inside Shop/LevelUp or simultaneously with another set:
+                            // enqueue in the 5-bit mask so EVERY set gets its additive assembly!
+                            self.pending_transform_queue |= tag.bit();
                         }
                     } else {
+                        self.latest_transform = Some(tag);
                         self.transform_banner_tag = Some(tag);
                         self.transform_banner_ms = self.clock_ms;
                         self.cues.push_front(crate::audio::LEVEL_UP);
                     }
-                    break;
                 }
             }
         }

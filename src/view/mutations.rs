@@ -159,6 +159,18 @@ impl Accessory {
     /// and how far it stands off the hero's centre along the facing in world
     /// units (negative is behind).
     pub const fn mount(self) -> (Fixed, Fixed) {
+        self.mount_layered(0)
+    }
+
+    /// Layered mount coordinates `(height_fraction, forward_offset)` that cleanly
+    /// stratify all 5 3-piece transformation sets so wearing 2..5 sets simultaneously
+    /// stacks every headgear and back module without visual clashes or buried voxels.
+    pub const fn mount_layered(self, worn_sets: u8) -> (Fixed, Fixed) {
+        use crate::data::TransformTag;
+        let has_mech = (worn_sets & TransformTag::HardwareOps.bit()) != 0;
+        let has_cat = (worn_sets & TransformTag::MemeCat.bit()) != 0;
+        let has_reaper = (worn_sets & TransformTag::CapitalDebt.bit()) != 0;
+        let multi = worn_sets.count_ones() >= 2;
         match self {
             Accessory::Horns => (Fixed::from_ratio(86, 100), Fixed::ZERO),
             Accessory::Halo => (Fixed::from_ratio(108, 100), Fixed::ZERO),
@@ -166,20 +178,78 @@ impl Accessory {
             Accessory::Bald => (Fixed::from_ratio(92, 100), Fixed::ZERO),
             Accessory::ScreenFace => (Fixed::from_ratio(62, 100), Fixed::from_int(9)),
             Accessory::Fangs => (Fixed::from_ratio(40, 100), Fixed::from_int(10)),
-            Accessory::CatEars => (Fixed::from_ratio(84, 100), Fixed::ZERO),
-            Accessory::AgiVisor => (Fixed::from_ratio(66, 100), Fixed::from_int(7)),
-            Accessory::Tangerine => (Fixed::from_ratio(96, 100), Fixed::ZERO),
+            // Head zone stratified bottom-to-top when stacked:
+            // ExecShades (0.58) < AgiVisor (0.71) < MechHelm (0.82) < CatEars (0.94) < Tangerine (1.07).
+            Accessory::ExecShades => {
+                if multi {
+                    (Fixed::from_ratio(58, 100), Fixed::from_int(9))
+                } else {
+                    (Fixed::from_ratio(62, 100), Fixed::from_int(9))
+                }
+            }
+            Accessory::AgiVisor => {
+                if has_reaper {
+                    (Fixed::from_ratio(71, 100), Fixed::from_int(8))
+                } else {
+                    (Fixed::from_ratio(66, 100), Fixed::from_int(7))
+                }
+            }
             Accessory::MechHelm => (Fixed::from_ratio(82, 100), Fixed::from_int(2)),
-            Accessory::ExecShades => (Fixed::from_ratio(62, 100), Fixed::from_int(9)),
+            Accessory::CatEars => {
+                if has_mech {
+                    (Fixed::from_ratio(94, 100), Fixed::from_int(-1))
+                } else {
+                    (Fixed::from_ratio(84, 100), Fixed::ZERO)
+                }
+            }
+            Accessory::Tangerine => {
+                if has_mech || has_cat {
+                    (Fixed::from_ratio(107, 100), Fixed::ZERO)
+                } else {
+                    (Fixed::from_ratio(96, 100), Fixed::ZERO)
+                }
+            }
+            // Back zone stratified bottom-to-top when stacked:
+            // CyberTail (0.24) < CapitalCape (0.42) < MechPauldrons (0.50) < NeuralWings (0.58) < LotusHalo (0.82).
             Accessory::FeatherWings
             | Accessory::Keyboard
             | Accessory::Database
-            | Accessory::ShieldPlates
-            | Accessory::NeuralWings => (Fixed::from_ratio(48, 100), Fixed::from_int(-10)),
-            Accessory::CyberTail => (Fixed::from_ratio(28, 100), Fixed::from_int(-10)),
-            Accessory::LotusHalo => (Fixed::from_ratio(52, 100), Fixed::from_int(-9)),
-            Accessory::MechPauldrons => (Fixed::from_ratio(48, 100), Fixed::from_int(-9)),
-            Accessory::CapitalCape => (Fixed::from_ratio(46, 100), Fixed::from_int(-10)),
+            | Accessory::ShieldPlates => (Fixed::from_ratio(48, 100), Fixed::from_int(-10)),
+            Accessory::CyberTail => {
+                if multi {
+                    (Fixed::from_ratio(24, 100), Fixed::from_int(-12))
+                } else {
+                    (Fixed::from_ratio(28, 100), Fixed::from_int(-10))
+                }
+            }
+            Accessory::CapitalCape => {
+                if multi {
+                    (Fixed::from_ratio(42, 100), Fixed::from_int(-13))
+                } else {
+                    (Fixed::from_ratio(46, 100), Fixed::from_int(-10))
+                }
+            }
+            Accessory::MechPauldrons => {
+                if multi {
+                    (Fixed::from_ratio(50, 100), Fixed::from_int(-5))
+                } else {
+                    (Fixed::from_ratio(48, 100), Fixed::from_int(-9))
+                }
+            }
+            Accessory::NeuralWings => {
+                if multi {
+                    (Fixed::from_ratio(58, 100), Fixed::from_int(-12))
+                } else {
+                    (Fixed::from_ratio(48, 100), Fixed::from_int(-10))
+                }
+            }
+            Accessory::LotusHalo => {
+                if multi {
+                    (Fixed::from_ratio(82, 100), Fixed::from_int(-11))
+                } else {
+                    (Fixed::from_ratio(52, 100), Fixed::from_int(-9))
+                }
+            }
             Accessory::Flies
             | Accessory::Magnet
             | Accessory::Coins
@@ -209,7 +279,7 @@ pub enum Aura {
     Hex,
 }
 
-/// Everything the run's inventory does to the hero.
+/// Everything the run's inventory & stacked 3-piece sets do to the hero.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     /// Body scale, `SCALE_MIN..=SCALE_MAX`.
@@ -217,10 +287,30 @@ pub struct Look {
     /// Palette tint, or `None` for the hero's own colours.
     pub tint: Option<[u8; 3]>,
     pub gait: Gait,
+    /// Primary head slot (regular items, or primary active transformation for legacy readers).
     pub head: Option<Accessory>,
+    /// Primary back slot (regular items, or primary active transformation for legacy readers).
     pub back: Option<Accessory>,
+    /// Legacy 3-slot orbiter view (kept populated for item mutations & single-set tests).
     pub orbit: [Option<Accessory>; 3],
+    /// Primary aura element.
     pub aura: Option<Aura>,
+    /// Bitmask of visibly worn 3-piece transformations (`TransformTag::bit()`).
+    pub transformations: u8,
+    /// Layered per-set headgear (all active sets wear simultaneously!).
+    pub set_heads: [Option<Accessory>; 5],
+    /// Layered per-set back chassis (all active sets wear simultaneously!).
+    pub set_backs: [Option<Accessory>; 5],
+    /// Full orbital ring (3 for items/single-set, up to 5 when stacking 2..5 sets).
+    pub orbit_ring: [Option<Accessory>; 5],
+    /// Which transformation owns each `orbit_ring` entry (for additive assembly animation).
+    pub orbit_tags: [Option<crate::data::TransformTag>; 5],
+    /// Active evenly-spaced orbiter count (`3..=5`).
+    pub orbit_count: u8,
+    /// Per-cube floor aura elements (cycles smoothly across all worn sets' palettes).
+    pub aura_cubes: [Option<Aura>; 6],
+    /// Which transformation owns each floor aura cube (for additive assembly animation).
+    pub aura_tags: [Option<crate::data::TransformTag>; 6],
 }
 
 impl Default for Look {
@@ -233,6 +323,14 @@ impl Default for Look {
             back: None,
             orbit: [None; 3],
             aura: None,
+            transformations: 0,
+            set_heads: [None; 5],
+            set_backs: [None; 5],
+            orbit_ring: [None; 5],
+            orbit_tags: [None; 5],
+            orbit_count: 3,
+            aura_cubes: [None; 6],
+            aura_tags: [None; 6],
         }
     }
 }
@@ -273,6 +371,21 @@ pub fn look_for_hero(
     transformations: u8,
     tainted: bool,
 ) -> Look {
+    look_for_hero_layered(items, weapons, transformations, tainted, None)
+}
+
+/// Full multi-set layered hero look: every unlocked 3-piece set wears its own
+/// head, back, orbiter, and aura simultaneously instead of overwriting earlier sets.
+/// `latest_tag` lets the most recently unlocked set claim the hero's chassis tint.
+pub fn look_for_hero_layered(
+    items: &[ItemInst],
+    weapons: &[WeaponInst],
+    transformations: u8,
+    tainted: bool,
+    latest_tag: Option<crate::data::TransformTag>,
+) -> Look {
+    use crate::data::TransformTag;
+
     let mut stack = Stack::default();
     for item in items {
         stack.add(item_parts(item), item.def.def().rarity);
@@ -280,34 +393,86 @@ pub fn look_for_hero(
     for weapon in weapons {
         stack.add(weapon_parts(weapon.def), WEAPON_RARITY);
     }
-    let mut primary_xform_orbit = None;
+
+    let mut set_heads = [None; 5];
+    let mut set_backs = [None; 5];
+    let mut active_tags = [None; 5];
+    let mut active_n = 0usize;
+
     if transformations != 0 {
-        for tag in crate::data::TransformTag::ALL {
+        for tag in TransformTag::ALL {
             if (transformations & tag.bit()) != 0 {
                 let parts = transformation_parts(tag);
-                if primary_xform_orbit.is_none() {
-                    primary_xform_orbit = parts.orbit;
-                }
+                let idx = tag as usize;
+                set_heads[idx] = parts.head;
+                set_backs[idx] = parts.back;
+                active_tags[active_n] = Some(tag);
+                active_n += 1;
                 stack.add(parts, TRANSFORMATION_RARITY);
             }
         }
     }
+
     let mut look = stack.finish();
-    // Fill any remaining empty orbiters with the transformation's signature
-    // drone/orb so an evolved hero always projects a complete 3-point halo ring.
-    if let Some(orb) = primary_xform_orbit {
-        for slot in &mut look.orbit {
-            if slot.is_none() {
-                *slot = Some(orb);
+    look.transformations = transformations;
+    look.set_heads = set_heads;
+    look.set_backs = set_backs;
+
+    if active_n > 0 {
+        // When wearing multiple sets, let the most recently unlocked set drive
+        // the hero's body tint (while every set keeps its own 3D parts!).
+        if let Some(latest) = latest_tag
+            && (transformations & latest.bit()) != 0
+        {
+            let lp = transformation_parts(latest);
+            if let Some(tint) = lp.tint {
+                look.tint = Some(tint);
             }
         }
+
+        // Build balanced orbital ring representing EVERY worn transformation:
+        // 1 set -> 3x [A, A, A] (120 deg); 2 sets -> 4x [A, B, A, B] (90 deg);
+        // 3..=5 sets -> N distinct orbiters evenly spaced around 360 deg!
+        let ring_n = match active_n {
+            1 => 3,
+            2 => 4,
+            n => n.min(5),
+        };
+        look.orbit_count = ring_n as u8;
+        for slot in 0..ring_n {
+            let tag = active_tags[slot % active_n].expect("active tag");
+            let orb = transformation_parts(tag).orbit;
+            look.orbit_ring[slot] = orb;
+            look.orbit_tags[slot] = Some(tag);
+        }
+        // Keep legacy 3-slot `orbit` filled cleanly too.
+        for slot in 0..3 {
+            look.orbit[slot] = look.orbit_ring[slot];
+        }
+
+        // Cycle the 6 floor aura cubes smoothly across ALL worn sets' palettes.
+        for cube in 0..6 {
+            let tag = active_tags[cube % active_n].expect("active tag");
+            look.aura_cubes[cube] = transformation_parts(tag).aura;
+            look.aura_tags[cube] = Some(tag);
+        }
+    } else {
+        look.orbit_count = 3;
+        for slot in 0..3 {
+            look.orbit_ring[slot] = look.orbit[slot];
+        }
+        for cube in 0..6 {
+            look.aura_cubes[cube] = look.aura;
+        }
     }
+
     if tainted {
         if look.tint.is_none() {
             look.tint = Some(TINT_HEX);
         }
         if look.aura.is_none() {
             look.aura = Some(Aura::Hex);
+            look.aura_cubes.fill(Some(Aura::Hex));
         }
     }
     look
@@ -650,6 +815,14 @@ impl Stack {
             back: self.back.map(|(part, _)| part),
             orbit: self.orbit.map(|slot| slot.map(|(part, _)| part)),
             aura: self.aura.map(|(aura, _)| aura),
+            transformations: 0,
+            set_heads: [None; 5],
+            set_backs: [None; 5],
+            orbit_ring: [None; 5],
+            orbit_tags: [None; 5],
+            orbit_count: 3,
+            aura_cubes: [None; 6],
+            aura_tags: [None; 6],
         }
     }
 }
