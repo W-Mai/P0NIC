@@ -1477,6 +1477,24 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
             Surface { skin: Skin::Slot, accent: ColorToken::Primary },
             IgnoreHitTest,
         ] {
+            // Top 2px cyber LED strip matching the Shop/Pause PCB module aesthetic.
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::px(2),
+                bg_color: ${
+                    let s = game.ring_slots()[slot];
+                    if s.locked {
+                        ColorToken::Error
+                    } else if s.pulsed {
+                        theme::COIN
+                    } else {
+                        ring_slot_accent(s)
+                    }
+                }
+            ) [IgnoreHitTest]
             View (
                 position: Position::Absolute,
                 top: 0,

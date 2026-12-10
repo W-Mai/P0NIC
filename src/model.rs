@@ -1641,7 +1641,7 @@ impl Game {
                             true
                         }
                         UiAction::TabPrev => {
-                            if self.focus_index >= ring_base {
+                            if self.focus_index >= ring_base || self.selected_ring_slot.is_some() {
                                 self.move_ring_slot(-1);
                                 if let Some(s) = self.selected_ring_slot {
                                     self.focus_index = ring_base + s;
@@ -1653,7 +1653,7 @@ impl Game {
                             true
                         }
                         UiAction::TabNext => {
-                            if self.focus_index >= ring_base {
+                            if self.focus_index >= ring_base || self.selected_ring_slot.is_some() {
                                 self.move_ring_slot(1);
                                 if let Some(s) = self.selected_ring_slot {
                                     self.focus_index = ring_base + s;
@@ -2120,7 +2120,9 @@ impl Game {
                 true
             }
             UiAction::TabPrev => {
-                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index)
+                    || self.selected_ring_slot.is_some()
+                {
                     self.move_ring_slot(-1);
                     if let Some(s) = self.selected_ring_slot {
                         self.focus_index = RING_FOCUS_BASE + s;
@@ -2132,7 +2134,9 @@ impl Game {
                 true
             }
             UiAction::TabNext => {
-                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index)
+                    || self.selected_ring_slot.is_some()
+                {
                     self.move_ring_slot(1);
                     if let Some(s) = self.selected_ring_slot {
                         self.focus_index = RING_FOCUS_BASE + s;
@@ -2598,6 +2602,7 @@ impl Game {
                 self.ring_swap_armed = false;
                 if self.sim.swap_ring_slots(prev, slot) {
                     self.selected_ring_slot = Some(slot as u8);
+                    self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot as u8;
                     self.cues.push(crate::audio::UI_MOVE);
                     self.refresh();
                     return;
@@ -2606,6 +2611,7 @@ impl Game {
         }
         self.ring_swap_armed = false;
         self.selected_ring_slot = Some(slot as u8);
+        self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot as u8;
         self.cues.push(crate::audio::UI_MOVE);
     }
 

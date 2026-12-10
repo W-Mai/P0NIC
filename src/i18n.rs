@@ -526,8 +526,8 @@ pub const CLEARANCE_BOX: Phrase = Phrase::new("Blind Box", "清仓盲盒");
 pub const ITEM_MODE_DEBT: Phrase = Phrase::new("Melt -Debt", "拆解消债");
 pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
 pub const RING_SWAP_HINT: Phrase = Phrase::new(
-    "Select slot to inspect/move",
-    "点击槽位检视 · 按钮移位/换位",
+    "Click slot · < / > or Q/E slide · Empty moves",
+    "点击检视 · 点 < / > 或 Q/E 移位 · 点空槽直移",
 );
 pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
 pub const RING_ACTIVE_COMBOS: Phrase = Phrase::new("Live Links", "生效联动");
