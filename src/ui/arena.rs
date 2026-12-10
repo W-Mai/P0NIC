@@ -637,7 +637,9 @@ fn run_state(game: model!(Game)) -> Entity {
                                     6 => "404".to_string(),
                                     f => format!("{f}F"),
                                 };
-                                if game.hud().tower_lap > 0 {
+                                if game.hud().daily_run {
+                                    format!("{}·{fl}", i18n::DAILY_HUD_BADGE.get())
+                                } else if game.hud().tower_lap > 0 {
                                     format!("L{}·{fl}", game.hud().tower_lap)
                                 } else {
                                     fl

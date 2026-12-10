@@ -158,6 +158,8 @@ pub struct MetaUi {
     pub achievements: bool,
     /// `true` for the dedicated Career & Records modal (overrides codex/achievements).
     pub records: bool,
+    /// Career & Records active sub-tab: `0` Hero Dossier, `1` Recent 10 Runs.
+    pub records_tab: u8,
     pub tab: u8,
     /// Page index at each layout's page size; the two layouts show different
     /// counts per page, so one index cannot serve both.
@@ -179,6 +181,7 @@ impl MetaUi {
         self.open = true;
         self.achievements = achievements;
         self.records = false;
+        self.records_tab = 0;
         self.tab = 0;
         self.page = 0;
         self.page_compact = 0;
@@ -193,6 +196,7 @@ impl MetaUi {
         self.open = true;
         self.achievements = false;
         self.records = true;
+        self.records_tab = 0;
         self.tab = 0;
         self.page = 0;
         self.page_compact = 0;
@@ -225,6 +229,13 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
                 meta_ui().update(|s| {
                     s.open = false;
                     s.records = false;
+                });
+                game.cues.push(crate::audio::UI_MOVE);
+                true
+            }
+            UiAction::TabPrev | UiAction::TabNext | UiAction::Nav(NavDir::Up | NavDir::Down) => {
+                meta_ui().update(|s| {
+                    s.records_tab = if s.records_tab == 0 { 1 } else { 0 };
                 });
                 game.cues.push(crate::audio::UI_MOVE);
                 true

@@ -13,6 +13,100 @@ const WEAPON_WORDS: usize = WeaponId::COUNT.div_ceil(64);
 const CHAR_WORDS: usize = CharacterId::COUNT.div_ceil(64);
 const ACH_WORDS: usize = ACH_COUNT.div_ceil(64);
 
+/// Maximum number of recent runs preserved in `MetaState::history`.
+pub const HISTORY_CAP: usize = 10;
+pub const HIST_FLAG_TOWER: u8 = 1 << 0;
+pub const HIST_FLAG_TAINTED: u8 = 1 << 1;
+pub const HIST_FLAG_DAILY: u8 = 1 << 2;
+pub const HIST_FLAG_VICTORY: u8 = 1 << 3;
+
+/// Compact zero-heap record of one finished run (newest lives at index 0).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunHistoryEntry {
+    pub character: u8,
+    pub mode_flags: u8,
+    /// Tower floor reached (`1..=7`) in Tower mode, or wave reached in Classic mode.
+    pub reached: u16,
+    pub kills: u32,
+    pub ending: u8,
+    pub score: u32,
+}
+
+/// Deterministic daily fixed-seed Tower of Crunch configuration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DailySpec {
+    pub day_code: u32,
+    pub seed: u64,
+    pub character: CharacterId,
+    pub weapon: WeaponId,
+    pub danger: u8,
+    pub tainted: bool,
+}
+
+/// Convert whole days since Unix epoch (1970-01-01) into `YYYYMMDD` (`u32`).
+pub const fn day_code_from_unix_days(days_since_epoch: i64) -> u32 {
+    let z = days_since_epoch + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = (y + if m <= 2 { 1 } else { 0 }) as u32;
+    year * 10_000 + (m as u32) * 100 + (d as u32)
+}
+
+/// Current UTC calendar day code (`YYYYMMDD`) across both Desktop and WebAssembly.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn daily_day_code() -> u32 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    day_code_from_unix_days(secs / 86_400)
+}
+
+/// Current UTC calendar day code (`YYYYMMDD`) on WebAssembly via `Date.now()`.
+#[cfg(target_arch = "wasm32")]
+pub fn daily_day_code() -> u32 {
+    use wasm_bindgen::prelude::wasm_bindgen;
+    #[wasm_bindgen]
+    extern "C" {
+        #[wasm_bindgen(js_namespace = Date)]
+        fn now() -> f64;
+    }
+    let days = (now() / 86_400_000.0).floor() as i64;
+    day_code_from_unix_days(days.max(0))
+}
+
+const fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// Deterministic daily Tower challenge loadout + fixed seed for `day_code` (`YYYYMMDD`).
+pub fn daily_challenge_spec(day_code: u32) -> DailySpec {
+    let seed = splitmix64(u64::from(day_code) ^ 0x5030_4E49_435F_4441).max(1);
+    let h1 = splitmix64(seed ^ 0x1337_CAFE_BABE_0001);
+    let h2 = splitmix64(seed ^ 0x1337_CAFE_BABE_0002);
+    let character = CharacterId::ALL[(h1 as usize) % CharacterId::COUNT];
+    let starters = character.def().start_weapons;
+    let weapon = starters[(h2 as usize) % starters.len()];
+    let tainted = day_code.is_multiple_of(5);
+    DailySpec {
+        day_code,
+        seed,
+        character,
+        weapon,
+        danger: 2,
+        tainted,
+    }
+}
+
 /// Persistent meta progression. Copyable, fixed-size, zero heap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MetaState {
@@ -57,6 +151,12 @@ pub struct MetaState {
     pub last_weapon: u8,
     pub last_danger: u8,
     pub last_tainted: bool,
+    /// Codec v7 Daily Tower challenge records & recent 10-run history ring buffer.
+    pub daily_best_day: u32,
+    pub daily_best_score: u32,
+    pub daily_cleared_day: u32,
+    pub history_len: u8,
+    pub history: [RunHistoryEntry; HISTORY_CAP],
 }
 
 impl Default for MetaState {
@@ -98,6 +198,11 @@ impl Default for MetaState {
             last_weapon: 0,
             last_danger: 0,
             last_tainted: false,
+            daily_best_day: 0,
+            daily_best_score: 0,
+            daily_cleared_day: 0,
+            history_len: 0,
+            history: [RunHistoryEntry::default(); HISTORY_CAP],
         }
     }
 }
@@ -128,6 +233,40 @@ impl MetaState {
 
     pub const fn tainted_count(&self) -> u8 {
         self.tainted_unlocked.count_ones() as u8
+    }
+
+    /// Prepend one finished run into the fixed 10-slot career history ring buffer.
+    pub fn push_history(&mut self, entry: RunHistoryEntry) {
+        for i in (1..HISTORY_CAP).rev() {
+            self.history[i] = self.history[i - 1];
+        }
+        self.history[0] = entry;
+        self.history_len = self.history_len.saturating_add(1).min(HISTORY_CAP as u8);
+    }
+
+    /// Record a Daily Tower attempt for `day_code` (`YYYYMMDD`), tracking best score & clear.
+    pub fn record_daily_result(&mut self, day_code: u32, score: u32, victory: bool) {
+        if self.daily_best_day != day_code {
+            self.daily_best_day = day_code;
+            self.daily_best_score = score;
+        } else {
+            self.daily_best_score = self.daily_best_score.max(score);
+        }
+        if victory {
+            self.daily_cleared_day = day_code;
+        }
+    }
+
+    pub const fn daily_cleared_on(&self, day_code: u32) -> bool {
+        self.daily_cleared_day == day_code
+    }
+
+    pub const fn daily_best_on(&self, day_code: u32) -> u32 {
+        if self.daily_best_day == day_code {
+            self.daily_best_score
+        } else {
+            0
+        }
     }
 
     /// Number of completed achievements across the save.
@@ -497,7 +636,7 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(6u8); // version (6 = last-played loadout for Quick Deploy appended)
+        v.push(7u8); // version (7 = Daily Tower challenge & 10-run history log appended)
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -560,13 +699,26 @@ impl MetaState {
         v.push(self.last_weapon);
         v.push(self.last_danger);
         v.push(u8::from(self.last_tainted));
+        v.extend_from_slice(&self.daily_best_day.to_le_bytes());
+        v.extend_from_slice(&self.daily_best_score.to_le_bytes());
+        v.extend_from_slice(&self.daily_cleared_day.to_le_bytes());
+        let hlen = usize::from(self.history_len).min(HISTORY_CAP);
+        v.push(hlen as u8);
+        for e in self.history.iter().take(hlen) {
+            v.push(e.character);
+            v.push(e.mode_flags);
+            v.extend_from_slice(&e.reached.to_le_bytes());
+            v.extend_from_slice(&e.kills.to_le_bytes());
+            v.push(e.ending);
+            v.extend_from_slice(&e.score.to_le_bytes());
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=6).contains(&ver) {
+        if !(1..=7).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -648,6 +800,23 @@ impl MetaState {
             m.last_weapon = cur.u8()?;
             m.last_danger = cur.u8()?;
             m.last_tainted = cur.u8()? != 0;
+        }
+        if ver >= 7 {
+            m.daily_best_day = cur.u32()?;
+            m.daily_best_score = cur.u32()?;
+            m.daily_cleared_day = cur.u32()?;
+            let hlen = usize::from(cur.u8()?).min(HISTORY_CAP);
+            m.history_len = hlen as u8;
+            for entry in m.history.iter_mut().take(hlen) {
+                *entry = RunHistoryEntry {
+                    character: cur.u8()?,
+                    mode_flags: cur.u8()?,
+                    reached: cur.u16()?,
+                    kills: cur.u32()?,
+                    ending: cur.u8()?,
+                    score: cur.u32()?,
+                };
+            }
         }
         Some(m)
     }
@@ -842,6 +1011,48 @@ impl Sim {
             .saturating_add(self.oom_fusions_count);
         let ending = self.evaluate_ending();
         self.meta.record_ending(ending);
+        let victory = self.phase == Phase::Victory;
+        let mut mode_flags = 0u8;
+        if self.tower.active {
+            mode_flags |= HIST_FLAG_TOWER;
+        }
+        if self.tainted {
+            mode_flags |= HIST_FLAG_TAINTED;
+        }
+        if self.daily_run {
+            mode_flags |= HIST_FLAG_DAILY;
+        }
+        if victory {
+            mode_flags |= HIST_FLAG_VICTORY;
+        }
+        let reached = if self.tower.active {
+            u16::from(self.tower.floor)
+        } else {
+            self.wave.min(u16::MAX as u32) as u16
+        };
+        let score = self
+            .kills
+            .saturating_mul(10)
+            .saturating_add(self.wave.saturating_mul(120))
+            .saturating_add(if self.tower.active {
+                u32::from(self.tower.floor) * 350 + u32::from(self.tower.lap) * 1_200
+            } else {
+                0
+            })
+            .saturating_add(if victory { 2_500 } else { 0 })
+            .saturating_add(if self.daily_run { 500 } else { 0 });
+        self.meta.push_history(RunHistoryEntry {
+            character: self.config.character as u8,
+            mode_flags,
+            reached,
+            kills: self.kills,
+            ending: ending as u8,
+            score,
+        });
+        if self.daily_run {
+            self.meta
+                .record_daily_result(daily_day_code(), score, victory);
+        }
         let newly = self.meta.settle_achievements(&ctx);
         for a in 0..ACH_COUNT {
             if newly[a / 64] & (1u64 << (a % 64)) != 0 {

@@ -31,8 +31,8 @@ use crate::materials;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::TITLE_FOCUS_QUIT;
 use crate::model::{
-    Game, Screen, TITLE_FOCUS_ACH, TITLE_FOCUS_CODEX, TITLE_FOCUS_MODE, TITLE_FOCUS_QUICK,
-    TITLE_FOCUS_RECORDS, TITLE_FOCUS_SETTINGS, TITLE_FOCUS_START, logo_lift_at,
+    Game, Screen, TITLE_FOCUS_ACH, TITLE_FOCUS_CODEX, TITLE_FOCUS_DAILY, TITLE_FOCUS_MODE,
+    TITLE_FOCUS_QUICK, TITLE_FOCUS_RECORDS, TITLE_FOCUS_SETTINGS, TITLE_FOCUS_START, logo_lift_at,
 };
 use crate::sim::RunMode;
 use crate::theme;
@@ -586,6 +586,7 @@ pub fn title(game: model!(Game)) -> Entity {
                     nav_row_codex (game.clone())
                     nav_row_achievements (game.clone())
                     nav_row_settings (game.clone())
+                    nav_row_daily (game.clone())
                     nav_row_quit (game.clone())
                 }
             }
@@ -1442,6 +1443,82 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
     }
 }
 
+#[compose]
+fn nav_row_daily(game: model!(Game)) -> Entity {
+    let accent = ColorToken::Tertiary;
+    ui! {
+        View (
+            width: Dimension::FULL,
+            height: Dimension::px(36),
+            padding: (Dimension::px(14), Dimension::px(0)),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, game.focus_index() == TITLE_FOCUS_DAILY) }
+        ) [
+            TitleMenuItem { slot: TITLE_FOCUS_DAILY },
+            Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+            InteractionFeedback,
+        ] on Tap {
+            game.start_daily_challenge();
+        } {
+            row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, accent)
+            Row (
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                gap: 8
+            ) [IgnoreHitTest] {
+                Row (grow: 1, gap: 6, align: AlignItems::Center) {
+                    focus_chevron (game.clone(), TITLE_FOCUS_DAILY)
+                    Text (
+                        style: MENU_LABEL,
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::Tertiary,
+                        text: ${ i18n::DAILY_TOWER }
+                    )
+                }
+                Row (gap: 6, align: AlignItems::Center) {
+                    Text (
+                        style: MENU_BADGE,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            let _ = game.revision();
+                            let day = crate::sim::daily_day_code();
+                            if game.read(|g| g.sim.meta.daily_cleared_on(day)) {
+                                ColorToken::Success
+                            } else {
+                                theme::COIN
+                            }
+                        },
+                        text: ${
+                            let _ = game.revision();
+                            let day = crate::sim::daily_day_code();
+                            let spec = crate::sim::daily_challenge_spec(day);
+                            let hero = i18n::phrase(spec.character.def().name).get();
+                            let (cleared, best) = game.read(|g| {
+                                (
+                                    g.sim.meta.daily_cleared_on(day),
+                                    g.sim.meta.daily_best_on(day),
+                                )
+                            });
+                            if cleared {
+                                format!("{} · {}", i18n::DAILY_CLEARED.get(), best)
+                            } else if best > 0 {
+                                format!("{hero} · {best}")
+                            } else {
+                                format!("{hero} · {:02}/{:02}", (day / 100) % 100, day % 100)
+                            }
+                        },
+                        capacity: 32
+                    )
+                    key_hint_pill (game.clone(), "D")
+                }
+            }
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[compose]
 fn nav_row_quit(game: model!(Game)) -> Entity {
@@ -1453,7 +1530,7 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, game.focus_index() == TITLE_FOCUS_QUIT) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, game.focus_index() == TITLE_FOCUS_QUIT) }
         ) [
             TitleMenuItem { slot: TITLE_FOCUS_QUIT },
             Surface { skin: Skin::Quiet, accent: ColorToken::Error },

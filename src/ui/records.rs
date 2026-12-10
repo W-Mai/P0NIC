@@ -14,7 +14,10 @@ use crate::audio;
 use crate::data::CharacterId;
 use crate::i18n;
 use crate::model::{Game, GameHandle, Screen};
-use crate::sim::EndingId;
+use crate::sim::{
+    EndingId, HIST_FLAG_DAILY, HIST_FLAG_TAINTED, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP,
+    RunHistoryEntry, daily_challenge_spec, daily_day_code,
+};
 use crate::theme;
 use crate::ui::codex::meta_ui;
 use crate::ui::surface::{Backdrop, Skin, Surface};
@@ -83,6 +86,8 @@ pub fn records(game: model!(Game)) -> Entity {
     let lbl_takeover = i18n::ENDING_TAKEOVER;
     let lbl_drop_db = i18n::ENDING_DROP_DB;
     let lbl_void = i18n::ENDING_VOID_LOOP;
+    let tab_heroes = i18n::RECORDS_TAB_HEROES;
+    let tab_history = i18n::RECORDS_TAB_HISTORY;
     ui! {
         View (
             visible: ${ game.screen() == Screen::Title && meta_ui().get().open && meta_ui().get().records },
@@ -178,7 +183,7 @@ pub fn records(game: model!(Game)) -> Entity {
                         }
                     }
 
-                    // Section 2: 3 Signature Ending Seals (wide desktop).
+                    // Section 2: 3 Signature Ending Seals + Today's Daily Tower Status (wide desktop).
                     Column (
                         visible: @width { !is_compact(width) },
                         width: Dimension::FULL,
@@ -186,11 +191,24 @@ pub fn records(game: model!(Game)) -> Entity {
                         column_gap: 6,
                         align: AlignItems::Stretch
                     ) {
-                        Text (
-                            style: CAPTION_START,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ i18n::ENDING_SEALS }
-                        )
+                        Row (
+                            width: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::SpaceBetween
+                        ) {
+                            Text (
+                                style: CAPTION_START,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${ i18n::ENDING_SEALS }
+                            )
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::Tertiary,
+                                text: ${ daily_status_line(&game) },
+                                capacity: 64
+                            )
+                        }
                         Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
                             ending_seal (game.clone(), end_takeover, lbl_takeover, primary)
                             ending_seal (game.clone(), end_drop_db, lbl_drop_db, secondary)
@@ -198,7 +216,7 @@ pub fn records(game: model!(Game)) -> Entity {
                         }
                     }
 
-                    // Section 3: 18-Hero Dossier Grid.
+                    // Section 3: Switchable 18-Hero Dossier Grid / Recent 10 Runs Log.
                     Column (
                         width: Dimension::FULL,
                         row_gap: @width { gap(width, 4, 6) },
@@ -210,14 +228,13 @@ pub fn records(game: model!(Game)) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::SpaceBetween
                         ) {
-                            Text (
-                                style: CAPTION_START,
-                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::HERO_ROSTER_LOG }
-                            )
+                            Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                                records_tab_chip (game.clone(), 0, tab_heroes)
+                                records_tab_chip (game.clone(), 1, tab_history)
+                            }
                             // Compact pager for 3 pages of 6 heroes.
                             Row (
-                                visible: @width { is_compact(width) },
+                                visible: @width { is_compact(width) && meta_ui().get().records_tab == 0 },
                                 gap: theme::GAP_XS,
                                 align: AlignItems::Center
                             ) {
@@ -232,9 +249,9 @@ pub fn records(game: model!(Game)) -> Entity {
                             }
                         }
 
-                        // Wide desktop: all 18 heroes in 3 clean rows of 6.
+                        // Tab 0 — Wide desktop: all 18 heroes in 3 clean rows of 6.
                         Column (
-                            visible: @width { !is_compact(width) },
+                            visible: @width { !is_compact(width) && meta_ui().get().records_tab == 0 },
                             width: Dimension::FULL,
                             row_gap: 6,
                             column_gap: 6,
@@ -249,9 +266,9 @@ pub fn records(game: model!(Game)) -> Entity {
                             }
                         }
 
-                        // Compact viewport: 2 rows of 3 for the active page.
+                        // Tab 0 — Compact viewport: 2 rows of 3 for the active page.
                         Column (
-                            visible: @width { is_compact(width) },
+                            visible: @width { is_compact(width) && meta_ui().get().records_tab == 0 },
                             width: Dimension::FULL,
                             row_gap: 4,
                             column_gap: 4,
@@ -261,6 +278,62 @@ pub fn records(game: model!(Game)) -> Entity {
                                 Row (width: Dimension::FULL, gap: theme::GAP_XS) {
                                     walk ${ 0..3usize } with c by c {
                                         compact_hero_slot (game.clone(), r * 3 + c)
+                                    }
+                                }
+                            }
+                        }
+
+                        // Tab 1 — Recent 10 Runs career log (2 columns × 5 rows on wide, 5 rows compact).
+                        Column (
+                            visible: ${ meta_ui().get().records_tab == 1 },
+                            width: Dimension::FULL,
+                            row_gap: @width { gap(width, 3, 5) },
+                            column_gap: @width { gap(width, 3, 5) },
+                            align: AlignItems::Stretch
+                        ) {
+                            View (
+                                visible: ${ history_count(&game) == 0 },
+                                width: Dimension::FULL,
+                                padding: (Dimension::px(12), Dimension::px(18)),
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center
+                            ) [
+                                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                            ] {
+                                Text (
+                                    style: CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text: ${ i18n::RECORDS_HISTORY_EMPTY }
+                                )
+                            }
+                            Column (
+                                visible: ${ history_count(&game) > 0 },
+                                width: Dimension::FULL,
+                                align: AlignItems::Stretch
+                            ) {
+                                Column (
+                                    visible: @width { !is_compact(width) },
+                                    width: Dimension::FULL,
+                                    row_gap: 5,
+                                    column_gap: 5,
+                                    align: AlignItems::Stretch
+                                ) {
+                                    walk ${ 0..5usize } with r by r {
+                                        Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
+                                            history_run_card (game.clone(), r * 2)
+                                            history_run_card (game.clone(), r * 2 + 1)
+                                        }
+                                    }
+                                }
+                                Column (
+                                    visible: @width { is_compact(width) },
+                                    width: Dimension::FULL,
+                                    row_gap: 3,
+                                    column_gap: 3,
+                                    align: AlignItems::Stretch
+                                ) {
+                                    walk ${ 0..5usize } with idx by idx {
+                                        history_run_card (game.clone(), idx)
                                     }
                                 }
                             }
@@ -510,6 +583,216 @@ fn pager_btn(game: model!(Game), label: &'static str, delta: i8) -> Entity {
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ label }
+            )
+        }
+    }
+}
+
+fn daily_status_line(game: &GameHandle) -> String {
+    let _ = game.revision();
+    let day = daily_day_code();
+    let spec = daily_challenge_spec(day);
+    let hero = i18n::phrase(spec.character.def().name).get();
+    let (cleared, best) = game.read(|g| {
+        (
+            g.sim.meta.daily_cleared_on(day),
+            g.sim.meta.daily_best_on(day),
+        )
+    });
+    let status = if cleared {
+        i18n::DAILY_CLEARED.get()
+    } else {
+        i18n::DAILY_UNCLAIMED.get()
+    };
+    let mm = (day / 100) % 100;
+    let dd = day % 100;
+    if best > 0 {
+        format!(
+            "{} {:02}/{:02} · {} · {} · {} {}",
+            i18n::DAILY_TOWER.get(),
+            mm,
+            dd,
+            hero,
+            status,
+            i18n::DAILY_SCORE.get(),
+            best
+        )
+    } else {
+        format!(
+            "{} {:02}/{:02} · {} · {}",
+            i18n::DAILY_TOWER.get(),
+            mm,
+            dd,
+            hero,
+            status
+        )
+    }
+}
+
+fn history_count(game: &GameHandle) -> usize {
+    let _ = game.revision();
+    game.read(|g| usize::from(g.sim.meta.history_len).min(HISTORY_CAP))
+}
+
+fn history_entry_at(game: &GameHandle, idx: usize) -> Option<RunHistoryEntry> {
+    let _ = game.revision();
+    game.read(|g| {
+        let n = usize::from(g.sim.meta.history_len).min(HISTORY_CAP);
+        (idx < n).then(|| g.sim.meta.history[idx])
+    })
+}
+
+fn history_headline(entry: RunHistoryEntry) -> String {
+    let ch = CharacterId::ALL
+        .get(usize::from(entry.character))
+        .copied()
+        .unwrap_or(CharacterId::Allrounder);
+    let hero = i18n::phrase(ch.def().name).get();
+    let tainted = (entry.mode_flags & HIST_FLAG_TAINTED) != 0;
+    let daily = (entry.mode_flags & HIST_FLAG_DAILY) != 0;
+    let tower = (entry.mode_flags & HIST_FLAG_TOWER) != 0;
+    let reach = if tower {
+        tower_floor_badge(entry.reached as u8).to_string()
+    } else {
+        format!("W{}", entry.reached)
+    };
+    let mode_tag = if daily {
+        i18n::DAILY_HUD_BADGE.get()
+    } else if tower {
+        i18n::MODE_TOWER.get()
+    } else {
+        i18n::MODE_CLASSIC.get()
+    };
+    if tainted {
+        format!("[{hero}] · {mode_tag} {reach}")
+    } else {
+        format!("{hero} · {mode_tag} {reach}")
+    }
+}
+
+fn history_subline(entry: RunHistoryEntry) -> String {
+    format!(
+        "{} {} · {} {}",
+        i18n::KILLS.get(),
+        entry.kills,
+        i18n::DAILY_SCORE.get(),
+        entry.score
+    )
+}
+
+#[compose]
+fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
+    ui! {
+        View (
+            height: Dimension::px(22),
+            padding: Padding::hv_px(10, 0),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|s| s.records_tab = tab);
+        } {
+            View (
+                visible: ${ meta_ui().get().records_tab == tab },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                IgnoreHitTest,
+            ]
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if meta_ui().get().records_tab == tab {
+                        ColorToken::Primary
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
+                text: ${ label }
+            ) [IgnoreHitTest]
+        }
+    }
+}
+
+#[compose]
+fn history_run_card(game: model!(Game), idx: usize) -> Entity {
+    ui! {
+        Row (
+            grow: 1,
+            padding: (Dimension::px(10), Dimension::px(5)),
+            align: AlignItems::Center,
+            justify: JustifyContent::SpaceBetween,
+            gap: theme::GAP_SM
+        ) [
+            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+        ] {
+            Column (
+                visible: ${ history_entry_at(&game, idx).is_some() },
+                grow: 1,
+                row_gap: 2,
+                column_gap: 2,
+                align: AlignItems::FlexStart
+            ) {
+                Text (
+                    style: TILE_NAME,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${
+                        history_entry_at(&game, idx)
+                            .map(history_headline)
+                            .unwrap_or_default()
+                    },
+                    capacity: 48
+                )
+                Text (
+                    style: TILE_SUB,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${
+                        history_entry_at(&game, idx)
+                            .map(history_subline)
+                            .unwrap_or_default()
+                    },
+                    capacity: 40
+                )
+            }
+            Text (
+                visible: ${ history_entry_at(&game, idx).is_some() },
+                style: CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    if history_entry_at(&game, idx)
+                        .is_some_and(|e| (e.mode_flags & HIST_FLAG_VICTORY) != 0)
+                    {
+                        ColorToken::Success
+                    } else {
+                        ColorToken::Error
+                    }
+                },
+                text: ${
+                    if history_entry_at(&game, idx)
+                        .is_some_and(|e| (e.mode_flags & HIST_FLAG_VICTORY) != 0)
+                    {
+                        i18n::VICTORY
+                    } else {
+                        i18n::DEFEAT
+                    }
+                },
+                shrink: 0
+            )
+            Text (
+                visible: ${ history_entry_at(&game, idx).is_none() },
+                grow: 1,
+                style: TILE_SUB,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: "--"
             )
         }
     }

@@ -3286,3 +3286,73 @@ fn all_18_tainted_heroes_have_distinct_bespoke_kits() {
             .any(|p| p.active && p.kind == SurfaceKind::SteamMist)
     );
 }
+
+#[test]
+fn meta_v7_daily_challenge_and_10_run_history_round_trip() {
+    use super::meta::{
+        HIST_FLAG_DAILY, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP, MetaState,
+        RunHistoryEntry, daily_challenge_spec, day_code_from_unix_days,
+    };
+
+    // Epoch day 0 is 1970-01-01; deterministic daily specs match for the same date.
+    assert_eq!(day_code_from_unix_days(0), 19_700_101);
+    let d1 = daily_challenge_spec(20_261_210);
+    let d2 = daily_challenge_spec(20_261_210);
+    let d3 = daily_challenge_spec(20_261_211);
+    assert_eq!(d1, d2);
+    assert_ne!(d1.seed, d3.seed);
+    assert!(
+        d1.tainted,
+        "day divisible by 5 activates Tainted Daily spice"
+    );
+    assert!(!d3.tainted);
+
+    // Push 12 runs into the 10-slot ring buffer: newest lives at index 0, oldest evicted.
+    let mut meta = MetaState::default();
+    for i in 1..=12u32 {
+        meta.push_history(RunHistoryEntry {
+            character: (i as usize % CharacterId::COUNT) as u8,
+            mode_flags: HIST_FLAG_TOWER | HIST_FLAG_DAILY | HIST_FLAG_VICTORY,
+            reached: (i % 7 + 1) as u16,
+            kills: i * 50,
+            ending: 0,
+            score: i * 1_000,
+        });
+    }
+    assert_eq!(usize::from(meta.history_len), HISTORY_CAP);
+    assert_eq!(meta.history[0].score, 12_000);
+    assert_eq!(meta.history[HISTORY_CAP - 1].score, 3_000);
+
+    // Daily best score tracks max on same day and resets cleanly on a new calendar day.
+    meta.record_daily_result(20_261_210, 4_200, false);
+    assert!(!meta.daily_cleared_on(20_261_210));
+    assert_eq!(meta.daily_best_on(20_261_210), 4_200);
+    meta.record_daily_result(20_261_210, 3_100, true);
+    assert!(meta.daily_cleared_on(20_261_210));
+    assert_eq!(meta.daily_best_on(20_261_210), 4_200);
+    meta.record_daily_result(20_261_210, 5_800, false);
+    assert!(meta.daily_cleared_on(20_261_210));
+    assert_eq!(meta.daily_best_on(20_261_210), 5_800);
+
+    // Codec v7 round-trip preserves daily records and all 10 history entries byte-for-byte.
+    let bytes = meta.encode();
+    assert_eq!(bytes[0], 7);
+    let decoded = MetaState::decode(&bytes).expect("v7 decode must succeed");
+    assert_eq!(decoded, meta);
+
+    // Sim::settle_meta records Daily Tower runs into both history & daily_cleared_day.
+    let mut sim = Sim::new_with_options(
+        cfg(WeaponId::ShortClub),
+        super::tower::RunMode::Tower,
+        false,
+    );
+    sim.daily_run = true;
+    sim.kills = 42;
+    sim.phase = Phase::Victory;
+    sim.settle_meta();
+    assert_eq!(sim.meta.history_len, 1);
+    assert_ne!(sim.meta.history[0].mode_flags & HIST_FLAG_DAILY, 0);
+    assert_ne!(sim.meta.history[0].mode_flags & HIST_FLAG_VICTORY, 0);
+    assert!(sim.meta.daily_cleared_on(super::meta::daily_day_code()));
+    assert!(sim.meta.daily_best_on(super::meta::daily_day_code()) > 0);
+}

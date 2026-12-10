@@ -176,6 +176,7 @@ pub const TITLE_FOCUS_CODEX: u8 = 4;
 pub const TITLE_FOCUS_ACH: u8 = 5;
 pub const TITLE_FOCUS_SETTINGS: u8 = 6;
 pub const TITLE_FOCUS_QUIT: u8 = 7;
+pub const TITLE_FOCUS_DAILY: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Screen {
@@ -337,6 +338,8 @@ pub struct HudView {
     pub boss_role: crate::sim::BossRole,
     pub enemy_count: u32,
     pub kills: u32,
+    /// True when the active run is today's fixed-seed Daily Tower Challenge.
+    pub daily_run: bool,
 }
 
 impl Default for HudView {
@@ -393,6 +396,7 @@ impl Default for HudView {
             boss_role: crate::sim::BossRole::Standard,
             enemy_count: 0,
             kills: 0,
+            daily_run: false,
         }
     }
 }
@@ -2282,6 +2286,10 @@ impl Game {
                 PhysicalKey::KeyA => return self.dispatch_action(UiAction::OpenAchievements),
                 PhysicalKey::KeyR => return self.dispatch_action(UiAction::Reroll),
                 PhysicalKey::KeyS => return self.dispatch_action(UiAction::OpenSettings),
+                PhysicalKey::KeyD => {
+                    self.start_daily_challenge();
+                    return true;
+                }
                 PhysicalKey::KeyM => {
                     self.toggle_mode();
                     return true;
@@ -3426,8 +3434,8 @@ impl Game {
     }
 
     /// Valid vertical focus slots on Title in top-to-bottom order.
-    fn title_focus_slots(&self) -> ([u8; 8], usize) {
-        let mut slots = [0u8; 8];
+    fn title_focus_slots(&self) -> ([u8; 9], usize) {
+        let mut slots = [0u8; 9];
         let mut n = 0usize;
         slots[n] = TITLE_FOCUS_MODE;
         n += 1;
@@ -3444,6 +3452,8 @@ impl Game {
         slots[n] = TITLE_FOCUS_ACH;
         n += 1;
         slots[n] = TITLE_FOCUS_SETTINGS;
+        n += 1;
+        slots[n] = TITLE_FOCUS_DAILY;
         n += 1;
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -3476,6 +3486,65 @@ impl Game {
             self.focus_index = slot;
             self.cues.push(crate::audio::UI_MOVE);
         }
+    }
+
+    /// Launch today's deterministic fixed-seed Daily Tower Challenge directly
+    /// into Arena (preserves personal `last_*` Quick Deploy configuration).
+    pub fn start_daily_challenge(&mut self) {
+        let spec = crate::sim::daily_challenge_spec(crate::sim::daily_day_code());
+        self.clear_cine();
+        self.boss_warned_wave = 0;
+        self.stats_panel = false;
+        crate::ui::settings::settings_ui().update(|s| s.open = false);
+        crate::ui::codex::meta_ui().update(|s| s.open = false);
+        self.full_map_open = false;
+        self.transform_banner_tag = None;
+        self.transform_banner_ms = 0;
+        self.pending_transform_queue = 0;
+        self.latest_transform = None;
+        self.transform_cine_stage = 0;
+        self.clean_arch_banner_ms = 0;
+        self.clean_arch_reward_item = None;
+        self.clean_arch_debt_cut = 0;
+        self.shop_robbed_banner_ms = 0;
+        self.tainted_unlock_ms = 0;
+        self.tainted_unlock_char = None;
+        self.sim = Sim::new_with_options(
+            RunConfig {
+                character: spec.character,
+                weapon: spec.weapon,
+                danger: spec.danger,
+                seed: spec.seed,
+            },
+            RunMode::Tower,
+            spec.tainted,
+        );
+        self.sim.daily_run = true;
+        self.fx.reset_run();
+        let meta = self
+            .save
+            .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
+        self.sim.set_meta(meta);
+        self.items.clear();
+        self.selected_ring_slot = None;
+        self.ring_swap_armed = false;
+        self.selected_item_index = None;
+        self.item_page = 0;
+        self.toasts = [ToastEntry::default(); 3];
+        self.reaction_toast_ms = [0; 5];
+        self.summary = None;
+        self.unlocks = Unlocks::default();
+        self.paused = false;
+        self.screen = Screen::Arena;
+        self.input.clear();
+        self.last_ms = clock_now_ns() / 1_000_000;
+        self.cues.push(crate::audio::UI_CONFIRM);
+        if self.autoplay != Autoplay::All {
+            self.cine = Cine::StoryBeat { act: 1 };
+            self.cine_ms = 0;
+            self.cine_len_ms = 5_500;
+        }
+        self.refresh();
     }
 
     /// Launch directly into combat with the remembered/current loadout.
@@ -3533,6 +3602,7 @@ impl Game {
                 crate::ui::settings::settings_ui().update(|s| s.open = true);
                 self.cues.push(crate::audio::UI_MOVE);
             }
+            TITLE_FOCUS_DAILY => self.start_daily_challenge(),
             TITLE_FOCUS_QUIT => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -3915,6 +3985,7 @@ impl Game {
                 .unwrap_or(crate::sim::BossRole::Standard),
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.sim.kills,
+            daily_run: self.sim.daily_run,
         };
     }
 

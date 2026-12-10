@@ -949,3 +949,16 @@ pub const CAMERA_3D_BONUS: Phrase = Phrase::new(
     "3D视角加成：正面+30%射程 · +1穿透 · 3倍首领破防",
 );
 pub const PEDESTAL_RING_FULL: Phrase = Phrase::new("6-Ring Full", "6环已满");
+
+// Daily Tower Challenge & Career 10-Run History Log.
+pub const DAILY_TOWER: Phrase = Phrase::new("Daily Tower", "每日冲塔");
+pub const DAILY_CLEARED: Phrase = Phrase::new("CLEARED", "已通关");
+pub const DAILY_UNCLAIMED: Phrase = Phrase::new("OPEN", "未完成");
+pub const DAILY_SCORE: Phrase = Phrase::new("Score", "得分");
+pub const DAILY_HUD_BADGE: Phrase = Phrase::new("DAILY", "每日");
+pub const RECORDS_TAB_HEROES: Phrase = Phrase::new("Hero Dossier", "角色档案");
+pub const RECORDS_TAB_HISTORY: Phrase = Phrase::new("Recent 10 Runs", "最近10局");
+pub const RECORDS_HISTORY_EMPTY: Phrase = Phrase::new(
+    "Complete any run to record your career log.",
+    "完成任意一局后将自动记录战绩。",
+);

@@ -46,7 +46,11 @@ pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
 pub use events::{ElementReactionKind, SimEvent};
-pub use meta::{MetaState, RunCtx, UNLOCKS_SHOWN, Unlock, Unlocks};
+pub use meta::{
+    DailySpec, HIST_FLAG_DAILY, HIST_FLAG_TAINTED, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP,
+    MetaState, RunCtx, RunHistoryEntry, UNLOCKS_SHOWN, Unlock, Unlocks, daily_challenge_spec,
+    daily_day_code, day_code_from_unix_days,
+};
 pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;
 pub use projectiles::{ProjStyle, Projectile};
@@ -305,6 +309,8 @@ pub struct Sim {
     pub(crate) tainted_cycle_timer: Fixed,
     /// Blueprint PM (`里·拼装产品经理`) fragment accumulator (`0..4`, forges T4 gear at 4).
     pub blueprint_frags: u8,
+    /// True when this run is a Daily Tower fixed-seed challenge.
+    pub daily_run: bool,
 }
 
 impl Sim {
@@ -442,6 +448,7 @@ impl Sim {
             tainted_glitch_epoch: 0,
             tainted_cycle_timer: Fixed::ZERO,
             blueprint_frags: 0,
+            daily_run: false,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
