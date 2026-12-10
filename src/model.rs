@@ -4030,6 +4030,7 @@ impl Game {
         self.weapon_count = self.sim.weapons.len() as u32;
 
         let mut ring_slots = [RingSlotView::default(); 6];
+        let mut seen_weapons = 0u8;
         for (slot, dst) in ring_slots.iter_mut().enumerate() {
             let compiled = self.sim.compiled_ring[slot];
             let pulsed = self.sim.ring_pulse[slot] > Fixed::ZERO;
@@ -4044,6 +4045,9 @@ impl Game {
                     locked,
                 },
                 RingEntry::Weapon(wi) => {
+                    if wi < 8 {
+                        seen_weapons |= 1u8 << wi;
+                    }
                     let w = self.sim.weapons[wi];
                     let cd_pct = if w.cooldown_total > Fixed::ZERO {
                         (w.cooldown / w.cooldown_total * 100).round().to_int()
@@ -4068,6 +4072,17 @@ impl Game {
                     locked,
                 },
             };
+        }
+        // Defensively surface any weapon sharing a colliding `ring_slot` into an open bay.
+        for (wi, w) in self.sim.weapons.iter().enumerate().take(6) {
+            if (seen_weapons & (1u8 << wi)) == 0
+                && let Some(dst) = ring_slots
+                    .iter_mut()
+                    .find(|s| s.kind == RingSlotKind::Empty)
+            {
+                dst.kind = RingSlotKind::Weapon(w.def);
+                dst.tier = w.tier;
+            }
         }
         self.ring_slots = ring_slots;
         self.route_forks = self.sim.route_fork.choices;

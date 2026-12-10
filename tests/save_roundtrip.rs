@@ -336,7 +336,7 @@ fn meta_codec_v4_roundtrips_and_decodes_legacy_v3_bytes() {
     };
     meta.record_item(ItemId::LifeStone, 4);
 
-    // 1. Exact v6 roundtrip (including tainted_unlocked bitmask & Quick Deploy loadout).
+    // 1. Exact v7 roundtrip (including Daily Tower + 10-run history, tainted_unlocked & Quick Deploy).
     meta.unlock_tainted(CharacterId::Allrounder);
     meta.unlock_tainted(CharacterId::Mage);
     meta.last_mode = 2;
@@ -344,16 +344,24 @@ fn meta_codec_v4_roundtrips_and_decodes_legacy_v3_bytes() {
     meta.last_weapon = 3;
     meta.last_danger = 2;
     meta.last_tainted = true;
-    let v6 = meta.encode();
-    assert_eq!(v6[0], 6);
+    let v7 = meta.encode();
+    assert_eq!(v7[0], 7);
+    let dec_v7 = MetaState::decode(&v7).expect("decode v7");
+    assert_eq!(dec_v7, meta);
+    assert!(dec_v7.has_tainted(CharacterId::Allrounder));
+    assert!(dec_v7.has_tainted(CharacterId::Mage));
+    assert_eq!(dec_v7.last_mode, 2);
+    assert!(dec_v7.last_tainted);
+
+    // 2. Synthesize a legacy v6 blob by switching version byte to 6 and stripping the 13 trailing v7 bytes (history_len = 0).
+    let mut v6 = v7[..v7.len() - 13].to_vec();
+    v6[0] = 6;
     let dec_v6 = MetaState::decode(&v6).expect("decode v6");
-    assert_eq!(dec_v6, meta);
-    assert!(dec_v6.has_tainted(CharacterId::Allrounder));
-    assert!(dec_v6.has_tainted(CharacterId::Mage));
     assert_eq!(dec_v6.last_mode, 2);
     assert!(dec_v6.last_tainted);
+    assert_eq!(dec_v6.history_len, 0);
 
-    // 2. Synthesize a legacy v5 blob by switching version byte to 5 and stripping the 5 trailing v6 bytes.
+    // 3. Synthesize a legacy v5 blob by switching version byte to 5 and stripping the 5 trailing v6 bytes.
     let mut v5 = v6[..v6.len() - 5].to_vec();
     v5[0] = 5;
     let dec_v5 = MetaState::decode(&v5).expect("decode v5");
