@@ -163,7 +163,8 @@ fn main() {
                 app.tick();
             }
         }
-        "records" => {
+        "records" | "records_history" => {
+            let show_history = scene == "records_history";
             game.update(|g| {
                 g.sim.meta.runs = 18;
                 g.sim.meta.wins = 5;
@@ -174,6 +175,8 @@ fn main() {
                     .record_ending(p0nic::sim::EndingId::HostileTakeover);
                 g.sim.meta.record_ending(p0nic::sim::EndingId::DropDbEscape);
                 g.sim.meta.tainted_unlocked = 0b101101;
+                let day = p0nic::sim::daily_day_code();
+                g.sim.meta.record_daily_result(day, 6_420, true);
                 for (i, ch) in p0nic::data::CharacterId::ALL.iter().enumerate() {
                     g.sim.meta.char_runs[i] = (i as u16 + 1) * 2;
                     g.sim.meta.char_wins[i] = i as u16 % 3;
@@ -181,8 +184,40 @@ fn main() {
                     g.save
                         .record_run(*ch, u32::from(g.sim.meta.char_best[i]), 320, i % 4 == 0);
                 }
+                for i in 0..8usize {
+                    let mut flags = if i % 3 == 0 {
+                        p0nic::sim::HIST_FLAG_TOWER | p0nic::sim::HIST_FLAG_DAILY
+                    } else if i % 2 == 0 {
+                        p0nic::sim::HIST_FLAG_TOWER
+                    } else {
+                        0
+                    };
+                    if i % 2 == 0 {
+                        flags |= p0nic::sim::HIST_FLAG_VICTORY;
+                    }
+                    if i % 4 == 1 {
+                        flags |= p0nic::sim::HIST_FLAG_TAINTED;
+                    }
+                    g.sim.meta.push_history(p0nic::sim::RunHistoryEntry {
+                        character: (i * 2) as u8,
+                        mode_flags: flags,
+                        reached: if (flags & p0nic::sim::HIST_FLAG_TOWER) != 0 {
+                            (3 + (i % 5)) as u16
+                        } else {
+                            (12 + i) as u16
+                        },
+                        kills: 180 + (i as u32) * 75,
+                        ending: (i % 6) as u8,
+                        score: 2_800 + (i as u32) * 910,
+                    });
+                }
             });
-            p0nic::ui::codex::meta_ui().update(|s| s.show_records());
+            p0nic::ui::codex::meta_ui().update(|s| {
+                s.show_records();
+                if show_history {
+                    s.records_tab = 1;
+                }
+            });
             for _ in 0..6 {
                 mock::advance_ms(33);
                 app.tick();
@@ -2200,6 +2235,55 @@ fn main() {
             });
             game.abandon();
             for _ in 0..24 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "results_5x_paged" => {
+            enter_arena(&game);
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                let (px, py) = (g.sim.player.x, g.sim.player.y);
+                g.sim.spawn_pedestal(
+                    sim::OfferKind::Weapon(p0nic::data::WeaponId::Missile, 4),
+                    px,
+                    py,
+                    0,
+                    0,
+                    false,
+                    false,
+                );
+                g.sim.interact_nearest_pedestal(false);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 4);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EventLoop, 3);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::FlameBarrel, 4);
+                g.sim.compile_ring();
+                g.sim.transformations = 0b11111;
+                g.sim.wave = 24;
+                g.sim.kills = 528;
+                g.sim.player.level = 25;
+                g.sim.player.materials = 2975;
+                let all = p0nic::data::ItemId::ALL;
+                let step = (all.len() / 42).max(1);
+                for slot in 0..42 {
+                    let id = all[(slot * step) % all.len()];
+                    g.sim.items.push(p0nic::sim::ItemInst {
+                        def: id,
+                        tier: ((slot % 4) + 1) as u8,
+                    });
+                }
+                g.sim.phase = p0nic::sim::Phase::Victory;
+                g.sim.settle_meta();
+            });
+            // Advance frames so `finish_run` & count-up animation reach final figures.
+            for _ in 0..48 {
                 mock::advance_ms(16);
                 app.tick();
             }

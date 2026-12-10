@@ -141,7 +141,7 @@ fn wave_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             padding: @width { Padding {
-                top: Dimension::px(pick(width, 46, 118)),
+                top: Dimension::px(pick(width, 46, 154)),
                 right: Dimension::px(12),
                 bottom: Dimension::px(0),
                 left: Dimension::px(12),
