@@ -7,12 +7,12 @@
 //! than a three-colour data entry: a cream belly, a pink nose, grey-brown hands.
 
 use super::palette::{
-    ACCENT, BODY, BODY_HI, BODY_LO, EYE, GOLD, INK, PUPIL, SLOTS, STEEL_LO, TRIM, dark_bank,
-    light_bank, outline_color, slots,
+    ACCENT, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL, STEEL_LO,
+    TRIM, dark_bank, light_bank, outline_color, slots,
 };
 use super::sculpt::{
     CX, CY, Cells, Scratch, bands, blank, blob, cone, footprint_radius, limb, pack, paint_front,
-    paint_top, roof, voxel_model, window,
+    paint_top, put, roof, voxel_model, window,
 };
 use crate::data::Palette;
 use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
@@ -44,13 +44,17 @@ const fn milk_frog() -> Scratch {
         BODY_LO,
     );
     bands(&mut g, BODY, BODY_HI, BODY_LO, 21, 2);
-    // The two nubs of horn on the crown, painted after the bands.
+    // The two nubs of horn on the crown, topped with tiny golden crown studs.
     blob(&mut g, [CX - 8, CY, 49], [2, 2, 2], 2, BODY_LO);
     blob(&mut g, [CX + 8, CY, 49], [2, 2, 2], 2, BODY_LO);
-    // The cream belly, stepped so it reads as an oval from chest to lower belly.
+    put(&mut g, 24, 28, 25, GOLD);
+    put(&mut g, 32, 28, 25, GOLD);
+    // The cream belly, stepped so it reads as an oval from chest to lower belly,
+    // with a crisp neon-emerald frog sigil at center chest.
     paint_front(&mut g, 18, 37, 4, 12, 1, TRIM);
     paint_front(&mut g, 20, 35, 12, 18, 1, TRIM);
     paint_front(&mut g, 22, 33, 18, 22, 1, TRIM);
+    paint_front(&mut g, 27, 28, 13, 14, 1, GLOW);
     // Arms from the shoulders down to the belly, ending in dark hands.
     limb(
         &mut g,
@@ -77,11 +81,14 @@ const fn milk_frog() -> Scratch {
     // Three toes on each foot, dark at the tips.
     paint_front(&mut g, 21, 27, 0, 1, 1, INK);
     paint_front(&mut g, 28, 34, 0, 1, 1, INK);
-    // The face: eyes wide apart and half shut over a green iris, then the laugh.
+    // The face: eyes wide apart and half shut over a green iris with glossy
+    // specular glints, then the signature wide toothy laugh.
     paint_front(&mut g, 22, 25, 21, 23, 1, ACCENT);
     paint_front(&mut g, 30, 33, 21, 23, 1, ACCENT);
     paint_front(&mut g, 23, 24, 21, 22, 2, PUPIL);
     paint_front(&mut g, 31, 32, 21, 22, 2, PUPIL);
+    paint_front(&mut g, 22, 22, 23, 23, 2, EYE);
+    paint_front(&mut g, 30, 30, 23, 23, 2, EYE);
     paint_front(&mut g, 22, 25, 24, 24, 1, BODY_LO);
     paint_front(&mut g, 30, 33, 24, 24, 1, BODY_LO);
     paint_front(&mut g, 24, 31, 17, 20, 2, INK);
@@ -111,24 +118,29 @@ const fn mao_die() -> Scratch {
         BODY_LO,
     );
     bands(&mut g, BODY, BODY_HI, BODY_LO, 25, 3);
-    // Tabby bars across the forehead.
+    // Tabby bars across the forehead & bold cheek stripes.
     paint_front(&mut g, 23, 24, 23, 26, 1, BODY_LO);
-    paint_front(&mut g, 27, 28, 24, 27, 1, BODY_LO);
+    paint_front(&mut g, 27, 28, 24, 27, 1, INK);
     paint_front(&mut g, 31, 32, 23, 26, 1, BODY_LO);
-    // White muzzle, chin and chest.
+    // White muzzle, chin and chest, crowned by a gleaming boss gold chain collar.
     paint_front(&mut g, 22, 33, 11, 18, 1, TRIM);
     paint_front(&mut g, 24, 31, 8, 11, 1, TRIM);
     paint_front(&mut g, 22, 33, 3, 8, 1, TRIM);
-    // Round dark eyes, a pink nose, and the hiss.
+    paint_front(&mut g, 22, 33, 7, 8, 2, GOLD);
+    paint_front(&mut g, 27, 28, 5, 7, 2, GOLD);
+    paint_front(&mut g, 27, 27, 6, 6, 3, EYE);
+    // Round dark eyes, a pink nose, twitching cheek whiskers, and sharp fangs.
     paint_front(&mut g, 20, 23, 19, 21, 2, PUPIL);
     paint_front(&mut g, 32, 35, 19, 21, 2, PUPIL);
-    paint_front(&mut g, 22, 22, 21, 21, 3, EYE);
-    paint_front(&mut g, 33, 33, 21, 21, 3, EYE);
+    paint_front(&mut g, 21, 22, 21, 21, 3, EYE);
+    paint_front(&mut g, 33, 34, 21, 21, 3, EYE);
+    paint_front(&mut g, 19, 20, 15, 15, 2, EYE);
+    paint_front(&mut g, 35, 36, 15, 15, 2, EYE);
     paint_front(&mut g, 27, 28, 16, 17, 2, ACCENT);
     paint_front(&mut g, 24, 31, 11, 14, 2, INK);
     paint_front(&mut g, 26, 29, 11, 12, 3, ACCENT);
-    paint_front(&mut g, 24, 24, 14, 14, 3, EYE);
-    paint_front(&mut g, 31, 31, 14, 14, 3, EYE);
+    paint_front(&mut g, 24, 24, 13, 14, 3, EYE);
+    paint_front(&mut g, 31, 31, 13, 14, 3, EYE);
     g
 }
 
@@ -158,13 +170,20 @@ const fn hakimi() -> Scratch {
     paint_front(&mut g, 25, 26, 17, 19, 1, BODY_LO);
     paint_front(&mut g, 27, 28, 18, 20, 1, BODY_LO);
     paint_front(&mut g, 29, 30, 17, 19, 1, BODY_LO);
-    // White muzzle and chest, green eyes, a pink nose.
+    // Contrasting cream tip on the curled honey tail.
+    blob(&mut g, [CX + 12, CY + 16, 25], [3, 3, 3], 2, TRIM);
+    // White muzzle and chest, coral collar + golden bell, glossy eyes, pink nose.
     paint_front(&mut g, 24, 31, 8, 12, 1, TRIM);
     paint_front(&mut g, 25, 30, 3, 8, 1, TRIM);
+    paint_front(&mut g, 24, 31, 7, 7, 2, ACCENT);
+    paint_front(&mut g, 27, 28, 5, 6, 2, GOLD);
+    paint_front(&mut g, 27, 27, 6, 6, 3, EYE);
     paint_front(&mut g, 21, 24, 13, 16, 1, GOLD);
     paint_front(&mut g, 31, 34, 13, 16, 1, GOLD);
     paint_front(&mut g, 22, 23, 14, 15, 1, PUPIL);
     paint_front(&mut g, 32, 33, 14, 15, 1, PUPIL);
+    paint_front(&mut g, 22, 22, 15, 15, 2, EYE);
+    paint_front(&mut g, 32, 32, 15, 15, 2, EYE);
     paint_front(&mut g, 27, 28, 12, 12, 2, ACCENT);
     g
 }
@@ -184,9 +203,17 @@ const fn capybara() -> Scratch {
     paint_front(&mut g, 17, 25, 0, 1, 1, ACCENT);
     paint_front(&mut g, 30, 38, 0, 1, 1, ACCENT);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 16, 2);
-    // Eyes sit on top of the head, a third of the way back from the snout.
+    // Eyes sit on top of the head, a third of the way back from the snout,
+    // with tiny sleepy specular catchlights.
     paint_top(&mut g, 21, 23, 11, 13, 1, PUPIL);
     paint_top(&mut g, 32, 34, 11, 13, 1, PUPIL);
+    paint_top(&mut g, 21, 21, 11, 11, 1, EYE);
+    paint_top(&mut g, 32, 32, 11, 11, 1, EYE);
+    // Iconic plump tangerine balanced serenely atop the capybara's crown!
+    blob(&mut g, [CX, CY - 15, 44], [6, 6, 4], 2, EMBER);
+    blob(&mut g, [CX - 2, CY - 16, 46], [2, 2, 2], 2, GOLD);
+    put(&mut g, 28, 20, 24, INK);
+    blob(&mut g, [CX + 4, CY - 15, 48], [3, 2, 1], 2, GLOW);
     // The blunt snout: a dark flat front with two nostrils.
     paint_front(&mut g, 21, 34, 12, 20, 1, ACCENT);
     paint_front(&mut g, 25, 26, 17, 17, 2, INK);
@@ -215,10 +242,14 @@ const fn malou() -> Scratch {
         BODY_LO,
     );
     bands(&mut g, BODY, BODY_HI, BODY_LO, 18, 3);
-    // The peak of fur on the crown.
+    // The peak of fur on the crown with crisp dark tip + gold left ear stud.
     cone(&mut g, [CX, CY], [6, 5], [1, 1], 21, 26, BODY_LO);
-    // The pale face runs from the brow to the chin; the cap stays above it.
+    put(&mut g, 28, 28, 26, INK);
+    blob(&mut g, [CX - 19, CY - 1, 27], [2, 2, 2], 2, GOLD);
+    // The pale face runs from the brow to the chin with rosy cheek blushes.
     paint_front(&mut g, 23, 32, 9, 19, 1, TRIM);
+    paint_front(&mut g, 23, 24, 12, 12, 1, ACCENT);
+    paint_front(&mut g, 31, 32, 12, 12, 1, ACCENT);
     paint_front(&mut g, 24, 26, 14, 16, 1, PUPIL);
     paint_front(&mut g, 29, 31, 14, 16, 1, PUPIL);
     paint_front(&mut g, 24, 24, 16, 16, 1, EYE);
@@ -238,7 +269,11 @@ const fn mambo() -> Scratch {
     cone(&mut g, [CX + 8, CY], [10, 4], [2, 2], 24, 31, ACCENT);
     cone(&mut g, [CX + 8, CY], [2, 2], [10, 4], 0, 6, ACCENT);
     bands(&mut g, BODY, BODY_LO, TRIM, 23, 8);
-    paint_front(&mut g, 24, 28, 11, 14, 1, BODY_HI);
+    // Iridescent silver-steel flank shimmer scales & gleaming dorsal fin tip.
+    paint_front(&mut g, 22, 32, 16, 18, 1, STEEL);
+    paint_front(&mut g, 24, 29, 11, 14, 1, BODY_HI);
+    paint_front(&mut g, 25, 29, 17, 17, 1, EYE);
+    paint_front(&mut g, 30, 32, 27, 29, 1, GLOW);
     paint_front(&mut g, 17, 18, 19, 20, 1, PUPIL);
     paint_front(&mut g, 17, 17, 20, 20, 2, EYE);
     paint_front(&mut g, 15, 16, 13, 14, 1, INK);
