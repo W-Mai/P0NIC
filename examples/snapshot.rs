@@ -1083,6 +1083,281 @@ fn main() {
                 app.tick();
             }
         }
+        "vfx_boss_auras" | "vfx_boss_auras_3d" => {
+            let third_person = scene == "vfx_boss_auras_3d";
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            p0nic::settings::set_transform_cine(false);
+            if third_person {
+                game.toggle_camera();
+            }
+            for _ in 0..45 {
+                mock::advance_ms(24);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.hp = g.sim.player.max_hp;
+                });
+            }
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.player.x = Fixed::from_int(800);
+                g.sim.player.y = Fixed::from_int(550);
+                g.sim.player.vx = Fixed::ZERO;
+                g.sim.player.vy = Fixed::ZERO;
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.enemies.clear();
+                g.sim.projectiles.clear();
+                g.sim.pickups.clear();
+                for n in &mut g.sim.boss_arena.nodes {
+                    n.active = false;
+                }
+
+                // 1. Player floor auras: Zen Capybara Lotus + Rollback Shield
+                //    + Panic Dash velocity chevron afterimages + CherryGhost holographic prism!
+                g.sim.transformations = p0nic::data::TransformTag::SlackHeal.bit();
+                g.sim.active.rollback_shield_timer = Fixed::from_int(4);
+                g.sim.active.cherry_ghost = p0nic::sim::CherryGhost {
+                    active: true,
+                    weapon: Some(p0nic::data::WeaponId::Missile),
+                    tier: 3,
+                    timer: Fixed::from_int(11),
+                    cooldown: Fixed::from_int(2),
+                };
+                g.sim.dash.afterimages = [
+                    (
+                        Fixed::from_int(740),
+                        Fixed::from_int(580),
+                        Fixed::from_ratio(4, 10),
+                    ),
+                    (
+                        Fixed::from_int(760),
+                        Fixed::from_int(570),
+                        Fixed::from_ratio(3, 10),
+                    ),
+                    (
+                        Fixed::from_int(780),
+                        Fixed::from_int(560),
+                        Fixed::from_ratio(2, 10),
+                    ),
+                ];
+
+                // 2. Staggered LegacyMonolith Boss with floor aura + Spell-Card circle strictly BELOW
+                //    and crackling BSOD short-circuit lightning + glitch bars + cyan spark ABOVE!
+                let boss_uid = 8801u32;
+                g.sim.boss_uid = Some(boss_uid);
+                g.sim.enemies.push(sim::Enemy {
+                    uid: boss_uid,
+                    kind: p0nic::data::EnemyId::Deadline,
+                    x: Fixed::from_int(800),
+                    y: Fixed::from_int(385),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(1800),
+                    max_hp: Fixed::from_int(3000),
+                    radius: Fixed::from_int(46),
+                    facing: Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::from_int(2),
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::LegacyMonolith,
+                    posture: Fixed::from_int(100),
+                    stagger_timer: Fixed::from_int(3),
+                    stagger_count: 1,
+                    dps_window: Fixed::from_int(3),
+                    phase_invuln: Fixed::ZERO,
+                });
+                // Two DbShard emerald pylons streaming live energy tethers into LegacyMonolith!
+                g.sim.boss_arena.nodes[0] = p0nic::sim::BossNode {
+                    active: true,
+                    kind: p0nic::sim::BossNodeKind::DbShard,
+                    x: Fixed::from_int(660),
+                    y: Fixed::from_int(425),
+                    radius: Fixed::from_int(18),
+                    hp: Fixed::from_int(160),
+                    max_hp: Fixed::from_int(220),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                g.sim.boss_arena.nodes[1] = p0nic::sim::BossNode {
+                    active: true,
+                    kind: p0nic::sim::BossNodeKind::DbShard,
+                    x: Fixed::from_int(940),
+                    y: Fixed::from_int(425),
+                    radius: Fixed::from_int(18),
+                    hp: Fixed::from_int(220),
+                    max_hp: Fixed::from_int(220),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+                // Ground-plane spell-card magic circle under the Boss!
+                g.fx.ingest(&sim::SimEvent::BossPhase {
+                    kind: p0nic::data::EnemyId::Deadline,
+                    phase: 1,
+                });
+                // 3. Crate & Health pickups with rarity ground rings + twinkling pixel sparkles!
+                g.sim.pickups.push(p0nic::sim::Pickup {
+                    x: Fixed::from_int(685),
+                    y: Fixed::from_int(520),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    kind: p0nic::sim::PickupKind::Crate,
+                    value: 1,
+                    age: Fixed::from_ratio(5, 10),
+                    magnet: false,
+                });
+                g.sim.pickups.push(p0nic::sim::Pickup {
+                    x: Fixed::from_int(915),
+                    y: Fixed::from_int(520),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    kind: p0nic::sim::PickupKind::Health,
+                    value: 12,
+                    age: Fixed::from_ratio(8, 10),
+                    magnet: false,
+                });
+                // 4. Upgraded danmaku & tactical projectiles: Scale (5-seg crescent), Star, Kunai,
+                //    BigOrb, Laser (with travelling plasma beads), Grenade (flickering fuse spark)!
+                let make_proj = |x: i32,
+                                 y: i32,
+                                 vx: i32,
+                                 vy: i32,
+                                 r: i32,
+                                 style: p0nic::sim::ProjStyle,
+                                 from_player: bool| {
+                    p0nic::sim::Projectile {
+                        x: Fixed::from_int(x),
+                        y: Fixed::from_int(y),
+                        vx: Fixed::from_int(vx),
+                        vy: Fixed::from_int(vy),
+                        radius: Fixed::from_int(r),
+                        damage: Fixed::from_int(18),
+                        crit: false,
+                        pierce_left: 0,
+                        life: Fixed::from_int(3),
+                        from_player,
+                        weapon: None,
+                        style,
+                        explosion: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        chain: 0,
+                        last_hit: 0,
+                        hit_count: 0,
+                        len: Fixed::ZERO,
+                        path: [(Fixed::ZERO, Fixed::ZERO); 8],
+                        path_n: 0,
+                        accel: Fixed::ZERO,
+                        sway: Fixed::ZERO,
+                        delay: Fixed::ZERO,
+                        ast: p0nic::sim::AstFlags::default(),
+                        slot: 0,
+                        recurse_depth: 0,
+                        bounce_left: 0,
+                        orbit_timer: Fixed::ZERO,
+                        orbit_angle: Fixed::ZERO,
+                    }
+                };
+                g.sim.projectiles.push(make_proj(
+                    710,
+                    440,
+                    -80,
+                    140,
+                    10,
+                    p0nic::sim::ProjStyle::Scale,
+                    false,
+                ));
+                g.sim.projectiles.push(make_proj(
+                    755,
+                    435,
+                    -40,
+                    150,
+                    9,
+                    p0nic::sim::ProjStyle::Star,
+                    false,
+                ));
+                g.sim.projectiles.push(make_proj(
+                    845,
+                    435,
+                    40,
+                    150,
+                    9,
+                    p0nic::sim::ProjStyle::Kunai,
+                    false,
+                ));
+                g.sim.projectiles.push(make_proj(
+                    890,
+                    440,
+                    90,
+                    140,
+                    11,
+                    p0nic::sim::ProjStyle::BigOrb,
+                    false,
+                ));
+                g.sim.projectiles.push(make_proj(
+                    655,
+                    475,
+                    0,
+                    420,
+                    6,
+                    p0nic::sim::ProjStyle::Laser,
+                    false,
+                ));
+                g.sim.projectiles.push(make_proj(
+                    945,
+                    480,
+                    -30,
+                    80,
+                    9,
+                    p0nic::sim::ProjStyle::Grenade,
+                    true,
+                ));
+
+                // 5. Crisp drop-shadow damage numbers (normal, golden crit with `+` glint)!
+                g.fx.ingest(&sim::SimEvent::EnemyHit {
+                    uid: boss_uid,
+                    x: Fixed::from_int(775),
+                    y: Fixed::from_int(365),
+                    amount: Fixed::from_int(142),
+                    crit: false,
+                    weapon: None,
+                });
+                g.fx.ingest(&sim::SimEvent::EnemyHit {
+                    uid: boss_uid,
+                    x: Fixed::from_int(835),
+                    y: Fixed::from_int(355),
+                    amount: Fixed::from_int(988),
+                    crit: true,
+                    weapon: None,
+                });
+                g.fx.ingest(&sim::SimEvent::PlayerHealed {
+                    amount: Fixed::from_int(24),
+                });
+                g.fx.tick(48);
+                let target = [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(470)];
+                let (bw, bh) = g.sim.world_bounds();
+                g.fx.follow(target, [fixed(400.0), fixed(400.0)], [bw, bh], 1000);
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+        }
         "prod_outage_blackout" => {
             enter_arena(&game);
             game.update(|g| {

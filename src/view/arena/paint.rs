@@ -527,25 +527,4 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             y_lo = y_hi;
         }
     }
-
-    pub fn arc(
-        &mut self,
-        center: Point,
-        radius: Fixed,
-        start_angle: Fixed,
-        end_angle: Fixed,
-        color: Color,
-        width: Fixed,
-    ) {
-        self.paint.draw(&DrawCommand::Arc {
-            center,
-            transform: self.transform,
-            radius,
-            start_angle,
-            end_angle,
-            color,
-            width,
-            opa: 255,
-        });
-    }
 }
