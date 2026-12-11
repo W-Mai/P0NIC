@@ -30,6 +30,55 @@ thread_local! {
     /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
     /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
     static WALL_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Reusable 2-row `RGBA8888` strip (`<= 640×2`, 5 KB) for 1-blit sky dither seams.
+    static SKY_SEAM_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Emit one 4px-tall 2px-voxel-grid checkerboard pixel-dither seam across the
+/// full viewport width in ONE single `p.blit` (instead of 640 separate fills!).
+fn sky_dither_seam(
+    p: &mut ArenaPainter<'_, '_>,
+    view: Rect,
+    seam_y: i32,
+    top_c: Color,
+    bot_c: Color,
+) {
+    let (_, sx, _, pixels) = placement(view);
+    let fw = usize::from(pixels[0]);
+    if fw == 0 {
+        return;
+    }
+    SKY_SEAM_BUF.with(|cell| {
+        let mut buf = cell.borrow_mut();
+        let needed = fw * 2 * 4;
+        if buf.len() != needed {
+            buf.resize(needed, 0);
+        }
+        let tc = [top_c.r, top_c.g, top_c.b, top_c.a];
+        let bc = [bot_c.r, bot_c.g, bot_c.b, bot_c.a];
+        for px in 0..fw {
+            let i0 = px * 4;
+            let i1 = (fw + px) * 4;
+            if (px & 1) == 0 {
+                buf[i0..i0 + 4].copy_from_slice(&bc);
+                buf[i1..i1 + 4].copy_from_slice(&tc);
+            } else {
+                buf[i0..i0 + 4].copy_from_slice(&tc);
+                buf[i1..i1 + 4].copy_from_slice(&bc);
+            }
+        }
+        if let Ok(tex) = Texture::from_ref(&buf, fw as u16, 2, ColorFormat::RGBA8888) {
+            p.blit(
+                Rect::new(
+                    view.x,
+                    Fixed::from_int(seam_y),
+                    Fixed::from_int(fw as i32) * sx,
+                    Fixed::from_int(4),
+                ),
+                &tex,
+            );
+        }
+    });
 }
 
 /// Corner budget: a convex polygon gains at most two corners per cut, four
@@ -891,6 +940,7 @@ impl Poly {
 /// In Tower mode (`tower.is_some()`), void and solid-wall cells are skipped so
 /// no purple arena grid bleeds past room walls and no separate void-mask quads
 /// ever overlap or pop at the horizon.
+#[allow(clippy::too_many_arguments)]
 pub fn projected_floor(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -899,6 +949,7 @@ pub fn projected_floor(
     bounds: [Fixed; 2],
     tower: Option<&crate::sim::TowerState>,
     clock: u64,
+    optics: Option<&crate::view::arena::optics::OpticsField>,
 ) {
     backdrop(p, cam, view, tower.map(|t| t.floor), clock);
     let aw = fixed(bounds[0]);
@@ -908,7 +959,7 @@ pub fn projected_floor(
     // baked `.mirx` pixel-art floor textures (`tower_floors.mirx` 1F..6F or
     // `floor_tiles.mirx`) in ONE single aligned blit per frame (fast on both
     // desktop `SwRenderer` and `WebCanvas`, exact pixel lock to `StackViewport`).
-    if rasterize_textured_floor(p, cam, view, aw, ah, tower, clock) {
+    if rasterize_textured_floor(p, cam, view, aw, ah, tower, clock, optics) {
         if tower.is_none() {
             let wall_h = Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO);
             if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah)
@@ -981,13 +1032,14 @@ pub fn projected_floor(
     );
 }
 
-/// Exact perspective-correct scanline floor caster: maps every ground pixel
-/// `(y = 0)` of the `StackViewport` frame directly onto the baked `.mirx`
-/// pixel-art tiles (`tower_floors.mirx` 1F..6F or tinted `floor_tiles.mirx`),
-/// plus 4-sided wall-base contact ambient occlusion, subtle room tints, and
-/// horizon depth fog, then submits a single axis-aligned `p.blit`.
+/// Exact perspective-correct (and orthographic top-down) scanline floor caster:
+/// maps every ground pixel `(y = 0)` of the `StackViewport` frame directly onto
+/// the baked `.mirx` pixel-art tiles (`tower_floors.mirx` 1F..7F or tinted
+/// `floor_tiles.mirx`), applies 4-sided wall-base AO, room mood tints, horizon
+/// depth fog, and live `OpticsField` lighting/refraction/lensing/glitch passes,
+/// then submits a single axis-aligned `p.blit`.
 #[allow(clippy::too_many_arguments)]
-fn rasterize_textured_floor(
+pub(super) fn rasterize_textured_floor(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
@@ -995,6 +1047,7 @@ fn rasterize_textured_floor(
     ah: Fixed,
     tower: Option<&crate::sim::TowerState>,
     clock: u64,
+    optics: Option<&crate::view::arena::optics::OpticsField>,
 ) -> bool {
     let (origin, sx, sy, pixels) = placement(view);
     let fw = usize::from(pixels[0]);
@@ -1147,8 +1200,8 @@ fn rasterize_textured_floor(
                     let mut tx_fp = (wx_0 * inv_tile * FP_SCALE) as i64;
                     let mut tz_fp = (wz_0 * inv_tile * FP_SCALE) as i64;
 
-                    // Per-floor atmospheric depth fog toward biome void.
-                    let fog = if depth > 420.0 {
+                    // Per-floor atmospheric depth fog toward biome void (3D perspective only).
+                    let fog = if persp > 0.0 && depth > 420.0 {
                         (((depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
                     } else {
                         0
@@ -1281,6 +1334,9 @@ fn rasterize_textured_floor(
                 }
 
                 if y_max > y_min {
+                    if let Some(opt) = optics {
+                        opt.apply_to_buffer(&mut buf, fw, fh, y_min, y_max);
+                    }
                     let sub_h = (y_max - y_min) as u16;
                     let slice = &buf[y_min * fw * 4..y_max * fw * 4];
                     if let Ok(tex) =
@@ -1355,7 +1411,7 @@ fn rasterize_textured_floor(
                 let mut tx_fp = (wx_0 * inv_tile * FP_SCALE) as i64;
                 let mut tz_fp = (wz_0 * inv_tile * FP_SCALE) as i64;
 
-                let fog = if depth > 460.0 {
+                let fog = if persp > 0.0 && depth > 460.0 {
                     (((depth - 460.0) / 1100.0).clamp(0.0, 0.45) * 256.0) as i32
                 } else {
                     0
@@ -1441,6 +1497,9 @@ fn rasterize_textured_floor(
             }
 
             if y_max > y_min {
+                if let Some(opt) = optics {
+                    opt.apply_to_buffer(&mut buf, fw, fh, y_min, y_max);
+                }
                 let sub_h = (y_max - y_min) as u16;
                 let slice = &buf[y_min * fw * 4..y_max * fw * 4];
                 if let Ok(tex) = Texture::from_ref(slice, fw as u16, sub_h, ColorFormat::RGBA8888) {
@@ -1555,6 +1614,39 @@ fn backdrop(
                 *color,
                 Fixed::ZERO,
             );
+            // Crisp 2px Bayer pixel-dither seam between adjacent sky color bands (1 blit!).
+            if i + 1 < sky.len() {
+                sky_dither_seam(p, view, (y1.to_int() & !1) - 2, *color, sky[i + 1]);
+            }
+        }
+        // Twinkling 2px pixel stars in the upper corporate night sky!
+        let star_tick = (clock_ms / 420) as u32;
+        let vw_star = view.w.to_int().max(64);
+        let hh_star = height.to_int().max(16);
+        let yaw_star = ((cam.yaw.to_f32() / 360.0) * (vw_star as f32) * 0.7).round() as i32;
+        for s in 0..22i32 {
+            let sh = cell_hash(s * 17 + i32::from(fl) * 11, 59);
+            let sx =
+                (((sh.wrapping_mul(37) as i32).wrapping_sub(yaw_star)).rem_euclid(vw_star)) & !1;
+            let sy = (view.y.to_int()
+                + (((sh >> 8) & 0xFFFF) as i32 % (hh_star * 65 / 100).max(8)))
+                & !1;
+            let bright = (sh + star_tick).is_multiple_of(5);
+            let sc_col = if bright {
+                Color::rgba(246, 250, 255, 225)
+            } else {
+                Color::rgba(196, 212, 248, 128)
+            };
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(view.x.to_int() + sx),
+                    Fixed::from_int(sy),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                sc_col,
+                Fixed::ZERO,
+            );
         }
         // Yaw-scrolling pixel-art corporate cyber-skyline silhouettes & twinkling office lights.
         let win_col = match fl {
@@ -1599,12 +1691,38 @@ fn backdrop(
                 bldg_col,
                 Fixed::ZERO,
             );
-            // Crisp 2px pixel cornice catchlight on skyscraper roof.
+            // Crisp 2px pixel cornice catchlight on skyscraper roof + blinking red beacon!
             p.fill(
                 Rect::new(bx, by, Fixed::from_int(bw), Fixed::from_int(2)),
                 rim_col,
                 Fixed::ZERO,
             );
+            if hash.is_multiple_of(3) {
+                let ant_x = (bx.to_int() + bw / 2) & !1;
+                let ant_y = (by.to_int() - 8) & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(ant_x),
+                        Fixed::from_int(ant_y + 2),
+                        Fixed::from_int(2),
+                        Fixed::from_int(6),
+                    ),
+                    rim_col,
+                    Fixed::ZERO,
+                );
+                if (blink_phase + (hash & 3)).is_multiple_of(2) {
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(ant_x),
+                            Fixed::from_int(ant_y),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(255, 72, 92, 235),
+                        Fixed::ZERO,
+                    );
+                }
+            }
             // Sparse lit 2x2 pixel office windows.
             let cols = ((bw - 8) / 8).clamp(1, 5);
             let rows = ((bh - 8) / 8).clamp(1, 5);
@@ -1629,13 +1747,44 @@ fn backdrop(
         return;
     }
     let bands = theme().sky.len() as i32;
-    for (i, color) in theme().sky.iter().enumerate() {
+    let sky_arr = theme().sky;
+    for (i, color) in sky_arr.iter().enumerate() {
         let y0 = view.y + height * Fixed::from_int(i as i32) / Fixed::from_int(bands);
         let y1 = view.y + height * Fixed::from_int(i as i32 + 1) / Fixed::from_int(bands);
         // A pixel of overlap hides the seam between two bands.
         p.fill(
             Rect::new(view.x, y0, view.w, y1 - y0 + Fixed::ONE),
             *color,
+            Fixed::ZERO,
+        );
+        // Crisp 2px pixel-dither seam between adjacent night-sky bands (1 blit!).
+        if i + 1 < sky_arr.len() {
+            sky_dither_seam(p, view, (y1.to_int() & !1) - 2, *color, sky_arr[i + 1]);
+        }
+    }
+    // Twinkling 2px pixel stars across the classic night sky!
+    let star_tick = (clock_ms / 480) as u32;
+    let vw_star = view.w.to_int().max(64);
+    let hh_star = height.to_int().max(16);
+    let yaw_star = ((cam.yaw.to_f32() / 360.0) * (vw_star as f32) * 0.65).round() as i32;
+    for s in 0..20i32 {
+        let sh = cell_hash(s * 23, 83);
+        let sx = (((sh.wrapping_mul(41) as i32).wrapping_sub(yaw_star)).rem_euclid(vw_star)) & !1;
+        let sy =
+            (view.y.to_int() + (((sh >> 8) & 0xFFFF) as i32 % (hh_star * 68 / 100).max(8))) & !1;
+        let bright = (sh + star_tick).is_multiple_of(5);
+        p.fill(
+            Rect::new(
+                Fixed::from_int(view.x.to_int() + sx),
+                Fixed::from_int(sy),
+                Fixed::from_int(2),
+                Fixed::from_int(2),
+            ),
+            if bright {
+                Color::rgba(248, 246, 224, 215)
+            } else {
+                Color::rgba(196, 208, 238, 120)
+            },
             Fixed::ZERO,
         );
     }

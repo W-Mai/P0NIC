@@ -87,6 +87,7 @@ pub fn paint_effects(
     ctrl_f_lock(&mut p, cam, view, &game.sim, &game.fx);
     deaths_airborne(&mut p, cam, view, &game.fx);
     rings_airborne(&mut p, cam, view, &game.fx);
+    crate::view::arena::optics::paint_airborne_optics(&mut p, cam, view, game);
     bits(&mut p, cam, view, &game.fx);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
     sparks(&mut p, cam, view, &game.fx);
@@ -1485,42 +1486,101 @@ fn boss_arena_airborne_fx(
                             .wrapping_add(37),
                     );
                 }
-                // Dark obsidian-steel shaft with emerald neon core spine + copper collar
+                // 3-tone dark-outlined obsidian-steel obelisk shaft (lit left bevel, dark right
+                // flank, glowing emerald core spine & bright copper collar specular).
+                let wo = w + Fixed::from_int(2);
+                let tw = w * Fixed::from_ratio(8, 10);
+                let two = tw + Fixed::from_int(2);
+                p.quad(
+                    [
+                        Point::new(c.x - wo, c.y + Fixed::from_int(2)),
+                        Point::new(c.x + wo, c.y + Fixed::from_int(2)),
+                        Point::new(top.x + two, top.y - Fixed::from_int(2)),
+                        Point::new(top.x - two, top.y - Fixed::from_int(2)),
+                    ],
+                    Color::rgba(10, 14, 18, 245),
+                );
+                // Lit left obsidian-slate metallic face
                 p.quad(
                     [
                         Point::new(c.x - w, c.y),
-                        Point::new(c.x + w, c.y),
-                        Point::new(top.x + w * Fixed::from_ratio(8, 10), top.y),
-                        Point::new(top.x - w * Fixed::from_ratio(8, 10), top.y),
+                        Point::new(c.x, c.y),
+                        Point::new(top.x, top.y),
+                        Point::new(top.x - tw, top.y),
                     ],
-                    Color::rgba(18, 42, 34, 242),
+                    Color::rgba(34, 72, 60, 245),
+                );
+                // Shaded cool-indigo right face
+                p.quad(
+                    [
+                        Point::new(c.x, c.y),
+                        Point::new(c.x + w, c.y),
+                        Point::new(top.x + tw, top.y),
+                        Point::new(top.x, top.y),
+                    ],
+                    Color::rgba(14, 30, 28, 245),
+                );
+                // Luminous emerald core conduit + bright white-mint specular spine
+                p.line(
+                    Point::new(c.x, c.y - Fixed::from_int(2)),
+                    top,
+                    Color::rgba(46, 244, 158, 240),
+                    (w * Fixed::from_ratio(45, 100)).max(Fixed::from_int(4)),
                 );
                 p.line(
                     Point::new(c.x, c.y - Fixed::from_int(2)),
                     top,
-                    Color::rgba(52, 248, 162, 235),
-                    (w * Fixed::from_ratio(45, 100)).max(Fixed::from_int(3)),
+                    Color::rgba(218, 255, 236, 235),
+                    Fixed::from_int(2),
                 );
+                // Forged copper collar with warm top catchlight
                 p.line(
                     Point::new(c.x - w, c.y),
                     Point::new(c.x + w, c.y),
-                    Color::rgba(196, 134, 58, 230),
+                    Color::rgba(196, 134, 58, 240),
+                    Fixed::from_int(4),
+                );
+                p.line(
+                    Point::new(c.x - w, c.y - Fixed::from_int(2)),
+                    Point::new(c.x, c.y - Fixed::from_int(2)),
+                    Color::rgba(252, 212, 128, 235),
                     Fixed::from_int(2),
                 );
-                // Faceted emerald crystal beacon crown
+                // Dark-outlined 2-tone faceted emerald crystal beacon crown!
+                p.quad(
+                    [
+                        Point::new(cap.x, cap.y - Fixed::from_int(2)),
+                        Point::new(top.x + wo, top.y),
+                        Point::new(
+                            top.x,
+                            top.y + w * Fixed::from_ratio(65, 100) + Fixed::from_int(2),
+                        ),
+                        Point::new(top.x - wo, top.y),
+                    ],
+                    Color::rgba(10, 18, 20, 245),
+                );
+                p.quad(
+                    [
+                        cap,
+                        Point::new(top.x, top.y + w * Fixed::from_ratio(6, 10)),
+                        Point::new(top.x - w, top.y),
+                        cap,
+                    ],
+                    Color::rgba(136, 255, 206, 248),
+                );
                 p.quad(
                     [
                         cap,
                         Point::new(top.x + w, top.y),
                         Point::new(top.x, top.y + w * Fixed::from_ratio(6, 10)),
-                        Point::new(top.x - w, top.y),
+                        cap,
                     ],
-                    Color::rgba(76, 255, 178, 245),
+                    Color::rgba(36, 214, 136, 248),
                 );
                 p.disc(
                     top,
-                    (w * Fixed::from_ratio(4, 10)).max(Fixed::from_int(2)),
-                    Color::rgba(226, 255, 242, 245),
+                    (w * Fixed::from_ratio(35, 100)).max(Fixed::from_int(2)),
+                    Color::rgba(238, 255, 248, 250),
                 );
                 if node.max_hp > Fixed::ZERO && node.hp < node.max_hp {
                     let bw = Fixed::from_int(30);
@@ -4536,10 +4596,29 @@ fn projectiles(
                 );
             }
             ProjStyle::Kunai => {
-                // Dark-outlined pixel Kunai: crisp diamond blade, specular spine, grip & ring tail.
+                // 3-tone hue-shifted dark-outlined pixel Kunai: shaded lower facet, bright upper
+                // facet, blazing white specular spine, grip & ring tail.
                 let l = r * Fixed::from_ratio(18, 10);
                 let lo = l + Fixed::from_int(2);
-                let wo = r * Fixed::from_ratio(7, 10) + Fixed::from_int(2);
+                let w = r * Fixed::from_ratio(7, 10);
+                let wo = w + Fixed::from_int(2);
+                let tip = Point::new(center.x + dir[0] * l, center.y + dir[1] * l);
+                let tail = Point::new(
+                    center.x - dir[0] * l * Fixed::from_ratio(4, 10),
+                    center.y - dir[1] * l * Fixed::from_ratio(4, 10),
+                );
+                let side_a = Point::new(center.x + perp[0] * w, center.y + perp[1] * w);
+                let side_b = Point::new(center.x - perp[0] * w, center.y - perp[1] * w);
+                let shade = Color::rgb(
+                    (u16::from(color.r) * 62 / 100) as u8,
+                    (u16::from(color.g) * 52 / 100) as u8,
+                    (u16::from(color.b) * 72 / 100) as u8,
+                );
+                let hi = Color::rgb(
+                    color.r.saturating_add(48),
+                    color.g.saturating_add(64),
+                    color.b.saturating_add(42),
+                );
                 p.quad(
                     [
                         Point::new(center.x + dir[0] * lo, center.y + dir[1] * lo),
@@ -4550,48 +4629,44 @@ fn projectiles(
                         ),
                         Point::new(center.x - perp[0] * wo, center.y - perp[1] * wo),
                     ],
-                    Color::rgba(14, 12, 24, 230),
+                    Color::rgba(14, 12, 24, 235),
                 );
-                p.quad(
-                    [
-                        Point::new(center.x + dir[0] * l, center.y + dir[1] * l),
-                        Point::new(
-                            center.x + perp[0] * r * Fixed::from_ratio(7, 10),
-                            center.y + perp[1] * r * Fixed::from_ratio(7, 10),
-                        ),
-                        Point::new(
-                            center.x - dir[0] * l * Fixed::from_ratio(4, 10),
-                            center.y - dir[1] * l * Fixed::from_ratio(4, 10),
-                        ),
-                        Point::new(
-                            center.x - perp[0] * r * Fixed::from_ratio(7, 10),
-                            center.y - perp[1] * r * Fixed::from_ratio(7, 10),
-                        ),
-                    ],
-                    color,
-                );
+                // Shaded facet + lit bevel facet
+                p.quad([tip, side_a, tail, tip], shade);
+                p.quad([tip, tail, side_b, tip], hi);
                 p.line(
                     center,
                     Point::new(
                         center.x + dir[0] * l * Fixed::from_ratio(85, 100),
                         center.y + dir[1] * l * Fixed::from_ratio(85, 100),
                     ),
-                    Color::rgb(255, 255, 255),
-                    Fixed::ONE,
+                    Color::rgb(255, 252, 244),
+                    Fixed::from_int(2),
                 );
                 let back = Point::new(center.x - dir[0] * r * 2, center.y - dir[1] * r * 2);
-                p.line(center, back, color, Fixed::from_int(2));
-                p.ring(back, r * Fixed::from_ratio(5, 10), color, Fixed::ONE);
+                p.line(center, back, shade, Fixed::from_int(2));
+                p.ring(
+                    back,
+                    r * Fixed::from_ratio(5, 10),
+                    color,
+                    Fixed::from_int(2),
+                );
             }
             ProjStyle::Scale => {
-                // Tight 5-segment dark-outlined tapered pixel crescent blade (two-pass outline then
-                // seamless color fill so ink never bleeds across segment joints; zero AA arc!).
+                // 3-tone dark-outlined tapered pixel crescent blade (deep shaded inner curve,
+                // vibrant midtone body, gleaming white leading crest; zero AA arc!).
                 let base_ang = Fixed::atan2(dir[1], dir[0]);
                 let half_span = Fixed::from_ratio(108, 100);
                 let r_out = r * Fixed::from_ratio(128, 100);
                 let r_in = r * Fixed::from_ratio(56, 100);
                 let ink = Color::rgba(14, 12, 24, 235);
+                let shade = Color::rgb(
+                    (u16::from(color.r) * 64 / 100) as u8,
+                    (u16::from(color.g) * 52 / 100) as u8,
+                    (u16::from(color.b) * 76 / 100) as u8,
+                );
                 let mut out_pts = [Point::ZERO; 6];
+                let mut mid_pts = [Point::ZERO; 6];
                 let mut in_pts = [Point::ZERO; 6];
                 let mut ink_out = [Point::ZERO; 6];
                 let mut ink_in = [Point::ZERO; 6];
@@ -4601,8 +4676,10 @@ fn projectiles(
                     let t = (Fixed::ONE - (f - Fixed::HALF).abs() * Fixed::from_ratio(16, 10))
                         .max(Fixed::from_ratio(18, 100));
                     let ri = r_out - (r_out - r_in) * t;
+                    let rm = (r_out + ri) * Fixed::HALF;
                     let (sn, cs) = (Fixed::sin_rad(a), Fixed::cos_rad(a));
                     out_pts[i as usize] = Point::new(center.x + cs * r_out, center.y + sn * r_out);
+                    mid_pts[i as usize] = Point::new(center.x + cs * rm, center.y + sn * rm);
                     in_pts[i as usize] = Point::new(center.x + cs * ri, center.y + sn * ri);
                     ink_out[i as usize] = Point::new(
                         center.x + cs * (r_out + Fixed::from_int(2)),
@@ -4621,7 +4698,16 @@ fn projectiles(
                 }
                 for seg in 0..5usize {
                     p.quad(
-                        [out_pts[seg], out_pts[seg + 1], in_pts[seg + 1], in_pts[seg]],
+                        [mid_pts[seg], mid_pts[seg + 1], in_pts[seg + 1], in_pts[seg]],
+                        shade,
+                    );
+                    p.quad(
+                        [
+                            out_pts[seg],
+                            out_pts[seg + 1],
+                            mid_pts[seg + 1],
+                            mid_pts[seg],
+                        ],
                         color,
                     );
                 }
@@ -4629,24 +4715,33 @@ fn projectiles(
                     p.line(
                         out_pts[seg],
                         out_pts[seg + 1],
-                        Color::rgba(255, 248, 252, 235),
+                        Color::rgba(255, 250, 246, 240),
                         Fixed::from_int(2),
                     );
                 }
             }
             ProjStyle::Star => {
-                // Dark-outlined symmetrical 4-pointed spinning arcade pixel star!
+                // 3-tone dark-outlined symmetrical 4-pointed spinning arcade pixel star!
                 let ink = Color::rgba(14, 12, 24, 235);
+                let hi = Color::rgb(
+                    color.r.saturating_add(58),
+                    color.g.saturating_add(74),
+                    color.b.saturating_add(52),
+                );
                 let l_out = r * Fixed::from_ratio(185, 100);
                 let w_mid = r * Fixed::from_ratio(58, 100);
                 let lo = l_out + Fixed::from_int(2);
                 let wo = w_mid + Fixed::from_int(2);
-                // Two crossed diamond rays at 0° and 90° (true radians!), ink pass first then fill.
-                for pass in 0..2 {
-                    let (rl, rw, col) = if pass == 0 {
-                        (lo, wo, ink)
-                    } else {
-                        (l_out, w_mid, color)
+                // Three layered passes: dark outline -> vibrant rays -> warm luminous inner star!
+                for pass in 0..3 {
+                    let (rl, rw, col) = match pass {
+                        0 => (lo, wo, ink),
+                        1 => (l_out, w_mid, color),
+                        _ => (
+                            l_out * Fixed::from_ratio(62, 100),
+                            w_mid * Fixed::from_ratio(68, 100),
+                            hi,
+                        ),
                     };
                     for i in 0..2i32 {
                         let a = spin + Fixed::from_int(i) * (Fixed::PI * Fixed::HALF);
@@ -4664,8 +4759,8 @@ fn projectiles(
                 }
                 p.disc(
                     center,
-                    r * Fixed::from_ratio(52, 100),
-                    Color::rgb(255, 255, 255),
+                    r * Fixed::from_ratio(48, 100),
+                    Color::rgb(255, 254, 246),
                 );
             }
             ProjStyle::Heart => {

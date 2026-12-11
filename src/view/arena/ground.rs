@@ -49,6 +49,7 @@ pub fn paint_ground(
     let mut p = ArenaPainter::new(paint);
 
     let (bw, bh) = game.sim.world_bounds();
+    let optics = crate::view::arena::optics::OpticsField::collect(cam, view, game);
     if !is_flat(cam) {
         // Yaw or perspective shears the cells, so they go through the
         // projected floor: clipped polygons instead of screen rectangles.
@@ -60,6 +61,7 @@ pub fn paint_ground(
             [bw, bh],
             game.sim.tower.active.then_some(&game.sim.tower),
             game.clock_ms,
+            Some(&optics),
         );
     } else {
         // Visible world range (+margin) for the floor cells, grid and boundary.
@@ -71,109 +73,122 @@ pub fn paint_ground(
         let x1 = (cam.center[0] + half[0] + margin).min(aw);
         let z0 = (cam.center[2] - half[1] - margin).max(Fixed::ZERO);
         let z1 = (cam.center[2] + half[1] + margin).min(ah);
-        if game.sim.tower.active {
-            // Paint crisp solid architectural void across the whole frame first,
-            // then blit baked `.mirx` tiles only on walkable/transparent cells
-            // using shared pixel-snapped grid lines (zero edge shimmer or gaps).
-            p.fill(view, Color::rgb(10, 12, 22), Fixed::ZERO);
-        }
+        let bg = if game.sim.tower.active {
+            Color::rgb(10, 12, 22)
+        } else {
+            theme().void
+        };
+        p.fill(view, bg, Fixed::ZERO);
+        let floor_done = floor::rasterize_textured_floor(
+            &mut p,
+            cam,
+            view,
+            aw,
+            ah,
+            game.sim.tower.active.then_some(&game.sim.tower),
+            game.clock_ms,
+            Some(&optics),
+        );
         if x1 > x0 && z1 > z0 {
             use crate::sim::TileKind;
-            // World-anchored slabs with shared integer-rounded grid edges so
-            // adjacent cells meet cleanly on the exact same pixel boundary with
-            // zero 1px overlap shimmer or seam jitter as the camera pans.
-            let ix0 = (x0.to_int() / TILE).max(0);
-            let ix1 = ((x1.to_int() + TILE - 1) / TILE).min((aw.to_int() + TILE - 1) / TILE);
-            let iz0 = (z0.to_int() / TILE).max(0);
-            let iz1 = ((z1.to_int() + TILE - 1) / TILE).min((ah.to_int() + TILE - 1) / TILE);
-            let snap_x = |ix: i32| -> Option<Fixed> {
-                project(
-                    cam,
-                    view,
-                    [Fixed::from_int(ix * TILE), Fixed::ZERO, cam.center[2]],
-                )
-                .map(|pt| pt.x.round())
-            };
-            let snap_z = |iz: i32| -> Option<Fixed> {
-                project(
-                    cam,
-                    view,
-                    [cam.center[0], Fixed::ZERO, Fixed::from_int(iz * TILE)],
-                )
-                .map(|pt| pt.y.round())
-            };
-            let tower_floor = game.sim.tower.active.then_some(game.sim.tower.floor);
-            for ix in ix0..ix1 {
-                let wx0 = Fixed::from_int(ix * TILE);
-                let wx1 = Fixed::from_int((ix + 1) * TILE).min(aw);
-                if wx1 <= wx0 {
-                    continue;
-                }
-                let full_x = wx1 - wx0 >= Fixed::from_int(TILE);
-                let sx0 = snap_x(ix);
-                let sx1 = snap_x(ix + 1);
-                for iz in iz0..iz1 {
-                    if game.sim.tower.active {
-                        let tk = game.sim.tower.tile(ix as usize, iz as usize);
-                        if matches!(
-                            tk,
-                            TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
-                        ) {
-                            continue;
-                        }
-                    }
-                    let wz0 = Fixed::from_int(iz * TILE);
-                    let wz1 = Fixed::from_int((iz + 1) * TILE).min(ah);
-                    if wz1 <= wz0 {
-                        continue;
-                    }
-                    let full_cell = full_x && wz1 - wz0 >= Fixed::from_int(TILE);
-                    if full_cell {
-                        if let (Some(rx0), Some(rx1), Some(ry1), Some(ry0)) =
-                            (sx0, sx1, snap_z(iz), snap_z(iz + 1))
-                        {
-                            let left = rx0.min(rx1);
-                            let right = rx0.max(rx1);
-                            let top = ry0.min(ry1);
-                            let bottom = ry0.max(ry1);
-                            if right > view.x
-                                && left < view.x + view.w
-                                && bottom > view.y
-                                && top < view.y + view.h
-                                && right > left
-                                && bottom > top
-                            {
-                                slab_tile(
-                                    &mut p,
-                                    Rect::new(left, top, right - left, bottom - top),
-                                    ix,
-                                    iz,
-                                    tower_floor,
-                                );
-                            }
-                        }
-                    } else if let Some(rect) = screen_rect(
+            if !floor_done {
+                // World-anchored slabs with shared integer-rounded grid edges so
+                // adjacent cells meet cleanly on the exact same pixel boundary with
+                // zero 1px overlap shimmer or seam jitter as the camera pans.
+                let ix0 = (x0.to_int() / TILE).max(0);
+                let ix1 = ((x1.to_int() + TILE - 1) / TILE).min((aw.to_int() + TILE - 1) / TILE);
+                let iz0 = (z0.to_int() / TILE).max(0);
+                let iz1 = ((z1.to_int() + TILE - 1) / TILE).min((ah.to_int() + TILE - 1) / TILE);
+                let snap_x = |ix: i32| -> Option<Fixed> {
+                    project(
                         cam,
                         view,
-                        wx0,
-                        (wx1 + Fixed::ONE).min(aw),
-                        wz0,
-                        (wz1 + Fixed::ONE).min(ah),
-                    ) && rect.w > Fixed::ZERO
-                        && rect.h > Fixed::ZERO
-                    {
-                        slab_face(&mut p, rect, ix, iz);
-                        slab_shade(&mut p, rect);
-                        flecks(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1, rect.w);
-                        if cell_hash(ix, iz).is_multiple_of(12) {
-                            crack(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1);
+                        [Fixed::from_int(ix * TILE), Fixed::ZERO, cam.center[2]],
+                    )
+                    .map(|pt| pt.x.round())
+                };
+                let snap_z = |iz: i32| -> Option<Fixed> {
+                    project(
+                        cam,
+                        view,
+                        [cam.center[0], Fixed::ZERO, Fixed::from_int(iz * TILE)],
+                    )
+                    .map(|pt| pt.y.round())
+                };
+                let tower_floor = game.sim.tower.active.then_some(game.sim.tower.floor);
+                for ix in ix0..ix1 {
+                    let wx0 = Fixed::from_int(ix * TILE);
+                    let wx1 = Fixed::from_int((ix + 1) * TILE).min(aw);
+                    if wx1 <= wx0 {
+                        continue;
+                    }
+                    let full_x = wx1 - wx0 >= Fixed::from_int(TILE);
+                    let sx0 = snap_x(ix);
+                    let sx1 = snap_x(ix + 1);
+                    for iz in iz0..iz1 {
+                        if game.sim.tower.active {
+                            let tk = game.sim.tower.tile(ix as usize, iz as usize);
+                            if matches!(
+                                tk,
+                                TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
+                            ) {
+                                continue;
+                            }
+                        }
+                        let wz0 = Fixed::from_int(iz * TILE);
+                        let wz1 = Fixed::from_int((iz + 1) * TILE).min(ah);
+                        if wz1 <= wz0 {
+                            continue;
+                        }
+                        let full_cell = full_x && wz1 - wz0 >= Fixed::from_int(TILE);
+                        if full_cell {
+                            if let (Some(rx0), Some(rx1), Some(ry1), Some(ry0)) =
+                                (sx0, sx1, snap_z(iz), snap_z(iz + 1))
+                            {
+                                let left = rx0.min(rx1);
+                                let right = rx0.max(rx1);
+                                let top = ry0.min(ry1);
+                                let bottom = ry0.max(ry1);
+                                if right > view.x
+                                    && left < view.x + view.w
+                                    && bottom > view.y
+                                    && top < view.y + view.h
+                                    && right > left
+                                    && bottom > top
+                                {
+                                    slab_tile(
+                                        &mut p,
+                                        Rect::new(left, top, right - left, bottom - top),
+                                        ix,
+                                        iz,
+                                        tower_floor,
+                                    );
+                                }
+                            }
+                        } else if let Some(rect) = screen_rect(
+                            cam,
+                            view,
+                            wx0,
+                            (wx1 + Fixed::ONE).min(aw),
+                            wz0,
+                            (wz1 + Fixed::ONE).min(ah),
+                        ) && rect.w > Fixed::ZERO
+                            && rect.h > Fixed::ZERO
+                        {
+                            slab_face(&mut p, rect, ix, iz);
+                            slab_shade(&mut p, rect);
+                            flecks(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1, rect.w);
+                            if cell_hash(ix, iz).is_multiple_of(12) {
+                                crack(&mut p, cam, view, ix, iz, wx0, wx1, wz0, wz1);
+                            }
                         }
                     }
                 }
             }
 
-            // Classic arena subtle grid overlay (softened so baked stone bevel relief breathes).
-            if !game.sim.tower.active {
+            // Classic arena subtle grid overlay (only for the non-textured fallback path;
+            // `FLOOR_BUF` already renders baked stone grout lines + live optical warps!).
+            if !floor_done && !game.sim.tower.active {
                 let grid_col = Color {
                     a: 46,
                     ..theme().grid
@@ -2558,6 +2573,41 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             _ => FX_DECAL_SCORCH,
         };
         with_pixel_fx(idx, |tex| p.blit(dst, tex));
+
+        // Fresh scorch craters smolder with cooling orange-red glowing ember pixels!
+        if kind == 0 && fade > Fixed::from_ratio(45, 100) {
+            let heat = (fade - Fixed::from_ratio(45, 100)) * Fixed::from_ratio(100, 55);
+            let ea = (heat * 235).to_int().clamp(40, 235) as u8;
+            for k in 0..3u32 {
+                let ang = Fixed::from_int(((seed.wrapping_mul(3) + k * 113) % 360) as i32);
+                let dist = world_r * Fixed::from_ratio(18 + (k as i32 * 17) % 38, 100);
+                if let Some(pt) = project(
+                    cam,
+                    view,
+                    [
+                        base[0] + Fixed::cos_deg(ang) * dist,
+                        Fixed::ONE,
+                        base[2] + Fixed::sin_deg(ang) * dist,
+                    ],
+                ) {
+                    let ecol = if k == 0 {
+                        Color::rgba(255, 186, 62, ea)
+                    } else {
+                        Color::rgba(255, 92, 34, ea)
+                    };
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(pt.x.to_int() & !1),
+                            Fixed::from_int(pt.y.to_int() & !1),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        ecol,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        }
 
         // 3 chunky 2x2 pixel rubble / frost / spark bits anchored around the rim.
         let bit_col = match kind {

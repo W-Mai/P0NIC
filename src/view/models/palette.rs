@@ -31,8 +31,8 @@ pub(super) const GOLD: u8 = 15;
 const EYE_WHITE: [u8; 3] = [254, 252, 244];
 const PUPIL_INK: [u8; 3] = [20, 16, 28];
 const MOUTH_INK: [u8; 3] = [34, 28, 44];
-const STEEL_LIGHT: [u8; 3] = [212, 224, 244];
-const STEEL_DARK: [u8; 3] = [66, 76, 106];
+const STEEL_LIGHT: [u8; 3] = [216, 228, 248];
+const STEEL_DARK: [u8; 3] = [46, 56, 86];
 const BONE_CREAM: [u8; 3] = [246, 236, 206];
 const GOLD_LEAF: [u8; 3] = [255, 214, 72];
 const HOT: [u8; 3] = [255, 134, 42];
@@ -80,8 +80,8 @@ pub(super) const fn slots(p: Palette) -> [[u8; 4]; SLOTS] {
     let ember = mix3(p.accent, HOT, 136);
     [
         rgba(p.primary),
-        rgba(lighten(p.primary, 84)),
-        rgba(darken(p.primary, 92)),
+        rgba(lighten(p.primary, 88)),
+        rgba(darken(p.primary, 118)),
         rgba(p.secondary),
         rgba(lighten(p.secondary, 88)),
         rgba(p.accent),
