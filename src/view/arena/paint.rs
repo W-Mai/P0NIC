@@ -1,19 +1,15 @@
 //! A crisp pixel-stepped arena painter over `PaintCtx`, shared by the ground
-//! and fx views. Circles, rings, ellipses, and splats snap to `StackViewport`'s
-//! 2px voxel pixel grid using strictly non-overlapping axis-aligned spans so
-//! every effect matches the 3D voxel models and runs fast on both software and
-//! web renderers with zero per-frame heap allocation.
+//! and fx views. Every geometric primitive — circles, rings, ellipses, splats,
+//! lines, and arbitrary quads/polygons — snaps to `StackViewport`'s 2px voxel
+//! pixel grid using strictly non-overlapping axis-aligned pixel runs so zero
+//! anti-aliased vector diagonals ever appear inside the 3D pixel arena, with
+//! zero per-frame heap allocation on both software and web renderers.
 
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::texture::Texture;
 use mirui::types::Transform;
 use mirui::ui::view::PaintCtx;
-
-/// Longest stroke piece in physical pixels. The stroker normalises a segment
-/// with `dx² + dy²` in Q24.8, which wraps past ~2900 px and can then divide by
-/// a zero length.
-const MAX_STROKE_SPAN: Fixed = Fixed::from_int(1024);
 
 /// Snap an integer coordinate down to the 2px voxel pixel grid.
 #[inline]
@@ -25,6 +21,59 @@ const fn snap2(v: i32) -> i32 {
 #[inline]
 fn snap2_extent(v: Fixed, min_px: i32) -> i32 {
     ((v.to_int() + 1) & !1).max(min_px)
+}
+
+/// Liang-Barsky 2D segment clip against `[min_x, max_x] × [min_y, max_y]`.
+/// Returns clipped `(x0, y0, x1, y1)` or `None` if completely outside.
+#[inline]
+fn clip_segment(
+    mut x0: f32,
+    mut y0: f32,
+    mut x1: f32,
+    mut y1: f32,
+    bounds: [f32; 4],
+) -> Option<(f32, f32, f32, f32)> {
+    let [min_x, min_y, max_x, max_y] = bounds;
+    let dx = x1 - x0;
+    let dy = y1 - y0;
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0f32;
+    for &(p, q) in &[
+        (-dx, x0 - min_x),
+        (dx, max_x - x0),
+        (-dy, y0 - min_y),
+        (dy, max_y - y0),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                if r > t1 {
+                    return None;
+                }
+                if r > t0 {
+                    t0 = r;
+                }
+            } else {
+                if r < t0 {
+                    return None;
+                }
+                if r < t1 {
+                    t1 = r;
+                }
+            }
+        }
+    }
+    let ox0 = x0;
+    let oy0 = y0;
+    x0 = ox0 + t0 * dx;
+    y0 = oy0 + t0 * dy;
+    x1 = ox0 + t1 * dx;
+    y1 = oy0 + t1 * dy;
+    Some((x0, y0, x1, y1))
 }
 
 /// Integer circle half-width at vertical offset `ym` for ellipse radii `(hx, hy)`,
@@ -43,12 +92,18 @@ fn ellipse_span_hw(hx: i32, hy: i32, ym: i32) -> i32 {
 pub struct ArenaPainter<'paint, 'frame> {
     paint: &'paint mut PaintCtx<'frame>,
     transform: Transform,
+    clip: Rect,
 }
 
 impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     pub fn new(paint: &'paint mut PaintCtx<'frame>) -> Self {
         let transform = paint.transform();
-        Self { paint, transform }
+        let clip = paint.rect();
+        Self {
+            paint,
+            transform,
+            clip,
+        }
     }
 
     pub fn draw(&mut self, command: &DrawCommand<'_>) {
@@ -64,8 +119,10 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         self.paint.output_scale()
     }
 
-    pub fn fill(&mut self, area: Rect, color: Color, radius: Fixed) {
-        if color.a == 0 {
+    /// Crisp pixel-art axis-aligned fill (forces `radius = 0` so no smooth
+    /// anti-aliased rounded rectangles appear inside the pixel arena).
+    pub fn fill(&mut self, area: Rect, color: Color, _radius: Fixed) {
+        if color.a == 0 || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
             return;
         }
         self.paint.draw(&DrawCommand::Fill {
@@ -73,7 +130,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             transform: self.transform,
             quad: None,
             color: Color::rgb(color.r, color.g, color.b),
-            radius,
+            radius: Fixed::ZERO,
             opa: color.a,
         });
     }
@@ -101,88 +158,406 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         });
     }
 
-    /// Fill a four-corner polygon. Callers keep every corner inside the view:
-    /// the rasterizer decides the winding with a Q24.8 shoelace over absolute
-    /// physical pixels, which overflows for coordinates far outside the frame,
-    /// and a zero-length edge would leave the whole fill half transparent.
-    ///
-    /// Note: `SwRenderer`'s quad fill gates alpha blending on `opa`, so we
-    /// hoist `color.a` into `opa` and pass an opaque RGB `color` so translucent
-    /// quads alpha-blend identically on both `SwRenderer` and `WebCanvas`.
+    /// Fill a four-corner polygon rasterized onto `StackViewport`'s exact 2px
+    /// voxel pixel grid via non-overlapping row-merged horizontal pixel spans.
+    /// Supports convex quads, degenerate triangles, and concave chevrons
+    /// (even-odd scanline rule), with zero smooth vector diagonals, zero
+    /// double-alpha seams, and zero heap allocations.
     pub fn quad(&mut self, q: [Point; 4], color: Color) {
         if color.a == 0 {
             return;
         }
-        let x0 = q[0].x.min(q[1].x).min(q[2].x).min(q[3].x);
-        let y0 = q[0].y.min(q[1].y).min(q[2].y).min(q[3].y);
-        let x1 = q[0].x.max(q[1].x).max(q[2].x).max(q[3].x);
-        let y1 = q[0].y.max(q[1].y).max(q[2].y).max(q[3].y);
-        self.paint.draw(&DrawCommand::Fill {
-            area: Rect::new(x0, y0, x1 - x0, y1 - y0),
-            transform: self.transform,
-            quad: Some(q),
-            color: Color::rgb(color.r, color.g, color.b),
-            radius: Fixed::ZERO,
-            opa: color.a,
-        });
+        let vx = [
+            q[0].x.to_f32(),
+            q[1].x.to_f32(),
+            q[2].x.to_f32(),
+            q[3].x.to_f32(),
+        ];
+        let vy = [
+            q[0].y.to_f32(),
+            q[1].y.to_f32(),
+            q[2].y.to_f32(),
+            q[3].y.to_f32(),
+        ];
+        let min_x_f = vx[0].min(vx[1]).min(vx[2]).min(vx[3]);
+        let max_x_f = vx[0].max(vx[1]).max(vx[2]).max(vx[3]);
+        let min_y_f = vy[0].min(vy[1]).min(vy[2]).min(vy[3]);
+        let max_y_f = vy[0].max(vy[1]).max(vy[2]).max(vy[3]);
+
+        let clip_x0 = snap2(self.clip.x.to_int()) - 4;
+        let clip_y0 = snap2(self.clip.y.to_int()) - 4;
+        let clip_x1 = snap2((self.clip.x + self.clip.w).to_int() + 1) + 4;
+        let clip_y1 = snap2((self.clip.y + self.clip.h).to_int() + 1) + 4;
+
+        if max_x_f < clip_x0 as f32
+            || min_x_f > clip_x1 as f32
+            || max_y_f < clip_y0 as f32
+            || min_y_f > clip_y1 as f32
+        {
+            return;
+        }
+
+        let row_start = snap2(min_y_f.floor() as i32).max(clip_y0);
+        let row_end = snap2((max_y_f.ceil() as i32) + 1).min(clip_y1);
+        if max_y_f - min_y_f < 2.0 || row_end <= row_start {
+            let x0 = snap2(min_x_f.floor() as i32).max(clip_x0);
+            let x1 = snap2((max_x_f.ceil() as i32) + 1)
+                .min(clip_x1)
+                .max((x0 + 2).min(clip_x1));
+            if x1 > x0 {
+                self.fill(
+                    Rect::new(
+                        Fixed::from_int(x0),
+                        Fixed::from_int(row_start),
+                        Fixed::from_int(x1 - x0),
+                        Fixed::from_int(2),
+                    ),
+                    color,
+                    Fixed::ZERO,
+                );
+            }
+            return;
+        }
+
+        let mut run_active = false;
+        let mut run_y = 0i32;
+        let mut run_h = 0i32;
+        let mut run_x0 = 0i32;
+        let mut run_x1 = 0i32;
+
+        let mut y = row_start;
+        while y < row_end {
+            let yc = (y as f32) + 1.0;
+            let mut xs = [0.0f32; 4];
+            let mut n = 0usize;
+            for i in 0..4usize {
+                let j = (i + 1) & 3;
+                let (y0, y1) = (vy[i], vy[j]);
+                if (y0 <= yc && y1 > yc) || (y1 <= yc && y0 > yc) {
+                    let t = (yc - y0) / (y1 - y0);
+                    xs[n] = vx[i] + t * (vx[j] - vx[i]);
+                    n += 1;
+                }
+            }
+            for a in 1..n {
+                let mut b = a;
+                while b > 0 && xs[b - 1] > xs[b] {
+                    xs.swap(b - 1, b);
+                    b -= 1;
+                }
+            }
+            if n == 2 {
+                let (x_lo, x_hi) = (xs[0], xs[1]);
+                let mut x0 = (((x_lo - 1.0) * 0.5).ceil() as i32) * 2;
+                let mut x1 = (((x_hi - 1.0) * 0.5).ceil() as i32) * 2;
+                if x1 <= x0 && (x_hi - x_lo) >= 0.35 {
+                    x0 = snap2(((x_lo + x_hi) * 0.5).floor() as i32);
+                    x1 = x0 + 2;
+                }
+                x0 = x0.max(clip_x0);
+                x1 = x1.min(clip_x1);
+                if x1 > x0 {
+                    if run_active && run_x0 == x0 && run_x1 == x1 && run_y + run_h == y {
+                        run_h += 2;
+                    } else {
+                        if run_active {
+                            self.fill(
+                                Rect::new(
+                                    Fixed::from_int(run_x0),
+                                    Fixed::from_int(run_y),
+                                    Fixed::from_int(run_x1 - run_x0),
+                                    Fixed::from_int(run_h),
+                                ),
+                                color,
+                                Fixed::ZERO,
+                            );
+                        }
+                        run_active = true;
+                        run_y = y;
+                        run_h = 2;
+                        run_x0 = x0;
+                        run_x1 = x1;
+                    }
+                }
+            } else if n >= 4 {
+                if run_active {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(run_x0),
+                            Fixed::from_int(run_y),
+                            Fixed::from_int(run_x1 - run_x0),
+                            Fixed::from_int(run_h),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                    run_active = false;
+                }
+                for pair in 0..2 {
+                    let (x_lo, x_hi) = (xs[pair * 2], xs[pair * 2 + 1]);
+                    let mut x0 = (((x_lo - 1.0) * 0.5).ceil() as i32) * 2;
+                    let mut x1 = (((x_hi - 1.0) * 0.5).ceil() as i32) * 2;
+                    if x1 <= x0 && (x_hi - x_lo) >= 0.35 {
+                        x0 = snap2(((x_lo + x_hi) * 0.5).floor() as i32);
+                        x1 = x0 + 2;
+                    }
+                    x0 = x0.max(clip_x0);
+                    x1 = x1.min(clip_x1);
+                    if x1 > x0 {
+                        self.fill(
+                            Rect::new(
+                                Fixed::from_int(x0),
+                                Fixed::from_int(y),
+                                Fixed::from_int(x1 - x0),
+                                Fixed::from_int(2),
+                            ),
+                            color,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+            y += 2;
+        }
+        if run_active {
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(run_x0),
+                    Fixed::from_int(run_y),
+                    Fixed::from_int(run_x1 - run_x0),
+                    Fixed::from_int(run_h),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+        }
     }
 
-    pub fn border(&mut self, area: Rect, color: Color, width: Fixed, radius: Fixed) {
+    /// Crisp 2px-grid pixel-art rectangle border (zero rounded corners).
+    pub fn border(&mut self, area: Rect, color: Color, width: Fixed, _radius: Fixed) {
         if color.a == 0 {
             return;
         }
+        let w = Fixed::from_int(snap2_extent(width, 2));
         self.paint.draw(&DrawCommand::Border {
             area,
             transform: self.transform,
             quad: None,
             color: Color::rgb(color.r, color.g, color.b),
-            width,
-            radius,
+            width: w,
+            radius: Fixed::ZERO,
             opa: color.a,
         });
     }
 
-    /// Stroke a segment as pieces no longer than [`MAX_STROKE_SPAN`] physical
-    /// pixels, so the stroker's Q24.8 length normalisation stays in range.
+    /// Rasterize a segment strictly onto `StackViewport`'s 2px voxel pixel grid:
+    /// - Thin lines (`<= 2px`): run-length-merged integer Bresenham staircase
+    ///   (1 exact voxel-pixel wide, zero overlap, zero anti-aliasing).
+    /// - Thick lines (`>= 4px`): oriented rectangle delegated to `quad()` so
+    ///   beams, lightning halos, and energy conduits share the exact 2px grid.
     pub fn line(&mut self, p1: Point, p2: Point, color: Color, width: Fixed) {
-        let dx = p2.x - p1.x;
-        let dy = p2.y - p1.y;
-        let span = dx.abs().max(dy.abs());
-        if span < Fixed::ONE {
-            return;
-        }
-        let budget = (MAX_STROKE_SPAN / self.paint.output_scale().max(Fixed::ONE)).max(Fixed::ONE);
-        let pieces = (span / budget).ceil().to_int().clamp(1, 256);
-        if pieces == 1 {
-            self.stroke(p1, p2, color, width);
-            return;
-        }
-        let step_x = dx / Fixed::from_int(pieces);
-        let step_y = dy / Fixed::from_int(pieces);
-        let mut prev = p1;
-        for i in 1..pieces {
-            let next = Point::new(
-                p1.x + step_x * Fixed::from_int(i),
-                p1.y + step_y * Fixed::from_int(i),
-            );
-            self.stroke(prev, next, color, width);
-            prev = next;
-        }
-        self.stroke(prev, p2, color, width);
-    }
-
-    fn stroke(&mut self, p1: Point, p2: Point, color: Color, width: Fixed) {
         if color.a == 0 {
             return;
         }
-        self.paint.draw(&DrawCommand::Line {
-            p1,
-            p2,
-            transform: self.transform,
-            color: Color::rgb(color.r, color.g, color.b),
-            width,
-            opa: color.a,
-        });
+        let w_px = snap2_extent(width, 2);
+        let pad = (w_px as f32) + 4.0;
+        let min_x = self.clip.x.to_f32() - pad;
+        let min_y = self.clip.y.to_f32() - pad;
+        let max_x = (self.clip.x + self.clip.w).to_f32() + pad;
+        let max_y = (self.clip.y + self.clip.h).to_f32() + pad;
+        let Some((x0, y0, x1, y1)) = clip_segment(
+            p1.x.to_f32(),
+            p1.y.to_f32(),
+            p2.x.to_f32(),
+            p2.y.to_f32(),
+            [min_x, min_y, max_x, max_y],
+        ) else {
+            return;
+        };
+
+        if w_px <= 2 {
+            self.pixel_line_2px(
+                (x0.floor() as i32) >> 1,
+                (y0.floor() as i32) >> 1,
+                (x1.floor() as i32) >> 1,
+                (y1.floor() as i32) >> 1,
+                color,
+            );
+            return;
+        }
+
+        let dx = x1 - x0;
+        let dy = y1 - y0;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len < 1.0 {
+            let cx = snap2(x0.floor() as i32);
+            let cy = snap2(y0.floor() as i32);
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(cx - w_px / 2),
+                    Fixed::from_int(cy - w_px / 2),
+                    Fixed::from_int(w_px),
+                    Fixed::from_int(w_px),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            return;
+        }
+        if dy.abs() < 1.0 {
+            let lx = snap2(x0.min(x1).floor() as i32);
+            let rx = snap2(x0.max(x1).ceil() as i32 + 1).max(lx + 2);
+            let cy = snap2(((y0 + y1) * 0.5).floor() as i32);
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(lx),
+                    Fixed::from_int(cy - w_px / 2),
+                    Fixed::from_int(rx - lx),
+                    Fixed::from_int(w_px),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            return;
+        }
+        if dx.abs() < 1.0 {
+            let ty = snap2(y0.min(y1).floor() as i32);
+            let by = snap2(y0.max(y1).ceil() as i32 + 1).max(ty + 2);
+            let cx = snap2(((x0 + x1) * 0.5).floor() as i32);
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(cx - w_px / 2),
+                    Fixed::from_int(ty),
+                    Fixed::from_int(w_px),
+                    Fixed::from_int(by - ty),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            return;
+        }
+
+        let half = (w_px as f32) * 0.5;
+        let nx = (-dy / len) * half;
+        let ny = (dx / len) * half;
+        let corners = [
+            Point::new(Fixed::from_f32(x0 + nx), Fixed::from_f32(y0 + ny)),
+            Point::new(Fixed::from_f32(x1 + nx), Fixed::from_f32(y1 + ny)),
+            Point::new(Fixed::from_f32(x1 - nx), Fixed::from_f32(y1 - ny)),
+            Point::new(Fixed::from_f32(x0 - nx), Fixed::from_f32(y0 - ny)),
+        ];
+        self.quad(corners, color);
+    }
+
+    /// Run-length-merged integer Bresenham line in 2px voxel-cell coordinates
+    /// (`gx = x >> 1`, `gy = y >> 1`). Every cell is emitted exactly once with
+    /// zero overlap and minimal draw commands.
+    fn pixel_line_2px(
+        &mut self,
+        mut gx0: i32,
+        mut gy0: i32,
+        mut gx1: i32,
+        mut gy1: i32,
+        color: Color,
+    ) {
+        let dx = (gx1 - gx0).abs();
+        let dy = (gy1 - gy0).abs();
+        if dx == 0 && dy == 0 {
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(gx0 * 2),
+                    Fixed::from_int(gy0 * 2),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+            return;
+        }
+        if dx >= dy {
+            if gx0 > gx1 {
+                core::mem::swap(&mut gx0, &mut gx1);
+                core::mem::swap(&mut gy0, &mut gy1);
+            }
+            let sy = if gy1 >= gy0 { 1 } else { -1 };
+            let mut err = dx / 2;
+            let mut y = gy0;
+            let mut run_x = gx0;
+            let mut run_y = gy0;
+            for x in gx0..=gx1 {
+                if y != run_y {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(run_x * 2),
+                            Fixed::from_int(run_y * 2),
+                            Fixed::from_int((x - run_x) * 2),
+                            Fixed::from_int(2),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                    run_x = x;
+                    run_y = y;
+                }
+                err -= dy;
+                if err < 0 {
+                    y += sy;
+                    err += dx;
+                }
+            }
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(run_x * 2),
+                    Fixed::from_int(run_y * 2),
+                    Fixed::from_int((gx1 + 1 - run_x) * 2),
+                    Fixed::from_int(2),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+        } else {
+            if gy0 > gy1 {
+                core::mem::swap(&mut gx0, &mut gx1);
+                core::mem::swap(&mut gy0, &mut gy1);
+            }
+            let sx = if gx1 >= gx0 { 1 } else { -1 };
+            let mut err = dy / 2;
+            let mut x = gx0;
+            let mut run_x = gx0;
+            let mut run_y = gy0;
+            for y in gy0..=gy1 {
+                if x != run_x {
+                    self.fill(
+                        Rect::new(
+                            Fixed::from_int(run_x * 2),
+                            Fixed::from_int(run_y * 2),
+                            Fixed::from_int(2),
+                            Fixed::from_int((y - run_y) * 2),
+                        ),
+                        color,
+                        Fixed::ZERO,
+                    );
+                    run_x = x;
+                    run_y = y;
+                }
+                err -= dx;
+                if err < 0 {
+                    x += sx;
+                    err += dy;
+                }
+            }
+            self.fill(
+                Rect::new(
+                    Fixed::from_int(run_x * 2),
+                    Fixed::from_int(run_y * 2),
+                    Fixed::from_int(2),
+                    Fixed::from_int((gy1 + 1 - run_y) * 2),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+        }
     }
 
     /// Crisp 2px-stepped pixel-art filled ellipse centred at `center` with
@@ -526,5 +901,28 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             }
             y_lo = y_hi;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_segment_keeps_inside_and_trims_outside() {
+        let bounds = [0.0, 0.0, 100.0, 100.0];
+        let hit = clip_segment(-50.0, 50.0, 150.0, 50.0, bounds).expect("crosses clip");
+        assert!((hit.0 - 0.0).abs() < 1e-3 && (hit.2 - 100.0).abs() < 1e-3);
+        assert!(clip_segment(-50.0, -20.0, -10.0, -20.0, bounds).is_none());
+    }
+
+    #[test]
+    fn snap2_locks_to_even_voxel_grid() {
+        assert_eq!(snap2(0), 0);
+        assert_eq!(snap2(1), 0);
+        assert_eq!(snap2(3), 2);
+        assert_eq!(snap2(-1), -2);
+        assert_eq!(snap2_extent(Fixed::ONE, 2), 2);
+        assert_eq!(snap2_extent(Fixed::from_int(3), 2), 4);
     }
 }
