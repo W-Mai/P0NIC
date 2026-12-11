@@ -35,13 +35,13 @@ desktop = ["mirui/sdl", "sdl-audio", "dep:sdl2"]
 no-default-features = true
 
 [dependencies]
-mirui = { version = "0.60.0", features = ["std", "persistence", "audio"] }
-mirui-sprite-stack = "0.60.0"
-mirx = "0.60.0"
+mirui = { version = "0.61.1", features = ["std", "persistence", "audio"] }
+mirui-sprite-stack = "0.61.1"
+mirx = "0.61.1"
 sdl2 = { version = "0.37", optional = true, default-features = false }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-mirui = { version = "0.60.0", features = ["web-canvas", "web-audio"] }
+mirui = { version = "0.61.1", features = ["web-canvas", "web-audio"] }
 wasm-bindgen = "0.2.122"
 web-sys = { version = "0.3.99", features = [
     "Document",
