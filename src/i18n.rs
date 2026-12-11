@@ -1025,6 +1025,7 @@ pub const SHOP_SET_IDLE_HINT: Phrase = Phrase::new(
     "凑齐 3 件同系套装即可触发 3D 变身。",
 );
 pub const SHOP_BUILD_OK_LINK: Phrase = Phrase::new("Tune 6-Ring ->", "整理 6环 ->");
+pub const FREE_PRICE: Phrase = Phrase::new("FREE", "免费");
 pub const SHOP_HINT_OFFER_KB: Phrase = Phrase::new(
     "Arrows Browse · 1-4/Space Buy · L Lock · R Reroll · Tab Loadout",
     "方向键浏览 · 1-4/Space 买 · L 锁 · R 刷 · Tab 构型",

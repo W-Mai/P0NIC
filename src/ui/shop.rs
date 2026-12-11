@@ -77,11 +77,11 @@ const GRANT_ROWS: usize = 3;
 const ACTION_H_COMPACT: i32 = 18;
 const ACTION_H_WIDE: i32 = 28;
 const CHIP_H_COMPACT: i32 = 20;
-const TAB_BODY_H_WIDE: i32 = 430;
+const TAB_STAGE_H_WIDE: i32 = 514;
 const SET_RIBBON_H_WIDE: i32 = 28;
 const WORKBENCH_H_WIDE: i32 = 66;
 const FORK_H_WIDE: i32 = 54;
-const ITEMS_DECK_H_WIDE: i32 = 224;
+const ITEMS_DECK_H_WIDE: i32 = 226;
 const ITEM_TILE_H_WIDE: i32 = 76;
 const INSPECTOR_H_WIDE: i32 = 76;
 const SECTION_RAIL_W_WIDE: i32 = 96;
@@ -121,11 +121,12 @@ pub struct ShopHoverTarget {
     pub focus: u8,
 }
 
-/// Tag component marking the Unified Fixed Inspector Dock so gliding the cursor
-/// down to click `[< Left]`, `[Melt]`, `[Sell]`, or `[Execute]` keeps the
-/// currently hovered target latched cleanly.
+/// Tag component marking the Unified Fixed Inspector Dock on tab `tab` so
+/// gliding the cursor into the active tab's Dock keeps the hovered target latched.
 #[component]
-pub struct ShopInspectorZone;
+pub struct ShopInspectorZone {
+    pub tab: u8,
+}
 
 thread_local! {
     /// Active Shop panel tab shared by desktop and compact viewports:
@@ -268,8 +269,8 @@ pub fn sync_shop_hover(
             return;
         }
     }
-    for (_, rect) in zones {
-        if inside(rect) {
+    for (zone, rect) in zones {
+        if zone.tab == shop_tab() && inside(rect) {
             return;
         }
     }
@@ -597,7 +598,9 @@ fn offer_inspect_status(game: &GameHandle, index: usize) -> (String, ColorToken)
         return (i18n::SOLD.get().to_string(), ColorToken::OnSurfaceVariant);
     }
     let mats = game.hud().materials;
-    if mats >= offer.price {
+    if offer.price == 0 {
+        (i18n::FREE_PRICE.get().to_string(), ColorToken::Success)
+    } else if mats >= offer.price {
         (
             format!("{} {}", i18n::MATERIALS.get(), offer.price),
             theme::COIN,
@@ -920,6 +923,30 @@ fn item_stats_line_at(game: &GameHandle, idx: usize) -> String {
     }
 }
 
+fn item_inline_melt_label(game: &GameHandle, idx: usize) -> String {
+    let _ = game.revision();
+    let lang = game.lang();
+    let (cut, _) = game.read(|g| g.sim.item_melt_preview(idx));
+    match lang {
+        Lang::Zh => format!("拆 -{cut}%"),
+        Lang::En => format!("Melt -{cut}%"),
+    }
+}
+
+fn item_inline_sell_label(game: &GameHandle, idx: usize) -> String {
+    let _ = game.revision();
+    let lang = game.lang();
+    let refund = game.read(|g| g.sim.item_sell_value(idx));
+    if game.hud().debt_pct > 0 {
+        match lang {
+            Lang::Zh => format!("售 +{refund}"),
+            Lang::En => format!("Sell +{refund}"),
+        }
+    } else {
+        format!("{} +{refund}", i18n::SELL.get())
+    }
+}
+
 fn item_sell_label_at(game: &GameHandle, idx: usize) -> String {
     let _ = game.revision();
     let refund = game.read(|g| g.sim.item_sell_value(idx));
@@ -1114,14 +1141,16 @@ pub fn shop(game: model!(Game)) -> Entity {
                 compact_shop_tabs (game.clone())
                 compact_refactor_bar (game.clone())
 
-                // Band 2 (Desktop): Exact Fixed-Height (`430px`) Tab Body — Zero Jump across tabs!
+                // Band 2 (Desktop): Exact Fixed-Height (`514px`) Tab Stage — Zero Jump across tabs!
+                // - Tab 0 (`商店货架`): Offers -> Set Ribbon -> Workbench -> Route Forks -> Inspector Dock.
+                // - Tab 1 (`构型编排`): 6-Ring -> Sandwiched Inspector Dock (8px travel, zero crossing!) -> 2×6 Gear Grid.
                 View (
                     visible: @width { !is_compact(width) },
                     width: Dimension::FULL,
-                    height: Dimension::px(TAB_BODY_H_WIDE),
+                    height: Dimension::px(TAB_STAGE_H_WIDE),
                     container: true
                 ) {
-                    // Tab 0: Spacious Market (`商店货架`) — Big Offers + Set Ribbon + Big Workbench + Route Forks.
+                    // Tab 0: Spacious Market (`商店货架`).
                     Column (
                         visible: ${ shop_tab_signal().get() == 0 },
                         width: Dimension::FULL,
@@ -1146,30 +1175,24 @@ pub fn shop(game: model!(Game)) -> Entity {
                         market_build_ribbon (game.clone())
                         workbench_strip_wide (game.clone())
                         market_route_band (game.clone())
+                        unified_inspector_dock (game.clone(), 0)
                     }
 
-                    // Tab 1: Spacious Loadout Studio (`构型编排`) — Huge 6-Ring Board + Large 2×6 Owned Items Grid!
+                    // Tab 1: Spacious Loadout Studio (`构型编排`) — Inspector sandwiched directly below 6-Ring!
                     Column (
                         visible: ${ shop_tab_signal().get() == 1 },
                         width: Dimension::FULL,
                         height: Dimension::FULL,
-                        row_gap: 10,
-                        column_gap: 10,
+                        row_gap: 8,
+                        column_gap: 8,
                         justify: JustifyContent::SpaceBetween,
                         align: AlignItems::Stretch,
                         container: true
                     ) {
                         execution_ring_deck (game.clone())
+                        unified_inspector_dock (game.clone(), 1)
                         owned_items_grid_studio (game.clone())
                     }
-                }
-
-                // Band 3 (Desktop): Shared Unified Fixed-Height (`76px`) Tactical Inspector & Action Dock.
-                View (
-                    visible: @width { !is_compact(width) },
-                    width: Dimension::FULL
-                ) {
-                    unified_inspector_dock (game.clone())
                 }
 
                 // Compact/Mobile: clean dual-tab split (Tab 0 = Market, Tab 1 = Loadout).
@@ -1267,18 +1290,36 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween
         ) {
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
-                // Tab 0: Market (`商店货架`).
+                // Tab 0: Market (`商店货架`) — raised Secondary when active, recessed Well when inactive.
                 View (
                     height: Dimension::px(34),
-                    padding: Padding::hv_px(16, 0),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center,
                     border_width: ${ if shop_tab_signal().get() == 0 { 2 } else { 1 } },
                     border_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { theme::EDGE } }
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(0); } {
+                    View (
+                        visible: ${ shop_tab_signal().get() == 0 },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        visible: ${ shop_tab_signal().get() != 0 },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                        IgnoreHitTest,
+                    ]
                     View (
                         visible: ${ shop_tab_signal().get() == 0 },
                         position: Position::Absolute,
@@ -1288,22 +1329,25 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         height: Dimension::px(3),
                         bg_color: theme::COIN
                     ) [IgnoreHitTest]
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_BODY,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
-                        text: ${ i18n::SHOP_TAB_MARKET }
-                    )
+                    Row (
+                        height: Dimension::FULL,
+                        padding: Padding::hv_px(16, 0),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [IgnoreHitTest] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_BODY,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                            text: ${ i18n::SHOP_TAB_MARKET }
+                        )
+                    }
                 }
 
-                // Tab 1: Loadout Studio (`构型编排`) with live 6-Ring/Items counts & unlinked alert!
-                Row (
+                // Tab 1: Loadout Studio (`构型编排`) — raised Secondary when active, recessed Well when inactive.
+                View (
                     height: Dimension::px(34),
-                    padding: Padding::hv_px(16, 0),
-                    gap: theme::GAP_SM,
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center,
                     border_width: ${ if shop_tab_signal().get() == 1 { 2 } else { 1 } },
                     border_color: ${
                         if shop_tab_signal().get() == 1 {
@@ -1315,9 +1359,30 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         }
                     }
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
                     InteractionFeedback,
                 ] on Tap { game.switch_shop_tab(1); } {
+                    View (
+                        visible: ${ shop_tab_signal().get() == 1 },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
+                        IgnoreHitTest,
+                    ]
+                    View (
+                        visible: ${ shop_tab_signal().get() != 1 },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface { skin: Skin::Well, accent: ColorToken::Secondary },
+                        IgnoreHitTest,
+                    ]
                     View (
                         visible: ${ shop_tab_signal().get() == 1 || unlinked_middleware_count(&game) > 0 },
                         position: Position::Absolute,
@@ -1333,53 +1398,60 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                             }
                         }
                     ) [IgnoreHitTest]
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_BODY,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ${
-                            if shop_tab_signal().get() == 1 {
-                                theme::METER_SHIELD
-                            } else {
-                                ColorToken::OnSurface
-                            }
-                        },
-                        text: ${ i18n::SHOP_TAB_LOADOUT }
-                    )
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnSurfaceVariant,
-                        text: ${ format_args!("{}/6 · {}", occupied_ring_count(&game), item_count(&game)) },
-                        capacity: 16
-                    )
-                    Text (
-                        visible: ${ unlinked_middleware_count(&game) > 0 },
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Error,
-                        text: ${ i18n::SHOP_UNLINKED_ALERT }
-                    )
+                    Row (
+                        height: Dimension::FULL,
+                        padding: Padding::hv_px(16, 0),
+                        gap: theme::GAP_SM,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [IgnoreHitTest] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_BODY,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ${
+                                if shop_tab_signal().get() == 1 {
+                                    theme::METER_SHIELD
+                                } else {
+                                    ColorToken::OnSurface
+                                }
+                            },
+                            text: ${ i18n::SHOP_TAB_LOADOUT }
+                        )
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::OnSurfaceVariant,
+                            text: ${ format_args!("{}/6 · {}", occupied_ring_count(&game), item_count(&game)) },
+                            capacity: 16
+                        )
+                        Text (
+                            visible: ${ unlinked_middleware_count(&game) > 0 },
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Error,
+                            text: ${ i18n::SHOP_UNLINKED_ALERT }
+                        )
+                    }
                 }
 
-                // Clear hotkey cap advertising 1-key tab switching (`Tab` on KB / `RB` on Gamepad).
+                // Beveled hardware keycap matching `[R]` and `[1..4]` across the entire UI.
                 View (
                     visible: ${ game.input_mode() != InputMode::Touch },
                     height: Dimension::px(22),
                     padding: Padding::hv_px(7, 0),
                     align: AlignItems::Center,
-                    justify: JustifyContent::Center,
-                    border_width: 1,
-                    border_color: theme::EDGE_SOFT
+                    justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     IgnoreHitTest,
                 ] {
                     Text (
-                        style: CAPTION,
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnSurfaceVariant,
+                        text_color: ColorToken::OnSurface,
                         text: ${ if game.input_mode() == InputMode::Gamepad { "RB" } else { "Tab" } }
                     )
                 }
@@ -1743,16 +1815,19 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                 IgnoreHitTest,
             ]
 
-            // Occupied interactive item tile: rarity rail + pips/set tag + 16px name + primary stat!
+            // Occupied interactive item tile:
+            // - Hover previews safely in Inspector Dock (zero misclick risk).
+            // - 1st Click safely pins tile (gold border) & morphs bottom row in-place into
+            //   direct `[拆 -X%]` + `[售 +N]` buttons (12px travel, zero row-crossing!).
             View (
                 visible: ${ visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some() },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 padding: Padding {
-                    top: Dimension::px(7),
-                    right: Dimension::px(8),
-                    bottom: Dimension::px(6),
-                    left: Dimension::px(8),
+                    top: Dimension::px(6),
+                    right: Dimension::px(7),
+                    bottom: Dimension::px(5),
+                    left: Dimension::px(7),
                 },
                 border_width: ${
                     if shop_hover().get() == Some(focus_slot)
@@ -1782,12 +1857,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
             ) [
                 ShopHoverTarget { focus: focus_slot },
                 Surface { skin: Skin::Slot, accent: ColorToken::Primary },
-                InteractionFeedback,
-            ] on Tap {
-                if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
-                    game.select_owned_item(i);
-                }
-            } {
+            ] {
                 // Top 3px tier rarity LED rail.
                 View (
                     position: Position::Absolute,
@@ -1830,58 +1900,158 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     height: Dimension::FULL,
                     justify: JustifyContent::SpaceBetween,
                     align: AlignItems::Stretch
-                ) [IgnoreHitTest] {
-                    Row (
+                ) {
+                    // Upper clickable body: Tier pips + Set Tag + 16px Name (tapping pins safely!).
+                    Column (
+                        grow: 1,
                         width: Dimension::FULL,
-                        align: AlignItems::Center,
-                        justify: JustifyContent::SpaceBetween
-                    ) {
-                        tier_pips (${
-                            visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                                .map_or(1, |i| item_tier_at(&game, i))
-                        })
-                        Text (
-                            style: CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: theme::COIN,
-                            text: ${
+                        justify: JustifyContent::SpaceBetween,
+                        align: AlignItems::Stretch
+                    ) [InteractionFeedback] on Tap {
+                        if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
+                            game.select_owned_item(i);
+                        }
+                    } {
+                        Row (
+                            width: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::SpaceBetween
+                        ) [IgnoreHitTest] {
+                            tier_pips (${
                                 visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                                    .map_or(i18n::EMPTY_SLOT, |i| item_short_tag_at(&game, i))
+                                    .map_or(1, |i| item_tier_at(&game, i))
+                            })
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${
+                                    visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                        .map_or(i18n::EMPTY_SLOT, |i| item_short_tag_at(&game, i))
+                                }
+                            )
+                        }
+                        Text (
+                            width: Dimension::FULL,
+                            style: CARD_NAME,
+                            font_size: theme::TEXT_BODY,
+                            height: Dimension::px(line_box(theme::TEXT_BODY)),
+                            text_color: ColorToken::OnSurface,
+                            text: ${
+                                if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
+                                    game.items()
+                                        .get(i)
+                                        .map(|it| i18n::phrase(it.def().def().name))
+                                        .unwrap_or(i18n::EMPTY_SLOT)
+                                } else {
+                                    i18n::EMPTY_SLOT
+                                }
                             }
                         )
                     }
-                    Text (
+
+                    // Bottom row (`20px`):
+                    // - Unpinned: crisp 1-line primary stat summary (clicking safely pins tile!).
+                    // - Pinned (selected): direct inline `[拆 -X%]` + `[售 +N]` buttons (12px travel!).
+                    View (
                         width: Dimension::FULL,
-                        style: CARD_NAME,
-                        font_size: theme::TEXT_BODY,
-                        height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text_color: ColorToken::OnSurface,
-                        text: ${
+                        height: Dimension::px(20)
+                    ) {
+                        View (
+                            visible: ${
+                                !visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                    .is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                            },
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) on Tap {
                             if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
-                                game.items()
-                                    .get(i)
-                                    .map(|it| i18n::phrase(it.def().def().name))
-                                    .unwrap_or(i18n::EMPTY_SLOT)
-                            } else {
-                                i18n::EMPTY_SLOT
+                                game.select_owned_item(i);
+                            }
+                        } {
+                            Text (
+                                width: Dimension::FULL,
+                                style: CARD_NAME,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                        .map_or(ColorToken::OnSurfaceVariant, |i| item_primary_stat_at(&game, i).1)
+                                },
+                                text: ${
+                                    visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                        .map_or_else(String::new, |i| item_primary_stat_at(&game, i).0)
+                                },
+                                capacity: 128
+                            )
+                        }
+                        Row (
+                            visible: ${
+                                visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                    .is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                            },
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            gap: 4,
+                            align: AlignItems::Stretch
+                        ) {
+                            View (
+                                visible: ${ game.hud().debt_pct > 0 },
+                                grow: 1,
+                                min_width: 0,
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center
+                            ) [
+                                Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                                InteractionFeedback,
+                            ] on Tap {
+                                if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
+                                    game.melt_item_at(i);
+                                }
+                            } {
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ColorToken::Secondary,
+                                    text: ${
+                                        visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                            .map_or_else(String::new, |i| item_inline_melt_label(&game, i))
+                                    },
+                                    capacity: 20
+                                )
+                            }
+                            View (
+                                grow: 1,
+                                min_width: 0,
+                                height: Dimension::FULL,
+                                align: AlignItems::Center,
+                                justify: JustifyContent::Center
+                            ) [
+                                Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                                InteractionFeedback,
+                            ] on Tap {
+                                if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
+                                    game.sell_item_at(i);
+                                }
+                            } {
+                                Text (
+                                    style: LABEL,
+                                    font_size: theme::TEXT_CAPTION,
+                                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                    text_color: ColorToken::Error,
+                                    text: ${
+                                        visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                            .map_or_else(String::new, |i| item_inline_sell_label(&game, i))
+                                    },
+                                    capacity: 20
+                                )
                             }
                         }
-                    )
-                    Text (
-                        width: Dimension::FULL,
-                        style: CARD_NAME,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                                .map_or(ColorToken::OnSurfaceVariant, |i| item_primary_stat_at(&game, i).1)
-                        },
-                        text: ${
-                            visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                                .map_or_else(String::new, |i| item_primary_stat_at(&game, i).0)
-                        },
-                        capacity: 128
-                    )
+                    }
                 }
             }
         }
@@ -1890,7 +2060,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
 
 /// Unified Fixed-Height (`76px`) Tactical Inspector & Action Dock (shared on BOTH tabs).
 #[compose]
-fn unified_inspector_dock(game: model!(Game)) -> Entity {
+fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
@@ -1903,7 +2073,7 @@ fn unified_inspector_dock(game: model!(Game)) -> Entity {
             border_width: 1,
             border_color: ${ inspector_accent(&game) }
         ) [
-            ShopInspectorZone,
+            ShopInspectorZone { tab },
             Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
         ] {
             // Left vertical LED accent bar tracking current inspected category.
@@ -3244,10 +3414,18 @@ fn price(game: model!(Game), index: usize) -> Entity {
             height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
             text_color: ${
                 if game.offers()[index].sold { theme::EDGE }
+                else if game.offers()[index].price == 0 { ColorToken::Success }
                 else if game.hud().materials < game.offers()[index].price { ColorToken::Error }
                 else { theme::COIN }
             },
-            text: ${ format_args!("{}", game.offers()[index].price) },
+            text: ${
+                let o = game.offers()[index];
+                if !o.sold && o.price == 0 {
+                    i18n::FREE_PRICE.get().to_string()
+                } else {
+                    format!("{}", o.price)
+                }
+            },
             capacity: 12
         )
     }
@@ -3336,18 +3514,17 @@ fn back_to_market_button(game: model!(Game)) -> Entity {
                     View (
                         visible: ${ game.input_mode() != InputMode::Touch },
                         height: Dimension::px(18),
-                        padding: Padding::hv_px(5, 0),
+                        padding: Padding::hv_px(6, 0),
                         align: AlignItems::Center,
-                        justify: JustifyContent::Center,
-                        border_width: 1,
-                        border_color: theme::EDGE_SOFT
+                        justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     ] {
                         Text (
-                            style: CAPTION,
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::OnSurfaceVariant,
+                            text_color: ColorToken::OnSurface,
                             text: ${ if game.input_mode() == InputMode::Gamepad { "B" } else { "Tab" } }
                         )
                     }
@@ -3378,11 +3555,19 @@ fn reroll_label(game: model!(Game)) -> Entity {
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                 height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                 text_color: ${
-                    if game.hud().materials < game.reroll_cost() { ColorToken::Error } else { theme::COIN }
+                    if game.reroll_cost() == 0 {
+                        ColorToken::Success
+                    } else if game.hud().materials < game.reroll_cost() {
+                        ColorToken::Error
+                    } else {
+                        theme::COIN
+                    }
                 },
                 text: ${
                     let _ = game.revision();
-                    if game.hud().materials < game.reroll_cost() && game.hud().debt_pct < 100 {
+                    if game.reroll_cost() == 0 {
+                        i18n::FREE_PRICE.get().to_string()
+                    } else if game.hud().materials < game.reroll_cost() && game.hud().debt_pct < 100 {
                         let dc = game.read(|g| g.sim.preview_tech_debt(10, true));
                         format!("+{dc}%")
                     } else {

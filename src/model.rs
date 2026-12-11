@@ -668,6 +668,8 @@ pub struct Game {
     /// Current page (`0..`) of owned items shown in the Shop inventory strip.
     #[observe]
     pub item_page: u8,
+    /// Remembered Tab 0 (`Market`) focus index so `Market -> Loadout -> Market` restores your exact spot.
+    last_market_focus: u8,
     /// Up to 3 recent non-intrusive acquisition/fusion/clarity toasts (zero heap alloc).
     #[observe]
     pub toasts: [ToastEntry; 3],
@@ -772,6 +774,7 @@ impl Game {
             reroll_ms: 0,
             last_screen: None,
             last_phase: None,
+            last_market_focus: 0,
             revision: 1,
             selected_character: initial_char,
             selected_weapon: initial_weapon,
@@ -893,6 +896,7 @@ impl Game {
             if self.sim.phase == Phase::Shop {
                 crate::ui::shop::set_shop_tab(0);
                 crate::ui::shop::clear_shop_hover();
+                self.last_market_focus = 0;
             }
             if self.sim.phase != Phase::Arena {
                 self.clear_cine();
@@ -2684,6 +2688,12 @@ impl Game {
             self.cues.push(crate::audio::LEVEL_UP);
             self.sync_items();
             self.clamp_item_selection();
+            if let Some(inst) = self.sim.items.last().copied() {
+                self.push_toast(ToastKind::ItemGained {
+                    item: inst.def,
+                    tier: inst.tier,
+                });
+            }
             self.refresh();
         }
     }
@@ -2701,9 +2711,13 @@ impl Game {
         if self.sim.buy_clearance_box().is_some() {
             self.cues.push(crate::audio::SHOP_BUY);
             self.sync_items();
-            // Highlight the newly rolled item so the player immediately sees what they got!
-            if !self.sim.items.is_empty() {
+            // Immediately announce the newly rolled item via toast + pre-select in Loadout!
+            if let Some(inst) = self.sim.items.last().copied() {
                 let last = self.sim.items.len() - 1;
+                self.push_toast(ToastKind::ItemGained {
+                    item: inst.def,
+                    tier: inst.tier,
+                });
                 self.selected_ring_slot = None;
                 self.ring_swap_armed = false;
                 self.selected_item_index = Some(last as u8);
@@ -2713,26 +2727,42 @@ impl Game {
         }
     }
 
-    /// Switch Shop active tab (`0` = Market, `1` = Loadout Studio) and sync
-    /// keyboard/gamepad focus cleanly so every panel opens ready to interact.
+    /// Switch Shop active tab (`0` = Market, `1` = Loadout Studio) with smart continuity:
+    /// - Entering Loadout auto-focuses the first unlinked middleware (if any) so you can
+    ///   immediately shift it next to a weapon in 1 tap!
+    /// - Returning to Market restores your remembered Market focus (`last_market_focus`).
     pub fn switch_shop_tab(&mut self, tab: u8) {
+        let prev_tab = crate::ui::shop::shop_tab();
         let next = tab.min(1);
+        if prev_tab == 0
+            && next == 1
+            && (self.focus_index <= 3
+                || (crate::ui::shop::SHOP_FOCUS_BOX..=crate::ui::shop::SHOP_FOCUS_MERGE)
+                    .contains(&self.focus_index)
+                || (crate::ui::shop::SHOP_FOCUS_FORK_BASE
+                    ..crate::ui::shop::SHOP_FOCUS_FORK_BASE + 3)
+                    .contains(&self.focus_index))
+        {
+            self.last_market_focus = self.focus_index;
+        }
         crate::ui::shop::clear_shop_hover();
         crate::ui::shop::set_shop_tab(next);
         self.ring_swap_armed = false;
         if next == 1 {
             self.selected_item_index = None;
-            let slot = self.selected_ring_slot.unwrap_or(0).min(5);
+            let unlinked = (0..6usize).find(|&s| {
+                matches!(self.sim.ring_entry(s), RingEntry::Middleware(_))
+                    && self.sim.ring_slot_targets(s) == [None, None]
+            });
+            let slot = unlinked
+                .map(|s| s as u8)
+                .unwrap_or_else(|| self.selected_ring_slot.unwrap_or(0).min(5));
             self.selected_ring_slot = Some(slot);
             self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot;
         } else {
             self.selected_ring_slot = None;
             self.selected_item_index = None;
-            if self.focus_index >= crate::ui::circuit::RING_FOCUS_BASE
-                && self.focus_index < crate::ui::shop::SHOP_FOCUS_BOX
-            {
-                self.focus_index = 0;
-            }
+            self.focus_index = self.last_market_focus;
         }
         self.revision = self.revision.wrapping_add(1);
         self.cues.push(crate::audio::UI_MOVE);
@@ -4072,6 +4102,7 @@ impl Game {
             if self.sim.phase == Phase::Shop {
                 crate::ui::shop::set_shop_tab(0);
                 crate::ui::shop::clear_shop_hover();
+                self.last_market_focus = 0;
             }
             self.selected_ring_slot = None;
             self.ring_swap_armed = false;

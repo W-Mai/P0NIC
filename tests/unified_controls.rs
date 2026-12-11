@@ -915,12 +915,25 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
         assert_eq!(g.item_page, 0);
         assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE + 11);
 
-        // Gamepad B (Back) on Loadout pops cleanly back to Market tab without pausing!
+        // Gamepad B (Back) on Loadout pops cleanly back to Market AND restores remembered focus!
         assert!(g.dispatch_action(UiAction::Back));
         assert_eq!(p0nic::ui::shop::shop_tab(), 0);
+        assert_eq!(
+            g.focus_index,
+            p0nic::ui::shop::SHOP_FOCUS_FORK_BASE + 1,
+            "Returning to Market restores the player's previous Market focus"
+        );
         assert!(
             !g.paused,
             "B on Loadout tab returns to Market without pausing"
+        );
+
+        // Rolling a Clearance Box immediately announces the newly gained item via Toast!
+        g.sim.player.materials = 100;
+        g.buy_clearance_box();
+        assert!(
+            matches!(g.toasts[0].kind, p0nic::model::ToastKind::ItemGained { .. }),
+            "Clearance Box must immediately show ItemGained toast on Market tab"
         );
     });
 

@@ -1244,10 +1244,10 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     IgnoreHitTest,
                 ]
 
-                // Inline Left quick-shift tab (`<`) right on the selected occupied module!
+                // Inline Left quick-shift tab (`<`) directly on hovered or selected occupied module (0-10px travel!).
                 View (
                     visible: ${
-                        game.selected_ring_slot() == Some(slot as u8)
+                        inspected_ring_slot(&game) == Some(slot)
                             && slot_occupied(game.ring_slots()[slot])
                     },
                     width: Dimension::px(shift_w),
@@ -1257,7 +1257,7 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     bg_color: theme::CARD_SELECTED
                 ) [
                     InteractionFeedback,
-                ] on Tap { game.move_ring_slot(-1); } {
+                ] on Tap { game.move_ring_slot_at(slot, -1); } {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1395,10 +1395,10 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     }
                 }
 
-                // Inline Right quick-shift tab (`>`) right on the selected occupied module!
+                // Inline Right quick-shift tab (`>`) directly on hovered or selected occupied module (0-10px travel!).
                 View (
                     visible: ${
-                        game.selected_ring_slot() == Some(slot as u8)
+                        inspected_ring_slot(&game) == Some(slot)
                             && slot_occupied(game.ring_slots()[slot])
                     },
                     width: Dimension::px(shift_w),
@@ -1408,7 +1408,7 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     bg_color: theme::CARD_SELECTED
                 ) [
                     InteractionFeedback,
-                ] on Tap { game.move_ring_slot(1); } {
+                ] on Tap { game.move_ring_slot_at(slot, 1); } {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
