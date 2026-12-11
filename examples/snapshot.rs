@@ -914,6 +914,175 @@ fn main() {
                 game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
             }
         }
+        "vfx_showcase" | "vfx_showcase_3d" => {
+            let third_person = scene == "vfx_showcase_3d";
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            if third_person {
+                game.toggle_camera();
+            }
+            for _ in 0..45 {
+                mock::advance_ms(24);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.hp = g.sim.player.max_hp;
+                });
+            }
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.player.x = Fixed::from_int(800);
+                g.sim.player.y = Fixed::from_int(520);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                g.sim.enemies.clear();
+                g.sim.projectiles.clear();
+                for p in &mut g.sim.world_props.patches {
+                    p.active = false;
+                }
+                for bh in &mut g.sim.black_holes {
+                    bh.active = false;
+                }
+
+                // 1. BurningOil puddle with animated 4-frame dancing flames (lower-left).
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::BurningOil,
+                    Fixed::from_int(665),
+                    Fixed::from_int(560),
+                    Fixed::from_int(64),
+                );
+                // 2. Electrified Coffee puddle with crackling multi-segment arcs (lower-right).
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::Coffee,
+                    Fixed::from_int(940),
+                    Fixed::from_int(555),
+                    Fixed::from_int(60),
+                );
+                for p in &mut g.sim.world_props.patches {
+                    if p.active && p.kind == p0nic::sim::SurfaceKind::Coffee {
+                        p.shock_flash = Fixed::from_int(2);
+                    }
+                }
+                // 3. GC Singularity Black Hole swirling accretion vortex (right-middle).
+                g.sim.black_holes[0] = p0nic::sim::BlackHole {
+                    active: true,
+                    x: Fixed::from_int(935),
+                    y: Fixed::from_int(445),
+                    radius: Fixed::from_int(68),
+                    life: Fixed::from_int(4),
+                    damage: Fixed::from_int(20),
+                    absorbed: 6,
+                };
+                // 4. Burning enemy (left) & Chilled enemy (right) showcasing flame & ice-crystal statuses.
+                for (uid, ex, ey, burn, chill) in [
+                    (7101u32, 700, 485, Fixed::from_int(5), Fixed::ZERO),
+                    (7102u32, 895, 490, Fixed::ZERO, Fixed::from_int(5)),
+                ] {
+                    g.sim.enemies.push(sim::Enemy {
+                        uid,
+                        kind: p0nic::data::EnemyId::Tank,
+                        x: Fixed::from_int(ex),
+                        y: Fixed::from_int(ey),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: Fixed::from_int(500),
+                        max_hp: Fixed::from_int(500),
+                        radius: Fixed::from_int(22),
+                        facing: Fixed::ZERO,
+                        elite: false,
+                        state: sim::AiState::Chase,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::from_int(9),
+                        hit_flash: Fixed::ZERO,
+                        burn,
+                        burn_dps: Fixed::from_int(1),
+                        chill,
+                        anim: Fixed::ZERO,
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                    });
+                }
+                // Stage 4 staggered elemental explosions so we inspect multiple animation frames simultaneously!
+                // (a) Fire explosion at late smoke-crown stage (t ≈ F4): triggered first and ticked 240ms.
+                g.fx.ingest(&sim::SimEvent::Explosion {
+                    x: Fixed::from_int(735),
+                    y: Fixed::from_int(385),
+                    radius: Fixed::from_int(74),
+                });
+                // (b) Void OOM Supernova explosion at mid stage (t ≈ F3):
+                g.fx.ingest(&sim::SimEvent::OomFusion {
+                    x: Fixed::from_int(600),
+                    y: Fixed::from_int(420),
+                    absorbed: 12,
+                });
+                g.fx.tick(180);
+                // (c) Fire explosion at peak mushroom fireball stage (t ≈ F2):
+                g.fx.ingest(&sim::SimEvent::Explosion {
+                    x: Fixed::from_int(815),
+                    y: Fixed::from_int(410),
+                    radius: Fixed::from_int(78),
+                });
+                // (d) Cryo Shatter explosion (Cryo palette!) at F2:
+                g.fx.ingest(&sim::SimEvent::SurfaceReaction {
+                    kind: p0nic::sim::ElementReactionKind::CryoShatter,
+                    x: Fixed::from_int(935),
+                    y: Fixed::from_int(365),
+                });
+                g.fx.tick(96);
+                // (e) Electric CoffeeShock explosion (Electric palette!) at fresh F1 + Enemy Death Poof!
+                g.fx.ingest(&sim::SimEvent::SurfaceReaction {
+                    kind: p0nic::sim::ElementReactionKind::CoffeeShock,
+                    x: Fixed::from_int(1025),
+                    y: Fixed::from_int(435),
+                });
+                g.fx.ingest(&sim::SimEvent::EnemyKilled {
+                    uid: 7999,
+                    kind: p0nic::data::EnemyId::Swarm,
+                    x: Fixed::from_int(665),
+                    y: Fixed::from_int(445),
+                    boss: false,
+                });
+                // (f) Tapered wide crescent melee slash + crackling forked chain lightning + sparks!
+                g.fx.ingest(&sim::SimEvent::MeleeSwing {
+                    slot: 0,
+                    weapon: p0nic::data::WeaponId::BalanceBlade,
+                    x: Fixed::from_int(800),
+                    y: Fixed::from_int(520),
+                    aim: -Fixed::PI * Fixed::HALF,
+                    arc: Fixed::from_ratio(22, 10),
+                    thrust: false,
+                });
+                g.fx.ingest(&sim::SimEvent::Chain {
+                    x0: Fixed::from_int(800),
+                    y0: Fixed::from_int(515),
+                    x1: Fixed::from_int(895),
+                    y1: Fixed::from_int(490),
+                });
+                g.fx.ingest(&sim::SimEvent::Chain {
+                    x0: Fixed::from_int(895),
+                    y0: Fixed::from_int(490),
+                    x1: Fixed::from_int(940),
+                    y1: Fixed::from_int(555),
+                });
+                g.fx.tick(48);
+                let target = [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(475)];
+                let (bw, bh) = g.sim.world_bounds();
+                g.fx.follow(target, [fixed(400.0), fixed(400.0)], [bw, bh], 1000);
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "prod_outage_blackout" => {
             enter_arena(&game);
             game.update(|g| {

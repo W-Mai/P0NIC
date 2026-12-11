@@ -169,7 +169,8 @@ struct Ring {
     life: Fixed,
     total: Fixed,
     color: Color,
-    /// 0 shockwave/explosion, 1 screen fault, 2 shout ring, 3 cauldron crash, 4 match fail, 5 pure neon shockwave.
+    /// 0 crisp shockwave ring, 1 screen fault, 2 shout ring, 3 cauldron crash,
+    /// 4 match fail, 5 pure neon shockwave, 6 volumetric 8-frame pixel explosion!
     kind: u8,
 }
 
@@ -717,25 +718,26 @@ impl Fx {
         }
     }
 
-    /// Boss death: white flash, palette-coloured shatter bits, two shock rings.
+    /// Boss death: white flash, palette-coloured shatter bits, volumetric blast & shock rings.
     pub fn cine_death(&mut self, x: Fixed, y: Fixed, colors: [Color; 3]) {
         self.boom = Fixed::ONE;
         for (i, c) in colors.iter().enumerate() {
             self.burst(x, y, *c, 18, Fixed::from_int(150 + i as i32 * 50));
         }
-        self.ring(
+        self.ring_kind(
             x,
             y,
             Fixed::from_int(190),
-            Color::rgba(255, 255, 255, 200),
+            Color::rgba(255, 255, 255, 210),
             Fixed::from_ratio(8, 10),
+            5,
         );
-        self.ring(
+        self.ring_blast(
             x,
             y,
-            Fixed::from_int(110),
+            Fixed::from_int(120),
             colors[0],
-            Fixed::from_ratio(6, 10),
+            Fixed::from_ratio(65, 100),
         );
         self.add_shake(2.0);
     }
@@ -771,6 +773,12 @@ impl Fx {
         let i = self.ring_head;
         self.ring(x, y, radius, color, life);
         self.rings[i].kind = kind;
+    }
+
+    /// A volumetric 8-frame pixel-art explosion (`kind = 6`): ground shockwave
+    /// below 3D actors + rising sculpted fireball/smoke plume above actors.
+    fn ring_blast(&mut self, x: Fixed, y: Fixed, radius: Fixed, color: Color, life: Fixed) {
+        self.ring_kind(x, y, radius, color, life, 6);
     }
 
     /// A screen-fault ring: scanlines and RGB-split blocks instead of a shockwave.
@@ -892,19 +900,20 @@ impl Fx {
                     1400 + kind as u32,
                 );
                 if boss {
-                    self.ring(
+                    self.ring_blast(
                         x,
                         y,
-                        fixed(120.0),
-                        Color::rgb(250, 180, 90),
-                        Fixed::from_ratio(6, 10),
+                        fixed(116.0),
+                        Color::rgb(255, 168, 72),
+                        Fixed::from_ratio(62, 100),
                     );
-                    self.ring(
+                    self.ring_kind(
                         x,
                         y,
-                        fixed(70.0),
+                        fixed(82.0),
                         Color::rgb(255, 240, 200),
-                        Fixed::from_ratio(4, 10),
+                        Fixed::from_ratio(45, 100),
+                        5,
                     );
                     self.boom = Fixed::ONE;
                     self.add_shake(2.4);
@@ -990,7 +999,7 @@ impl Fx {
                         self.bit(ex, ey, Color::rgb(255, 220, 200), 10, fixed(220.0));
                     }
                 } else if radius >= Fixed::from_int(140) {
-                    // 助我破鼎: the cauldron shatters into shards and crack waves.
+                    // 助我破鼎: the cauldron shatters into shards, crack waves & fiery burst.
                     self.ring_kind(
                         ex,
                         ey,
@@ -999,17 +1008,31 @@ impl Fx {
                         Fixed::from_ratio(6, 10),
                         3,
                     );
+                    self.ring_blast(
+                        ex,
+                        ey,
+                        fixed(radius) * Fixed::from_ratio(72, 100),
+                        Color::rgb(255, 164, 64),
+                        Fixed::from_ratio(54, 100),
+                    );
                     for _ in 0..6 {
                         self.bit(ex, ey, Color::rgb(180, 150, 110), 9, fixed(190.0));
                     }
                 } else if self.bsod_window > Fixed::ZERO {
-                    // Blue-screen crash: fault frame + glitch pixels, no fire.
+                    // Blue-screen crash: fault frame + electric blast + glitch pixels.
                     self.ring_glitch(
                         fixed(x),
                         fixed(y),
                         fixed(radius),
                         Color::rgb(90, 160, 255),
                         Fixed::from_ratio(5, 10),
+                    );
+                    self.ring_blast(
+                        fixed(x),
+                        fixed(y),
+                        fixed(radius) * Fixed::from_ratio(82, 100),
+                        Color::rgb(78, 198, 255),
+                        Fixed::from_ratio(46, 100),
                     );
                     for _ in 0..10 {
                         self.bit(
@@ -1021,20 +1044,45 @@ impl Fx {
                         );
                     }
                 } else {
-                    self.ring(
+                    // Volumetric 8-frame sculpted fire explosion + flying embers & smoke plumes!
+                    let blast_life = if radius >= Fixed::from_int(65) {
+                        Fixed::from_ratio(54, 100)
+                    } else {
+                        Fixed::from_ratio(46, 100)
+                    };
+                    self.ring_blast(
                         fixed(x),
                         fixed(y),
                         fixed(radius),
-                        Color::rgb(255, 170, 80),
-                        Fixed::from_ratio(4, 10),
+                        Color::rgb(255, 168, 66),
+                        blast_life,
                     );
                     self.burst(
                         fixed(x),
                         fixed(y),
-                        Color::rgb(255, 200, 120),
-                        12,
-                        fixed(200.0),
+                        Color::rgb(255, 212, 118),
+                        8,
+                        fixed(210.0),
                     );
+                    let embers = if radius >= Fixed::from_int(65) { 8 } else { 5 };
+                    for k in 0..embers {
+                        let col = if (k & 1) == 0 {
+                            Color::rgb(255, 198, 72)
+                        } else {
+                            Color::rgb(255, 114, 42)
+                        };
+                        self.bit(fixed(x), fixed(y), col, 0, fixed(155.0 + k as f32 * 14.0));
+                    }
+                    let puffs = if radius >= Fixed::from_int(65) { 5 } else { 3 };
+                    for k in 0..puffs {
+                        self.bit(
+                            fixed(x),
+                            fixed(y),
+                            Color::rgb(94, 78, 110),
+                            2,
+                            fixed(64.0 + k as f32 * 12.0),
+                        );
+                    }
                 }
                 self.decal(
                     fixed(x),
@@ -1303,24 +1351,137 @@ impl Fx {
             }
             SimEvent::OomFusion { x, y, .. } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring(
+                self.ring_blast(
                     x,
                     y,
-                    fixed(155.0),
+                    fixed(145.0),
                     Color::rgb(212, 92, 255),
-                    Fixed::from_ratio(7, 10),
+                    Fixed::from_ratio(64, 100),
                 );
-                self.ring(
+                self.ring_kind(
                     x,
                     y,
-                    fixed(82.0),
+                    fixed(96.0),
                     Color::rgb(255, 224, 96),
                     Fixed::from_ratio(5, 10),
+                    5,
                 );
                 self.burst(x, y, Color::rgb(220, 118, 255), 10, fixed(185.0));
                 self.burst(x, y, Color::rgb(255, 228, 120), 6, fixed(135.0));
+                for _ in 0..6 {
+                    self.bit(x, y, Color::rgb(218, 108, 255), 0, fixed(165.0));
+                }
                 self.boom = (self.boom + Fixed::from_ratio(65, 100)).min(Fixed::ONE);
                 self.add_shake(1.8);
+            }
+            SimEvent::SurfaceReaction { kind, x, y } => {
+                use crate::sim::ElementReactionKind;
+                let (x, y) = (fixed(x), fixed(y));
+                match kind {
+                    ElementReactionKind::BurningOil => {
+                        self.ring_blast(
+                            x,
+                            y,
+                            fixed(68.0),
+                            Color::rgb(255, 138, 42),
+                            Fixed::from_ratio(48, 100),
+                        );
+                        for k in 0..6 {
+                            self.bit(
+                                x,
+                                y,
+                                Color::rgb(255, 182, 68),
+                                0,
+                                fixed(120.0 + k as f32 * 14.0),
+                            );
+                        }
+                        self.decal(
+                            x,
+                            y,
+                            fixed(46.0),
+                            0,
+                            3100u32.wrapping_add(x.to_int() as u32),
+                        );
+                        self.add_shake(0.8);
+                    }
+                    ElementReactionKind::CryoShatter => {
+                        self.ring_blast(
+                            x,
+                            y,
+                            fixed(74.0),
+                            Color::rgb(96, 228, 255),
+                            Fixed::from_ratio(48, 100),
+                        );
+                        for k in 0..8 {
+                            self.bit(
+                                x,
+                                y,
+                                Color::rgb(174, 244, 255),
+                                1,
+                                fixed(135.0 + k as f32 * 12.0),
+                            );
+                        }
+                        self.decal(
+                            x,
+                            y,
+                            fixed(52.0),
+                            1,
+                            3200u32.wrapping_add(x.to_int() as u32),
+                        );
+                        self.add_shake(0.9);
+                    }
+                    ElementReactionKind::CoffeeShock => {
+                        self.ring_blast(
+                            x,
+                            y,
+                            fixed(72.0),
+                            Color::rgb(78, 198, 255),
+                            Fixed::from_ratio(44, 100),
+                        );
+                        self.burst(x, y, Color::rgb(106, 236, 255), 8, fixed(175.0));
+                        self.decal(
+                            x,
+                            y,
+                            fixed(48.0),
+                            2,
+                            3300u32.wrapping_add(x.to_int() as u32),
+                        );
+                        self.add_shake(0.8);
+                    }
+                    ElementReactionKind::SteamMist => {
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(66.0),
+                            Color::rgb(212, 242, 255),
+                            Fixed::from_ratio(46, 100),
+                            5,
+                        );
+                        for k in 0..7 {
+                            self.bit(
+                                x,
+                                y,
+                                Color::rgb(214, 242, 255),
+                                2,
+                                fixed(68.0 + k as f32 * 10.0),
+                            );
+                        }
+                    }
+                    ElementReactionKind::IcedAmericano => {
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(62.0),
+                            Color::rgb(255, 224, 104),
+                            Fixed::from_ratio(42, 100),
+                            5,
+                        );
+                        for _ in 0..4 {
+                            self.bit(x, y, Color::rgb(168, 242, 255), 1, fixed(115.0));
+                        }
+                        self.burst(x, y, Color::rgb(255, 226, 112), 5, fixed(125.0));
+                    }
+                }
             }
             SimEvent::BossStaggered { x, y, .. } => {
                 let (x, y) = (fixed(x), fixed(y));

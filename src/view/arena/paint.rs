@@ -81,7 +81,12 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     /// Blit a cached RGBA texture into `area` (`opa: 255`, `radius: 0` for full
     /// compatibility across software and web-canvas renderers).
     pub fn blit(&mut self, area: Rect, texture: &Texture<'_>) {
-        if area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
+        self.blit_alpha(area, texture, 255);
+    }
+
+    /// Blit a cached RGBA texture into `area` with per-draw alpha opacity `opa`.
+    pub fn blit_alpha(&mut self, area: Rect, texture: &Texture<'_>, opa: u8) {
+        if area.w <= Fixed::ZERO || area.h <= Fixed::ZERO || opa == 0 {
             return;
         }
         self.paint.draw(&DrawCommand::Blit {
@@ -90,7 +95,7 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             transform: self.transform,
             quad: None,
             texture,
-            opa: 255,
+            opa,
             radius: Fixed::ZERO,
             composite: CompositeMode::SourceOver,
         });
@@ -353,62 +358,91 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     /// Crisp 2px pixel-stepped ring with a subtle outer retro neon pixel rim
     /// (replaces 3 overlapping smooth anti-aliased vector arcs).
     pub fn soft_ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
-        if radius <= Fixed::ZERO || color.a == 0 {
+        self.soft_ring_ellipse(center, radius, radius, color, width);
+    }
+
+    /// Crisp 2px pixel-stepped perspective-squashed elliptical ring with a subtle
+    /// outer pixel halo so ground shockwaves & telegraphs hug the 3D floor plane!
+    pub fn soft_ring_ellipse(
+        &mut self,
+        center: Point,
+        rx: Fixed,
+        ry: Fixed,
+        color: Color,
+        width: Fixed,
+    ) {
+        if rx <= Fixed::ZERO || ry <= Fixed::ZERO || color.a == 0 {
             return;
         }
         let halo = Color {
             a: color.a / 3,
             ..color
         };
-        self.ring(
+        self.pixel_ring_ellipse(
             center,
-            radius + Fixed::from_int(2),
+            rx + Fixed::from_int(2),
+            ry + Fixed::from_int(2),
             halo,
             Fixed::from_int(2),
         );
-        self.ring(center, radius, color, width);
+        self.pixel_ring_ellipse(center, rx, ry, color, width);
     }
 
-    /// Crisp 2px pixel-stepped circular ring outline built from strictly
+    /// Crisp 2px pixel-stepped circular ring outline.
+    pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
+        self.pixel_ring_ellipse(center, radius, radius, color, width);
+    }
+
+    /// Crisp 2px pixel-stepped elliptical ring outline built from strictly
     /// non-overlapping horizontal pixel spans (zero AA vector arcs, zero
     /// double-alpha corner seams).
-    pub fn ring(&mut self, center: Point, radius: Fixed, color: Color, width: Fixed) {
-        if radius <= Fixed::ZERO || color.a == 0 {
+    pub fn pixel_ring_ellipse(
+        &mut self,
+        center: Point,
+        rx: Fixed,
+        ry: Fixed,
+        color: Color,
+        width: Fixed,
+    ) {
+        if rx <= Fixed::ZERO || ry <= Fixed::ZERO || color.a == 0 {
             return;
         }
         let cx = snap2(center.x.to_int());
         let cy = snap2(center.y.to_int());
-        let r_out = snap2_extent(radius, 4);
-        let t = snap2_extent(width, 2).min(r_out);
-        let r_in = (r_out - t).max(0);
-        let step_y = if r_out <= 24 {
+        let hx_out = snap2_extent(rx, 4);
+        let hy_out = snap2_extent(ry, 4);
+        let t = snap2_extent(width, 2);
+        let tx = t.min(hx_out);
+        let ty = t.min(hy_out);
+        let hx_in = (hx_out - tx).max(0);
+        let hy_in = (hy_out - ty).max(0);
+        let step_y = if hy_out <= 24 {
             2
-        } else if r_out <= 72 {
+        } else if hy_out <= 72 {
             4
         } else {
             6
         };
         let mut y_lo = 0i32;
-        while y_lo < r_out {
-            let y_hi = (y_lo + step_y).min(r_out);
+        while y_lo < hy_out {
+            let y_hi = (y_lo + step_y).min(hy_out);
             let ym = (y_lo + y_hi) / 2;
-            let hw_out = ellipse_span_hw(r_out, r_out, ym).max(2);
-            let hw_next = if y_hi < r_out {
-                let ym_next = (y_hi + (y_hi + step_y).min(r_out)) / 2;
-                ellipse_span_hw(r_out, r_out, ym_next)
+            let hw_out = ellipse_span_hw(hx_out, hy_out, ym).max(2);
+            let hw_next = if y_hi < hy_out {
+                let ym_next = (y_hi + (y_hi + step_y).min(hy_out)) / 2;
+                ellipse_span_hw(hx_out, hy_out, ym_next)
             } else {
                 0
             };
-            let mut hw_in = ellipse_span_hw(r_in, r_in, ym);
+            let mut hw_in = ellipse_span_hw(hx_in, hy_in, ym);
             // Bridge cleanly to the next scanline's outer span so shallow top/bottom
             // curves stay 100% continuous with zero dotted gaps!
-            let bridge_w = (hw_out - hw_next).max(t);
+            let bridge_w = (hw_out - hw_next).max(tx);
             if hw_in > 0 {
                 hw_in = hw_in.min((hw_out - bridge_w).max(0));
             }
             let band_h = y_hi - y_lo;
             if hw_in <= 0 {
-                // Solid top & bottom pixel cap bars.
                 if y_lo == 0 {
                     self.fill(
                         Rect::new(
@@ -443,7 +477,6 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
                     );
                 }
             } else {
-                // Left & right strictly disjoint pixel ring walls.
                 let side_w = (hw_out - hw_in).max(bridge_w).min(hw_out);
                 if y_lo == 0 {
                     self.fill(

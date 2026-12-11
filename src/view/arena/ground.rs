@@ -2359,7 +2359,7 @@ fn elemental_surfaces(
     use crate::sim::SurfaceKind;
 
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
-    let phase = ((clock_ms / 120) % 16) as i32;
+    let smooth_deg = ((clock_ms / 6) % 360) as i32;
 
     for patch in &sim.world_props.patches {
         if !patch.active {
@@ -2407,9 +2407,10 @@ fn elemental_surfaces(
             Fixed::from_int(dw),
             Fixed::from_int(dh),
         );
-        with_pixel_fx(fx_idx, |tex| p.blit(dst, tex));
+        let puddle_opa = (fade * Fixed::from_int(255)).to_int().clamp(0, 255) as u8;
+        with_pixel_fx(fx_idx, |tex| p.blit_alpha(dst, tex, puddle_opa));
 
-        // Element-specific 2px pixel micro-animations (zero smooth vector ellipses).
+        // Smooth 60Hz element-specific 2px pixel micro-animations (zero coarse stepping).
         let a_scale = |base_a: u8| -> u8 {
             (Fixed::from_int(i32::from(base_a)) * fade)
                 .to_int()
@@ -2417,10 +2418,11 @@ fn elemental_surfaces(
         };
         match patch.kind {
             SurfaceKind::Coffee => {
-                // Drifting 4x2 pixel espresso crema bubbles across the puddle.
-                let tick = (phase + (seed & 15)) & 15;
-                let off_x = ((tick - 8) * (dw / 24).max(1)) & !1;
-                let off_y = ((((tick * 3) & 7) - 4) * (dh / 20).max(1)) & !1;
+                // Smoothly drifting 6x2 pixel espresso crema bubbles across the puddle.
+                let ang = Fixed::from_int((smooth_deg + seed) % 360);
+                let off_x = (Fixed::cos_deg(ang) * Fixed::from_int((dw / 4).max(4))).to_int() & !1;
+                let off_y =
+                    (Fixed::sin_deg(ang * 2) * Fixed::from_int((dh / 5).max(2))).to_int() & !1;
                 p.fill(
                     Rect::new(
                         Fixed::from_int(cx + off_x - 2),
@@ -2433,8 +2435,11 @@ fn elemental_surfaces(
                 );
             }
             SurfaceKind::Oil => {
-                // Shifting violet & cyan iridescent pixel slick bars.
-                let shift = (((phase - 8).abs() - 4) * 2) & !1;
+                // Smoothly gliding violet & cyan iridescent pixel slick bars.
+                let shift = (Fixed::sin_deg(Fixed::from_int((smooth_deg + seed) % 360))
+                    * Fixed::from_int(10))
+                .to_int()
+                    & !1;
                 p.fill(
                     Rect::new(
                         Fixed::from_int(cx - dw / 6 + shift),
@@ -2457,33 +2462,34 @@ fn elemental_surfaces(
                 );
             }
             SurfaceKind::Cryo => {
-                // Twinkling pixel `+` frost glints on the ice sheet.
-                let blink = (phase + seed) & 7;
-                if blink < 5 {
-                    let gx = (cx + ((seed % 5) - 2) * (dw / 12).max(2)) & !1;
-                    let gy = (cy + (((seed >> 3) % 5) - 2) * (dh / 12).max(2)) & !1;
-                    let col = Color::rgba(236, 252, 255, a_scale(200));
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(gx - 2),
-                            Fixed::from_int(gy),
-                            Fixed::from_int(6),
-                            Fixed::from_int(2),
-                        ),
-                        col,
-                        Fixed::ZERO,
-                    );
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(gx),
-                            Fixed::from_int(gy - 2),
-                            Fixed::from_int(2),
-                            Fixed::from_int(6),
-                        ),
-                        col,
-                        Fixed::ZERO,
-                    );
-                }
+                // Smoothly pulsing pixel `+` frost glints on the ice sheet.
+                let pulse = (Fixed::sin_deg(Fixed::from_int((smooth_deg * 2 + seed) % 360))
+                    + Fixed::ONE)
+                    * Fixed::HALF;
+                let ga = a_scale((pulse * 210).to_int().clamp(24, 220) as u8);
+                let gx = (cx + ((seed % 5) - 2) * (dw / 12).max(2)) & !1;
+                let gy = (cy + (((seed >> 3) % 5) - 2) * (dh / 12).max(2)) & !1;
+                let col = Color::rgba(236, 252, 255, ga);
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(gx - 2),
+                        Fixed::from_int(gy),
+                        Fixed::from_int(6),
+                        Fixed::from_int(2),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(gx),
+                        Fixed::from_int(gy - 2),
+                        Fixed::from_int(2),
+                        Fixed::from_int(6),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
             }
             _ => {}
         }

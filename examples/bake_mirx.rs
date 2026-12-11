@@ -27,6 +27,7 @@ fn main() {
     let mut tower_floors_path: Option<PathBuf> = None;
     let mut bake_icons = false;
     let mut bake_all_pixel = false;
+    let mut bake_fx = false;
     let mut preview_icons: Option<PathBuf> = None;
     let mut preview_pixel: Option<PathBuf> = None;
     let mut out_dir = PathBuf::from("assets/materials");
@@ -39,6 +40,7 @@ fn main() {
             "--tower-floors" => tower_floors_path = args.next().map(PathBuf::from),
             "--bake-icons" => bake_icons = true,
             "--bake-all-pixel" => bake_all_pixel = true,
+            "--bake-fx" => bake_fx = true,
             "--preview-icons" => preview_icons = args.next().map(PathBuf::from),
             "--preview-pixel" => preview_pixel = args.next().map(PathBuf::from),
             "--out" => {
@@ -48,7 +50,7 @@ fn main() {
             }
             "-h" | "--help" => {
                 eprintln!(
-                    "Usage: cargo run --example bake_mirx -- [--logo <path>] [--atlas <path>] [--tower-floors <path>] [--bake-icons] [--bake-all-pixel] [--preview-icons <bmp>] [--preview-pixel <bmp>] [--out assets/materials]"
+                    "Usage: cargo run --example bake_mirx -- [--logo <path>] [--atlas <path>] [--tower-floors <path>] [--bake-icons] [--bake-fx] [--bake-all-pixel] [--preview-icons <bmp>] [--preview-pixel <bmp>] [--out assets/materials]"
                 );
                 return;
             }
@@ -64,9 +66,10 @@ fn main() {
         && tower_floors_path.is_none()
         && !bake_icons
         && !bake_all_pixel
+        && !bake_fx
     {
         eprintln!(
-            "Error: pass at least one of --logo, --atlas, --tower-floors, --bake-icons, or --bake-all-pixel."
+            "Error: pass at least one of --logo, --atlas, --tower-floors, --bake-icons, --bake-fx, or --bake-all-pixel."
         );
         std::process::exit(2);
     }
@@ -167,6 +170,21 @@ fn main() {
             walls_bytes.len()
         );
 
+        let (fx_bytes, preview_rgba) = bake_pixel_fx_mirx();
+        let fx_out = out_dir.join("pixel_fx.mirx");
+        fs::write(&fx_out, &fx_bytes).expect("write pixel_fx.mirx");
+        println!("Wrote {} ({} bytes)", fx_out.display(), fx_bytes.len());
+
+        if let Some(preview_path) = preview_pixel {
+            write_bmp_rgba(
+                &preview_path,
+                preview_rgba.0,
+                preview_rgba.1,
+                &preview_rgba.2,
+            );
+            println!("Wrote pixel preview {}", preview_path.display());
+        }
+    } else if bake_fx {
         let (fx_bytes, preview_rgba) = bake_pixel_fx_mirx();
         let fx_out = out_dir.join("pixel_fx.mirx");
         fs::write(&fx_out, &fx_bytes).expect("write pixel_fx.mirx");
@@ -1570,6 +1588,52 @@ fn push_i4_chunk(
         .expect("push i4 image")
 }
 
+/// Encode an `I4` chunk against a strictly fixed 16-entry RGBA palette so
+/// runtime load-time elemental palette swapping hits exact slot indices with
+/// zero quantization drift.
+fn push_i4_fixed_palette_chunk(
+    doc: &mut mirx::Document,
+    w: usize,
+    h: usize,
+    px: &[Rgba],
+    fixed_pal: &[Rgba; 16],
+) -> mirx::ChunkId {
+    let pal_vec: Vec<Rgba> = fixed_pal.to_vec();
+    let idx = map_to_palette(px, &pal_vec, true);
+    let packed = pack_i4_msb(&idx, w, h);
+    let pal_raw = palette_bytes(&pal_vec);
+    let desc = SurfaceDescriptor::new(w as u32, h as u32, SampleLayout::I4, ColorDescription::SRGB)
+        .expect("i4 descriptor");
+    doc.push_image(&RawImageAsset::new(desc, &[&packed]).with_color_table(&pal_raw))
+        .expect("push fixed-palette i4 image")
+}
+
+/// Smooth 2D value noise in `[0.0, 1.0]` for organic sculpted pixel-art clouds.
+fn smooth_noise(x: f32, y: f32, seed: u32) -> f32 {
+    let ix = x.floor() as i32;
+    let iy = y.floor() as i32;
+    let fx = x - ix as f32;
+    let fy = y - iy as f32;
+    let ux = fx * fx * (3.0 - 2.0 * fx);
+    let uy = fy * fy * (3.0 - 2.0 * fy);
+    let sample = |gx: i32, gy: i32| -> f32 { (hash2d(gx, gy, seed) & 0xFFFF) as f32 / 65535.0 };
+    let v00 = sample(ix, iy);
+    let v10 = sample(ix + 1, iy);
+    let v01 = sample(ix, iy + 1);
+    let v11 = sample(ix + 1, iy + 1);
+    let a = v00 + (v10 - v00) * ux;
+    let b = v01 + (v11 - v01) * ux;
+    a + (b - a) * uy
+}
+
+/// 3-octave turbulent fractal noise in `[0.0, 1.0]` for billowing fire & smoke.
+fn fbm2d(x: f32, y: f32, seed: u32) -> f32 {
+    let n1 = smooth_noise(x, y, seed);
+    let n2 = smooth_noise(x * 2.03 + 11.7, y * 2.03 + 5.3, seed.wrapping_add(31));
+    let n3 = smooth_noise(x * 4.07 + 23.1, y * 4.07 + 17.9, seed.wrapping_add(97));
+    n1 * 0.56 + n2 * 0.30 + n3 * 0.14
+}
+
 /// Crisp 48x48 Classic Arena cyber-slate stone slabs (8 variants in one 48x384 strip).
 /// Designed around neutral cool-slate tones so runtime theme re-tinting stays crisp!
 fn bake_pixel_classic_floors_mirx() -> Vec<u8> {
@@ -2457,12 +2521,17 @@ fn bake_tower_walls_mirx() -> Vec<u8> {
 ///   0..3  (16x16): Pickups (Material Coin Chip, Medkit Heart Pack, Gold Loot Crate)
 ///   3..11 (16x16): Outlined Projectiles (Enemy Red, Boss Ringed, Player Gold, Fireball,
 ///                  Ice Shard, Electric Spark, Void Orb, Venom Glob)
-///  11..15 (32x32): 4-Frame Chunky Arcade Pixel Explosion
-///  15..21 (32x32): 6 Elemental Ground Puddles (Coffee, Oil, Cryo, BurningOil, Steam, IcedAmericano)
-///  21..24 (32x32): 3 Pixel Ground Decals (Scorch, Frost, Electric)
-///  24..26 (16x16): 2 Pixel Hit Sparks (Gold Impact Star, Cyan Weakpoint Burst)
-///  26..34 (24x24): 8 Boss & Tactical Pixel Sprites (Alarm, Sticky, GoldSticky, BugEgg, BillDrone, PayRaise, Decoy, Turret)
-///  34..36 (16x16): 2 Transformation Pixel Sprites (Cyber Laser-Cat Missile, Gold Coin)
+///  11..27 (64x64): 16-Frame Temporal-Coherent Sculpted Volumetric Pixel Explosion
+///                  (fixed 16-color ramp -> Fire / Cryo / Electric / Void load-time banks)
+///  27..33 (64x64): 6 Elemental Ground Puddles (Coffee, Oil, Cryo, BurningOil, Steam, IcedAmericano)
+///  33..36 (48x48): 3 Pixel Ground Decals (Scorch, Frost, Electric)
+///  36..44 (24x24): 8-Frame Animated Hit Impact Spark Burst (fixed palette -> Gold & Cyan banks)
+///  44..56 (24x32): 12-Frame Seamless Looping Dancing Pixel Flame (BurningOil, burning foes, racks)
+///  56..64 (32x32): 8-Frame Temporal-Coherent Enemy Death Poof (fixed palette -> Warm / Crimson / Cyber)
+///  64..76 (48x48): 12-Frame Seamless Looping Swirling Accretion Vortex (Black Holes & OOM Supernova)
+///  76     (20x20): Faceted Pixel Ice Crystal Cluster (Chilled / Frozen enemies)
+///  77..85 (24x24): 8 Boss & Tactical Pixel Sprites (Alarm, Sticky, GoldSticky, BugEgg, BillDrone, PayRaise, Decoy, Turret)
+///  85..87 (16x16): 2 Transformation Pixel Sprites (Cyber Laser-Cat Missile, Gold Coin)
 fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
     const INK: Rgba = [14, 10, 24, 255];
     const WHITE: Rgba = [252, 252, 255, 255];
@@ -2483,7 +2552,90 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
     const VIOLET: Rgba = [176, 86, 252, 255];
     const VIOLET_DK: Rgba = [86, 32, 148, 255];
 
-    let mut sprites: Vec<PxBuf> = Vec::with_capacity(36);
+    // Standardized 16-slot Fire Explosion palette (swapped at load time for Cryo / Electric / Void).
+    const EXPLOSION_FIRE_PAL: [Rgba; 16] = [
+        [0, 0, 0, 0],         // 0: transparent
+        [24, 14, 30, 255],    // 1: charcoal-violet outline ink
+        [46, 36, 58, 245],    // 2: deep smoke shadow
+        [76, 62, 92, 245],    // 3: mid smoke body
+        [118, 98, 128, 242],  // 4: top-left lit smoke highlight
+        [68, 56, 86, 138],    // 5: translucent outer smoke wisp
+        [134, 24, 30, 255],   // 6: deep charred crimson
+        [204, 44, 32, 255],   // 7: vivid crimson-scarlet
+        [242, 92, 28, 255],   // 8: fiery vermilion-orange
+        [255, 148, 38, 255],  // 9: blazing tangerine flame
+        [255, 206, 66, 255],  // 10: molten arcade gold
+        [255, 242, 154, 255], // 11: solar pale gold
+        [255, 255, 240, 255], // 12: incandescent white-hot core
+        [255, 124, 46, 205],  // 13: glowing ember rim
+        [156, 70, 50, 240],   // 14: warm under-lit smoke belly facing blast core
+        [255, 198, 88, 118],  // 15: translucent ignition flash fringe
+    ];
+
+    // Standardized 16-slot Impact Spark palette (swapped at load time for Cyan).
+    const IMPACT_GOLD_PAL: [Rgba; 16] = [
+        [0, 0, 0, 0],         // 0: transparent
+        [24, 14, 28, 255],    // 1: dark outline ink
+        [152, 42, 26, 255],   // 2: deep ember tail
+        [232, 92, 30, 255],   // 3: vivid orange spark
+        [255, 162, 42, 255],  // 4: bright amber
+        [255, 214, 76, 255],  // 5: arcade gold
+        [255, 246, 174, 255], // 6: pale solar gold
+        [255, 255, 244, 255], // 7: white-hot flash core
+        [255, 166, 62, 136],  // 8: translucent outer spark halo
+        [255, 224, 122, 172], // 9: fading streak tail
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+    ];
+
+    // Standardized 16-slot Enemy Death Poof palette (swapped at load time for Warm / Crimson / Cyber).
+    const POOF_WARM_PAL: [Rgba; 16] = [
+        [0, 0, 0, 0],         // 0: transparent
+        [20, 14, 28, 255],    // 1: dark outline ink
+        [62, 52, 74, 242],    // 2: shadow puff
+        [98, 86, 114, 242],   // 3: mid puff
+        [146, 134, 162, 242], // 4: lit top-left puff
+        [206, 196, 218, 245], // 5: bright puff rim
+        [255, 232, 162, 255], // 6: core flash gold
+        [255, 254, 242, 255], // 7: peak white pop
+        [92, 80, 108, 136],   // 8: translucent wisp
+        [244, 142, 68, 235],  // 9: hot debris fleck
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+        [0, 0, 0, 0],
+    ];
+
+    let outline_opaque = |s: &mut PxBuf, min_alpha: u8, col: Rgba| {
+        let orig = s.px.clone();
+        for y in 0..s.h as i32 {
+            for x in 0..s.w as i32 {
+                if orig[y as usize * s.w + x as usize][3] > 0 {
+                    continue;
+                }
+                let touches = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
+                    let nx = x + dx;
+                    let ny = y + dy;
+                    nx >= 0
+                        && ny >= 0
+                        && (nx as usize) < s.w
+                        && (ny as usize) < s.h
+                        && orig[ny as usize * s.w + nx as usize][3] >= min_alpha
+                });
+                if touches {
+                    s.set(x, y, col);
+                }
+            }
+        }
+    };
+
+    let mut sprites: Vec<(PxBuf, Option<[Rgba; 16]>)> = Vec::with_capacity(87);
 
     // --- 0..3: 16x16 Pickups ---
     // 0: Cyan-Gold Material Energy Chip / Coin
@@ -2496,7 +2648,7 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.set(5, 5, GOLD);
         s.set(10, 10, CYAN_DK);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
     // 1: Emerald/White Medkit Heart Pack
     {
@@ -2508,7 +2660,7 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.set(6, 5, GREEN_HI);
         s.rect(6, 3, 9, 4, GREEN_DK);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
     // 2: Gold-Strapped Supply Crate
     {
@@ -2521,11 +2673,11 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.rect(6, 6, 9, 9, WHITE);
         s.rect(7, 7, 8, 8, CYAN);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
 
     // --- 3..11: 16x16 Outlined Projectiles ---
-    // 3: Enemy Crimson Danmaku Orb (Gungeon-style dark outline + vivid red + blazing white core!)
+    // 3: Enemy Crimson Danmaku Orb
     {
         let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
         s.disc(8, 8, 5, RED_DK);
@@ -2533,7 +2685,7 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.disc(7, 7, 2, RED_HI);
         s.rect(7, 7, 8, 8, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
     // 4: Boss Ringed Magenta-Gold Energy Orb
     {
@@ -2543,7 +2695,7 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.disc(8, 8, 3, GOLD);
         s.rect(7, 7, 8, 8, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
     // 5: Player Amber-Gold Bolt Core
     {
@@ -2553,41 +2705,57 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.rect(7, 6, 8, 8, GOLD_HI);
         s.set(7, 7, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 6: Pixel Fireball
+    // 6: Sculpted Pixel Fireball (asymmetrical licking flames + incandescent core)
     {
         let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
-        s.disc(8, 8, 5, RED);
-        s.disc(8, 8, 4, ORANGE);
-        s.disc(7, 7, 2, GOLD_HI);
-        s.set(7, 7, WHITE);
-        s.set(12, 5, ORANGE);
-        s.set(12, 10, RED);
+        s.disc(7, 8, 5, RED_DK);
+        s.disc(8, 8, 4, RED);
+        s.rect(9, 4, 12, 6, RED);
+        s.rect(10, 9, 13, 11, RED);
+        s.set(13, 4, ORANGE);
+        s.set(14, 10, ORANGE);
+        s.disc(7, 8, 3, ORANGE);
+        s.rect(9, 6, 11, 9, ORANGE);
+        s.disc(7, 8, 2, GOLD);
+        s.rect(6, 7, 7, 8, GOLD_HI);
+        s.set(6, 7, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 7: Pixel Ice Crystal Shard
+    // 7: Faceted Pixel Ice Crystal Spear
     {
         let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
         for d in 0..=5i32 {
-            s.rect(8 - (5 - d) / 2, 8 - d, 8 + (5 - d) / 2, 8 + d, CYAN);
+            let hw = (5 - d) / 2;
+            s.rect(8 - hw, 8 - d, 8, 8 + d, CYAN_HI);
+            s.rect(8, 8 - d, 8 + hw, 8 + d, CYAN_DK);
         }
-        s.line(8, 3, 8, 13, WHITE);
-        s.line(6, 7, 10, 7, CYAN_HI);
+        s.rect(6, 6, 8, 10, CYAN);
+        s.line(7, 4, 7, 11, CYAN_HI);
+        s.line(8, 3, 8, 12, WHITE);
+        s.set(5, 8, CYAN_HI);
+        s.set(11, 8, CYAN_DK);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 8: Pixel Electric Spark Core
+    // 8: Crackling High-Voltage Electric Plasma Star
     {
         let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
-        s.line(3, 8, 13, 8, CYAN);
-        s.line(8, 3, 8, 13, CYAN);
-        s.line(5, 5, 11, 11, GOLD);
-        s.line(11, 5, 5, 11, GOLD);
-        s.disc(8, 8, 2, WHITE);
+        s.line(2, 8, 6, 7, CYAN_DK);
+        s.line(6, 7, 10, 9, CYAN);
+        s.line(10, 9, 14, 8, CYAN);
+        s.line(8, 2, 7, 6, CYAN);
+        s.line(7, 6, 9, 10, CYAN);
+        s.line(9, 10, 8, 14, CYAN_DK);
+        s.line(4, 4, 12, 12, GOLD);
+        s.line(12, 4, 4, 12, CYAN_HI);
+        s.disc(8, 8, 3, CYAN_HI);
+        s.rect(7, 7, 9, 9, GOLD_HI);
+        s.set(8, 8, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
     // 9: Pixel Void / Arcane Orb
     {
@@ -2597,7 +2765,7 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.disc(7, 7, 2, VIOLET_HI);
         s.set(7, 7, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
     // 10: Pixel Venom / Spore Drop
     {
@@ -2607,94 +2775,512 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.rect(6, 6, 7, 7, GREEN_HI);
         s.set(6, 6, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
 
-    // --- 11..15: 32x32 4-Frame Chunky Pixel Arcade Explosion ---
-    // Frame 0: Blazing white-gold starburst core
+    // --- 11..27: 64x64 16-Frame Temporal-Coherent Sculpted Pixel Explosion Sequence ---
+    // Coherent puff trajectories + fixed-seed upward turbulence advection so clouds
+    // physically roll, billow, cool & dissolve smoothly at 30-60 FPS without snapping!
+    // Uses standardized `EXPLOSION_FIRE_PAL` -> Fire / Cryo / Electric / Void load-time banks.
     {
-        let mut s = PxBuf::new(32, 32, [0, 0, 0, 0]);
-        s.disc(16, 16, 8, ORANGE);
-        s.disc(16, 16, 6, GOLD);
-        s.disc(16, 16, 4, WHITE);
-        s.line(4, 16, 28, 16, GOLD_HI);
-        s.line(16, 4, 16, 28, GOLD_HI);
-        s.line(8, 8, 24, 24, ORANGE);
-        s.line(24, 8, 8, 24, ORANGE);
-        s.outline(INK);
-        sprites.push(s);
-    }
-    // Frame 1: Billowing fiery pixel clouds
-    {
-        let mut s = PxBuf::new(32, 32, [0, 0, 0, 0]);
-        for &(cx, cy, r) in &[
-            (16, 16, 9),
-            (10, 12, 6),
-            (22, 13, 6),
-            (12, 22, 6),
-            (21, 21, 5),
-        ] {
-            s.disc(cx, cy, r, RED);
+        let ep = &EXPLOSION_FIRE_PAL;
+
+        #[derive(Clone, Copy)]
+        struct PuffTrack {
+            ang: f32,
+            r0: f32,
+            r1: f32,
+            rise: f32,
+            size_peak: f32,
+            peak_u: f32,
+            cool_start: f32,
+            cool_end: f32,
+            lit_boost: f32,
+            is_inner: bool,
         }
-        for &(cx, cy, r) in &[(16, 15, 7), (11, 13, 4), (21, 14, 4), (14, 20, 4)] {
-            s.disc(cx, cy, r, ORANGE);
-        }
-        s.disc(15, 15, 5, GOLD);
-        s.disc(15, 14, 3, WHITE);
-        s.outline(INK);
-        sprites.push(s);
-    }
-    // Frame 2: Expanding crimson & charcoal smoke billows
-    {
-        let smoke: Rgba = [58, 48, 72, 230];
-        let smoke_hi: Rgba = [96, 82, 112, 235];
-        let mut s = PxBuf::new(32, 32, [0, 0, 0, 0]);
-        for &(cx, cy, r) in &[
-            (9, 10, 6),
-            (23, 10, 6),
-            (8, 22, 6),
-            (23, 22, 6),
-            (16, 7, 5),
-            (16, 25, 5),
-        ] {
-            s.disc(cx, cy, r, smoke);
-            s.disc(cx - 1, cy - 1, r - 2, smoke_hi);
-        }
-        for &(cx, cy, r) in &[(12, 14, 4), (20, 15, 4), (15, 20, 4)] {
-            s.disc(cx, cy, r, RED);
-            s.disc(cx, cy, r - 2, ORANGE);
-        }
-        s.disc(16, 16, 3, GOLD);
-        s.outline(INK);
-        sprites.push(s);
-    }
-    // Frame 3: Dissipating dithered pixel smoke ring + ember sparks
-    {
-        let smoke: Rgba = [52, 46, 68, 175];
-        let mut s = PxBuf::new(32, 32, [0, 0, 0, 0]);
-        for &(cx, cy, r) in &[
-            (8, 8, 4),
-            (24, 9, 4),
-            (7, 23, 4),
-            (24, 23, 4),
-            (16, 5, 3),
-            (16, 26, 3),
-        ] {
-            for y in (cy - r)..=(cy + r) {
-                for x in (cx - r)..=(cx + r) {
-                    let dx = x - cx;
-                    let dy = y - cy;
-                    if dx * dx + dy * dy <= r * r && ((x + y) & 1) == 0 {
-                        s.set(x, y, smoke);
+
+        const TRACKS: [PuffTrack; 12] = [
+            // 7 asymmetric outer billowing crown & shoulder plumes (full 64x64 pixel density!)
+            PuffTrack {
+                ang: -1.85,
+                r0: 4.5,
+                r1: 22.8,
+                rise: 5.5,
+                size_peak: 15.8,
+                peak_u: 0.30,
+                cool_start: 0.28,
+                cool_end: 0.58,
+                lit_boost: 0.30,
+                is_inner: false,
+            },
+            PuffTrack {
+                ang: -0.92,
+                r0: 4.8,
+                r1: 21.8,
+                rise: 4.5,
+                size_peak: 14.2,
+                peak_u: 0.32,
+                cool_start: 0.26,
+                cool_end: 0.54,
+                lit_boost: 0.18,
+                is_inner: false,
+            },
+            PuffTrack {
+                ang: -2.62,
+                r0: 4.5,
+                r1: 22.2,
+                rise: 3.5,
+                size_peak: 13.8,
+                peak_u: 0.30,
+                cool_start: 0.24,
+                cool_end: 0.52,
+                lit_boost: 0.24,
+                is_inner: false,
+            },
+            PuffTrack {
+                ang: 0.02,
+                r0: 4.8,
+                r1: 22.8,
+                rise: 2.0,
+                size_peak: 14.0,
+                peak_u: 0.32,
+                cool_start: 0.22,
+                cool_end: 0.50,
+                lit_boost: -0.02,
+                is_inner: false,
+            },
+            PuffTrack {
+                ang: 2.78,
+                r0: 4.2,
+                r1: 21.5,
+                rise: 1.5,
+                size_peak: 12.8,
+                peak_u: 0.28,
+                cool_start: 0.20,
+                cool_end: 0.48,
+                lit_boost: 0.06,
+                is_inner: false,
+            },
+            PuffTrack {
+                ang: 1.98,
+                r0: 4.5,
+                r1: 21.0,
+                rise: 0.0,
+                size_peak: 13.0,
+                peak_u: 0.26,
+                cool_start: 0.14,
+                cool_end: 0.42,
+                lit_boost: -0.15,
+                is_inner: false,
+            },
+            PuffTrack {
+                ang: 0.96,
+                r0: 4.5,
+                r1: 20.8,
+                rise: 0.5,
+                size_peak: 12.6,
+                peak_u: 0.28,
+                cool_start: 0.16,
+                cool_end: 0.44,
+                lit_boost: -0.18,
+                is_inner: false,
+            },
+            // 5 hotter inner fire-core tongues surging out and glowing inside the smoke billows
+            PuffTrack {
+                ang: -2.25,
+                r0: 1.5,
+                r1: 13.2,
+                rise: 3.5,
+                size_peak: 16.0,
+                peak_u: 0.22,
+                cool_start: 0.46,
+                cool_end: 0.78,
+                lit_boost: 0.24,
+                is_inner: true,
+            },
+            PuffTrack {
+                ang: -0.58,
+                r0: 1.5,
+                r1: 13.5,
+                rise: 2.5,
+                size_peak: 14.8,
+                peak_u: 0.24,
+                cool_start: 0.44,
+                cool_end: 0.74,
+                lit_boost: 0.12,
+                is_inner: true,
+            },
+            PuffTrack {
+                ang: 1.45,
+                r0: 1.2,
+                r1: 12.0,
+                rise: 1.0,
+                size_peak: 13.8,
+                peak_u: 0.20,
+                cool_start: 0.40,
+                cool_end: 0.70,
+                lit_boost: -0.04,
+                is_inner: true,
+            },
+            PuffTrack {
+                ang: 2.42,
+                r0: 1.2,
+                r1: 12.5,
+                rise: 1.5,
+                size_peak: 13.2,
+                peak_u: 0.22,
+                cool_start: 0.42,
+                cool_end: 0.72,
+                lit_boost: 0.06,
+                is_inner: true,
+            },
+            PuffTrack {
+                ang: -1.45,
+                r0: 0.0,
+                r1: 6.0,
+                rise: 2.0,
+                size_peak: 17.5,
+                peak_u: 0.18,
+                cool_start: 0.48,
+                cool_end: 0.70,
+                lit_boost: 0.20,
+                is_inner: true,
+            },
+        ];
+
+        // 8 coherent ballistic ember tracks shooting smoothly outward from center.
+        const EMBERS: [(f32, f32, f32, f32); 8] = [
+            (-2.35, 11.0, 29.0, 3.0),
+            (-0.62, 12.0, 29.5, 2.5),
+            (0.78, 10.5, 28.0, 1.0),
+            (2.28, 11.0, 28.5, 1.5),
+            (-1.55, 12.5, 30.0, 4.0),
+            (0.08, 11.5, 29.0, 1.5),
+            (3.05, 10.5, 28.0, 2.0),
+            (1.58, 10.0, 27.0, 0.5),
+        ];
+
+        const RAYS: [(f32, f32, f32); 8] = [
+            (0.08, 26.0, 3.8),
+            (1.52, 24.0, 3.5),
+            (3.18, 25.0, 3.6),
+            (-1.60, 27.0, 3.8),
+            (0.76, 20.0, 2.6),
+            (2.34, 19.0, 2.5),
+            (-2.30, 20.0, 2.6),
+            (-0.82, 21.0, 2.7),
+        ];
+
+        const EXP_SEED: u32 = 9101;
+        for frame in 0..16usize {
+            let u = frame as f32 / 15.0;
+            let mut s = PxBuf::new(64, 64, [0, 0, 0, 0]);
+
+            // F0 (u=0.0): razor-sharp starburst ignition flash; F1 (u=0.067) blends starburst + erupting fireball!
+            let flash_strength = (1.0 - u / 0.14).clamp(0.0, 1.0);
+            let cloud_strength = (u / 0.12).clamp(0.0, 1.0);
+
+            if flash_strength > 0.0 && cloud_strength < 0.35 {
+                for y in 2..62i32 {
+                    let fy = y as f32 + 0.5 - 32.0;
+                    for x in 2..62i32 {
+                        let fx = x as f32 + 0.5 - 32.0;
+                        let dist = (fx * fx + fy * fy).sqrt();
+                        let ang = fy.atan2(fx);
+                        let bayer = f32::from(BAYER4[(y as usize) & 3][(x as usize) & 3]) / 16.0;
+                        let mut ray_i = 0.0f32;
+                        for &(ra, rlen, rw) in &RAYS {
+                            let ca = ra.cos();
+                            let sa = ra.sin();
+                            let along = fx * ca + fy * sa;
+                            let perp = (-fx * sa + fy * ca).abs();
+                            let len_u = rlen * (0.85 + 0.25 * flash_strength);
+                            if along >= 0.0 && along <= len_u {
+                                let taper = (1.0 - along / len_u).powf(0.85);
+                                let hw = rw * taper;
+                                if perp <= hw {
+                                    let v = (1.0 - perp / hw.max(0.2)) * taper;
+                                    if v > ray_i {
+                                        ray_i = v;
+                                    }
+                                }
+                            }
+                        }
+                        let core_r = 11.8 + (ang * 7.0 + 0.5).sin() * 2.2 + (ang * 3.0).cos() * 1.2;
+                        let core_i = (1.0 - dist / core_r).clamp(0.0, 1.0);
+                        let intensity = (core_i * 1.18).max(ray_i * 1.05);
+                        if intensity > 0.04 {
+                            let v = intensity + (bayer - 0.5) * 0.08;
+                            let col = if v > 0.72 {
+                                ep[12]
+                            } else if v > 0.52 {
+                                ep[11]
+                            } else if v > 0.34 {
+                                ep[10]
+                            } else if v > 0.20 {
+                                ep[9]
+                            } else if v > 0.10 {
+                                ep[13]
+                            } else if bayer < 0.6 {
+                                ep[15]
+                            } else {
+                                continue;
+                            };
+                            s.set(x, y, col);
+                        }
+                    }
+                }
+                outline_opaque(&mut s, 240, ep[1]);
+                for &(ang, r0, _r1, _rise) in &EMBERS[..6] {
+                    let ex = (32.0 + ang.cos() * (r0 + 8.0)).round() as i32;
+                    let ey = (32.0 + ang.sin() * (r0 + 8.0)).round() as i32;
+                    s.rect(ex, ey, ex + 1, ey + 1, ep[11]);
+                    s.set(ex, ey, ep[12]);
+                }
+                sprites.push((s, Some(EXPLOSION_FIRE_PAL)));
+                continue;
+            }
+
+            // Evaluate coherent puff tracks at continuous time `u`!
+            let ease_out = 1.0 - (1.0 - u).powf(2.15);
+            let mut active_puffs = [(0.0f32, 0.0f32, 0.0f32, 0.0f32, 0.0f32); 12];
+            for (i, tr) in TRACKS.iter().enumerate() {
+                let rad_dist = tr.r0 + (tr.r1 - tr.r0) * ease_out;
+                let px = 32.0 + tr.ang.cos() * rad_dist;
+                let py = 32.0 + tr.ang.sin() * rad_dist - tr.rise * u;
+                // Smooth asymmetric swell & shrink envelope (zero sudden popping!)
+                let life_r = if u <= tr.peak_u {
+                    let k = (u / tr.peak_u.max(0.01)).clamp(0.0, 1.0);
+                    0.42 + 0.58 * (1.0 - (1.0 - k) * (1.0 - k))
+                } else {
+                    let k = ((u - tr.peak_u) / (1.0 - tr.peak_u).max(0.01)).clamp(0.0, 1.0);
+                    let end_scale = if tr.is_inner { 0.0 } else { 0.36 };
+                    let decay = (1.0 - k * k * 0.85).clamp(0.0, 1.0);
+                    end_scale + (1.0 - end_scale) * decay * (1.0 - k * 0.65).max(0.0)
+                };
+                let r = tr.size_peak * life_r;
+                let cool_k =
+                    ((u - tr.cool_start) / (tr.cool_end - tr.cool_start).max(0.01)).clamp(0.0, 1.0);
+                let base_heat = if tr.is_inner { 1.12 } else { 1.00 };
+                let end_heat = if tr.is_inner { 0.0 } else { 0.02 };
+                let heat = base_heat + (end_heat - base_heat) * cool_k;
+                active_puffs[i] = (px, py, r, heat, tr.lit_boost);
+            }
+
+            // Smooth hollow opening starting at u=0.48 (F8) so F0..F7 stay solid lush fireballs!
+            let hollow_k = ((u - 0.48) / 0.52).clamp(0.0, 1.0);
+            let hollow_r = if hollow_k > 0.0 {
+                3.5 + hollow_k.powf(0.82) * 17.5
+            } else {
+                0.0
+            };
+            let hollow_soft = 5.4 + hollow_k * 3.8;
+            let noise_scale = 0.13 + u * 0.03;
+            let noise_amp = 0.26 + u * 0.18;
+            let spike_amp = (1.0 - u / 0.34).clamp(0.0, 1.0) * 0.15;
+            let dither_fade = ((u - 0.46) / 0.54).clamp(0.0, 1.0).powf(1.35) * 0.58;
+            let do_outline = u <= 0.74;
+
+            let mut field = [0.0f32; 64 * 64];
+            let mut heat_map = [0.0f32; 64 * 64];
+            let mut lit_bias_map = [0.0f32; 64 * 64];
+
+            for y in 0..64usize {
+                let fy = y as f32 + 0.5;
+                for x in 0..64usize {
+                    let fx = x as f32 + 0.5;
+                    let dx0 = fx - 32.0;
+                    let dy0 = fy - 32.0;
+                    let dist0 = (dx0 * dx0 + dy0 * dy0).sqrt();
+                    let ang0 = dy0.atan2(dx0);
+                    // Fixed-seed turbulence smoothly advected upward (`+ u * 9.5`) -> zero popping!
+                    let turb = (fbm2d(fx * noise_scale, (fy + u * 9.5) * noise_scale, EXP_SEED)
+                        - 0.5)
+                        * noise_amp;
+                    let spike = if spike_amp > 0.0 {
+                        (ang0 * 7.0 + u * 2.2).sin() * (ang0 * 4.0 - 0.7).cos() * spike_amp
+                    } else {
+                        0.0
+                    };
+
+                    let mut best_d = -10.0f32;
+                    let mut best_heat = 0.0f32;
+                    let mut best_bias = 0.0f32;
+                    let mut crevice_sum = 0.0f32;
+                    for &(px, py, pr, pheat, pbias) in &active_puffs {
+                        if pr <= 1.2 {
+                            continue;
+                        }
+                        let d = 1.0 - ((fx - px).hypot(fy - py)) / pr;
+                        if d > -0.25 {
+                            crevice_sum += (d + 0.25).max(0.0);
+                        }
+                        if d > best_d {
+                            best_d = d;
+                            best_heat = pheat;
+                            best_bias = pbias;
+                        }
+                    }
+
+                    let mut val = best_d + turb + spike;
+                    let mut edge_glow = 0.0f32;
+                    if hollow_r > 0.0 {
+                        let h_warp = (ang0 * 3.0 + u * 1.4).sin() * 2.6
+                            + (ang0 * 2.0 - 1.1).cos() * 2.0
+                            + turb * 10.0;
+                        let h_perturb = (hollow_r + h_warp).max(2.0);
+                        let h_cut = (h_perturb - dist0) / hollow_soft;
+                        if h_cut > 0.0 {
+                            val -= h_cut * 0.92;
+                        }
+                        if u < 0.66 {
+                            let glow_fade = (1.0 - (u - 0.44) / 0.22).clamp(0.0, 1.0);
+                            let rim_dist = (dist0 - h_perturb).abs();
+                            let patch = (ang0 * 2.0 + 0.8).sin() * 0.5 + 0.5;
+                            if rim_dist < 4.5 && dist0 >= h_perturb - 1.2 {
+                                edge_glow = (1.0 - rim_dist / 4.5)
+                                    * 0.30
+                                    * glow_fade
+                                    * (0.45 + 0.55 * patch);
+                            }
+                        }
+                    }
+
+                    let idx = y * 64 + x;
+                    field[idx] = val;
+                    let lobe_boost = (crevice_sum - best_d).clamp(0.0, 0.35);
+                    heat_map[idx] = (best_heat + edge_glow - lobe_boost * 0.22).clamp(0.0, 1.2);
+                    lit_bias_map[idx] = best_bias;
+                }
+            }
+
+            for y in 1..63usize {
+                for x in 1..63usize {
+                    let idx = y * 64 + x;
+                    let d = field[idx];
+                    if d <= 0.0 {
+                        continue;
+                    }
+                    let bayer = f32::from(BAYER4[y & 3][x & 3]) / 16.0;
+                    if dither_fade > 0.0 && d < dither_fade {
+                        let keep = d / dither_fade;
+                        if bayer > keep {
+                            continue;
+                        }
+                        if keep < 0.46 {
+                            s.set(x as i32, y as i32, ep[5]);
+                            continue;
+                        }
+                    }
+
+                    let gx = field[idx + 1] - field[idx - 1];
+                    let gy = field[idx + 64] - field[idx - 64];
+                    let glen = (gx * gx + gy * gy).sqrt().max(0.001);
+                    let nx = -gx / glen;
+                    let ny = -gy / glen;
+                    let lit = (nx * -0.62 + ny * -0.78 + lit_bias_map[idx]).clamp(-1.0, 1.0);
+
+                    let fx = x as f32 + 0.5 - 32.0;
+                    let fy = y as f32 + 0.5 - 32.0;
+                    let r_norm = ((fx * fx + fy * fy).sqrt() / 28.0).clamp(0.0, 1.2);
+                    let heat = heat_map[idx];
+                    let dith = (bayer - 0.5) * 0.09;
+
+                    let col = if heat > 0.42 {
+                        let h = (heat * 0.72 + d * 0.42 + lit * 0.22 - r_norm * 0.16 + dith)
+                            .clamp(0.0, 1.2);
+                        if h > 0.96 {
+                            ep[12]
+                        } else if h > 0.80 {
+                            ep[11]
+                        } else if h > 0.64 {
+                            ep[10]
+                        } else if h > 0.48 {
+                            ep[9]
+                        } else if h > 0.34 {
+                            ep[8]
+                        } else if h > 0.20 {
+                            ep[7]
+                        } else {
+                            ep[6]
+                        }
+                    } else if heat > 0.24 {
+                        let c_u = (heat * 1.4 + lit * 0.25 + d * 0.25 + dith).clamp(0.0, 1.0);
+                        if c_u > 0.68 {
+                            ep[8]
+                        } else if c_u > 0.50 {
+                            ep[7]
+                        } else if c_u > 0.34 {
+                            ep[14]
+                        } else {
+                            ep[2]
+                        }
+                    } else {
+                        let sh = (0.44 + lit * 0.40 + d * 0.30 + dith).clamp(0.0, 1.0);
+                        if d < 0.09 && bayer > 0.55 {
+                            ep[5]
+                        } else if sh > 0.74 {
+                            ep[4]
+                        } else if sh > 0.42 {
+                            ep[3]
+                        } else {
+                            ep[2]
+                        }
+                    };
+                    s.set(x as i32, y as i32, col);
+                }
+            }
+
+            if do_outline {
+                // Outline only exterior silhouette (skipping dark ink dots inside the fiery inner hollow!).
+                let orig = s.px.clone();
+                let inner_guard = if hollow_r > 0.0 { hollow_r + 3.5 } else { 0.0 };
+                for y in 0..64i32 {
+                    for x in 0..64i32 {
+                        if orig[y as usize * 64 + x as usize][3] > 0 {
+                            continue;
+                        }
+                        if inner_guard > 0.0
+                            && ((x as f32 + 0.5 - 32.0).hypot(y as f32 + 0.5 - 32.0) < inner_guard)
+                        {
+                            continue;
+                        }
+                        let touches = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(dx, dy)| {
+                            let nx = x + dx;
+                            let ny = y + dy;
+                            (0..64).contains(&nx)
+                                && (0..64).contains(&ny)
+                                && orig[ny as usize * 64 + nx as usize][3] >= 235
+                        });
+                        if touches {
+                            s.set(x, y, ep[1]);
+                        }
                     }
                 }
             }
+
+            // Coherent ballistic embers flying smoothly outward and cooling!
+            let ember_ease = 1.0 - (1.0 - u).powf(1.8);
+            for (ei, &(ang, r0, r1, rise)) in EMBERS.iter().enumerate() {
+                if u > 0.88 && (ei & 1) == 1 {
+                    continue;
+                }
+                let rd = r0 + (r1 - r0) * ember_ease;
+                let ex = (32.0 + ang.cos() * rd).round() as i32;
+                let ey = (32.0 + ang.sin() * rd - rise * u).round() as i32;
+                if u < 0.48 {
+                    s.rect(ex, ey, ex + 1, ey + 1, ep[9]);
+                    s.set(ex, ey, ep[11]);
+                    s.set(ex + 2, ey + 1, ep[13]);
+                } else if u < 0.78 {
+                    s.set(ex, ey, ep[8]);
+                    s.set(ex + 1, ey, ep[10]);
+                } else {
+                    s.set(ex, ey, ep[13]);
+                }
+            }
+            sprites.push((s, Some(EXPLOSION_FIRE_PAL)));
         }
-        for &(ex, ey) in &[(11, 13), (21, 12), (14, 20), (20, 21), (16, 16)] {
-            s.rect(ex, ey, ex + 1, ey + 1, ORANGE);
-            s.set(ex, ey, GOLD_HI);
-        }
-        sprites.push(s);
     }
 
     // --- 15..21: 64x64 Organic Pixel-Dithered Elemental Ground Puddles ---
@@ -2795,89 +3381,120 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
             s
         };
 
-    // 15: Coffee Puddle (rich translucent espresso + warm crema highlight)
-    sprites.push(make_puddle(
-        150,
-        [108, 60, 30, 162],
-        [72, 38, 18, 185],
-        [156, 96, 52, 128],
-        [224, 176, 122, 195],
-        0,
+    // 19: Coffee Puddle (rich translucent espresso + warm crema highlight)
+    sprites.push((
+        make_puddle(
+            150,
+            [108, 60, 30, 162],
+            [72, 38, 18, 185],
+            [156, 96, 52, 128],
+            [224, 176, 122, 195],
+            0,
+        ),
+        None,
     ));
-    // 16: Oil Pool (slick obsidian + iridescent sheen)
-    sprites.push(make_puddle(
-        160,
-        [26, 22, 38, 178],
-        [14, 12, 24, 200],
-        [68, 52, 98, 135],
-        [192, 228, 255, 190],
-        1,
+    // 20: Oil Pool (slick obsidian + iridescent sheen)
+    sprites.push((
+        make_puddle(
+            160,
+            [26, 22, 38, 178],
+            [14, 12, 24, 200],
+            [68, 52, 98, 135],
+            [192, 228, 255, 190],
+            1,
+        ),
+        None,
     ));
-    // 17: Cryo Frost (translucent ice-blue sheet + white crystal stars)
-    sprites.push(make_puddle(
-        170,
-        [92, 196, 244, 142],
-        [58, 154, 222, 168],
-        [168, 234, 255, 136],
-        [232, 250, 255, 220],
-        2,
+    // 21: Cryo Frost (translucent ice-blue sheet + white crystal stars)
+    sprites.push((
+        make_puddle(
+            170,
+            [92, 196, 244, 142],
+            [58, 154, 222, 168],
+            [168, 234, 255, 136],
+            [232, 250, 255, 220],
+            2,
+        ),
+        None,
     ));
-    // 18: Burning Oil (charred pit + bright orange-gold embers)
-    sprites.push(make_puddle(
-        180,
-        [164, 52, 24, 168],
-        [44, 18, 14, 192],
-        [236, 118, 42, 145],
-        GOLD_HI,
-        3,
+    // 22: Burning Oil (charred pit + bright orange-gold embers)
+    sprites.push((
+        make_puddle(
+            180,
+            [164, 52, 24, 168],
+            [44, 18, 14, 192],
+            [236, 118, 42, 145],
+            GOLD_HI,
+            3,
+        ),
+        None,
     ));
-    // 19: Steam Cloud (dithered soft cyan-white mist)
-    sprites.push(make_puddle(
-        190,
-        [188, 222, 242, 96],
-        [218, 240, 252, 122],
-        [162, 204, 232, 74],
-        [244, 252, 255, 148],
-        4,
+    // 23: Steam Cloud (dithered soft cyan-white mist)
+    sprites.push((
+        make_puddle(
+            190,
+            [188, 222, 242, 96],
+            [218, 240, 252, 122],
+            [162, 204, 232, 74],
+            [244, 252, 255, 148],
+            4,
+        ),
+        None,
     ));
-    // 20: Iced Americano (amber-cyan turbo splash + pixel ice cubes)
-    sprites.push(make_puddle(
-        200,
-        [124, 108, 92, 152],
-        [82, 68, 58, 174],
-        [118, 212, 244, 136],
-        CYAN_HI,
-        5,
+    // 24: Iced Americano (amber-cyan turbo splash + pixel ice cubes)
+    sprites.push((
+        make_puddle(
+            200,
+            [124, 108, 92, 152],
+            [82, 68, 58, 174],
+            [118, 212, 244, 136],
+            CYAN_HI,
+            5,
+        ),
+        None,
     ));
 
-    // --- 21..24: 48x48 Pixel Ground Decals (Scorch, Frost, Electric) ---
-    // 21: Pixel Scorch Blast Crater
+    // --- 25..28: 48x48 Pixel Ground Decals (Scorch, Frost, Electric) ---
+    // 25: Pixel Scorch Blast Crater (sculpted charred pit + radial fractured ash rim)
     {
         let mut s = PxBuf::new(48, 48, [0, 0, 0, 0]);
-        let soot: Rgba = [20, 16, 28, 168];
-        let pit: Rgba = [10, 8, 18, 208];
-        let rim: Rgba = [74, 62, 86, 148];
+        let soot: Rgba = [28, 22, 36, 178];
+        let pit: Rgba = [12, 9, 20, 218];
+        let ash: Rgba = [86, 72, 96, 165];
+        let ember: Rgba = [156, 62, 34, 165];
         for y in 4..44i32 {
             for x in 4..44i32 {
-                let d2 = (x - 24) * (x - 24) + (y - 24) * (y - 24);
+                let fx = x as f32 + 0.5 - 24.0;
+                let fy = y as f32 + 0.5 - 24.0;
+                let n = (fbm2d(x as f32 * 0.22, y as f32 * 0.22, 2501) - 0.5) * 6.5;
+                let r = (fx * fx + fy * fy).sqrt() + n;
                 let bayer = i32::from(BAYER4[(y as usize) & 3][(x as usize) & 3]);
-                if d2 <= 96 {
+                if r <= 8.5 {
                     s.set(x, y, pit);
-                } else if d2 <= 220 && bayer < 12 {
+                } else if r <= 13.5 && bayer < 13 {
                     s.set(x, y, soot);
-                } else if d2 <= 310 && bayer < 5 {
-                    s.set(x, y, rim);
+                } else if r <= 17.5 && bayer < 7 {
+                    s.set(x, y, ash);
                 }
             }
         }
-        s.line(24, 24, 6, 13, pit);
-        s.line(24, 24, 41, 16, pit);
-        s.line(24, 24, 13, 41, pit);
-        s.line(24, 24, 38, 38, pit);
-        s.line(24, 24, 22, 6, pit);
-        sprites.push(s);
+        // Jagged radial scorch fissures + subtle warm ember rim flecks
+        s.line(24, 24, 14, 17, pit);
+        s.line(14, 17, 7, 13, ash);
+        s.line(24, 24, 34, 18, pit);
+        s.line(34, 18, 41, 14, ash);
+        s.line(24, 24, 17, 34, pit);
+        s.line(17, 34, 12, 41, ash);
+        s.line(24, 24, 33, 33, pit);
+        s.line(33, 33, 39, 39, ash);
+        s.line(24, 24, 23, 12, pit);
+        s.line(23, 12, 25, 6, ash);
+        for &(ex, ey) in &[(20, 21), (28, 22), (24, 28), (19, 27)] {
+            s.set(ex, ey, ember);
+        }
+        sprites.push((s, None));
     }
-    // 22: Pixel Frost Shatter Crater
+    // 26: Pixel Frost Shatter Crater
     {
         let mut s = PxBuf::new(48, 48, [0, 0, 0, 0]);
         let ice: Rgba = [96, 198, 246, 145];
@@ -2894,13 +3511,14 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.line(24, 7, 24, 41, ice_hi);
         s.line(11, 11, 37, 37, ice_hi);
         s.line(37, 11, 11, 37, ice_hi);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 23: Pixel Electric Burn Star
+    // 27: Pixel Electric Burn Star (branching jagged plasma scorch + ozone scar)
     {
         let mut s = PxBuf::new(48, 48, [0, 0, 0, 0]);
-        let soot: Rgba = [18, 16, 36, 168];
-        let arc: Rgba = [132, 224, 255, 208];
+        let soot: Rgba = [20, 18, 40, 176];
+        let arc_dk: Rgba = [58, 152, 238, 195];
+        let arc: Rgba = [148, 234, 255, 220];
         for y in 6..42i32 {
             for x in 6..42i32 {
                 let d2 = (x - 24) * (x - 24) + (y - 24) * (y - 24);
@@ -2909,40 +3527,503 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
                 }
             }
         }
-        s.line(24, 24, 10, 14, arc);
-        s.line(24, 24, 38, 13, arc);
-        s.line(24, 24, 11, 36, arc);
-        s.line(24, 24, 39, 34, arc);
-        s.rect(22, 22, 26, 26, WHITE);
-        sprites.push(s);
+        // Jagged forked lightning tracks radiating from the scorch center
+        for branch in [
+            [(24, 24), (17, 21), (13, 15), (8, 13)],
+            [(24, 24), (31, 20), (35, 15), (40, 11)],
+            [(24, 24), (18, 29), (14, 34), (9, 38)],
+            [(24, 24), (30, 29), (35, 32), (40, 36)],
+            [(24, 24), (25, 16), (22, 11), (24, 7)],
+        ] {
+            for seg in branch.windows(2) {
+                s.line(seg[0].0, seg[0].1 + 1, seg[1].0, seg[1].1 + 1, arc_dk);
+                s.line(seg[0].0, seg[0].1, seg[1].0, seg[1].1, arc);
+            }
+        }
+        s.line(17, 21, 11, 23, arc_dk);
+        s.line(31, 20, 38, 22, arc_dk);
+        s.rect(22, 22, 26, 26, arc);
+        s.rect(23, 23, 25, 25, WHITE);
+        sprites.push((s, None));
     }
 
-    // --- 24..26: 16x16 Pixel Hit Sparks ---
-    // 24: Gold-White Impact Star
+    // --- 36..44: 24x24 8-Frame Smooth Hit Impact Burst (fixed palette -> Gold & Cyan) ---
     {
-        let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
-        s.line(2, 8, 14, 8, GOLD);
-        s.line(8, 2, 8, 14, GOLD);
-        s.line(4, 4, 12, 12, ORANGE);
-        s.line(12, 4, 4, 12, ORANGE);
-        s.rect(6, 6, 10, 10, GOLD_HI);
-        s.rect(7, 7, 9, 9, WHITE);
-        sprites.push(s);
-    }
-    // 25: Neon Cyan Crit / Weakpoint Burst
-    {
-        let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
-        s.line(1, 8, 15, 8, CYAN);
-        s.line(8, 1, 8, 15, CYAN);
-        s.line(4, 4, 12, 12, CYAN_HI);
-        s.line(12, 4, 4, 12, CYAN_HI);
-        s.rect(6, 6, 10, 10, CYAN_HI);
-        s.rect(7, 7, 9, 9, WHITE);
-        sprites.push(s);
+        let ip = &IMPACT_GOLD_PAL;
+        const DART_ANGS: [f32; 6] = [-1.57, -0.52, 0.56, 1.62, 2.66, -2.58];
+        for frame in 0..8usize {
+            let u = frame as f32 / 7.0;
+            let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
+            if frame <= 1 {
+                // F0..F1: Razor impact flash star swelling cleanly into a starburst crown
+                let star_scale = 1.0 - u * 0.25;
+                let core_r = 4.6 + u * 3.8;
+                for y in 1..23i32 {
+                    let fy = y as f32 + 0.5 - 12.0;
+                    for x in 1..23i32 {
+                        let fx = x as f32 + 0.5 - 12.0;
+                        let d = (fx * fx + fy * fy).sqrt();
+                        let ax = fx.abs();
+                        let ay = fy.abs();
+                        let d1 = (fx - fy).abs() * 0.707;
+                        let d2 = (fx + fy).abs() * 0.707;
+                        let star = ((1.0 - ax / (1.9 * star_scale)).max(0.0)
+                            * (1.0 - ay / (10.5 * star_scale)).max(0.0))
+                        .max(
+                            (1.0 - ay / (1.9 * star_scale)).max(0.0)
+                                * (1.0 - ax / (10.5 * star_scale)).max(0.0),
+                        )
+                        .max(
+                            (1.0 - d1 / 1.5).max(0.0)
+                                * (1.0 - d2 / (7.6 * star_scale)).max(0.0)
+                                * 0.86,
+                        )
+                        .max(
+                            (1.0 - d2 / 1.5).max(0.0)
+                                * (1.0 - d1 / (8.2 * star_scale)).max(0.0)
+                                * 0.86,
+                        )
+                        .max((1.0 - d / core_r).max(0.0));
+                        if star > 0.08 {
+                            let col = if star > 0.68 {
+                                ip[7]
+                            } else if star > 0.48 {
+                                ip[6]
+                            } else if star > 0.30 {
+                                ip[5]
+                            } else if star > 0.16 {
+                                ip[4]
+                            } else {
+                                ip[8]
+                            };
+                            s.set(x, y, col);
+                        }
+                    }
+                }
+                outline_opaque(&mut s, 240, ip[1]);
+            } else if frame <= 3 {
+                // F2..F3: Expanding spiky hollowing burst ring + emerging outward darts
+                let ring_r = 4.6 + (frame as f32 - 1.0) * 1.65;
+                let thick = 2.4 - (frame as f32 - 2.0) * 0.5;
+                for y in 1..23i32 {
+                    let fy = y as f32 + 0.5 - 12.0;
+                    for x in 1..23i32 {
+                        let fx = x as f32 + 0.5 - 12.0;
+                        let d = (fx * fx + fy * fy).sqrt();
+                        let ang = fy.atan2(fx);
+                        let rr = ring_r + (ang * 6.0 + 0.4).sin() * 1.45;
+                        let ring = (1.0 - (d - rr).abs() / thick).clamp(0.0, 1.0);
+                        if ring > 0.16 {
+                            let col = if ring > 0.72 {
+                                ip[7]
+                            } else if ring > 0.46 {
+                                ip[5]
+                            } else {
+                                ip[3]
+                            };
+                            s.set(x, y, col);
+                        }
+                    }
+                }
+                for &ang in &DART_ANGS {
+                    let r_in = ring_r + 0.5;
+                    let r_out = (ring_r + 3.4).min(10.8);
+                    let x0 = (12.0 + ang.cos() * r_out).round() as i32;
+                    let y0 = (12.0 + ang.sin() * r_out).round() as i32;
+                    let x1 = (12.0 + ang.cos() * r_in).round() as i32;
+                    let y1 = (12.0 + ang.sin() * r_in).round() as i32;
+                    s.line(x0, y0, x1, y1, ip[5]);
+                    s.set(x0, y0, ip[7]);
+                }
+                outline_opaque(&mut s, 240, ip[1]);
+            } else {
+                // F4..F7: Smoothly streaking outward spark darts shrinking to delicate motes!
+                let k = (frame as f32 - 3.0) / 4.0;
+                let r_head = (7.8 + k * 3.4).min(11.2);
+                let len = (3.6 * (1.0 - k * 0.85)).max(0.4);
+                let r_tail = (r_head - len).max(4.0);
+                for (di, &ang) in DART_ANGS.iter().enumerate() {
+                    let x0 = (12.0 + ang.cos() * r_head).round() as i32;
+                    let y0 = (12.0 + ang.sin() * r_head).round() as i32;
+                    if frame <= 5 {
+                        let x1 = (12.0 + ang.cos() * r_tail).round() as i32;
+                        let y1 = (12.0 + ang.sin() * r_tail).round() as i32;
+                        s.line(x0, y0, x1, y1, if frame == 4 { ip[4] } else { ip[3] });
+                        s.set(x0, y0, if frame == 4 { ip[6] } else { ip[5] });
+                    } else if frame == 6 {
+                        s.set(x0, y0, if (di & 1) == 0 { ip[5] } else { ip[4] });
+                    } else {
+                        s.set(x0, y0, if (di & 1) == 0 { ip[9] } else { ip[8] });
+                    }
+                    // Secondary micro-droplet mid-orbit on F4..F5
+                    if frame <= 5 {
+                        let a2 = ang + 0.52;
+                        let rd2 = 6.2 + k * 3.8;
+                        let dx = (12.0 + a2.cos() * rd2).round() as i32;
+                        let dy = (12.0 + a2.sin() * rd2).round() as i32;
+                        s.set(dx, dy, if frame == 4 { ip[4] } else { ip[8] });
+                    }
+                }
+            }
+            sprites.push((s, Some(IMPACT_GOLD_PAL)));
+        }
     }
 
-    // --- 26..34: 24x24 Dark-Outlined Boss & Tactical Pixel Sprites ---
-    // 26: Twin-Bell Crimson Alarm Clock (`TheDeadline` AlarmNode)
+    // --- 44..56: 24x32 12-Frame Seamless Looping Dancing Pixel Flame ---
+    // Smooth 30-degree phase increments -> silky 28 FPS upward S-wave tongues & rising embers!
+    {
+        const FLAME_INK: Rgba = [30, 12, 22, 255];
+        const FLAME_CRIMSON: Rgba = [164, 26, 30, 255];
+        const FLAME_RED: Rgba = [232, 56, 28, 255];
+        const FLAME_ORANGE: Rgba = [255, 132, 34, 255];
+        const FLAME_GOLD: Rgba = [255, 204, 64, 255];
+        const FLAME_PALE: Rgba = [255, 244, 154, 255];
+        const FLAME_CORE: Rgba = [255, 255, 236, 255];
+        const FLAME_GLOW: Rgba = [255, 118, 36, 140];
+
+        for frame in 0..12usize {
+            let mut s = PxBuf::new(24, 32, [0, 0, 0, 0]);
+            let phase = frame as f32 * (core::f32::consts::TAU / 12.0);
+            let tip_height = 24.0 + (phase * 2.0).sin() * 1.4;
+            for y in 2..30i32 {
+                let fy = y as f32 + 0.5;
+                let h = ((29.0 - fy) / tip_height).clamp(0.0, 1.15);
+                if h > 1.04 {
+                    continue;
+                }
+                // Travelling upward S-curve wave + gentle secondary harmonic shimmer.
+                let sway = (h * 4.4 - phase).sin() * (0.85 + h * 2.35)
+                    + (h * 7.8 - phase * 2.0).sin() * (0.28 * h);
+                let cx = 12.0 + sway;
+                let base_w = if h < 0.22 {
+                    (h / 0.22).sqrt() * 6.8
+                } else {
+                    (1.0 - ((h - 0.22) / 0.80).clamp(0.0, 1.0)).powf(0.78) * 6.8
+                };
+                // Smoothly rising alternating side flame tongues (travel up & wrap seamlessly!)
+                let lick_lh = 0.24 + ((frame as f32 / 12.0 + 0.0) % 1.0) * 0.44;
+                let lick_rh = 0.24 + ((frame as f32 / 12.0 + 0.5) % 1.0) * 0.44;
+                let lick_l = if (h - lick_lh).abs() < 0.20 {
+                    let t = 1.0 - (h - lick_lh).abs() / 0.20;
+                    let env = ((lick_lh - 0.24) / 0.44 * core::f32::consts::PI).sin();
+                    t * env * 2.7
+                } else {
+                    0.0
+                };
+                let lick_r = if (h - lick_rh).abs() < 0.20 {
+                    let t = 1.0 - (h - lick_rh).abs() / 0.20;
+                    let env = ((lick_rh - 0.24) / 0.44 * core::f32::consts::PI).sin();
+                    t * env * 2.7
+                } else {
+                    0.0
+                };
+
+                for x in 1..23i32 {
+                    let fx = x as f32 + 0.5;
+                    let dx = fx - cx;
+                    let w_side = base_w + if dx < 0.0 { lick_l } else { lick_r };
+                    if w_side <= 0.25 {
+                        continue;
+                    }
+                    let edge_d = 1.0 - dx.abs() / w_side;
+                    let bayer = f32::from(BAYER4[(y as usize) & 3][(x as usize) & 3]) / 16.0;
+                    if edge_d <= -0.14 {
+                        continue;
+                    }
+                    if edge_d <= 0.0 {
+                        if h > 0.15 && h < 0.78 && bayer < 0.35 {
+                            s.set(x, y, FLAME_GLOW);
+                        }
+                        continue;
+                    }
+                    let core_dx = (fx - (12.0 + sway * 0.45)) / 3.4;
+                    let core_dy = (fy - 23.0) / 6.2;
+                    let core_v = (1.0 - (core_dx * core_dx + core_dy * core_dy).sqrt()).max(0.0);
+                    let heat = (edge_d * 0.72 + core_v * 0.62 - h * 0.42 + (bayer - 0.5) * 0.08)
+                        .clamp(0.0, 1.2);
+                    let col = if heat > 0.84 {
+                        FLAME_CORE
+                    } else if heat > 0.64 {
+                        FLAME_PALE
+                    } else if heat > 0.46 {
+                        FLAME_GOLD
+                    } else if heat > 0.28 {
+                        FLAME_ORANGE
+                    } else if heat > 0.13 {
+                        FLAME_RED
+                    } else {
+                        FLAME_CRIMSON
+                    };
+                    s.set(x, y, col);
+                }
+            }
+            outline_opaque(&mut s, 235, FLAME_INK);
+            // 3 seamlessly looping rising ember sparks drifting upward on smooth sine trails!
+            for k in 0..3usize {
+                let t = ((frame + k * 4) % 12) as f32 / 12.0;
+                let ey = (12.5 - t * 11.0).round() as i32;
+                let ex = (12.0 + (t * core::f32::consts::TAU + k as f32 * 2.1).sin() * 3.4).round()
+                    as i32;
+                if t < 0.55 {
+                    s.rect(ex, ey, ex + 1, ey + 1, FLAME_ORANGE);
+                    s.set(ex, ey, FLAME_PALE);
+                } else if t < 0.85 {
+                    s.set(ex, ey, FLAME_GOLD);
+                } else {
+                    s.set(ex, ey, FLAME_GLOW);
+                }
+            }
+            sprites.push((s, None));
+        }
+    }
+
+    // --- 56..64: 32x32 8-Frame Temporal-Coherent Enemy Death Poof (fixed palette -> 3 banks) ---
+    {
+        let pp = &POOF_WARM_PAL;
+        const POOF_SEED: u32 = 4409;
+        for frame in 0..8usize {
+            let u = frame as f32 / 7.0;
+            let mut s = PxBuf::new(32, 32, [0, 0, 0, 0]);
+            if frame == 0 {
+                // F0: Crisp bright starburst pop
+                for y in 2..30i32 {
+                    let fy = y as f32 + 0.5 - 16.0;
+                    for x in 2..30i32 {
+                        let fx = x as f32 + 0.5 - 16.0;
+                        let d = (fx * fx + fy * fy).sqrt();
+                        let ang = fy.atan2(fx);
+                        let r = 8.4 + (ang * 6.0).sin() * 2.1;
+                        let v = 1.0 - d / r;
+                        if v > 0.0 {
+                            let col = if v > 0.56 {
+                                pp[7]
+                            } else if v > 0.30 {
+                                pp[6]
+                            } else {
+                                pp[5]
+                            };
+                            s.set(x, y, col);
+                        }
+                    }
+                }
+                outline_opaque(&mut s, 240, pp[1]);
+                sprites.push((s, Some(POOF_WARM_PAL)));
+                continue;
+            }
+
+            // F1..F7: Smoothly expanding asymmetric smoke billows with fixed-seed upward drift!
+            let ease = 1.0 - (1.0 - u).powf(2.0);
+            let ring_r = 3.2 + ease * 8.8;
+            let puff_r = 6.6 * (1.0 - u * 0.56).max(0.32);
+            let hollow = ((u - 0.24) / 0.76).clamp(0.0, 1.0) * 10.6;
+            let dither_fade = ((u - 0.42) / 0.58).clamp(0.0, 1.0).powf(1.25) * 0.64;
+            let do_outline = frame <= 3;
+
+            let mut field = [0.0f32; 32 * 32];
+            for y in 0..32usize {
+                let fy = y as f32 + 0.5;
+                for x in 0..32usize {
+                    let fx = x as f32 + 0.5;
+                    let dx0 = fx - 16.0;
+                    let dy0 = fy - 16.0;
+                    let d0 = (dx0 * dx0 + dy0 * dy0).sqrt();
+                    let n = (fbm2d(fx * 0.22, (fy + u * 5.0) * 0.22, POOF_SEED) - 0.5)
+                        * (0.28 + u * 0.16);
+                    let mut best = -10.0f32;
+                    for k in 0..6 {
+                        let a = k as f32 * (core::f32::consts::TAU / 6.0)
+                            + 0.32
+                            + (k as f32 * 0.11).sin() * 0.18;
+                        let r_k = ring_r * (0.90 + ((k * 3) % 3) as f32 * 0.08);
+                        let px = 16.0 + a.cos() * r_k;
+                        let py = 16.0 + a.sin() * r_k - u * 1.8;
+                        let d = 1.0 - ((fx - px).hypot(fy - py)) / puff_r;
+                        if d > best {
+                            best = d;
+                        }
+                    }
+                    let cut = if hollow > 0.0 {
+                        ((hollow - d0) / 3.4).max(0.0)
+                    } else {
+                        0.0
+                    };
+                    field[y * 32 + x] = best + n - cut;
+                }
+            }
+            for y in 1..31usize {
+                for x in 1..31usize {
+                    let idx = y * 32 + x;
+                    let d = field[idx];
+                    if d <= 0.0 {
+                        continue;
+                    }
+                    let bayer = f32::from(BAYER4[y & 3][x & 3]) / 16.0;
+                    if dither_fade > 0.0 && d < dither_fade {
+                        let keep = d / dither_fade;
+                        if bayer > keep {
+                            continue;
+                        }
+                        if keep < 0.48 {
+                            s.set(x as i32, y as i32, pp[8]);
+                            continue;
+                        }
+                    }
+                    let gx = field[idx + 1] - field[idx - 1];
+                    let gy = field[idx + 32] - field[idx - 32];
+                    let gl = (gx * gx + gy * gy).sqrt().max(0.001);
+                    let lit = (-gx / gl) * -0.62 + (-gy / gl) * -0.78;
+                    let sh = (0.48 + lit * 0.42 + d * 0.26 + (bayer - 0.5) * 0.08).clamp(0.0, 1.0);
+                    let col = if frame <= 2 && sh > 0.78 {
+                        pp[5]
+                    } else if sh > 0.62 {
+                        pp[4]
+                    } else if sh > 0.36 {
+                        pp[3]
+                    } else {
+                        pp[2]
+                    };
+                    s.set(x as i32, y as i32, col);
+                }
+            }
+            if do_outline {
+                outline_opaque(&mut s, 235, pp[1]);
+            }
+            // Coherent debris flecks expanding smoothly outward!
+            if frame <= 6 {
+                let rd = 9.5 + ease * 5.2;
+                for k in 0..6 {
+                    let a = k as f32 * (core::f32::consts::TAU / 6.0) + 0.85;
+                    let ex = (16.0 + a.cos() * rd).round() as i32;
+                    let ey = (16.0 + a.sin() * rd - u * 1.5).round() as i32;
+                    s.set(ex, ey, if k % 2 == 0 { pp[9] } else { pp[6] });
+                }
+            }
+            sprites.push((s, Some(POOF_WARM_PAL)));
+        }
+    }
+
+    // --- 64..76: 48x48 12-Frame Seamless Swirling Accretion Vortex (Black Holes & OOM Supernova) ---
+    // Smooth 30-degree per-frame rotation + seamlessly spiraling orbital star motes!
+    {
+        const VOID_CORE: Rgba = [10, 6, 20, 255];
+        const VOID_RING_DK: Rgba = [52, 20, 96, 240];
+        const VOID_ARM_DK: Rgba = [96, 36, 178, 178];
+        const VOID_ARM: Rgba = [164, 68, 248, 224];
+        const VOID_ARM_HI: Rgba = [228, 128, 255, 242];
+        const VOID_GOLD: Rgba = [255, 198, 72, 255];
+        const VOID_HOT: Rgba = [255, 248, 206, 255];
+
+        for frame in 0..12usize {
+            let mut s = PxBuf::new(48, 48, [0, 0, 0, 0]);
+            let phase = frame as f32 * (core::f32::consts::TAU / 12.0);
+            for y in 1..47i32 {
+                let fy = y as f32 + 0.5 - 24.0;
+                for x in 1..47i32 {
+                    let fx = x as f32 + 0.5 - 24.0;
+                    let r = (fx * fx + fy * fy).sqrt();
+                    if r > 22.8 {
+                        continue;
+                    }
+                    let ang = fy.atan2(fx);
+                    let bayer = f32::from(BAYER4[(y as usize) & 3][(x as usize) & 3]) / 16.0;
+                    if r < 6.4 {
+                        let inner_gleam = (ang * 2.0 + phase).sin() > 0.72 && r > 4.6;
+                        s.set(x, y, if inner_gleam { VOID_RING_DK } else { VOID_CORE });
+                    } else if r < 8.6 {
+                        let pulse = (ang * 3.0 - phase).sin() * 0.5 + 0.5;
+                        let col = if r < 7.5 || pulse > 0.62 {
+                            VOID_HOT
+                        } else {
+                            VOID_GOLD
+                        };
+                        s.set(x, y, col);
+                    } else {
+                        // Three smooth logarithmic plasma arms swirling inward continuously!
+                        let spiral = (3.0 * ang - r * 0.34 + phase).sin() * 0.5 + 0.5;
+                        let falloff = (1.0 - (r - 8.6) / 14.2).clamp(0.0, 1.0);
+                        let density = (spiral * 0.85 + 0.15) * falloff;
+                        if density > 0.14 && density + 0.12 > bayer * 0.72 {
+                            let col = if r < 11.4 && spiral > 0.62 {
+                                VOID_GOLD
+                            } else if density > 0.56 {
+                                VOID_ARM_HI
+                            } else if density > 0.34 {
+                                VOID_ARM
+                            } else {
+                                VOID_ARM_DK
+                            };
+                            s.set(x, y, col);
+                        }
+                    }
+                }
+            }
+            // 6 smoothly spiraling white-gold debris stars wrapping seamlessly over 12 frames!
+            for k in 0..6usize {
+                let t = ((frame + k * 2) % 12) as f32 / 12.0;
+                let rd = 21.0 - t * 11.5;
+                let a = k as f32 * (core::f32::consts::TAU / 6.0) - t * 2.4 - phase * 0.33;
+                let sx = (24.0 + a.cos() * rd).round() as i32;
+                let sy = (24.0 + a.sin() * rd).round() as i32;
+                if t > 0.35 {
+                    s.rect(sx, sy, sx + 1, sy + 1, VOID_GOLD);
+                    s.set(sx, sy, VOID_HOT);
+                } else {
+                    s.set(sx, sy, VOID_ARM_HI);
+                }
+            }
+            sprites.push((s, None));
+        }
+    }
+
+    // --- 44: 20x20 Faceted Pixel Ice Crystal Cluster (Chilled / Frozen enemies) ---
+    {
+        let mut s = PxBuf::new(20, 20, [0, 0, 0, 0]);
+        const ICE_INK: Rgba = [14, 22, 48, 255];
+        const ICE_DK: Rgba = [32, 120, 196, 255];
+        const ICE_MID: Rgba = [86, 208, 252, 245];
+        const ICE_HI: Rgba = [184, 246, 255, 252];
+        // Helper: paint a sharp tapered asymmetric faceted crystal shard
+        let mut shard = |bx: f32, by: f32, tx: f32, ty: f32, hw: f32| {
+            let dx = tx - bx;
+            let dy = ty - by;
+            let len = (dx * dx + dy * dy).sqrt().max(1.0);
+            let ux = dx / len;
+            let uy = dy / len;
+            let px = -uy;
+            let py = ux;
+            for y in 1..19i32 {
+                for x in 1..19i32 {
+                    let rx = x as f32 + 0.5 - bx;
+                    let ry = y as f32 + 0.5 - by;
+                    let along = (rx * ux + ry * uy) / len;
+                    let side = rx * px + ry * py;
+                    if (0.0..=1.0).contains(&along) {
+                        let w = hw * (1.0 - along * 0.92).max(0.18);
+                        if side.abs() <= w {
+                            let col = if side < -w * 0.45 || along > 0.84 {
+                                WHITE
+                            } else if side < 0.0 {
+                                ICE_HI
+                            } else if side < w * 0.55 {
+                                ICE_MID
+                            } else {
+                                ICE_DK
+                            };
+                            s.set(x, y, col);
+                        }
+                    }
+                }
+            }
+        };
+        shard(7.0, 17.5, 3.0, 7.0, 2.6);
+        shard(13.5, 17.5, 17.0, 8.5, 2.4);
+        shard(10.0, 18.0, 10.2, 2.5, 3.4);
+        outline_opaque(&mut s, 235, ICE_INK);
+        sprites.push((s, None));
+    }
+
+    // --- 45..53: 24x24 Dark-Outlined Boss & Tactical Pixel Sprites ---
+    // 45: Twin-Bell Crimson Alarm Clock (`TheDeadline` AlarmNode)
     {
         let cream: Rgba = [248, 242, 224, 255];
         let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
@@ -2968,9 +4049,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.line(12, 13, 15, 11, RED_DK);
         s.set(12, 13, RED);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 27: Office Yellow Sticky Note (`ScopeCreep` StickyNote)
+    // 46: Office Yellow Sticky Note (`ScopeCreep` StickyNote)
     {
         let note: Rgba = [250, 226, 98, 255];
         let note_hi: Rgba = [255, 244, 168, 255];
@@ -2995,9 +4076,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.disc(12, 5, 2, RED);
         s.set(11, 4, RED_HI);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 28: Blazing Gold P0 Urgent Sticky Note (`ScopeCreep` GoldStickyNote)
+    // 47: Blazing Gold P0 Urgent Sticky Note (`ScopeCreep` GoldStickyNote)
     {
         let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
         s.rect(4, 4, 19, 19, GOLD);
@@ -3011,9 +4092,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.set(6, 6, WHITE);
         s.set(17, 17, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 29: Pulsing Emerald-Violet Bug Egg (`Brood` BugEgg)
+    // 48: Pulsing Emerald-Violet Bug Egg (`Brood` BugEgg)
     {
         let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
         s.disc(12, 13, 7, GREEN_DK);
@@ -3029,9 +4110,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.line(12, 14, 15, 11, VIOLET);
         s.line(12, 14, 11, 18, VIOLET_HI);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 30: Audit Bill Drone (`DebtCollector` / `Nasdaq` BillDrone)
+    // 49: Audit Bill Drone (`DebtCollector` / `Nasdaq` BillDrone)
     {
         let steel: Rgba = [52, 48, 74, 255];
         let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
@@ -3050,9 +4131,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.disc(12, 12, 2, RED);
         s.set(11, 11, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 31: Golden Pay Raise Cash Stack (`Tyrant P3` / `Nasdaq` PayRaisePack)
+    // 50: Golden Pay Raise Cash Stack (`Tyrant P3` / `Nasdaq` PayRaisePack)
     {
         let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
         // Stacked bills
@@ -3069,9 +4150,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.line(16, 5, 20, 5, GOLD_HI);
         s.set(18, 5, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 32: Punch-In Hologram Decoy Standee (`ActiveArtifact::PunchInDecoy`)
+    // 51: Punch-In Hologram Decoy Standee (`ActiveArtifact::PunchInDecoy`)
     {
         let mut s = PxBuf::new(24, 24, [0, 0, 0, 0]);
         // Base pedestal
@@ -3089,9 +4170,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.rect(10, 13, 13, 16, CYAN);
         s.set(11, 14, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 33: Docker-Compose Mini-Turret (`ActiveArtifact::DockerCompose`)
+    // 52: Docker-Compose Mini-Turret (`ActiveArtifact::DockerCompose`)
     {
         let steel: Rgba = [66, 78, 108, 255];
         let steel_hi: Rgba = [132, 156, 196, 255];
@@ -3113,11 +4194,11 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.rect(15, 6, 21, 8, steel_hi);
         s.rect(20, 6, 21, 8, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
 
-    // --- 34..36: 16x16 Transformation Pixel Sprites ---
-    // 34: Cyber Cat God Homing Laser-Cat Missile (`ProjStyle::MiniCat`)
+    // --- 53..55: 16x16 Transformation Pixel Sprites ---
+    // 53: Cyber Cat God Homing Laser-Cat Missile (`ProjStyle::MiniCat`)
     {
         let pink: Rgba = [248, 96, 214, 255];
         let pink_hi: Rgba = [255, 188, 246, 255];
@@ -3137,9 +4218,9 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.set(10, 8, WHITE);
         s.set(8, 11, pink_hi);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
-    // 35: Shiny Pixel Gold Coin (`CapitalDebt` coin fountain)
+    // 54: Shiny Pixel Gold Coin (`CapitalDebt` coin fountain)
     {
         let mut s = PxBuf::new(16, 16, [0, 0, 0, 0]);
         s.disc(8, 8, 5, GOLD_DK);
@@ -3149,34 +4230,33 @@ fn bake_pixel_fx_mirx() -> (Vec<u8>, (usize, usize, Vec<Rgba>)) {
         s.rect(7, 6, 8, 10, GOLD_HI);
         s.set(7, 6, WHITE);
         s.outline(INK);
-        sprites.push(s);
+        sprites.push((s, None));
     }
 
     let mut doc = mirx::Document::new();
     let mut primary = None;
-    let cols = 7usize;
+    let cols = 12usize;
     let rows = sprites.len().div_ceil(cols);
-    let cell = 128 + 8;
-    let pw = cols * cell + 8;
-    let ph = rows * cell + 8;
+    let cell = 96 + 6;
+    let pw = cols * cell + 6;
+    let ph = rows * cell + 6;
     let mut preview = vec![[20, 18, 34, 255]; pw * ph];
 
-    for (i, sp) in sprites.iter().enumerate() {
-        let chunk = push_i4_chunk(&mut doc, sp.w, sp.h, &sp.px, true);
+    for (i, (sp, fixed_pal)) in sprites.iter().enumerate() {
+        let chunk = if let Some(pal) = fixed_pal {
+            push_i4_fixed_palette_chunk(&mut doc, sp.w, sp.h, &sp.px, pal)
+        } else {
+            push_i4_chunk(&mut doc, sp.w, sp.h, &sp.px, true)
+        };
         if primary.is_none() {
             primary = Some(chunk);
         }
         let col = i % cols;
         let row = i / cols;
-        let scale = if sp.w <= 16 {
-            6
-        } else if sp.w <= 32 {
-            4
-        } else {
-            2
-        };
-        let ox = 8 + col * cell + (128 - sp.w * scale) / 2;
-        let oy = 8 + row * cell + (128 - sp.h * scale) / 2;
+        let max_dim = sp.w.max(sp.h);
+        let scale = (96 / max_dim).clamp(1, 5);
+        let ox = 6 + col * cell + (96 - sp.w * scale) / 2;
+        let oy = 6 + row * cell + (96 - sp.h * scale) / 2;
         for y in 0..sp.h {
             for x in 0..sp.w {
                 let c = sp.px[y * sp.w + x];

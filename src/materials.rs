@@ -32,7 +32,12 @@ pub const TECH_ICON_COUNT: usize = 30;
 pub const UI_CHROME_COUNT: usize = 4;
 pub const WALL_TILE_SIZE: u16 = 32;
 pub const WALL_TILE_COUNT: usize = 12;
-pub const PIXEL_FX_COUNT: usize = 36;
+pub const PIXEL_FX_COUNT: usize = 87;
+pub const FX_EXPLOSION_FRAMES: usize = 16;
+pub const FX_IMPACT_FRAMES: usize = 8;
+pub const FX_FLAME_FRAMES: usize = 12;
+pub const FX_POOF_FRAMES: usize = 8;
+pub const FX_VORTEX_FRAMES: usize = 12;
 
 /// Named indices into `ui_chrome.mirx`.
 pub const UI_CHROME_STEEL: usize = 0;
@@ -60,27 +65,47 @@ pub const FX_PROJ_BOLT: usize = 8;
 pub const FX_PROJ_VOID: usize = 9;
 pub const FX_PROJ_VENOM: usize = 10;
 pub const FX_EXPLOSION_BASE: usize = 11;
-pub const FX_PUDDLE_COFFEE: usize = 15;
-pub const FX_PUDDLE_OIL: usize = 16;
-pub const FX_PUDDLE_CRYO: usize = 17;
-pub const FX_PUDDLE_BURN_OIL: usize = 18;
-pub const FX_PUDDLE_STEAM: usize = 19;
-pub const FX_PUDDLE_ICED_AMERICANO: usize = 20;
-pub const FX_DECAL_SCORCH: usize = 21;
-pub const FX_DECAL_FROST: usize = 22;
-pub const FX_DECAL_BOLT: usize = 23;
-pub const FX_SPARK_GOLD: usize = 24;
-pub const FX_SPARK_CYAN: usize = 25;
-pub const FX_NODE_ALARM: usize = 26;
-pub const FX_NODE_STICKY: usize = 27;
-pub const FX_NODE_STICKY_GOLD: usize = 28;
-pub const FX_NODE_BUG_EGG: usize = 29;
-pub const FX_NODE_BILL_DRONE: usize = 30;
-pub const FX_NODE_PAY_RAISE: usize = 31;
-pub const FX_TACTICAL_DECOY: usize = 32;
-pub const FX_TACTICAL_TURRET: usize = 33;
-pub const FX_PROJ_MINICAT: usize = 34;
-pub const FX_COIN_GOLD: usize = 35;
+pub const FX_PUDDLE_COFFEE: usize = 27;
+pub const FX_PUDDLE_OIL: usize = 28;
+pub const FX_PUDDLE_CRYO: usize = 29;
+pub const FX_PUDDLE_BURN_OIL: usize = 30;
+pub const FX_PUDDLE_STEAM: usize = 31;
+pub const FX_PUDDLE_ICED_AMERICANO: usize = 32;
+pub const FX_DECAL_SCORCH: usize = 33;
+pub const FX_DECAL_FROST: usize = 34;
+pub const FX_DECAL_BOLT: usize = 35;
+pub const FX_IMPACT_BASE: usize = 36;
+pub const FX_FLAME_BASE: usize = 44;
+pub const FX_POOF_BASE: usize = 56;
+pub const FX_VORTEX_BASE: usize = 64;
+pub const FX_ICE_SPIKE: usize = 76;
+pub const FX_NODE_ALARM: usize = 77;
+pub const FX_NODE_STICKY: usize = 78;
+pub const FX_NODE_STICKY_GOLD: usize = 79;
+pub const FX_NODE_BUG_EGG: usize = 80;
+pub const FX_NODE_BILL_DRONE: usize = 81;
+pub const FX_NODE_PAY_RAISE: usize = 82;
+pub const FX_TACTICAL_DECOY: usize = 83;
+pub const FX_TACTICAL_TURRET: usize = 84;
+pub const FX_PROJ_MINICAT: usize = 85;
+pub const FX_COIN_GOLD: usize = 86;
+
+/// Elemental palette banks pre-decoded at startup for the 8-frame `64×64` explosions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FxPalette {
+    Fire = 0,
+    Cryo = 1,
+    Electric = 2,
+    Void = 3,
+}
+
+/// Color-matched palette banks pre-decoded at startup for the 4-frame `32×32` death poofs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PoofPalette {
+    Warm = 0,
+    Crimson = 1,
+    Cyber = 2,
+}
 const FLOOR_TILE_BYTES: usize = (FLOOR_TILE_SIZE as usize / 2) * FLOOR_TILE_SIZE as usize;
 const FLOOR_TILE_RGBA_BYTES: usize = (FLOOR_TILE_SIZE as usize) * (FLOOR_TILE_SIZE as usize) * 4;
 
@@ -123,12 +148,16 @@ impl IndexedSlice {
         );
     }
 
+    fn to_rgba_texture_with_palette(self, palette: &[u8; 16 * 4]) -> Option<Texture<'static>> {
+        let mut rgba = Vec::new();
+        self.decode_rgba(palette, &mut rgba);
+        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+    }
+
     fn to_rgba_texture(self) -> Option<Texture<'static>> {
         let mut pal = [0u8; 16 * 4];
         pal.copy_from_slice(self.palette);
-        let mut rgba = Vec::new();
-        self.decode_rgba(&pal, &mut rgba);
-        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+        self.to_rgba_texture_with_palette(&pal)
     }
 }
 
@@ -356,6 +385,139 @@ fn bake_lantern_glow() -> Option<Texture<'static>> {
     Texture::from_vec(px, SIZE as u16, SIZE as u16, ColorFormat::RGBA8888).ok()
 }
 
+const fn flatten_pal(p: [[u8; 4]; 16]) -> [u8; 16 * 4] {
+    let mut out = [0u8; 16 * 4];
+    let mut i = 0;
+    while i < 16 {
+        out[i * 4] = p[i][0];
+        out[i * 4 + 1] = p[i][1];
+        out[i * 4 + 2] = p[i][2];
+        out[i * 4 + 3] = p[i][3];
+        i += 1;
+    }
+    out
+}
+
+/// Cryo / Frost 8-frame `64×64` explosion palette bank.
+const EXPLOSION_CRYO_PAL: [u8; 16 * 4] = flatten_pal([
+    [0, 0, 0, 0],
+    [14, 22, 48, 255],    // 1: glacial navy ink
+    [32, 60, 102, 240],   // 2: deep frost shadow mist
+    [58, 108, 162, 240],  // 3: mid frost vapor
+    [118, 178, 224, 238], // 4: top-left lit ice cloud
+    [76, 134, 194, 132],  // 5: translucent frost wisp
+    [24, 92, 176, 255],   // 6: deep sapphire fracture
+    [38, 142, 224, 255],  // 7: vivid glacial blue
+    [58, 192, 246, 255],  // 8: bright cryo cyan
+    [106, 226, 255, 255], // 9: icy sky flash
+    [168, 244, 255, 255], // 10: diamond ice highlight
+    [220, 252, 255, 255], // 11: pale frost glare
+    [252, 255, 255, 255], // 12: blinding ice-white core
+    [102, 224, 255, 200], // 13: frost spark rim
+    [54, 138, 206, 236],  // 14: under-lit frost mist
+    [152, 236, 255, 118], // 15: translucent starburst halo
+]);
+
+/// Electric / Plasma 8-frame `64×64` explosion palette bank.
+const EXPLOSION_ELECTRIC_PAL: [u8; 16 * 4] = flatten_pal([
+    [0, 0, 0, 0],
+    [14, 14, 40, 255],    // 1: storm indigo ink
+    [36, 40, 82, 242],    // 2: dark ozone cloud
+    [62, 72, 128, 242],   // 3: mid storm cloud
+    [112, 134, 194, 240], // 4: lit ozone top-left
+    [72, 92, 152, 136],   // 5: translucent storm wisp
+    [32, 74, 198, 255],   // 6: deep electric cobalt
+    [48, 132, 246, 255],  // 7: vibrant arc blue
+    [72, 206, 255, 255],  // 8: neon electric cyan
+    [142, 242, 255, 255], // 9: high-voltage cyan-white
+    [248, 232, 118, 255], // 10: crackling plasma gold
+    [255, 248, 192, 255], // 11: solar plasma glare
+    [255, 255, 252, 255], // 12: blinding arc core
+    [98, 224, 255, 205],  // 13: electric spark rim
+    [56, 116, 206, 236],  // 14: blue-lit storm cloud belly
+    [122, 232, 255, 122], // 15: translucent discharge fringe
+]);
+
+/// Void / OOM Supernova 8-frame `64×64` explosion palette bank.
+const EXPLOSION_VOID_PAL: [u8; 16 * 4] = flatten_pal([
+    [0, 0, 0, 0],
+    [18, 8, 34, 255],     // 1: obsidian void ink
+    [42, 22, 68, 244],    // 2: deep void smoke
+    [74, 42, 112, 244],   // 3: mid violet nebula
+    [122, 76, 168, 240],  // 4: lit lavender plume
+    [82, 46, 128, 138],   // 5: translucent void wisp
+    [104, 26, 164, 255],  // 6: deep arcane purple
+    [156, 46, 232, 255],  // 7: vivid neon violet
+    [216, 76, 248, 255],  // 8: blazing orchid magenta
+    [248, 128, 236, 255], // 9: radiant fuchsia plasma
+    [255, 204, 88, 255],  // 10: singularity gold flare
+    [255, 242, 178, 255], // 11: pale supernova gold
+    [255, 254, 248, 255], // 12: incandescent singularity core
+    [224, 98, 255, 205],  // 13: magenta spark rim
+    [126, 52, 176, 238],  // 14: violet under-lit smoke belly
+    [214, 118, 255, 122], // 15: translucent void flash
+]);
+
+/// Cyan 4-frame `24×24` impact burst palette bank (weakpoint / electric / ice hits).
+const IMPACT_CYAN_PAL: [u8; 16 * 4] = flatten_pal([
+    [0, 0, 0, 0],
+    [14, 20, 44, 255],
+    [26, 94, 168, 255],
+    [46, 166, 236, 255],
+    [86, 222, 255, 255],
+    [158, 244, 255, 255],
+    [218, 252, 255, 255],
+    [255, 255, 255, 255],
+    [76, 212, 255, 138],
+    [164, 242, 255, 174],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+]);
+
+/// Crimson-charred 4-frame `32×32` death poof bank (flesh/fire/boss kills).
+const POOF_CRIMSON_PAL: [u8; 16 * 4] = flatten_pal([
+    [0, 0, 0, 0],
+    [24, 10, 20, 255],
+    [78, 28, 44, 242],
+    [126, 44, 62, 242],
+    [186, 74, 86, 242],
+    [246, 134, 124, 245],
+    [255, 212, 118, 255],
+    [255, 252, 238, 255],
+    [118, 42, 62, 136],
+    [255, 122, 68, 238],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+]);
+
+/// Cyber cyan-violet 4-frame `32×32` death poof bank (bots / glitch / cold enemies).
+const POOF_CYBER_PAL: [u8; 16 * 4] = flatten_pal([
+    [0, 0, 0, 0],
+    [14, 16, 38, 255],
+    [42, 52, 98, 242],
+    [68, 96, 154, 242],
+    [104, 166, 218, 242],
+    [168, 232, 255, 245],
+    [206, 148, 255, 255],
+    [248, 254, 255, 255],
+    [74, 112, 174, 136],
+    [102, 238, 255, 238],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+]);
+
 struct ParsedAssets {
     logo: [Option<IndexedSlice>; LOGO_GLYPH_COUNT],
     logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
@@ -368,6 +530,9 @@ struct ParsedAssets {
     ui_chrome: [Option<Texture<'static>>; UI_CHROME_COUNT],
     ui_chrome_rgba: [(u16, u16, Vec<u8>); UI_CHROME_COUNT],
     pixel_fx: [Option<Texture<'static>>; PIXEL_FX_COUNT],
+    explosion_fx: [[Option<Texture<'static>>; FX_EXPLOSION_FRAMES]; 4],
+    impact_fx: [[Option<Texture<'static>>; FX_IMPACT_FRAMES]; 2],
+    poof_fx: [[Option<Texture<'static>>; FX_POOF_FRAMES]; 3],
     ui_metal: Option<Texture<'static>>,
     lantern_glow: Option<Texture<'static>>,
 }
@@ -553,15 +718,43 @@ impl ParsedAssets {
 
         let mut pixel_fx: [Option<Texture<'static>>; PIXEL_FX_COUNT] =
             core::array::from_fn(|_| None);
+        let mut explosion_fx: [[Option<Texture<'static>>; FX_EXPLOSION_FRAMES]; 4] =
+            core::array::from_fn(|_| core::array::from_fn(|_| None));
+        let mut impact_fx: [[Option<Texture<'static>>; FX_IMPACT_FRAMES]; 2] =
+            core::array::from_fn(|_| core::array::from_fn(|_| None));
+        let mut poof_fx: [[Option<Texture<'static>>; FX_POOF_FRAMES]; 3] =
+            core::array::from_fn(|_| core::array::from_fn(|_| None));
         if let Ok(reader) = mirx::Reader::open(PIXEL_FX_MIRX) {
             let mut idx = 0usize;
             for entry in reader.chunks() {
                 if idx >= PIXEL_FX_COUNT {
                     break;
                 }
-                if let Ok(Some(img)) = entry.image() {
-                    pixel_fx[idx] =
-                        IndexedSlice::from_image(img).and_then(IndexedSlice::to_rgba_texture);
+                if let Ok(Some(img)) = entry.image()
+                    && let Some(slice) = IndexedSlice::from_image(img)
+                {
+                    if (FX_EXPLOSION_BASE..FX_EXPLOSION_BASE + FX_EXPLOSION_FRAMES).contains(&idx) {
+                        let f = idx - FX_EXPLOSION_BASE;
+                        explosion_fx[FxPalette::Fire as usize][f] = slice.to_rgba_texture();
+                        explosion_fx[FxPalette::Cryo as usize][f] =
+                            slice.to_rgba_texture_with_palette(&EXPLOSION_CRYO_PAL);
+                        explosion_fx[FxPalette::Electric as usize][f] =
+                            slice.to_rgba_texture_with_palette(&EXPLOSION_ELECTRIC_PAL);
+                        explosion_fx[FxPalette::Void as usize][f] =
+                            slice.to_rgba_texture_with_palette(&EXPLOSION_VOID_PAL);
+                    } else if (FX_IMPACT_BASE..FX_IMPACT_BASE + FX_IMPACT_FRAMES).contains(&idx) {
+                        let f = idx - FX_IMPACT_BASE;
+                        impact_fx[0][f] = slice.to_rgba_texture();
+                        impact_fx[1][f] = slice.to_rgba_texture_with_palette(&IMPACT_CYAN_PAL);
+                    } else if (FX_POOF_BASE..FX_POOF_BASE + FX_POOF_FRAMES).contains(&idx) {
+                        let f = idx - FX_POOF_BASE;
+                        poof_fx[PoofPalette::Warm as usize][f] = slice.to_rgba_texture();
+                        poof_fx[PoofPalette::Crimson as usize][f] =
+                            slice.to_rgba_texture_with_palette(&POOF_CRIMSON_PAL);
+                        poof_fx[PoofPalette::Cyber as usize][f] =
+                            slice.to_rgba_texture_with_palette(&POOF_CYBER_PAL);
+                    }
+                    pixel_fx[idx] = slice.to_rgba_texture();
                     idx += 1;
                 }
             }
@@ -604,6 +797,9 @@ impl ParsedAssets {
             ui_chrome,
             ui_chrome_rgba,
             pixel_fx,
+            explosion_fx,
+            impact_fx,
+            poof_fx,
             ui_metal,
             lantern_glow,
         }
@@ -943,12 +1139,46 @@ pub fn with_wall_pixels<R>(f: impl FnOnce(&[Vec<u8>; WALL_TILE_COUNT]) -> R) -> 
     })
 }
 
-/// Borrow a cached `RGBA8888` pixel-art arena FX sprite (`pixel_fx.mirx`, `0..26`).
+/// Borrow a cached `RGBA8888` pixel-art arena FX sprite (`pixel_fx.mirx`, `0..55`).
 pub fn with_pixel_fx<R>(index: usize, f: impl FnOnce(&Texture<'static>) -> R) -> Option<R> {
     if index >= PIXEL_FX_COUNT {
         return None;
     }
     with_assets(|assets| assets.pixel_fx[index].as_ref().map(f))
+}
+
+/// Borrow a pre-decoded `64×64` sculpted explosion frame (`0..8`) for elemental `palette`.
+/// Zero per-frame allocation.
+pub fn with_explosion_fx<R>(
+    palette: FxPalette,
+    frame: usize,
+    f: impl FnOnce(&Texture<'static>) -> R,
+) -> Option<R> {
+    let f_idx = frame.min(FX_EXPLOSION_FRAMES - 1);
+    with_assets(|assets| assets.explosion_fx[palette as usize][f_idx].as_ref().map(f))
+}
+
+/// Borrow a pre-decoded `24×24` animated impact spark frame (`0..4`, Gold or Cyan).
+/// Zero per-frame allocation.
+pub fn with_impact_fx<R>(
+    cyan: bool,
+    frame: usize,
+    f: impl FnOnce(&Texture<'static>) -> R,
+) -> Option<R> {
+    let f_idx = frame.min(FX_IMPACT_FRAMES - 1);
+    let bank = usize::from(cyan);
+    with_assets(|assets| assets.impact_fx[bank][f_idx].as_ref().map(f))
+}
+
+/// Borrow a pre-decoded `32×32` animated enemy death poof frame (`0..4`, Warm / Crimson / Cyber).
+/// Zero per-frame allocation.
+pub fn with_poof_fx<R>(
+    palette: PoofPalette,
+    frame: usize,
+    f: impl FnOnce(&Texture<'static>) -> R,
+) -> Option<R> {
+    let f_idx = frame.min(FX_POOF_FRAMES - 1);
+    with_assets(|assets| assets.poof_fx[palette as usize][f_idx].as_ref().map(f))
 }
 
 #[cfg(test)]
@@ -980,6 +1210,35 @@ mod tests {
         }
         for idx in 0..PIXEL_FX_COUNT {
             assert!(with_pixel_fx(idx, |t| t.width() >= 16).unwrap_or(false));
+        }
+        for pal in [
+            FxPalette::Fire,
+            FxPalette::Cryo,
+            FxPalette::Electric,
+            FxPalette::Void,
+        ] {
+            for f in 0..FX_EXPLOSION_FRAMES {
+                assert_eq!(
+                    with_explosion_fx(pal, f, |t| (t.width(), t.height())),
+                    Some((64, 64))
+                );
+            }
+        }
+        for cyan in [false, true] {
+            for f in 0..FX_IMPACT_FRAMES {
+                assert_eq!(
+                    with_impact_fx(cyan, f, |t| (t.width(), t.height())),
+                    Some((24, 24))
+                );
+            }
+        }
+        for pal in [PoofPalette::Warm, PoofPalette::Crimson, PoofPalette::Cyber] {
+            for f in 0..FX_POOF_FRAMES {
+                assert_eq!(
+                    with_poof_fx(pal, f, |t| (t.width(), t.height())),
+                    Some((32, 32))
+                );
+            }
         }
     }
 }
