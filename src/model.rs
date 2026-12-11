@@ -890,6 +890,10 @@ impl Game {
             self.last_phase = Some(self.sim.phase);
             self.phase_ms = now_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
+            if self.sim.phase == Phase::Shop {
+                crate::ui::shop::set_shop_tab(0);
+                crate::ui::shop::clear_shop_hover();
+            }
             if self.sim.phase != Phase::Arena {
                 self.clear_cine();
             }
@@ -1903,139 +1907,185 @@ impl Game {
         }
     }
 
-    /// Full multi-section Shop navigation shared by keyboard & gamepad:
-    /// Workbench (`30..=32`) <-> Offers (`0..=3`) <-> 6-Ring (`10..=15`) <->
-    /// Owned Items (`20..=27`) <-> Classic Route Forks (`40..=42`) <-> Footer (`4..=5`).
+    /// Two-tab Shop navigation shared by keyboard & gamepad:
+    /// - Tab 0 (`Market`): Offers (`0..=3`) <-> Workbench (`34..=36`) <-> Classic Route Forks (`40..=42`) <-> Footer (`4` Reroll, `5` Next Wave).
+    /// - Tab 1 (`Loadout`): 6-Ring (`10..=15`) <-> 2×6 Owned Items Grid (`20..=31`, auto-paging across 12-tile pages) <-> Footer (`4` Back to Market, `5` Next Wave).
+    /// - `Tab` / Gamepad `View` toggles tabs from anywhere; `RB`/`E` on Tab 0 enters Loadout; `B` on Tab 1 returns to Market.
     #[model(local)]
     fn dispatch_shop_action(&mut self, action: UiAction) -> bool {
         use crate::ui::circuit::RING_FOCUS_BASE;
         use crate::ui::shop::{
-            ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_BOX, SHOP_FOCUS_DEBT, SHOP_FOCUS_FORK_BASE,
-            SHOP_FOCUS_ITEM_BASE, SHOP_FOCUS_MERGE,
+            ITEMS_GRID_COLS, ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_BOX, SHOP_FOCUS_DEBT,
+            SHOP_FOCUS_FORK_BASE, SHOP_FOCUS_ITEM_BASE, SHOP_FOCUS_MERGE, shop_tab,
         };
 
+        let tab = shop_tab();
         let has_items = !self.sim.items.is_empty();
         let has_forks =
             !self.sim.tower.active && self.sim.wave >= 2 && self.sim.wave < crate::data::WAVE_COUNT;
         let per_page = ITEMS_PER_PAGE_WIDE;
-        let visible_items_on_page = || -> u8 {
-            let count = self.sim.items.len();
+        let cols = ITEMS_GRID_COLS as u8;
+        let page_count = self.sim.items.len().div_ceil(per_page).max(1);
+        let visible_items_on_page = |page_u8: u8, count: usize| -> u8 {
             let pages = count.div_ceil(per_page).max(1);
-            let page = usize::from(self.item_page).min(pages - 1);
+            let page = usize::from(page_u8).min(pages - 1);
             count.saturating_sub(page * per_page).min(per_page) as u8
-        };
-        let workbench_slots = || -> ([u8; 3], usize) {
-            let mut slots = [SHOP_FOCUS_BOX; 3];
-            let mut n = 1usize;
-            if self.sim.debt.pct > 0 {
-                slots[n] = SHOP_FOCUS_DEBT;
-                n += 1;
-            }
-            if self.sim.refactor_merge_ready() {
-                slots[n] = SHOP_FOCUS_MERGE;
-                n += 1;
-            }
-            (slots, n)
         };
 
         match action {
             UiAction::Nav(dir) => {
+                crate::ui::shop::clear_shop_hover();
                 let prev = self.focus_index;
-                let next = match dir {
-                    NavDir::Left => match prev {
-                        0..=3 => prev.saturating_sub(1),
-                        4 | 5 => 4,
-                        10..=15 => RING_FOCUS_BASE + ((prev - RING_FOCUS_BASE) + 5) % 6,
-                        20..=27 => {
-                            let idx = prev - SHOP_FOCUS_ITEM_BASE;
-                            if idx > 0 { prev - 1 } else { prev }
-                        }
-                        30..=32 => {
-                            let (wb, n) = workbench_slots();
-                            let pos = wb[..n].iter().position(|&s| s == prev).unwrap_or(0);
-                            wb[pos.saturating_sub(1)]
-                        }
-                        40..=42 => {
-                            SHOP_FOCUS_FORK_BASE + (prev - SHOP_FOCUS_FORK_BASE).saturating_sub(1)
-                        }
-                        _ => 4,
-                    },
-                    NavDir::Right => match prev {
-                        0..=3 => (prev + 1).min(3),
-                        4 | 5 => 5,
-                        10..=15 => RING_FOCUS_BASE + ((prev - RING_FOCUS_BASE) + 1) % 6,
-                        20..=27 => {
-                            let max_slot = visible_items_on_page().saturating_sub(1);
-                            SHOP_FOCUS_ITEM_BASE + ((prev - SHOP_FOCUS_ITEM_BASE) + 1).min(max_slot)
-                        }
-                        30..=32 => {
-                            let (wb, n) = workbench_slots();
-                            let pos = wb[..n].iter().position(|&s| s == prev).unwrap_or(0);
-                            wb[(pos + 1).min(n - 1)]
-                        }
-                        40..=42 => {
-                            SHOP_FOCUS_FORK_BASE + ((prev - SHOP_FOCUS_FORK_BASE) + 1).min(2)
-                        }
-                        _ => 5,
-                    },
-                    NavDir::Up => match prev {
-                        // Entering Shop starts on Next Wave (5): 1 tap Up goes right to Offers!
-                        4 => 0,
-                        5 => 3,
-                        0..=3 => SHOP_FOCUS_BOX,
-                        10..=15 => ((prev - RING_FOCUS_BASE) * 3 / 5).min(3),
-                        20..=27 => RING_FOCUS_BASE + (prev - SHOP_FOCUS_ITEM_BASE).min(5),
-                        40..=42 => {
-                            if has_items {
-                                SHOP_FOCUS_ITEM_BASE
-                            } else {
-                                RING_FOCUS_BASE
-                            }
-                        }
-                        _ => prev,
-                    },
-                    NavDir::Down => match prev {
-                        30..=32 => 0,
-                        0..=3 => RING_FOCUS_BASE + prev.min(5),
-                        10..=15 => {
-                            if has_items {
-                                SHOP_FOCUS_ITEM_BASE
-                            } else if has_forks {
+                let prev_page = self.item_page;
+                let item_len = self.sim.items.len();
+                let vis = visible_items_on_page(self.item_page, item_len);
+                let next = if tab == 0 {
+                    match dir {
+                        NavDir::Left => match prev {
+                            0..=3 => prev.saturating_sub(1),
+                            34..=36 => SHOP_FOCUS_BOX + (prev - SHOP_FOCUS_BOX).saturating_sub(1),
+                            40..=42 => {
                                 SHOP_FOCUS_FORK_BASE
-                            } else if prev >= RING_FOCUS_BASE + 3 {
-                                5
-                            } else {
-                                4
+                                    + (prev - SHOP_FOCUS_FORK_BASE).saturating_sub(1)
                             }
-                        }
-                        20..=27 => {
-                            if has_forks {
-                                SHOP_FOCUS_FORK_BASE
-                            } else if prev >= SHOP_FOCUS_ITEM_BASE + 4 {
-                                5
-                            } else {
-                                4
+                            4 | 5 => 4,
+                            _ => 0,
+                        },
+                        NavDir::Right => match prev {
+                            0..=3 => (prev + 1).min(3),
+                            34..=36 => SHOP_FOCUS_BOX + ((prev - SHOP_FOCUS_BOX) + 1).min(2),
+                            40..=42 => {
+                                SHOP_FOCUS_FORK_BASE + ((prev - SHOP_FOCUS_FORK_BASE) + 1).min(2)
                             }
-                        }
-                        40..=42 => {
-                            if prev >= SHOP_FOCUS_FORK_BASE + 2 {
-                                5
-                            } else {
-                                4
+                            4 | 5 => 5,
+                            _ => 3,
+                        },
+                        NavDir::Up => match prev {
+                            // Entering Shop starts on Next Wave (5): 1 tap Up goes right to Offers!
+                            4 => 0,
+                            5 => 3,
+                            0..=3 => prev,
+                            34..=36 => (prev - SHOP_FOCUS_BOX).min(3),
+                            40..=42 => SHOP_FOCUS_BOX + (prev - SHOP_FOCUS_FORK_BASE).min(2),
+                            _ => 0,
+                        },
+                        NavDir::Down => match prev {
+                            0..=3 => SHOP_FOCUS_BOX + (prev * 3 / 4).min(2),
+                            34..=36 => {
+                                if has_forks {
+                                    SHOP_FOCUS_FORK_BASE + (prev - SHOP_FOCUS_BOX).min(2)
+                                } else if prev >= SHOP_FOCUS_MERGE {
+                                    5
+                                } else {
+                                    4
+                                }
                             }
-                        }
-                        // Pressing Down from Footer wraps smoothly into the 6-Ring!
-                        4 | 5 => RING_FOCUS_BASE,
-                        _ => 5,
-                    },
+                            40..=42 => {
+                                if prev >= SHOP_FOCUS_FORK_BASE + 2 {
+                                    5
+                                } else {
+                                    4
+                                }
+                            }
+                            4 | 5 => 0,
+                            _ => 5,
+                        },
+                    }
+                } else {
+                    match dir {
+                        NavDir::Left => match prev {
+                            10..=15 => RING_FOCUS_BASE + ((prev - RING_FOCUS_BASE) + 5) % 6,
+                            20..=31 => {
+                                let slot = prev - SHOP_FOCUS_ITEM_BASE;
+                                if slot > 0 {
+                                    prev - 1
+                                } else if self.item_page > 0 {
+                                    self.item_page -= 1;
+                                    self.revision = self.revision.wrapping_add(1);
+                                    let last_slot = visible_items_on_page(self.item_page, item_len)
+                                        .saturating_sub(1);
+                                    SHOP_FOCUS_ITEM_BASE + last_slot
+                                } else {
+                                    prev
+                                }
+                            }
+                            4 | 5 => 4,
+                            _ => RING_FOCUS_BASE,
+                        },
+                        NavDir::Right => match prev {
+                            10..=15 => RING_FOCUS_BASE + ((prev - RING_FOCUS_BASE) + 1) % 6,
+                            20..=31 => {
+                                let slot = prev - SHOP_FOCUS_ITEM_BASE;
+                                let max_slot = vis.saturating_sub(1);
+                                if slot < max_slot {
+                                    prev + 1
+                                } else if usize::from(self.item_page) + 1 < page_count {
+                                    self.item_page += 1;
+                                    self.revision = self.revision.wrapping_add(1);
+                                    SHOP_FOCUS_ITEM_BASE
+                                } else {
+                                    prev
+                                }
+                            }
+                            4 | 5 => 5,
+                            _ => RING_FOCUS_BASE,
+                        },
+                        NavDir::Up => match prev {
+                            10..=15 => prev,
+                            20..=31 => {
+                                let slot = prev - SHOP_FOCUS_ITEM_BASE;
+                                if slot >= cols {
+                                    SHOP_FOCUS_ITEM_BASE + (slot - cols)
+                                } else {
+                                    RING_FOCUS_BASE + slot.min(5)
+                                }
+                            }
+                            4 | 5 => {
+                                if vis > cols {
+                                    SHOP_FOCUS_ITEM_BASE + if prev == 5 { vis - 1 } else { cols }
+                                } else if vis > 0 {
+                                    SHOP_FOCUS_ITEM_BASE + if prev == 5 { vis - 1 } else { 0 }
+                                } else {
+                                    RING_FOCUS_BASE + if prev == 5 { 5 } else { 0 }
+                                }
+                            }
+                            _ => RING_FOCUS_BASE,
+                        },
+                        NavDir::Down => match prev {
+                            10..=15 => {
+                                if vis > 0 {
+                                    let col = (prev - RING_FOCUS_BASE).min(cols - 1);
+                                    SHOP_FOCUS_ITEM_BASE + col.min(vis - 1)
+                                } else if prev >= RING_FOCUS_BASE + 3 {
+                                    5
+                                } else {
+                                    4
+                                }
+                            }
+                            20..=31 => {
+                                let slot = prev - SHOP_FOCUS_ITEM_BASE;
+                                if slot < cols && vis > cols {
+                                    SHOP_FOCUS_ITEM_BASE + (slot + cols).min(vis - 1)
+                                } else if (slot % cols) >= 3 {
+                                    5
+                                } else {
+                                    4
+                                }
+                            }
+                            4 | 5 => RING_FOCUS_BASE,
+                            _ => RING_FOCUS_BASE,
+                        },
+                    }
                 };
                 self.focus_index = next;
-                // Keep live inspector synced to whatever 6-Ring slot or Owned Item holds focus!
-                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&next) {
+                // Keep live inspector synced to whatever section holds keyboard/gamepad focus!
+                if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&next) {
                     self.selected_item_index = None;
                     self.selected_ring_slot = Some(next - RING_FOCUS_BASE);
                     self.ring_swap_armed = false;
-                } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + 8).contains(&next) {
+                } else if tab == 1
+                    && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8).contains(&next)
+                {
                     let page = usize::from(self.item_page);
                     let idx = page * per_page + usize::from(next - SHOP_FOCUS_ITEM_BASE);
                     if idx < self.sim.items.len() {
@@ -2043,8 +2093,12 @@ impl Game {
                         self.ring_swap_armed = false;
                         self.selected_item_index = Some(idx as u8);
                     }
+                } else {
+                    self.selected_ring_slot = None;
+                    self.selected_item_index = None;
+                    self.ring_swap_armed = false;
                 }
-                if next != prev {
+                if next != prev || self.item_page != prev_page {
                     self.cues.push(crate::audio::UI_MOVE);
                 }
                 true
@@ -2056,17 +2110,21 @@ impl Game {
             }
             UiAction::Confirm => {
                 match self.focus_index {
-                    0..=3 => {
+                    0..=3 if tab == 0 => {
                         self.smart_buy(usize::from(self.focus_index));
                     }
                     4 => {
-                        self.smart_reroll();
+                        if tab == 0 {
+                            self.smart_reroll();
+                        } else {
+                            self.switch_shop_tab(0);
+                        }
                     }
                     5 => {
                         self.next_wave();
                         self.cues.push(crate::audio::UI_CONFIRM);
                     }
-                    10..=15 => {
+                    10..=15 if tab == 1 => {
                         let slot = usize::from(self.focus_index - RING_FOCUS_BASE);
                         if self.ring_swap_armed {
                             self.tap_ring_slot(slot);
@@ -2078,16 +2136,16 @@ impl Game {
                             self.toggle_ring_swap_arm();
                         }
                     }
-                    20..=27 => {
+                    20..=31 if tab == 1 => {
                         let page = usize::from(self.item_page);
                         let idx =
                             page * per_page + usize::from(self.focus_index - SHOP_FOCUS_ITEM_BASE);
                         self.select_owned_item(idx);
                     }
-                    SHOP_FOCUS_BOX => self.buy_clearance_box(),
-                    SHOP_FOCUS_DEBT => self.refactor_debt(),
-                    SHOP_FOCUS_MERGE => self.refactor_merge_three(),
-                    40..=42 => {
+                    SHOP_FOCUS_BOX if tab == 0 => self.buy_clearance_box(),
+                    SHOP_FOCUS_DEBT if tab == 0 => self.refactor_debt(),
+                    SHOP_FOCUS_MERGE if tab == 0 => self.refactor_merge_three(),
+                    40..=42 if tab == 0 => {
                         self.select_route_fork(usize::from(
                             self.focus_index - SHOP_FOCUS_FORK_BASE,
                         ));
@@ -2100,14 +2158,22 @@ impl Game {
                 true
             }
             UiAction::Reroll => {
-                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
-                    self.unsafe_cast_selected();
-                } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + 8)
-                    .contains(&self.focus_index)
-                {
-                    self.melt_selected_item();
-                    if self.sim.items.is_empty() {
-                        self.focus_index = RING_FOCUS_BASE;
+                if tab == 1 {
+                    if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                        self.unsafe_cast_selected();
+                    } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
+                        .contains(&self.focus_index)
+                    {
+                        self.melt_selected_item();
+                        if self.sim.items.is_empty() {
+                            self.focus_index = RING_FOCUS_BASE;
+                            self.selected_ring_slot = Some(0);
+                        } else {
+                            let vis = visible_items_on_page(self.item_page, self.sim.items.len());
+                            let slot = (self.focus_index - SHOP_FOCUS_ITEM_BASE)
+                                .min(vis.saturating_sub(1));
+                            self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
+                        }
                     }
                 } else {
                     self.smart_reroll();
@@ -2115,68 +2181,109 @@ impl Game {
                 true
             }
             UiAction::Secondary => {
-                if self.focus_index <= 3 {
+                if tab == 0 && self.focus_index <= 3 {
                     self.toggle_lock(usize::from(self.focus_index));
                     self.cues.push(crate::audio::UI_MOVE);
-                } else if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                } else if tab == 1
+                    && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index)
+                {
                     let slot = usize::from(self.focus_index - RING_FOCUS_BASE);
                     self.sell_ring_slot(slot);
-                } else if (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + 8)
-                    .contains(&self.focus_index)
+                } else if tab == 1
+                    && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
+                        .contains(&self.focus_index)
                 {
                     self.sell_selected_item();
                     if self.sim.items.is_empty() {
                         self.focus_index = RING_FOCUS_BASE;
+                        self.selected_ring_slot = Some(0);
+                    } else {
+                        let vis = visible_items_on_page(self.item_page, self.sim.items.len());
+                        let slot =
+                            (self.focus_index - SHOP_FOCUS_ITEM_BASE).min(vis.saturating_sub(1));
+                        self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
                     }
                 }
                 true
             }
             UiAction::TabPrev => {
-                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index)
-                    || self.selected_ring_slot.is_some()
-                {
+                if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
                     self.move_ring_slot(-1);
                     if let Some(s) = self.selected_ring_slot {
                         self.focus_index = RING_FOCUS_BASE + s;
                     }
+                } else if tab == 1
+                    && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
+                        .contains(&self.focus_index)
+                {
+                    self.step_item_page(-1, per_page);
+                    let vis = visible_items_on_page(self.item_page, self.sim.items.len());
+                    if vis > 0 {
+                        let slot = (self.focus_index - SHOP_FOCUS_ITEM_BASE).min(vis - 1);
+                        self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
+                        self.selected_item_index = Some(
+                            (usize::from(self.item_page) * per_page + usize::from(slot)) as u8,
+                        );
+                    }
                 } else {
-                    crate::ui::shop::toggle_shop_compact_tab();
-                    self.cues.push(crate::audio::UI_MOVE);
+                    self.toggle_shop_tab_action();
                 }
                 true
             }
             UiAction::TabNext => {
-                if (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index)
-                    || self.selected_ring_slot.is_some()
-                {
+                if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
                     self.move_ring_slot(1);
                     if let Some(s) = self.selected_ring_slot {
                         self.focus_index = RING_FOCUS_BASE + s;
                     }
+                } else if tab == 1
+                    && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
+                        .contains(&self.focus_index)
+                {
+                    self.step_item_page(1, per_page);
+                    let vis = visible_items_on_page(self.item_page, self.sim.items.len());
+                    if vis > 0 {
+                        let slot = (self.focus_index - SHOP_FOCUS_ITEM_BASE).min(vis - 1);
+                        self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
+                        self.selected_item_index = Some(
+                            (usize::from(self.item_page) * per_page + usize::from(slot)) as u8,
+                        );
+                    }
                 } else {
-                    crate::ui::shop::toggle_shop_compact_tab();
-                    self.cues.push(crate::audio::UI_MOVE);
+                    self.toggle_shop_tab_action();
                 }
                 true
             }
             UiAction::PagePrev => {
-                if has_items {
+                if tab == 1 && has_items {
                     self.step_item_page(-1, per_page);
+                } else if tab == 1 {
+                    self.switch_shop_tab(0);
                 }
                 true
             }
             UiAction::PageNext => {
-                if has_items {
+                if tab == 1 && has_items {
                     self.step_item_page(1, per_page);
+                } else if tab == 0 {
+                    self.switch_shop_tab(1);
                 }
                 true
             }
-            UiAction::Pause | UiAction::Back => {
+            UiAction::Back => {
+                if tab == 1 {
+                    self.switch_shop_tab(0);
+                } else {
+                    self.toggle_pause();
+                }
+                true
+            }
+            UiAction::Pause => {
                 self.toggle_pause();
                 true
             }
             UiAction::ToggleStats => {
-                self.toggle_stats();
+                self.toggle_shop_tab_action();
                 true
             }
             _ => false,
@@ -2382,7 +2489,11 @@ impl Game {
             }
             PhysicalKey::Tab => {
                 if self.screen == Screen::Arena && !self.paused {
-                    self.stats_panel = !self.stats_panel;
+                    if self.sim.phase == Phase::Shop {
+                        self.toggle_shop_tab_action();
+                    } else {
+                        self.stats_panel = !self.stats_panel;
+                    }
                     return true;
                 }
                 false
@@ -2596,10 +2707,45 @@ impl Game {
                 self.selected_ring_slot = None;
                 self.ring_swap_armed = false;
                 self.selected_item_index = Some(last as u8);
-                self.item_page = (last / 8) as u8;
+                self.item_page = (last / crate::ui::shop::ITEMS_PER_PAGE_WIDE) as u8;
             }
             self.refresh();
         }
+    }
+
+    /// Switch Shop active tab (`0` = Market, `1` = Loadout Studio) and sync
+    /// keyboard/gamepad focus cleanly so every panel opens ready to interact.
+    pub fn switch_shop_tab(&mut self, tab: u8) {
+        let next = tab.min(1);
+        crate::ui::shop::clear_shop_hover();
+        crate::ui::shop::set_shop_tab(next);
+        self.ring_swap_armed = false;
+        if next == 1 {
+            self.selected_item_index = None;
+            let slot = self.selected_ring_slot.unwrap_or(0).min(5);
+            self.selected_ring_slot = Some(slot);
+            self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot;
+        } else {
+            self.selected_ring_slot = None;
+            self.selected_item_index = None;
+            if self.focus_index >= crate::ui::circuit::RING_FOCUS_BASE
+                && self.focus_index < crate::ui::shop::SHOP_FOCUS_BOX
+            {
+                self.focus_index = 0;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    /// Flip between Shop Market (`0`) and Loadout Studio (`1`).
+    pub fn toggle_shop_tab_action(&mut self) {
+        let next = if crate::ui::shop::shop_tab() == 0 {
+            1
+        } else {
+            0
+        };
+        self.switch_shop_tab(next);
     }
 
     /// Safe Select-to-Inspect on the 6-Slot Execution Ring:
@@ -2630,6 +2776,82 @@ impl Game {
         self.selected_ring_slot = Some(slot as u8);
         self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot as u8;
         self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    /// Move a specific 6-Ring slot 1 step clockwise (`+1`) or counter-clockwise
+    /// (`-1`), keeping selection, focus, and latched Shop hover tracking it.
+    pub fn move_ring_slot_at(&mut self, slot: usize, delta: i8) {
+        if slot >= 6 || self.sim.ring_entry(slot) == RingEntry::Empty {
+            return;
+        }
+        self.selected_item_index = None;
+        self.selected_ring_slot = Some(slot as u8);
+        self.move_ring_slot(delta);
+        if let Some(next) = self.selected_ring_slot {
+            let focus = crate::ui::circuit::RING_FOCUS_BASE + next;
+            self.focus_index = focus;
+            if crate::ui::shop::shop_hover().get().is_some() {
+                crate::ui::shop::set_shop_hover(Some(focus));
+            }
+        }
+    }
+
+    /// Arm (or toggle) 2-tap jump-swap for a specific 6-Ring slot directly from
+    /// hover or click in the Unified Inspector Dock.
+    pub fn arm_ring_swap_at(&mut self, slot: usize) {
+        if slot >= 6 || self.sim.ring_entry(slot) == RingEntry::Empty {
+            return;
+        }
+        self.selected_item_index = None;
+        if self.selected_ring_slot == Some(slot as u8) {
+            self.ring_swap_armed = !self.ring_swap_armed;
+        } else {
+            self.selected_ring_slot = Some(slot as u8);
+            self.ring_swap_armed = true;
+        }
+        self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot as u8;
+        self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    /// Unsafe Cast (`强行硬合`) on a specific hovered/selected 6-Ring slot.
+    pub fn unsafe_cast_ring_slot(&mut self, slot: usize) {
+        if slot >= 6 {
+            return;
+        }
+        self.selected_ring_slot = Some(slot as u8);
+        self.unsafe_cast_selected();
+        if self.sim.ring_entry(slot) == RingEntry::Empty {
+            crate::ui::shop::clear_shop_hover();
+        }
+    }
+
+    /// Sell a specific hovered/selected owned item index (`price / 2`).
+    pub fn sell_item_at(&mut self, index: usize) {
+        if index >= self.sim.items.len() {
+            return;
+        }
+        self.selected_item_index = Some(index as u8);
+        self.sell_selected_item();
+        if index >= self.sim.items.len() {
+            crate::ui::shop::clear_shop_hover();
+        }
+    }
+
+    /// Melt a specific hovered/selected owned item index for `-8%/-15%` Tech Debt + Shield.
+    pub fn melt_item_at(&mut self, index: usize) {
+        if index >= self.sim.items.len() {
+            return;
+        }
+        self.selected_item_index = Some(index as u8);
+        self.melt_selected_item();
+        if index >= self.sim.items.len() {
+            crate::ui::shop::clear_shop_hover();
+        }
+    }
+
+    /// Bump UI revision for reactive `watch(revision)` widgets (e.g. `TechIcon`) on hover transition.
+    pub fn bump_ui_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
     }
 
     /// Move the currently selected 6-Ring slot 1 step clockwise (`+1`) or
@@ -2722,7 +2944,7 @@ impl Game {
         {
             self.selected_item_index = Some((count - 1) as u8);
         }
-        let max_page = count.saturating_sub(1) / 8;
+        let max_page = count.saturating_sub(1) / crate::ui::shop::ITEMS_PER_PAGE_WIDE;
         if usize::from(self.item_page) > max_page {
             self.item_page = max_page as u8;
         }
@@ -2981,6 +3203,8 @@ impl Game {
     }
 
     pub fn next_wave(&mut self) {
+        crate::ui::shop::clear_shop_hover();
+        crate::ui::shop::set_shop_tab(0);
         if self.sim.next_wave() {
             self.refresh();
             self.check_run_end();
@@ -3845,6 +4069,10 @@ impl Game {
             self.last_phase = Some(self.sim.phase);
             self.phase_ms = self.clock_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
+            if self.sim.phase == Phase::Shop {
+                crate::ui::shop::set_shop_tab(0);
+                crate::ui::shop::clear_shop_hover();
+            }
             self.selected_ring_slot = None;
             self.ring_swap_armed = false;
             self.selected_item_index = None;

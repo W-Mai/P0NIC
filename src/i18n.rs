@@ -526,8 +526,8 @@ pub const CLEARANCE_BOX: Phrase = Phrase::new("Blind Box", "清仓盲盒");
 pub const ITEM_MODE_DEBT: Phrase = Phrase::new("Melt -Debt", "拆解消债");
 pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
 pub const RING_SWAP_HINT: Phrase = Phrase::new(
-    "Click slot · < / > or Q/E slide · Empty moves",
-    "点击检视 · 点 < / > 或 Q/E 移位 · 点空槽直移",
+    "Hover inspect · < / > or Q/E slide · Empty moves",
+    "悬停检视 · 点 < / > 或 Q/E 移位 · 点空槽直移",
 );
 pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
 pub const RING_ACTIVE_COMBOS: Phrase = Phrase::new("Live Links", "生效联动");
@@ -961,4 +961,99 @@ pub const RECORDS_TAB_HISTORY: Phrase = Phrase::new("Recent 10 Runs", "最近10�
 pub const RECORDS_HISTORY_EMPTY: Phrase = Phrase::new(
     "Complete any run to record your career log.",
     "完成任意一局后将自动记录战绩。",
+);
+
+// Refactored Zero-Jump Shop: Workbench cards, Fixed Inspector, and contextual hotkeys.
+pub const SHOP_WORKBENCH_LABEL: Phrase = Phrase::new("Workbench", "工坊服务");
+pub const WB_BOX_TITLE: Phrase = Phrase::new("Clearance Box", "清仓盲盒");
+pub const WB_BOX_SUB: Phrase = Phrase::new("Draw 1 random item for sets", "随机抽 1 件道具凑套装");
+pub const WB_BOX_DETAIL: Phrase = Phrase::new(
+    "Spend coins for a random T1/T2 item — quick way to chase 3-piece transformations or 3->1 Synth fuel.",
+    "消耗材料随机抽取 1 件基础道具，快速凑齐 3 件套变身或为 3合1 合成补充低阶材料。",
+);
+pub const WB_DEBT_TITLE: Phrase = Phrase::new("Refactor Debt", "债务重构");
+pub const WB_DEBT_SUB: Phrase = Phrase::new("Clear -20% Tech Debt", "花材料清除 -20% 技术债");
+pub const WB_DEBT_NONE: Phrase = Phrase::new("0% Debt", "当前无债");
+pub const WB_DEBT_DETAIL: Phrase = Phrase::new(
+    "Pay coins to cut -20% Tech Debt, slowing foes and staying under <30% for flawless Angel Pantry rewards.",
+    "花材料立即偿还 20% 技术债，降低敌人移速，并保持在 <30% 区间冲击无伤天使茶水间奖励。",
+);
+pub const WB_MERGE_TITLE: Phrase = Phrase::new("3->1 Synth", "3合1 合成");
+pub const WB_MERGE_NEED: Phrase = Phrase::new("Need 3 T1/T2 items", "需 3 件 T1/T2 低阶道具");
+pub const WB_MERGE_DETAIL: Phrase = Phrase::new(
+    "Burns 3 lowest-tier items to forge a guaranteed T3/T4 rule-breaker matching your dominant 3-piece set.",
+    "自动消耗背包中 3 件低阶道具，稳定合成你当前数量最多套装系的 T3/T4 破局道具。",
+);
+pub const WB_READY_TAG: Phrase = Phrase::new("READY", "可执行");
+pub const WB_EXEC_BTN: Phrase = Phrase::new("Execute", "执行");
+pub const SHOP_ITEMS_EMPTY_HINT: Phrase = Phrase::new(
+    "Buy items to hover-inspect, sell for coins, or melt to cut Tech Debt.",
+    "购买道具后在此悬停预览详情，支持出售换钱或拆解还债。",
+);
+pub const SHOP_SYNERGY_IDLE: Phrase = Phrase::new(
+    "Place plugins beside weapons on the 6-Ring to trigger combos.",
+    "将插件放在武器相邻槽位即可激活电路联动。",
+);
+pub const SHOP_INSPECT_IDLE_TITLE: Phrase = Phrase::new("Tactical Inspector", "战术检视台");
+pub const SHOP_INSPECT_IDLE_DESC: Phrase = Phrase::new(
+    "Hover or highlight any offer, 6-Ring slot, owned item, or Workbench service to preview exact outcomes.",
+    "悬停或用方向键选中任意货架、6环槽位、已购道具或工坊服务，即可预览精确效果与快捷操作。",
+);
+pub const SHOP_DEBT_GUIDE_TITLE: Phrase = Phrase::new("Tech Debt Thresholds", "技术债阶段说明");
+pub const SHOP_DEBT_GUIDE_DESC: Phrase = Phrase::new(
+    "<30% Flawless Angel · 30%+ Crit+/Foes+10% · 70%+ Black Market · 100% Debt Collector!",
+    "<30% 无伤天使房 · 30%+ 暴伤增幅/怪速+10% · 70%+ 黑市审计 · 100% 追债官降临！",
+);
+pub const SHOP_RING_EMPTY_DETAIL: Phrase = Phrase::new(
+    "Open 6-Ring bay — buy a weapon/plugin to mount, or pick a filled slot and tap here to relocate.",
+    "空槽位 — 购买武器或插件自动装配，或选中已有槽位后点击此处直接移入。",
+);
+pub const SHOP_TAB_MARKET: Phrase = Phrase::new("Market", "商店货架");
+pub const SHOP_TAB_LOADOUT: Phrase = Phrase::new("Loadout", "构型编排");
+pub const SHOP_BACK_MARKET: Phrase = Phrase::new("< Market", "< 返回货架");
+pub const SHOP_TOWER_REST_BANNER: Phrase = Phrase::new(
+    "Tower Rest — Switch to Loadout [Tab] to tune 6-Ring & gear, or press Enter to resume floor.",
+    "爬塔商店休整 — 按 Tab 切至构型编排整理 6环与道具，或按 Enter 继续探索。",
+);
+pub const SHOP_WAVE1_ROUTE_HINT: Phrase = Phrase::new(
+    "Wave 1 Prep — Next-wave Route Forks unlock starting at Wave 2.",
+    "第 1 波备战 — 下波路线选择将在第 2 波起解锁。",
+);
+pub const SHOP_UNLINKED_ALERT: Phrase = Phrase::new("Unlinked!", "插件未联动!");
+pub const SHOP_SET_IDLE_HINT: Phrase = Phrase::new(
+    "Collect 3 matching set tags to trigger a 3D transformation.",
+    "凑齐 3 件同系套装即可触发 3D 变身。",
+);
+pub const SHOP_BUILD_OK_LINK: Phrase = Phrase::new("Tune 6-Ring ->", "整理 6环 ->");
+pub const SHOP_HINT_OFFER_KB: Phrase = Phrase::new(
+    "Arrows Browse · 1-4/Space Buy · L Lock · R Reroll · Tab Loadout",
+    "方向键浏览 · 1-4/Space 买 · L 锁 · R 刷 · Tab 构型",
+);
+pub const SHOP_HINT_OFFER_PAD: Phrase = Phrase::new(
+    "D-Pad Browse · A Buy · Y Lock · X Reroll · RB Loadout",
+    "方向键浏览 · A 买/挂账 · Y 锁 · X 刷 · RB 构型",
+);
+pub const SHOP_HINT_RING_KB: Phrase = Phrase::new(
+    "←/→ Slot · Q/E Shift · Space Swap · R Cast · L Sell · Tab Market",
+    "←/→ 选槽 · Q/E 移位 · Space 换 · R 硬合 · L 售 · Tab 货架",
+);
+pub const SHOP_HINT_RING_PAD: Phrase = Phrase::new(
+    "D-Pad Slot · LB/RB Shift · A Swap · X Cast · Y Sell · B Market",
+    "方向键选槽 · LB/RB 移 · A 换 · X 硬合 · Y 售 · B 货架",
+);
+pub const SHOP_HINT_ITEM_KB: Phrase = Phrase::new(
+    "Arrows Grid · Q/E Page · R Melt · L Sell · Tab Market",
+    "方向键选道具 · Q/E 翻页 · R 拆解 · L 出售 · Tab 货架",
+);
+pub const SHOP_HINT_ITEM_PAD: Phrase = Phrase::new(
+    "D-Pad Grid · LT/RT Page · X Melt · Y Sell · B Market",
+    "方向键道具 · LT/RT 翻页 · X 拆解 · Y 售 · B 货架",
+);
+pub const SHOP_HINT_WB_KB: Phrase = Phrase::new(
+    "←/→ Service · Space Execute · R Reroll · Tab Loadout",
+    "←/→ 选工坊服务 · Space 执行 · R 刷新 · Tab 构型",
+);
+pub const SHOP_HINT_WB_PAD: Phrase = Phrase::new(
+    "D-Pad Service · A Execute · X Reroll · RB Loadout",
+    "方向键工坊 · A 执行 · X 刷新 · RB 构型",
 );

@@ -786,7 +786,7 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
         let _ = g
             .sim
             .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 2);
-        for _ in 0..10 {
+        for _ in 0..16 {
             g.sim.items.push(p0nic::sim::ItemInst {
                 def: ItemId::LifeStone,
                 tier: 1,
@@ -849,10 +849,13 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
     assert_eq!(game.selected_ring_slot(), Some(0));
     assert_eq!(game.ring_slots()[0].kind, slot0_kind);
 
-    // 3. Gamepad Shop navigation reaches Offers (Force Ship on A!), 6-Ring (LB/RB move!),
-    // Owned Items, Workbench, and Route Forks without dead ends!
+    // 3. Gamepad Two-Tab Shop navigation:
+    // - Tab 0 (Market): Offers (A Force Ship!) -> Workbench (all 3 inspectable!) -> Route Forks (A selects!).
+    // - RB / View switches cleanly to Tab 1 (Loadout): 6-Ring (LB/RB shifts!) -> 2x6 Owned Items Grid
+    //   (2D Down Row1->Row2 & Right/Left auto-paging across 12-tile pages!) -> B returns cleanly to Market!
     game.update(|g| {
         g.set_input_mode(InputMode::Gamepad);
+        p0nic::ui::shop::set_shop_tab(0);
         g.focus_index = 0;
         let debt_0 = g.sim.debt.pct;
         // Offer 0 costs 99 (> materials), so Gamepad Confirm (A) smart-buys with Tech Debt!
@@ -860,24 +863,64 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
         assert!(g.sim.offers[0].sold, "Gamepad A should Force Ship offer 0");
         assert!(g.sim.debt.pct > debt_0);
 
-        // Down from Offer 0 -> 6-Ring slot 0 (focus_index == 10); RB moves it clockwise to slot 1!
+        // Tab 0 Down: Offers (0) -> Workbench (34..=36, all 3 reachable via Left/Right!) -> Route Forks (40..=42)!
         assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_BOX);
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_DEBT);
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_MERGE);
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Left)));
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Left)));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_BOX);
+
+        // Mouse hover latch clears automatically the instant keyboard/gamepad Nav fires!
+        p0nic::ui::shop::set_shop_hover(Some(p0nic::ui::shop::SHOP_FOCUS_MERGE));
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+        assert_eq!(p0nic::ui::shop::shop_hover().get(), None);
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_FORK_BASE);
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
+        assert!(g.dispatch_action(UiAction::Confirm));
+        assert_eq!(
+            g.selected_fork, 1,
+            "Gamepad must select Classic Route Forks on Market tab"
+        );
+
+        // RB (TabNext) on Market switches cleanly to Loadout tab focused on 6-Ring slot #1!
+        assert!(g.dispatch_action(UiAction::TabNext));
+        assert_eq!(p0nic::ui::shop::shop_tab(), 1);
         assert_eq!(g.focus_index, p0nic::ui::circuit::RING_FOCUS_BASE);
         let before = g.ring_slots[0].kind;
         assert!(g.dispatch_action(UiAction::TabNext));
         assert_eq!(g.focus_index, p0nic::ui::circuit::RING_FOCUS_BASE + 1);
         assert_eq!(g.ring_slots[1].kind, before);
 
-        // Down -> Owned Items -> Down -> Route Forks -> Confirm selects fork 1!
+        // Down from 6-Ring slot #2 drops into matching col 1 of 2x6 Owned Items Row 1 -> Down drops into Row 2 (+6)!
         assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
-        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE);
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE + 1);
         assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
-        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_FORK_BASE);
-        assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
-        assert!(g.dispatch_action(UiAction::Confirm));
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE + 7);
+        // Step Right from slot 7 across remaining 4 tiles into page 1 automatically (>12 items)!
+        assert_eq!(g.item_page, 0);
+        for _ in 0..5 {
+            assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
+        }
         assert_eq!(
-            g.selected_fork, 1,
-            "Gamepad must select Classic Route Forks"
+            g.item_page, 1,
+            "Right on last visible tile of 2x6 grid must auto-page to page 1"
+        );
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE);
+        // Step Left at page 1 slot 0 turns back to page 0 slot 11!
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Left)));
+        assert_eq!(g.item_page, 0);
+        assert_eq!(g.focus_index, p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE + 11);
+
+        // Gamepad B (Back) on Loadout pops cleanly back to Market tab without pausing!
+        assert!(g.dispatch_action(UiAction::Back));
+        assert_eq!(p0nic::ui::shop::shop_tab(), 0);
+        assert!(
+            !g.paused,
+            "B on Loadout tab returns to Market without pausing"
         );
     });
 

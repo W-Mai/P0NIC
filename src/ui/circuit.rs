@@ -25,6 +25,7 @@ use crate::model::{Game, GameHandle, RingSlotKind, RingSlotView};
 use crate::sim::synergy::{AstFlags, RING_SYNERGY_EVENT_LOOP_BIT};
 use crate::theme;
 use crate::ui::live::{Glint, Pulse};
+use crate::ui::shop::{ShopHoverTarget, shop_hover};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, LABEL, SECTION_LABEL, TechIcon, is_compact, line_box,
@@ -34,11 +35,32 @@ use crate::ui::widgets::{
 /// Base `Game::focus_index` for the 6-Ring slots (`10..=15`) in Shop & Pause.
 pub const RING_FOCUS_BASE: u8 = 10;
 
-fn ring_slot_tech_icon(game: &Game, slot: usize) -> Option<usize> {
+pub fn ring_slot_tech_icon(game: &Game, slot: usize) -> Option<usize> {
     match game.ring_slots.get(slot)?.kind {
         RingSlotKind::Middleware(id) => Some(crate::materials::middleware_icon_index(id)),
         _ => None,
     }
+}
+
+/// Active 6-Ring slot currently inspected by mouse hover (in Shop), pinned click,
+/// or keyboard/gamepad focus — drives live linked-partner highlighting & inspector.
+pub fn inspected_ring_slot(game: &GameHandle) -> Option<usize> {
+    if game.hud().phase == crate::sim::Phase::Shop
+        && let Some(h) = shop_hover().get()
+    {
+        return (RING_FOCUS_BASE..RING_FOCUS_BASE + 6)
+            .contains(&h)
+            .then(|| usize::from(h - RING_FOCUS_BASE));
+    }
+    let f = game.focus_index();
+    if game.input_mode() != InputMode::Touch && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&f)
+    {
+        return Some(usize::from(f - RING_FOCUS_BASE));
+    }
+    if let Some(sel) = game.selected_ring_slot() {
+        return Some(usize::from(sel));
+    }
+    None
 }
 
 fn selected_ring_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
@@ -81,8 +103,24 @@ fn has_active_ring_synergies(game: &GameHandle) -> bool {
             .any(|&(bit, _, _)| (hud.ring_active_flags & bit) != 0)
 }
 
-const SLOT_H_WIDE: i32 = 60;
+const SLOT_H_WIDE: i32 = 54;
+const SLOT_H_STUDIO: i32 = 104;
 const SLOT_H_COMPACT: i32 = 24;
+
+pub fn occupied_ring_count(game: &GameHandle) -> usize {
+    let _ = game.revision();
+    game.ring_slots()
+        .iter()
+        .filter(|s| slot_occupied(**s))
+        .count()
+}
+
+pub fn unlinked_middleware_count(game: &GameHandle) -> usize {
+    let _ = game.revision();
+    (0..6)
+        .filter(|&slot| slot_is_unlinked_middleware(game, slot))
+        .count()
+}
 
 pub fn ring_slot_phrase(slot: RingSlotView) -> Phrase {
     match slot.kind {
@@ -100,7 +138,7 @@ pub fn ring_slot_accent(slot: RingSlotView) -> ColorToken {
     }
 }
 
-fn slot_occupied(slot: RingSlotView) -> bool {
+pub fn slot_occupied(slot: RingSlotView) -> bool {
     slot.kind != RingSlotKind::Empty
 }
 
@@ -117,13 +155,13 @@ fn slot_is_unlinked_middleware(game: &GameHandle, slot: usize) -> bool {
 }
 
 /// True when `slot` is an active live signal partner (either upstream middleware
-/// buffing the selected weapon, OR downstream target weapon of the selected middleware).
+/// buffing the hovered/selected weapon, OR downstream target weapon of the
+/// hovered/selected middleware).
 fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
     let _ = game.revision();
-    let Some(sel) = game.selected_ring_slot() else {
+    let Some(sel) = inspected_ring_slot(game) else {
         return false;
     };
-    let sel = usize::from(sel);
     if sel == slot || sel >= 6 {
         return false;
     }
@@ -202,15 +240,12 @@ fn selected_slot_occupied(game: &GameHandle) -> bool {
     selected_slot(game).is_some_and(slot_occupied)
 }
 
-fn selected_can_sell(game: &GameHandle) -> bool {
-    if game.hud().phase != crate::sim::Phase::Shop {
-        return false;
-    }
-    let Some(sel) = game.selected_ring_slot() else {
-        return false;
-    };
-    let s = usize::from(sel);
-    if s >= 6 {
+pub fn ring_slot_occupied(game: &GameHandle, s: usize) -> bool {
+    game.ring_slots().get(s).copied().is_some_and(slot_occupied)
+}
+
+pub fn ring_slot_can_sell(game: &GameHandle, s: usize) -> bool {
+    if game.hud().phase != crate::sim::Phase::Shop || s >= 6 {
         return false;
     }
     match game.ring_slots()[s].kind {
@@ -220,33 +255,29 @@ fn selected_can_sell(game: &GameHandle) -> bool {
     }
 }
 
-fn selected_sell_label(game: &GameHandle) -> String {
+pub fn ring_slot_sell_label(game: &GameHandle, s: usize) -> String {
     let _ = game.revision();
-    let Some(sel) = game.selected_ring_slot() else {
+    if s >= 6 {
         return i18n::SELL.get().to_string();
-    };
-    let refund = game.read(|g| g.sim.ring_slot_sell_value(usize::from(sel)));
+    }
+    let refund = game.read(|g| g.sim.ring_slot_sell_value(s));
     format!("{} +{refund}", i18n::SELL.get())
 }
 
-fn selected_can_unsafe_cast(game: &GameHandle) -> bool {
+pub fn ring_slot_can_unsafe_cast(game: &GameHandle, s: usize) -> bool {
     let _ = game.revision();
-    if game.hud().phase != crate::sim::Phase::Shop || game.hud().debt_pct >= 100 {
+    if game.hud().phase != crate::sim::Phase::Shop || game.hud().debt_pct >= 100 || s >= 6 {
         return false;
     }
-    let Some(sel) = game.selected_ring_slot() else {
-        return false;
-    };
-    game.read(|g| g.sim.unsafe_cast_partner(usize::from(sel)).is_some())
+    game.read(|g| g.sim.unsafe_cast_partner(s).is_some())
 }
 
-fn selected_unsafe_cast_label(game: &GameHandle) -> String {
+pub fn ring_slot_unsafe_cast_label(game: &GameHandle, s: usize) -> String {
     let _ = game.revision();
     let lang = game.lang();
-    let Some(sel) = game.selected_ring_slot() else {
+    if s >= 6 {
         return i18n::UNSAFE_CAST_BTN.get().to_string();
-    };
-    let s = usize::from(sel);
+    }
     game.read(|g| {
         let Some((partner, _, tier)) = g.sim.unsafe_cast_partner(s) else {
             return i18n::UNSAFE_CAST_BTN.get().to_string();
@@ -260,16 +291,16 @@ fn selected_unsafe_cast_label(game: &GameHandle) -> String {
     })
 }
 
-fn selected_tag_phrase(game: &GameHandle) -> Phrase {
-    match selected_slot(game).map(|s| s.kind) {
+pub fn ring_slot_tag_phrase(game: &GameHandle, s: usize) -> Phrase {
+    match game.ring_slots().get(s).map(|v| v.kind) {
         Some(RingSlotKind::Middleware(id)) => i18n::phrase(id.def().tag.def().short),
         Some(RingSlotKind::Weapon(id)) => i18n::phrase(weapon_transform_tag(id).def().short),
         _ => i18n::EMPTY_SLOT,
     }
 }
 
-fn selected_scope_phrase(game: &GameHandle) -> Phrase {
-    match selected_slot(game).map(|s| s.kind) {
+pub fn ring_slot_scope_phrase(game: &GameHandle, s: usize) -> Phrase {
+    match game.ring_slots().get(s).map(|v| v.kind) {
         Some(RingSlotKind::Middleware(id)) => match id.def().scope {
             MiddlewareScope::Downstream => i18n::SCOPE_DOWNSTREAM,
             MiddlewareScope::BothNeighbors => i18n::SCOPE_BOTH,
@@ -278,19 +309,15 @@ fn selected_scope_phrase(game: &GameHandle) -> Phrase {
     }
 }
 
-fn selected_is_middleware(game: &GameHandle) -> bool {
+pub fn ring_slot_is_middleware(game: &GameHandle, s: usize) -> bool {
     matches!(
-        selected_slot(game).map(|s| s.kind),
+        game.ring_slots().get(s).map(|v| v.kind),
         Some(RingSlotKind::Middleware(_))
     )
 }
 
-fn selected_header_title(game: &GameHandle) -> String {
+pub fn ring_slot_header(game: &GameHandle, s: usize) -> String {
     let _ = game.revision();
-    let Some(sel) = game.selected_ring_slot() else {
-        return String::new();
-    };
-    let s = usize::from(sel);
     let Some(slot) = game.ring_slots().get(s).copied() else {
         return String::new();
     };
@@ -311,14 +338,9 @@ fn selected_header_title(game: &GameHandle) -> String {
     }
 }
 
-/// Core stat/description readout (Row 1 subtitle of the Circuit Inspector Deck).
-fn selected_core_stats(game: &GameHandle) -> String {
+pub fn ring_slot_core_stats(game: &GameHandle, s: usize) -> String {
     let _ = game.revision();
     let lang = game.lang();
-    let Some(sel) = game.selected_ring_slot() else {
-        return String::new();
-    };
-    let s = usize::from(sel);
     let Some(slot) = game.ring_slots().get(s).copied() else {
         return String::new();
     };
@@ -336,18 +358,8 @@ fn selected_core_stats(game: &GameHandle) -> String {
     }
 }
 
-/// Live signal-flow bus readout (Row 2 of the Circuit Inspector Deck):
-/// - Weapon: EXACT list of upstream Middlewares currently buffing it.
-/// - Middleware: EXACT target Weapon slot(s) currently receiving its rewrite + rule description.
-fn selected_signal_flow(game: &GameHandle) -> (String, ColorToken) {
+pub fn ring_slot_signal_flow(game: &GameHandle, s: usize) -> (String, ColorToken) {
     let _ = game.revision();
-    let Some(sel) = game.selected_ring_slot() else {
-        return (
-            i18n::RING_INSPECT_EMPTY.get().to_string(),
-            ColorToken::OnSurfaceVariant,
-        );
-    };
-    let s = usize::from(sel);
     let Some(slot) = game.ring_slots().get(s).copied() else {
         return (String::new(), ColorToken::OnSurfaceVariant);
     };
@@ -408,21 +420,109 @@ fn selected_signal_flow(game: &GameHandle) -> (String, ColorToken) {
             }
         }
         RingSlotKind::Empty => (
-            i18n::RING_INSPECT_EMPTY.get().to_string(),
+            i18n::SHOP_RING_EMPTY_DETAIL.get().to_string(),
             ColorToken::OnSurfaceVariant,
         ),
     })
 }
 
-/// Interactive 6-slot clockwise Cyber Execution Ring PCB deck inside Shop & Pause.
+fn selected_can_sell(game: &GameHandle) -> bool {
+    game.selected_ring_slot()
+        .is_some_and(|sel| ring_slot_can_sell(game, usize::from(sel)))
+}
+
+fn selected_sell_label(game: &GameHandle) -> String {
+    game.selected_ring_slot().map_or_else(
+        || i18n::SELL.get().to_string(),
+        |sel| ring_slot_sell_label(game, usize::from(sel)),
+    )
+}
+
+fn selected_can_unsafe_cast(game: &GameHandle) -> bool {
+    game.selected_ring_slot()
+        .is_some_and(|sel| ring_slot_can_unsafe_cast(game, usize::from(sel)))
+}
+
+fn selected_unsafe_cast_label(game: &GameHandle) -> String {
+    game.selected_ring_slot().map_or_else(
+        || i18n::UNSAFE_CAST_BTN.get().to_string(),
+        |sel| ring_slot_unsafe_cast_label(game, usize::from(sel)),
+    )
+}
+
+fn selected_tag_phrase(game: &GameHandle) -> Phrase {
+    game.selected_ring_slot().map_or(i18n::EMPTY_SLOT, |sel| {
+        ring_slot_tag_phrase(game, usize::from(sel))
+    })
+}
+
+fn selected_scope_phrase(game: &GameHandle) -> Phrase {
+    game.selected_ring_slot()
+        .map_or(i18n::MIDDLEWARE_TAG, |sel| {
+            ring_slot_scope_phrase(game, usize::from(sel))
+        })
+}
+
+fn selected_is_middleware(game: &GameHandle) -> bool {
+    game.selected_ring_slot()
+        .is_some_and(|sel| ring_slot_is_middleware(game, usize::from(sel)))
+}
+
+fn selected_header_title(game: &GameHandle) -> String {
+    game.selected_ring_slot()
+        .map_or_else(String::new, |sel| ring_slot_header(game, usize::from(sel)))
+}
+
+fn selected_core_stats(game: &GameHandle) -> String {
+    game.selected_ring_slot().map_or_else(String::new, |sel| {
+        ring_slot_core_stats(game, usize::from(sel))
+    })
+}
+
+fn selected_signal_flow(game: &GameHandle) -> (String, ColorToken) {
+    game.selected_ring_slot().map_or_else(
+        || {
+            (
+                i18n::RING_INSPECT_EMPTY.get().to_string(),
+                ColorToken::OnSurfaceVariant,
+            )
+        },
+        |sel| ring_slot_signal_flow(game, usize::from(sel)),
+    )
+}
+
+/// Interactive 6-slot clockwise Cyber Execution Ring PCB deck with inline fixed-height
+/// inspector (used inside Pause screen and compact mobile tab).
 #[compose]
 pub fn execution_ring_strip(game: model!(Game)) -> Entity {
     ui! {
+        execution_ring_board (game.clone(), true, false)
+    }
+}
+
+/// Spacious studio-sized 6-slot Cyber Execution Ring PCB deck (`196px` tall, `104px`
+/// hardware modules) WITHOUT the inline inspector (used inside Shop's dedicated
+/// Loadout tab where the Unified Fixed Inspector Dock handles all targets).
+#[compose]
+pub fn execution_ring_deck(game: model!(Game)) -> Entity {
+    ui! {
+        execution_ring_board (game.clone(), false, true)
+    }
+}
+
+#[compose]
+fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio: bool) -> Entity {
+    let pad_v = if studio { 10 } else { 6 };
+    let r_gap = if studio { 8 } else { 5 };
+    let return_h = if studio { 64 } else { 38 };
+    ui! {
         Column (
             width: Dimension::FULL,
-            padding: (Dimension::px(10), Dimension::px(8)),
-            row_gap: 6,
-            column_gap: 6,
+            height: if studio { Dimension::px(196) } else { Dimension::Auto },
+            padding: (Dimension::px(12), Dimension::px(pad_v)),
+            row_gap: r_gap,
+            column_gap: r_gap,
+            justify: if studio { JustifyContent::SpaceBetween } else { JustifyContent::FlexStart },
             align: AlignItems::Stretch,
             border_width: 1,
             border_color: ${
@@ -558,13 +658,13 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                 align: AlignItems::Center
             ) {
                 walk ${ 0..6usize } with slot by slot {
-                    ring_node_wide (game.clone(), slot)
+                    ring_node_wide (game.clone(), slot, studio)
                 }
                 // Explicit glowing clockwise return bus (`-> #1`) hardware cap.
                 View (
                     shrink: 0,
-                    height: Dimension::px(38),
-                    padding: Padding::hv_px(7, 0),
+                    height: Dimension::px(return_h),
+                    padding: Padding::hv_px(8, 0),
                     border_width: 1,
                     border_color: ${
                         if game.hud().ring_closed_loop || ring_wraps_active(&game) {
@@ -623,11 +723,10 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                 }
             }
 
-            // Live compiled AST synergy pills.
+            // Fixed-height live compiled AST synergy strip (never vanishes/jumps layout).
             Row (
-                visible: ${ has_active_ring_synergies(&game) },
                 width: Dimension::FULL,
-                wrap: FlexWrap::Wrap,
+                height: Dimension::px(20),
                 gap: theme::GAP_XS,
                 align: AlignItems::Center
             ) [IgnoreHitTest] {
@@ -636,6 +735,13 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurfaceVariant,
                     text: ${ i18n::RING_ACTIVE_COMBOS }
+                )
+                Text (
+                    visible: ${ !has_active_ring_synergies(&game) },
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::SHOP_SYNERGY_IDLE }
                 )
                 Row (
                     visible: ${ game.hud().oom_disaster_resonance },
@@ -668,21 +774,33 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                 }
             }
 
-            // Structured 2-Row Circuit Inspector Deck (shown when an occupied slot is selected).
+            // Structured 2-Row Circuit Inspector Deck (fixed height in Pause; hidden in Shop
+            // where Shop's Unified Fixed Inspector Dock takes over).
             Column (
-                visible: ${ selected_slot_occupied(&game) },
+                visible: ${ show_inline_inspector },
                 width: Dimension::FULL,
+                height: Dimension::px(58),
                 padding: (Dimension::px(10), Dimension::px(6)),
-                row_gap: 5,
-                column_gap: 5,
+                row_gap: 4,
+                column_gap: 4,
+                justify: JustifyContent::Center,
                 align: AlignItems::Stretch,
                 border_width: 1,
                 border_color: theme::EDGE
             ) [
                 Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
             ] {
-                // Row 1: Identity + Core Stats + Tactile 26px Action Bar.
+                Text (
+                    visible: ${ !selected_slot_occupied(&game) },
+                    width: Dimension::FULL,
+                    style: CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurfaceVariant,
+                    text: ${ i18n::RING_INSPECT_EMPTY }
+                )
+                // Row 1: Identity + Core Stats + Tactile 24px Action Bar (when slot occupied).
                 Row (
+                    visible: ${ selected_slot_occupied(&game) },
                     width: Dimension::FULL,
                     gap: theme::GAP_SM,
                     align: AlignItems::Center,
@@ -861,6 +979,7 @@ pub fn execution_ring_strip(game: model!(Game)) -> Entity {
                 }
                 // Row 2: Dedicated Live Signal Flow Bus Line (upstream inputs / downstream targets).
                 Text (
+                    visible: ${ selected_slot_occupied(&game) },
                     width: Dimension::FULL,
                     style: CAPTION_START,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -906,7 +1025,7 @@ fn synergy_combo_pill(game: model!(Game), bit: u32, label: Phrase, accent: Color
 }
 
 #[compose]
-fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
+pub fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
     let idx = tag as usize;
     let bit = tag.bit();
     let short = i18n::phrase(tag.def().short);
@@ -1028,17 +1147,26 @@ fn circuit_bus_connector(game: model!(Game), slot: usize) -> Entity {
 }
 
 #[compose]
-fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
+fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
     let focus_slot = RING_FOCUS_BASE + slot as u8;
+    let slot_h = if studio { SLOT_H_STUDIO } else { SLOT_H_WIDE };
+    let shift_w = if studio { 20 } else { 16 };
+    let name_size = if studio {
+        theme::TEXT_BODY
+    } else {
+        theme::TEXT_CAPTION
+    };
+    let icon_px = if studio { 18 } else { 14 };
     ui! {
         Row (grow: 1, min_width: 0, gap: 0, align: AlignItems::Center) {
             Row (
                 grow: 1,
                 min_width: 0,
-                height: Dimension::px(SLOT_H_WIDE),
+                height: Dimension::px(slot_h),
                 align: AlignItems::Stretch,
                 border_width: ${
                     if game.selected_ring_slot() == Some(slot as u8)
+                        || inspected_ring_slot(&game) == Some(slot)
                         || slot_linked_to_selected(&game, slot)
                     {
                         2
@@ -1049,6 +1177,8 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                 border_color: ${
                     if game.selected_ring_slot() == Some(slot as u8) {
                         theme::COIN
+                    } else if inspected_ring_slot(&game) == Some(slot) {
+                        ColorToken::Primary
                     } else if slot_linked_to_selected(&game, slot) {
                         theme::METER_SHIELD
                     } else if slot_is_unlinked_middleware(&game, slot) {
@@ -1060,6 +1190,7 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                     }
                 }
             ) [
+                ShopHoverTarget { focus: focus_slot },
                 Surface { skin: Skin::Slot, accent: ColorToken::Primary },
                 InteractionFeedback,
             ] {
@@ -1073,6 +1204,8 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                     bg_color: ${
                         if game.selected_ring_slot() == Some(slot as u8) {
                             theme::COIN
+                        } else if inspected_ring_slot(&game) == Some(slot) {
+                            ColorToken::Primary
                         } else if slot_linked_to_selected(&game, slot) {
                             theme::METER_SHIELD
                         } else if slot_is_unlinked_middleware(&game, slot) {
@@ -1083,7 +1216,7 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                     }
                 ) [IgnoreHitTest]
 
-                // Focus / selected / linked-partner ambient pulse halo.
+                // Focus / selected / hovered ambient pulse halo.
                 View (
                     position: Position::Absolute,
                     top: 0,
@@ -1092,6 +1225,7 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                     height: Dimension::FULL,
                     visible: ${
                         game.selected_ring_slot() == Some(slot as u8)
+                            || inspected_ring_slot(&game) == Some(slot)
                             || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
                     }
                 ) [
@@ -1116,7 +1250,7 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                         game.selected_ring_slot() == Some(slot as u8)
                             && slot_occupied(game.ring_slots()[slot])
                     },
-                    width: Dimension::px(16),
+                    width: Dimension::px(shift_w),
                     height: Dimension::FULL,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
@@ -1139,10 +1273,10 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                     min_width: 0,
                     height: Dimension::FULL,
                     padding: Padding {
-                        top: Dimension::px(5),
-                        right: Dimension::px(4),
-                        bottom: Dimension::px(3),
-                        left: Dimension::px(4),
+                        top: Dimension::px(if studio { 8 } else { 5 }),
+                        right: Dimension::px(if studio { 6 } else { 4 }),
+                        bottom: Dimension::px(if studio { 7 } else { 3 }),
+                        left: Dimension::px(if studio { 6 } else { 4 }),
                     },
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
@@ -1167,12 +1301,12 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                         )
                         Row (
                             visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
-                            gap: 2,
+                            gap: 3,
                             align: AlignItems::Center
                         ) {
                             View (
-                                width: Dimension::px(14),
-                                height: Dimension::px(14),
+                                width: Dimension::px(icon_px),
+                                height: Dimension::px(icon_px),
                                 shrink: 0
                             ) [
                                 TechIcon {
@@ -1211,11 +1345,11 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                         }
                     }
 
-                    // Row 2: Crisp module name.
+                    // Row 2: Crisp module name (16px TEXT_BODY in spacious Loadout Studio!).
                     Text (
                         style: CARD_NAME,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        font_size: name_size,
+                        height: Dimension::px(line_box(name_size)),
                         text_color: ${
                             if slot_occupied(game.ring_slots()[slot]) {
                                 ColorToken::OnSurface
@@ -1226,14 +1360,39 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                         text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
                     )
 
-                    // Row 3: At-a-glance live telemetry (`+3 增幅`, `分裂 x2`, `移至武器旁`, `点此移入`).
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ slot_telemetry_line(&game, slot).1 },
-                        text: ${ slot_telemetry_line(&game, slot).0 },
-                        capacity: 28
-                    )
+                    // Row 3: Set badge + At-a-glance live telemetry (`+3 增幅`, `分裂 x2`, `移至武器旁`).
+                    Row (
+                        gap: 4,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [IgnoreHitTest] {
+                        View (
+                            visible: ${ studio && slot_occupied(game.ring_slots()[slot]) },
+                            height: Dimension::px(18),
+                            padding: Padding::hv_px(5, 0),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            shrink: 0
+                        ) [
+                            Surface { skin: Skin::Badge, accent: theme::COIN },
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ ring_slot_tag_phrase(&game, slot) },
+                                shrink: 0
+                            )
+                        }
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${ slot_telemetry_line(&game, slot).1 },
+                            text: ${ slot_telemetry_line(&game, slot).0 },
+                            capacity: 28
+                        )
+                    }
                 }
 
                 // Inline Right quick-shift tab (`>`) right on the selected occupied module!
@@ -1242,7 +1401,7 @@ fn ring_node_wide(game: model!(Game), slot: usize) -> Entity {
                         game.selected_ring_slot() == Some(slot as u8)
                             && slot_occupied(game.ring_slots()[slot])
                     },
-                    width: Dimension::px(16),
+                    width: Dimension::px(shift_w),
                     height: Dimension::FULL,
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,

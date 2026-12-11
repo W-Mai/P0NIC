@@ -1614,6 +1614,133 @@ fn main() {
                 app.tick();
             }
         }
+        "shop_v2_idle" | "shop_v2_hover_ring" | "shop_v2_hover_wb" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.wave = 3;
+                g.sim.phase = Phase::Shop;
+                g.sim.player.materials = 500;
+                g.sim.debt.pct = 42;
+                g.sim.weapons.clear();
+                g.sim.offers.clear();
+                for (w, t) in [
+                    (p0nic::data::WeaponId::ShortClub, 2),
+                    (p0nic::data::WeaponId::Missile, 2),
+                    (p0nic::data::WeaponId::Shock, 1),
+                ] {
+                    g.sim.offers.push(sim::Offer {
+                        kind: sim::OfferKind::Weapon(w, t),
+                        price: 0,
+                        locked: false,
+                        sold: false,
+                    });
+                }
+                g.sim.buy(0);
+                g.sim.buy(1);
+                g.sim.buy(2);
+                g.sim.player.materials = 185;
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::RecurseProxy, 3);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EventLoop, 2);
+                let _ = g
+                    .sim
+                    .grant_middleware(p0nic::data::MiddlewareId::EspressoPump, 2);
+                let items = [
+                    (p0nic::data::ItemId::LifeStone, 1),
+                    (p0nic::data::ItemId::MemLeak, 2),
+                    (p0nic::data::ItemId::Overclock, 2),
+                    (p0nic::data::ItemId::Slacking, 3),
+                    (p0nic::data::ItemId::SpeedRing, 1),
+                    (p0nic::data::ItemId::DamageRing, 2),
+                    (p0nic::data::ItemId::StackOverflow, 3),
+                    (p0nic::data::ItemId::PiePromise, 2),
+                    (p0nic::data::ItemId::CritRing, 1),
+                    (p0nic::data::ItemId::Breakpoint, 4),
+                ];
+                for (id, t) in items {
+                    g.sim.items.push(sim::ItemInst { def: id, tier: t });
+                }
+                g.sim.compile_ring();
+                g.sim.offers.clear();
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Weapon(p0nic::data::WeaponId::ShortClub, 2),
+                    price: 55,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Middleware(p0nic::data::MiddlewareId::HomingRouter, 3),
+                    price: 108,
+                    locked: true,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Item(p0nic::data::ItemId::UndoCtrlZ, 2),
+                    price: 42,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::ActiveArtifact(
+                        p0nic::data::ActiveArtifactId::GitRevertHourglass,
+                    ),
+                    price: 260,
+                    locked: false,
+                    sold: false,
+                });
+                g.focus_index = 5;
+                g.selected_ring_slot = None;
+                g.selected_item_index = None;
+            });
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            match scene.as_str() {
+                "shop_v2_hover_ring" => {
+                    p0nic::ui::shop::set_shop_tab(1);
+                    p0nic::ui::shop::set_shop_hover(Some(p0nic::ui::circuit::RING_FOCUS_BASE + 3));
+                    game.bump_ui_revision();
+                }
+                "shop_v2_hover_wb" => {
+                    p0nic::ui::shop::set_shop_tab(0);
+                    p0nic::ui::shop::set_shop_hover(Some(p0nic::ui::shop::SHOP_FOCUS_MERGE));
+                    game.bump_ui_revision();
+                }
+                _ => {
+                    p0nic::ui::shop::set_shop_tab(0);
+                    p0nic::ui::shop::clear_shop_hover();
+                }
+            }
+            for _ in 0..8 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "shop_v2_empty_items" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.sim.wave = 1;
+                g.sim.phase = Phase::Shop;
+                g.sim.player.materials = 45;
+                g.sim.debt.pct = 0;
+                g.sim.items.clear();
+                g.sim.compile_ring();
+                g.focus_index = 5;
+                g.selected_ring_slot = None;
+                g.selected_item_index = None;
+            });
+            p0nic::ui::shop::clear_shop_hover();
+            for _ in 0..10 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "shop_ring_inspect" => {
             game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);
@@ -1697,6 +1824,7 @@ fn main() {
                 mock::advance_ms(16);
                 app.tick();
             }
+            game.switch_shop_tab(1);
             game.tap_ring_slot(0);
             for _ in 0..10 {
                 mock::advance_ms(16);
@@ -1757,6 +1885,7 @@ fn main() {
                 mock::advance_ms(16);
                 app.tick();
             }
+            game.switch_shop_tab(1);
             game.select_owned_item(1);
             game.update(|g| {
                 g.focus_index = p0nic::ui::shop::SHOP_FOCUS_ITEM_BASE + 1;
