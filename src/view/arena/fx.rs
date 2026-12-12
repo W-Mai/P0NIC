@@ -621,12 +621,11 @@ impl Fx {
 
     /// Smooth the follow camera toward the player, clamped to the active world bounds.
     pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2], dt_ms: u32) {
+        let dx = target[0] - self.prev_player[0];
+        let dz = target[2] - self.prev_player[1];
+        let teleported = dx.abs() + dz.abs() > Fixed::from_int(160);
         if self.cam_ready && dt_ms > 0 && dt_ms <= 200 {
-            let dx = target[0] - self.prev_player[0];
-            let dz = target[2] - self.prev_player[1];
-            let manhattan = dx.abs() + dz.abs();
-            // Skip floor teleports or spawn snaps (`> 160` world units in one tick).
-            if manhattan <= Fixed::from_int(160) {
+            if !teleported {
                 let dt_s = Fixed::from_ratio(dt_ms as i32, 1000).max(Fixed::from_ratio(1, 240));
                 let vx = dx / dt_s;
                 let vz = dz / dt_s;
@@ -700,11 +699,18 @@ impl Fx {
             _ => target,
         };
         let goal = super::camera::clamp_center(target, half, bounds);
-        if !self.cam_ready {
+        if !self.cam_ready || teleported {
             self.cam = goal;
             self.cam_ready = true;
             return;
         }
+        if self.cine_focus.is_none() && self.cine_pitch_blend.is_zero() {
+            self.cam = self
+                .rig
+                .follow_center(self.cam, goal, self.view_rect, dt_ms);
+            return;
+        }
+        // Cinematic subjects can intentionally leave the player's follow band.
         let t = (Fixed::from_ratio(dt_ms.min(1000) as i32, 1000) * 8).min(Fixed::ONE);
         for axis in 0..3 {
             self.cam[axis] += (goal[axis] - self.cam[axis]) * t;
@@ -1403,6 +1409,8 @@ impl Fx {
                 );
             }
             SimEvent::FloorEntered { .. } => {
+                // Two floors can have nearby spawn coordinates but no shared path.
+                self.cam_ready = false;
                 // Wipe transient ground scars when ascending to a new Tower floor.
                 self.decals = [DECAL; DECALS];
                 self.decal_head = 0;

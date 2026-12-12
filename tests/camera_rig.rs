@@ -338,3 +338,49 @@ fn third_person_steering_is_camera_relative() {
         "and does not drift sideways: {y0} -> {y1}"
     );
 }
+
+#[test]
+fn touch_camera_keeps_corners_and_third_person_clear_of_thumb_controls() {
+    use p0nic::input::InputMode;
+    let _clock = mock::install();
+    for (w, h) in [(640, 294), (360, 784)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_mode(p0nic::sim::RunMode::Classic);
+        game.start_run();
+        game.set_input_mode(InputMode::Touch);
+        let player_point = || {
+            game.read(|g| {
+                let view = g.fx.view_rect;
+                let torso = [g.sim.player.x, Fixed::from_int(12), g.sim.player.y];
+                let p = project(g.fx.camera(), view, torso).unwrap();
+                (p.x / view.w, p.y / view.h)
+            })
+        };
+        for (x, y) in [(20, 20), (1580, 980), (800, 500)] {
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.player.x = Fixed::from_int(x);
+                g.sim.player.y = Fixed::from_int(y);
+            });
+            mock::advance_ms(16);
+            app.tick();
+            let (x, y) = player_point();
+            for axis in [x, y] {
+                assert!(
+                    (axis - Fixed::HALF).abs() < Fixed::from_ratio(15, 100),
+                    "{w}x{h}: {x}, {y}"
+                );
+            }
+        }
+        game.toggle_camera();
+        for _ in 0..80 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        let (x, y) = player_point();
+        assert!((x - Fixed::HALF).abs() < Fixed::from_ratio(3, 100));
+        assert!((y - Fixed::HALF).abs() < Fixed::from_ratio(6, 100));
+    }
+}

@@ -1195,7 +1195,9 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
 fn hud_bottom(game: model!(Game)) -> Entity {
     ui! {
         Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::FlexEnd, shrink: 0) {
+            touch_context_dock (game.clone())
             Row (
+                visible: ${ !context_docked(&game) },
                 column_gap: @width { pick(width, theme::GAP_XS, 0) },
                 align: AlignItems::Center,
                 shrink: 0
@@ -1236,7 +1238,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     }
                 }
             }
-            View (grow: 1) [IgnoreHitTest]
+            View (visible: ${ !context_docked(&game) }, grow: 1) [IgnoreHitTest]
             // Right-aligned 2-row tactical dock matching the 6-Ring height (~54px).
             Column (
                 row_gap: 4,
@@ -2743,6 +2745,64 @@ fn context_has_tertiary(prompt: ContextPrompt) -> bool {
     )
 }
 
+/// The bottom 52 logical pixels are outside both combat gesture zones.
+/// Keep interaction targets there, below the skill buttons, on touch phones.
+fn context_docked(game: &crate::model::GameHandle) -> bool {
+    game.input_mode() == InputMode::Touch
+        && game.hud().phase == Phase::Arena
+        && game.hud().context_prompt != ContextPrompt::None
+        && is_compact(game.read(|g| g.input.viewport[0]))
+}
+
+fn dock_title(game: &crate::model::GameHandle) -> String {
+    let prompt = game.hud().context_prompt;
+    let mut title = context_title(prompt).get().to_owned();
+    let tier = context_pedestal_tier(prompt);
+    if tier > 0 {
+        title.push_str(&format!(" T{tier}"));
+    }
+    if let Some(scope) = context_middleware_scope(prompt) {
+        title.push_str(&format!(" · {}", scope.get()));
+    }
+    let (badge, _) = context_pedestal_synergy_badge(game);
+    if !badge.is_empty() {
+        title.push_str(&format!(" · {badge}"));
+    }
+    title
+}
+
+// Three full lines fit the 42px inside the dock. Long descriptions can
+// scroll independently of the action buttons and camera toggle.
+const fn dock_paragraph() -> ParagraphStyle {
+    let mut style = ParagraphStyle::new().with_align(TextAlign::Start);
+    style.line_height = Some(Fixed::from_int(14));
+    style
+}
+
+#[compose]
+fn touch_context_dock(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ context_docked(&game) },
+            grow: 1, min_width: 0, height: Dimension::px(46),
+            padding: Padding::hv_px(4, 2), gap: 4, align: AlignItems::Center
+        ) [Surface { skin: Skin::Panel, accent: theme::COIN }] {
+            Scroll (grow: 1, min_width: 0, height: Dimension::FULL, clip_children: true) {
+                Column (width: Dimension::FULL, height: Dimension::Content, shrink: 0, align: AlignItems::Stretch) {
+                    Text (style: CAPTION_START, paragraph: dock_paragraph(),
+                        text_color: ${ context_accent(game.hud().context_prompt) },
+                        text: ${ dock_title(&game) }, capacity: 256)
+                    Text (style: CAPTION_START, paragraph: dock_paragraph(),
+                        visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
+                        text_color: ColorToken::OnSurface,
+                        text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) })
+                }
+            }
+            context_actions (game.clone(), true)
+        }
+    }
+}
+
 /// Non-overlapping centered hover interaction card shown above the bottom bar
 /// whenever the player approaches a 3D Pedestal, Vault Laser Gate, or Elevator.
 #[compose]
@@ -2750,7 +2810,8 @@ fn context_hover_card(game: model!(Game)) -> Entity {
     ui! {
         Row (
             visible: ${ game.hud().phase == Phase::Arena
-                && game.hud().context_prompt != ContextPrompt::None },
+                && game.hud().context_prompt != ContextPrompt::None
+                && !context_docked(&game) },
             // Use the gap between the two docks for the single shop action.
             // Above both docks it hides the player on short chase screens.
             translate_y: ${ if game.hud().context_prompt == ContextPrompt::ShopBench
@@ -2826,67 +2887,98 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     text_color: ColorToken::OnSurface,
                     text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
                 )
-                Row (
-                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
-                    gap: theme::GAP_SM,
-                    align: AlignItems::Center
-                ) {
-                    View (
-                        height: @width { pick(width, 22, 28) },
-                        padding: (Dimension::px(10), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { game.interact_primary(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::OnPrimary,
-                            text: ${ context_primary_label(game.hud().context_prompt, game.input_mode()) },
-                            capacity: 32
-                        )
-                    }
-                    View (
-                        visible: ${ context_has_secondary(game.hud().context_prompt) },
-                        height: @width { pick(width, 22, 28) },
-                        padding: (Dimension::px(10), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Error },
-                        InteractionFeedback,
-                    ] on Tap { game.interact_secondary(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ context_secondary_label(game.hud().context_prompt, game.input_mode()) },
-                            capacity: 32
-                        )
-                    }
-                    View (
-                        visible: ${ context_has_tertiary(game.hud().context_prompt) },
-                        height: @width { pick(width, 22, 28) },
-                        padding: (Dimension::px(10), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Success },
-                        InteractionFeedback,
-                    ] on Tap { game.interact_tertiary(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::Success,
-                            text: ${ adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), game.input_mode()) },
-                            capacity: 32
-                        )
-                    }
-                }
+                context_actions (game.clone(), false)
+            }
+        }
+    }
+}
+
+fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docked: bool) -> String {
+    if docked
+        && let ContextPrompt::GlitchRift {
+            can_nasdaq,
+            can_void_404,
+            ..
+        } = prompt
+    {
+        return match (index, can_nasdaq, can_void_404) {
+            (0, true, _) => Phrase::new("5F Nasdaq", "5F 纳斯达克"),
+            (0, false, true) | (1, _, true) => Phrase::new("404 Void", "404 虚空"),
+            _ => Phrase::new("B2 Prod", "B2 生产库"),
+        }
+        .get()
+        .to_owned();
+    }
+    match index {
+        0 => context_primary_label(prompt, mode),
+        1 => context_secondary_label(prompt, mode),
+        _ => adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), mode),
+    }
+}
+
+#[compose]
+fn context_actions(game: model!(Game), docked: bool) -> Entity {
+    let button_padding = Padding::hv_px(if docked { 5 } else { 10 }, 0);
+    ui! {
+        Row (
+            visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
+            shrink: 0, gap: if docked { 4 } else { theme::GAP_SM },
+            align: AlignItems::Center
+        ) {
+            View (
+                height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+                padding: button_padding,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                InteractionFeedback,
+            ] on Tap { game.interact_primary(); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnPrimary,
+                    text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 0, docked) },
+                    capacity: 32
+                )
+            }
+            View (
+                visible: ${ context_has_secondary(game.hud().context_prompt) },
+                height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+                padding: button_padding,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Error },
+                InteractionFeedback,
+            ] on Tap { game.interact_secondary(); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 1, docked) },
+                    capacity: 32
+                )
+            }
+            View (
+                visible: ${ context_has_tertiary(game.hud().context_prompt) },
+                height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+                padding: button_padding,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface { skin: Skin::Secondary, accent: ColorToken::Success },
+                InteractionFeedback,
+            ] on Tap { game.interact_tertiary(); } {
+                Text (
+                    style: LABEL,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Success,
+                    text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 2, docked) },
+                    capacity: 32
+                )
             }
         }
     }

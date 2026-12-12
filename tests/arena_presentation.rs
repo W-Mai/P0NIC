@@ -406,3 +406,63 @@ fn diag_painted_pixels_per_member() {
         println!("{line}");
     }
 }
+
+#[test]
+fn touch_interaction_stays_below_skills_and_is_tappable() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
+    use mirui::ui::widgets::Text;
+    use p0nic::data::ItemId;
+    use p0nic::input::InputMode;
+
+    let _clock = mock::install();
+    for (w, h) in [(548, 278), (360, 680)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        enter_arena(&game);
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(InputMode::Touch);
+            g.set_lang(p0nic::i18n::Lang::En);
+            g.sim.player.materials = 100;
+            g.sim.active.macro_slot = Some(p0nic::data::HotfixMacroId::HotfixShield);
+            let (x, y) = (g.sim.player.x, g.sim.player.y);
+            assert!(g.sim.spawn_pedestal(
+                sim::OfferKind::Item(ItemId::LifeStone, 1),
+                x + Fixed::from_int(40),
+                y,
+                52,
+                0,
+                false,
+                false
+            ));
+        });
+        tick(&mut app, 5);
+        let button = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find_map(|(e, t)| {
+                let rect = app.world.get::<ComputedRect>(e)?.0;
+                (rect.w > Fixed::ZERO && t.resolve(None) == "Buy (52)").then_some(rect)
+            })
+            .expect("buy price in the touch dock");
+        let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+        assert!(button.y >= Fixed::from(h) - Fixed::from_int(52));
+        assert!(button.x + button.w <= Fixed::from(w));
+        assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
+        let kind = PointerKind::Touch;
+        for event in [
+            InputEvent::PointerDown { kind, id: 0, x, y },
+            InputEvent::PointerUp { kind, id: 0, x, y },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            tick(&mut app, 1);
+        }
+        assert_eq!(game.read(|g| g.sim.player.materials), 48);
+        assert!(game.read(|g| g.sim.nearest_pedestal().is_none()));
+    }
+}

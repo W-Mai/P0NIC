@@ -29,6 +29,9 @@ const THIRD_DISTANCE: i64 = 260;
 const THIRD_LOOK_UP: i32 = 22;
 /// ... and this far ahead, so the player sits in the lower third of the frame.
 const THIRD_LOOK_AHEAD: i32 = 30;
+/// Keep the torso clear of the lower thumb controls without changing the lens.
+const TOUCH_LOOK_UP: i32 = 16;
+const TOUCH_LOOK_AHEAD: i32 = 10;
 /// Natural frequency (rad/s) and damping ratio of the camera springs. Under 1
 /// the spring overshoots a little, which is what makes the swing read as one.
 const SPRING_OMEGA: Fixed64 = Fixed64::from_bits(9 * 65_536);
@@ -140,6 +143,7 @@ fn wrap_degrees(value: Fixed64) -> Fixed64 {
 pub struct CameraRig {
     /// The view the springs are heading for.
     pub third_person: bool,
+    pub(super) touch: bool,
     blend: Spring,
     yaw: Spring,
     /// Heading the player steers in third person, in degrees.
@@ -166,6 +170,7 @@ impl CameraRig {
     pub fn new() -> Self {
         Self {
             third_person: false,
+            touch: false,
             blend: Spring::at(Fixed64::ZERO),
             yaw: Spring::at(Fixed64::ZERO),
             heading: Fixed64::ZERO,
@@ -296,6 +301,43 @@ impl CameraRig {
     pub fn yaw(&self) -> Fixed {
         self.yaw.value.to_fixed()
     }
+
+    /// A stationary inner disc, an eased follow band and a hard outer limit.
+    /// Measure the discs at the focus plane, independent of DPI and world
+    /// render quality. A circular window doesn't pan when only yaw changes.
+    pub(super) fn follow_center(
+        &self,
+        current: [Fixed; 3],
+        target: [Fixed; 3],
+        view: Rect,
+        dt_ms: u32,
+    ) -> [Fixed; 3] {
+        let (_, _, _, pixels) = placement(view);
+        let scale = lerp(ZOOM, THIRD_ZOOM, self.blend()) * self.zoom * viewport_fov_scale(view);
+        let span = f32::from(pixels[0].min(pixels[1])) / scale.to_f32().max(0.01);
+        // Fractions of the short side, and the time constant in milliseconds.
+        let (inner, outer, tau) = if self.touch {
+            (0.015, 0.070, 45.0)
+        } else {
+            (0.030, 0.125, 80.0)
+        };
+        let dx = (target[0] - current[0]).to_f32();
+        let dz = (target[2] - current[2]).to_f32();
+        let distance = (dx * dx + dz * dz).sqrt();
+        if distance <= span * inner {
+            return current;
+        }
+        // Ease only the excess. Clamp the remaining lag, even on a dash
+        // or a skipped frame. Never feed shake back into the follow centre.
+        let decay = (-(dt_ms as f32) / tau).exp();
+        let lag = (span * inner + (distance - span * inner) * decay).min(span * outer);
+        let ratio = lag / distance;
+        [
+            target[0] - Fixed::from_f32(dx * ratio),
+            target[1],
+            target[2] - Fixed::from_f32(dz * ratio),
+        ]
+    }
 }
 
 /// The top-down scene camera centred on a stage point (world x/y → stage x/z).
@@ -324,11 +366,16 @@ pub fn rig_camera(center: [Fixed; 3], rig: &CameraRig) -> Camera {
     let perspective = Fixed64::from(blend) / Fixed64::from_int(THIRD_DISTANCE);
     let focal_distance =
         (perspective > Fixed64::ZERO).then(|| (Fixed64::ONE / perspective).to_fixed());
-    let ahead = Fixed::from_int(THIRD_LOOK_AHEAD) * blend;
+    let (ahead, up) = if rig.touch {
+        (TOUCH_LOOK_AHEAD, TOUCH_LOOK_UP)
+    } else {
+        (THIRD_LOOK_AHEAD, THIRD_LOOK_UP)
+    };
+    let ahead = Fixed::from_int(ahead) * blend;
     Camera {
         center: [
             center[0] + Fixed::sin_deg(yaw) * ahead,
-            center[1] + Fixed::from_int(THIRD_LOOK_UP) * blend,
+            center[1] + Fixed::from_int(up) * blend,
             center[2] + Fixed::cos_deg(yaw) * ahead,
         ],
         yaw,
@@ -515,4 +562,65 @@ pub fn clamp_center(center: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2]) ->
         center[2].clamp(half[1], ah - half[1])
     };
     [cx, center[1], cz]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn touch_has_a_smaller_quiet_zone_and_limits_diagonal_dash_lag() {
+        let mut rig = CameraRig::new();
+        let origin = [Fixed::ZERO; 3];
+        let tiny = [Fixed::ONE, Fixed::ZERO, Fixed::ONE];
+        let step = [Fixed::from_int(8), Fixed::ZERO, Fixed::ZERO];
+        let dash = [Fixed::from_int(50), Fixed::ZERO, Fixed::from_int(50)];
+        for (w, h) in [(640, 294), (360, 784), (570, 227)] {
+            let view = Rect::new(
+                Fixed::ZERO,
+                Fixed::ZERO,
+                Fixed::from_int(w),
+                Fixed::from_int(h),
+            );
+            rig.touch = false;
+            assert_eq!(rig.follow_center(origin, step, view, 16), origin);
+            rig.touch = true;
+            assert_eq!(rig.follow_center(origin, tiny, view, 16), origin);
+            let moved = rig.follow_center(origin, step, view, 16);
+            assert!(moved[0] > Fixed::ZERO && moved[0] < step[0]);
+            let after = rig.follow_center(origin, dash, view, 8);
+            let mut cam = camera(after);
+            cam.scale = viewport_fov_scale(view);
+            let p = project(cam, view, dash).unwrap();
+            let dx = (p.x - view.w / 2).to_f32();
+            let dy = (p.y - view.h / 2).to_f32();
+            assert!(dx.hypot(dy) <= w.min(h) as f32 * 0.07 + 1.0);
+            let reversed = rig.follow_center(after, origin, view, 8);
+            assert!(reversed[0] < after[0] && reversed[0] > Fixed::ZERO);
+        }
+    }
+
+    #[test]
+    fn follow_eases_by_elapsed_time_without_overshooting_at_high_refresh() {
+        let mut rig = CameraRig::new();
+        rig.touch = true;
+        let view = Rect::new(
+            Fixed::ZERO,
+            Fixed::ZERO,
+            Fixed::from_int(640),
+            Fixed::from_int(294),
+        );
+        let goal = [Fixed::from_int(20), Fixed::ZERO, Fixed::ZERO];
+        let chase = |frames: u32| {
+            let mut center = [Fixed::ZERO; 3];
+            for i in 0..frames {
+                let dt = (i + 1) * 1000 / frames - i * 1000 / frames;
+                let next = rig.follow_center(center, goal, view, dt);
+                assert!(next[0] >= center[0] && next[0] < goal[0]);
+                center = next;
+            }
+            center[0]
+        };
+        assert!((chase(60) - chase(120)).abs() < Fixed::from_ratio(1, 10));
+    }
 }

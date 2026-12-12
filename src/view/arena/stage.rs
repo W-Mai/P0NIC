@@ -150,16 +150,23 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         }
         let player = &g.sim.player;
         let target = [fixed(player.x), Fixed::ZERO, fixed(player.y)];
-        // The top-down view is clamped to the arena; third-person follows out
-        // to the edge, and active boss cinematics relax the clamp so bosses
-        // spawned near the edge frame cleanly clear of the 12% letterbox bars.
+        // Match the on-screen controls, including touch on hybrid devices.
+        g.fx.rig.touch = g.input_mode == crate::input::InputMode::Touch;
+        // At the map edge a full half-view inset would push the hero under
+        // a thumb. Allow the apron into view and limit the edge bias to
+        // 1/8 of each axis, before follow lag and the cinematic adjustments.
+        let inset = if g.fx.rig.touch {
+            Fixed::from_ratio(1, 4)
+        } else {
+            Fixed::ONE
+        };
         let free = Fixed::ONE - g.fx.rig.blend().clamp(Fixed::ZERO, Fixed::ONE);
         let cine_relax = (Fixed::ONE
             - g.fx.cine_w.clamp(Fixed::ZERO, Fixed::ONE) * Fixed::from_ratio(45, 100))
             * (Fixed::ONE - g.fx.cine_pitch_blend.clamp(Fixed::ZERO, Fixed::ONE));
         let mut zoom_cam = camera::camera(target);
         zoom_cam.scale = g.fx.rig.zoom().max(Fixed::ONE) * camera::viewport_fov_scale(rect);
-        let half = visible_half(zoom_cam, rect);
+        let half = visible_half(zoom_cam, rect).map(|extent| extent * inset);
         let dt_ms = g.last_step_ms.clamp(1, 50);
         let (bw, bh) = g.sim.world_bounds();
         g.fx.follow(
