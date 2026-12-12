@@ -933,8 +933,11 @@ fn main() {
                 g.skip_cine();
                 g.sim.player.x = Fixed::from_int(800);
                 g.sim.player.y = Fixed::from_int(520);
-                g.sim.player.max_hp = Fixed::from_int(9999);
-                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.max_hp = Fixed::from_int(100);
+                g.sim.player.hp = Fixed::from_int(74);
+                g.sim.player.max_shield = Fixed::from_int(40);
+                g.sim.player.shield = Fixed::from_int(28);
+                g.sim.debt.pct = 42;
                 g.sim.player.facing = -Fixed::PI * Fixed::HALF;
                 g.sim.enemies.clear();
                 g.sim.projectiles.clear();
@@ -951,6 +954,13 @@ fn main() {
                     Fixed::from_int(665),
                     Fixed::from_int(560),
                     Fixed::from_int(64),
+                );
+                // 1b. Cryo frost puddle with twinkling 2px crystalline glints (front-left).
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::Cryo,
+                    Fixed::from_int(755),
+                    Fixed::from_int(595),
+                    Fixed::from_int(56),
                 );
                 // 2. Electrified Coffee puddle with crackling multi-segment arcs (lower-right).
                 g.sim.spawn_surface(
@@ -974,14 +984,37 @@ fn main() {
                     damage: Fixed::from_int(20),
                     absorbed: 6,
                 };
-                // 4. Burning enemy (left) & Chilled enemy (right) showcasing flame & ice-crystal statuses.
-                for (uid, ex, ey, burn, chill) in [
-                    (7101u32, 700, 485, Fixed::from_int(5), Fixed::ZERO),
-                    (7102u32, 895, 490, Fixed::ZERO, Fixed::from_int(5)),
+                // 4. Burning Tank (left), Chilled Tank (right), and pale Capybara (center-left)
+                // showcasing 48-slot baked cool/warm shading + grounded silhouette rims!
+                for (uid, kind, ex, ey, burn, chill) in [
+                    (
+                        7101u32,
+                        p0nic::data::EnemyId::Tank,
+                        700,
+                        485,
+                        Fixed::from_int(5),
+                        Fixed::ZERO,
+                    ),
+                    (
+                        7102u32,
+                        p0nic::data::EnemyId::Tank,
+                        895,
+                        490,
+                        Fixed::ZERO,
+                        Fixed::from_int(5),
+                    ),
+                    (
+                        7103u32,
+                        p0nic::data::EnemyId::Capybara,
+                        745,
+                        520,
+                        Fixed::ZERO,
+                        Fixed::ZERO,
+                    ),
                 ] {
                     g.sim.enemies.push(sim::Enemy {
                         uid,
-                        kind: p0nic::data::EnemyId::Tank,
+                        kind,
                         x: Fixed::from_int(ex),
                         y: Fixed::from_int(ey),
                         vx: Fixed::ZERO,
@@ -1073,9 +1106,42 @@ fn main() {
                     x1: Fixed::from_int(940),
                     y1: Fixed::from_int(555),
                 });
+                // (g) Spent brass shell casings & keycaps (some settled on floor, some bouncing mid-air)
+                // + 2px dash footstep dust trailing behind the hero's heels!
+                if let Some(pistol) = p0nic::data::WeaponId::ALL
+                    .into_iter()
+                    .find(|w| w.def().look == p0nic::data::WeaponLook::Pistol)
+                {
+                    for k in 0..4i32 {
+                        g.fx.ingest(&sim::SimEvent::ShotFired {
+                            x: Fixed::from_int(795 + k * 6),
+                            y: Fixed::from_int(524),
+                            weapon: if k == 2 {
+                                p0nic::data::WeaponId::KeyboardWarrior
+                            } else {
+                                pistol
+                            },
+                            aim: -Fixed::PI * Fixed::HALF + Fixed::from_ratio(k - 1, 4),
+                            slot: 0,
+                        });
+                        g.fx.tick(64);
+                    }
+                }
+                let (bw, bh) = g.sim.world_bounds();
+                g.fx.follow(
+                    [Fixed::from_int(792), Fixed::ZERO, Fixed::from_int(526)],
+                    [fixed(400.0), fixed(400.0)],
+                    [bw, bh],
+                    16,
+                );
+                g.fx.follow(
+                    [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(520)],
+                    [fixed(400.0), fixed(400.0)],
+                    [bw, bh],
+                    16,
+                );
                 g.fx.tick(48);
                 let target = [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(475)];
-                let (bw, bh) = g.sim.world_bounds();
                 g.fx.follow(target, [fixed(400.0), fixed(400.0)], [bw, bh], 1000);
             });
             for _ in 0..2 {

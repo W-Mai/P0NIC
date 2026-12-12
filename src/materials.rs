@@ -154,6 +154,35 @@ impl IndexedSlice {
         Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
     }
 
+    fn to_rgba_texture_soft_outline(
+        self,
+        palette: Option<&[u8; 16 * 4]>,
+        halo_rgba: [u8; 4],
+        lum_thresh: i32,
+    ) -> Option<Texture<'static>> {
+        let mut pal = [0u8; 16 * 4];
+        if let Some(p) = palette {
+            pal.copy_from_slice(p);
+        } else {
+            pal.copy_from_slice(self.palette);
+        }
+        let mut rgba = Vec::new();
+        self.decode_rgba(&pal, &mut rgba);
+        // Replace harsh opaque black cartoon outlines on emissive/luminous VFX
+        // (flames, energy bursts, glowing crystals) with a hue-matched translucent
+        // halo or deep tinted rim so effects blend organically into the 3D arena.
+        for px in rgba.as_chunks_mut::<4>().0 {
+            if px[3] >= 180 {
+                let lum =
+                    (i32::from(px[0]) * 30 + i32::from(px[1]) * 59 + i32::from(px[2]) * 11) / 100;
+                if lum <= lum_thresh {
+                    *px = halo_rgba;
+                }
+            }
+        }
+        Texture::from_vec(rgba, self.width, self.height, ColorFormat::RGBA8888).ok()
+    }
+
     fn to_rgba_texture(self) -> Option<Texture<'static>> {
         let mut pal = [0u8; 16 * 4];
         pal.copy_from_slice(self.palette);
@@ -458,12 +487,13 @@ const EXPLOSION_VOID_PAL: [u8; 16 * 4] = flatten_pal([
     [214, 118, 255, 122], // 15: translucent void flash
 ]);
 
-/// Cyan 4-frame `24×24` impact burst palette bank (weakpoint / electric / ice hits).
+/// Cyan 8-frame `24×24` impact burst palette bank (weakpoint / electric / ice hits).
+/// Slot 1 is a soft translucent electric halo instead of a harsh black cartoon outline.
 const IMPACT_CYAN_PAL: [u8; 16 * 4] = flatten_pal([
     [0, 0, 0, 0],
-    [14, 20, 44, 255],
-    [26, 94, 168, 255],
-    [46, 166, 236, 255],
+    [42, 174, 255, 92],
+    [26, 94, 168, 220],
+    [46, 166, 236, 245],
     [86, 222, 255, 255],
     [158, 244, 255, 255],
     [218, 252, 255, 255],
@@ -744,7 +774,8 @@ impl ParsedAssets {
                             slice.to_rgba_texture_with_palette(&EXPLOSION_VOID_PAL);
                     } else if (FX_IMPACT_BASE..FX_IMPACT_BASE + FX_IMPACT_FRAMES).contains(&idx) {
                         let f = idx - FX_IMPACT_BASE;
-                        impact_fx[0][f] = slice.to_rgba_texture();
+                        impact_fx[0][f] =
+                            slice.to_rgba_texture_soft_outline(None, [255, 118, 42, 92], 46);
                         impact_fx[1][f] = slice.to_rgba_texture_with_palette(&IMPACT_CYAN_PAL);
                     } else if (FX_POOF_BASE..FX_POOF_BASE + FX_POOF_FRAMES).contains(&idx) {
                         let f = idx - FX_POOF_BASE;
@@ -754,7 +785,20 @@ impl ParsedAssets {
                         poof_fx[PoofPalette::Cyber as usize][f] =
                             slice.to_rgba_texture_with_palette(&POOF_CYBER_PAL);
                     }
-                    pixel_fx[idx] = slice.to_rgba_texture();
+                    pixel_fx[idx] =
+                        if (FX_FLAME_BASE..FX_FLAME_BASE + FX_FLAME_FRAMES).contains(&idx) {
+                            // Soften black cartoon outlines on dancing flames into warm ember glow.
+                            slice.to_rgba_texture_soft_outline(None, [186, 46, 22, 96], 46)
+                        } else if idx == FX_PICKUP_MAT {
+                            // Replace flat black pickup border with a hue-matched sapphire rim.
+                            slice.to_rgba_texture_soft_outline(None, [26, 48, 98, 220], 34)
+                        } else if idx == FX_PICKUP_HEAL {
+                            slice.to_rgba_texture_soft_outline(None, [22, 74, 52, 220], 34)
+                        } else if idx == FX_PICKUP_CRATE {
+                            slice.to_rgba_texture_soft_outline(None, [68, 44, 24, 228], 34)
+                        } else {
+                            slice.to_rgba_texture()
+                        };
                     idx += 1;
                 }
             }

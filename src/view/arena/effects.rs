@@ -33,6 +33,8 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
         blueprint_graze_ring(p, cam, view, &game.sim);
     }
     synergy_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    statuses_ground(p, cam, view, &game.sim, &game.fx, game.clock_ms);
+    ctrl_f_lock(p, cam, view, &game.sim, &game.fx);
     pickups(p, cam, view, &game.sim, game.clock_ms);
     spawns(p, cam, view, &game.fx);
     deaths(p, cam, view, &game.fx);
@@ -84,7 +86,6 @@ pub fn paint_effects(
         enters(&mut p, cam, view, &game.fx);
     }
     statuses(&mut p, cam, view, &game.sim, &game.fx, game.clock_ms);
-    ctrl_f_lock(&mut p, cam, view, &game.sim, &game.fx);
     deaths_airborne(&mut p, cam, view, &game.fx);
     rings_airborne(&mut p, cam, view, &game.fx);
     crate::view::arena::optics::paint_airborne_optics(&mut p, cam, view, game);
@@ -5736,10 +5737,11 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
     }
 }
 
-/// Status feedback read straight from sim state: chilled foes sprout faceted
-/// pixel ice crystal clusters + frost sparkles, burning foes roar with animated
-/// 4-frame dancing pixel flames & rising embers!
-fn statuses(
+/// Ground-layer enemy status footprints drawn strictly BELOW 3D actors:
+/// chilled foes stand inside a perspective-squashed crystalline frost base rim,
+/// burning foes stand over a flickering warm ember ring — zero flat stickers
+/// plastered across 3D bellies!
+fn statuses_ground(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
@@ -5748,8 +5750,8 @@ fn statuses(
     clock_ms: u64,
 ) {
     let mut drawn = 0;
-    let flame_tick = (clock_ms / 36) as usize;
-    let glint_tick = (clock_ms / 90) as i32;
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let pulse_deg = ((clock_ms / 5) % 360) as i32;
     for &uid in &fx.visible[..fx.visible_count] {
         if drawn >= 24 {
             break;
@@ -5763,126 +5765,241 @@ fn statuses(
         if e.chill <= Fixed::ZERO && e.burn <= Fixed::ZERO {
             continue;
         }
-        let base = [fixed(e.x), fixed(4.0), fixed(e.y)];
-        let Some(center) = project(cam, view, base) else {
+        let base = [fixed(e.x), Fixed::ZERO, fixed(e.y)];
+        let Some(ground) = project(cam, view, base) else {
+            continue;
+        };
+        if !on_screen(view, ground) {
+            continue;
+        }
+        drawn += 1;
+        let r = radius_px(
+            cam,
+            view,
+            base,
+            fixed(e.radius) * Fixed::from_ratio(118, 100),
+        )
+        .clamp(Fixed::from_int(10), Fixed::from_int(42));
+        let ry = (r * squash).max(Fixed::from_int(4));
+        if e.chill > Fixed::ZERO {
+            // Translucent frost puddle/rim gripping the chilled enemy's feet underneath its 3D body.
+            p.ellipse(ground, r, ry, Color::rgba(92, 206, 255, 58));
+            p.pixel_ring_ellipse(
+                ground,
+                r,
+                ry,
+                Color::rgba(176, 240, 255, 165),
+                Fixed::from_int(2),
+            );
+            // 3 tiny 2px crystalline frost shards radiating cleanly along the floor perimeter.
+            let gx0 = ground.x.to_int() & !1;
+            let gy0 = ground.y.to_int() & !1;
+            for k in 0..3i32 {
+                let ang = Fixed::from_int((uid as i32 * 47 + k * 120) % 360);
+                let sx = (gx0 + (Fixed::cos_deg(ang) * r).to_int()) & !1;
+                let sy = (gy0 + (Fixed::sin_deg(ang) * ry).to_int()) & !1;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(4),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(226, 252, 255, 185),
+                    Fixed::ZERO,
+                );
+            }
+        }
+        if e.burn > Fixed::ZERO {
+            // Flickering warm ember base glow underneath burning feet.
+            let flick = Fixed::sin_deg(Fixed::from_int((pulse_deg * 3 + uid as i32 * 37) % 360));
+            let br = r * (Fixed::from_ratio(106, 100) + flick * Fixed::from_ratio(8, 100));
+            let bry = (br * squash).max(Fixed::from_int(4));
+            p.ellipse(ground, br, bry, Color::rgba(255, 96, 30, 56));
+            p.pixel_ring_ellipse(
+                ground,
+                br,
+                bry,
+                Color::rgba(255, 178, 64, 145),
+                Fixed::from_int(2),
+            );
+        }
+    }
+}
+
+/// Elevated 3D-integrated status wisps framing chilled/burning silhouettes with
+/// borderless 2px voxel-grid frost facets, cold mist, and rising flame tongues
+/// (replacing flat black-outlined cartoon stickers across actor bellies!).
+fn statuses(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    fx: &crate::view::arena::Fx,
+    clock_ms: u64,
+) {
+    let mut drawn = 0;
+    let deg = ((clock_ms / 4) % 360) as i32;
+    for &uid in &fx.visible[..fx.visible_count] {
+        if drawn >= 24 {
+            break;
+        }
+        if uid == crate::view::arena::stage::PLAYER_UID {
+            continue;
+        }
+        let Some(e) = sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
+            continue;
+        };
+        if e.chill <= Fixed::ZERO && e.burn <= Fixed::ZERO {
+            continue;
+        }
+        let model = models::enemy_model(e.kind, e.boss_role);
+        let head_h = Fixed::from_int(i32::from(model.layers))
+            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+        let mid_base = [fixed(e.x), head_h * Fixed::from_ratio(55, 100), fixed(e.y)];
+        let Some(center) = project(cam, view, mid_base) else {
             continue;
         };
         if !on_screen(view, center) {
             continue;
         }
         drawn += 1;
-        let r = radius_px(cam, view, base, fixed(e.kind.def().radius)) * Fixed::from_ratio(13, 10);
+        let rx = radius_px(cam, view, mid_base, fixed(e.radius))
+            .to_int()
+            .clamp(10, 36)
+            & !1;
         let cx = center.x.to_int() & !1;
         let cy = center.y.to_int() & !1;
-        let rx = ((r.to_int() + 1) & !1).clamp(10, 32);
+
         if e.chill > Fixed::ZERO {
-            // Faceted pixel ice crystal clusters flanking the chilled enemy's base!
-            let isz = ((rx * 9 / 10) & !1).clamp(14, 24);
-            let off_x = (rx * 58 / 100).max(6) & !1;
-            crate::materials::with_pixel_fx(crate::materials::FX_ICE_SPIKE, |tex| {
-                p.blit(
-                    Rect::new(
-                        Fixed::from_int(cx - off_x - isz / 2),
-                        Fixed::from_int(cy - isz + 6),
-                        Fixed::from_int(isz),
-                        Fixed::from_int(isz),
-                    ),
-                    tex,
-                );
-                p.blit(
-                    Rect::new(
-                        Fixed::from_int(cx + off_x - isz / 2),
-                        Fixed::from_int(cy - isz + 8),
-                        Fixed::from_int(isz),
-                        Fixed::from_int(isz),
-                    ),
-                    tex,
-                );
-            });
-            // Twinkling pixel frost star (`+`) glinting near the enemy's head.
-            if ((glint_tick + uid as i32) & 3) != 0 {
-                let gx =
-                    (cx + if (uid & 1) == 0 {
-                        off_x / 2
-                    } else {
-                        -off_x / 2
-                    }) & !1;
-                let gy = (cy - rx - 4) & !1;
-                let star = Color::rgba(232, 252, 255, 235);
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(gx - 2),
-                        Fixed::from_int(gy),
-                        Fixed::from_int(6),
-                        Fixed::from_int(2),
-                    ),
-                    star,
-                    Fixed::ZERO,
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(gx),
-                        Fixed::from_int(gy - 2),
-                        Fixed::from_int(2),
-                        Fixed::from_int(6),
-                    ),
-                    star,
-                    Fixed::ZERO,
-                );
+            // 3 subtle borderless translucent crystalline ice facets & cold-mist specks
+            // drifting around the outer shoulders & crown (never obscuring the face/belly!).
+            for k in 0..3i32 {
+                let phase = (deg + uid as i32 * 73 + k * 120) % 360;
+                let ang = Fixed::from_int(phase);
+                let ox = (Fixed::cos_deg(ang) * Fixed::from_int(rx + 2)).to_int() & !1;
+                let oy = ((Fixed::sin_deg(ang) * Fixed::from_int((rx / 2).max(4))).to_int()
+                    - (k * 4))
+                    & !1;
+                let px = cx + ox;
+                let py = cy + oy;
+                let twinkle =
+                    (Fixed::sin_deg(Fixed::from_int((phase * 2) % 360)) + Fixed::ONE) * Fixed::HALF;
+                let a = (Fixed::from_int(110) + twinkle * Fixed::from_int(120))
+                    .to_int()
+                    .clamp(90, 235) as u8;
+                if k == 0 {
+                    // Crisp 2px pixel frost `+` star glinting at the upper shoulder rim.
+                    let ice = Color::rgba(232, 252, 255, a);
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px - 2),
+                            Fixed::from_int(py),
+                            Fixed::from_int(6),
+                            Fixed::from_int(2),
+                        ),
+                        ice,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py - 2),
+                            Fixed::from_int(2),
+                            Fixed::from_int(6),
+                        ),
+                        ice,
+                        Fixed::ZERO,
+                    );
+                } else {
+                    // Tiny 2-tone cyan/white translucent crystal sliver + icy vapor mote.
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            Fixed::from_int(4),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(116, 224, 255, (a * 3 / 4).max(70)),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px),
+                            Fixed::from_int(py - 2),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(236, 254, 255, a),
+                        Fixed::ZERO,
+                    );
+                }
             }
         }
         if e.burn > Fixed::ZERO {
-            // Silky 12-frame (~28 FPS) dancing pixel flames licking off the burning enemy + smooth ember!
-            let breath = Fixed::sin_deg(Fixed::from_int(
-                (((clock_ms / 2) as i32) + uid as i32 * 53) % 360,
-            ))
-            .to_int();
-            let fh = (((rx * 13 / 10) + breath * 2) & !1).clamp(18, 32);
-            let fw = ((fh * 3 / 4) & !1).max(14);
-            let f1 = (flame_tick + uid as usize * 5) % crate::materials::FX_FLAME_FRAMES;
-            let f2 = (flame_tick + uid as usize * 5 + 6) % crate::materials::FX_FLAME_FRAMES;
-            let ox = (rx / 3).max(4) & !1;
-            crate::materials::with_pixel_fx(crate::materials::FX_FLAME_BASE + f1, |tex| {
-                p.blit(
-                    Rect::new(
-                        Fixed::from_int(cx - ox - fw / 2),
-                        Fixed::from_int(cy - fh + 2),
-                        Fixed::from_int(fw),
-                        Fixed::from_int(fh),
-                    ),
-                    tex,
-                );
-            });
-            if rx >= 14 {
-                let fh2 = ((fh * 3 / 4) & !1).max(14);
-                let fw2 = ((fh2 * 3 / 4) & !1).max(12);
-                crate::materials::with_pixel_fx(crate::materials::FX_FLAME_BASE + f2, |tex| {
-                    p.blit(
+            // 3 borderless 2px voxel-grid rising flame wisps & drifting orange-gold embers
+            // licking cleanly upward from the upper shoulders & crown!
+            let crown_base = [fixed(e.x), head_h * Fixed::from_ratio(82, 100), fixed(e.y)];
+            let crown = project(cam, view, crown_base).unwrap_or(center);
+            let bx = crown.x.to_int() & !1;
+            let by = crown.y.to_int() & !1;
+            for k in 0..3i32 {
+                let cycle = (((clock_ms / 18) as i32) + uid as i32 * 13 + k * 9) % 24;
+                let sway =
+                    (Fixed::sin_deg(Fixed::from_int((deg * 2 + k * 115 + uid as i32 * 29) % 360))
+                        * Fixed::from_int(4))
+                    .to_int()
+                        & !1;
+                let spread = (k - 1) * ((rx * 45 / 100).max(4) & !1);
+                let fx = bx + spread + sway;
+                let fy = by - ((cycle * 2 / 3) & !1);
+                let fade = ((24 - cycle) * 10).clamp(36, 235) as u8;
+                if cycle < 14 {
+                    // Multi-tone 2px layered flame tongue: crimson outer tip, orange body, white-gold core.
+                    p.fill(
                         Rect::new(
-                            Fixed::from_int(cx + ox - fw2 / 2),
-                            Fixed::from_int(cy - fh2 + 4),
-                            Fixed::from_int(fw2),
-                            Fixed::from_int(fh2),
+                            Fixed::from_int(fx - 2),
+                            Fixed::from_int(fy - 4),
+                            Fixed::from_int(4),
+                            Fixed::from_int(6),
                         ),
-                        tex,
+                        Color::rgba(232, 68, 28, (fade * 3 / 4).max(48)),
+                        Fixed::ZERO,
                     );
-                });
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(fx - 2),
+                            Fixed::from_int(fy - 2),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        Color::rgba(255, 148, 42, fade),
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(fx),
+                            Fixed::from_int(fy),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(255, 246, 178, fade),
+                        Fixed::ZERO,
+                    );
+                } else {
+                    // Rising glowing gold/orange ember mote dissolving into the air.
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(fx),
+                            Fixed::from_int(fy - 4),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(255, 214, 88, fade),
+                        Fixed::ZERO,
+                    );
+                }
             }
-            // Smooth 60Hz rising golden spark mote drifting above the flame tips.
-            let lift = (((clock_ms / 16) + u64::from(uid) * 11) % 24) as i32;
-            let sway = Fixed::sin_deg(Fixed::from_int(
-                (((clock_ms / 2) as i32) + uid as i32 * 41) % 360,
-            )) * Fixed::from_int(4);
-            p.fill(
-                Rect::new(
-                    Fixed::from_int((cx + sway.to_int()) & !1),
-                    Fixed::from_int((cy - fh - lift) & !1),
-                    Fixed::from_int(2),
-                    Fixed::from_int(2),
-                ),
-                Color::rgba(255, 224, 98, ((24 - lift) * 10).clamp(40, 235) as u8),
-                Fixed::ZERO,
-            );
         }
     }
 }
@@ -6002,42 +6119,18 @@ fn ctrl_f_lock(
         }
     }
     let Some((_, wx, wy)) = best else { return };
-    let base = [fixed(wx), fixed(6.0), fixed(wy)];
+    // Perspective-squashed floor target bracket anchored cleanly BELOW the 3D target!
+    let base = [fixed(wx), Fixed::ZERO, fixed(wy)];
     let Some(center) = project(cam, view, base) else {
         return;
     };
     if !on_screen(view, center) {
         return;
     }
-    let r = radius_px(cam, view, base, fixed(18.0));
-    let l = r * Fixed::from_ratio(4, 10);
-    let c = Color::rgba(255, 220, 120, 200);
-    for (sx, sy) in [(-1i32, -1i32), (1, -1), (-1, 1), (1, 1)] {
-        let cx = center.x + Fixed::from_int(sx) * r;
-        let cy = center.y + Fixed::from_int(sy) * r * Fixed::from_ratio(12, 10);
-        p.line(
-            Point::new(cx, cy),
-            Point::new(cx - Fixed::from_int(sx) * l, cy),
-            c,
-            Fixed::from_int(2),
-        );
-        p.line(
-            Point::new(cx, cy),
-            Point::new(cx, cy - Fixed::from_int(sy) * l),
-            c,
-            Fixed::from_int(2),
-        );
-    }
-    p.fill(
-        Rect::new(
-            center.x - r,
-            center.y + r * Fixed::from_ratio(13, 10),
-            r * 2,
-            Fixed::from_int(3),
-        ),
-        Color::rgba(255, 220, 120, 110),
-        Fixed::ZERO,
-    );
+    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(30, 100));
+    let r = radius_px(cam, view, base, fixed(26.0)).clamp(Fixed::from_int(14), Fixed::from_int(44));
+    let ry = (r * squash).max(Fixed::from_int(8));
+    pixel_floor_pad(p, center, r, ry, Color::rgba(255, 220, 112, 205), 2);
 }
 
 /// Health bars for exactly the actors that have a live stage member this frame
@@ -6060,11 +6153,22 @@ fn health_bars(
         if enemy.hp >= enemy.max_hp {
             continue;
         }
-        // Model top in world units (layers * cell size); +y projects up, so the
-        // bar sits a few pixels above the projected top, clamped to the viewport.
+        let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
+        // Primary boss already has the top-center segmented HUD bar; avoid
+        // drawing a giant redundant floating bar across its sprite.
+        if boss && sim.boss_uid == Some(enemy.uid) {
+            continue;
+        }
+        // True crown clearance in world units (accounting for boss scale & 3D
+        // pitch foreshortening so the bar always floats cleanly ABOVE the head,
+        // never cutting across foreheads or eyes!).
         let model = models::enemy_model(enemy.kind, enemy.boss_role);
+        let scale = if boss { models::BOSS_SCALE } else { Fixed::ONE };
         let head = Fixed::from_int(i32::from(model.layers))
-            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+            * Fixed::from_ratio(model.stack.spacing_q8(), 256)
+            * scale
+            * Fixed::from_ratio(118, 100)
+            + Fixed::from_int(6);
         let base = [fixed(enemy.x), head, fixed(enemy.y)];
         let Some(top) = project(cam, view, base) else {
             continue;
@@ -6073,82 +6177,121 @@ fn health_bars(
         if top.y < view.y - Fixed::from_int(16) {
             continue;
         }
-        let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
-        // Primary boss already has the top-center segmented HUD bar; avoid
-        // drawing a giant redundant floating bar across its sprite.
-        if boss && sim.boss_uid == Some(enemy.uid) {
-            continue;
-        }
         let w = radius_px(cam, view, base, fixed(enemy.radius)) * 2;
-        let w = if boss {
+        let w_i = ((if boss {
             w.clamp(Fixed::from_int(44), Fixed::from_int(96))
         } else {
-            w.clamp(Fixed::from_int(18), Fixed::from_int(64))
-        };
-        let h = if boss {
-            Fixed::from_int(4)
-        } else {
-            Fixed::from_int(3)
-        };
+            w.clamp(Fixed::from_int(22), Fixed::from_int(60))
+        })
+        .to_int()
+            + 1)
+            & !1;
+        let h_i = if boss { 6 } else { 4 };
         let frac = (enemy.hp / enemy.max_hp).clamp(Fixed::ZERO, Fixed::ONE);
-        let gap = Fixed::from_int(4);
-        let y = (top.y - gap - h).max(view.y + Fixed::from_int(2));
-        let x = (top.x - w / 2)
-            .max(view.x + Fixed::from_int(2))
-            .min(view.x + view.w - w - Fixed::from_int(2));
-        let area = Rect::new(x, y, w, h);
-        p.fill(area, Color::rgba(12, 10, 14, 200), Fixed::ONE);
+        let y_i = ((top.y.to_int() - 8 - h_i).max(view.y.to_int() + 2)) & !1;
+        let x_i = ((top.x.to_int() - w_i / 2)
+            .max(view.x.to_int() + 2)
+            .min(view.x.to_int() + view.w.to_int() - w_i - 2))
+            & !1;
+        // Crisp 2px pixel-bordered mini-meter with sunlit top highlight!
         p.fill(
-            Rect::new(area.x, area.y, w * frac, h),
-            if boss {
-                Color::rgb(220, 120, 240)
-            } else {
-                Color::rgb(230, 90, 80)
-            },
-            Fixed::ONE,
+            Rect::new(
+                Fixed::from_int(x_i - 2),
+                Fixed::from_int(y_i - 2),
+                Fixed::from_int(w_i + 4),
+                Fixed::from_int(h_i + 4),
+            ),
+            Color::rgba(8, 7, 18, 224),
+            Fixed::ZERO,
+        );
+        let fill_w = ((Fixed::from_int(w_i) * frac).to_int().clamp(2, w_i) + 1) & !1;
+        let fill_col = if boss {
+            Color::rgb(220, 114, 244)
+        } else {
+            Color::rgb(238, 86, 76)
+        };
+        p.fill(
+            Rect::new(
+                Fixed::from_int(x_i),
+                Fixed::from_int(y_i),
+                Fixed::from_int(fill_w.min(w_i)),
+                Fixed::from_int(h_i),
+            ),
+            fill_col,
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(x_i),
+                Fixed::from_int(y_i),
+                Fixed::from_int(fill_w.min(w_i)),
+                Fixed::from_int(2),
+            ),
+            Color::rgba(255, 246, 232, 92),
+            Fixed::ZERO,
         );
     }
 }
 
+/// Luminous borderless 2px voxel-grid pixel sparks & micro-streaks (replacing
+/// giant black-outlined starburst stickers that clashed over actor feet/shadows!).
 fn sparks(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
-    use crate::materials::{FX_IMPACT_FRAMES, with_impact_fx};
-
     for (pos, t, color) in fx.sparks() {
-        let base = [pos.x, fixed(6.0), pos.y];
+        let lift = fixed(10.0) + (Fixed::ONE - t) * fixed(12.0);
+        let base = [pos.x, lift, pos.y];
         let Some(center) = project(cam, view, base) else {
             continue;
         };
         if !on_screen(view, center) {
             continue;
         }
-        let progress = Fixed::ONE - t;
-        let frame = (progress * Fixed::from_int(FX_IMPACT_FRAMES as i32))
-            .to_int()
-            .clamp(0, (FX_IMPACT_FRAMES - 1) as i32) as usize;
-        let sz = (((Fixed::from_int(14) + progress * Fixed::from_int(14)).to_int() + 1) & !1)
-            .clamp(14, 28);
-        let sx = (center.x.to_int() & !1) - sz / 2;
-        let sy = (center.y.to_int() & !1) - sz / 2;
-        let opa = if t < Fixed::from_ratio(30, 100) {
-            (t * Fixed::from_int(255) / Fixed::from_ratio(30, 100))
-                .to_int()
-                .clamp(0, 255) as u8
-        } else {
-            255
-        };
-        let cyan = color.b > color.r;
-        with_impact_fx(cyan, frame, |tex| {
-            p.blit_alpha(
+        let opa = (t * Fixed::from_int(245)).to_int().clamp(24, 245) as u8;
+        let px = center.x.to_int() & !1;
+        let py = center.y.to_int() & !1;
+        // Soft translucent colored bloom halo while spark is fresh.
+        if t > Fixed::from_ratio(45, 100) {
+            let ha = (u16::from(opa) * 34 / 100) as u8;
+            p.fill(
                 Rect::new(
-                    Fixed::from_int(sx),
-                    Fixed::from_int(sy),
-                    Fixed::from_int(sz),
-                    Fixed::from_int(sz),
+                    Fixed::from_int(px - 2),
+                    Fixed::from_int(py - 2),
+                    Fixed::from_int(6),
+                    Fixed::from_int(6),
                 ),
-                tex,
-                opa,
+                Color { a: ha, ..color },
+                Fixed::ZERO,
             );
-        });
+        }
+        // Crisp saturated 4x2 or 2x2 spark body + blazing white-tinted 2x2 core.
+        let core = Color::rgba(
+            ((u16::from(color.r) + 255) / 2) as u8,
+            ((u16::from(color.g) + 252) / 2) as u8,
+            ((u16::from(color.b) + 236) / 2) as u8,
+            opa,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(px - 2),
+                Fixed::from_int(py),
+                Fixed::from_int(4),
+                Fixed::from_int(2),
+            ),
+            Color {
+                a: (u16::from(opa) * 72 / 100) as u8,
+                ..color
+            },
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(px),
+                Fixed::from_int(py),
+                Fixed::from_int(2),
+                Fixed::from_int(2),
+            ),
+            core,
+            Fixed::ZERO,
+        );
     }
 }
 
@@ -6768,14 +6911,15 @@ fn numbers(
     font: &Font,
 ) {
     for number in fx.numbers() {
-        let base = [number.x, fixed(20.0), number.y];
+        let t = number.life / number.total;
+        let lift = fixed(26.0) + (Fixed::ONE - t) * fixed(14.0);
+        let base = [number.x, lift, number.y];
         let Some(center) = project(cam, view, base) else {
             continue;
         };
         if !on_screen(view, center) {
             continue;
         }
-        let t = number.life / number.total;
         let alpha = (t * 255).to_int().clamp(0, 255) as u8;
         let color = if number.heal {
             Color::rgb(150, 235, 160)
