@@ -16,6 +16,7 @@ use mirui::prelude::*;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui_sprite_stack::Camera;
 
+use crate::materials::mip::{Filter, Tile};
 use crate::model::fixed;
 use crate::view::arena::camera::{
     horizon_y, near_depth, placement, project_camera_space, to_camera,
@@ -295,7 +296,7 @@ fn rasterize_uv_tri(
     v0: ScreenUvVert,
     v1: ScreenUvVert,
     v2: ScreenUvVert,
-    tex: &[u8],
+    tex: &Tile,
     shade_256: i32,
     alpha_scale_256: i32,
     fog_rgb: (i32, i32, i32),
@@ -347,6 +348,17 @@ fn rasterize_uv_tri(
     let s_e1_dy = e1_dy * sign;
     let s_e2_dy = e2_dy * sign;
     let abs_inv_area = inv_area.abs();
+    // Differentiate (u/w, v/w, 1/w) once per triangle. The quotient
+    // rule below keeps adjacent triangles on a wall at the same LOD.
+    let gradient = |a: f64, b: f64, c: f64| {
+        [
+            (a * s_e0_dx + b * s_e1_dx + c * s_e2_dx) * abs_inv_area,
+            (a * s_e0_dy + b * s_e1_dy + c * s_e2_dy) * abs_inv_area,
+        ]
+    };
+    let gi = gradient(v0.inv_w, v1.inv_w, v2.inv_w);
+    let gu = gradient(v0.u_w, v1.u_w, v2.u_w);
+    let gv = gradient(v0.v_w, v1.v_w, v2.v_w);
 
     if (min_y as usize) < *dirty_y0 {
         *dirty_y0 = min_y as usize;
@@ -370,19 +382,21 @@ fn rasterize_uv_tri(
                     let w = 1.0 / iw;
                     let u = (b0 * v0.u_w + b1 * v1.u_w + b2 * v2.u_w) * w;
                     let v = (b0 * v0.v_w + b1 * v1.v_w + b2 * v2.v_w) * w;
-                    let tx = ((u * 32.0).floor() as i32 & 31) as usize;
-                    let ty = ((v * 32.0).floor() as i32 & 31) as usize;
-                    let ti = (ty * 32 + tx) * 4;
-                    let ta = (i32::from(tex[ti + 3]) * alpha_scale_256) >> 8;
+                    let span = |i: usize| (gu[i] - u * gi[i]).abs().max((gv[i] - v * gi[i]).abs());
+                    let filter = Filter::new(32, span(0).max(span(1)) * w * 32.);
+                    let uv = |t: f64| (t * 65536.).floor() as i64 as usize & 65535;
+                    let ty = uv(v) >> 11;
+                    let rgba = filter.sample(tex, uv(u), uv(v));
+                    let ta = (i32::from(rgba[3]) * alpha_scale_256) >> 8;
                     if ta > 0 {
                         let eff_shade = if wall_vert_ao {
                             (shade_256 * WALL_VERT_SHADE[ty]) >> 8
                         } else {
                             shade_256
                         };
-                        let sr = ((i32::from(tex[ti]) * eff_shade) >> 8).min(255);
-                        let sg = ((i32::from(tex[ti + 1]) * eff_shade) >> 8).min(255);
-                        let sb = ((i32::from(tex[ti + 2]) * eff_shade) >> 8).min(255);
+                        let sr = ((i32::from(rgba[0]) * eff_shade) >> 8).min(255);
+                        let sg = ((i32::from(rgba[1]) * eff_shade) >> 8).min(255);
+                        let sb = ((i32::from(rgba[2]) * eff_shade) >> 8).min(255);
                         let fr = ((sr * inv_fog + fog_r * fog) >> 8) as u8;
                         let fg = ((sg * inv_fog + fog_g * fog) >> 8) as u8;
                         let fb = ((sb * inv_fog + fog_b * fog) >> 8) as u8;
@@ -431,7 +445,7 @@ fn emit_textured_world_quad(
     wcam: &WallCam,
     world: [[f64; 3]; 4],
     uvs: [[f64; 2]; 4],
-    tex: &[u8],
+    tex: &Tile,
     shade_256: i32,
     alpha_scale_256: i32,
     fog_rgb: (i32, i32, i32),
@@ -554,7 +568,7 @@ pub(super) fn rasterize_tower_walls_3d(
     const UV_QUAD: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     const UV_ROOF: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
-    crate::materials::with_wall_pixels(|walls| {
+    crate::materials::wall_mips(|walls| {
         WALL_BUF.with(|cell| {
             let mut buf = cell.borrow_mut();
             let needed = fw * fh * 4;
@@ -789,7 +803,7 @@ fn rasterize_classic_walls_3d(
     let h = f64::from(ah.to_f32());
     let seg = 160.0f64;
 
-    crate::materials::with_wall_pixels(|walls| {
+    crate::materials::wall_mips(|walls| {
         let brick = &walls[crate::materials::WALL_CLASSIC_BRICK];
         WALL_BUF.with(|cell| {
             let mut buf = cell.borrow_mut();
@@ -1075,8 +1089,16 @@ pub(super) fn rasterize_textured_floor(
     let half_h = fh as f64 * 0.5;
     let aw_i = aw.to_int();
     let ah_i = ah.to_int();
-    let tile_side = usize::from(crate::materials::FLOOR_TILE_SIZE);
-    let tile_bytes = tile_side * tile_side * 4;
+    // Horizontal footprint is denom / sc. Differentiating the horizon
+    // intersection gives denom / a_den world units per vertical pixel.
+    // Blend the two spans to preserve detail along the less compressed axis.
+    let filter_row = |denom: f64, a_den: f64| {
+        let side = crate::materials::FLOOR_TILE_SIZE;
+        let wide = denom / sc;
+        let deep = denom / a_den;
+        let span = wide.max(0.75 * deep + 0.25 * wide);
+        Filter::new(side, span * f64::from(side) / f64::from(TILE))
+    };
     const FP_SCALE: f64 = 65536.0;
 
     if let Some(t) = tower {
@@ -1161,7 +1183,7 @@ pub(super) fn rasterize_textured_floor(
         let inv_tile = 1.0 / (TILE as f64);
         let cols_i = TOWER_COLS as i32;
         let rows_i = TOWER_ROWS as i32;
-        return crate::materials::with_tower_floor_pixels(t.floor, |tiles| {
+        return crate::materials::tower_mips(t.floor, |tiles| {
             FLOOR_BUF.with(|cell| {
                 let mut buf = cell.borrow_mut();
                 let needed = fw * fh * 4;
@@ -1189,6 +1211,7 @@ pub(super) fn rasterize_textured_floor(
                     }
                     y_max = py + 1;
 
+                    let filter = filter_row(denom, a_den);
                     let step_r = denom / sc;
                     let right_0 = (0.5 - half_w) * step_r;
                     let wx_0 = cx + forward * syaw + right_0 * cyaw;
@@ -1232,11 +1255,8 @@ pub(super) fn rasterize_textured_floor(
                             dst.copy_from_slice(&[0, 0, 0, 0]);
                             continue;
                         }
-                        let u = (fx * tile_side) >> 16;
-                        let v = (tile_side - 1) - ((fz * tile_side) >> 16);
                         let variant = (cell_hash(ix_i, iz_i) as usize) & 3;
-                        let si = (v * tile_side + u) * 4;
-                        let src = &tiles[variant][si..si + 4];
+                        let src = filter.sample(&tiles[variant], fx, 65535 - fz);
                         let mut r = i32::from(src[0]);
                         let mut g = i32::from(src[1]);
                         let mut b = i32::from(src[2]);
@@ -1374,7 +1394,7 @@ pub(super) fn rasterize_textured_floor(
     let ah_tile_fp = ((ah_i as f64) * inv_tile * FP_SCALE) as i64;
     let border_tile_fp = ((3.0 * inv_tile) * FP_SCALE) as i64;
 
-    crate::materials::with_classic_floor_pixels(th.slab_a, |classic_tiles| {
+    crate::materials::classic_mips(th.slab_a, |classic_tiles| {
         FLOOR_BUF.with(|cell| {
             let mut buf = cell.borrow_mut();
             let needed = fw * fh * 4;
@@ -1402,6 +1422,7 @@ pub(super) fn rasterize_textured_floor(
                 }
                 y_max = py + 1;
 
+                let filter = filter_row(denom, a_den);
                 let step_r = denom / sc;
                 let right_0 = (0.5 - half_w) * step_r;
                 let wx_0 = cx + forward * syaw + right_0 * cyaw;
@@ -1471,16 +1492,13 @@ pub(super) fn rasterize_textured_floor(
                     let iz = (cur_tz >> 16) as i32;
                     let fx = (cur_tx & 0xFFFF) as usize;
                     let fz = (cur_tz & 0xFFFF) as usize;
-                    let u = (fx * tile_side) >> 16;
-                    let v = (tile_side - 1) - ((fz * tile_side) >> 16);
                     let h = cell_hash(ix, iz);
                     let variant = if (h % 10) < 7 {
                         (h as usize) & 3
                     } else {
                         4 + (((h >> 4) as usize) & 3)
                     };
-                    let si = variant * tile_bytes + (v * tile_side + u) * 4;
-                    let src = &classic_tiles[si..si + 4];
+                    let src = filter.sample(&classic_tiles[variant], fx, 65535 - fz);
                     let mut r = i32::from(src[0]);
                     let mut g = i32::from(src[1]);
                     let mut b = i32::from(src[2]);

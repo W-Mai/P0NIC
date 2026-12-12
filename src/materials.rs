@@ -9,6 +9,7 @@
 //! always hits its packed `RGBA8888` fast blit & scanline-reuse paths with
 //! zero per-frame heap allocation and zero per-pixel palette lookups.
 
+pub(crate) mod mip;
 use std::cell::RefCell;
 
 use mirui::render::texture::{ColorFormat, Texture};
@@ -549,6 +550,8 @@ const POOF_CYBER_PAL: [u8; 16 * 4] = flatten_pal([
 ]);
 
 struct ParsedAssets {
+    floor_mips: [[mip::Tile; TOWER_FLOOR_VARIANTS]; TOWER_FLOOR_COUNT],
+    wall_mips: [mip::Tile; WALL_TILE_COUNT],
     logo: [Option<IndexedSlice>; LOGO_GLYPH_COUNT],
     logo_tex: [Option<Texture<'static>>; LOGO_GLYPH_COUNT],
     floor: Option<IndexedSlice>,
@@ -834,6 +837,18 @@ impl ParsedAssets {
             logo_tex,
             floor,
             tower_floors,
+            floor_mips: tower_floor_rgba.each_ref().map(|bank| {
+                bank.each_ref().map(|pixels| {
+                    let mut tile = mip::Tile::default();
+                    tile.rebuild(pixels, FLOOR_TILE_SIZE);
+                    tile
+                })
+            }),
+            wall_mips: tower_wall_rgba.each_ref().map(|pixels| {
+                let mut tile = mip::Tile::default();
+                tile.rebuild(pixels, WALL_TILE_SIZE);
+                tile
+            }),
             tower_floor_rgba,
             tower_walls,
             tower_wall_rgba,
@@ -851,6 +866,7 @@ impl ParsedAssets {
 }
 
 struct FloorRgbaCache {
+    mips: Vec<mip::Tile>,
     tint: (i32, i32, i32),
     ready: bool,
     rgba: [u8; 16 * 4],
@@ -863,6 +879,7 @@ impl FloorRgbaCache {
         ready: false,
         rgba: [0; 16 * 4],
         tiles: Vec::new(),
+        mips: Vec::new(),
     };
 }
 
@@ -1007,6 +1024,7 @@ fn refresh_floor_cache(
         cache.tiles.resize(total_bytes, 0);
     }
     let pal = &cache.rgba;
+    cache.mips.resize_with(FLOOR_TILE_COUNT, mip::Tile::default);
     let tiles = &mut cache.tiles;
     let side = usize::from(FLOOR_TILE_SIZE);
     let stride = side / 2;
@@ -1029,6 +1047,7 @@ fn refresh_floor_cache(
             }
         }
         apply_pixel_relief(dst, side, side, 42, true, true);
+        cache.mips[tile].rebuild(dst, FLOOR_TILE_SIZE);
     }
     cache.tint = target_slab;
     cache.ready = true;
@@ -1076,6 +1095,36 @@ pub fn with_classic_floor_pixels<R>(
             return None;
         }
         Some(f(&cache.tiles))
+    })
+}
+
+pub(crate) fn classic_mips<R>(
+    tint: (i32, i32, i32),
+    f: impl FnOnce(&[mip::Tile]) -> R,
+) -> Option<R> {
+    let floor = with_assets(|assets| assets.floor)?;
+    FLOOR_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        refresh_floor_cache(&mut cache, floor, tint)?;
+        Some(f(&cache.mips))
+    })
+}
+
+pub(crate) fn tower_mips<R>(floor: u8, f: impl FnOnce(&[mip::Tile]) -> R) -> Option<R> {
+    with_assets(|assets| {
+        let bank =
+            &assets.floor_mips[usize::from(floor.saturating_sub(1)).min(TOWER_FLOOR_COUNT - 1)];
+        bank.iter().all(mip::Tile::ready).then(|| f(bank))
+    })
+}
+
+pub(crate) fn wall_mips<R>(f: impl FnOnce(&[mip::Tile]) -> R) -> Option<R> {
+    with_assets(|assets| {
+        assets
+            .wall_mips
+            .iter()
+            .all(mip::Tile::ready)
+            .then(|| f(&assets.wall_mips))
     })
 }
 
