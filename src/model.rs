@@ -691,6 +691,7 @@ pub struct Game {
     pub input: InputState,
     pub fx: Fx,
     pub cues: CueQueue,
+    combat_audio: crate::audio::CombatAudio,
     /// Persistent records and settings.
     pub save: SaveHandle,
     /// Shared with the installed `I18n` resource; `set_lang` flips it.
@@ -832,6 +833,7 @@ impl Game {
             input: InputState::default(),
             fx: Fx::new(),
             cues: CueQueue::default(),
+            combat_audio: Default::default(),
             save,
             locale,
             stage: StackStage::bounded(STAGE_CAPACITY).into(),
@@ -930,7 +932,8 @@ impl Game {
             let fast_combat =
                 self.fast_speed && self.sim.phase == Phase::Arena && !self.blocks_sim_cine();
             let sub_steps = if fast_combat { 2usize } else { 1usize };
-            self.fx.tick(elapsed_ms.saturating_mul(sub_steps as u32));
+            self.fx
+                .tick_scaled(elapsed_ms.saturating_mul(sub_steps as u32), elapsed_ms);
             if self.cine != Cine::None {
                 self.cine_ms = self.cine_ms.saturating_add(elapsed_ms);
                 self.tick_transform_cine_beats();
@@ -1034,8 +1037,8 @@ impl Game {
                         break;
                     }
                     self.sim.step(step_dt, move_input);
-                    for event in self.sim.drain_events() {
-                        self.fx.ingest(&event);
+                    for (event, contact) in self.sim.drain_with_contacts() {
+                        self.fx.ingest_contact(&event, contact);
                         let suppress_plain = matches!(
                             event,
                             SimEvent::BossSpawned { .. }
@@ -1044,6 +1047,7 @@ impl Game {
                                 | SimEvent::ShieldBroken { .. }
                         );
                         if !suppress_plain
+                            && !self.combat_audio.collect(&event, contact)
                             && let Some(cue) = crate::audio::cue_for(&event)
                             && regular_n < CUE_SLOTS
                         {
@@ -1191,9 +1195,10 @@ impl Game {
                 self.fx.rig.cine_look(deg, elapsed_ms);
             }
             // Drain any residual events emitted outside `Phase::Arena` (e.g. menu/bot actions).
-            for event in self.sim.drain_events() {
-                self.fx.ingest(&event);
-                if let Some(cue) = crate::audio::cue_for(&event)
+            for (event, contact) in self.sim.drain_with_contacts() {
+                self.fx.ingest_contact(&event, contact);
+                if !self.combat_audio.collect(&event, contact)
+                    && let Some(cue) = crate::audio::cue_for(&event)
                     && regular_n < CUE_SLOTS
                 {
                     regular_cues[regular_n] = Some(cue);
@@ -1237,6 +1242,7 @@ impl Game {
             for cue in regular_cues.into_iter().take(regular_n).flatten() {
                 self.cues.push(cue);
             }
+            self.combat_audio.flush(now_ms, &mut self.cues);
             // High-priority hero hurt & shield-break feedback: always placed at
             // the front of the cue queue so the 3-cue per-frame budget never
             // swallows player damage feedback behind routine gunfire/pickups.
@@ -1263,10 +1269,12 @@ impl Game {
             }
             self.sync_hud();
             if self.sim.phase == Phase::Arena
+                && !player_hit
+                && !shield_broke
                 && let Some(cue) =
                     crate::audio::low_hp_warning(self.hud.hp, self.hud.max_hp, self.frame)
             {
-                self.cues.push(cue);
+                self.cues.push_front(cue);
             }
             self.sync_menus();
             self.check_run_end();
@@ -2578,6 +2586,7 @@ impl Game {
             self.selected_tainted && self.tainted_unlocked(self.selected_character),
         );
         self.fx.reset_run();
+        self.combat_audio = Default::default();
         let mut meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
@@ -3775,6 +3784,7 @@ impl Game {
         );
         self.sim.daily_run = true;
         self.fx.reset_run();
+        self.combat_audio = Default::default();
         let meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());

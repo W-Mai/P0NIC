@@ -456,14 +456,17 @@ impl Sim {
                         self.enemies[i].hp -= bonus;
                         self.enemies[i].hit_flash = Fixed::from_ratio(3, 20);
                         self.damage_dealt += bonus;
-                        self.emit(SimEvent::EnemyHit {
-                            uid,
-                            x: ex,
-                            y: ey,
-                            amount: bonus,
-                            crit: false,
-                            weapon: Some(id),
-                        });
+                        self.emit_contact(
+                            SimEvent::EnemyHit {
+                                uid,
+                                x: ex,
+                                y: ey,
+                                amount: bonus,
+                                crit: false,
+                                weapon: Some(id),
+                            },
+                            super::Contact::new(&self.enemies[i], [tx, ty], true),
+                        );
                     }
                 }
                 true

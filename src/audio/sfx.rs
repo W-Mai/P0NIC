@@ -12,14 +12,14 @@ use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
 use super::score::{MS, note};
 use super::{
     ACHIEVEMENT, BOSS_DEATH, BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD,
-    BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CRIT, ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E,
-    GRAZE_G, HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR,
-    HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL,
-    HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER, HURT_RUBBER_DUCK, HURT_STACK_FRAME,
-    HURT_TANK, HURT_WARRIOR, LEVEL_UP, LOW_HP, MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3,
-    PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME,
-    SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, UI_CONFIRM, UI_MOVE,
-    VICTORY, WAVE_START,
+    BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT,
+    ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HURT_ALLROUNDER, HURT_ASSASSIN,
+    HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER,
+    HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
+    HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, LEVEL_UP, LOW_HP,
+    MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT,
+    RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL,
+    SHOP_SELL, STAGGER, SWING, UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START, WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -50,6 +50,61 @@ static MELEE_HIT_NOTES: [NoteEvent; 3] = [
     note(0, 30, 60, 84, Waveform::Noise),
     note(30, 40, 55, 70, Waveform::Square),
     note(70, 50, 38, 62, Waveform::Sine),
+];
+
+static SWING_NOTES: [NoteEvent; 4] = [
+    note(0, 11, 78, 24, Waveform::Noise),
+    note(11, 18, 67, 53, Waveform::Noise),
+    note(29, 20, 59, 30, Waveform::Triangle),
+    note(49, 21, 49, 15, Waveform::Noise),
+];
+
+static CONTACT_SOFT_NOTES: [NoteEvent; 4] = [
+    note(0, 13, 56, 83, Waveform::Noise),
+    note(13, 14, 62, 71, Waveform::Square),
+    note(27, 20, 47, 66, Waveform::Triangle),
+    note(47, 33, 39, 44, Waveform::Sine),
+];
+
+static CONTACT_METAL_NOTES: [NoteEvent; 5] = [
+    note(0, 5, 73, 54, Waveform::Noise),
+    note(5, 12, 92, 46, Waveform::Square),
+    note(17, 17, 76, 44, Waveform::Triangle),
+    note(34, 42, 89, 31, Waveform::Sine),
+    note(76, 34, 96, 12, Waveform::Sine),
+];
+
+static CONTACT_CRYSTAL_NOTES: [NoteEvent; 5] = [
+    note(0, 5, 84, 39, Waveform::Noise),
+    note(5, 12, 101, 46, Waveform::Triangle),
+    note(17, 21, 94, 45, Waveform::Sine),
+    note(38, 32, 106, 23, Waveform::Sine),
+    note(70, 46, 94, 12, Waveform::Sine),
+];
+
+static JUST_DODGE_NOTES: [NoteEvent; 5] = [
+    note(0, 18, 64, 24, Waveform::Noise),
+    note(18, 25, 72, 43, Waveform::Noise),
+    note(43, 48, 76, 43, Waveform::Triangle),
+    note(91, 66, 88, 43, Waveform::Sine),
+    note(157, 74, 88, 17, Waveform::Sine),
+];
+
+static WEAKPOINT_NOTES: [NoteEvent; 4] = [
+    note(0, 6, 89, 47, Waveform::Noise),
+    note(6, 15, 99, 41, Waveform::Square),
+    note(21, 46, 99, 53, Waveform::Sine),
+    note(67, 55, 99, 20, Waveform::Sine),
+];
+
+static STAGGER_NOTES: [NoteEvent; 7] = [
+    note(0, 18, 64, 85, Waveform::Noise),
+    note(18, 30, 73, 74, Waveform::Square),
+    note(48, 26, 62, 71, Waveform::Square),
+    note(74, 14, 57, 57, Waveform::Noise),
+    note(88, 38, 50, 76, Waveform::Triangle),
+    note(126, 57, 43, 73, Waveform::Triangle),
+    note(183, 95, 36, 57, Waveform::Sine),
 ];
 
 /// Ranged: six square steps falling a ninth, over a soft low tail.
@@ -545,6 +600,19 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(UI_MOVE, Score::new(MS, 42, false, &UI_MOVE_NOTES)),
     AudioCue::new(UI_CONFIRM, Score::new(MS, 230, false, &UI_CONFIRM_NOTES)),
     AudioCue::new(WAVE_START, Score::new(MS, 640, false, &WAVE_START_NOTES)),
+    AudioCue::new(SWING, Score::new(MS, 70, false, &SWING_NOTES)),
+    AudioCue::new(CONTACT_SOFT, Score::new(MS, 80, false, &CONTACT_SOFT_NOTES)),
+    AudioCue::new(
+        CONTACT_METAL,
+        Score::new(MS, 110, false, &CONTACT_METAL_NOTES),
+    ),
+    AudioCue::new(
+        CONTACT_CRYSTAL,
+        Score::new(MS, 116, false, &CONTACT_CRYSTAL_NOTES),
+    ),
+    AudioCue::new(JUST_DODGE, Score::new(MS, 231, false, &JUST_DODGE_NOTES)),
+    AudioCue::new(WEAKPOINT, Score::new(MS, 122, false, &WEAKPOINT_NOTES)),
+    AudioCue::new(STAGGER, Score::new(MS, 278, false, &STAGGER_NOTES)),
     AudioCue::new(MELEE_HIT, Score::new(MS, 120, false, &MELEE_HIT_NOTES)),
     AudioCue::new(RANGED_SHOT, Score::new(MS, 124, false, &RANGED_SHOT_NOTES)),
     AudioCue::new(ENEMY_DEATH, Score::new(MS, 260, false, &ENEMY_DEATH_NOTES)),
@@ -780,6 +848,13 @@ variant_bank! {
     ui_move: UI_MOVE, UI_MOVE_NOTES;
     ui_confirm: UI_CONFIRM, UI_CONFIRM_NOTES;
     wave_start: WAVE_START, WAVE_START_NOTES;
+    swing: SWING, SWING_NOTES;
+    contact_soft: CONTACT_SOFT, CONTACT_SOFT_NOTES;
+    contact_metal: CONTACT_METAL, CONTACT_METAL_NOTES;
+    contact_crystal: CONTACT_CRYSTAL, CONTACT_CRYSTAL_NOTES;
+    just_dodge: JUST_DODGE, JUST_DODGE_NOTES;
+    weakpoint: WEAKPOINT, WEAKPOINT_NOTES;
+    stagger: STAGGER, STAGGER_NOTES;
     melee_hit: MELEE_HIT, MELEE_HIT_NOTES;
     ranged_shot: RANGED_SHOT, RANGED_SHOT_NOTES;
     enemy_death: ENEMY_DEATH, ENEMY_DEATH_NOTES;

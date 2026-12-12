@@ -980,7 +980,7 @@ impl Sim {
                                 let burn_dmg = (self.enemies[ei].max_hp
                                     * Fixed::from_ratio(3, 100))
                                 .max(Fixed::from_int(8));
-                                self.apply_direct_damage(ei, burn_dmg, false, None);
+                                self.damage_from(ei, burn_dmg, false, None, None);
                                 self.enemies[ei].burn = Fixed::from_int(2);
                                 self.enemies[ei].burn_dps = Fixed::from_int(6);
                             }

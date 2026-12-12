@@ -105,7 +105,7 @@ const ENEMY_SCALES: [i32; 6] = [256, 218, 320, 327, 384, 480];
 const ENEMY_BUCKETS: usize = ENEMY_SCALES.len();
 /// The white a flashing enemy is repainted toward, and how hard.
 const FLASH_TINT: [u8; 3] = [255, 255, 255];
-const FLASH_STRENGTH: i32 = 180;
+const FLASH_STRENGTH: i32 = 128;
 /// How far a tint pulls a palette, in 256ths.
 const TINT_STRENGTH: i32 = 116;
 
@@ -624,17 +624,13 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
     let Some(e) = game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
         return retired_part_visual(0);
     };
-    let (kind, role, x, y, facing, flash, cycle, laughing) = (
-        ModelKind::Enemy(e.kind),
-        e.boss_role,
-        e.x,
-        e.y,
-        e.facing,
-        e.hit_flash,
-        e.anim,
-        e.state == crate::sim::AiState::Laugh,
-    );
-    let (mut bob, mut roll, sx, sy) = gait(kind, cycle, fixed(flash), laughing);
+    let kind = ModelKind::Enemy(e.kind);
+    let role = e.boss_role;
+    let pulse = game.fx.impacts.get(uid);
+    let (cycle, [dx, dy], squash) =
+        pulse.map_or((e.anim, [Fixed::ZERO; 2], Fixed::ZERO), |p| p.pose(e.anim));
+    let (mut bob, mut roll, _, sy) =
+        gait(kind, cycle, squash, e.state == crate::sim::AiState::Laugh);
     // The sim grows boss collision radius ~1.5x; the voxel pose follows so the
     // body, its shadow and the hazard rings agree. The hit squash rides on the
     // same scale, which is all a stage-only viewport can do: it draws one world
@@ -648,7 +644,9 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
     } else {
         Fixed::ONE
     } * sy;
-    let flashing = fixed(flash) > Fixed::from_ratio(1, 2);
+    // The 404 morph has no hit event. Keep its own short flash.
+    let flashing = pulse.is_some_and(|p| p.bright())
+        || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
     // Undefined404 real 3D model morphing: alternates between the 404 hypercube
     // and the morphed defeated boss's actual 3D voxel model every 6s shift!
     let stack = if role == crate::sim::BossRole::Undefined404
@@ -658,7 +656,7 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
     } else {
         enemy_role_stack(e.kind, role, scale, flashing)
     };
-    let mut yaw = facing_yaw(facing);
+    let mut yaw = facing_yaw(e.facing);
     match role {
         crate::sim::BossRole::Undefined404 => {
             // Levitating cyber-anomaly slowly spins and hovers eerily above ground.
@@ -679,15 +677,12 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
         }
         _ => {}
     }
-    let _ = sx;
-    StackVisual::new(Geometry::Sampled(stack))
-        .at(Pose {
-            position: [fixed(x), bob, fixed(y)],
-            yaw,
-            pitch: Fixed::ZERO,
-            roll,
-        })
-        .with_flash(fixed(flash).clamp(Fixed::ZERO, Fixed::ONE))
+    StackVisual::new(Geometry::Sampled(stack)).at(Pose {
+        position: [e.x + dx, bob, e.y + dy],
+        yaw,
+        pitch: Fixed::ZERO,
+        roll,
+    })
 }
 
 /// One interactive 3D voxel room prop (desk, server rack, battery, coffee
@@ -1369,7 +1364,12 @@ fn build_variant(
             let tinted: Vec<[u8; 4]> = src
                 .palette()
                 .iter()
-                .map(|rgba| {
+                .enumerate()
+                .map(|(slot, rgba)| {
+                    // Leave the baked outline and contact AO dark during a hit.
+                    if strength == FLASH_STRENGTH && slot >= 32 {
+                        return *rgba;
+                    }
                     let mix = |a: u8, b: u8| {
                         ((u32::from(a) * keep as u32 + u32::from(b) * strength as u32) / 256) as u8
                     };

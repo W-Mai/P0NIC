@@ -45,6 +45,7 @@ pub use boss_ai::{
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};
 pub use enemies::{AiState, Enemy};
+pub(crate) use events::{Contact, Surface};
 pub use events::{ElementReactionKind, SimEvent};
 pub use meta::{
     DailySpec, HIST_FLAG_DAILY, HIST_FLAG_TAINTED, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP,
@@ -223,6 +224,7 @@ pub struct Sim {
     /// of the step size.
     pub(crate) spawn_frac: Fixed64,
     pub(crate) events: Vec<SimEvent>,
+    contacts: Vec<Option<Contact>>,
     pub(crate) next_uid: u32,
     pub(crate) upgrade_bonus: [i32; STAT_COUNT],
     pub(crate) boss_pending: bool,
@@ -382,6 +384,7 @@ impl Sim {
             spawn_accum: Fixed::ZERO,
             spawn_frac: Fixed64::ZERO,
             events: Vec::with_capacity(MAX_EVENTS),
+            contacts: Vec::with_capacity(MAX_EVENTS),
             next_uid: 1,
             upgrade_bonus: [0; STAT_COUNT],
             boss_pending: WAVES[0].boss.is_some(),
@@ -531,7 +534,25 @@ impl Sim {
     }
 
     pub fn drain_events(&mut self) -> std::vec::Drain<'_, SimEvent> {
+        self.contacts.clear();
         self.events.drain(..)
+    }
+
+    pub(crate) fn drain_with_contacts(
+        &mut self,
+    ) -> impl Iterator<Item = (SimEvent, Option<Contact>)> + '_ {
+        self.events
+            .drain(..)
+            .zip(self.contacts.drain(..).chain(std::iter::repeat(None)))
+    }
+
+    fn emit_contact(&mut self, event: SimEvent, contact: Contact) {
+        if self.events.len() < MAX_EVENTS {
+            // Only a prefix ending at the most recent contact needs storage.
+            self.contacts.resize(self.events.len(), None);
+            self.contacts.push(Some(contact));
+            self.emit(event);
+        }
     }
 
     pub fn stat(&self, stat: Stat) -> i32 {
@@ -1067,7 +1088,7 @@ impl Sim {
             if d <= reach {
                 let falloff =
                     Fixed::ONE - (d / reach.max(Fixed::ONE)).min(Fixed::ONE) * Fixed::HALF;
-                self.apply_direct_damage(i, damage * falloff, false, weapon);
+                self.damage_from(i, damage * falloff, false, weapon, Some([x, y]));
             }
         }
     }
@@ -1079,6 +1100,23 @@ impl Sim {
         amount: Fixed,
         crit: bool,
         weapon: Option<WeaponId>,
+    ) {
+        self.damage_from(
+            idx,
+            amount,
+            crit,
+            weapon,
+            Some([self.player.x, self.player.y]),
+        );
+    }
+
+    fn damage_from(
+        &mut self,
+        idx: usize,
+        amount: Fixed,
+        crit: bool,
+        weapon: Option<WeaponId>,
+        source: Option<[Fixed; 2]>,
     ) {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
@@ -1105,14 +1143,19 @@ impl Sim {
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
-        self.emit(SimEvent::EnemyHit {
+        let event = SimEvent::EnemyHit {
             uid,
             x,
             y,
             amount: dmg,
             crit,
             weapon,
-        });
+        };
+        if let Some(origin) = source {
+            self.emit_contact(event, Contact::new(&self.enemies[idx], origin, crit));
+        } else {
+            self.emit(event);
+        }
     }
 
     // ---- wave flow ------------------------------------------------------

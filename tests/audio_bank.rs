@@ -250,7 +250,7 @@ fn event_table() -> Vec<(SimEvent, Option<CueId>)> {
                 arc: num(0.0_f32),
                 thrust: false,
             },
-            Some(audio::MELEE_HIT),
+            Some(audio::SWING),
         ),
         (
             SimEvent::ShotFired {
@@ -343,7 +343,7 @@ fn cue_for_maps_every_event_variant() {
     for (event, expected) in &table {
         assert_eq!(audio::cue_for(event), *expected, "{event:?}");
         if let Some(cue) = expected {
-            assert!(audio::audio_bank().cue(*cue).is_some(), "{cue:?}");
+            assert!(audio::synth_bank().cue(*cue).is_some(), "{cue:?}");
         }
     }
 }

@@ -572,6 +572,11 @@ impl Sim {
         if crit && was_alive && self.enemies[idx].hp <= Fixed::ZERO {
             self.tainted_on_crit_kill();
         }
+        let contact = super::Contact::new(
+            &self.enemies[idx],
+            [from_x, from_y],
+            crit || explosion > Fixed::ZERO || knockback >= Fixed::from_int(100),
+        );
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
         if knockback > Fixed::ZERO {
@@ -626,14 +631,17 @@ impl Sim {
             self.heal_player(Fixed::ONE);
             self.emit(SimEvent::PlayerHealed { amount: Fixed::ONE });
         }
-        self.emit(SimEvent::EnemyHit {
-            uid,
-            x,
-            y,
-            amount: dmg,
-            crit,
-            weapon,
-        });
+        self.emit_contact(
+            SimEvent::EnemyHit {
+                uid,
+                x,
+                y,
+                amount: dmg,
+                crit,
+                weapon,
+            },
+            contact,
+        );
         if explosion > Fixed::ZERO {
             self.explode(x, y, explosion, amount * 3 / 5, weapon);
         }
@@ -655,7 +663,7 @@ impl Sim {
                 }
             }
             if best != usize::MAX {
-                self.apply_direct_damage(best, dmg / 2, false, weapon);
+                self.damage_from(best, dmg / 2, false, weapon, Some([x, y]));
             }
         }
         // 祖传Bug: the ancestral bug occasionally bites back (never during cinematics).
@@ -711,7 +719,7 @@ impl Sim {
                 x1: nx,
                 y1: ny,
             });
-            self.apply_direct_damage(best, damage, false, weapon);
+            self.damage_from(best, damage, false, weapon, Some([cx, cy]));
             hit[n] = self.enemies[best].uid;
             n += 1;
             current = best;

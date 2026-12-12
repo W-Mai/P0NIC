@@ -257,12 +257,12 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    // 878 original cues + 20 new SFX cues (18 hero hurt voices + shield hit/break) * 21 volume steps.
-    assert_eq!(bank.cues().len(), 1298);
+    // The 1,298 existing cues plus seven combat lines at 21 gain settings.
+    assert_eq!(bank.cues().len(), 1298 + 7 * 21);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
-    assert_eq!(ids.len(), 1298, "two cues share an id");
+    assert_eq!(ids.len(), bank.cues().len(), "two cues share an id");
     for cue in bank.cues() {
         let score = &cue.score;
         assert!(score.ticks_per_second > 0 && score.length_ticks > 0);
@@ -356,7 +356,7 @@ fn effects_keep_headroom_and_layer_their_timbres() {
             cue.id
         );
     }
-    assert_eq!(count, 56);
+    assert_eq!(count, 63);
 }
 
 #[test]
@@ -528,6 +528,13 @@ fn the_loudness_order_follows_the_mix() {
             level(quiet)
         );
     }
+    for contact in [CONTACT_SOFT, CONTACT_METAL, CONTACT_CRYSTAL] {
+        assert!(level(SWING) < level(contact));
+        assert!(level(contact) < level(PLAYER_HURT));
+        for accent in [JUST_DODGE, WEAKPOINT, STAGGER] {
+            assert!(level(contact) < level(accent));
+        }
+    }
     // A graze is a light sparkle under a hit.
     for cue in GRAZE_CUES {
         assert!(
@@ -674,7 +681,7 @@ fn events_map_to_the_cues_they_should() {
                 arc: zero,
                 thrust: false,
             },
-            Some(MELEE_HIT),
+            Some(SWING),
         ),
         (
             SimEvent::ShotFired {
@@ -2137,7 +2144,7 @@ fn every_effect_has_a_quieter_copy_at_each_volume_step() {
             0
         );
     }
-    assert_eq!(checked, 56 * 20);
+    assert_eq!(checked, 63 * 20);
     // The achievement phrase, which loops, has its copies too.
     for step in 1..=sfx::VOLUME_STEPS {
         assert!(
@@ -2400,4 +2407,63 @@ fn a_camera_phase_beat_stands_in_for_the_directors_stinger() {
     mock::set_ms(1_000 + 16);
     app.tick();
     assert!(!cue_ids(&trace.0.borrow(), true).contains(&BOSS_PHASE));
+}
+
+#[test]
+fn impact_audio_merges_contacts_and_protects_counter_windows() {
+    use crate::sim::{Contact, Surface};
+    let mut mix = CombatAudio::default();
+    let mut cues = crate::model::CueQueue::default();
+    let z = Fixed::ZERO;
+    let hit = |d| SimEvent::EnemyHit {
+        uid: 1,
+        x: z,
+        y: z,
+        amount: Fixed::from_int(d),
+        crit: false,
+        weapon: None,
+    };
+    let info = |surface| {
+        Some(Contact {
+            surface,
+            direction: [z, z],
+            cycle: z,
+            heavy: false,
+        })
+    };
+    mix.collect(&hit(2), info(Surface::Soft));
+    mix.collect(&hit(5), info(Surface::Metal));
+    mix.collect(&hit(1), info(Surface::Crystal));
+    mix.flush(0, &mut cues);
+    let first = cues.take();
+    assert_eq!(first[0], Some(scaled(CONTACT_METAL)));
+    assert!(first[1].is_none());
+    mix.collect(&hit(1), info(Surface::Soft));
+    mix.flush(49, &mut cues);
+    assert!(cues.take()[0].is_none());
+    for _ in 0..CUE_SLOTS {
+        cues.push(RANGED_SHOT);
+    }
+    mix.collect(&hit(1), info(Surface::Crystal));
+    mix.collect(&SimEvent::WeakpointHit { x: z, y: z }, None);
+    mix.collect(&SimEvent::JustDodge { x: z, y: z }, None);
+    mix.collect(&SimEvent::BossStaggered { uid: 1, x: z, y: z }, None);
+    mix.flush(50, &mut cues);
+    let picked = cues.take();
+    assert_eq!(
+        picked[..3],
+        [
+            Some(scaled(STAGGER)),
+            Some(scaled(JUST_DODGE)),
+            Some(scaled(CONTACT_CRYSTAL))
+        ]
+    );
+    for (event, cue) in [
+        (SimEvent::JustDodge { x: z, y: z }, JUST_DODGE),
+        (SimEvent::BossStaggered { uid: 1, x: z, y: z }, STAGGER),
+        (SimEvent::WeakpointHit { x: z, y: z }, WEAKPOINT),
+    ] {
+        assert_eq!(cue_at(&event, 0), Some(cue));
+        assert_ne!(notes_of(cue), notes_of(CRIT));
+    }
 }

@@ -9,6 +9,51 @@ use crate::data::{
     ActiveArtifactId, EnemyId, HotfixMacroId, ItemId, MiddlewareId, TransformTag, WeaponId,
 };
 
+/// Presentation data captured before knockback or removal. Kept out of the
+/// public event stream so a hit still takes one slot, including on a kill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Surface {
+    Soft,
+    Metal,
+    Crystal,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Contact {
+    pub direction: [Fixed; 2],
+    pub cycle: Fixed,
+    pub surface: Surface,
+    pub heavy: bool,
+}
+
+impl Contact {
+    pub fn new(enemy: &super::Enemy, origin: [Fixed; 2], heavy: bool) -> Self {
+        let d = super::dist(origin[0], origin[1], enemy.x, enemy.y).max(Fixed::ONE);
+        let surface = if enemy.chill > Fixed::ZERO
+            || matches!(
+                enemy.boss_role,
+                super::BossRole::Phantom | super::BossRole::Undefined404
+            )
+            || enemy.kind == EnemyId::Wraith
+        {
+            Surface::Crystal
+        } else if enemy.kind.def().armor >= Fixed::from_int(2)
+            || matches!(enemy.kind, EnemyId::Turret | EnemyId::Golem | EnemyId::Tank)
+            || enemy.boss_role == super::BossRole::LegacyMonolith
+        {
+            Surface::Metal
+        } else {
+            Surface::Soft
+        };
+        Self {
+            direction: [(enemy.x - origin[0]) / d, (enemy.y - origin[1]) / d],
+            cycle: enemy.anim,
+            surface,
+            heavy,
+        }
+    }
+}
+
 /// Deterministic cross-element ground fusion reaction type (zero-alloc).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElementReactionKind {

@@ -3356,3 +3356,51 @@ fn meta_v7_daily_challenge_and_10_run_history_round_trip() {
     assert!(sim.meta.daily_cleared_on(super::meta::daily_day_code()));
     assert!(sim.meta.daily_best_on(super::meta::daily_day_code()) > 0);
 }
+
+#[test]
+fn impact_metadata_survives_kills_and_stays_aligned_across_drains() {
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    let f = Fixed::from_int;
+    push_enemy(&mut sim, EnemyId::Tank, f(100), f(80), f(5));
+    sim.emit(SimEvent::ShopSold);
+    sim.damage_enemy(
+        0,
+        f(30),
+        true,
+        None,
+        f(60),
+        f(0),
+        f(0),
+        0,
+        f(0),
+        f(20),
+        f(80),
+    );
+    sim.enemies.clear();
+    sim.emit(SimEvent::ShopSold);
+    let mut hits = 0;
+    for (event, contact) in sim.drain_with_contacts() {
+        if matches!(event, SimEvent::EnemyHit { .. }) {
+            let hit = contact.unwrap();
+            assert!(hit.heavy);
+            assert_eq!(hit.surface, Surface::Metal);
+            assert_eq!(hit.direction, [f(1), f(0)]);
+            hits += 1;
+        } else {
+            assert!(contact.is_none());
+        }
+    }
+    assert_eq!(hits, 1);
+    push_enemy(&mut sim, EnemyId::Runner, f(30), f(80), f(150));
+    sim.enemies[0].chill = f(2);
+    sim.damage_from(0, f(4), false, None, Some([f(30), f(100)]));
+    let (_, hit) = sim
+        .drain_with_contacts()
+        .find(|(_, h)| h.is_some())
+        .unwrap();
+    assert_eq!(hit.unwrap().surface, Surface::Crystal);
+    sim.damage_from(0, f(4), false, None, Some([f(30), f(100)]));
+    drop(sim.drain_events());
+    sim.damage_from(0, f(1), false, None, None);
+    assert!(sim.drain_with_contacts().all(|(_, h)| h.is_none()));
+}

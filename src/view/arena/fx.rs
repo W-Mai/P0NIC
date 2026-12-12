@@ -7,9 +7,10 @@ use mirui::prelude::*;
 use mirui::types::Fixed64;
 
 use crate::model::fixed;
-use crate::sim::{PickupKind, SimEvent};
+use crate::sim::{Contact, PickupKind, SimEvent, Surface};
 
 use super::camera::CameraRig;
+use super::impact::{Impacts, Weight};
 
 const SPARKS: usize = 96;
 /// Boss spell-card circles (one per live phase announcement).
@@ -339,6 +340,7 @@ const SHAKE_PERIOD_MS: u32 = 50;
 #[derive(Clone)]
 pub struct Fx {
     pub shake: f32,
+    pub(super) impacts: Impacts,
     /// Top-down / third-person rig and its springs.
     pub rig: CameraRig,
     shake_ms: u32,
@@ -409,6 +411,7 @@ impl Default for Fx {
     fn default() -> Self {
         Self {
             shake: 0.0,
+            impacts: Impacts::new(),
             rig: CameraRig::new(),
             shake_ms: 0,
             cam: [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(500)],
@@ -479,6 +482,11 @@ impl Fx {
 
     /// Advance effect lifetimes and decay the screen flashes. Called by the model.
     pub fn tick(&mut self, dt_ms: u32) {
+        self.tick_scaled(dt_ms, dt_ms);
+    }
+
+    pub(crate) fn tick_scaled(&mut self, dt_ms: u32, real_ms: u32) {
+        self.impacts.tick(real_ms);
         self.rig.step(dt_ms);
         let dt = Fixed::from_ratio(dt_ms.min(1000) as i32, 1000);
         // Shake decays in about a fifth of a second; the phase keeps running so
@@ -990,16 +998,41 @@ impl Fx {
 
     /// Map a simulation event into effect state.
     pub fn ingest(&mut self, event: &SimEvent) {
+        self.ingest_contact(event, None);
+    }
+
+    pub(crate) fn ingest_contact(&mut self, event: &SimEvent, contact: Option<Contact>) {
         match *event {
             SimEvent::EnemyHit {
+                uid,
                 x,
                 y,
                 amount,
                 crit,
                 weapon,
-                ..
             } => {
                 let (x, y) = (fixed(x), fixed(y));
+                self.number(x, y, amount.to_int(), crit, false);
+                if let Some(hit) = contact {
+                    let weight = if crit {
+                        Weight::Critical
+                    } else if hit.heavy {
+                        Weight::Heavy
+                    } else {
+                        Weight::Light
+                    };
+                    if !self.impacts.start(uid, weight, Some(hit)) {
+                        return;
+                    }
+                    self.contact_bits(x, y, hit);
+                    if hit.heavy {
+                        self.impacts
+                            .shake(&mut self.shake, if crit { 0.75 } else { 0.45 });
+                    }
+                } else if !crit && weapon.is_none() {
+                    // Environmental damage ticks do not retrigger the contact pose.
+                    return;
+                }
                 let element = element_of(weapon);
                 let (color, shape, count) = match element {
                     1 => (Color::rgb(255, 150, 60), 0u8, 3),
@@ -1045,6 +1078,8 @@ impl Fx {
                         self.bit(x, y, Color::rgb(140, 240, 160), 11, fixed(140.0));
                     }
                 }
+                // The material spray replaces generic motes. Keep elemental signatures.
+                let count = if contact.is_some() { count - 2 } else { count };
                 for _ in 0..count {
                     self.bit(x, y, color, shape, fixed(90.0));
                 }
@@ -1058,7 +1093,6 @@ impl Fx {
                     );
                     self.bit(x, y, Color::rgb(255, 255, 255), 3, fixed(150.0));
                 }
-                self.number(x, y, amount.to_int(), crit, false);
             }
             SimEvent::EnemyKilled {
                 x, y, boss, kind, ..
@@ -1280,8 +1314,8 @@ impl Fx {
                     0,
                     2000u32.wrapping_add(x.to_int() as u32),
                 );
-                self.boom = (self.boom + Fixed::from_ratio(50, 100)).min(Fixed::ONE);
-                self.add_shake(1.0);
+                self.boom = self.boom.max(Fixed::HALF);
+                self.impacts.shake(&mut self.shake, 1.0);
             }
             SimEvent::LevelUp { .. } => {
                 self.level = Fixed::ONE;
@@ -1409,6 +1443,7 @@ impl Fx {
                 );
             }
             SimEvent::FloorEntered { .. } => {
+                self.impacts.clear();
                 // Two floors can have nearby spawn coordinates but no shared path.
                 self.cam_ready = false;
                 // Wipe transient ground scars when ascending to a new Tower floor.
@@ -1682,7 +1717,8 @@ impl Fx {
                     }
                 }
             }
-            SimEvent::BossStaggered { x, y, .. } => {
+            SimEvent::BossStaggered { uid, x, y } => {
+                self.impacts.start(uid, Weight::Stagger, None);
                 let (x, y) = (fixed(x), fixed(y));
                 self.ring_glitch(
                     x,
@@ -1789,6 +1825,41 @@ impl Fx {
             .iter()
             .filter(|c| c.life > Fixed::ZERO)
             .map(|c| (Point::new(c.x0, c.y0), Point::new(c.x1, c.y1), c.life))
+    }
+
+    fn contact_bits(&mut self, x: Fixed, y: Fixed, hit: Contact) {
+        let (color, shape, speed, ms) = match hit.surface {
+            Surface::Soft => (Color::rgb(238, 154, 100), 2, 88, 135),
+            Surface::Metal => (Color::rgb(255, 213, 116), 0, 178, 165),
+            Surface::Crystal => (Color::rgb(157, 232, 255), 1, 132, 215),
+        };
+        let [dx, dy] = hit.direction;
+        let total = Fixed::from_ratio(ms, 1000);
+        let spread: &[i32] = if hit.heavy {
+            &[-85, -25, 37, 90]
+        } else {
+            &[-56, 56]
+        };
+        for &side in spread {
+            let cross = Fixed::from_ratio(side, 100);
+            let (vx, vy) = if dx == Fixed::ZERO && dy == Fixed::ZERO {
+                (cross, Fixed::from_ratio(-1, 2))
+            } else {
+                (dx - dy * cross, dy + dx * cross)
+            };
+            self.bits[self.bit_head] = Bit {
+                x: x + vx * 6,
+                y: y + vy * 6,
+                vx: vx * speed,
+                vy: vy * speed,
+                life: total,
+                total,
+                color,
+                shape,
+                rot: Fixed::from_int(side),
+            };
+            self.bit_head = (self.bit_head + 1) % BITS;
+        }
     }
 
     fn bit(&mut self, x: Fixed, y: Fixed, color: Color, shape: u8, speed: Fixed) {

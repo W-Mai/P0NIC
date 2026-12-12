@@ -3,6 +3,8 @@
 //! system hands them to the audio host, and `install` wires the host sink and
 //! the scene-following music.
 
+mod combat;
+pub(crate) use combat::CombatAudio;
 mod director;
 mod music;
 mod score;
@@ -111,6 +113,14 @@ pub const HURT_GARBAGE_COLLECTOR: CueId = CueId::new(99);
 pub const SHIELD_HIT: CueId = CueId::new(244);
 /// Blue Slack Shield shattered under incoming damage.
 pub const SHIELD_BREAK: CueId = CueId::new(245);
+
+pub const SWING: CueId = CueId::new(246);
+pub const CONTACT_SOFT: CueId = CueId::new(247);
+pub const CONTACT_METAL: CueId = CueId::new(248);
+pub const CONTACT_CRYSTAL: CueId = CueId::new(249);
+pub const JUST_DODGE: CueId = CueId::new(250);
+pub const WEAKPOINT: CueId = CueId::new(251);
+pub const STAGGER: CueId = CueId::new(252);
 
 /// What a camera beat asks the music to do.
 // `Warn` is for the warning beat `Cine` does not have yet.
@@ -270,10 +280,9 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::WaveStarted { .. } => WAVE_START,
         // Clearing the last wave is the only victory the simulation announces.
         SimEvent::WaveCleared { wave } if fixed(*wave) >= fixed(WAVE_COUNT) => VICTORY,
-        SimEvent::MeleeSwing { .. } => MELEE_HIT,
+        SimEvent::MeleeSwing { .. } => SWING,
         SimEvent::ShotFired { .. } => RANGED_SHOT,
-        // Ordinary hits stay silent: they arrive several per tick. A critical
-        // one rings once.
+        // The game batches contact sounds across both simulation substeps.
         SimEvent::EnemyHit { crit: true, .. } => CRIT,
         SimEvent::EnemyKilled { boss: false, .. } => ENEMY_DEATH,
         SimEvent::EnemyKilled { boss: true, .. } if !cine_recent(1, now_ms) => BOSS_DEATH,
@@ -292,7 +301,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         // A graze arrives several times a frame in a dense pattern, so it
         // goes through the gate.
         SimEvent::Graze { .. } => return graze_cue(now_ms),
-        SimEvent::JustDodge { .. } => CRIT,
+        SimEvent::JustDodge { .. } => JUST_DODGE,
         SimEvent::OomFusion { .. } => BOSS_SPAWN,
         SimEvent::TransformationUnlocked { .. } => LEVEL_UP,
         SimEvent::TechDebtOverflow => BOSS_SPAWN,
@@ -302,7 +311,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::RingSwapped { .. } => UI_MOVE,
         SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
         SimEvent::BlackHoleBurst { .. } => CRIT,
-        SimEvent::BossStaggered { .. } => LEVEL_UP,
+        SimEvent::BossStaggered { .. } => STAGGER,
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
         SimEvent::CollectorDefeated { .. } => VICTORY,
         SimEvent::PropDestroyed { .. } => MELEE_HIT,
@@ -314,7 +323,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         }
         SimEvent::VaultBreached { .. } | SimEvent::ShopRobbed { .. } => BOSS_SPAWN,
         SimEvent::CleanArchitectureReward { .. } => LEVEL_UP,
-        SimEvent::WeakpointHit { .. } => CRIT,
+        SimEvent::WeakpointHit { .. } => WEAKPOINT,
         SimEvent::TransformPulse { tag, .. } => match tag {
             crate::data::TransformTag::AiCode => GRAZE_B,
             crate::data::TransformTag::SlackHeal => GRAZE_G,
@@ -349,7 +358,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=245) {
+    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=252) {
         return cue;
     }
     match sfx_step() {

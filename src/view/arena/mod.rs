@@ -8,6 +8,7 @@ pub mod effects;
 pub mod floor;
 pub mod fx;
 pub mod ground;
+mod impact;
 pub mod optics;
 pub mod paint;
 pub mod resolution;
