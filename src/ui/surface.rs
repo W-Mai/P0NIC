@@ -18,6 +18,7 @@ use mirui::types::{Transform, TransformClass};
 use mirui::ui::Theme;
 use mirui::ui::theme::WidgetState;
 use mirui::ui::view::PaintCtx;
+use mirui::ui::widgets::ProgressBar;
 
 use crate::model::Game;
 use crate::theme;
@@ -890,18 +891,20 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
     // bottom/right cool undercut shadow, plus 3-band stepped vertical hardware sheen).
     let b_off = Fixed::from_int(look.border.max(1));
     let inner_h = (body.h - inner_ins * 2).max(Fixed::ONE);
-    if look.recessed {
-        // Carved 4-sided recessed OLED/hardware well: dark top+left shadow, bright bottom+right lip.
+    if look.recessed || (pressed && look.interactive) {
+        // Carved 4-sided recessed well (or physically depressed arcade button):
+        // dark top+left inner shadow and bright bottom+right catchlight rim.
+        let top_shadow_h = if pressed { 2 } else { 4 };
         fill_linear(
             &mut *paint,
             transform,
             Rect::new(
                 body.x + inner_ins,
-                body.y + Fixed::from_int(2),
+                body.y + b_off,
                 inner_w,
-                Fixed::from_int(4),
+                Fixed::from_int(top_shadow_h),
             ),
-            Color::rgba(0, 0, 0, 108),
+            Color::rgba(0, 0, 0, if pressed { 128 } else { 108 }),
             Fixed::ZERO,
         );
         if body.h >= Fixed::from_int(18) {
@@ -911,10 +914,10 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 Rect::new(
                     body.x + b_off,
                     body.y + inner_ins,
-                    Fixed::from_int(3),
+                    Fixed::from_int(if pressed { 2 } else { 3 }),
                     inner_h,
                 ),
-                Color::rgba(0, 0, 0, 76),
+                Color::rgba(0, 0, 0, if pressed { 96 } else { 76 }),
                 Fixed::ZERO,
             );
             fill_linear(
@@ -926,7 +929,7 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                     Fixed::from_int(2),
                     inner_h,
                 ),
-                Color::rgba(204, 212, 255, 28),
+                Color::rgba(204, 212, 255, if pressed { 44 } else { 28 }),
                 Fixed::ZERO,
             );
         }
@@ -935,11 +938,11 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
             transform,
             Rect::new(
                 body.x + inner_ins,
-                body.y + body.h - Fixed::from_int(3),
+                body.y + body.h - b_off - Fixed::from_int(2),
                 inner_w,
                 Fixed::from_int(2),
             ),
-            Color::rgba(210, 214, 255, 42),
+            Color::rgba(218, 224, 255, if pressed { 58 } else { 42 }),
             Fixed::ZERO,
         );
     } else if look.sheen > 0 {
@@ -1048,6 +1051,53 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
                 groove,
                 Fixed::ZERO,
             );
+        }
+        // Machined 2x2 bevel corner catchlight (top-left sunlit glint + bottom-right shade)
+        // on weapon/shop slots, cards, keycaps, and action buttons for crisp pixel relief.
+        if body.w >= Fixed::from_int(20) && body.h >= Fixed::from_int(16) {
+            let cx = body.x + b_off;
+            let cy = body.y + b_off;
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(cx, cy, Fixed::from_int(2), Fixed::from_int(2)),
+                Color::rgba(255, 254, 238, rim_hi.saturating_add(36)),
+                Fixed::ZERO,
+            );
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    body.x + body.w - b_off - Fixed::from_int(2),
+                    body.y + body.h - b_off - Fixed::from_int(2),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(4, 3, 14, rim_lo.saturating_add(36)),
+                Fixed::ZERO,
+            );
+        }
+        // Crisp 2px pixel-stepped diagonal gold specular reflection across Primary arcade CTA buttons.
+        if surface.skin == Skin::Primary
+            && body.w >= Fixed::from_int(64)
+            && body.h >= Fixed::from_int(22)
+        {
+            let glint_x0 = (body.x + body.w * Fixed::from_ratio(16, 100)).round();
+            let step_h = Fixed::from_int(4);
+            let steps = ((body.h - b_off * 2 - Fixed::from_int(4)) / step_h)
+                .to_int()
+                .clamp(1, 6);
+            for s in 0..steps {
+                let gx = glint_x0 + Fixed::from_int(s * 2);
+                let gy = body.y + b_off + Fixed::from_int(2 + s * 4);
+                fill_linear(
+                    &mut *paint,
+                    transform,
+                    Rect::new(gx, gy, Fixed::from_int(6), step_h),
+                    Color::rgba(255, 254, 236, 44),
+                    Fixed::ZERO,
+                );
+            }
         }
     }
 
@@ -1166,6 +1216,200 @@ pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!())
             transform,
             Rect::new(ex - t, ey - arm, t, arm),
             brk_col,
+            Fixed::ZERO,
+        );
+    }
+}
+
+/// Machined 16-bit pixel-art meter renderer mounted at `priority = 65` right
+/// over built-in `ProgressBar` (`priority = 60`). Upgrades EVERY gauge across
+/// HUD, Boss bar, weapon cooldowns, Codex and Achievements with:
+/// - 1px dark obsidian chassis frame + carved recessed cavity & subtle track ticks;
+/// - top warm sunlit glass bevel + bottom cool undercut shadow;
+/// - crisp 2px pixel-stepped diagonal glass specular bands (zero smooth vectors);
+/// - subtle segmented vertical scale ticks & a bright 2px live leading-edge cap.
+#[view(component = ProgressBar, name = "PixelProgressBar", priority = 65)]
+pub fn paint_pixel_progress_bar(pb: component!(), theme: res!(Theme), paint: paint!()) {
+    let rect = paint.rect();
+    let rx = rect.x.round();
+    let ry = rect.y.round();
+    let rw = rect.w.round();
+    let rh = rect.h.round();
+    let rw_i = rw.to_int();
+    let rh_i = rh.to_int();
+    if rw_i < 4 || rh_i < 2 {
+        return;
+    }
+    let transform = paint.transform();
+    let state = paint.state();
+    let track_col = pb.track_color.resolve_in(&theme, state);
+    let fill_col = pb.fill_color.resolve_in(&theme, state);
+    let frac = pb.value.clamp(Fixed::ZERO, Fixed::ONE);
+
+    // 1. Crisp 1px outer obsidian hardware border + carved recessed track body.
+    let outer = Rect::new(rx, ry, rw, rh);
+    fill_linear(
+        &mut *paint,
+        transform,
+        outer,
+        Color::rgba(6, 5, 16, 238),
+        Fixed::ZERO,
+    );
+    let inset = if rh_i >= 4 { 1 } else { 0 };
+    let ix = rx + Fixed::from_int(inset);
+    let iy = ry + Fixed::from_int(inset);
+    let iw_i = (rw_i - inset * 2).max(1);
+    let ih_i = (rh_i - inset * 2).max(1);
+    let inner = Rect::new(ix, iy, Fixed::from_int(iw_i), Fixed::from_int(ih_i));
+    fill_linear(&mut *paint, transform, inner, track_col, Fixed::ZERO);
+
+    // Top 1px carved cavity shadow + bottom 1px recessed highlight lip on empty track.
+    if ih_i >= 3 {
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ix, iy, Fixed::from_int(iw_i), Fixed::ONE),
+            Color::rgba(0, 0, 0, 124),
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                ix,
+                iy + Fixed::from_int(ih_i - 1),
+                Fixed::from_int(iw_i),
+                Fixed::ONE,
+            ),
+            Color::rgba(196, 206, 255, 28),
+            Fixed::ZERO,
+        );
+    }
+    // Subtle recessed scale notches inside empty track on wide tall gauges.
+    if iw_i >= 64 && ih_i >= 6 {
+        let step = 20;
+        let mut tx = step;
+        while tx < iw_i - 4 {
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    ix + Fixed::from_int(tx),
+                    iy + Fixed::ONE,
+                    Fixed::ONE,
+                    Fixed::from_int(ih_i - 2),
+                ),
+                Color::rgba(196, 204, 248, 18),
+                Fixed::ZERO,
+            );
+            tx += step;
+        }
+    }
+
+    // 2. Active pixel-art gauge fill.
+    let fill_w_i = if frac <= Fixed::ZERO {
+        0
+    } else {
+        (Fixed::from_int(iw_i) * frac)
+            .round()
+            .to_int()
+            .clamp(1, iw_i)
+    };
+    if fill_w_i <= 0 {
+        return;
+    }
+    let fill_w = Fixed::from_int(fill_w_i);
+    let fill_rect = Rect::new(ix, iy, fill_w, Fixed::from_int(ih_i));
+    fill_linear(&mut *paint, transform, fill_rect, fill_col, Fixed::ZERO);
+
+    // Top sunlit bevel highlight & bottom cool undercut shadow.
+    let hi_h = if ih_i >= 8 { 2 } else { 1 };
+    let lo_h = if ih_i >= 8 { 2 } else { 1 };
+    if ih_i >= 3 {
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(ix, iy, fill_w, Fixed::from_int(hi_h)),
+            Color::rgba(255, 252, 234, if ih_i >= 6 { 132 } else { 96 }),
+            Fixed::ZERO,
+        );
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                ix,
+                iy + Fixed::from_int(ih_i - lo_h),
+                fill_w,
+                Fixed::from_int(lo_h),
+            ),
+            Color::rgba(6, 4, 18, if ih_i >= 6 { 114 } else { 88 }),
+            Fixed::ZERO,
+        );
+    }
+
+    // Crisp 2px pixel-stepped diagonal glass specular glints across tall bars.
+    if ih_i >= 6 && fill_w_i >= 14 {
+        let mut bx = 8;
+        let band_h = (ih_i - hi_h - lo_h).max(2);
+        let rows = (band_h / 2).max(1);
+        while bx < fill_w_i - 6 {
+            for r in 0..rows {
+                let gx = bx + r * 2;
+                let gw = 4.min(fill_w_i - gx);
+                if gw <= 0 {
+                    break;
+                }
+                fill_linear(
+                    &mut *paint,
+                    transform,
+                    Rect::new(
+                        ix + Fixed::from_int(gx),
+                        iy + Fixed::from_int(hi_h + r * 2),
+                        Fixed::from_int(gw),
+                        Fixed::from_int(2.min(band_h - r * 2)),
+                    ),
+                    Color::rgba(255, 254, 240, 56),
+                    Fixed::ZERO,
+                );
+            }
+            bx += 26;
+        }
+    }
+
+    // Segmented 1px tactical graduation ticks across wide tall fills.
+    if iw_i >= 84 && ih_i >= 6 {
+        let step = 20;
+        let mut tx = step;
+        while tx < fill_w_i - 3 {
+            fill_linear(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    ix + Fixed::from_int(tx),
+                    iy + Fixed::ONE,
+                    Fixed::ONE,
+                    Fixed::from_int(ih_i - 2),
+                ),
+                Color::rgba(6, 5, 18, 84),
+                Fixed::ZERO,
+            );
+            tx += step;
+        }
+    }
+
+    // Bright 2px live energy leading-edge cap while partially filled (`0 < value < 1`).
+    if fill_w_i >= 4 && fill_w_i < iw_i - 1 {
+        let cap_w = if ih_i >= 6 { 2 } else { 1 };
+        fill_linear(
+            &mut *paint,
+            transform,
+            Rect::new(
+                ix + Fixed::from_int(fill_w_i - cap_w),
+                iy,
+                Fixed::from_int(cap_w),
+                Fixed::from_int(ih_i),
+            ),
+            Color::rgba(255, 254, 244, 215),
             Fixed::ZERO,
         );
     }

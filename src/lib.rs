@@ -79,6 +79,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     view::arena::install(app, &game);
     view::menu::install(app, &game);
     app.with_widget(ui::surface::paint_surface::view());
+    app.with_widget(ui::surface::paint_pixel_progress_bar::view());
     app.with_widget(ui::surface::paint_backdrop::view());
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
