@@ -5920,7 +5920,7 @@ fn statuses(
                             Fixed::from_int(4),
                             Fixed::from_int(2),
                         ),
-                        Color::rgba(116, 224, 255, (a * 3 / 4).max(70)),
+                        Color::rgba(116, 224, 255, (u16::from(a) * 3 / 4).max(70) as u8),
                         Fixed::ZERO,
                     );
                     p.fill(
@@ -5963,7 +5963,7 @@ fn statuses(
                             Fixed::from_int(4),
                             Fixed::from_int(6),
                         ),
-                        Color::rgba(232, 68, 28, (fade * 3 / 4).max(48)),
+                        Color::rgba(232, 68, 28, (u16::from(fade) * 3 / 4).max(48) as u8),
                         Fixed::ZERO,
                     );
                     p.fill(

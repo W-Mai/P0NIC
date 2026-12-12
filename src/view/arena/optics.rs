@@ -180,7 +180,7 @@ impl OpticsField {
         let (origin, sx, sy, pixels) = placement(view);
         let fw = i32::from(pixels[0]);
         let fh = i32::from(pixels[1]);
-        if fw <= 0 || fh <= 0 || sx <= Fixed::ZERO || sy <= Fixed::ZERO {
+        if fw < 2 || fh < 2 || sx <= Fixed::ZERO || sy <= Fixed::ZERO {
             return out;
         }
         let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
@@ -756,12 +756,25 @@ impl OpticsField {
         y_min: usize,
         y_max: usize,
     ) {
-        if fw == 0 || fh == 0 || y_max <= y_min || buf.len() < fw * fh * 4 {
+        let y_hi = y_max.min(fh);
+        if fw == 0 || y_hi <= y_min || buf.len() < fw * fh * 4 {
             return;
         }
-        let y_hi = y_max.min(fh);
         let fw_i = fw as i32;
         let fh_i = fh as i32;
+
+        // Projection keeps a margin outside the frame. Intersect in signed
+        // coordinates first: a negative end cast to usize becomes a huge loop.
+        let clip = |cx: i32, cy: i32, rx: i32, ry: i32| {
+            let left = (cx - rx).max(0);
+            let right = (cx + rx + 1).min(fw_i);
+            let top = (cy - ry).max(y_min as i32);
+            let bottom = (cy + ry + 1).min(y_hi as i32);
+            if left >= right || top >= bottom {
+                return None;
+            }
+            Some((left as usize..right as usize, top as usize..bottom as usize))
+        };
 
         // Pass 1: Bayer 4×4 pixel-dithered subtle focal corner vignette (skips un-vignetted center!).
         if self.vignette {
@@ -806,20 +819,16 @@ impl OpticsField {
 
         // Pass 2: Dynamic World Point Lights with Bayer 4×4 pixel-art tonal quantization!
         for l in &self.lights[..self.light_n] {
-            let x0 = (l.cx - l.rx).max(0) as usize;
-            let x1 = (l.cx + l.rx + 1).min(fw_i) as usize;
-            let ly0 = (l.cy - l.ry).max(y_min as i32) as usize;
-            let ly1 = (l.cy + l.ry + 1).min(y_hi as i32) as usize;
-            if x1 <= x0 || ly1 <= ly0 {
+            let Some((cols, rows)) = clip(l.cx, l.cy, l.rx, l.ry) else {
                 continue;
-            }
+            };
             let inv_rx2 = ((1u64 << 24) / ((l.rx.max(1) as u64) * (l.rx.max(1) as u64))).max(1);
             let inv_ry2 = ((1u64 << 24) / ((l.ry.max(1) as u64) * (l.ry.max(1) as u64))).max(1);
             let lr = i32::from(l.r);
             let lg = i32::from(l.g);
             let lb = i32::from(l.b);
             let inten = i32::from(l.intensity);
-            for py in ly0..ly1 {
+            for py in rows {
                 let dy = (py as i32 - l.cy).unsigned_abs() as u64;
                 let dy_q8 = (dy * dy * inv_ry2) >> 16;
                 if dy_q8 >= 256 {
@@ -827,7 +836,7 @@ impl OpticsField {
                 }
                 let row = &mut buf[py * fw * 4..(py + 1) * fw * 4];
                 let brow = &BAYER4[py & 3];
-                for px in x0..x1 {
+                for px in cols.clone() {
                     let dx = (px as i32 - l.cx).unsigned_abs() as u64;
                     let d2 = ((dx * dx * inv_rx2) >> 16) + dy_q8;
                     if d2 >= 256 {
@@ -881,23 +890,19 @@ impl OpticsField {
 
             // 3A. Spacetime Rift / Black Hole Gravitational Lensing (swirl + Einstein ring!).
             for g in &self.lenses[..self.lens_n] {
-                let x0 = (g.cx - g.rx).max(0) as usize;
-                let x1 = (g.cx + g.rx + 1).min(fw_i) as usize;
-                let gy0 = (g.cy - g.ry).max(y_min as i32) as usize;
-                let gy1 = (g.cy + g.ry + 1).min(y_hi as i32) as usize;
-                if x1 <= x0 || gy1 <= gy0 {
+                let Some((cols, rows)) = clip(g.cx, g.cy, g.rx, g.ry) else {
                     continue;
-                }
+                };
                 let inv_rx = 1.0f32 / (g.rx.max(1) as f32);
                 let inv_ry = 1.0f32 / (g.ry.max(1) as f32);
                 let horizon = (g.horizon_q8 as f32) / 256.0;
                 let str_f = f32::from(g.strength);
                 let spin_dir = if g.spin >= 0 { 1.0f32 } else { -1.0f32 };
-                for py in gy0..gy1 {
+                for py in rows {
                     let ny = ((py as i32) - g.cy) as f32 * inv_ry;
                     let ny2 = ny * ny;
                     let row = &mut buf[py * fw * 4..(py + 1) * fw * 4];
-                    for px in x0..x1 {
+                    for px in cols.clone() {
                         let dst = &mut row[px * 4..px * 4 + 4];
                         if dst[3] == 0 {
                             continue;
@@ -963,13 +968,9 @@ impl OpticsField {
             for s in &self.shocks[..self.shock_n] {
                 let pad_x = s.rx + s.band + 2;
                 let pad_y = s.ry + s.band + 2;
-                let x0 = (s.cx - pad_x).max(0) as usize;
-                let x1 = (s.cx + pad_x + 1).min(fw_i) as usize;
-                let sy0 = (s.cy - pad_y).max(y_min as i32) as usize;
-                let sy1 = (s.cy + pad_y + 1).min(y_hi as i32) as usize;
-                if x1 <= x0 || sy1 <= sy0 {
+                let Some((cols, rows)) = clip(s.cx, s.cy, pad_x, pad_y) else {
                     continue;
-                }
+                };
                 let inv_rx = 1.0f32 / (s.rx.max(1) as f32);
                 let inv_ry = 1.0f32 / (s.ry.max(1) as f32);
                 let band_norm = ((s.band as f32) * inv_rx).clamp(0.08, 0.42);
@@ -978,11 +979,11 @@ impl OpticsField {
                 let inner_r2 = inner_r * inner_r;
                 let outer_r2 = outer_r * outer_r;
                 let str_f = f32::from(s.strength);
-                for py in sy0..sy1 {
+                for py in rows {
                     let ny = ((py as i32) - s.cy) as f32 * inv_ry;
                     let ny2 = ny * ny;
                     let row = &mut buf[py * fw * 4..(py + 1) * fw * 4];
-                    for px in x0..x1 {
+                    for px in cols.clone() {
                         let dst = &mut row[px * 4..px * 4 + 4];
                         if dst[3] == 0 {
                             continue;
@@ -1032,17 +1033,13 @@ impl OpticsField {
 
             // 3C. Aerodynamic Heat-Haze Shimmer (rising sinusoidal horizontal refraction!).
             for h in &self.heats[..self.heat_n] {
-                let x0 = (h.cx - h.rx).max(0) as usize;
-                let x1 = (h.cx + h.rx + 1).min(fw_i) as usize;
-                let hy0 = (h.cy - h.ry).max(y_min as i32) as usize;
-                let hy1 = (h.cy + h.ry + 1).min(y_hi as i32) as usize;
-                if x1 <= x0 || hy1 <= hy0 {
+                let Some((cols, rows)) = clip(h.cx, h.cy, h.rx, h.ry) else {
                     continue;
-                }
+                };
                 let inv_rx2 = ((1u64 << 24) / ((h.rx.max(1) as u64) * (h.rx.max(1) as u64))).max(1);
                 let inv_ry2 = ((1u64 << 24) / ((h.ry.max(1) as u64) * (h.ry.max(1) as u64))).max(1);
                 let amp = i32::from(h.amp);
-                for py in hy0..hy1 {
+                for py in rows {
                     let dy = (py as i32 - h.cy).unsigned_abs() as u64;
                     let dy_q8 = (dy * dy * inv_ry2) >> 16;
                     if dy_q8 >= 256 {
@@ -1050,7 +1047,7 @@ impl OpticsField {
                     }
                     let wave = i32::from(SIN256[(((py as i32) * 19 + h.phase) & 255) as usize]);
                     let row = &mut buf[py * fw * 4..(py + 1) * fw * 4];
-                    for px in x0..x1 {
+                    for px in cols.clone() {
                         let dst = &mut row[px * 4..px * 4 + 4];
                         if dst[3] == 0 {
                             continue;
@@ -1297,6 +1294,85 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offscreen_optics_in_projection_margin_leave_floor_untouched() {
+        // collect() keeps an eight-pixel margin. A light or lens can be fully
+        // outside the buffer, and a shockwave can be outside even with its band.
+        let original = [128u8; 32 * 32 * 4];
+        for (cx, cy) in [(-18, 16), (16, -18), (49, 16), (16, 49)] {
+            let mut field = OpticsField::empty();
+            field.vignette = false;
+            field.push_lens(GravityWarp {
+                cx,
+                cy,
+                rx: 16,
+                ry: 16,
+                strength: 5,
+                ..Default::default()
+            });
+            field.push_shock(ShockWarp {
+                cx,
+                cy,
+                rx: 11,
+                ry: 11,
+                band: 3,
+                strength: 4,
+                ..Default::default()
+            });
+            field.push_light(PointLight {
+                cx,
+                cy,
+                rx: 16,
+                ry: 16,
+                r: 120,
+                intensity: 200,
+                ..Default::default()
+            });
+            field.push_heat(HeatZone {
+                cx,
+                cy,
+                rx: 16,
+                ry: 16,
+                amp: 2,
+                phase: 17,
+            });
+            let mut buf = original;
+            field.apply_to_buffer(&mut buf, 32, 32, 0, 32);
+            assert_eq!(buf, original);
+        }
+    }
+
+    #[test]
+    fn partially_visible_light_only_draws_in_active_floor_rows() {
+        let mut field = OpticsField::empty();
+        field.vignette = false;
+        field.push_light(PointLight {
+            cx: -1,
+            cy: 3,
+            rx: 8,
+            ry: 8,
+            r: 100,
+            intensity: 240,
+            ..Default::default()
+        });
+        let mut buf = [128u8; 8 * 8 * 4];
+        field.apply_to_buffer(&mut buf, 8, 8, 3, 5);
+        assert!(buf[3 * 32] > 128);
+        assert!(buf[4 * 32] > 128);
+        assert!(
+            buf[..3 * 32]
+                .iter()
+                .chain(&buf[5 * 32..])
+                .all(|&v| v == 128)
+        );
+
+        // A clipped-out row range must not reach the warp scratch slice.
+        field.glitch.intensity = 100;
+        let before = buf;
+        field.apply_to_buffer(&mut buf, 8, 8, 9, 12);
+        assert_eq!(buf, before);
+    }
 
     #[test]
     fn optics_lighting_and_warps_modify_pixels_safely() {
