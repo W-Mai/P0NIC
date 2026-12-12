@@ -9,6 +9,8 @@ mod director;
 mod music;
 mod score;
 mod sfx;
+#[cfg(any(test, feature = "sdl-audio", target_arch = "wasm32"))]
+mod sidechain;
 #[cfg(test)]
 mod tests;
 
@@ -596,13 +598,13 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
     if !host_silent {
         app.add_plugin(mirui::app::plugins::AudioPlugin::new(
-            mirui::audio::SdlAudioSink::new(),
+            sidechain::sdl::Output::default(),
             synth_bank(),
         ));
     }
     #[cfg(target_arch = "wasm32")]
     app.add_plugin(mirui::app::plugins::AudioPlugin::new(
-        mirui::audio::WebAudioSink::new(),
+        sidechain::web::Output::default(),
         synth_bank(),
     ));
     // The menu layers start once. The commands wait in the bus until the host
