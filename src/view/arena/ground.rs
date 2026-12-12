@@ -1971,17 +1971,20 @@ fn shadow(
     let ry = project(cam, view, [base[0] + s * r, Fixed::ZERO, base[2] + c * r])
         .map(|q| (q.y - center.y).abs())
         .unwrap_or(r);
-    // Crisp 2-tier pixel-stepped oval contact shadow (soft outer penumbra +
-    // deep inner umbra core) locked to the 2px voxel grid.
+    // Crisp 2-tier pixel-stepped ground contact shadow: directional sun-cast
+    // penumbra (`center + SUN`) plus a tight, deep contact-AO umbra anchored
+    // directly beneath the actor's feet (`center`) so pale models never float.
     let cx = (center.x + SUN[0]).to_int() & !1;
     let cy = (center.y + SUN[1]).to_int() & !1;
+    let ax = center.x.to_int() & !1;
+    let ay = center.y.to_int() & !1;
     let hw = ((rx.to_int() + 1) & !1).max(4);
     let hh = ((ry.to_int() + 1) & !1).max(2);
     let mid_h = (hh & !1).max(2);
     let cap_h = ((hh / 2) & !1).max(2);
     let cap_w = ((hw * 3 / 4) & !1).max(2);
-    let penumbra = Color::rgba(6, 5, 16, 72);
-    let umbra = Color::rgba(4, 3, 12, 132);
+    let penumbra = Color::rgba(6, 5, 18, 86);
+    let umbra = Color::rgba(4, 3, 14, 158);
     p.fill(
         Rect::new(
             Fixed::from_int(cx - hw),
@@ -2014,13 +2017,13 @@ fn shadow(
             Fixed::ZERO,
         );
     }
-    // Tight dark contact umbra directly beneath the actor's feet.
-    let uw = ((hw * 58 / 100) & !1).max(2);
-    let uh = ((mid_h * 66 / 100) & !1).max(2);
+    // Tight dark contact-AO umbra directly beneath the actor's feet.
+    let uw = ((hw * 64 / 100) & !1).max(2);
+    let uh = ((mid_h * 72 / 100) & !1).max(2);
     p.fill(
         Rect::new(
-            Fixed::from_int(cx - uw),
-            Fixed::from_int(cy - uh / 2),
+            Fixed::from_int(ax - uw),
+            Fixed::from_int(ay - uh / 2),
             Fixed::from_int(uw * 2),
             Fixed::from_int(uh),
         ),

@@ -24,7 +24,7 @@ use mirui_sprite_stack::{
 
 use super::palette::{
     ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, SLOTS, STEEL,
-    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    STEEL_LO, TRIM, TRIM_HI, dark_bank, expand_slots, light_bank, outline_color, slots,
 };
 use super::sculpt::{
     CX, CY, Cells, EMPTY, H, Scratch, blank, blob, block, footprint_radius, pack, put,
@@ -482,10 +482,10 @@ impl Entry {
         }
     }
 
-    /// True unified dark-obsidian mystery silhouette across all 16 material
+    /// True unified dark-obsidian mystery silhouette across all 48 material
     /// slots so locked `???` entries never leak bright gold, chrome, or ember.
     fn unknown(model: &'static VoxelModel) -> Self {
-        let palette: [[u8; 4]; SLOTS] = [
+        let palette: [[u8; 4]; SLOTS] = expand_slots([
             [56, 54, 74, 255],    // BODY
             [78, 76, 102, 255],   // BODY_HI
             [36, 34, 50, 255],    // BODY_LO
@@ -502,7 +502,7 @@ impl Entry {
             [90, 88, 120, 255],   // GLOW
             [74, 72, 98, 255],    // EMBER
             [82, 80, 108, 255],   // GOLD
-        ];
+        ]);
         Self {
             model,
             palette,

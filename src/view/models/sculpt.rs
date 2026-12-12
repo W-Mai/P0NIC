@@ -15,7 +15,8 @@ use mirui::types::Fixed;
 use mirui_sprite_stack::StackSample;
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EYE, PUPIL, STEEL, STEEL_LO, TRIM, TRIM_HI,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, INK, PUPIL, RIM_OFFSET,
+    SHADE_OFFSET, STEEL, STEEL_LO, TRIM, TRIM_HI,
 };
 
 /// Marks an empty cell. Palette slots stay below this value.
@@ -582,7 +583,12 @@ pub(super) const fn paint_top(
     }
 }
 
-/// One step lighter for a material that has a lighter tone.
+/// Materials that emit light or carry facial ink and must never be dimmed.
+const fn preserve_slot(col: u8) -> bool {
+    col == EYE || col == PUPIL || col == INK || col == GLOW || col == EMBER
+}
+
+/// One step lighter for a material that has a warm sunlit highlight tone.
 const fn roof_tone(col: u8) -> u8 {
     match col {
         BODY_LO => BODY,
@@ -594,44 +600,83 @@ const fn roof_tone(col: u8) -> u8 {
     }
 }
 
-/// One step darker for underside / base ambient occlusion creases.
+/// Cool indigo-shifted sky shadow across EVERY non-emissive material (`16..32`).
 const fn shade_tone(col: u8) -> u8 {
-    match col {
-        BODY => BODY_LO,
-        STEEL => STEEL_LO,
-        other => other,
+    if col < SHADE_OFFSET && !preserve_slot(col) {
+        col + SHADE_OFFSET
+    } else {
+        col
     }
 }
 
-/// Bakes top directional catchlight AND bottom/overhang/crevice ambient occlusion
-/// into every compiled voxel model at zero runtime cost!
+/// Deep hue-carrying pixel silhouette rim / ground-contact AO (`32..48`).
+const fn rim_tone(col: u8) -> u8 {
+    if col < SHADE_OFFSET && !preserve_slot(col) {
+        col + RIM_OFFSET
+    } else {
+        col
+    }
+}
+
+/// Bakes studio-grade 3-tier pixel-art lighting & silhouette separation into
+/// every compiled 3D voxel model at zero runtime cost:
 ///
-/// - Exposed column tops and stair risers catch sunlit highlights (`roof_tone`).
-/// - Ground-contact bases (`z == 0`), underside overhangs (`z - 1` empty while
-///   `z + 1` solid), and recessed back-side walls step down into cool crevice
-///   shadows (`shade_tone`), giving every prop tactile 3D relief & volume.
+/// - **Sunlit Roofs & Risers (`0..16` promoted via `roof_tone`)**: exposed tops
+///   and front stair risers catch warm overhead key light.
+/// - **Full-Material Cool Sky Shadows (`16..32`)**: right- and rear-facing walls
+///   plus front walls tucked under overhanging brims/hats shift into cool
+///   indigo-tinted shadow across EVERY material (`BODY`, `TRIM`, `ACCENT`,
+///   `STEEL`, `BONE`, `GOLD`).
+/// - **Deep Hue-Carrying Silhouette Rims & Ground AO (`32..48`)**: ground-contact
+///   perimeters (`z == 0`), underside overhangs/chins (`!below`), and outer
+///   back-right vertical silhouette contours receive a crisp dark pixel rim so
+///   pale characters and props never float or blend into bright tiles.
 pub(super) const fn roof<const GW: usize, const GD: usize, const GH: usize>(
     mut g: [[[u8; GW]; GD]; GH],
 ) -> [[[u8; GW]; GD]; GH] {
+    let orig = g;
     let mut y = 0;
     while y < GD as i32 {
         let mut x = 0;
         while x < GW as i32 {
             let mut z = 0;
             while z < GH as i32 {
-                let col = get(&g, x, y, z);
-                if col != EMPTY {
-                    let above = get(&g, x, y, z + 1);
-                    let below = if z > 0 { get(&g, x, y, z - 1) } else { EMPTY };
-                    let column_top = above == EMPTY;
-                    let riser = get(&g, x, y - 1, z) != EMPTY && get(&g, x, y - 1, z + 1) == EMPTY;
-                    if column_top || riser {
+                let col = get(&orig, x, y, z);
+                if col != EMPTY && !preserve_slot(col) {
+                    let above = get(&orig, x, y, z + 1) != EMPTY;
+                    let below = z > 0 && get(&orig, x, y, z - 1) != EMPTY;
+                    let nx_m = get(&orig, x - 1, y, z) != EMPTY;
+                    let nx_p = get(&orig, x + 1, y, z) != EMPTY;
+                    let ny_m = get(&orig, x, y - 1, z) != EMPTY;
+                    let ny_p = get(&orig, x, y + 1, z) != EMPTY;
+                    let is_perimeter = !nx_m || !nx_p || !ny_m || !ny_p;
+                    let riser = ny_m && get(&orig, x, y - 1, z + 1) == EMPTY;
+                    let under_brim = !ny_m && get(&orig, x, y - 1, z + 1) != EMPTY;
+
+                    if !above {
+                        // Exposed column top: always lit brighter than shaded walls.
                         g[z as usize][y as usize][x as usize] = roof_tone(col);
-                    } else if below == EMPTY && above != EMPTY {
-                        // Ground-contact foot or bottom overhang sits in deep shadow.
+                    } else if z == 0 && is_perimeter {
+                        // Ground-contact perimeter foot rim: anchors actor firmly to floor.
+                        g[z as usize][y as usize][x as usize] = rim_tone(col);
+                    } else if !below && z > 0 {
+                        // Underside overhang / chin / collar crease: crisp separation line.
+                        g[z as usize][y as usize][x as usize] = rim_tone(col);
+                    } else if ((!nx_p && !ny_p) || (!nx_p && z <= 2) || (!ny_p && z <= 1))
+                        && (nx_m || ny_m)
+                        && ny_m
+                    {
+                        // Outer back-right silhouette contour & lower shaded skirt
+                        // (guarded by `ny_m` so front faces stay crisp & legible).
+                        g[z as usize][y as usize][x as usize] = rim_tone(col);
+                    } else if (!nx_p && nx_m) || (!ny_p && ny_m) || under_brim {
+                        // Right flank, rear flank, or front face shadowed under a brim.
                         g[z as usize][y as usize][x as usize] = shade_tone(col);
-                    } else if get(&g, x + 1, y, z) == EMPTY && get(&g, x - 1, y, z) != EMPTY {
-                        // Right-facing shaded flank receives cool side bevel contrast.
+                    } else if riser {
+                        // Front-facing stair riser catches warm overhead bounce.
+                        g[z as usize][y as usize][x as usize] = roof_tone(col);
+                    } else if !nx_m && !ny_m && z <= 1 && (nx_p || ny_p) {
+                        // Front-left ankle bevel bridges smoothly into the dark base rim.
                         g[z as usize][y as usize][x as usize] = shade_tone(col);
                     }
                 }

@@ -7,9 +7,21 @@
 
 use crate::data::Palette;
 
-/// Palette slots per model. Well inside the 127-entry narrow path of the
-/// sampled renderer, which packs the lighting bank into the mask tag.
-pub(super) const SLOTS: usize = 16;
+/// Base material slots authored by every sculpt (`0..16`).
+pub(super) const BASE_SLOTS: usize = 16;
+/// Bank offset for cool sky-shaded flanks & crevices (`16..32`).
+pub(super) const SHADE_OFFSET: u8 = BASE_SLOTS as u8;
+/// Bank offset for deep hue-carrying pixel silhouette rims & contact AO (`32..48`).
+pub(super) const RIM_OFFSET: u8 = (BASE_SLOTS * 2) as u8;
+
+/// Total palette slots per baked model (`48 <= 64` stage cap, and well inside
+/// the 127-entry narrow mask path of `mirui-sprite-stack`).
+///
+/// Layout:
+/// - `0..16`: warm key-lit materials (roofs, front-left faces, self-lit accents)
+/// - `16..32`: cool indigo-shifted sky shadows across every material
+/// - `32..48`: deep hue-carrying pixel silhouette rims, overhangs & ground AO
+pub(super) const SLOTS: usize = BASE_SLOTS * 3;
 
 pub(super) const BODY: u8 = 0;
 pub(super) const BODY_HI: u8 = 1;
@@ -72,13 +84,59 @@ const fn pack(c: [u8; 3]) -> u32 {
     u32::from_le_bytes([c[0], c[1], c[2], 255])
 }
 
-/// Fills the slot table for one look: the three palette colours plus their
-/// hue-shifted warm highlights and cool shadows, metallic/neutral materials,
-/// and two luminous self-lit slots derived from the accent colour.
+/// Expands a 16-slot base material palette into the full 48-slot baked
+/// three-tier shading table (`0..16` key-lit, `16..32` cool sky-shadow,
+/// `32..48` deep hue-carrying pixel silhouette rim).
+pub(super) const fn expand_slots(base: [[u8; 4]; BASE_SLOTS]) -> [[u8; 4]; SLOTS] {
+    let mut out = [[0, 0, 0, 255]; SLOTS];
+    let mut i = 0;
+    while i < BASE_SLOTS {
+        let [r, g, b, _] = base[i];
+        out[i] = [r, g, b, 255];
+        // Cool sky-shaded bank (`16..32`): dim red strongest, keep blue deep so
+        // every material (skin, steel, gold, cloth, bone) gains crisp 3D volume.
+        out[i + BASE_SLOTS] = if self_lit(i) || i == PUPIL as usize || i == INK as usize {
+            [r, g, b, 255]
+        } else {
+            [
+                ((r as i32 * 142 + SHADOW_COOL[0] as i32 * 22) / 256) as u8,
+                ((g as i32 * 152 + SHADOW_COOL[1] as i32 * 22) / 256) as u8,
+                ((b as i32 * 178 + SHADOW_COOL[2] as i32 * 26) / 256) as u8,
+                255,
+            ]
+        };
+        // Deep silhouette rim & ground-contact AO bank (`32..48`): carries ~24%
+        // of the local material hue inside deep obsidian-indigo so pale models
+        // pop crisply off bright floor tiles without harsh muddy black edges.
+        out[i + BASE_SLOTS * 2] = if self_lit(i) {
+            [r, g, b, 255]
+        } else if i == PUPIL as usize || i == INK as usize {
+            [
+                (r as i32 * 200 / 256) as u8,
+                (g as i32 * 200 / 256) as u8,
+                (b as i32 * 212 / 256) as u8,
+                255,
+            ]
+        } else {
+            [
+                ((r as i32 * 60 + SHADOW_COOL[0] as i32 * 168) / 256) as u8,
+                ((g as i32 * 62 + SHADOW_COOL[1] as i32 * 168) / 256) as u8,
+                ((b as i32 * 78 + SHADOW_COOL[2] as i32 * 174) / 256) as u8,
+                255,
+            ]
+        };
+        i += 1;
+    }
+    out
+}
+
+/// Fills the 48-slot table for one look: the three palette colours plus their
+/// hue-shifted warm highlights, cool shadows, metallic/neutral materials, and
+/// two luminous self-lit slots, automatically expanded into lit/shaded/rim banks.
 pub(super) const fn slots(p: Palette) -> [[u8; 4]; SLOTS] {
     let glow = mix3(p.accent, [255, 254, 238], 148);
     let ember = mix3(p.accent, HOT, 136);
-    [
+    expand_slots([
         rgba(p.primary),
         rgba(lighten(p.primary, 88)),
         rgba(darken(p.primary, 118)),
@@ -95,13 +153,14 @@ pub(super) const fn slots(p: Palette) -> [[u8; 4]; SLOTS] {
         rgba(glow),
         rgba(ember),
         rgba(GOLD_LEAF),
-    ]
+    ])
 }
 
 /// Self-lit slots keep their colour in the shaded bank so eyes, gems and embers
 /// stay vibrant on the dark half of a model.
 const fn self_lit(slot: usize) -> bool {
-    slot == EYE as usize || slot == GLOW as usize || slot == EMBER as usize
+    let base = slot % BASE_SLOTS;
+    base == EYE as usize || base == GLOW as usize || base == EMBER as usize
 }
 
 /// Lit bank: the slot table itself, packed RGBA.
@@ -115,8 +174,10 @@ pub(super) const fn light_bank(pal: [[u8; 4]; SLOTS]) -> [u32; SLOTS] {
     out
 }
 
-/// Shaded bank: punchier cool-shifted sky shadow (red dimmed most, blue kept
-/// deeper and richer) so 3D faces separate sharply like crafted pixel-art metal & stone.
+/// Shaded bank for orthographic `SampledStyle` portraits: deepens the lit bank
+/// (`0..16`) into cool sky shadow while gently stepping already-baked shadow
+/// (`16..32`) and rim (`32..48`) slots so portraits keep crisp contrast without
+/// crushing to flat black.
 pub(super) const fn dark_bank(pal: [[u8; 4]; SLOTS]) -> [u32; SLOTS] {
     let mut out = [0u32; SLOTS];
     let mut i = 0;
@@ -124,11 +185,23 @@ pub(super) const fn dark_bank(pal: [[u8; 4]; SLOTS]) -> [u32; SLOTS] {
         let [r, g, b, _] = pal[i];
         out[i] = if self_lit(i) {
             u32::from_le_bytes([r, g, b, 255])
-        } else {
+        } else if i < BASE_SLOTS {
             pack([
                 (r as i32 * 142 / 256) as u8,
                 (g as i32 * 154 / 256) as u8,
                 (b as i32 * 182 / 256) as u8,
+            ])
+        } else if i < BASE_SLOTS * 2 {
+            pack([
+                (r as i32 * 212 / 256) as u8,
+                (g as i32 * 216 / 256) as u8,
+                (b as i32 * 228 / 256) as u8,
+            ])
+        } else {
+            pack([
+                (r as i32 * 226 / 256) as u8,
+                (g as i32 * 228 / 256) as u8,
+                (b as i32 * 236 / 256) as u8,
             ])
         };
         i += 1;
