@@ -426,7 +426,7 @@ pub(super) fn placement(viewport: Rect) -> (Point, Fixed, Fixed, [u16; 2]) {
 
 /// The crate's camera-space projection for a frame: the perspective is the
 /// reciprocal of the eye-to-target distance, zero for the orthographic pose.
-fn projection(camera: Camera, pixels: [u16; 2]) -> Projection {
+pub(super) fn projection(camera: Camera, pixels: [u16; 2]) -> Projection {
     let perspective = match camera.focal_distance {
         Some(distance) if distance.is_positive() => Fixed64::ONE / Fixed64::from(distance),
         _ => Fixed64::ZERO,

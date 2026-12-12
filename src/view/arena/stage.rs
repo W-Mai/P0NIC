@@ -11,6 +11,8 @@
 //! size or lift the hero leaves the shared visible list and the stage draws
 //! that shadow itself.
 //!
+//! Perspective tower views draw the same actors directly into the wall pass
+//! to share per-sample depth. Other views use the transparent viewport.
 //! The arena's viewport is stage-only, and that path draws a member from its
 //! own stack: a `SampledStyle` is only read when a viewport carries content. So
 //! a mutated member is drawn from a rescaled, retinted copy of its stack,
@@ -190,6 +192,16 @@ pub fn reconcile(
     parts: query!(Entity, HeroPart),
     commands: commands!(),
 ) {
+    // A second copy in the transparent viewport would overpaint the roofs.
+    if game.read(|g| super::floor::tower_depth_pass(g, g.fx.camera())) {
+        for (entity, _, _) in members {
+            commands.despawn(entity);
+        }
+        for (entity, _) in parts {
+            commands.despawn(entity);
+        }
+        return;
+    }
     let (desired, count) = game.read(|g| (g.fx.visible, g.fx.visible_count));
     let (alive, hero_uid, wanted) = game.read(|g| {
         (
@@ -236,7 +248,7 @@ pub fn reconcile(
                 ArenaMember { uid },
                 StackVisual::from_model(game, move |handle| {
                     handle.revision();
-                    handle.read(|data| actor_visual(data, uid))
+                    handle.read(|data| actor_visual(data, uid).visual())
                 }),
             );
         }
@@ -246,7 +258,7 @@ pub fn reconcile(
             ArenaMember { uid: hero_uid },
             StackVisual::from_model(game, move |handle| {
                 handle.revision();
-                handle.read(hero_visual)
+                handle.read(|data| body_stack(&HeroFrame::of(data)).visual())
             }),
         );
     }
@@ -264,7 +276,7 @@ pub fn reconcile(
                 HeroPart { slot },
                 StackVisual::from_model(game, move |handle| {
                     handle.revision();
-                    handle.read(|data| part_visual(data, slot))
+                    handle.read(|data| part_stack(&HeroFrame::of(data), slot).visual())
                 }),
             );
         }
@@ -390,7 +402,6 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     }
     let cam = game.fx.camera();
     let flat = camera::is_flat(cam);
-    let sight = super::visibility::Sight::new(cam, &game.sim.tower);
     let half = visible_half(cam, game.fx.view_rect);
     let px = fixed(game.sim.player.x);
     let pz = fixed(game.sim.player.y);
@@ -417,7 +428,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             let model = models::enemy_model(enemy.kind, enemy.boss_role);
             let head = Fixed::from_int(i32::from(model.layers))
                 * Fixed::from_ratio(model.stack.spacing_q8(), 256);
-            if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, head) {
+            if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
                 continue;
             }
         }
@@ -457,7 +468,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             let model = models::prop_model(prop.kind);
             let head = Fixed::from_int(i32::from(model.layers))
                 * Fixed::from_ratio(model.stack.spacing_q8(), 256);
-            if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, head) {
+            if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
                 continue;
             }
         }
@@ -492,7 +503,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             {
                 continue;
             }
-        } else if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, Fixed::from_int(44)) {
+        } else if !actor_in_view(cam, game.fx.view_rect, ex, ez, Fixed::from_int(44)) {
             continue;
         }
         let dx = ex - px;
@@ -525,7 +536,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             {
                 continue;
             }
-        } else if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, Fixed::from_int(44)) {
+        } else if !actor_in_view(cam, game.fx.view_rect, ex, ez, Fixed::from_int(44)) {
             continue;
         }
         bnode_cands[bnode_n] = idx;
@@ -586,14 +597,7 @@ fn ground_shadows_hero(game: &Game) -> bool {
 
 /// Whether an actor of the given height reaches into the view: its feet or its
 /// head projects inside the frame, with a margin for the body's width.
-fn actor_in_view(
-    cam: Camera,
-    view: Rect,
-    sight: Option<super::visibility::Sight<'_>>,
-    x: Fixed,
-    z: Fixed,
-    head: Fixed,
-) -> bool {
+fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bool {
     let margin = Fixed::from_int(96);
     let inside = |pt: Point| {
         pt.x >= view.x - margin
@@ -601,14 +605,17 @@ fn actor_in_view(
             && pt.y >= view.y - margin
             && pt.y <= view.y + view.h + margin
     };
-    // Treat a stack as a single object at its torso. The hero is always
-    // mounted separately so a wall crossing the camera cannot hide control.
-    (project(cam, view, [x, Fixed::ZERO, z]).is_some_and(inside)
-        || project(cam, view, [x, head, z]).is_some_and(inside))
-        && !sight.is_some_and(|s| s.blocked([x, head / 2, z]))
+    // A hidden midpoint says nothing about a raised head or a shoulder
+    // outside the wall's silhouette. Let the pixel depth test decide.
+    project(cam, view, [x, Fixed::ZERO, z]).is_some_and(inside)
+        || project(cam, view, [x, head, z]).is_some_and(inside)
 }
 
-fn actor_visual(game: &Game, uid: u32) -> StackVisual {
+mod tower;
+use tower::Actor;
+pub(super) use tower::draw_actors;
+
+fn actor_visual(game: &Game, uid: u32) -> Actor {
     if (PROP_UID_BASE..PART_UID_BASE).contains(&uid) {
         return world_prop_visual(game, (uid - PROP_UID_BASE) as usize);
     }
@@ -677,17 +684,20 @@ fn actor_visual(game: &Game, uid: u32) -> StackVisual {
         }
         _ => {}
     }
-    StackVisual::new(Geometry::Sampled(stack)).at(Pose {
-        position: [e.x + dx, bob, e.y + dy],
-        yaw,
-        pitch: Fixed::ZERO,
-        roll,
-    })
+    Actor::new(
+        stack,
+        Pose {
+            position: [e.x + dx, bob, e.y + dy],
+            yaw,
+            pitch: Fixed::ZERO,
+            roll,
+        },
+    )
 }
 
 /// One interactive 3D voxel room prop (desk, server rack, battery, coffee
 /// machine, pillar, shopkeeper counter, elevator portal, glitch rift, closet).
-fn world_prop_visual(game: &Game, slot: usize) -> StackVisual {
+fn world_prop_visual(game: &Game, slot: usize) -> Actor {
     let Some(prop) = game.sim.world_props.props.get(slot).filter(|p| p.active) else {
         return retired_part_visual(0);
     };
@@ -730,18 +740,20 @@ fn world_prop_visual(game: &Game, slot: usize) -> StackVisual {
         _ => {}
     }
 
-    StackVisual::new(Geometry::Sampled(model.stack))
-        .at(Pose {
+    Actor::new(
+        model.stack,
+        Pose {
             position: [x, y, z],
             yaw,
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
-        })
-        .with_flash(flash)
+        },
+    )
+    .with_flash(flash)
 }
 
 /// 3D obsidian & neon altar plinth under an active world pedestal.
-fn pedestal_plinth_visual(game: &Game, slot: usize) -> StackVisual {
+fn pedestal_plinth_visual(game: &Game, slot: usize) -> Actor {
     let Some(ped) = game
         .sim
         .world_props
@@ -751,12 +763,15 @@ fn pedestal_plinth_visual(game: &Game, slot: usize) -> StackVisual {
     else {
         return retired_part_visual(0);
     };
-    StackVisual::new(Geometry::Sampled(models::pedestal_model().stack)).at(Pose {
-        position: [fixed(ped.x), Fixed::ZERO, fixed(ped.y)],
-        yaw: Fixed::ZERO,
-        pitch: Fixed::ZERO,
-        roll: Fixed::ZERO,
-    })
+    Actor::new(
+        models::pedestal_model().stack,
+        Pose {
+            position: [fixed(ped.x), Fixed::ZERO, fixed(ped.y)],
+            yaw: Fixed::ZERO,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+        },
+    )
 }
 
 /// Map solid BossArena structures onto existing 3D voxel prop sculptures so
@@ -773,7 +788,7 @@ const fn boss_node_prop_kind(kind: crate::sim::BossNodeKind) -> Option<PropKind>
 }
 
 /// One solid 3D voxel BossArena structure mounted on the stage.
-fn boss_node_visual(game: &Game, slot: usize) -> StackVisual {
+fn boss_node_visual(game: &Game, slot: usize) -> Actor {
     use crate::sim::BossNodeKind;
     let Some(node) = game.sim.boss_arena.nodes.get(slot).filter(|n| n.active) else {
         return retired_part_visual(0);
@@ -805,18 +820,20 @@ fn boss_node_visual(game: &Game, slot: usize) -> StackVisual {
         }
         _ => {}
     }
-    StackVisual::new(Geometry::Sampled(model.stack))
-        .at(Pose {
+    Actor::new(
+        model.stack,
+        Pose {
             position: [x, y, z],
             yaw: Fixed::ZERO,
             pitch: Fixed::ZERO,
             roll: Fixed::ZERO,
-        })
-        .with_flash(flash)
+        },
+    )
+    .with_flash(flash)
 }
 
 /// Levitating, rotating 3D reward model hovering above its pedestal plinth.
-fn pedestal_reward_visual(game: &Game, slot: usize) -> StackVisual {
+fn pedestal_reward_visual(game: &Game, slot: usize) -> Actor {
     let Some(ped) = game
         .sim
         .world_props
@@ -829,14 +846,17 @@ fn pedestal_reward_visual(game: &Game, slot: usize) -> StackVisual {
     let prop = models::offer_prop(ped.kind);
     let phase = ((game.clock_ms / 8) as i32 + slot as i32 * 53) % 360;
     let bob = Fixed::sin_deg(Fixed::from_int(phase * 2 % 360)) * Fixed::from_int(3);
-    let mut visual = StackVisual::new(Geometry::Sampled(prop.model.stack)).at(Pose {
-        position: [fixed(ped.x), Fixed::from_int(21) + bob, fixed(ped.y)],
-        yaw: Fixed::from_int(phase),
-        pitch: Fixed::ZERO,
-        roll: Fixed::ZERO,
-    });
+    let mut visual = Actor::new(
+        prop.model.stack,
+        Pose {
+            position: [fixed(ped.x), Fixed::from_int(21) + bob, fixed(ped.y)],
+            yaw: Fixed::from_int(phase),
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+        },
+    );
     if let Some(palette) = prop.palette {
-        visual = visual.with_palette(palette);
+        visual.palette = palette;
     }
     visual
 }
@@ -938,11 +958,7 @@ impl HeroFrame {
 
 /// The hero itself: its model at the look's scale, in the look's tint, moving
 /// the look's gait.
-fn hero_visual(game: &Game) -> StackVisual {
-    body_stack(&HeroFrame::of(game))
-}
-
-fn body_stack(frame: &HeroFrame) -> StackVisual {
+fn body_stack(frame: &HeroFrame) -> Actor {
     let model = models::model(ModelKind::Player(frame.character));
     let stack = variant(
         model,
@@ -950,22 +966,19 @@ fn body_stack(frame: &HeroFrame) -> StackVisual {
         frame.look.scale * frame.motion.squash,
         frame.look.tint,
     );
-    StackVisual::new(Geometry::Sampled(stack))
-        .at(Pose {
+    Actor::new(
+        stack,
+        Pose {
             position: [frame.x, frame.motion.bob, frame.z],
             yaw: facing_yaw(frame.facing),
             pitch: Fixed::ZERO,
             roll: frame.motion.roll,
-        })
-        .with_flash(frame.flash)
+        },
+    )
+    .with_flash(frame.flash)
 }
 
-/// One of the hero's parts, placed relative to the hero's pose.
-fn part_visual(game: &Game, slot: u8) -> StackVisual {
-    part_stack(&HeroFrame::of(game), slot)
-}
-
-fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
+fn part_stack(frame: &HeroFrame, slot: u8) -> Actor {
     let look = &frame.look;
     let hero = models::model(ModelKind::Player(frame.character));
     let spacing = Fixed::from_ratio(hero.stack.spacing_q8(), 256);
@@ -1185,24 +1198,26 @@ fn part_stack(frame: &HeroFrame, slot: u8) -> StackVisual {
             Fixed::ONE + left * Fixed::from_ratio(40, 100),
         )
     };
-    StackVisual::new(Geometry::Sampled(variant(model, model_slot, scale, None)))
-        .at(pose)
+    Actor::new(variant(model, model_slot, scale, None), pose)
         .with_flash(part_flash.clamp(Fixed::ZERO, Fixed::ONE))
 }
 
 /// Off-screen placeholder for a part slot whose item was just sold or replaced
 /// before `reconcile` despawns its entity on the `Normal` system pass.
-fn retired_part_visual(_slot: u8) -> StackVisual {
-    StackVisual::new(Geometry::Sampled(models::sparkle_model().stack)).at(Pose {
-        position: [
-            Fixed::from_int(-10_000),
-            Fixed::from_int(-10_000),
-            Fixed::from_int(-10_000),
-        ],
-        yaw: Fixed::ZERO,
-        pitch: Fixed::ZERO,
-        roll: Fixed::ZERO,
-    })
+fn retired_part_visual(_slot: u8) -> Actor {
+    Actor::new(
+        models::sparkle_model().stack,
+        Pose {
+            position: [
+                Fixed::from_int(-10_000),
+                Fixed::from_int(-10_000),
+                Fixed::from_int(-10_000),
+            ],
+            yaw: Fixed::ZERO,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+        },
+    )
 }
 
 /// How many accessory and aura models the part slots cover.
@@ -1957,9 +1972,9 @@ fn portrait_frame(game: &Game) -> HeroFrame {
 fn portrait_visual(game: &Game, slot: u8) -> StackVisual {
     let frame = portrait_frame(game);
     if slot == PORTRAIT_BODY {
-        body_stack(&frame)
+        body_stack(&frame).visual()
     } else {
-        part_stack(&frame, slot - 1)
+        part_stack(&frame, slot - 1).visual()
     }
 }
 

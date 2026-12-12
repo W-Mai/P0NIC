@@ -2479,7 +2479,9 @@ fn synergy_airborne_fx(
                 Fixed::from_int(4 + lift_t),
                 pbase[2] + Fixed::sin_deg(ang) * orbit,
             ];
-            if let Some(sp) = project(cam, view, world_pt) {
+            if let Some(sp) = project(cam, view, world_pt)
+                && !p.occluded(world_pt)
+            {
                 let col = if (k & 1) == 0 {
                     Color::rgba(255, 62, 108, if overflow { 235 } else { 185 })
                 } else {
@@ -2580,6 +2582,7 @@ fn synergy_airborne_fx(
         let gz = fixed(sim.player.y) + Fixed::sin_deg(spin) * Fixed::from_int(34);
         let gpos = [gx, Fixed::from_int(22) + bob, gz];
         if let Some(gc) = project(cam, view, gpos)
+            && !p.occluded(gpos)
             && on_screen(view, gc)
         {
             if let Some(ps) = project(
@@ -5920,7 +5923,7 @@ fn statuses(
         let Some(center) = project(cam, view, mid_base) else {
             continue;
         };
-        if !on_screen(view, center) {
+        if !on_screen(view, center) || p.occluded(mid_base) {
             continue;
         }
         drawn += 1;
@@ -6229,6 +6232,9 @@ fn health_bars(
             * scale
             * Fixed::from_ratio(118, 100)
             + Fixed::from_int(6);
+        if p.occluded([enemy.x, (head - Fixed::from_int(6)) / 2, enemy.y]) {
+            continue;
+        }
         let base = [fixed(enemy.x), head, fixed(enemy.y)];
         let Some(top) = project(cam, view, base) else {
             continue;

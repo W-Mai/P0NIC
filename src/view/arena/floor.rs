@@ -12,9 +12,13 @@
 
 use core::cell::RefCell;
 
+use crate::model::Game;
 use mirui::prelude::*;
 use mirui::render::texture::{ColorFormat, Texture};
-use mirui_sprite_stack::Camera;
+use mirui_sprite_stack::{
+    Camera,
+    raster::{Frame as VoxelFrame, SceneCanvas, Workspace},
+};
 
 use crate::materials::mip::{Filter, Tile};
 use crate::model::fixed;
@@ -30,6 +34,7 @@ thread_local! {
     static FLOOR_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
     /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
+    static TOWER_FRAME: RefCell<Option<(VoxelFrame, Workspace)>> = const { RefCell::new(None) };
     static WALL_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Reusable 2-row `RGBA8888` strip (`<= 640×2`, 5 KB) for 1-blit sky dither seams.
     static SKY_SEAM_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -182,7 +187,8 @@ struct ScreenUvVert {
     depth: f64,
 }
 
-struct WallCam {
+struct WallCam<'a> {
+    actor_depth: &'a [Fixed],
     cx: f64,
     cy: f64,
     cz: f64,
@@ -199,7 +205,7 @@ struct WallCam {
     fh: usize,
 }
 
-impl WallCam {
+impl WallCam<'_> {
     fn from_cam(cam: Camera, fw: usize, fh: usize) -> Option<Self> {
         let sc = f64::from(cam.scale.to_f32());
         if sc <= 1e-4 || fw == 0 || fh == 0 {
@@ -215,6 +221,7 @@ impl WallCam {
             -1.0e9
         };
         Some(Self {
+            actor_depth: &[],
             cx: f64::from(cam.center[0].to_f32()),
             cy: f64::from(cam.center[1].to_f32()),
             cz: f64::from(cam.center[2].to_f32()),
@@ -291,8 +298,7 @@ const WALL_VERT_SHADE: [i32; 32] = [
 #[allow(clippy::too_many_arguments)]
 fn rasterize_uv_tri(
     buf: &mut [u8],
-    fw: usize,
-    fh: usize,
+    cam: &WallCam<'_>,
     v0: ScreenUvVert,
     v1: ScreenUvVert,
     v2: ScreenUvVert,
@@ -304,6 +310,7 @@ fn rasterize_uv_tri(
     dirty_y0: &mut usize,
     dirty_y1: &mut usize,
 ) {
+    let (fw, fh) = (cam.fw, cam.fh);
     let min_x = v0.x.min(v1.x).min(v2.x).floor().max(0.0) as i32;
     let max_x = v0.x.max(v1.x).max(v2.x).ceil().min((fw as i32 - 1) as f64) as i32;
     let min_y = v0.y.min(v1.y).min(v2.y).floor().max(0.0) as i32;
@@ -378,7 +385,15 @@ fn rasterize_uv_tri(
                 let b1 = w1 * abs_inv_area;
                 let b2 = w2 * abs_inv_area;
                 let iw = b0 * v0.inv_w + b1 * v1.inv_w + b2 * v2.inv_w;
-                if iw > 1e-6 {
+                // The reciprocal projection denominator interpolates linearly.
+                // Reject wall fragments behind a voxel before sampling the texture.
+                let covered = cam
+                    .actor_depth
+                    .get(row_off / 4 + px as usize)
+                    .is_some_and(|&z| {
+                        z != Fixed::MAX && iw * (1.0 + f64::from(z.to_f32()) * cam.persp) < 1.0
+                    });
+                if iw > 1e-6 && !covered {
                     let w = 1.0 / iw;
                     let u = (b0 * v0.u_w + b1 * v1.u_w + b2 * v2.u_w) * w;
                     let v = (b0 * v0.v_w + b1 * v1.v_w + b2 * v2.v_w) * w;
@@ -442,7 +457,7 @@ fn rasterize_uv_tri(
 #[allow(clippy::too_many_arguments)]
 fn emit_textured_world_quad(
     buf: &mut [u8],
-    wcam: &WallCam,
+    wcam: &WallCam<'_>,
     world: [[f64; 3]; 4],
     uvs: [[f64; 2]; 4],
     tex: &Tile,
@@ -513,8 +528,7 @@ fn emit_textured_world_quad(
     for i in 1..(n - 1) {
         rasterize_uv_tri(
             buf,
-            wcam.fw,
-            wcam.fh,
+            wcam,
             screen[0],
             screen[i],
             screen[i + 1],
@@ -529,15 +543,44 @@ fn emit_textured_world_quad(
     }
 }
 
+/// Only one pass owns the actors. Retain the ordinary viewport for
+/// orthographic views and the untextured fallback.
+pub(super) fn tower_depth_pass(game: &Game, cam: Camera) -> bool {
+    game.sim.tower.active
+        && cam.focal_distance.is_some()
+        && crate::materials::wall_mips(|_| ()).is_some()
+}
+
+fn with_tower_canvas(
+    fw: usize,
+    fh: usize,
+    draw: impl FnOnce(&mut SceneCanvas<'_, '_>) -> bool,
+) -> bool {
+    TOWER_FRAME.with(|cell| {
+        let mut frame = cell.borrow_mut();
+        if frame
+            .as_ref()
+            .is_none_or(|(f, _)| (f.width, f.height) != (fw, fh))
+        {
+            let (Ok(output), Ok(depth)) = (VoxelFrame::new(fw, fh), Workspace::new(fw, fh)) else {
+                return false;
+            };
+            *frame = Some((output, depth));
+        }
+        let (output, work) = frame.as_mut().unwrap();
+        work.with_canvas(output, draw)
+    })
+}
+
 /// Rasterize all visible 3D Tower walls (`WallSolid`, `WallCracked`, `WallGlass`,
 /// `DoorVault` & `DoorLaser`) using perspective-correct `tower_walls.mirx`
-/// pixel-art textures into `WALL_BUF` and submit ONE single `p.blit`!
+/// textures over the sampled actors, then submit the combined frame once.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn rasterize_tower_walls_3d(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
-    tower: &crate::sim::TowerState,
+    game: &Game,
     r_order: &[usize],
     c_order: &[usize],
     eye_x: Fixed,
@@ -546,12 +589,11 @@ pub(super) fn rasterize_tower_walls_3d(
     clock_ms: u64,
 ) -> bool {
     use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+    let tower = &game.sim.tower;
     let (origin, sx, sy, pixels) = placement(view);
     let fw = usize::from(pixels[0]);
     let fh = usize::from(pixels[1]);
-    let Some(wcam) = WallCam::from_cam(cam, fw, fh) else {
-        return false;
-    };
+
     let ex = f64::from(eye_x.to_f32());
     let ez = f64::from(eye_z.to_f32());
     let wh = f64::from(wall_h.to_f32());
@@ -568,18 +610,20 @@ pub(super) fn rasterize_tower_walls_3d(
     const UV_QUAD: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     const UV_ROOF: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
-    crate::materials::wall_mips(|walls| {
-        WALL_BUF.with(|cell| {
-            let mut buf = cell.borrow_mut();
-            let needed = fw * fh * 4;
-            if buf.len() != needed {
-                buf.resize(needed, 0);
-            } else {
-                buf.fill(0);
-            }
-            let mut y0 = fh;
-            let mut y1 = 0usize;
-
+    with_tower_canvas(fw, fh, |tile| {
+        let Some(mut wcam) = WallCam::from_cam(cam, fw, fh) else {
+            return false;
+        };
+        tile.color.bytes.fill(0);
+        tile.depth.fill(Fixed::MAX);
+        if cam.focal_distance.is_some() {
+            super::stage::draw_actors(game, cam, pixels, tile);
+            wcam.actor_depth = tile.depth;
+        }
+        let buf = &mut *tile.color.bytes;
+        let mut y0 = 0;
+        let mut y1 = fh;
+        let rendered = crate::materials::wall_mips(|walls| {
             for &r in r_order {
                 let wz0 = (r as i32 * TOWER_TILE) as f64;
                 let wz1 = ((r as i32 + 1) * TOWER_TILE) as f64;
@@ -605,7 +649,7 @@ pub(super) fn rasterize_tower_walls_3d(
 
                             if south_open && ez < wz0 {
                                 emit_textured_world_quad(
-                                    &mut buf,
+                                    buf,
                                     &wcam,
                                     [
                                         [wx0, 0.0, wz0],
@@ -625,7 +669,7 @@ pub(super) fn rasterize_tower_walls_3d(
                             }
                             if north_open && ez > wz1 {
                                 emit_textured_world_quad(
-                                    &mut buf,
+                                    buf,
                                     &wcam,
                                     [
                                         [wx1, 0.0, wz1],
@@ -645,7 +689,7 @@ pub(super) fn rasterize_tower_walls_3d(
                             }
                             if west_open && ex < wx0 {
                                 emit_textured_world_quad(
-                                    &mut buf,
+                                    buf,
                                     &wcam,
                                     [
                                         [wx0, 0.0, wz1],
@@ -665,7 +709,7 @@ pub(super) fn rasterize_tower_walls_3d(
                             }
                             if east_open && ex > wx1 {
                                 emit_textured_world_quad(
-                                    &mut buf,
+                                    buf,
                                     &wcam,
                                     [
                                         [wx1, 0.0, wz0],
@@ -690,7 +734,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                 + i32::from(east_open);
                             let roof_shade = 236 + exposed_edges * 7;
                             emit_textured_world_quad(
-                                &mut buf,
+                                buf,
                                 &wcam,
                                 [
                                     [wx0, wh, wz0],
@@ -720,8 +764,8 @@ pub(super) fn rasterize_tower_walls_3d(
                                 [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
                             };
                             emit_textured_world_quad(
-                                &mut buf, &wcam, quad, UV_QUAD, tex, 256, 220, fog_rgb, false,
-                                &mut y0, &mut y1,
+                                buf, &wcam, quad, UV_QUAD, tex, 256, 220, fog_rgb, false, &mut y0,
+                                &mut y1,
                             );
                         }
                         TileKind::DoorVault | TileKind::DoorLaser => {
@@ -737,7 +781,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                 [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
                             };
                             emit_textured_world_quad(
-                                &mut buf,
+                                buf,
                                 &wcam,
                                 quad,
                                 UV_QUAD,
@@ -754,24 +798,22 @@ pub(super) fn rasterize_tower_walls_3d(
                     }
                 }
             }
-            if y0 < y1 {
-                let slice = &buf[y0 * fw * 4..y1 * fw * 4];
-                if let Ok(tex) =
-                    Texture::from_ref(slice, fw as u16, (y1 - y0) as u16, ColorFormat::RGBA8888)
-                {
-                    let dst = Rect::new(
-                        origin.x,
-                        origin.y + Fixed::from_int(y0 as i32) * sy,
-                        Fixed::from_int(fw as i32) * sx,
-                        Fixed::from_int((y1 - y0) as i32) * sy,
-                    );
-                    p.blit(dst, &tex);
-                }
-            }
-            true
-        })
+        });
+        if rendered.is_none() {
+            return false;
+        }
+        let Ok(tex) = Texture::from_ref(buf, pixels[0], pixels[1], ColorFormat::RGBA8888) else {
+            return false;
+        };
+        let dst = Rect::new(
+            origin.x,
+            origin.y,
+            Fixed::from(pixels[0]) * sx,
+            Fixed::from(pixels[1]) * sy,
+        );
+        p.blit(dst, &tex);
+        true
     })
-    .unwrap_or(false)
 }
 
 /// Rasterize Classic Arena 3D perimeter stone brick masonry walls using `WALL_CLASSIC_BRICK`.

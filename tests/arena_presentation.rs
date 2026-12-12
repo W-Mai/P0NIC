@@ -466,3 +466,75 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
         assert!(game.read(|g| g.sim.nearest_pedestal().is_none()));
     }
 }
+
+/// Inspect the composited frame, so a second copy in the transparent stage
+/// cannot silently undo the depth test in the wall pass.
+#[test]
+fn tower_roof_clips_the_hero_progressively() {
+    use sim::{TOWER_TILE, TileKind};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.set_mode(sim::RunMode::Tower);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.world_props.clear();
+        g.sim.enemies.clear();
+        g.fx.rig.toggle(Fixed::from_int(90));
+        for _ in 0..80 {
+            g.fx.rig.step(30);
+        }
+    });
+
+    let mut visible = |distance, front, back| {
+        game.update(|g| {
+            let room = g.sim.tower.rooms[0];
+            let row = usize::from(room.y0);
+            for col in room.x0 + 1..room.x0 + room.w - 1 {
+                g.sim.tower.set_tile(usize::from(col), row, front);
+                g.sim.tower.set_tile(usize::from(col), row + 2, back);
+            }
+            g.sim.player.x = room.center_world().0 - Fixed::from_int(32);
+            g.sim.player.y = Fixed::from_int((row as i32 + 1) * TOWER_TILE + distance);
+            g.sim.player.facing = Fixed::PI / 2;
+        });
+        tick(&mut app, 3);
+        let foot = game.read(|g| {
+            project(
+                g.fx.camera(),
+                g.fx.view_rect,
+                [g.sim.player.x, Fixed::ZERO, g.sim.player.y],
+            )
+            .unwrap()
+        });
+        let frame = app.snapshot().unwrap().unwrap();
+        let pixels = frame.read_pixels().unwrap();
+        // The starting character wears warm gold against the blue steel roof.
+        let mut gold = 0;
+        for y in foot.y.to_int() - 54..foot.y.to_int() + 4 {
+            for x in foot.x.to_int() - 32..foot.x.to_int() + 32 {
+                let i = (y * 640 + x) as usize * 4;
+                let rgb = &pixels.bytes()[i..i + 3];
+                if rgb[0] > 125 && rgb[0].saturating_sub(rgb[2]) > 40 {
+                    gold += 1;
+                }
+            }
+        }
+        gold
+    };
+    let hidden = visible(21, TileKind::WallSolid, TileKind::Floor);
+    let cracked = visible(21, TileKind::WallCracked, TileKind::Floor);
+    let glass = visible(21, TileKind::WallGlass, TileKind::Floor);
+    let partial = visible(60, TileKind::WallSolid, TileKind::Floor);
+    let clear = visible(60, TileKind::Floor, TileKind::Floor);
+    let rear = visible(60, TileKind::Floor, TileKind::WallSolid);
+    assert!(glass > 0, "glass must not hide the whole actor");
+    assert!(rear > partial, "a wall behind the hero obscured its body");
+    assert_eq!((hidden, cracked), (0, 0));
+    assert!(
+        partial > 0 && partial < clear,
+        "partial={partial}, clear={clear}"
+    );
+}

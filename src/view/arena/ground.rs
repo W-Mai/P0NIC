@@ -1015,7 +1015,7 @@ fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
             p,
             cam,
             view,
-            tower,
+            game,
             &r_order[..r_len],
             &c_order[..c_len],
             eye_x,
