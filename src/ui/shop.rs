@@ -11,6 +11,8 @@
 //! - Shared Footer: Reroll (Tab 0) / `< Market` (Tab 1) + contextual hotkey hint +
 //!   Next Wave / Resume Floor.
 
+mod mobile;
+use mobile::mobile_studio;
 use std::cell::RefCell;
 
 use mirui::core::i18n::Phrase;
@@ -28,11 +30,11 @@ use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier, offer_transform
 use crate::sim::{OfferKind, Phase, RouteForkKind};
 use crate::theme;
 use crate::ui::circuit::{
-    RING_FOCUS_BASE, execution_ring_deck, execution_ring_strip, occupied_ring_count,
-    ring_slot_can_sell, ring_slot_can_unsafe_cast, ring_slot_core_stats, ring_slot_header,
-    ring_slot_is_middleware, ring_slot_occupied, ring_slot_scope_phrase, ring_slot_sell_label,
-    ring_slot_signal_flow, ring_slot_tag_phrase, ring_slot_tech_icon, ring_slot_unsafe_cast_label,
-    shop_combo_pill, unlinked_middleware_count,
+    RING_FOCUS_BASE, execution_ring_deck, occupied_ring_count, ring_slot_can_sell,
+    ring_slot_can_unsafe_cast, ring_slot_core_stats, ring_slot_header, ring_slot_is_middleware,
+    ring_slot_occupied, ring_slot_scope_phrase, ring_slot_sell_label, ring_slot_signal_flow,
+    ring_slot_tag_phrase, ring_slot_tech_icon, ring_slot_unsafe_cast_label, shop_combo_pill,
+    unlinked_middleware_count,
 };
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
@@ -46,10 +48,10 @@ use crate::ui::widgets::{
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
 use crate::view::models::EntryKind;
 
-/// Owned items per page on desktop (`2 rows × 6 columns = 12` large tiles) and compact (`4`).
+/// Owned items per page on desktop (`2 rows × 6 columns = 12` large tiles) and compact (`6`).
 pub const ITEMS_GRID_COLS: usize = 6;
 pub const ITEMS_PER_PAGE_WIDE: usize = 12;
-pub const ITEMS_PER_PAGE_COMPACT: usize = 4;
+pub const ITEMS_PER_PAGE_COMPACT: usize = 6;
 
 /// Focus index constants shared with `model.rs` for full keyboard/gamepad shop control.
 /// - `0..=3`: Offer cards (Tab 0)
@@ -77,7 +79,6 @@ const CARD_H_WIDE: i32 = 246;
 const GRANT_ROWS: usize = 3;
 const ACTION_H_COMPACT: i32 = 24;
 const ACTION_H_WIDE: i32 = 28;
-const CHIP_H_COMPACT: i32 = 20;
 const TAB_STAGE_H_WIDE: i32 = 514;
 const SET_RIBBON_H_WIDE: i32 = 28;
 const WORKBENCH_H_WIDE: i32 = 66;
@@ -1162,7 +1163,6 @@ fn shop_content(game: model!(Game)) -> Entity {
                 // Band 1: Shared Desktop Top Bar — Segmented Tab Switcher | Hoverable Debt Pill + Purse.
                 desktop_shop_header (game.clone())
                 compact_shop_tabs (game.clone())
-                compact_refactor_bar (game.clone())
 
                 // Band 2 (Desktop): Exact Fixed-Height (`514px`) Tab Stage — Zero Jump across tabs!
                 // - Tab 0 (`商店货架`): Offers -> Set Ribbon -> Workbench -> Route Forks -> Inspector Dock.
@@ -1227,6 +1227,9 @@ fn shop_content(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     container: true
                 ) {
+                    View (visible: ${ shop_tab() == 0 }, width: Dimension::FULL) {
+                        compact_refactor_bar (game.clone())
+                    }
                     Row (
                         visible: ${ shop_tab_signal().get() == 0 },
                         width: Dimension::FULL,
@@ -1251,9 +1254,7 @@ fn shop_content(game: model!(Game)) -> Entity {
                         column_gap: theme::GAP_XS,
                         align: AlignItems::Stretch
                     ) {
-                        execution_ring_strip (game.clone())
-                        owned_items_strip_compact (game.clone())
-                        owned_item_inspector_compact (game.clone())
+                        mobile_studio (game.clone())
                     }
                 }
 
@@ -2848,209 +2849,6 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                     capacity: 64
                 )
             }
-        }
-    }
-}
-
-/// Compact/mobile paged Owned Items strip (4 items per page + page arrows).
-#[compose]
-fn owned_items_strip_compact(game: model!(Game)) -> Entity {
-    ui! {
-        Row (
-            visible: ${ item_count(&game) > 0 },
-            width: Dimension::FULL,
-            gap: theme::GAP_XS,
-            align: AlignItems::Center
-        ) {
-            Text (
-                style: SECTION_LABEL,
-                shrink: 0,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::ITEM }
-            )
-            Row (grow: 1, min_width: 0, gap: theme::GAP_XS, align: AlignItems::Center) {
-                walk ${ 0..ITEMS_PER_PAGE_COMPACT } with slot by slot {
-                    owned_item_chip_compact (game.clone(), slot)
-                }
-            }
-            Row (
-                visible: ${ item_page_count(&game, ITEMS_PER_PAGE_COMPACT) > 1 },
-                shrink: 0,
-                gap: 2,
-                align: AlignItems::Center
-            ) {
-                View (
-                    width: Dimension::px(20),
-                    height: Dimension::px(CHIP_H_COMPACT),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap { game.step_item_page(-1, ITEMS_PER_PAGE_COMPACT); } {
-                    Text (style: LABEL, font_size: theme::TEXT_CAPTION, height: Dimension::px(line_box(theme::TEXT_CAPTION)), text: "<")
-                }
-                View (
-                    width: Dimension::px(20),
-                    height: Dimension::px(CHIP_H_COMPACT),
-                    align: AlignItems::Center,
-                    justify: JustifyContent::Center
-                ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                    InteractionFeedback,
-                ] on Tap { game.step_item_page(1, ITEMS_PER_PAGE_COMPACT); } {
-                    Text (style: LABEL, font_size: theme::TEXT_CAPTION, height: Dimension::px(line_box(theme::TEXT_CAPTION)), text: ">")
-                }
-            }
-        }
-    }
-}
-
-#[compose]
-fn owned_item_chip_compact(game: model!(Game), slot: usize) -> Entity {
-    ui! {
-        View (
-            visible: ${ visible_item_index(&game, slot, ITEMS_PER_PAGE_COMPACT).is_some() },
-            grow: 1,
-            min_width: 0,
-            height: Dimension::px(CHIP_H_COMPACT),
-            padding: (Dimension::px(6), Dimension::px(0)),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            border_width: 1,
-            border_color: ${
-                if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_COMPACT) {
-                    if game.selected_item_index() == Some(i as u8) {
-                        theme::COIN
-                    } else {
-                        theme::tier(item_tier_at(&game, i))
-                    }
-                } else {
-                    theme::EDGE_SOFT
-                }
-            }
-        ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-            InteractionFeedback,
-        ] on Tap {
-            if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_COMPACT) {
-                game.select_owned_item(i);
-            }
-        } {
-            Text (
-                style: CARD_NAME,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::OnSurface,
-                text: ${
-                    if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_COMPACT) {
-                        game.items()
-                            .get(i)
-                            .map(|it| i18n::phrase(it.def().def().name))
-                            .unwrap_or(i18n::EMPTY_SLOT)
-                    } else {
-                        i18n::EMPTY_SLOT
-                    }
-                }
-            )
-        }
-    }
-}
-
-/// Compact/mobile Owned Item Inspector (used inside compact Tab 1).
-#[compose]
-fn owned_item_inspector_compact(game: model!(Game)) -> Entity {
-    ui! {
-        Column (
-            visible: ${ game.selected_item_index().is_some_and(|i| usize::from(i) < item_count(&game)) },
-            width: Dimension::FULL,
-            padding: (Dimension::px(10), Dimension::px(6)),
-            row_gap: 4,
-            column_gap: 4,
-            align: AlignItems::Stretch
-        ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
-        ] {
-            Row (
-                width: Dimension::FULL,
-                gap: theme::GAP_SM,
-                align: AlignItems::Center,
-                justify: JustifyContent::SpaceBetween
-            ) {
-                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-                    tier_pips (${
-                        game.selected_item_index()
-                            .map_or(1, |i| item_tier_at(&game, usize::from(i)))
-                    })
-                    Text (
-                        style: LABEL,
-                        font_size: theme::TEXT_CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnSurface,
-                        text: ${
-                            game.selected_item_index()
-                                .map_or_else(String::new, |i| item_header_at(&game, usize::from(i)))
-                        },
-                        capacity: 44
-                    )
-                }
-                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-                    View (
-                        visible: ${ game.hud().debt_pct > 0 },
-                        height: Dimension::px(22),
-                        padding: (Dimension::px(8), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
-                        InteractionFeedback,
-                    ] on Tap { game.melt_selected_item(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::Secondary,
-                            text: ${
-                                game.selected_item_index()
-                                    .map_or_else(String::new, |i| item_melt_label_at(&game, usize::from(i)))
-                            },
-                            capacity: 40
-                        )
-                    }
-                    View (
-                        height: Dimension::px(22),
-                        padding: (Dimension::px(8), Dimension::px(0)),
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Error },
-                        InteractionFeedback,
-                    ] on Tap { game.sell_selected_item(); } {
-                        Text (
-                            style: LABEL,
-                            font_size: theme::TEXT_CAPTION,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ColorToken::Error,
-                            text: ${
-                                game.selected_item_index()
-                                    .map_or_else(String::new, |i| item_sell_label_at(&game, usize::from(i)))
-                            },
-                            capacity: 32
-                        )
-                    }
-                }
-            }
-            Text (
-                width: Dimension::FULL,
-                style: CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::OnSurface,
-                text: ${
-                    game.selected_item_index()
-                        .map_or_else(String::new, |i| item_stats_line_at(&game, usize::from(i)))
-                },
-                capacity: 320
-            )
         }
     }
 }

@@ -68,7 +68,7 @@ fn selected_ring_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
     ring_slot_tech_icon(game, sel)
 }
 
-const SYNERGY_PILLS: &[(u32, Phrase, ColorToken)] = &[
+pub(super) const SYNERGY_PILLS: &[(u32, Phrase, ColorToken)] = &[
     (AstFlags::RECURSE_SPLIT.0, i18n::SYN_RECURSE, theme::TIER[2]),
     (AstFlags::MEMORY_LEAK.0, i18n::SYN_LEAK, theme::TIER[3]),
     (AstFlags::POINTER_ARC.0, i18n::SYN_ARC, theme::METER_SHIELD),
@@ -157,7 +157,7 @@ fn slot_is_unlinked_middleware(game: &GameHandle, slot: usize) -> bool {
 /// True when `slot` is an active live signal partner (either upstream middleware
 /// buffing the hovered/selected weapon, OR downstream target weapon of the
 /// hovered/selected middleware).
-fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
+pub(super) fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
     let _ = game.revision();
     let Some(sel) = inspected_ring_slot(game) else {
         return false;
@@ -179,7 +179,7 @@ fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
 }
 
 /// At-a-glance bottom telemetry line inside each wide hardware module card.
-fn slot_telemetry_line(game: &GameHandle, slot: usize) -> (String, ColorToken) {
+pub(super) fn slot_telemetry_line(game: &GameHandle, slot: usize) -> (String, ColorToken) {
     let _ = game.revision();
     let lang = game.lang();
     let s = game.ring_slots()[slot];

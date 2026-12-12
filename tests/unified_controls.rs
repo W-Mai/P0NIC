@@ -1144,3 +1144,149 @@ fn fullscreen_keys_toggle_once_without_confirming_the_menu() {
     assert!(take_fullscreen_toggle());
     assert_eq!(game.screen(), Screen::Title);
 }
+
+#[test]
+fn compact_loadout_keeps_six_slots_and_a_separate_inspector_after_paging() {
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::view::menu::CardSlot;
+
+    let _clock = mock::install();
+    for (width, height) in [(548, 278), (360, 680), (570, 227), (400, 225)] {
+        mock::set_ms(10);
+        let mut app = App::new(FramebufSurface::with_scale(
+            width,
+            height,
+            Fixed::ONE,
+            FLUSH,
+        ));
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(InputMode::Touch);
+            g.sim.phase = Phase::Shop;
+            g.sim.items.clear();
+            if width == 400 {
+                use p0nic::data::MiddlewareId::*;
+                for id in [RecurseProxy, EventLoop, EspressoPump] {
+                    assert!(g.sim.grant_middleware(id, 2));
+                }
+            }
+            for _ in 0..7 {
+                g.sim.items.push(p0nic::sim::ItemInst {
+                    def: ItemId::LifeStone,
+                    tier: 1,
+                });
+            }
+        });
+        app.tick();
+        game.switch_shop_tab(1);
+        game.tap_ring_slot(0);
+        for gear in [false, true] {
+            if gear {
+                game.select_owned_item(6);
+            }
+            for _ in 0..3 {
+                mock::advance_ms(100);
+                app.tick();
+                app.render().unwrap();
+            }
+            let rect = |e| {
+                app.world
+                    .get::<ComputedRect>(e)
+                    .map(|r| r.0)
+                    .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+            };
+            let mut board = app
+                .world
+                .query::<CardSlot>()
+                .iter()
+                .filter(|(_, card)| game.read(|g| (card.live)(g)))
+                .filter_map(|(e, card)| Some((card.slot, rect(e)?)))
+                .collect::<Vec<_>>();
+            board.sort_by_key(|c| c.0);
+            assert_eq!(board.len(), 6, "{width}x{height}");
+            let detail = app
+                .world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    let label = t.resolve(None);
+                    (if gear {
+                        label == "2 / 2"
+                    } else {
+                        label.starts_with("#1 ") && label.contains(" T")
+                    })
+                    .then(|| rect(e))
+                    .flatten()
+                })
+                .expect("visible inspector heading or current gear page");
+            for (i, &(slot, r)) in board.iter().enumerate() {
+                assert_eq!(slot as usize, i);
+                assert!(
+                    r.x >= Fixed::ZERO
+                        && r.y >= Fixed::ZERO
+                        && r.x + r.w <= Fixed::from(width)
+                        && r.y + r.h <= Fixed::from(height)
+                );
+                assert!(r.h >= Fixed::from_int(32));
+                if i % 2 == 1 {
+                    let left = board[i - 1].1;
+                    assert!(left.x + left.w < r.x);
+                }
+                if i >= 2 {
+                    let above = board[i - 2].1;
+                    assert!(above.y + above.h < r.y);
+                }
+                assert!(r.x + r.w < detail.x || r.y + r.h < detail.y);
+            }
+            if width == 400 && !gear {
+                use mirui::input::event::{
+                    input::PointerKind,
+                    scroll::{ScrollBounds, ScrollOffset},
+                };
+                let (e, r) = app
+                    .world
+                    .query::<ScrollBounds>()
+                    .iter()
+                    .find_map(|(e, b)| {
+                        (b.max_y > Fixed::ZERO && rect(e)?.x >= detail.x - Fixed::from_int(8))
+                            .then_some((e, rect(e)?))
+                    })
+                    .expect("a long list of links can scroll within the inspector");
+                let x = r.x + r.w / 2;
+                let y = r.y + r.h - Fixed::from_int(6);
+                let kind = PointerKind::Touch;
+                for event in [
+                    InputEvent::PointerDown { kind, id: 0, x, y },
+                    InputEvent::PointerMove {
+                        kind,
+                        id: 0,
+                        x,
+                        y: y - Fixed::from_int(15),
+                    },
+                    InputEvent::PointerMove {
+                        kind,
+                        id: 0,
+                        x,
+                        y: y - Fixed::from_int(35),
+                    },
+                    InputEvent::PointerUp {
+                        kind,
+                        id: 0,
+                        x,
+                        y: y - Fixed::from_int(35),
+                    },
+                ] {
+                    app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+                    mock::advance_ms(16);
+                    app.tick();
+                    app.render().unwrap();
+                }
+                assert!(app.world.get::<ScrollOffset>(e).unwrap().y > Fixed::ZERO);
+                assert_eq!(game.selected_ring_slot(), Some(0));
+            }
+        }
+    }
+}

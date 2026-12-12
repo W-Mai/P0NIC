@@ -3294,7 +3294,7 @@ fn context_pedestal_synergy_badge(game: &crate::model::GameHandle) -> (String, C
 
 const TOAST_LIFE_MS: u64 = 3_800;
 
-fn toast_live(entry: ToastEntry, clock_ms: u64) -> bool {
+pub(super) fn toast_live(entry: ToastEntry, clock_ms: u64) -> bool {
     entry.kind != ToastKind::None
         && entry.at_ms > 0
         && clock_ms.saturating_sub(entry.at_ms) < TOAST_LIFE_MS
@@ -3333,7 +3333,7 @@ fn toast_has_tech_icon(entry: ToastEntry) -> bool {
 }
 
 /// Structured tactical toast readout: `(tag_badge, headline, detail_desc, accent_color)`.
-fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, String, ColorToken) {
+pub(super) fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, String, ColorToken) {
     match entry.kind {
         ToastKind::None => (
             String::new(),
@@ -3573,7 +3573,8 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                 }
             }
             Column (
-                visible: ${ game.hud().phase == Phase::Shop },
+                visible: ${ game.hud().phase == Phase::Shop
+                    && !(crate::ui::shop::shop_tab() == 1 && crate::ui::widgets::is_compact(game.read(|g| g.input.viewport[0]))) },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
