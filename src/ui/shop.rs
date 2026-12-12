@@ -39,7 +39,7 @@ use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM,
     PROMPT_REROLL, PromptKind, SECTION_LABEL, STAT_LABEL, STAT_VALUE, TechIcon, card_width,
-    digit_cap, gap, is_compact, item_mod, line_box, offer_grant, offer_grant_stat,
+    digit_cap, gap, grid_height, is_compact, item_mod, line_box, offer_grant, offer_grant_stat,
     offer_grant_value, offer_note, offer_phrase, offer_tier, pad, pick, prompt_cap,
     prompt_cap_on_primary, tier_pips, weapon_damage, weapon_range,
 };
@@ -69,12 +69,13 @@ pub const SHOP_FOCUS_FORK_BASE: u8 = 40;
 
 /// Panel width on a desktop viewport, padding included.
 const PANEL_W_WIDE: i32 = 1080;
-/// Offer cards per row, at both sizes.
-const PER_ROW: i32 = 4;
-const CARD_H_COMPACT: i32 = 46;
+/// Leave room for both the full debt percentage and the lock state beside it.
+const COMPACT_COLS: i32 = 2;
+const WIDE_COLS: i32 = 4;
+const CARD_H_COMPACT: i32 = 52;
 const CARD_H_WIDE: i32 = 246;
 const GRANT_ROWS: usize = 3;
-const ACTION_H_COMPACT: i32 = 18;
+const ACTION_H_COMPACT: i32 = 24;
 const ACTION_H_WIDE: i32 = 28;
 const CHIP_H_COMPACT: i32 = 20;
 const TAB_STAGE_H_WIDE: i32 = 514;
@@ -85,8 +86,8 @@ const ITEMS_DECK_H_WIDE: i32 = 226;
 const ITEM_TILE_H_WIDE: i32 = 76;
 const INSPECTOR_H_WIDE: i32 = 76;
 const SECTION_RAIL_W_WIDE: i32 = 96;
-const REROLL_W_COMPACT: i32 = 100;
-const NEXT_W_COMPACT: i32 = 160;
+const REROLL_W_COMPACT: i32 = 108;
+const NEXT_W_COMPACT: i32 = 142;
 const FOOT_W_WIDE: i32 = 220;
 const FOOT_H_COMPACT: i32 = 24;
 const CAP_SLOT_W: i32 = 46;
@@ -96,6 +97,12 @@ const SLOT_LEFT_WIDE: i32 = 6;
 const SLOT_LEFT_COMPACT: i32 = 3;
 const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
 const TEXT_LEFT_COMPACT: i32 = SLOT_LEFT_COMPACT + SLOT_COMPACT + 3;
+
+const OFFER_ACTION: StylePreset<Text> = style! {
+    font_size: FontSize::pixels(theme::TEXT_CAPTION),
+    text_color: ColorToken::OnSurface,
+    paragraph: ParagraphStyle::label().with_overflow(TextOverflow::Ellipsis),
+};
 
 /// Spacious 3-line centered offer description inside desktop `246px` offer cards.
 const OFFER_NOTE_3LINE: StylePreset<Text> = style! {
@@ -1118,10 +1125,26 @@ pub fn shop(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
+            bg_color: DIM,
+            container: true
+        ) {
+            shop_content (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn shop_content(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             padding: @width { pad(width, theme::GAP_XS, 0) },
-            bg_color: DIM,
             container: true
         ) {
             Column (
@@ -1207,9 +1230,11 @@ pub fn shop(game: model!(Game)) -> Entity {
                     Row (
                         visible: ${ shop_tab_signal().get() == 0 },
                         width: Dimension::FULL,
-                        gap: theme::GAP_SM,
+                        wrap: FlexWrap::Wrap,
+                        row_gap: theme::GAP_SM,
+                        column_gap: theme::GAP_SM,
                         align: AlignItems::Stretch,
-                        height: Dimension::px(CARD_H_COMPACT),
+                        height: grid_height(2, CARD_H_COMPACT),
                         container: true
                     ) {
                         walk ${ 0..4usize } with index by index {
@@ -3050,7 +3075,7 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
     let focus_slot = index as u8;
     ui! {
         View (
-            width: @width { card_width(width, PER_ROW) },
+            width: @width { card_width(width, pick(width, COMPACT_COLS, WIDE_COLS)) },
             min_width: 0,
             height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
             translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, index)) },
@@ -3061,60 +3086,75 @@ fn offer_card(game: model!(Game), index: usize) -> Entity {
             CardSlot { slot: index as u8, live: shop_live },
             CardEntry { slot: index as u8, resolve: offer_slot },
         ] {
+            // Only the background varies by tier, lock and sold state.
+            // Keep one title, price and pair of hit targets per offer.
             View (
                 visible: ${ game.offers()[index].sold },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
-            ] {
-                offer_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ !game.offers()[index].sold && game.offers()[index].locked },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Card, accent: ColorToken::Primary },
-            ] {
-                offer_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) <= 1 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[0] },
-            ] {
-                offer_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) == 2 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[1] },
-            ] {
-                offer_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) == 3 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[2] },
-            ] {
-                offer_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ !game.offers()[index].sold && !game.offers()[index].locked && offer_tier(game.offers()[index]) >= 4 },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
                 Surface { skin: Skin::Rarity, accent: theme::TIER[3] },
-            ] {
-                offer_body (game.clone(), index)
-            }
+                IgnoreHitTest,
+            ]
+            offer_body (game.clone(), index)
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -3189,9 +3229,11 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     digit_cap (index as u8 + 1)
                 }
             }
-            // Compact title + price line.
+            // The title may ellipsize, but never push the price out of its row.
             Row (
                 width: Dimension::FULL,
+                shrink: 0,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 gap: theme::GAP_XS,
                 align: AlignItems::Center,
                 visible: @width { is_compact(width) }
@@ -3244,7 +3286,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 price (game.clone(), index)
             }
             View (grow: 1, visible: @width { !is_compact(width) })
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) {
                 View (
                     grow: 1,
                     min_width: 0,
@@ -3256,7 +3298,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     InteractionFeedback,
                 ] on Tap { game.smart_buy(index); } {
                     Text (
-                        style: LABEL,
+                        style: OFFER_ACTION,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
@@ -3304,7 +3346,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         ] on Tap { game.toggle_lock(index); } {
                             Row (gap: 4, align: AlignItems::Center) {
                                 Text (
-                                    style: LABEL,
+                                    style: OFFER_ACTION,
                                     font_size: theme::TEXT_CAPTION,
                                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                     text: ${ i18n::LOCKED }
@@ -3325,7 +3367,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             InteractionFeedback,
                         ] on Tap { game.toggle_lock(index); } {
                             Text (
-                                style: LABEL,
+                                style: OFFER_ACTION,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ i18n::LOCKED }
@@ -3344,7 +3386,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     ] on Tap { game.toggle_lock(index); } {
                         Row (gap: 4, align: AlignItems::Center) {
                             Text (
-                                style: LABEL,
+                                style: OFFER_ACTION,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ i18n::LOCK }
@@ -3410,6 +3452,7 @@ fn price(game: model!(Game), index: usize) -> Entity {
     ui! {
         Text (
             style: LABEL,
+            shrink: 0,
             font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
             height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
             text_color: ${
@@ -3608,7 +3651,13 @@ fn next_wave_button(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ]
             Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
-                View (width: Dimension::px(CAP_SLOT_W), height: Dimension::px(1))
+                // A matching left spacer centres the caption on desktop. Compact
+                // cards need that space for the full "Back to Floor" label.
+                View (
+                    visible: @width { !is_compact(width) },
+                    width: Dimension::px(CAP_SLOT_W),
+                    height: Dimension::px(1)
+                )
                 Text (
                     grow: 1,
                     min_width: 0,
@@ -3623,7 +3672,7 @@ fn next_wave_button(game: model!(Game)) -> Entity {
                     height: Dimension::px(20),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
-                    visible: ${ game.input_mode() != InputMode::Gamepad || game.focus_index() == 5 }
+                    visible: ${ game.input_mode() == InputMode::Keyboard || (game.input_mode() == InputMode::Gamepad && game.focus_index() == 5) }
                 ) {
                     prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                 }

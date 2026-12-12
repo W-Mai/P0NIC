@@ -219,3 +219,39 @@ fn input_and_compact_layout_use_the_logical_viewport() {
         assert!(p0nic::ui::widgets::viewport_is_short());
     }
 }
+
+#[test]
+fn changing_world_quality_preserves_ui_pixels_and_input_coordinates() {
+    use mirui::core::time::mock;
+    use mirui::ui::{OffscreenRender, Outputs, WidgetTexture};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let surface = FramebufSurface::with_scale(1280, 720, Fixed::from_int(2), |_, _| {});
+    let mut app = App::new(ScaledSurface::for_ui(surface, None));
+    p0nic::view::arena::resolution::enable(&mut app);
+    let game = install(&mut app);
+    game.start_run();
+    for (choice, expected) in [(0, (640, 360)), (5, (320, 180)), (0, (640, 360))] {
+        settings::apply_values(0, 0, false, 0, choice);
+        for _ in 0..3 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        app.render().unwrap();
+        assert_eq!(app.viewport().logical_size(), (640, 360));
+        assert_eq!(app.viewport().physical_size(), (1280, 720));
+        let (entity, _) = app
+            .world
+            .query::<OffscreenRender>()
+            .iter()
+            .next()
+            .expect("battlefield");
+        let outputs = app.world.resource::<Outputs<WidgetTexture>>().unwrap();
+        let world = outputs.get(entity).expect("published world texture");
+        assert_eq!(
+            (world.texture().width(), world.texture().height()),
+            expected
+        );
+    }
+}

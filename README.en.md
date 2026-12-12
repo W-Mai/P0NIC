@@ -71,7 +71,11 @@ Short on cash for a game-breaking relic? **Put it on Tech Debt!**
 ### 1. Play in Your Browser (No Download)
 Jump straight in on desktop or mobile: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
 
-Choose a resolution in **Settings → Render**. The game keeps filling the browser window. On phones, start with **Auto**. It uses CSS pixels and caps the canvas at 1280×720 in landscape or 720×1280 in portrait. The **720p, 540p and 360p** presets set the short edge in pixels. When you rotate the device or resize the window, the long edge follows the aspect ratio up to 2.5 times the selected short edge.
+On phones, start with **Auto** for both render resolution and frame rate in **Settings**. The battlefield fills the screen while the HUD, menus and touch controls stay clear of cutouts and gesture areas. Auto follows browser refresh on touch devices. Optional frame caps are **30, 60 and 120 fps**.
+
+**Render quality controls the battlefield.** The floor, characters and effects share a buffer. Text, damage numbers, health bars, notifications and menus use a separate display resolution. On phones the automatic battlefield budget drops from 640×320 to 512×256 under sustained load and recovers when work subsides. The dimensions rotate in portrait. The web UI uses up to three pixels per logical pixel on each axis, bounded by 2560×1440.
+
+Desktop Auto renders the battlefield at up to 1280×720. The **720p, 540p and 360p** presets fix the short edge. The long edge follows the window aspect up to 2.5 times the short edge. Toggle desktop fullscreen with **F11** or **Alt+Enter**, or launch with `--fullscreen`. **Alt+Enter** also works in desktop browsers that support fullscreen.
 
 ### 2. Portable Desktop Bundles (Recommended)
 Grab a self-contained bundle from **[GitHub Releases](https://github.com/W-Mai/P0NIC/releases)**—unzip and play with full keyboard, mouse, touch, and gamepad support:

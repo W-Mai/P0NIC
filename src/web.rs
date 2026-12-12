@@ -13,6 +13,7 @@ use mirui::render::{RenderError, RendererFactory, texture::ColorFormat};
 use mirui::surface::web_canvas::WebCanvasSurface;
 use mirui::surface::{DisplayInfo, InputEvent, Surface};
 use mirui::types::{Fixed, PhysicalRect, Viewport};
+use std::cell::Cell;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, PointerEvent, TouchEvent};
@@ -20,6 +21,19 @@ use web_sys::{HtmlCanvasElement, PointerEvent, TouchEvent};
 use crate::model::GameHandle;
 use crate::settings;
 use crate::touch::{self, TouchPhase};
+
+thread_local! {
+    static TOUCH_HOST: Cell<bool> = const { Cell::new(false) };
+    static REDUCED: Cell<bool> = const { Cell::new(false) };
+}
+
+pub(crate) fn touch_host() -> bool {
+    TOUCH_HOST.with(Cell::get)
+}
+
+pub(crate) fn reduced() -> bool {
+    REDUCED.with(Cell::get)
+}
 
 /// Mounts the game on `<canvas id="mirui">` and starts the frame loop.
 #[wasm_bindgen(start)]
@@ -32,15 +46,64 @@ pub fn start() {
     // The stock constructor immediately allocates client size × DPR. Hide
     // only during construction so even the first allocation stays tiny.
     canvas.set_hidden(true);
-    let surface = GameCanvas(WebCanvasSurface::new(canvas.clone()));
+    let touch = canvas.has_attribute("data-touch");
+    TOUCH_HOST.with(|v| v.set(touch));
+    let surface = GameCanvas {
+        safe_area: canvas
+            .owner_document()
+            .and_then(|doc| doc.get_element_by_id("safe-area"))
+            .and_then(|node| node.dyn_into::<web_sys::HtmlElement>().ok()),
+        inner: WebCanvasSurface::new(canvas.clone()),
+        touch,
+    };
     canvas.set_hidden(false);
     let mut app = App::with_factory(surface, GameRenderer(WebCanvasRendererFactory::new()));
+    crate::view::arena::resolution::enable(&mut app);
     let game = crate::install_with_storage(&mut app, crate::save::open_storage());
     game.enter_splash();
     attach_touch_listeners(&canvas, game);
     app.prepare_text_layout()
         .expect("prepare text layout capacity");
-    app.into_runner().start_animation_frame();
+    if touch {
+        // Auto follows the browser refresh rate. Pressure changes the world
+        // buffer only, never the text resolution or the user's frame cap.
+        use std::{cell::RefCell, rc::Rc};
+        type Frame = Closure<dyn FnMut(f64)>;
+        let frame = Rc::new(RefCell::new(None::<Frame>));
+        let next = frame.clone();
+        let window = web_sys::window().expect("browser");
+        let host = window.clone();
+        let mut deadline = 0.0_f64;
+        let perf = window.performance().expect("browser performance timer");
+        let mut budget = settings::MobileBudget::default();
+        *frame.borrow_mut() = Some(Closure::new(move |now: f64| {
+            let cap = settings::fps_cap();
+            if cap == 0 || now + 0.5 >= deadline {
+                let start = perf.now();
+                if app.tick() {
+                    return;
+                }
+                budget.record(perf.now() - start);
+                REDUCED.with(|flag| flag.set(budget.reduced));
+                if cap == 0 {
+                    deadline = now;
+                } else {
+                    let step = 1000.0 / f64::from(cap);
+                    deadline = if now - deadline >= step {
+                        now + step
+                    } else {
+                        deadline + step
+                    };
+                }
+            }
+            let cb = next.borrow();
+            let _ = host.request_animation_frame(cb.as_ref().unwrap().as_ref().unchecked_ref());
+        }));
+        let cb = frame.borrow();
+        let _ = window.request_animation_frame(cb.as_ref().unwrap().as_ref().unchecked_ref());
+    } else {
+        app.into_runner().start_animation_frame();
+    }
 }
 
 /// Maps a client-space touch point onto the canvas's live logical coordinate space.
@@ -48,7 +111,7 @@ fn client_to_logical(canvas: &HtmlCanvasElement, cx: f64, cy: f64) -> (Fixed, Fi
     let rect = canvas.get_bounding_client_rect();
     let w = rect.width().max(1.0);
     let h = rect.height().max(1.0);
-    let (lw, lh) = logical_size(canvas_size(canvas));
+    let (lw, lh) = logical_size(canvas_size(canvas), touch_host());
     let lx = ((cx - rect.left()) / w * f64::from(lw)) as f32;
     let ly = ((cy - rect.top()) / h * f64::from(lh)) as f32;
     (Fixed::from_f32(lx), Fixed::from_f32(ly))
@@ -117,23 +180,46 @@ fn canvas_size(canvas: &HtmlCanvasElement) -> (u16, u16) {
 
 // Stop desktop HUD elements shrinking on very large screens. The extra
 // horizontal room keeps ultrawide desktops out of the phone layout.
-fn logical_size(css: (u16, u16)) -> (u16, u16) {
-    settings::fit_size(css, 1920, 720)
+fn logical_size(css: (u16, u16), touch: bool) -> (u16, u16) {
+    if touch {
+        // Keep the camera stable and enough logical width for portrait menus.
+        let (w, h) = settings::fit_size(css, 640, 320);
+        let zoom = (360.0 / f64::from(w)).max(225.0 / f64::from(h)).max(1.0);
+        let scale = |n| (f64::from(n) * zoom).round().clamp(1., 1024.) as u16;
+        (scale(w), scale(h))
+    } else {
+        settings::fit_size(css, 1920, 720)
+    }
 }
 
 /// Keep mirui's input queue and 2D renderer, but own the backing dimensions.
 /// Calling WebCanvasSurface::display_info or needs_redraw would reapply DPR.
-struct GameCanvas(WebCanvasSurface);
+struct GameCanvas {
+    safe_area: Option<web_sys::HtmlElement>,
+    inner: WebCanvasSurface,
+    touch: bool,
+}
 
 impl InspectCaches for GameCanvas {}
 
 impl Surface for GameCanvas {
     fn display_info(&self) -> DisplayInfo {
-        let canvas = self.0.canvas();
+        let canvas = self.inner.canvas();
         let css = canvas_size(canvas);
-        let (width, height) = logical_size(css);
-        let (w, h) = settings::render_choice().render_size(css);
-        self.0.set_logical_size(Some((width, height)));
+        let (width, height) = logical_size(css, self.touch);
+        // Read all four sides independently. Rotating from one landscape
+        // orientation to the other can swap insets without a size change.
+        let edges = self.safe_area.as_ref().map_or([0; 4], |probe| {
+            let left = probe.offset_left();
+            let top = probe.offset_top();
+            let right = i32::from(css.0) - left - probe.offset_width();
+            let bottom = i32::from(css.1) - top - probe.offset_height();
+            crate::ui::safe_area::logical_edges(css, (width, height), [top, right, bottom, left])
+        });
+        crate::ui::safe_area::publish((width, height), edges);
+        let dpr = web_sys::window().map_or(1.0, |window| window.device_pixel_ratio());
+        let (w, h) = settings::ui_pixels(css, (width, height), dpr);
+        self.inner.set_logical_size(Some((width, height)));
         // Responsive bindings may run during input layout, before step_game.
         crate::ui::widgets::publish_viewport_size(width, height);
         // Resizing resets the 2D context. The app invalidates the whole
@@ -153,33 +239,33 @@ impl Surface for GameCanvas {
     }
 
     fn physical_size(&self) -> (u32, u32) {
-        self.0.physical_size()
+        self.inner.physical_size()
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        self.0.poll_event()
+        self.inner.poll_event()
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
-        self.0.flush(area)
+        self.inner.flush(area)
     }
 
     fn set_text_input(&mut self, state: Option<mirui::ui::text_input::TextInputState>) {
-        self.0.set_text_input(state);
+        self.inner.set_text_input(state);
     }
 
     fn write_clipboard(
         &mut self,
         request: mirui::ui::clipboard::ClipboardWrite,
     ) -> mirui::ui::clipboard::ClipboardDispatch {
-        self.0.write_clipboard(request)
+        self.inner.write_clipboard(request)
     }
 
     fn read_clipboard(
         &mut self,
         request: mirui::ui::clipboard::ClipboardRead,
     ) -> mirui::ui::clipboard::ClipboardDispatch {
-        self.0.read_clipboard(request)
+        self.inner.read_clipboard(request)
     }
 }
 
@@ -196,7 +282,7 @@ impl RendererFactory<GameCanvas> for GameRenderer {
         surface: &'a mut GameCanvas,
         viewport: &Viewport,
     ) -> Self::Renderer<'a> {
-        self.0.make(&mut surface.0, viewport)
+        self.0.make(&mut surface.inner, viewport)
     }
 
     fn prepare_text_raster_scratch(

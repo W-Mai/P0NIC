@@ -249,10 +249,12 @@ fn floor_badge(floor: u8, lap: u8) -> String {
 /// Compact top-right minimap card (visible only in Tower of Crunch combat).
 /// Tap or press `M` to expand the full-floor blueprint schematic.
 #[compose]
-pub fn tower_minimap(game: model!(Game)) -> Entity {
+pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
     ui! {
         Column (
-            visible: ${ game.hud().tower_active && game.hud().phase == Phase::Arena },
+            visible: ${ game.hud().tower_active && game.hud().phase == Phase::Arena
+                && beside_status == (game.input_mode() == crate::input::InputMode::Touch
+                    && crate::ui::safe_area::current().short_landscape()) },
             width: @width { Dimension::px(pick(width, 82, 124)) },
             padding: Padding::px(4),
             row_gap: 2,
@@ -319,12 +321,28 @@ pub fn full_floor_map(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            align: AlignItems::Center,
-            justify: JustifyContent::Center,
-            padding: @width { pad(width, theme::GAP_SM, theme::GAP_LG) },
             bg_color: DIM,
             container: true
         ) on Tap { game.toggle_full_map(); } {
+            minimap_content (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn minimap_content(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            padding: @width { pad(width, theme::GAP_SM, theme::GAP_LG) },
+            container: true
+        ) {
             Column (
                 width: @width { pick(width, Dimension::FULL, Dimension::px(540)) },
                 padding: @width { pad(width, theme::GAP_SM, theme::GAP_MD) },

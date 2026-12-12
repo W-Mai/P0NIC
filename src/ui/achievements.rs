@@ -373,9 +373,9 @@ pub fn achievement_banner(game: model!(Game)) -> Entity {
         View (
             visible: ${ banner_id(&game).is_some() },
             position: Position::Absolute,
-            top: @width { pick(width, 14, 12) },
-            left: 0,
-            width: Dimension::FULL,
+            top: ${ crate::ui::safe_area::current().top + 14 },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [IgnoreHitTest] {
@@ -430,8 +430,11 @@ pub fn achievements(game: model!(Game)) -> Entity {
                 Backdrop { glow: true, game: game.clone() },
             ]
             Column (
-                width: Dimension::FULL,
-                height: Dimension::FULL,
+                position: Position::Absolute,
+                top: ${ crate::ui::safe_area::current().top },
+                left: ${ crate::ui::safe_area::current().left },
+                width: ${ crate::ui::safe_area::current().width() },
+                height: ${ crate::ui::safe_area::current().height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 padding: @width { pad(width, 6, 24) },

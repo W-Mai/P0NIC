@@ -22,6 +22,7 @@ use p0nic::surface::ScaledSurface;
 const USAGE: &str = "\
 usage: desktop [options]
 
+  --fullscreen          start in borderless desktop fullscreen (F11 or Alt+Enter toggles)
   --auto                hand the run to the built-in bot
   --size <W>x<H>        window size in logical pixels (default 1280x720)
   --res <W>x<H>         internal render resolution, upscaled to the window
@@ -47,6 +48,7 @@ const PRESETS: [(&str, u16); 4] = [
 
 struct Options {
     auto: bool,
+    fullscreen: bool,
     size: (u16, u16),
     scale: u16,
     logical: Option<(u16, u16)>,
@@ -64,6 +66,7 @@ fn parse_pair(text: &str) -> Option<(u16, u16)> {
 fn parse_options() -> Options {
     let mut options = Options {
         auto: false,
+        fullscreen: false,
         size: (1280, 720),
         scale: 0,
         logical: None,
@@ -85,6 +88,7 @@ fn parse_options() -> Options {
             })
         };
         match name.as_str() {
+            "--fullscreen" => options.fullscreen = true,
             "--auto" => options.auto = true,
             "--no-vsync" => options.vsync = false,
             "--size" => {
@@ -182,14 +186,17 @@ fn main() {
     } else {
         options.scale
     };
-    let surface = ScaledSurface::new(sdl, divisor, options.logical);
     // Explicit CLI sizing wins over the saved render resolution.
     let explicit = options.res.is_some() || options.res_preset.is_some() || options.scale != 0;
+    let surface = if explicit {
+        ScaledSurface::new(sdl, divisor, options.logical)
+    } else {
+        ScaledSurface::for_ui(sdl, options.logical)
+    };
     let surface = match internal_size(&options, window) {
         Some((width, height)) => surface.with_internal_size(width, height),
         None => surface,
     };
-    let resolution = surface.resolution_handle();
     let ((in_w, in_h), (out_w, out_h)) = surface.sizes();
     let (upscale_x, upscale_y) = surface.upscale();
     println!(
@@ -206,8 +213,7 @@ fn main() {
     );
     let mut app = App::new(surface);
     if !explicit {
-        // Registered before install, so the restored save reaches the surface.
-        settings::set_resolution_sink(resolution);
+        p0nic::view::arena::resolution::enable(&mut app);
     }
     let game = install_with_storage(&mut app, save::open_storage());
     if options.auto {
@@ -219,7 +225,34 @@ fn main() {
     } else {
         game.enter_splash();
     }
-    run_loop(&mut app, &game, options.fps);
+    run_loop(&mut app, &game, options.fps, options.fullscreen);
+}
+
+/// SdlSurface owns the only SDL window and doesn't expose a window handle.
+/// Borrow the focused window only for this main-thread call. SDL queues the
+/// resize for SdlSurface, which in turn updates the scaled framebuffer.
+fn apply_fullscreen(start: bool) -> bool {
+    use sdl2::sys::{
+        SDL_GetKeyboardFocus, SDL_GetWindowFlags, SDL_SetWindowFullscreen, SDL_WindowFlags,
+    };
+    // SAFETY: called on the SDL video thread, with the app and window alive.
+    // No pointer is retained across event pumping or converted to an owner.
+    unsafe {
+        let window = SDL_GetKeyboardFocus();
+        if window.is_null() {
+            return false;
+        }
+        let full = SDL_GetWindowFlags(window) & SDL_WindowFlags::SDL_WINDOW_FULLSCREEN as u32 != 0;
+        let mode = if start || !full {
+            SDL_WindowFlags::SDL_WINDOW_FULLSCREEN_DESKTOP as u32
+        } else {
+            0
+        };
+        if SDL_SetWindowFullscreen(window, mode) != 0 {
+            eprintln!("p0nic: fullscreen change failed: {}", sdl2::get_error());
+        }
+    }
+    true
 }
 
 /// The frame loop. `FrameRateCapPlugin` cannot change its target at runtime, so
@@ -229,9 +262,14 @@ fn run_loop<B: Surface, F: RendererFactory<B>>(
     app: &mut App<B, F>,
     game: &GameHandle,
     cli_fps: Option<u32>,
+    mut start_fullscreen: bool,
 ) {
     let mut next = Instant::now();
     loop {
+        let toggle = settings::take_fullscreen_toggle();
+        if (start_fullscreen || toggle) && apply_fullscreen(start_fullscreen) {
+            start_fullscreen = false;
+        }
         let cap = cli_fps.unwrap_or_else(|| u32::from(settings::fps_cap()));
         if app.step() {
             return;

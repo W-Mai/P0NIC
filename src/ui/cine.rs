@@ -284,6 +284,22 @@ pub fn cine(game: model!(Game)) -> Entity {
                 bg_color: ColorToken::Surface
             ) [IgnoreHitTest]
 
+            cine_labels (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn cine_labels(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
+            container: true
+        ) [IgnoreHitTest] {
             // 3-Piece Transformation assembly progress strip (upper-third, clear of centered 3D hero).
             Column (
                 visible: ${ matches!(game.cine(), Cine::Transform { .. })

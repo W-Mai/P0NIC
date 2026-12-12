@@ -56,8 +56,8 @@ fn hud_ring_tech_icon(game: &Game, slot: usize) -> Option<usize> {
         _ => None,
     }
 }
-use crate::view::arena::layers;
 use crate::view::arena::paint::ArenaPainter;
+use crate::view::arena::{effects::ArenaReadouts, layers};
 use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry};
 use crate::view::models::EntryKind;
 
@@ -180,8 +180,33 @@ pub fn arena(game: model!(Game)) -> Entity {
             container: true
         ) {
             layers (game.clone())
+            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL) [
+                ArenaReadouts { game: game.clone() },
+                IgnoreHitTest,
+            ]
             low_health_vignette (game.clone())
             hit_indicator (game.clone())
+            combat_hud (game.clone())
+            full_floor_map (game.clone())
+            levelup (game.clone())
+            shop (game.clone())
+            loot_toast_feed (game.clone())
+            pause (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn combat_hud(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
+            container: true
+        ) [IgnoreHitTest] {
             // Top HUD (vitals, stats inspector, run state & minimap) anchored to top edge.
             Column (
                 visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) },
@@ -225,11 +250,6 @@ pub fn arena(game: model!(Game)) -> Entity {
             shop_robbed_banner (game.clone())
             tainted_unlock_banner (game.clone())
             wave_feedback (game.clone())
-            full_floor_map (game.clone())
-            levelup (game.clone())
-            shop (game.clone())
-            loot_toast_feed (game.clone())
-            pause (game.clone())
         }
     }
 }
@@ -282,6 +302,7 @@ fn hud_top(game: model!(Game)) -> Entity {
             }
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
+                    tower_minimap (game.clone(), true)
                     // Quick 1x / 2x combat speed toggle pill (`[T]` hotkey or click).
                     View (
                         height: @width { pick(width, 22, 28) },
@@ -393,7 +414,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                         }
                     }
                 }
-                tower_minimap (game.clone())
+                tower_minimap (game.clone(), false)
             }
         }
     }
@@ -2730,12 +2751,18 @@ fn context_hover_card(game: model!(Game)) -> Entity {
         Row (
             visible: ${ game.hud().phase == Phase::Arena
                 && game.hud().context_prompt != ContextPrompt::None },
+            // Use the gap between the two docks for the single shop action.
+            // Above both docks it hides the player on short chase screens.
+            translate_y: ${ if game.hud().context_prompt == ContextPrompt::ShopBench
+                && crate::ui::safe_area::current().short_landscape() {
+                Fixed::from_int(30)
+            } else { Fixed::ZERO } },
             width: Dimension::FULL,
             justify: JustifyContent::Center,
             shrink: 0
         ) [IgnoreHitTest] {
             Column (
-                padding: @width { pad(width, 8, 12) },
+                padding: @width { pad(width, 4, 12) },
                 max_width: @width { Dimension::px(pick(width, 350, 580)) },
                 row_gap: 6,
                 column_gap: 6,
@@ -2743,7 +2770,13 @@ fn context_hover_card(game: model!(Game)) -> Entity {
             ) [
                 Surface { skin: Skin::Panel, accent: theme::COIN },
             ] {
-                Row (gap: theme::GAP_XS, align: AlignItems::Center) {
+                Row (
+                    // On short screens the button already says "Open shop".
+                    // A second label here would cover the hero in chase view.
+                    visible: ${ game.hud().context_prompt != ContextPrompt::ShopBench
+                        || !crate::ui::widgets::viewport_is_short() },
+                    gap: theme::GAP_XS, align: AlignItems::Center
+                ) {
                     View (
                         visible: ${ context_has_tech_icon(game.hud().context_prompt) },
                         width: Dimension::px(20),
@@ -3490,10 +3523,10 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                 && !game.paused()
                 && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) },
             position: Position::Absolute,
-            top: 0,
-            left: 0,
-            width: Dimension::FULL,
-            height: Dimension::FULL
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() }
         ) [IgnoreHitTest] {
             Column (
                 visible: ${ game.hud().phase == Phase::Arena && !plate_visible(&game) },

@@ -56,6 +56,7 @@ impl ResolutionHandle {
 pub struct ScaledSurface<S> {
     inner: S,
     divisor: u16,
+    ui_only: bool,
     logical: Option<(u16, u16)>,
     /// Internal framebuffer size that does not follow the window.
     fixed: Option<(u16, u16)>,
@@ -87,6 +88,16 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
     /// automatic sizing based on the inner surface's logical dimensions.
     /// `logical` overrides the layout size the framework sees.
     pub fn new(inner: S, divisor: u16, logical: Option<(u16, u16)>) -> Self {
+        Self::build(inner, divisor, logical, false)
+    }
+
+    /// A stable, bounded presentation surface for UI and text, independent
+    /// of the world texture chosen in the settings menu.
+    pub fn for_ui(inner: S, logical: Option<(u16, u16)>) -> Self {
+        Self::build(inner, 1, logical, true)
+    }
+
+    fn build(inner: S, divisor: u16, logical: Option<(u16, u16)>, ui_only: bool) -> Self {
         let preset = (divisor == 0).then_some(RenderChoice::Window);
         let divisor = if divisor == 0 {
             let logical_width: u32 = u32::from(inner.display_info().width);
@@ -98,6 +109,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         let mut surface = Self {
             inner,
             divisor,
+            ui_only,
             logical,
             fixed: None,
             preset,
@@ -200,6 +212,8 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             preset.render_size((info.width, info.height))
         } else if let Some(fixed) = self.fixed {
             fixed
+        } else if self.ui_only {
+            crate::settings::fit_size((ow, oh), 2560, 1440)
         } else {
             (ow.div_ceil(self.divisor), oh.div_ceil(self.divisor))
         };

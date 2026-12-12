@@ -123,6 +123,18 @@ pub fn in_look_zone(x: Fixed, y: Fixed, vw: Fixed, vh: Fixed) -> bool {
     x >= vw * Fixed::from_ratio(x_frac, 100) && y > top_clear && y < vh - bottom_clear
 }
 
+/// Keep samples and stick positions in full-canvas coordinates. Only the
+/// thumb zones and the limits of the floating base move with the HUD.
+fn controls(game: &Game) -> mirui::types::Rect {
+    let area = crate::ui::safe_area::current();
+    mirui::types::Rect::new(
+        Fixed::from_int(area.left),
+        Fixed::from_int(area.top),
+        (game.input.viewport[0] - Fixed::from_int(area.left + area.right)).max(Fixed::ONE),
+        (game.input.viewport[1] - Fixed::from_int(area.top + area.bottom)).max(Fixed::ONE),
+    )
+}
+
 /// Apply one touch sample to `game`. Returns `true` when claimed by the virtual
 /// joystick or look-swipe control.
 pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
@@ -145,8 +157,8 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
         return false;
     }
 
-    let vw = game.input.viewport[0].max(Fixed::from_int(320));
-    let vh = game.input.viewport[1].max(Fixed::from_int(180));
+    let rect = controls(game);
+    let (vw, vh) = (rect.w, rect.h);
     let compact = vw < Fixed::from_int(560) || vh < Fixed::from_int(540);
     let radius = Fixed::from_int(if compact { RADIUS_COMPACT } else { RADIUS_WIDE });
     let margin = Fixed::from_int(if compact {
@@ -155,12 +167,17 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
         EDGE_MARGIN_WIDE
     });
 
+    let clamp_x = |x: Fixed| x.clamp(rect.x + margin, rect.x + (vw - margin).max(margin));
+    let clamp_y = |y: Fixed| y.clamp(rect.y + margin, rect.y + (vh - margin).max(margin));
     match sample.phase {
         TouchPhase::Down => {
-            if game.input.stick.pointer_id.is_none() && in_joystick_zone(sample.x, sample.y, vw, vh)
-            {
-                let ox = sample.x.clamp(margin, (vw - margin).max(margin));
-                let oy = sample.y.clamp(margin, (vh - margin).max(margin));
+            let (x, y) = (sample.x - rect.x, sample.y - rect.y);
+            if x < Fixed::ZERO || x >= vw {
+                return false;
+            }
+            if game.input.stick.pointer_id.is_none() && in_joystick_zone(x, y, vw, vh) {
+                let ox = clamp_x(sample.x);
+                let oy = clamp_y(sample.y);
                 game.input.stick.active = true;
                 game.input.stick.pointer_id = Some(sample.id);
                 game.input.stick.origin = [ox, oy];
@@ -171,7 +188,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             }
             if game.fx.rig.third_person
                 && game.input.stick.look_pointer_id.is_none()
-                && in_look_zone(sample.x, sample.y, vw, vh)
+                && in_look_zone(x, y, vw, vh)
             {
                 game.input.stick.look_pointer_id = Some(sample.id);
                 game.input.stick.look_last_x = sample.x;
@@ -190,8 +207,8 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 if dist > follow && dist > Fixed::ZERO {
                     // Gently pull the floating base toward the dragging thumb.
                     let shift = dist - follow;
-                    ox = (ox + dx * shift / dist).clamp(margin, (vw - margin).max(margin));
-                    oy = (oy + dy * shift / dist).clamp(margin, (vh - margin).max(margin));
+                    ox = clamp_x(ox + dx * shift / dist);
+                    oy = clamp_y(oy + dy * shift / dist);
                     game.input.stick.origin = [ox, oy];
                 }
                 let dx = sample.x - ox;
@@ -272,9 +289,13 @@ pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
     if !in_combat {
         return false;
     }
-    let vw = game.input.viewport[0].max(Fixed::from_int(320));
-    let vh = game.input.viewport[1].max(Fixed::from_int(180));
-    in_joystick_zone(x, y, vw, vh) || (game.fx.rig.third_person && in_look_zone(x, y, vw, vh))
+    let rect = controls(game);
+    let (vw, vh) = (rect.w, rect.h);
+    let (x, y) = (x - rect.x, y - rect.y);
+    x >= Fixed::ZERO
+        && x < vw
+        && (in_joystick_zone(x, y, vw, vh)
+            || (game.fx.rig.third_person && in_look_zone(x, y, vw, vh)))
 }
 
 #[cfg(test)]
@@ -327,6 +348,40 @@ mod tests {
         assert!(!game.input.stick.active);
         assert_eq!(game.input.move_input().x, Fixed::ZERO);
         assert_eq!(game.input.move_input().y, Fixed::ZERO);
+    }
+
+    #[test]
+    fn cutout_rejects_new_drags_and_clamps_stick_in_canvas_coordinates() {
+        let mut game = test_game();
+        crate::ui::safe_area::publish((1280, 720), [0, 0, 32, 80]);
+        let down = TouchSample {
+            phase: TouchPhase::Down,
+            id: 1,
+            x: Fixed::from_int(60),
+            y: Fixed::from_int(400),
+        };
+        assert!(!should_capture_combat_touch(&game, down.x, down.y));
+        assert!(!apply_sample(&mut game, down, 100));
+        let inside = TouchSample {
+            x: Fixed::from_int(90),
+            ..down
+        };
+        assert!(should_capture_combat_touch(&game, inside.x, inside.y));
+        assert!(apply_sample(&mut game, inside, 110));
+        assert_eq!(
+            game.input.stick.origin[0],
+            Fixed::from_int(80 + EDGE_MARGIN_WIDE)
+        );
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Up,
+                ..down
+            },
+            120
+        ));
+        assert!(!game.input.stick.active);
+        crate::ui::safe_area::publish((1280, 720), [0; 4]);
     }
 
     #[test]

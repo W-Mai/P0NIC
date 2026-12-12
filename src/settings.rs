@@ -18,7 +18,7 @@ use crate::surface::ResolutionHandle;
 
 /// Frame-rate caps the settings screen offers, in frames per second; 0 is
 /// uncapped.
-pub const FPS_CAPS: [u8; 3] = [0, 60, 120];
+pub const FPS_CAPS: [u8; 4] = [0, 30, 60, 120];
 
 /// Internal render target, independent of the UI coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +44,17 @@ pub(crate) fn fit_size((w, h): (u16, u16), max_long: u16, max_short: u16) -> (u1
         .min(1.0);
     let scaled = |n| (f64::from(n) * scale).round().max(1.0) as u16;
     (scaled(w), scaled(h))
+}
+
+/// The UI gets a stable display-density canvas. Prefer integer multiples of
+/// the logical bitmap fonts and bound large monitors and high-DPI tablets.
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) fn ui_pixels(css: (u16, u16), logical: (u16, u16), dpr: f64) -> (u16, u16) {
+    let pixels = |n| (f64::from(n) * dpr).round().clamp(1., f64::from(u16::MAX)) as u16;
+    let (w, h) = fit_size((pixels(css.0), pixels(css.1)), 2560, 1440);
+    let (lw, lh) = logical;
+    let scale = (w / lw.max(1)).min(h / lh.max(1)).clamp(1, 3);
+    (lw.saturating_mul(scale), lh.saturating_mul(scale))
 }
 
 impl RenderChoice {
@@ -89,6 +100,7 @@ thread_local! {
     static LEVELS: Cell<(u8, u8)> = const { Cell::new((100, 100)) };
     static SHAKE: Cell<bool> = const { Cell::new(true) };
     static TRANSFORM_CINE: Cell<bool> = const { Cell::new(true) };
+    static FULLSCREEN_TOGGLE: Cell<bool> = const { Cell::new(false) };
     static FPS: Cell<u8> = const { Cell::new(0) };
     static RES: Cell<u8> = const { Cell::new(0) };
     static SINK: RefCell<Option<RenderSink>> = const { RefCell::new(None) };
@@ -180,5 +192,80 @@ fn push(choice: RenderChoice) {
     let sink = SINK.with(|sink| sink.borrow().clone());
     if let Some(sink) = sink {
         sink(choice);
+    }
+}
+
+/// Apply the toggle between frames, outside input dispatch and rendering.
+#[cfg(feature = "desktop")]
+pub(crate) fn toggle_fullscreen() {
+    FULLSCREEN_TOGGLE.with(|flag| flag.set(!flag.get()));
+}
+
+pub fn take_fullscreen_toggle() -> bool {
+    FULLSCREEN_TOGGLE.with(|flag| flag.replace(false))
+}
+
+/// Use sustained game work, not RAF spacing (a 30 Hz display can be idle
+/// between frames). Recovery requires much more headroom than downshifting.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Default)]
+pub(crate) struct MobileBudget {
+    pub reduced: bool,
+    pressure: u16,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl MobileBudget {
+    pub fn record(&mut self, work_ms: f64) {
+        let switch = if self.reduced {
+            work_ms < 10.0
+        } else {
+            work_ms > 16.0
+        };
+        if switch {
+            self.pressure += 1;
+        } else {
+            self.pressure = self.pressure.saturating_sub(2);
+        }
+        if self.pressure >= if self.reduced { 120 } else { 12 } {
+            self.reduced = !self.reduced;
+            self.pressure = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MobileBudget, ui_pixels};
+
+    #[test]
+    fn retina_text_uses_integer_logical_pixels_with_a_bounded_canvas() {
+        assert_eq!(ui_pixels((874, 402), (640, 294), 3.), (1920, 882));
+        assert_eq!(ui_pixels((402, 874), (360, 784), 3.), (1080, 2352));
+        assert_eq!(ui_pixels((2560, 1440), (1280, 720), 3.), (2560, 1440));
+        assert_eq!(ui_pixels((640, 360), (640, 360), 1.), (640, 360));
+    }
+
+    #[test]
+    fn mobile_budget_ignores_spikes_and_recovers_only_with_sustained_headroom() {
+        let mut budget = MobileBudget::default();
+        for _ in 0..120 {
+            budget.record(45.0);
+            budget.record(8.0);
+        }
+        assert!(!budget.reduced);
+        for _ in 0..12 {
+            budget.record(20.0);
+        }
+        assert!(budget.reduced);
+        for _ in 0..180 {
+            budget.record(12.0);
+        }
+        for _ in 0..119 {
+            budget.record(9.0);
+        }
+        assert!(budget.reduced);
+        budget.record(9.0);
+        assert!(!budget.reduced);
     }
 }

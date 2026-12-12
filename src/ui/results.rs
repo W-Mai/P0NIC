@@ -130,9 +130,25 @@ pub fn results(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
+            bg_color: DIM,
+            container: true
+        ) {
+            results_content (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn results_content(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            bg_color: DIM,
             padding: @width { pad(width, 6, 24) },
             container: true
         ) {

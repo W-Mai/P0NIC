@@ -14,6 +14,7 @@ pub mod minimap;
 pub mod pause;
 pub mod records;
 pub mod results;
+pub(crate) mod safe_area;
 pub mod settings;
 pub mod shop;
 pub mod splash;

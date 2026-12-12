@@ -70,7 +70,7 @@ pub fn resolution() -> Resolution {
 }
 
 /// Adaptive FOV zoom multiplier for small / mobile viewports: returns `1.0` on
-/// desktop (`>= 620×340` fitted frame) and zooms out smoothly down to `0.52×`
+/// desktop (`>= 620×340` fitted frame) and zooms out smoothly down to `0.42×`
 /// on compact portrait/landscape phones so players keep a wide dodgeable view.
 pub fn viewport_fov_scale(viewport: Rect) -> Fixed {
     if viewport.w <= Fixed::ZERO || viewport.h <= Fixed::ZERO {
@@ -83,7 +83,7 @@ pub fn viewport_fov_scale(viewport: Rect) -> Fixed {
     let l_ratio = Fixed::from_ratio(long, 620);
     s_ratio
         .min(l_ratio)
-        .clamp(Fixed::from_ratio(52, 100), Fixed::ONE)
+        .clamp(Fixed::from_ratio(42, 100), Fixed::ONE)
 }
 
 /// Damped spring on a scalar; `value` chases `goal`.

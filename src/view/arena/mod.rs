@@ -1,4 +1,4 @@
-//! Arena presentation: a shared follow camera, a full-resolution vector ground,
+//! Arena presentation: a shared follow camera, a scalable pixel-art ground,
 //! a stage-only sprite-stack viewport for the voxel actors, and a vector fx layer
 //! on top. The ground is painted before the viewport so the transparent stage
 //! blits over it with `SourceOver`; the fx view paints after.
@@ -10,7 +10,9 @@ pub mod fx;
 pub mod ground;
 pub mod optics;
 pub mod paint;
+pub mod resolution;
 pub mod stage;
+mod visibility;
 
 pub use fx::Fx;
 
@@ -25,6 +27,7 @@ use mirui::ui::ComputedRect;
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandle) {
     app.with_widget(ground::paint_ground::view());
     app.with_widget(effects::paint_effects::view());
+    app.with_widget(effects::paint_readouts::view());
     app.add_system(stage::camera_follow::system(game.clone()));
     app.add_system(stage::reconcile::system(game.clone()));
     app.add_system(stage::track_portrait::system(game.clone()));
@@ -50,7 +53,9 @@ pub fn layers(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             clip_children: true
-        ) {
+        ) [
+            resolution::Battlefield,
+        ] {
             View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL) [
                 ground::ArenaGround { game: game.clone() },
             ]

@@ -9,13 +9,21 @@ Build and serve the bundle first:
     tools/build_web.sh
     python3 -m http.server 8765 --bind 127.0.0.1 --directory web-dist
 
-usage: tools/web_smoke.py [--size WxH[@dpr]] <url> <out-prefix> [step ...]
+usage: tools/web_smoke.py [--mobile] [--size WxH[@dpr]] <url> <out-prefix> [step ...]
   step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | click:<x>:<y>
        | probe:<js expression> | shot:<name> | resize:WxH[@dpr] | canvas:WxH
+       | insets:top,right,bottom,left | tap:x:y | altenter | fullscreen:on|off
+       | throttle:factor
 
 Check the backing store and full-window CSS fit across a live resize:
     tools/web_smoke.py --size 2560x1440@2 <url> /tmp/check \
-        wait:6 canvas:1280x720 resize:390x844@3 wait:1 canvas:390x844
+        wait:6 canvas:2560x1440 altenter wait:1 fullscreen:on \
+        altenter wait:1 fullscreen:off resize:390x844@3 wait:1 canvas:1170x2532
+
+Exercise touch hardware, asymmetric cutouts and rotation:
+    tools/web_smoke.py --mobile --size 874x402@3 <url> /tmp/safe \
+        insets:0,62,21,62 wait:6 canvas:1920x882 resize:402x874@3 \
+        insets:62,0,34,0 wait:1 canvas:1080x2352
 
 --size sets the viewport (default 1280x720@1); a window size worth
 reproducing is the one a maximised Retina browser gives, 2560x1440@2.
@@ -44,6 +52,10 @@ def metrics(spec: str) -> tuple[int, int, float]:
 
 def main() -> int:
     args = sys.argv[1:]
+    mobile = args[:1] == ["--mobile"]
+    if mobile:
+        args = args[1:]
+    insets = (0, 0, 0, 0)
     width, height, dpr = WIDTH, HEIGHT, 1.0
     if args[:1] == ["--size"]:
         width, height, dpr = metrics(args[1])
@@ -193,7 +205,7 @@ def main() -> int:
     def resize(width: int, height: int, dpr: float) -> None:
         send(
             "Emulation.setDeviceMetricsOverride",
-            dict(width=width, height=height, deviceScaleFactor=dpr, mobile=False),
+            dict(width=width, height=height, deviceScaleFactor=dpr, mobile=mobile),
             session,
         )
 
@@ -206,6 +218,12 @@ def main() -> int:
         send("Page.enable", session=session)
         send("Runtime.enable", session=session)
         send("Log.enable", session=session)
+        if mobile:
+            send(
+                "Emulation.setTouchEmulationEnabled",
+                {"enabled": True, "maxTouchPoints": 5},
+                session,
+            )
         resize(width, height, dpr)
         send("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
         send("Page.navigate", {"url": url}, session)
@@ -217,10 +235,54 @@ def main() -> int:
             elif kind == "resize":
                 width, height, dpr = metrics(rest)
                 resize(width, height, dpr)
+            elif kind == "throttle":
+                send("Emulation.setCPUThrottlingRate", {"rate": float(rest)}, session)
+            elif kind == "insets":
+                insets = tuple(map(int, rest.split(",")))
+                values = dict(zip(("top", "right", "bottom", "left"), insets))
+                send("Emulation.setSafeAreaInsetsOverride", {"insets": values}, session)
+            elif kind == "tap":
+                x, y = map(int, rest.split(":"))
+                send(
+                    "Input.dispatchTouchEvent",
+                    {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]},
+                    session,
+                )
+                pump(0.08)
+                send(
+                    "Input.dispatchTouchEvent",
+                    {"type": "touchEnd", "touchPoints": []},
+                    session,
+                )
+            elif kind == "altenter":
+                for action in ("rawKeyDown", "keyUp"):
+                    send(
+                        "Input.dispatchKeyEvent",
+                        {
+                            "type": action,
+                            "key": "Enter",
+                            "code": "Enter",
+                            "modifiers": 1,
+                            "windowsVirtualKeyCode": 13,
+                        },
+                        session,
+                    )
+            elif kind == "fullscreen":
+                result = send(
+                    "Runtime.evaluate",
+                    {"expression": "!!document.fullscreenElement", "returnByValue": True},
+                    session,
+                )
+                actual = result["result"].get("value")
+                if rest not in ("on", "off") or actual != (rest == "on"):
+                    raise RuntimeError(f"expected fullscreen {rest}, got {actual}")
             elif kind == "canvas":
                 expression = """(() => {
                     const c = document.getElementById('mirui');
-                    return [c.clientWidth, c.clientHeight, c.width, c.height];
+                    const r = c.getBoundingClientRect();
+                    const safe = document.getElementById('safe-area').getBoundingClientRect();
+                    return [r.left, r.top, c.clientWidth, c.clientHeight, c.width, c.height,
+                            safe.left, safe.top, safe.right, safe.bottom];
                 })()"""
                 result = send(
                     "Runtime.evaluate",
@@ -228,8 +290,13 @@ def main() -> int:
                     session,
                 )
                 actual = result["result"].get("value")
-                expected = [width, height, *metrics(rest)[:2]]
-                print(f"canvas CSS and backing dimensions at DPR {dpr}: {actual}")
+                top, right, bottom, left = insets
+                # A cutout may move the HUD but must never shrink the scene.
+                expected = [
+                    0, 0, width, height, *metrics(rest)[:2],
+                    left, top, width - right, height - bottom,
+                ]
+                print(f"canvas, backing dimensions and safe bounds at DPR {dpr}: {actual}")
                 if actual != expected:
                     raise RuntimeError(f"expected {expected}, got {actual}")
             elif kind == "shot":

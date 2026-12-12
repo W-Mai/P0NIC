@@ -93,6 +93,7 @@ pub struct ArenaPainter<'paint, 'frame> {
     paint: &'paint mut PaintCtx<'frame>,
     transform: Transform,
     clip: Rect,
+    pub(super) sight: Option<super::visibility::Sight<'paint>>,
 }
 
 impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
@@ -103,7 +104,12 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             paint,
             transform,
             clip,
+            sight: None,
         }
+    }
+
+    pub(super) fn occluded(&self, point: [Fixed; 3]) -> bool {
+        self.sight.is_some_and(|s| s.blocked(point))
     }
 
     pub fn draw(&mut self, command: &DrawCommand<'_>) {

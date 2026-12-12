@@ -47,6 +47,7 @@ pub fn paint_ground(
     let cam = game.fx.camera();
     set_theme(game.sim.wave, game.sim.boss_uid.is_some(), &theme_res);
     let mut p = ArenaPainter::new(paint);
+    p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
 
     let (bw, bh) = game.sim.world_bounds();
     let optics = crate::view::arena::optics::OpticsField::collect(cam, view, game);
@@ -252,16 +253,7 @@ pub fn paint_ground(
     }
 
     if game.sim.tower.active {
-        tower_floor_overlay(
-            &mut p,
-            cam,
-            view,
-            &game.sim,
-            is_flat(cam),
-            game.clock_ms,
-            &game.fx,
-            (game.sim.player.x, game.sim.player.y),
-        );
+        tower_floor_overlay(&mut p, cam, view, game);
     } else {
         // Lantern light around the player, then the ground residue & elemental puddles, under the cast.
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
@@ -275,107 +267,9 @@ pub fn paint_ground(
         decor(&mut p, cam, view);
     }
 
-    // Actor & 3D furniture shadows for exactly the visible set the stage renders (no floaters).
-    for &uid in &game.fx.visible[..game.fx.visible_count] {
-        if (crate::view::arena::stage::PROP_UID_BASE..crate::view::arena::stage::PART_UID_BASE)
-            .contains(&uid)
-        {
-            let slot = (uid - crate::view::arena::stage::PROP_UID_BASE) as usize;
-            if let Some(prop) = game.sim.world_props.props.get(slot).filter(|p| p.active) {
-                shadow(
-                    &mut p,
-                    cam,
-                    view,
-                    prop.x,
-                    prop.y,
-                    prop.radius * Fixed::from_ratio(11, 10),
-                );
-            }
-            continue;
-        }
-        if (crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE
-            ..crate::view::arena::stage::PROP_UID_BASE)
-            .contains(&uid)
-        {
-            let slot = (uid - crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE) as usize;
-            if let Some(ped) = game
-                .sim
-                .world_props
-                .pedestals
-                .get(slot)
-                .filter(|p| p.active)
-            {
-                shadow(&mut p, cam, view, ped.x, ped.y, Fixed::from_int(26));
-            }
-            continue;
-        }
-        if (crate::view::arena::stage::PEDESTAL_REWARD_UID_BASE
-            ..crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE)
-            .contains(&uid)
-        {
-            continue;
-        }
-        if (crate::view::arena::stage::BOSS_NODE_UID_BASE
-            ..crate::view::arena::stage::PEDESTAL_REWARD_UID_BASE)
-            .contains(&uid)
-        {
-            let slot = (uid - crate::view::arena::stage::BOSS_NODE_UID_BASE) as usize;
-            if let Some(node) = game.sim.boss_arena.nodes.get(slot).filter(|n| n.active) {
-                shadow(
-                    &mut p,
-                    cam,
-                    view,
-                    node.x,
-                    node.y,
-                    node.radius * Fixed::from_ratio(11, 10),
-                );
-            }
-            continue;
-        }
-        let (x, y, radius, model) = if uid == crate::view::arena::stage::PLAYER_UID {
-            (
-                game.sim.player.x,
-                game.sim.player.y,
-                game.sim.player.radius,
-                crate::view::models::model(crate::view::models::ModelKind::Player(
-                    game.sim.config.character,
-                )),
-            )
-        } else {
-            match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
-                Some(e) => (
-                    e.x,
-                    e.y,
-                    e.radius,
-                    crate::view::models::enemy_model(e.kind, e.boss_role),
-                ),
-                None => continue,
-            }
-        };
-        // Skip actors whose body the stage culls off-screen (head above the view).
-        let head = Fixed::from_int(i32::from(model.layers))
-            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
-        if let Some(hp) = project(cam, view, [x, head, y])
-            && hp.y < view.y - Fixed::from_int(16)
-        {
-            continue;
-        }
-        shadow(&mut p, cam, view, x, y, radius);
+    if !game.sim.tower.active || is_flat(cam) {
+        ground_details(&mut p, cam, view, game);
     }
-
-    // Ground-plane FX strictly below the 3D voxel stage: spent bouncing shell
-    // casings, 2px dash/turn footstep dust, hazard telegraphs, floor pads &
-    // boss zones, pickups, death stains, spawn mounds, melee sweeps, and blasts.
-    casings(&mut p, cam, view, &game.fx);
-    foot_dust(
-        &mut p,
-        cam,
-        view,
-        &game.fx,
-        game.sim.tower.active,
-        game.sim.tower.floor,
-    );
-    crate::view::arena::effects::paint_ground_fx(&mut p, cam, view, game);
 
     // Smooth 3-step concentric pixel edge vignette (non-overlapping rings,
     // replaces harsh single-step rectangle border while keeping narrow screens open).
@@ -429,6 +323,110 @@ pub fn paint_ground(
     }
 }
 
+fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    // Actor & 3D furniture shadows for exactly the visible set the stage renders (no floaters).
+    for &uid in &game.fx.visible[..game.fx.visible_count] {
+        if (crate::view::arena::stage::PROP_UID_BASE..crate::view::arena::stage::PART_UID_BASE)
+            .contains(&uid)
+        {
+            let slot = (uid - crate::view::arena::stage::PROP_UID_BASE) as usize;
+            if let Some(prop) = game.sim.world_props.props.get(slot).filter(|p| p.active) {
+                shadow(
+                    p,
+                    cam,
+                    view,
+                    prop.x,
+                    prop.y,
+                    prop.radius * Fixed::from_ratio(11, 10),
+                );
+            }
+            continue;
+        }
+        if (crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE
+            ..crate::view::arena::stage::PROP_UID_BASE)
+            .contains(&uid)
+        {
+            let slot = (uid - crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE) as usize;
+            if let Some(ped) = game
+                .sim
+                .world_props
+                .pedestals
+                .get(slot)
+                .filter(|p| p.active)
+            {
+                shadow(p, cam, view, ped.x, ped.y, Fixed::from_int(26));
+            }
+            continue;
+        }
+        if (crate::view::arena::stage::PEDESTAL_REWARD_UID_BASE
+            ..crate::view::arena::stage::PEDESTAL_PLINTH_UID_BASE)
+            .contains(&uid)
+        {
+            continue;
+        }
+        if (crate::view::arena::stage::BOSS_NODE_UID_BASE
+            ..crate::view::arena::stage::PEDESTAL_REWARD_UID_BASE)
+            .contains(&uid)
+        {
+            let slot = (uid - crate::view::arena::stage::BOSS_NODE_UID_BASE) as usize;
+            if let Some(node) = game.sim.boss_arena.nodes.get(slot).filter(|n| n.active) {
+                shadow(
+                    p,
+                    cam,
+                    view,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(11, 10),
+                );
+            }
+            continue;
+        }
+        let (x, y, radius, model) = if uid == crate::view::arena::stage::PLAYER_UID {
+            (
+                game.sim.player.x,
+                game.sim.player.y,
+                game.sim.player.radius,
+                crate::view::models::model(crate::view::models::ModelKind::Player(
+                    game.sim.config.character,
+                )),
+            )
+        } else {
+            match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
+                Some(e) => (
+                    e.x,
+                    e.y,
+                    e.radius,
+                    crate::view::models::enemy_model(e.kind, e.boss_role),
+                ),
+                None => continue,
+            }
+        };
+        // Skip actors whose body the stage culls off-screen (head above the view).
+        let head = Fixed::from_int(i32::from(model.layers))
+            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+        if let Some(hp) = project(cam, view, [x, head, y])
+            && hp.y < view.y - Fixed::from_int(16)
+        {
+            continue;
+        }
+        shadow(p, cam, view, x, y, radius);
+    }
+
+    // Ground-plane FX strictly below the 3D voxel stage: spent bouncing shell
+    // casings, 2px dash/turn footstep dust, hazard telegraphs, floor pads &
+    // boss zones, pickups, death stains, spawn mounds, melee sweeps, and blasts.
+    casings(p, cam, view, &game.fx);
+    foot_dust(
+        p,
+        cam,
+        view,
+        &game.fx,
+        game.sim.tower.active,
+        game.sim.tower.floor,
+    );
+    crate::view::arena::effects::paint_ground_fx(p, cam, view, game);
+}
+
 /// Render the active `48x32` Tight-Knit Open Office Floor overlay in two strict
 /// passes:
 /// 1. Ground-plane room tints, south-facing ambient occlusion shadows, and clean
@@ -439,18 +437,13 @@ pub fn paint_ground(
 ///    `floor::emit_world_quad` / `floor::emit_world_segment` (near-plane clipped,
 ///    viewport clipped, and `MAX_EDGE_PX`-subdivided) so nothing ever overflows
 ///    the software rasterizer's Q24.8 shoelace or pops out near the camera.
-#[allow(clippy::too_many_arguments)]
-fn tower_floor_overlay(
-    p: &mut ArenaPainter<'_, '_>,
-    cam: Camera,
-    view: Rect,
-    sim: &crate::sim::Sim,
-    blueprint_2d: bool,
-    clock_ms: u64,
-    fx: &crate::view::arena::Fx,
-    player_pos: (Fixed, Fixed),
-) {
+fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
+    let sim = &game.sim;
+    let fx = &game.fx;
+    let clock_ms = game.clock_ms;
+    let player_pos = (sim.player.x, sim.player.y);
+    let blueprint_2d = is_flat(cam);
     let tower = &sim.tower;
 
     let proj_frame = if blueprint_2d {
@@ -489,7 +482,7 @@ fn tower_floor_overlay(
     let wall_h = if blueprint_2d {
         Fixed::from_int(24)
     } else {
-        Fixed::from_int(44)
+        Fixed::from_int(super::visibility::WALL_HEIGHT)
     };
     let stripe_h = wall_h * Fixed::from_ratio(45, 100);
     let floor_wall_accent = match tower.floor {
@@ -938,6 +931,12 @@ fn tower_floor_overlay(
     lantern(p, cam, view, player_pos.0, player_pos.1);
     decals(p, cam, view, fx, clock_ms);
     elemental_surfaces(p, cam, view, sim, clock_ms);
+
+    if !blueprint_2d {
+        // Draw shadows, drops and floor telegraphs before wall coverage.
+        // Otherwise a projected ring can appear on the nearer wall's roof.
+        ground_details(p, cam, view, game);
+    }
 
     // ── Pass 2: Exact back-to-front extruded walls & gates (`y = 0..wall_h`) ─
     // Compute exact world camera eye `(eye_x, eye_z)` and traverse rows/cols

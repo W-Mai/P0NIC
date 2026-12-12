@@ -98,8 +98,11 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                 Backdrop { glow: true, game: game.clone() },
             ]
             Column (
-                width: Dimension::FULL,
-                height: Dimension::FULL,
+                position: Position::Absolute,
+                top: ${ crate::ui::safe_area::current().top },
+                left: ${ crate::ui::safe_area::current().left },
+                width: ${ crate::ui::safe_area::current().width() },
+                height: ${ crate::ui::safe_area::current().height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 padding: @width { pad(width, 12, 24) },

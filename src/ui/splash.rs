@@ -540,6 +540,22 @@ pub fn splash(game: model!(Game)) -> Entity {
                 SplashStage { game: game.clone() },
                 IgnoreHitTest,
             ]
+            splash_labels (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn splash_labels(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
+            container: true
+        ) [IgnoreHitTest] {
             // Subtle "POWERED BY MIRUI" subtitle below the lockup once the wordmark lands.
             Column (
                 position: Position::Absolute,

@@ -123,6 +123,96 @@ fn unified_keyboard_navigation_works_across_screens_and_overlays() {
 }
 
 #[test]
+fn compact_shop_keeps_debt_labels_in_four_distinct_cards() {
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::i18n::{FORCE_SHIP, Lang};
+    use p0nic::ui::shop::ShopHoverTarget;
+
+    let _clock = mock::install();
+    for (width, height, lang) in [
+        (548, 278, Lang::Zh),
+        (360, 660, Lang::Zh),
+        (570, 227, Lang::En),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::new(FramebufSurface::with_scale(
+            width,
+            height,
+            Fixed::ONE,
+            FLUSH,
+        ));
+        let game = install(&mut app);
+        game.start_run();
+        game.update(|g| {
+            g.set_lang(lang);
+            g.set_input_mode(InputMode::Touch);
+            g.sim.phase = Phase::Shop;
+            g.sim.player.materials = 0;
+            g.sim.offers.clear();
+            for i in 0..4 {
+                g.sim.offers.push(Offer {
+                    kind: OfferKind::Item(ItemId::LifeStone, 1),
+                    price: 120,
+                    locked: i == 1,
+                    sold: false,
+                });
+            }
+        });
+        for _ in 0..4 {
+            mock::advance_ms(160);
+            app.tick();
+            app.render().unwrap();
+        }
+        let visible_rect = |e| {
+            app.world
+                .get::<ComputedRect>(e)
+                .map(|r| r.0)
+                .filter(|r| r.w > Fixed::ZERO && r.h > Fixed::ZERO)
+        };
+        let mut cards = app
+            .world
+            .query::<ShopHoverTarget>()
+            .iter()
+            .filter(|(_, target)| target.focus < 4)
+            .filter_map(|(e, target)| Some((target.focus, visible_rect(e)?)))
+            .collect::<Vec<_>>();
+        cards.sort_by_key(|&(index, _)| index);
+        assert_eq!(cards.len(), 4);
+        let labels = app
+            .world
+            .query::<Text>()
+            .iter()
+            .filter(|(_, text)| {
+                let label = text.resolve(None);
+                label
+                    .strip_prefix(FORCE_SHIP.pick(lang.locale()))
+                    .is_some_and(|s| s.starts_with('+'))
+                    && label.ends_with('%')
+            })
+            .filter_map(|(e, _)| visible_rect(e))
+            .collect::<Vec<_>>();
+        assert_eq!(labels.len(), 4);
+        for (i, &(_, card)) in cards.iter().enumerate() {
+            if i % 2 == 1 {
+                let left = cards[i - 1].1;
+                assert!(left.x + left.w < card.x);
+            }
+            if i >= 2 {
+                let above = cards[i - 2].1;
+                assert!(above.y + above.h < card.y);
+            }
+            let inside = labels.iter().filter(|r| {
+                r.x >= card.x
+                    && r.x + r.w <= card.x + card.w
+                    && r.y >= card.y + Fixed::from_int(20)
+                    && r.y + r.h <= card.y + card.h
+            });
+            assert_eq!(inside.count(), 1, "{width}x{height}: {card:?}, {labels:?}");
+        }
+    }
+}
+
+#[test]
 fn shop_supports_r_reroll_and_directional_focus() {
     let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
     let _clock = mock::install();
@@ -1018,4 +1108,39 @@ fn deterministic_toasts_and_surface_reactions_fire_cleanly() {
         "Coffee+Cryo fusion must emit deterministic IcedAmericano toast: {:?}",
         game.toasts()
     );
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn fullscreen_keys_toggle_once_without_confirming_the_menu() {
+    use mirui::input::event::input::KeyModifiers;
+    use p0nic::settings::take_fullscreen_toggle;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    app.tick();
+    press(&mut app, PhysicalKey::F11);
+    assert!(take_fullscreen_toggle());
+    assert!(!take_fullscreen_toggle());
+    let enter = |pressed, repeat| InputEvent::Key {
+        physical: Some(PhysicalKey::Enter),
+        code: 13,
+        pressed,
+        modifiers: Some(KeyModifiers {
+            alt: true,
+            ..Default::default()
+        }),
+        repeat: Some(repeat),
+    };
+    app.add_resource(SimulatedInput::new(vec![
+        SimCommand::at(0, enter(true, false)),
+        SimCommand::at(0, enter(true, true)),
+        SimCommand::at(0, enter(false, false)),
+    ]));
+    app.tick();
+    assert!(take_fullscreen_toggle());
+    assert_eq!(game.screen(), Screen::Title);
 }

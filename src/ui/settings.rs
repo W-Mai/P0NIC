@@ -183,9 +183,25 @@ pub fn settings(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
+            bg_color: DIM,
+            container: true
+        ) {
+            settings_content (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn settings_content(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            bg_color: DIM,
             padding: @width { pad(width, 4, 24) },
             container: true
         ) {
@@ -484,7 +500,7 @@ fn toggle_action(kind: u8, on: bool) -> Action {
     }
 }
 
-/// The frame-rate cap: off, 60 or 120.
+/// Touch hosts pace automatic mode according to measured frame cost.
 #[compose]
 fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
     ui! {
@@ -516,7 +532,10 @@ fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
 
 fn fps_label(cap: u8) -> Phrase {
     match cap {
+        #[cfg(target_arch = "wasm32")]
+        0 if crate::web::touch_host() => i18n::AUTO,
         0 => i18n::OFF,
+        30 => Phrase::new("30", "30"),
         60 => Phrase::new("60", "60"),
         _ => Phrase::new("120", "120"),
     }

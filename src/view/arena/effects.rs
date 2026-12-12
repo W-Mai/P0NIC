@@ -1,4 +1,4 @@
-//! Full-resolution vector effects, painted above the voxel stage: hazards,
+//! Arena effects, painted above the voxel stage: hazards,
 //! pickups, projectiles, enemy / boss health bars, hit sparks, shockwave rings,
 //! chain lightning, damage numbers and screen flashes. Reads persistent entities
 //! from the simulation and transient effects from `Fx`; no per-frame allocation.
@@ -43,18 +43,20 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     }
     swings(p, cam, view, &game.fx);
     rings_ground(p, cam, view, &game.fx);
+    if cam.focal_distance.is_some() {
+        // Opaque billboards have no voxel depth. Keep the flash and smoke
+        // behind the actors in perspective, with sparks still above them.
+        deaths_airborne(p, cam, view, &game.fx);
+        rings_airborne(p, cam, view, &game.fx);
+    }
 }
 
 #[view(component = ArenaEffects, invalidation = Visual)]
-pub fn paint_effects(
-    game: model!(component.game, watch(revision)),
-    fonts: res!(FontManager),
-    paint: paint!(),
-) {
+pub fn paint_effects(game: model!(component.game, watch(revision)), paint: paint!()) {
     let view = paint.rect();
     let cam = game.fx.camera();
-    let font = fonts.resolve(FontToken::Default.cache_key());
     let mut p = ArenaPainter::new(paint);
+    p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
 
     hazards_airborne(&mut p, cam, view, &game.sim, game.clock_ms);
     world_props_airborne_fx(
@@ -86,14 +88,35 @@ pub fn paint_effects(
         enters(&mut p, cam, view, &game.fx);
     }
     statuses(&mut p, cam, view, &game.sim, &game.fx, game.clock_ms);
-    deaths_airborne(&mut p, cam, view, &game.fx);
-    rings_airborne(&mut p, cam, view, &game.fx);
+    if cam.focal_distance.is_none() {
+        deaths_airborne(&mut p, cam, view, &game.fx);
+        rings_airborne(&mut p, cam, view, &game.fx);
+    }
     crate::view::arena::optics::paint_airborne_optics(&mut p, cam, view, game);
     bits(&mut p, cam, view, &game.fx);
-    health_bars(&mut p, cam, view, &game.sim, &game.fx);
     sparks(&mut p, cam, view, &game.fx);
     chains(&mut p, cam, view, &game.fx, game.clock_ms);
+}
+
+/// A sibling of the scaled battlefield, sharing its camera and visibility.
+#[component]
+pub struct ArenaReadouts {
+    pub game: model!(Game),
+}
+
+#[view(component = ArenaReadouts, invalidation = Visual)]
+pub fn paint_readouts(
+    game: model!(component.game, watch(revision)),
+    fonts: res!(FontManager),
+    paint: paint!(),
+) {
+    let view = paint.rect();
+    let cam = game.fx.camera();
+    let mut p = ArenaPainter::new(paint);
+    p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
+    health_bars(&mut p, cam, view, &game.sim, &game.fx);
     if game.damage_numbers() {
+        let font = fonts.resolve(FontToken::Default.cache_key());
         numbers(&mut p, cam, view, &game.fx, &font);
     }
     flashes(&mut p, view, &game.fx);
@@ -365,6 +388,9 @@ fn world_props_ground_fx(
             continue;
         }
         let base = [fixed(prop.x), Fixed::from_int(2), fixed(prop.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -437,6 +463,9 @@ fn world_props_ground_fx(
             continue;
         }
         let base = [fixed(ped.x), Fixed::from_int(2), fixed(ped.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -526,6 +555,9 @@ fn world_props_airborne_fx(
             continue;
         }
         let base = [fixed(patch.x), Fixed::ONE, fixed(patch.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -733,6 +765,7 @@ fn world_props_airborne_fx(
             && prop.max_hp > Fixed::ZERO
             && prop.hp < prop.max_hp
             && prop.kind != PropKind::Shopkeeper
+            && !p.occluded([prop.x, Fixed::from_int(12), prop.y])
             && let Some(top) = project(
                 cam,
                 view,
@@ -1330,6 +1363,9 @@ fn boss_arena_airborne_fx(
             continue;
         }
         let base = [fixed(node.x), fixed(12.0) + bob_world, fixed(node.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -1706,6 +1742,9 @@ fn boss_arena_airborne_fx(
             continue;
         }
         let base = [fixed(e.x), fixed(14.0), fixed(e.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(c) = project(cam, view, base) else {
             continue;
         };
@@ -2492,6 +2531,9 @@ fn synergy_airborne_fx(
             continue;
         }
         let base = [fixed(t.x), fixed(10.0), fixed(t.y)];
+        if p.occluded(base) {
+            continue;
+        }
         if let Some(c) = project(cam, view, base)
             && on_screen(view, c)
         {
@@ -3462,6 +3504,9 @@ fn pickups(
     for pickup in &sim.pickups {
         let bob = Fixed::sin_rad(pickup.age * Fixed::from_int(4)) * Fixed::from_int(2);
         let base = [fixed(pickup.x), bob + Fixed::from_int(4), fixed(pickup.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -3682,6 +3727,9 @@ fn projectiles(
             break;
         }
         let base = [fixed(proj.x), fixed(6.0), fixed(proj.y)];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -5298,6 +5346,9 @@ fn bits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view:
             fixed(4.0) + t * fixed(6.0)
         };
         let base = [pos.x, lift, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -5626,6 +5677,9 @@ fn deaths(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             break;
         }
         let base = [pos.x, Fixed::ZERO, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -5658,6 +5712,9 @@ fn deaths_airborne(
         let progress = Fixed::ONE - t;
         let y_lift = fixed(5.0) + progress * fixed(14.0);
         let base = [pos.x, y_lift, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -5711,6 +5768,9 @@ fn spawns(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
             break;
         }
         let base = [pos.x, Fixed::ZERO, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -6239,6 +6299,9 @@ fn sparks(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
     for (pos, t, color) in fx.sparks() {
         let lift = fixed(10.0) + (Fixed::ONE - t) * fixed(12.0);
         let base = [pos.x, lift, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -6320,6 +6383,9 @@ fn rings_ground(
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     for (pos, radius, t, color, kind) in fx.rings() {
         let base = [pos.x, Fixed::ZERO, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -6728,6 +6794,9 @@ fn rings_airborne(
         let ease_out = Fixed::ONE - inv * inv;
         let y_lift = fixed(4.0) + ease_out * fixed(16.0);
         let base = [pos.x, y_lift, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -6914,6 +6983,9 @@ fn numbers(
         let t = number.life / number.total;
         let lift = fixed(26.0) + (Fixed::ONE - t) * fixed(14.0);
         let base = [number.x, lift, number.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -7020,6 +7092,9 @@ fn numbers(
 fn cap_hits(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
     for (pos, t) in fx.cap_hits() {
         let base = [pos.x, Fixed::ZERO, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };
@@ -7054,6 +7129,9 @@ fn enters(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     for (pos, t) in fx.enters() {
         let base = [pos.x, Fixed::ZERO, pos.y];
+        if p.occluded(base) {
+            continue;
+        }
         let Some(center) = project(cam, view, base) else {
             continue;
         };

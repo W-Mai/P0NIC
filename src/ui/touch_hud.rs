@@ -334,7 +334,20 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                         )
                     }
                 }
-                Column (row_gap: theme::GAP_SM, column_gap: theme::GAP_SM, align: AlignItems::FlexEnd) {
+                // A vertical stack reaches the pause and stats buttons when
+                // browser chrome leaves only a shallow landscape viewport.
+                View (
+                    direction: @width {
+                        if width >= Fixed::from_int(500) && crate::ui::widgets::viewport_is_short() {
+                            mirui::ui::layout::FlexDirection::Row
+                        } else {
+                            mirui::ui::layout::FlexDirection::Column
+                        }
+                    },
+                    row_gap: theme::GAP_SM,
+                    column_gap: theme::GAP_SM,
+                    align: AlignItems::FlexEnd
+                ) {
                     // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
                     View (
                         visible: ${ game.hud().active_artifact.is_some() },

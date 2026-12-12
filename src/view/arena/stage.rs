@@ -383,6 +383,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     }
     let cam = game.fx.camera();
     let flat = camera::is_flat(cam);
+    let sight = super::visibility::Sight::new(cam, &game.sim.tower);
     let half = visible_half(cam, game.fx.view_rect);
     let px = fixed(game.sim.player.x);
     let pz = fixed(game.sim.player.y);
@@ -409,7 +410,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             let model = models::enemy_model(enemy.kind, enemy.boss_role);
             let head = Fixed::from_int(i32::from(model.layers))
                 * Fixed::from_ratio(model.stack.spacing_q8(), 256);
-            if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
+            if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, head) {
                 continue;
             }
         }
@@ -449,7 +450,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             let model = models::prop_model(prop.kind);
             let head = Fixed::from_int(i32::from(model.layers))
                 * Fixed::from_ratio(model.stack.spacing_q8(), 256);
-            if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
+            if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, head) {
                 continue;
             }
         }
@@ -484,7 +485,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             {
                 continue;
             }
-        } else if !actor_in_view(cam, game.fx.view_rect, ex, ez, Fixed::from_int(44)) {
+        } else if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, Fixed::from_int(44)) {
             continue;
         }
         let dx = ex - px;
@@ -517,7 +518,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
             {
                 continue;
             }
-        } else if !actor_in_view(cam, game.fx.view_rect, ex, ez, Fixed::from_int(44)) {
+        } else if !actor_in_view(cam, game.fx.view_rect, sight, ex, ez, Fixed::from_int(44)) {
             continue;
         }
         bnode_cands[bnode_n] = idx;
@@ -578,7 +579,14 @@ fn ground_shadows_hero(game: &Game) -> bool {
 
 /// Whether an actor of the given height reaches into the view: its feet or its
 /// head projects inside the frame, with a margin for the body's width.
-fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bool {
+fn actor_in_view(
+    cam: Camera,
+    view: Rect,
+    sight: Option<super::visibility::Sight<'_>>,
+    x: Fixed,
+    z: Fixed,
+    head: Fixed,
+) -> bool {
     let margin = Fixed::from_int(96);
     let inside = |pt: Point| {
         pt.x >= view.x - margin
@@ -586,8 +594,11 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
             && pt.y >= view.y - margin
             && pt.y <= view.y + view.h + margin
     };
-    project(cam, view, [x, Fixed::ZERO, z]).is_some_and(inside)
-        || project(cam, view, [x, head, z]).is_some_and(inside)
+    // Treat a stack as a single object at its torso. The hero is always
+    // mounted separately so a wall crossing the camera cannot hide control.
+    (project(cam, view, [x, Fixed::ZERO, z]).is_some_and(inside)
+        || project(cam, view, [x, head, z]).is_some_and(inside))
+        && !sight.is_some_and(|s| s.blocked([x, head / 2, z]))
 }
 
 fn actor_visual(game: &Game, uid: u32) -> StackVisual {

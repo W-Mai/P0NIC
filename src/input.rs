@@ -264,6 +264,16 @@ pub fn key(event: event!(Key), game: model!(Game)) -> bool {
     let Some(key) = event.physical else {
         return false;
     };
+    #[cfg(feature = "desktop")]
+    if key == PhysicalKey::F11
+        || (matches!(key, PhysicalKey::Enter | PhysicalKey::NumpadEnter)
+            && event.modifiers.is_some_and(|mods| mods.alt))
+    {
+        if event.pressed && event.repeat != Some(true) {
+            crate::settings::toggle_fullscreen();
+        }
+        return true;
+    }
     let mut handled = false;
     game.update(|game| {
         if event.pressed {

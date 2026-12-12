@@ -501,6 +501,22 @@ pub fn title(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ]
 
+            title_controls (game.clone())
+        }
+    }
+}
+
+#[compose]
+fn title_controls(game: model!(Game)) -> Entity {
+    ui! {
+        View (
+            position: Position::Absolute,
+            top: ${ crate::ui::safe_area::current().top },
+            left: ${ crate::ui::safe_area::current().left },
+            width: ${ crate::ui::safe_area::current().width() },
+            height: ${ crate::ui::safe_area::current().height() },
+            container: true
+        ) [IgnoreHitTest] {
             // 2. Wide Desktop Left Menu Column (38% safe band).
             Column (
                 visible: @width { !is_compact(width) },
