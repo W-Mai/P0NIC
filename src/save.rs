@@ -79,7 +79,7 @@ pub struct Save {
     #[observe]
     #[persist]
     pub fps_cap: u8,
-    /// Index into `settings::RENDER_CHOICES`; 0 follows the window.
+    /// Index into `settings::RENDER_CHOICES`; 0 selects automatic sizing.
     #[observe]
     #[persist]
     pub render_res: u8,

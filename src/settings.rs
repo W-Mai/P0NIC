@@ -20,23 +20,58 @@ use crate::surface::ResolutionHandle;
 /// uncapped.
 pub const FPS_CAPS: [u8; 3] = [0, 60, 120];
 
-/// How much of the window's resolution to render at.
+/// Internal render target, independent of the UI coordinate system.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderChoice {
-    /// The host's own default: the window's resolution on the web, the
-    /// display's logical resolution on a HiDPI desktop.
+    /// Fit the logical window inside a 1280×720 budget, rotated in portrait.
     Window,
-    /// A share of the window's physical resolution, in percent. Fewer pixels
-    /// to rasterize, upscaled to the window.
+    /// Older saves can request a percentage of the automatic target.
     Scale(u8),
-    /// A fixed internal height; the width follows the window's aspect. The
-    /// older presets, kept for saves that chose one.
+    /// Fixed short edge, keeping the window aspect across resizes and rotations.
     Height(u16),
 }
 
-/// Render-resolution choices by save index. The first four keep the meaning
-/// older saves were written with; the percentages are new. A `u8` cannot hold
-/// 720, so the save stores the index.
+/// Fit without upscaling. The same bounds work in either orientation.
+pub(crate) fn fit_size((w, h): (u16, u16), max_long: u16, max_short: u16) -> (u16, u16) {
+    let (w, h) = (w.max(1), h.max(1));
+    let (mw, mh) = if w >= h {
+        (max_long, max_short)
+    } else {
+        (max_short, max_long)
+    };
+    let scale = (f64::from(mw) / f64::from(w))
+        .min(f64::from(mh) / f64::from(h))
+        .min(1.0);
+    let scaled = |n| (f64::from(n) * scale).round().max(1.0) as u16;
+    (scaled(w), scaled(h))
+}
+
+impl RenderChoice {
+    /// Input is the CSS or desktop logical extent, never device-pixel dimensions.
+    pub fn render_size(self, window: (u16, u16)) -> (u16, u16) {
+        match self {
+            Self::Window => fit_size(window, 1280, 720),
+            Self::Scale(percent) => {
+                let (w, h) = Self::Window.render_size(window);
+                let share = |n: u16| {
+                    ((u32::from(n) * u32::from(percent.clamp(10, 100)) + 50) / 100).max(1) as u16
+                };
+                (share(w), share(h))
+            }
+            Self::Height(short) => {
+                // Bound the long edge too: a one-pixel-high window must not
+                // request a framebuffer thousands of times wider than normal.
+                let (w, h) = (window.0.max(1), window.1.max(1));
+                let short = f64::from(short.max(1));
+                let scale = (short / f64::from(w.min(h))).min(2.5 * short / f64::from(w.max(h)));
+                let scaled = |n| (f64::from(n) * scale).round().max(1.0) as u16;
+                (scaled(w), scaled(h))
+            }
+        }
+    }
+}
+
+/// Save indices are stable, including the two legacy percentage presets.
 pub const RENDER_CHOICES: [RenderChoice; 6] = [
     RenderChoice::Window,
     RenderChoice::Height(720),
@@ -119,7 +154,7 @@ pub fn fps_cap() -> u8 {
     FPS.with(Cell::get)
 }
 
-/// The saved render-resolution index; 0 follows the window.
+/// The saved render-resolution index; 0 selects automatic sizing.
 pub fn render_res() -> u8 {
     RES.with(Cell::get)
 }

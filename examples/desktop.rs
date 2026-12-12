@@ -177,9 +177,14 @@ fn main() {
         u16::try_from(window_width).unwrap_or(u16::MAX),
         u16::try_from(window_height).unwrap_or(u16::MAX),
     );
-    let surface = ScaledSurface::new(sdl, options.scale, options.logical);
-    // An explicit --res / --res-preset wins over the saved render resolution.
-    let explicit = internal_size(&options, window).is_some();
+    let divisor = if options.res_preset.as_deref() == Some("native") {
+        1
+    } else {
+        options.scale
+    };
+    let surface = ScaledSurface::new(sdl, divisor, options.logical);
+    // Explicit CLI sizing wins over the saved render resolution.
+    let explicit = options.res.is_some() || options.res_preset.is_some() || options.scale != 0;
     let surface = match internal_size(&options, window) {
         Some((width, height)) => surface.with_internal_size(width, height),
         None => surface,

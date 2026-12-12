@@ -71,6 +71,8 @@ Short on cash for a game-breaking relic? **Put it on Tech Debt!**
 ### 1. Play in Your Browser (No Download)
 Jump straight in on desktop or mobile: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
 
+Choose a resolution in **Settings → Render**. The game keeps filling the browser window. On phones, start with **Auto**. It uses CSS pixels and caps the canvas at 1280×720 in landscape or 720×1280 in portrait. The **720p, 540p and 360p** presets set the short edge in pixels. When you rotate the device or resize the window, the long edge follows the aspect ratio up to 2.5 times the selected short edge.
+
 ### 2. Portable Desktop Bundles (Recommended)
 Grab a self-contained bundle from **[GitHub Releases](https://github.com/W-Mai/P0NIC/releases)**—unzip and play with full keyboard, mouse, touch, and gamepad support:
 - **macOS (Apple Silicon & Intel)**: Unzip to get **`P0NIC.app`**.

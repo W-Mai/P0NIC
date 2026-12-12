@@ -6,16 +6,19 @@
 //! without needing the wasm toolchain.
 
 use mirui::app::App;
+use mirui::core::cache::InspectCaches;
 use mirui::core::model::ModelHandle;
 use mirui::render::web_canvas::WebCanvasRendererFactory;
+use mirui::render::{RenderError, RendererFactory, texture::ColorFormat};
 use mirui::surface::web_canvas::WebCanvasSurface;
-use mirui::types::Fixed;
+use mirui::surface::{DisplayInfo, InputEvent, Surface};
+use mirui::types::{Fixed, PhysicalRect, Viewport};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, PointerEvent, TouchEvent};
 
 use crate::model::GameHandle;
-use crate::settings::RenderChoice;
+use crate::settings;
 use crate::touch::{self, TouchPhase};
 
 /// Mounts the game on `<canvas id="mirui">` and starts the frame loop.
@@ -26,18 +29,12 @@ pub fn start() {
         .and_then(|document| document.get_element_by_id("mirui"))
         .and_then(|element| element.dyn_into::<HtmlCanvasElement>().ok())
         .expect("a <canvas id=\"mirui\"> element");
-    // Leave logical_size unset so WebCanvasSurface tracks the live CSS viewport
-    // every frame — portrait <-> landscape rotations and browser resizes reflow
-    // the UI and arena camera immediately without stale aspect locks.
-    // Publish the live viewport before install() mounts the UI tree so initial
-    // `@width` responsive bindings see short mobile landscape heights on frame 0.
-    let init_w = canvas.client_width().clamp(1, i32::from(u16::MAX)) as u16;
-    let init_h = canvas.client_height().clamp(1, i32::from(u16::MAX)) as u16;
-    crate::ui::widgets::publish_viewport_size(init_w, init_h);
-    let surface = WebCanvasSurface::new(canvas.clone());
-    let mut app = App::with_factory(surface, WebCanvasRendererFactory::new());
-    // Registered before install, so the restored save reaches the canvas.
-    crate::settings::set_render_sink(apply_render_choice);
+    // The stock constructor immediately allocates client size × DPR. Hide
+    // only during construction so even the first allocation stays tiny.
+    canvas.set_hidden(true);
+    let surface = GameCanvas(WebCanvasSurface::new(canvas.clone()));
+    canvas.set_hidden(false);
+    let mut app = App::with_factory(surface, GameRenderer(WebCanvasRendererFactory::new()));
     let game = crate::install_with_storage(&mut app, crate::save::open_storage());
     game.enter_splash();
     attach_touch_listeners(&canvas, game);
@@ -51,10 +48,9 @@ fn client_to_logical(canvas: &HtmlCanvasElement, cx: f64, cy: f64) -> (Fixed, Fi
     let rect = canvas.get_bounding_client_rect();
     let w = rect.width().max(1.0);
     let h = rect.height().max(1.0);
-    let lw = f64::from(canvas.client_width().max(1));
-    let lh = f64::from(canvas.client_height().max(1));
-    let lx = ((cx - rect.left()) / w * lw) as f32;
-    let ly = ((cy - rect.top()) / h * lh) as f32;
+    let (lw, lh) = logical_size(canvas_size(canvas));
+    let lx = ((cx - rect.left()) / w * f64::from(lw)) as f32;
+    let ly = ((cy - rect.top()) / h * f64::from(lh)) as f32;
     (Fixed::from_f32(lx), Fixed::from_f32(ly))
 }
 
@@ -111,39 +107,109 @@ fn attach_touch_listeners(canvas: &HtmlCanvasElement, game: GameHandle) {
     pointer_cb.forget();
 }
 
-/// Applies a render resolution to the canvas. The page fits the canvas to the
-/// window, so shrinking its CSS box by the share and scaling it back up makes
-/// the backing store, and with it every frame, that much smaller: fewer pixels
-/// to rasterize, upscaled by the browser.
-fn apply_render_choice(choice: RenderChoice) {
-    let Some(window) = web_sys::window() else {
-        return;
-    };
-    let Some(canvas) = window
-        .document()
-        .and_then(|document| document.get_element_by_id("mirui"))
-    else {
-        return;
-    };
-    let factor = match choice {
-        RenderChoice::Window => 1.0,
-        RenderChoice::Scale(percent) => f32::from(percent.clamp(10, 100)) / 100.0,
-        RenderChoice::Height(height) => {
-            // The fixed heights predate the web build; take one as a share of
-            // the window's own pixel height.
-            let full = window
-                .inner_height()
-                .ok()
-                .and_then(|height| height.as_f64())
-                .unwrap_or(720.0)
-                .max(1.0)
-                * window.device_pixel_ratio().max(1.0);
-            (f32::from(height) / full as f32).clamp(0.1, 1.0)
+fn canvas_size(canvas: &HtmlCanvasElement) -> (u16, u16) {
+    let extent = |n: i32| n.clamp(1, i32::from(u16::MAX)) as u16;
+    (
+        extent(canvas.client_width()),
+        extent(canvas.client_height()),
+    )
+}
+
+// Stop desktop HUD elements shrinking on very large screens. The extra
+// horizontal room keeps ultrawide desktops out of the phone layout.
+fn logical_size(css: (u16, u16)) -> (u16, u16) {
+    settings::fit_size(css, 1920, 720)
+}
+
+/// Keep mirui's input queue and 2D renderer, but own the backing dimensions.
+/// Calling WebCanvasSurface::display_info or needs_redraw would reapply DPR.
+struct GameCanvas(WebCanvasSurface);
+
+impl InspectCaches for GameCanvas {}
+
+impl Surface for GameCanvas {
+    fn display_info(&self) -> DisplayInfo {
+        let canvas = self.0.canvas();
+        let css = canvas_size(canvas);
+        let (width, height) = logical_size(css);
+        let (w, h) = settings::render_choice().render_size(css);
+        self.0.set_logical_size(Some((width, height)));
+        // Responsive bindings may run during input layout, before step_game.
+        crate::ui::widgets::publish_viewport_size(width, height);
+        // Resizing resets the 2D context. The app invalidates the whole
+        // viewport when physical dimensions or layout change.
+        if canvas.width() != u32::from(w) {
+            canvas.set_width(u32::from(w));
         }
-    };
-    let _ = canvas.set_attribute("data-potato-scale", &format!("{factor}"));
-    // The page owns the fitting; a resize event asks it to run again.
-    if let Ok(event) = web_sys::Event::new("resize") {
-        let _ = window.dispatch_event(&event);
+        if canvas.height() != u32::from(h) {
+            canvas.set_height(u32::from(h));
+        }
+        DisplayInfo {
+            width,
+            height,
+            scale: Fixed::from_ratio(i32::from(w.max(h)), i32::from(width.max(height))),
+            format: ColorFormat::RGBA8888,
+        }
+    }
+
+    fn physical_size(&self) -> (u32, u32) {
+        self.0.physical_size()
+    }
+
+    fn poll_event(&mut self) -> Option<InputEvent> {
+        self.0.poll_event()
+    }
+
+    fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {
+        self.0.flush(area)
+    }
+
+    fn set_text_input(&mut self, state: Option<mirui::ui::text_input::TextInputState>) {
+        self.0.set_text_input(state);
+    }
+
+    fn write_clipboard(
+        &mut self,
+        request: mirui::ui::clipboard::ClipboardWrite,
+    ) -> mirui::ui::clipboard::ClipboardDispatch {
+        self.0.write_clipboard(request)
+    }
+
+    fn read_clipboard(
+        &mut self,
+        request: mirui::ui::clipboard::ClipboardRead,
+    ) -> mirui::ui::clipboard::ClipboardDispatch {
+        self.0.read_clipboard(request)
+    }
+}
+
+struct GameRenderer(WebCanvasRendererFactory);
+
+impl InspectCaches for GameRenderer {}
+
+impl RendererFactory<GameCanvas> for GameRenderer {
+    type Renderer<'a> =
+        <WebCanvasRendererFactory as RendererFactory<WebCanvasSurface>>::Renderer<'a>;
+
+    fn make<'a>(
+        &'a mut self,
+        surface: &'a mut GameCanvas,
+        viewport: &Viewport,
+    ) -> Self::Renderer<'a> {
+        self.0.make(&mut surface.0, viewport)
+    }
+
+    fn prepare_text_raster_scratch(
+        &mut self,
+        viewport: &Viewport,
+        w: u16,
+        h: u16,
+        runs: usize,
+    ) -> Result<(), RenderError> {
+        self.0.prepare_text_raster_scratch(viewport, w, h, runs)
+    }
+
+    fn trim_memory(&mut self) {
+        self.0.trim_memory();
     }
 }

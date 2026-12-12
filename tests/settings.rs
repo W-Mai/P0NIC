@@ -136,3 +136,86 @@ fn the_overlay_signal_opens_and_closes() {
     settings_ui().update(|state| state.open = false);
     assert!(!settings_ui().get().open);
 }
+
+#[test]
+fn automatic_resolution_ignores_device_pixels_and_caps_both_axes() {
+    let auto = RenderChoice::Window;
+    for (window, expected) in [
+        ((3840, 2160), (1280, 720)),
+        ((2560, 1440), (1280, 720)),
+        ((390, 844), (390, 844)),
+        ((844, 390), (844, 390)),
+        ((1080, 2400), (576, 1280)),
+        ((3440, 1440), (1280, 536)),
+        ((0, 0), (1, 1)),
+    ] {
+        assert_eq!(auto.render_size(window), expected);
+    }
+    for scale in [1, 2, 3, 4] {
+        let inner = FramebufSurface::with_scale(
+            390 * scale,
+            844 * scale,
+            Fixed::from_int(i32::from(scale)),
+            |_: &[u8], _: PhysicalRect| {},
+        );
+        let mut surface = ScaledSurface::new(inner, 0, None);
+        surface.resolution_handle().request(auto);
+        surface.poll_event();
+        assert_eq!(surface.sizes().0, (390, 844));
+    }
+}
+
+#[test]
+fn presets_preserve_orientation_and_limit_extreme_aspects() {
+    for (p, target) in [(720, (1280, 720)), (540, (960, 540)), (360, (640, 360))] {
+        let choice = RenderChoice::Height(p);
+        assert_eq!(choice.render_size((3840, 2160)), target);
+        assert_eq!(choice.render_size((960, 540)), target);
+        assert_eq!(choice.render_size((540, 960)), (target.1, target.0));
+        assert_eq!(choice.render_size((u16::MAX, 1)), (p * 5 / 2, 1));
+    }
+    assert_eq!(
+        RenderChoice::Scale(75).render_size((3840, 2160)),
+        (960, 540)
+    );
+    assert_eq!(
+        RenderChoice::Scale(50).render_size((3840, 2160)),
+        (640, 360)
+    );
+}
+
+#[test]
+fn resolution_row_cycles_fixed_sizes_and_accepts_old_saves() {
+    let mut app = App::headless(400, 225);
+    let game = install(&mut app);
+    let save = game.read(|g| g.save.clone());
+    for index in [1, 2, 3, 0] {
+        game.update(|g| p0nic::ui::settings::step_row(g, 6, 1));
+        assert_eq!(save.render_res(), index);
+        assert_eq!(settings::render_res(), index);
+    }
+    for index in [4, 5] {
+        save.update(|s| s.set_render_res(index));
+        game.update(|g| p0nic::ui::settings::step_row(g, 6, -1));
+        assert_eq!(settings::render_choice(), RenderChoice::Height(360));
+    }
+}
+
+#[test]
+fn input_and_compact_layout_use_the_logical_viewport() {
+    let _clock = mirui::core::time::mock::install();
+    let surface = ScaledSurface::new(headless_surface(1688, 780), 1, Some((844, 390)));
+    let handle = surface.resolution_handle();
+    let mut app = App::new(surface);
+    let game = install(&mut app);
+    for preset in [RenderChoice::Height(720), RenderChoice::Height(360)] {
+        handle.request(preset);
+        mirui::core::time::mock::advance_ms(16);
+        app.tick();
+        assert_eq!(
+            game.read(|g| g.input.viewport),
+            [Fixed::from_int(844), Fixed::from_int(390)]
+        );
+        assert!(p0nic::ui::widgets::viewport_is_short());
+    }
+}

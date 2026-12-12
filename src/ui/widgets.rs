@@ -84,9 +84,8 @@ const WIDE_MIN: (i32, i32) = (960, 720);
 const COMPACT_SIZE: (u16, u16) = (400, 225);
 
 /// The size the game lays out at, in logical pixels, for a window of `width`
-/// by `height` CSS pixels at `dpr` device pixels per CSS pixel. The web entry
-/// hands the result to the framework and publishes it for the page, which
-/// fits the canvas to the window at the same shape.
+/// by `height` CSS pixels at `dpr` device pixels per CSS pixel for hosts
+/// opting into integer scaling. The live web host uses DPR-independent sizing.
 ///
 /// Without it the framework lays out at one logical pixel per CSS pixel, so a
 /// maximised window shows the interface at the size it has on a small laptop.

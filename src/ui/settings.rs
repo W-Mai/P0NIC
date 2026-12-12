@@ -522,9 +522,7 @@ fn fps_label(cap: u8) -> Phrase {
     }
 }
 
-/// The render resolution: follow the window, or render a share of it and
-/// upscale. A save that chose one of the older fixed heights still gets that
-/// height, and sees it as an extra chip until it picks something else.
+/// Changing the render target leaves the layout and hit regions in place.
 #[compose]
 fn res_row(game: model!(Game), row: u8, index: prop!(u8)) -> Entity {
     ui! {
@@ -554,15 +552,12 @@ fn res_row(game: model!(Game), row: u8, index: prop!(u8)) -> Entity {
     }
 }
 
-/// The save indices the row offers: the three a player can pick, or the
-/// older fixed heights when the save already carries one.
+/// Keep the old relative option visible while it is selected.
 fn res_offered(index: u8) -> &'static [u8] {
-    const OFFERED: [u8; 3] = [0, 4, 5];
-    const LEGACY: [u8; 4] = [0, 1, 2, 3];
-    if (1..=3).contains(&index) {
-        &LEGACY
-    } else {
-        &OFFERED
+    match index {
+        4 => &[0, 1, 2, 3, 4],
+        5 => &[0, 1, 2, 3, 5],
+        _ => &[0, 1, 2, 3],
     }
 }
 

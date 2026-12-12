@@ -126,7 +126,7 @@
         position: fixed;
         left: 0;
         top: 0;
-        display: block;
+        image-rendering: pixelated;
         width: 100vw;
         height: 100vh;
         width: 100dvw;
@@ -439,8 +439,7 @@
       }
 
       // Live full-viewport canvas fitting: tracks visualViewport across desktop
-      // resizes and mobile portrait <-> landscape rotations so WebCanvasSurface
-      // always sees the true live logical dimensions with zero clipping.
+      // resizes and rotations. Only CSS owns presentation. WASM sizes the buffer.
       function fit() {
         const vv = window.visualViewport;
         const vw = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
@@ -451,8 +450,6 @@
         canvas.style.top = `${top}px`;
         canvas.style.width = `${vw}px`;
         canvas.style.height = `${vh}px`;
-        canvas.style.transform = "";
-        canvas.style.imageRendering = "auto";
       }
       fit();
       window.addEventListener("resize", fit);

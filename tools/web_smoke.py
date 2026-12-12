@@ -11,7 +11,11 @@ Build and serve the bundle first:
 
 usage: tools/web_smoke.py [--size WxH[@dpr]] <url> <out-prefix> [step ...]
   step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | click:<x>:<y>
-       | probe:<js expression> | shot:<name>
+       | probe:<js expression> | shot:<name> | resize:WxH[@dpr] | canvas:WxH
+
+Check the backing store and full-window CSS fit across a live resize:
+    tools/web_smoke.py --size 2560x1440@2 <url> /tmp/check \
+        wait:6 canvas:1280x720 resize:390x844@3 wait:1 canvas:390x844
 
 --size sets the viewport (default 1280x720@1); a window size worth
 reproducing is the one a maximised Retina browser gives, 2560x1440@2.
@@ -32,15 +36,18 @@ CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 WIDTH, HEIGHT = 1280, 720
 
 
+def metrics(spec: str) -> tuple[int, int, float]:
+    dims, _, ratio = spec.partition("@")
+    width, height = (int(part) for part in dims.lower().split("x"))
+    return width, height, float(ratio) if ratio else 1.0
+
+
 def main() -> int:
     args = sys.argv[1:]
     width, height, dpr = WIDTH, HEIGHT, 1.0
     if args[:1] == ["--size"]:
-        spec = args[1]
+        width, height, dpr = metrics(args[1])
         args = args[2:]
-        dims, _, ratio = spec.partition("@")
-        width, height = (int(part) for part in dims.lower().split("x"))
-        dpr = float(ratio) if ratio else 1.0
     url = args[0]
     out_prefix = args[1]
     steps = args[2:] or [
@@ -183,9 +190,15 @@ def main() -> int:
         value = result.get("result", {}).get("value")
         print(f"probe {expression} = {json.dumps(value)}")
 
+    def resize(width: int, height: int, dpr: float) -> None:
+        send(
+            "Emulation.setDeviceMetricsOverride",
+            dict(width=width, height=height, deviceScaleFactor=dpr, mobile=False),
+            session,
+        )
+
     try:
-        # The viewport has to be in place before the page loads: the game picks
-        # its logical size once, from the window it starts in.
+        # Cover initial sizing as well as live resizes after startup.
         target = send("Target.createTarget", {"url": "about:blank"})["targetId"]
         session = send("Target.attachToTarget", {"targetId": target, "flatten": True})[
             "sessionId"
@@ -193,16 +206,7 @@ def main() -> int:
         send("Page.enable", session=session)
         send("Runtime.enable", session=session)
         send("Log.enable", session=session)
-        send(
-            "Emulation.setDeviceMetricsOverride",
-            {
-                "width": width,
-                "height": height,
-                "deviceScaleFactor": dpr,
-                "mobile": False,
-            },
-            session,
-        )
+        resize(width, height, dpr)
         send("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
         send("Page.navigate", {"url": url}, session)
 
@@ -210,6 +214,24 @@ def main() -> int:
             kind, _, rest = step.partition(":")
             if kind == "wait":
                 pump(float(rest))
+            elif kind == "resize":
+                width, height, dpr = metrics(rest)
+                resize(width, height, dpr)
+            elif kind == "canvas":
+                expression = """(() => {
+                    const c = document.getElementById('mirui');
+                    return [c.clientWidth, c.clientHeight, c.width, c.height];
+                })()"""
+                result = send(
+                    "Runtime.evaluate",
+                    {"expression": expression, "returnByValue": True},
+                    session,
+                )
+                actual = result["result"].get("value")
+                expected = [width, height, *metrics(rest)[:2]]
+                print(f"canvas CSS and backing dimensions at DPR {dpr}: {actual}")
+                if actual != expected:
+                    raise RuntimeError(f"expected {expected}, got {actual}")
             elif kind == "shot":
                 shot(rest, session)
             elif kind == "key":

@@ -59,9 +59,8 @@ pub struct ScaledSurface<S> {
     logical: Option<(u16, u16)>,
     /// Internal framebuffer size that does not follow the window.
     fixed: Option<(u16, u16)>,
-    /// Share of the window's physical size to render at, in percent; follows
-    /// the window as it resizes.
-    scale: Option<u8>,
+    /// Keep the preset itself so aspect changes can recompute its long edge.
+    preset: Option<RenderChoice>,
     /// Render resolution a host asked for while the app owns this surface.
     pending: ResolutionHandle,
     /// Whether the inner framebuffer is handed to the framework unchanged.
@@ -85,9 +84,10 @@ pub struct ScaledSurface<S> {
 
 impl<S: FramebufferAccess> ScaledSurface<S> {
     /// `divisor` is the output-to-internal pixel ratio along each axis; 0 picks
-    /// the inner surface's own HiDPI factor, so a 2x display renders at 1x
-    /// logical. `logical` overrides the layout size the framework sees.
+    /// automatic sizing based on the inner surface's logical dimensions.
+    /// `logical` overrides the layout size the framework sees.
     pub fn new(inner: S, divisor: u16, logical: Option<(u16, u16)>) -> Self {
+        let preset = (divisor == 0).then_some(RenderChoice::Window);
         let divisor = if divisor == 0 {
             let logical_width: u32 = u32::from(inner.display_info().width);
             let (physical_width, _) = inner.physical_size();
@@ -100,7 +100,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             divisor,
             logical,
             fixed: None,
-            scale: None,
+            preset,
             pending: ResolutionHandle::default(),
             passthrough: false,
             buf: Vec::new(),
@@ -124,7 +124,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
     /// and any share of the window.
     pub fn with_internal_size(mut self, width: u16, height: u16) -> Self {
         self.fixed = Some((width.max(1), height.max(1)));
-        self.scale = None;
+        self.preset = None;
         self.resync();
         self
     }
@@ -150,7 +150,7 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         } else {
             Some((width.max(1), height.max(1)))
         };
-        self.scale = None;
+        self.preset = None;
         self.resync();
     }
 
@@ -178,28 +178,12 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
     /// Re-derive the internal geometry after the inner surface resized. A
     /// fixed internal size survives the resize; only the sampling maps change.
     fn sync(&mut self) {
-        if let Some(choice) = self.pending.take() {
-            match choice {
-                RenderChoice::Window => {
-                    self.fixed = None;
-                    self.scale = None;
-                }
-                RenderChoice::Scale(percent) => {
-                    self.fixed = None;
-                    self.scale = Some(percent.clamp(10, 100));
-                }
-                RenderChoice::Height(height) => {
-                    let (ow, oh) = self.inner.physical_size();
-                    let height = height.max(1);
-                    let width = (u32::from(height) * ow.max(1) / oh.max(1))
-                        .clamp(1, u32::from(u16::MAX)) as u16;
-                    self.fixed = Some((width, height));
-                    self.scale = None;
-                }
-            }
+        if let Some(choice) = self.pending.take()
+            && self.preset != Some(choice)
+        {
+            self.fixed = None;
+            self.preset = Some(choice);
             self.out_width = 0;
-            self.out_height = 0;
-            self.inner_logical = (0, 0);
         }
         let (ow, oh) = self.inner.physical_size();
         let (ow, oh) = (
@@ -212,14 +196,12 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
         {
             return;
         }
-        let (w, h) = match (self.fixed, self.scale) {
-            (_, Some(percent)) => (share(ow, percent), share(oh, percent)),
-            (Some((fixed_w, fixed_h)), None) => (fixed_w, fixed_h),
-            (None, None) if self.divisor == 1 => (ow, oh),
-            (None, None) => (
-                ow.div_ceil(self.divisor).max(1),
-                oh.div_ceil(self.divisor).max(1),
-            ),
+        let (w, h) = if let Some(preset) = self.preset {
+            preset.render_size((info.width, info.height))
+        } else if let Some(fixed) = self.fixed {
+            fixed
+        } else {
+            (ow.div_ceil(self.divisor), oh.div_ceil(self.divisor))
         };
         let passthrough = (w, h) == (ow, oh);
         if passthrough {
@@ -404,9 +386,9 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        let event = self.inner.poll_event()?;
+        let event = self.inner.poll_event();
         self.sync();
-        let event = self.remap(event);
+        let event = self.remap(event?);
         match event {
             InputEvent::PointerDown {
                 kind: mirui::surface::PointerKind::Touch,
@@ -490,11 +472,6 @@ impl<S: FramebufferAccess> FramebufferAccess for ScaledSurface<S> {
         )
         .expect("scaled framebuffer")
     }
-}
-
-/// `percent` of a window dimension, rounded, never below one pixel.
-fn share(extent: u16, percent: u8) -> u16 {
-    ((u32::from(extent) * u32::from(percent) + 50) / 100).clamp(1, u32::from(u16::MAX)) as u16
 }
 
 /// Nearest-neighbour sampling of `inner` output pixels over `outer` output
@@ -733,6 +710,31 @@ mod tests {
         );
         assert_eq!(out[0], 0, "top-left corner");
         assert_eq!(out[(3 * 10 + 9) * 4], 5, "bottom-right corner");
+    }
+
+    #[test]
+    fn runtime_preset_survives_resize_and_recomputes_aspect() {
+        let size = Rc::new(Cell::new((1280, 720)));
+        let inner = Resizable {
+            size: Rc::clone(&size),
+            buf: Vec::new(),
+            seen: Seen::default(),
+        };
+        let mut surface = ScaledSurface::new(inner, 1, None);
+        surface
+            .resolution_handle()
+            .request(RenderChoice::Height(540));
+        for (window, target) in [
+            ((1280, 720), (960, 540)),
+            ((1920, 1080), (960, 540)),
+            ((1024, 768), (720, 540)),
+            ((768, 1024), (540, 720)),
+        ] {
+            size.set(window);
+            assert!(surface.poll_event().is_none());
+            assert_eq!(surface.sizes(), (target, window));
+            assert_eq!(surface.viewport().logical_size(), window);
+        }
     }
 
     #[test]
