@@ -237,6 +237,7 @@ struct Ring {
 
 #[derive(Clone, Copy)]
 pub struct Number {
+    pub(crate) target: Option<u32>,
     pub x: Fixed,
     pub y: Fixed,
     pub value: i32,
@@ -274,6 +275,7 @@ const RING: Ring = Ring {
     kind: 0,
 };
 const NUMBER: Number = Number {
+    target: None,
     x: Fixed::ZERO,
     y: Fixed::ZERO,
     value: 0,
@@ -530,7 +532,6 @@ impl Fx {
         for number in &mut self.numbers {
             if number.life > Fixed::ZERO {
                 number.life = (number.life - dt).max(Fixed::ZERO);
-                number.y -= dt * 26;
             }
         }
         for chain in &mut self.chains {
@@ -983,8 +984,37 @@ impl Fx {
         self.ring_kind(x, y, radius, color, life, 1);
     }
 
-    fn number(&mut self, x: Fixed, y: Fixed, value: i32, crit: bool, heal: bool) {
+    fn number(
+        &mut self,
+        target: Option<u32>,
+        x: Fixed,
+        y: Fixed,
+        value: i32,
+        crit: bool,
+        heal: bool,
+    ) {
+        // Keep one readable total per target through a burst. Late hits start
+        // a new total once the previous number has begun to fade.
+        if target.is_some()
+            && let Some(n) = self
+                .numbers
+                .iter_mut()
+                .find(|n| n.target == target && n.life > Fixed::ZERO)
+        {
+            let rapid = n.life > Fixed::from_ratio(1, 2);
+            n.value = if rapid {
+                n.value.saturating_add(value)
+            } else {
+                value
+            };
+            n.crit = crit || (rapid && n.crit);
+            n.life = n.total;
+            n.x = x;
+            n.y = y;
+            return;
+        }
         self.numbers[self.number_head] = Number {
+            target,
             x,
             y,
             value,
@@ -1012,7 +1042,7 @@ impl Fx {
                 weapon,
             } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.number(x, y, amount.to_int(), crit, false);
+                self.number(Some(uid), x, y, amount.to_int(), crit, false);
                 if let Some(hit) = contact {
                     let weight = if crit {
                         Weight::Critical
@@ -1169,7 +1199,7 @@ impl Fx {
                 );
             }
             SimEvent::PlayerHit { amount, x, y } => {
-                self.number(fixed(x), fixed(y), amount.to_int(), false, false);
+                self.number(None, fixed(x), fixed(y), amount.to_int(), false, false);
                 self.hurt = Fixed::ONE;
                 self.add_shake(1.8);
                 if amount <= Fixed::ONE {
@@ -1184,7 +1214,14 @@ impl Fx {
                 }
             }
             SimEvent::PlayerHealed { amount } => {
-                self.number(self.player[0], self.player[2], amount.to_int(), false, true);
+                self.number(
+                    None,
+                    self.player[0],
+                    self.player[2],
+                    amount.to_int(),
+                    false,
+                    true,
+                );
                 // Slacking / Ctrl+Z / pie promise: a calm steam ring, no combat flash.
                 self.ring(
                     self.player[0],
@@ -1444,6 +1481,7 @@ impl Fx {
             }
             SimEvent::FloorEntered { .. } => {
                 self.impacts.clear();
+                self.numbers = [NUMBER; NUMBERS];
                 // Two floors can have nearby spawn coordinates but no shared path.
                 self.cam_ready = false;
                 // Wipe transient ground scars when ascending to a new Tower floor.
@@ -2131,6 +2169,23 @@ fn swing_color(weapon: crate::data::WeaponId) -> Color {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn damage_totals_are_local_to_a_short_burst_on_one_target() {
+        let mut fx = Fx::new();
+        for uid in [1, 2, 1] {
+            fx.number(Some(uid), Fixed::ZERO, Fixed::ZERO, 5, uid == 1, false);
+            fx.tick(48);
+        }
+        assert_eq!(fx.numbers().count(), 2);
+        assert_eq!(fx.numbers().next().unwrap().value, 10);
+        fx.tick(220);
+        fx.number(Some(1), Fixed::ONE, Fixed::ZERO, 3, false, false);
+        let n = fx.numbers().next().unwrap();
+        assert_eq!((n.value, n.crit, n.x), (3, false, Fixed::ONE));
+        fx.tick(800);
+        assert_eq!(fx.numbers().count(), 0);
+    }
 
     #[test]
     fn decals_fade_smoothly_at_high_refresh_order_oldest_first_and_clear_on_floor() {

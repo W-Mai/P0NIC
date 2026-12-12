@@ -147,6 +147,7 @@ fn wave_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.hud().phase == Phase::Arena
+                && game.hud().boss_name.is_none()
                 && game.cine() == crate::model::Cine::None
                 && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
             opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
@@ -300,6 +301,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
+            boss_strip (game.clone())
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                     tower_minimap (game.clone(), true)
@@ -730,6 +732,81 @@ fn run_state(game: model!(Game)) -> Entity {
     }
 }
 
+fn boss_title(game: &crate::model::GameHandle) -> Phrase {
+    match game.hud().boss_role {
+        crate::sim::BossRole::DebtCollector => i18n::DEBT_COLLECTOR,
+        crate::sim::BossRole::NasdaqBehemoth => i18n::NASDAQ_BEHEMOTH,
+        crate::sim::BossRole::Undefined404 => i18n::UNDEFINED_404,
+        crate::sim::BossRole::LegacyMonolith => i18n::LEGACY_MONOLITH,
+        _ => boss_name(game),
+    }
+}
+
+// The strip sits between vitals and the run controls. Reserve extra room
+// when the tower map joins the controls on short landscape screens.
+fn boss_strip_width(game: &crate::model::GameHandle) -> i32 {
+    let _ = game.revision();
+    let area = crate::ui::safe_area::current();
+    let [w, h] = game.read(|g| g.input.viewport);
+    let beside =
+        game.hud().tower_active && game.input_mode() == InputMode::Touch && area.short_landscape();
+    let room = w.to_int() - area.left - area.right - if beside { 412 } else { 330 };
+    if h.to_int() < crate::ui::widgets::COMPACT_HEIGHT && room >= 68 {
+        room.min(228)
+    } else {
+        0
+    }
+}
+
+#[compose]
+fn boss_strip(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ plate_visible(&game) && boss_strip_width(&game) > 0 },
+            width: ${ Dimension::px(boss_strip_width(&game)) }, height: Dimension::px(40),
+            padding: Padding::px(4),
+            gap: 1, align: AlignItems::Stretch
+        ) [Surface { skin: Skin::Plate, accent: ColorToken::Primary }, IgnoreHitTest] {
+            Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
+                Text (
+                    visible: ${ !game.hud().boss_staggered },
+                    style: CARD_NAME, grow: 1, min_width: 0,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::OnSurface, text: ${ boss_title(&game) }, capacity: 48
+                )
+                Text (
+                    visible: ${ game.hud().boss_staggered || boss_strip_width(&game) >= 154 },
+                    style: CARD_NAME, grow: 1, min_width: 0,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
+                    text: ${
+                        if !game.hud().boss_staggered { active_card_name(&game) }
+                        else if boss_strip_width(&game) < 154 { Phrase::new("x1.6","x1.6") }
+                        else { i18n::BSOD_STAGGER }
+                    },
+                    capacity: 64
+                )
+                Text (
+                    style: CAPTION, shrink: 0,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ format_args!("{}/{}", active_segment(&game)+1, boss_segments(&game)) }, capacity: 8
+                )
+            }
+            Row (width: Dimension::FULL, gap: 2) {
+                walk ${ 0..boss_segments(&game) } with slot by slot {
+                    boss_segment (game.clone(),slot)
+                }
+            }
+            ProgressBar (
+                width: Dimension::FULL, style: METER_BAR, height: Dimension::px(theme::METER_H_THIN),
+                track_color: theme::TRACK,
+                fill_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
+                value: ${ if game.hud().boss_staggered { 1.0 } else { ratio(game.hud().boss_posture_pct,100) } }
+            )
+        }
+    }
+}
+
 /// Boss meter, centred flush under the top edge while a boss is alive.
 #[compose]
 fn boss_meter(game: model!(Game)) -> Entity {
@@ -742,7 +819,7 @@ fn boss_meter(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
             align: AlignItems::Center,
-            visible: ${ game.hud().boss_name.is_some() }
+            visible: ${ game.hud().boss_name.is_some() && boss_strip_width(&game) == 0 }
         ) [IgnoreHitTest] {
             View (
                 visible: @width { is_compact(width) },
@@ -810,13 +887,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             },
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${
-                                match game.hud().boss_role {
-                                    crate::sim::BossRole::DebtCollector => i18n::DEBT_COLLECTOR,
-                                    crate::sim::BossRole::NasdaqBehemoth => i18n::NASDAQ_BEHEMOTH,
-                                    crate::sim::BossRole::Undefined404 => i18n::UNDEFINED_404,
-                                    crate::sim::BossRole::LegacyMonolith => i18n::LEGACY_MONOLITH,
-                                    _ => boss_name(&game),
-                                }
+                                boss_title(&game)
                             },
                             capacity: 32
                         )
@@ -3797,6 +3868,53 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 fill_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
                 value: ${ toast_life_ratio(game.toasts()[slot], game.clock_ms()) }
             )
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::core::time::mock;
+    use mirui::ui::ComputedRect;
+
+    #[test]
+    fn stagger_prompt_fits_between_the_two_touch_hud_plates() {
+        let _clock = mock::install();
+        for w in [400, 548, 640] {
+            mock::set_ms(0);
+            let mut app = App::headless(w, 280);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_input_mode(InputMode::Touch);
+                g.sim.enemies.clear();
+                let uid = g.sim.spawn_enemy(
+                    EnemyId::Golem,
+                    g.sim.player.x,
+                    g.sim.player.y + Fixed::from_int(100),
+                    false,
+                );
+                g.sim.boss_uid = Some(uid);
+                drop(g.sim.drain_events());
+                g.sim.add_boss_posture(0, Fixed::from_int(100));
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            let find = |label: &str| {
+                app.world.query::<Text>().iter().find_map(|(e, t)| {
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    (rect.w > Fixed::ZERO && t.resolve(None).contains(label)).then_some(rect)
+                })
+            };
+            let prompt = find("1.6").expect("visible damage multiplier");
+            let speed = find("1x").expect("speed control");
+            assert!(prompt.x >= Fixed::from_int(130) && prompt.x + prompt.w < speed.x);
+            assert!(prompt.y + prompt.h < Fixed::from_int(46));
         }
     }
 }

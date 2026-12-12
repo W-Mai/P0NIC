@@ -117,7 +117,7 @@ pub fn paint_readouts(
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
     if game.damage_numbers() {
         let font = fonts.resolve(FontToken::Default.cache_key());
-        numbers(&mut p, cam, view, &game.fx, &font);
+        numbers(&mut p, cam, view, game, &font);
     }
     flashes(&mut p, view, &game.fx);
 }
@@ -6972,17 +6972,15 @@ fn chains(
     }
 }
 
-fn numbers(
-    p: &mut ArenaPainter<'_, '_>,
-    cam: Camera,
-    view: Rect,
-    fx: &crate::view::arena::Fx,
-    font: &Font,
-) {
-    for number in fx.numbers() {
+fn numbers(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game, font: &Font) {
+    for number in game.fx.numbers() {
         let t = number.life / number.total;
-        let lift = fixed(26.0) + (Fixed::ONE - t) * fixed(14.0);
-        let base = [number.x, lift, number.y];
+        let enemy = number
+            .target
+            .and_then(|uid| game.sim.enemies.iter().find(|e| e.uid == uid && e.alive));
+        let (x, z, radius) =
+            enemy.map_or((number.x, number.y, fixed(14.0)), |e| (e.x, e.y, e.radius));
+        let base = [x, fixed(26.0), z];
         if p.occluded(base) {
             continue;
         }
@@ -7030,8 +7028,18 @@ fn numbers(
             } else {
                 Fixed::ZERO
             };
-            let px = (center.x - width / 2).round();
-            let py = (center.y + pop_y).round();
+            // Rise in screen pixels: world height alone collapses at steep
+            // pitches. Leave the face and the overhead health bar unobstructed.
+            let gap = radius_px(cam, view, base, radius).max(fixed(12.0)) + fixed(8.0);
+            let left = center.x - gap - width;
+            let right = center.x + gap;
+            let px = if right + width + fixed(6.0) <= view.x + view.w {
+                right
+            } else {
+                left
+            };
+            let px = px.round();
+            let py = (center.y + pop_y - fixed(10.0) - (Fixed::ONE - t) * fixed(18.0)).round();
             let shadow_col = Color::rgba(10, 8, 18, (u16::from(alpha) * 88 / 100) as u8);
             // Crisp 2px pixel drop shadow for instant contrast over bright explosions & lasers!
             p.draw(&DrawCommand::GlyphRun {
