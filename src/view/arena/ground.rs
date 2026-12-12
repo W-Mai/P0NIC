@@ -265,7 +265,7 @@ pub fn paint_ground(
     } else {
         // Lantern light around the player, then the ground residue & elemental puddles, under the cast.
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
-        decals(&mut p, cam, view, &game.fx);
+        decals(&mut p, cam, view, &game.fx, game.clock_ms);
         elemental_surfaces(&mut p, cam, view, &game.sim, game.clock_ms);
     }
 
@@ -363,9 +363,18 @@ pub fn paint_ground(
         shadow(&mut p, cam, view, x, y, radius);
     }
 
-    // Ground-plane FX strictly below the 3D voxel stage: hazard telegraphs,
-    // floor pads & boss zones, pickups (XP/heal/crates), death stains, spawn
-    // mounds, melee sweeps, and explosion blasts so none ever obscure the hero.
+    // Ground-plane FX strictly below the 3D voxel stage: spent bouncing shell
+    // casings, 2px dash/turn footstep dust, hazard telegraphs, floor pads &
+    // boss zones, pickups, death stains, spawn mounds, melee sweeps, and blasts.
+    casings(&mut p, cam, view, &game.fx);
+    foot_dust(
+        &mut p,
+        cam,
+        view,
+        &game.fx,
+        game.sim.tower.active,
+        game.sim.tower.floor,
+    );
     crate::view::arena::effects::paint_ground_fx(&mut p, cam, view, game);
 
     // Smooth 3-step concentric pixel edge vignette (non-overlapping rings,
@@ -927,7 +936,7 @@ fn tower_floor_overlay(
     // actor shadows, and the 3D voxel stage so puddles NEVER cover the hero or
     // bleed onto wall roofs/glass partitions in 2D or 3D.
     lantern(p, cam, view, player_pos.0, player_pos.1);
-    decals(p, cam, view, fx);
+    decals(p, cam, view, fx, clock_ms);
     elemental_surfaces(p, cam, view, sim, clock_ms);
 
     // ── Pass 2: Exact back-to-front extruded walls & gates (`y = 0..wall_h`) ─
@@ -2480,34 +2489,76 @@ fn elemental_surfaces(
                 );
             }
             SurfaceKind::Cryo => {
-                // Smoothly pulsing pixel `+` frost glints on the ice sheet.
-                let pulse = (Fixed::sin_deg(Fixed::from_int((smooth_deg * 2 + seed) % 360))
-                    + Fixed::ONE)
-                    * Fixed::HALF;
-                let ga = a_scale((pulse * 210).to_int().clamp(24, 220) as u8);
-                let gx = (cx + ((seed % 5) - 2) * (dw / 12).max(2)) & !1;
-                let gy = (cy + (((seed >> 3) % 5) - 2) * (dh / 12).max(2)) & !1;
-                let col = Color::rgba(236, 252, 255, ga);
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(gx - 2),
-                        Fixed::from_int(gy),
-                        Fixed::from_int(6),
-                        Fixed::from_int(2),
-                    ),
-                    col,
-                    Fixed::ZERO,
-                );
-                p.fill(
-                    Rect::new(
-                        Fixed::from_int(gx),
-                        Fixed::from_int(gy - 2),
-                        Fixed::from_int(2),
-                        Fixed::from_int(6),
-                    ),
-                    col,
-                    Fixed::ZERO,
-                );
+                // 3 staggered twinkling crystalline pixel `+` frost glints & ice facets.
+                for k in 0..3i32 {
+                    let phase = (smooth_deg * 2 + seed + k * 123) % 360;
+                    let pulse = (Fixed::sin_deg(Fixed::from_int(phase)) + Fixed::ONE) * Fixed::HALF;
+                    let ga = a_scale((pulse * 225).to_int().clamp(22, 235) as u8);
+                    let gx = (cx + (((seed.wrapping_add(k * 29)) % 7) - 3) * (dw / 14).max(2)) & !1;
+                    let gy = (cy
+                        + ((((seed >> 2).wrapping_add(k * 43)) % 7) - 3) * (dh / 14).max(2))
+                        & !1;
+                    let col = if k == 0 {
+                        Color::rgba(242, 254, 255, ga)
+                    } else {
+                        Color::rgba(156, 238, 255, ga)
+                    };
+                    if k < 2 && ga >= 90 {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx - 2),
+                                Fixed::from_int(gy),
+                                Fixed::from_int(6),
+                                Fixed::from_int(2),
+                            ),
+                            col,
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx),
+                                Fixed::from_int(gy - 2),
+                                Fixed::from_int(2),
+                                Fixed::from_int(6),
+                            ),
+                            col,
+                            Fixed::ZERO,
+                        );
+                    } else {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx),
+                                Fixed::from_int(gy),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            col,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+            SurfaceKind::IcedAmericano => {
+                // Drifting 2px ice-crystal glint specks bobbing in the golden espresso swirl.
+                for k in 0..2i32 {
+                    let ang = Fixed::from_int((smooth_deg + seed + k * 180) % 360);
+                    let gx = (cx
+                        + (Fixed::cos_deg(ang) * Fixed::from_int((dw / 4).max(4))).to_int())
+                        & !1;
+                    let gy = (cy
+                        + (Fixed::sin_deg(ang) * Fixed::from_int((dh / 4).max(2))).to_int())
+                        & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(gx),
+                            Fixed::from_int(gy),
+                            Fixed::from_int(4),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(222, 250, 255, a_scale(185)),
+                        Fixed::ZERO,
+                    );
+                }
             }
             _ => {}
         }
@@ -2515,12 +2566,20 @@ fn elemental_surfaces(
 }
 
 /// Ground residual decals: crisp pixel-art scorch craters, frost patches, and
-/// electric scars from `pixel_fx.mirx`, with 2px pixel debris specks.
-fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+/// electric scars from `pixel_fx.mirx`, with cooling embers, twinkling frost
+/// micro-crystals, crackling static arcs, and 2px pixel debris specks.
+fn decals(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    fx: &crate::view::arena::Fx,
+    clock_ms: u64,
+) {
     use crate::materials::{FX_DECAL_BOLT, FX_DECAL_FROST, FX_DECAL_SCORCH, with_pixel_fx};
 
     let (sy, cy) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(28, 100));
+    let glint_deg = ((clock_ms / 5) % 360) as i32;
     for (pos, world_r, kind, life, seed) in fx.decals() {
         let fade = life.clamp(Fixed::ZERO, Fixed::ONE);
         if fade <= Fixed::ZERO {
@@ -2610,6 +2669,96 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
                     );
                 }
             }
+        } else if kind == 1 {
+            // Frost ground scars shimmer with twinkling 2px crystalline glints!
+            for k in 0..3u32 {
+                let phase = (glint_deg * 2 + seed as i32 + k as i32 * 119) % 360;
+                let tw = (Fixed::sin_deg(Fixed::from_int(phase)) + Fixed::ONE) * Fixed::HALF;
+                let ga = (tw * fade * 230).to_int().clamp(0, 235) as u8;
+                if ga < 48 {
+                    continue;
+                }
+                let ang = Fixed::from_int(((seed.wrapping_mul(5) + k * 127) % 360) as i32);
+                let dist = world_r * Fixed::from_ratio(16 + (k as i32 * 23) % 52, 100);
+                if let Some(pt) = project(
+                    cam,
+                    view,
+                    [
+                        base[0] + Fixed::cos_deg(ang) * dist,
+                        Fixed::ONE,
+                        base[2] + Fixed::sin_deg(ang) * dist,
+                    ],
+                ) {
+                    let gx = pt.x.to_int() & !1;
+                    let gy = pt.y.to_int() & !1;
+                    let gcol = if k == 0 {
+                        Color::rgba(244, 254, 255, ga)
+                    } else {
+                        Color::rgba(154, 236, 255, ga)
+                    };
+                    if k == 0 && ga >= 135 {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx - 2),
+                                Fixed::from_int(gy),
+                                Fixed::from_int(6),
+                                Fixed::from_int(2),
+                            ),
+                            gcol,
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx),
+                                Fixed::from_int(gy - 2),
+                                Fixed::from_int(2),
+                                Fixed::from_int(6),
+                            ),
+                            gcol,
+                            Fixed::ZERO,
+                        );
+                    } else {
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(gx),
+                                Fixed::from_int(gy),
+                                Fixed::from_int(2),
+                                Fixed::from_int(2),
+                            ),
+                            gcol,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+        } else if kind == 2 && fade > Fixed::from_ratio(55, 100) {
+            // Fresh electric scars crackle with intermittent 2px static discharge specks.
+            let tick_slot = ((clock_ms / 85) as u32).wrapping_add(seed);
+            if tick_slot.is_multiple_of(3) {
+                let ang = Fixed::from_int((tick_slot.wrapping_mul(97) % 360) as i32);
+                let dist = world_r * Fixed::from_ratio(28 + (tick_slot % 35) as i32, 100);
+                if let Some(pt) = project(
+                    cam,
+                    view,
+                    [
+                        base[0] + Fixed::cos_deg(ang) * dist,
+                        Fixed::from_int(2),
+                        base[2] + Fixed::sin_deg(ang) * dist,
+                    ],
+                ) {
+                    let sa = (fade * 220).to_int().clamp(0, 225) as u8;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(pt.x.to_int() & !1),
+                            Fixed::from_int(pt.y.to_int() & !1),
+                            Fixed::from_int(4),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(148, 242, 255, sa),
+                        Fixed::ZERO,
+                    );
+                }
+            }
         }
 
         // 3 chunky 2x2 pixel rubble / frost / spark bits anchored around the rim.
@@ -2666,6 +2815,172 @@ fn decals(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vie
                     );
                 }
             }
+        }
+    }
+}
+
+/// Spent brass shell casings, mechanical keycaps, and spent circuit chips that
+/// arc out from fired weapons, bounce twice with grounded 2px drop-shadows, and
+/// rest on the floor tiles as tangible combat battle-wear.
+fn casings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::view::arena::Fx) {
+    for (x, z, h, life, kind, spin) in fx.casings() {
+        let fade = (life * Fixed::from_int(5)).clamp(Fixed::ZERO, Fixed::ONE);
+        if fade <= Fixed::ZERO {
+            continue;
+        }
+        let Some(pt) = project(cam, view, [x, h, z]) else {
+            continue;
+        };
+        if pt.x < view.x - Fixed::from_int(8)
+            || pt.x > view.x + view.w + Fixed::from_int(8)
+            || pt.y < view.y - Fixed::from_int(8)
+            || pt.y > view.y + view.h + Fixed::from_int(8)
+        {
+            continue;
+        }
+        let a = (fade * 240).to_int().clamp(0, 245) as u8;
+        // Ground contact shadow directly underneath airborne bouncing casings.
+        if h > Fixed::ONE
+            && let Some(sh) = project(cam, view, [x, Fixed::ZERO, z])
+        {
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(sh.x.to_int() & !1),
+                    Fixed::from_int(sh.y.to_int() & !1),
+                    Fixed::from_int(4),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(6, 5, 16, (a / 2).min(110)),
+                Fixed::ZERO,
+            );
+        }
+        let (hi, lo) = match kind {
+            // 1: Ivory mechanical keycap
+            1 => (Color::rgba(236, 234, 246, a), Color::rgba(112, 108, 138, a)),
+            // 2: Cyber spent silicon capacitor chip
+            2 => (Color::rgba(104, 242, 248, a), Color::rgba(38, 102, 134, a)),
+            // 3: Crimson shotgun hull + brass rim
+            3 => (Color::rgba(252, 212, 82, a), Color::rgba(218, 66, 58, a)),
+            // 0: Classic polished brass shell casing
+            _ => (Color::rgba(254, 222, 102, a), Color::rgba(156, 104, 34, a)),
+        };
+        let px = pt.x.to_int() & !1;
+        let py = pt.y.to_int() & !1;
+        let vertical = h > Fixed::ZERO && (spin & 2) != 0;
+        if vertical {
+            // Tumbling vertically mid-air: 2px sunlit cap over 2px shaded body.
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(px),
+                    Fixed::from_int(py - 2),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                hi,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(px),
+                    Fixed::from_int(py),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                lo,
+                Fixed::ZERO,
+            );
+        } else {
+            // Resting flat or horizontal spin: 2px highlight beside 2px shade.
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(px),
+                    Fixed::from_int(py),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                hi,
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(px + 2),
+                    Fixed::from_int(py),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                lo,
+                Fixed::ZERO,
+            );
+        }
+    }
+}
+
+/// Crisp 2px pixel dust puffs kicked up behind the hero's heels during sprints,
+/// Panic Dashes, and sharp braking reversals — automatically tinted to match
+/// the active office floor or arena stone palette.
+fn foot_dust(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    fx: &crate::view::arena::Fx,
+    tower_active: bool,
+    tower_floor: u8,
+) {
+    let (base_rgb, hi_rgb) = if tower_active {
+        match tower_floor {
+            2 => ([146, 178, 206], [210, 232, 248]), // 2F cool glass-server dust
+            3 => ([178, 152, 198], [232, 214, 244]), // 3F neon lab dust
+            4 => ([188, 172, 154], [240, 228, 206]), // 4F executive marble dust
+            5 => ([218, 192, 134], [252, 236, 182]), // 5F Nasdaq gold dust
+            6 => ([168, 128, 214], [224, 194, 255]), // 404 violet glitch dust
+            7 => ([104, 196, 162], [176, 244, 216]), // B2 emerald server dust
+            _ => ([166, 162, 184], [224, 222, 238]), // 1F concrete office dust
+        }
+    } else {
+        ([178, 168, 152], [236, 228, 208])
+    };
+    for (x, z, y_lift, life, size_px, bright) in fx.dusts() {
+        let Some(pt) = project(cam, view, [x, y_lift, z]) else {
+            continue;
+        };
+        if pt.x < view.x - Fixed::from_int(8)
+            || pt.x > view.x + view.w + Fixed::from_int(8)
+            || pt.y < view.y - Fixed::from_int(8)
+            || pt.y > view.y + view.h + Fixed::from_int(8)
+        {
+            continue;
+        }
+        let a = (life * 175).to_int().clamp(16, 185) as u8;
+        let sz = if size_px >= 4 && life > Fixed::from_ratio(45, 100) {
+            4
+        } else {
+            2
+        };
+        let px = (pt.x.to_int() & !1) - (sz / 2);
+        let py = (pt.y.to_int() & !1) - (sz / 2);
+        let rgb = if bright { hi_rgb } else { base_rgb };
+        p.fill(
+            Rect::new(
+                Fixed::from_int(px),
+                Fixed::from_int(py),
+                Fixed::from_int(sz),
+                Fixed::from_int(sz),
+            ),
+            Color::rgba(rgb[0], rgb[1], rgb[2], a),
+            Fixed::ZERO,
+        );
+        // Subtle 2px top-left bright core pixel inside chunky 4x4 dust puffs.
+        if sz == 4 && a >= 72 {
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(px),
+                    Fixed::from_int(py),
+                    Fixed::from_int(2),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(hi_rgb[0], hi_rgb[1], hi_rgb[2], a),
+                Fixed::ZERO,
+            );
         }
     }
 }

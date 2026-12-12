@@ -36,6 +36,66 @@ const DECALS: usize = 32;
 /// Exact millisecond lifetime for blast craters (immune to Q24.8 `dt / 6`
 /// truncation to zero at 60–240 Hz).
 const DECAL_LIFE_MS: u32 = 8_000;
+/// 2px footstep / dash / sharp-turn dust puffs kicked up on the floor.
+const DUSTS: usize = 48;
+/// Spent brass shell casings, keycaps & circuit chips bouncing & resting on the floor.
+const CASINGS: usize = 48;
+const CASING_LIFE_MS: u32 = 4_800;
+
+/// One 2px pixel dust puff kicked up by sprinting, dashing, or sharp braking.
+#[derive(Clone, Copy)]
+struct DustPuff {
+    x: Fixed,
+    z: Fixed,
+    y_lift: Fixed,
+    vx: Fixed,
+    vz: Fixed,
+    vy: Fixed,
+    life_ms: u32,
+    total_ms: u32,
+    size_px: u8,
+    bright: bool,
+}
+
+const DUST_PUFF: DustPuff = DustPuff {
+    x: Fixed::ZERO,
+    z: Fixed::ZERO,
+    y_lift: Fixed::ZERO,
+    vx: Fixed::ZERO,
+    vz: Fixed::ZERO,
+    vy: Fixed::ZERO,
+    life_ms: 0,
+    total_ms: 1,
+    size_px: 2,
+    bright: false,
+};
+
+/// One spent casing / keycap / chip with 3D ballistic bounce & floor residue.
+/// `kind`: 0 brass shell, 1 mechanical keycap, 2 cyber micro-chip, 3 crimson shotgun hull.
+#[derive(Clone, Copy)]
+struct ShellCasing {
+    x: Fixed,
+    z: Fixed,
+    h: Fixed,
+    vx: Fixed,
+    vz: Fixed,
+    vh: Fixed,
+    life_ms: u32,
+    kind: u8,
+    spin: u8,
+}
+
+const SHELL_CASING: ShellCasing = ShellCasing {
+    x: Fixed::ZERO,
+    z: Fixed::ZERO,
+    h: Fixed::ZERO,
+    vx: Fixed::ZERO,
+    vz: Fixed::ZERO,
+    vh: Fixed::ZERO,
+    life_ms: 0,
+    kind: 0,
+    spin: 0,
+};
 
 /// Decal kinds: 0 scorch, 1 frost, 2 electric.
 #[derive(Clone, Copy)]
@@ -325,6 +385,14 @@ pub struct Fx {
     spawn_head: usize,
     decals: [Decal; DECALS],
     decal_head: usize,
+    dusts: [DustPuff; DUSTS],
+    dust_head: usize,
+    casings: [ShellCasing; CASINGS],
+    casing_head: usize,
+    prev_player: [Fixed; 2],
+    prev_vel: [Fixed; 2],
+    dust_cd_ms: u32,
+    stride_cd_ms: u32,
     /// White-gold screen flash for crits, bosses and blasts.
     pub boom: Fixed,
     /// Cinematic follow: world centre of the beat's subject and its weight.
@@ -386,6 +454,14 @@ impl Default for Fx {
             spawn_head: 0,
             decals: [DECAL; DECALS],
             decal_head: 0,
+            dusts: [DUST_PUFF; DUSTS],
+            dust_head: 0,
+            casings: [SHELL_CASING; CASINGS],
+            casing_head: 0,
+            prev_player: [Fixed::ZERO; 2],
+            prev_vel: [Fixed::ZERO; 2],
+            dust_cd_ms: 0,
+            stride_cd_ms: 0,
             boom: Fixed::ZERO,
             cine_focus: None,
             cine_w: Fixed::ZERO,
@@ -475,6 +551,45 @@ impl Fx {
         for decal in &mut self.decals {
             decal.life_ms = decal.life_ms.saturating_sub(dt_ms);
         }
+        self.dust_cd_ms = self.dust_cd_ms.saturating_sub(dt_ms);
+        self.stride_cd_ms = self.stride_cd_ms.saturating_sub(dt_ms);
+        let drag = (Fixed::ONE - dt * 5).max(Fixed::ZERO);
+        for d in &mut self.dusts {
+            if d.life_ms > 0 {
+                d.life_ms = d.life_ms.saturating_sub(dt_ms);
+                d.x += d.vx * dt;
+                d.z += d.vz * dt;
+                d.y_lift = (d.y_lift + d.vy * dt).max(Fixed::ZERO);
+                d.vx = d.vx * drag;
+                d.vz = d.vz * drag;
+                d.vy = d.vy * drag;
+            }
+        }
+        let gravity = Fixed::from_int(420);
+        for c in &mut self.casings {
+            if c.life_ms > 0 {
+                c.life_ms = c.life_ms.saturating_sub(dt_ms);
+                if c.h > Fixed::ZERO || c.vh != Fixed::ZERO {
+                    c.x += c.vx * dt;
+                    c.z += c.vz * dt;
+                    c.vh -= gravity * dt;
+                    c.h += c.vh * dt;
+                    c.spin = c.spin.wrapping_add(1);
+                    if c.h <= Fixed::ZERO {
+                        c.h = Fixed::ZERO;
+                        if c.vh < Fixed::from_int(-28) {
+                            c.vh = -c.vh * Fixed::from_ratio(45, 100);
+                            c.vx = c.vx * Fixed::from_ratio(58, 100);
+                            c.vz = c.vz * Fixed::from_ratio(58, 100);
+                        } else {
+                            c.vh = Fixed::ZERO;
+                            c.vx = Fixed::ZERO;
+                            c.vz = Fixed::ZERO;
+                        }
+                    }
+                }
+            }
+        }
         self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
     }
 
@@ -506,6 +621,74 @@ impl Fx {
 
     /// Smooth the follow camera toward the player, clamped to the active world bounds.
     pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2], dt_ms: u32) {
+        if self.cam_ready && dt_ms > 0 && dt_ms <= 200 {
+            let dx = target[0] - self.prev_player[0];
+            let dz = target[2] - self.prev_player[1];
+            let manhattan = dx.abs() + dz.abs();
+            // Skip floor teleports or spawn snaps (`> 160` world units in one tick).
+            if manhattan <= Fixed::from_int(160) {
+                let dt_s = Fixed::from_ratio(dt_ms as i32, 1000).max(Fixed::from_ratio(1, 240));
+                let vx = dx / dt_s;
+                let vz = dz / dt_s;
+                let speed_sq = vx.to_int() * vx.to_int() + vz.to_int() * vz.to_int();
+                let prev_sq = self.prev_vel[0].to_int() * self.prev_vel[0].to_int()
+                    + self.prev_vel[1].to_int() * self.prev_vel[1].to_int();
+                let dot = vx.to_int() * self.prev_vel[0].to_int()
+                    + vz.to_int() * self.prev_vel[1].to_int();
+
+                if speed_sq >= 285 * 285 && self.dust_cd_ms == 0 {
+                    // High-speed dash trail: 2-3 chunky 2px dust puffs kicked back from heels.
+                    for k in 0..3i32 {
+                        let spread = Fixed::from_int((k - 1) * 28);
+                        self.dust_puff(
+                            target[0] - vx * Fixed::from_ratio(3, 100),
+                            target[2] - vz * Fixed::from_ratio(3, 100),
+                            -vx * Fixed::from_ratio(18, 100) + spread,
+                            -vz * Fixed::from_ratio(18, 100) - spread,
+                            Fixed::from_int(14 + k * 5),
+                            340,
+                            if k == 1 { 4 } else { 2 },
+                            k == 1,
+                        );
+                    }
+                    self.dust_cd_ms = 42;
+                } else if prev_sq >= 95 * 95 && dot < -2000 && self.dust_cd_ms == 0 {
+                    // Sharp direction reversal / hard skid brake: burst along old momentum!
+                    for k in 0..4i32 {
+                        let jitter = Fixed::from_int(((k * 53) % 41) - 20);
+                        self.dust_puff(
+                            target[0],
+                            target[2],
+                            self.prev_vel[0] * Fixed::from_ratio(28, 100) + jitter,
+                            self.prev_vel[1] * Fixed::from_ratio(28, 100) - jitter,
+                            Fixed::from_int(12 + (k & 1) * 8),
+                            380,
+                            if (k & 1) == 0 { 4 } else { 2 },
+                            k == 0,
+                        );
+                    }
+                    self.dust_cd_ms = 140;
+                } else if speed_sq >= 125 * 125 && self.stride_cd_ms == 0 {
+                    // Subtle running heel puff every stride.
+                    let side = if (self.dust_head & 1) == 0 { 10 } else { -10 };
+                    self.dust_puff(
+                        target[0],
+                        target[2],
+                        -vx * Fixed::from_ratio(10, 100) + Fixed::from_int(side),
+                        -vz * Fixed::from_ratio(10, 100) - Fixed::from_int(side),
+                        Fixed::from_int(9),
+                        260,
+                        2,
+                        false,
+                    );
+                    self.stride_cd_ms = 165;
+                }
+                self.prev_vel = [vx, vz];
+            } else {
+                self.prev_vel = [Fixed::ZERO; 2];
+            }
+        }
+        self.prev_player = [target[0], target[2]];
         self.player = target;
         self.rig.set_zoom_target(self.cine_zoom);
         let target = match self.cine_focus {
@@ -1149,6 +1332,9 @@ impl Fx {
                 x, y, weapon, aim, ..
             } => {
                 self.spark(fixed(x), fixed(y), Color::rgb(255, 240, 180), fixed(60.0));
+                if let Some(casing_kind) = casing_kind_of(weapon) {
+                    self.eject_casing(fixed(x), fixed(y), aim, casing_kind);
+                }
                 if weapon == crate::data::WeaponId::KeyboardWarrior {
                     self.volleys = self.volleys.wrapping_add(1);
                     if self.volleys.is_multiple_of(4) {
@@ -1220,6 +1406,11 @@ impl Fx {
                 // Wipe transient ground scars when ascending to a new Tower floor.
                 self.decals = [DECAL; DECALS];
                 self.decal_head = 0;
+                self.dusts = [DUST_PUFF; DUSTS];
+                self.dust_head = 0;
+                self.casings = [SHELL_CASING; CASINGS];
+                self.casing_head = 0;
+                self.prev_vel = [Fixed::ZERO; 2];
                 self.rings = [RING; RINGS];
                 self.chains = [CHAIN; CHAINS];
                 self.deaths = [DEATH; DEATHS];
@@ -1608,6 +1799,87 @@ impl Fx {
         self.bit_head = (self.bit_head + 1) % BITS;
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn dust_puff(
+        &mut self,
+        x: Fixed,
+        z: Fixed,
+        vx: Fixed,
+        vz: Fixed,
+        vy: Fixed,
+        total_ms: u32,
+        size_px: u8,
+        bright: bool,
+    ) {
+        self.dusts[self.dust_head] = DustPuff {
+            x,
+            z,
+            y_lift: Fixed::from_int(1),
+            vx,
+            vz,
+            vy,
+            life_ms: total_ms,
+            total_ms: total_ms.max(1),
+            size_px,
+            bright,
+        };
+        self.dust_head = (self.dust_head + 1) % DUSTS;
+    }
+
+    fn eject_casing(&mut self, x: Fixed, z: Fixed, aim: Fixed, kind: u8) {
+        // Eject roughly perpendicular to the weapon's aim with deterministic spread.
+        let n = self.casing_head as i32;
+        let eject_ang = aim + Fixed::PI * Fixed::HALF + Fixed::from_ratio((n * 37 % 41) - 20, 100);
+        let speed = Fixed::from_int(56 + (n * 19 % 34));
+        let vx = Fixed::cos_rad(eject_ang) * speed;
+        let vz = Fixed::sin_rad(eject_ang) * speed;
+        let vh = Fixed::from_int(86 + (n * 23 % 34));
+        self.casings[self.casing_head] = ShellCasing {
+            x,
+            z,
+            h: Fixed::from_int(10),
+            vx,
+            vz,
+            vh,
+            life_ms: CASING_LIFE_MS,
+            kind,
+            spin: (n as u8).wrapping_mul(3),
+        };
+        self.casing_head = (self.casing_head + 1) % CASINGS;
+    }
+
+    /// `(x, z, y_lift, life_frac, size_px, bright)` for active 2px footstep/dash dust puffs.
+    pub fn dusts(&self) -> impl Iterator<Item = (Fixed, Fixed, Fixed, Fixed, u8, bool)> + '_ {
+        self.dusts.iter().filter(|d| d.life_ms > 0).map(|d| {
+            (
+                d.x,
+                d.z,
+                d.y_lift,
+                Fixed::from_ratio(d.life_ms as i32, d.total_ms as i32),
+                d.size_px,
+                d.bright,
+            )
+        })
+    }
+
+    /// `(x, z, height, life_frac, kind, spin)` for bouncing & floor-resting spent casings.
+    pub fn casings(&self) -> impl Iterator<Item = (Fixed, Fixed, Fixed, Fixed, u8, u8)> + '_ {
+        let head = self.casing_head;
+        (0..CASINGS).filter_map(move |offset| {
+            let c = self.casings[(head + offset) % CASINGS];
+            (c.life_ms > 0).then(|| {
+                (
+                    c.x,
+                    c.z,
+                    c.h,
+                    Fixed::from_ratio(c.life_ms as i32, CASING_LIFE_MS as i32),
+                    c.kind,
+                    c.spin,
+                )
+            })
+        })
+    }
+
     fn decal(&mut self, x: Fixed, y: Fixed, radius: Fixed, kind: u8, seed: u32) {
         self.decals[self.decal_head] = Decal {
             x,
@@ -1695,6 +1967,21 @@ impl Fx {
             .iter()
             .filter(|s| s.life > Fixed::ZERO)
             .map(|s| (Point::new(s.x, s.y), s.burrow, s.color, s.life / s.total))
+    }
+}
+
+/// Spent casing style for ranged / mechanical / cyber weapons (`None` for bows & pure magic).
+fn casing_kind_of(weapon: crate::data::WeaponId) -> Option<u8> {
+    use crate::data::{WeaponId, WeaponLook};
+    match weapon {
+        WeaponId::KeyboardWarrior => return Some(1),
+        WeaponId::CopyPaste | WeaponId::Bsod | WeaponId::MergeConflict => return Some(2),
+        _ => {}
+    }
+    match weapon.def().look {
+        WeaponLook::Pistol => Some(0),
+        WeaponLook::BurstShell => Some(3),
+        _ => None,
     }
 }
 
@@ -1814,5 +2101,57 @@ mod tests {
             fx.tick(8);
         }
         assert_eq!(fx.decals().count(), 0);
+    }
+
+    #[test]
+    fn dash_turn_foot_dust_and_bouncing_shell_casings_work_and_clear_on_floor() {
+        let mut fx = Fx::new();
+        let half = [Fixed::from_int(200), Fixed::from_int(200)];
+        let bounds = [Fixed::from_int(1000), Fixed::from_int(1000)];
+        // Prime camera & player position.
+        fx.follow(
+            [Fixed::from_int(400), Fixed::ZERO, Fixed::from_int(400)],
+            half,
+            bounds,
+            16,
+        );
+        // High-speed dash step (`+8` units in 16 ms = `500` units/s) kicks up dust puffs!
+        fx.follow(
+            [Fixed::from_int(408), Fixed::ZERO, Fixed::from_int(400)],
+            half,
+            bounds,
+            16,
+        );
+        assert!(fx.dusts().count() >= 2, "dash must kick up 2px foot dust");
+
+        // Pistol-look shot ejects a brass casing that starts airborne, bounces, and rests on floor.
+        let pistol = crate::data::WeaponId::ALL
+            .into_iter()
+            .find(|w| w.def().look == crate::data::WeaponLook::Pistol)
+            .expect("pistol-look weapon exists");
+        fx.ingest(&SimEvent::ShotFired {
+            x: Fixed::from_int(400),
+            y: Fixed::from_int(400),
+            weapon: pistol,
+            aim: Fixed::ZERO,
+            slot: 0,
+        });
+        assert_eq!(fx.casings().count(), 1);
+        let initial_h = fx.casings().next().unwrap().2;
+        assert!(initial_h > Fixed::ZERO, "fresh casing must start airborne");
+        // Tick ~1.2 s until casing settles cleanly at h == 0 while still resting on floor.
+        for _ in 0..75 {
+            fx.tick(16);
+        }
+        let settled = fx
+            .casings()
+            .next()
+            .expect("casing should still rest on floor");
+        assert_eq!(settled.2, Fixed::ZERO, "casing must settle on floor");
+
+        // Floor transition wipes transient dust & casings.
+        fx.ingest(&SimEvent::FloorEntered { floor: 2, lap: 0 });
+        assert_eq!(fx.dusts().count(), 0);
+        assert_eq!(fx.casings().count(), 0);
     }
 }
