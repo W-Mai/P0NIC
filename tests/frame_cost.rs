@@ -69,6 +69,40 @@ fn frame_cost_third_person_2x() {
     println!("third person, scale 2: {:?} per frame", measure(2, true));
 }
 
+fn foe(uid: u32, kind: EnemyId, x: Fixed, y: Fixed) -> Enemy {
+    Enemy {
+        uid,
+        kind,
+        x,
+        y,
+        vx: Fixed::ZERO,
+        vy: Fixed::ZERO,
+        hp: Fixed::from_int(500),
+        max_hp: Fixed::from_int(500),
+        radius: Fixed::from_int(10),
+        facing: Fixed::ZERO,
+        elite: false,
+        state: AiState::Idle,
+        state_time: Fixed::ZERO,
+        attack_cd: Fixed::from_int(99),
+        hit_flash: Fixed::ZERO,
+        burn: Fixed::ZERO,
+        burn_dps: Fixed::ZERO,
+        chill: Fixed::ZERO,
+        anim: Fixed::ZERO,
+        phase: 0,
+        dash_x: Fixed::ZERO,
+        dash_y: Fixed::ZERO,
+        alive: true,
+        boss_role: p0nic::sim::BossRole::Standard,
+        posture: Fixed::ZERO,
+        stagger_timer: Fixed::ZERO,
+        stagger_count: 0,
+        dps_window: Fixed::ZERO,
+        phase_invuln: Fixed::ZERO,
+    }
+}
+
 /// Seed the same crowd for the density and fusion budget probes.
 fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();
@@ -103,37 +137,12 @@ fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> s
         for i in 0..foes {
             let gx = (i % 16) * 40 - 320;
             let gz = (i / 16) * 40 - 240;
-            state.sim.enemies.push(Enemy {
-                uid: 910_000 + i as u32,
-                kind: EnemyId::Hakimi,
-                x: px + Fixed::from_int(gx),
-                y: py + Fixed::from_int(gz),
-                vx: Fixed::ZERO,
-                vy: Fixed::ZERO,
-                hp: Fixed::from_int(500),
-                max_hp: Fixed::from_int(500),
-                radius: Fixed::from_int(10),
-                facing: Fixed::ZERO,
-                elite: false,
-                state: AiState::Idle,
-                state_time: Fixed::ZERO,
-                attack_cd: Fixed::from_int(99),
-                hit_flash: Fixed::ZERO,
-                burn: Fixed::ZERO,
-                burn_dps: Fixed::ZERO,
-                chill: Fixed::ZERO,
-                anim: Fixed::ZERO,
-                phase: 0,
-                dash_x: Fixed::ZERO,
-                dash_y: Fixed::ZERO,
-                alive: true,
-                boss_role: p0nic::sim::BossRole::Standard,
-                posture: Fixed::ZERO,
-                stagger_timer: Fixed::ZERO,
-                stagger_count: 0,
-                dps_window: Fixed::ZERO,
-                phase_invuln: Fixed::ZERO,
-            });
+            state.sim.enemies.push(foe(
+                910_000 + i as u32,
+                EnemyId::Hakimi,
+                px + Fixed::from_int(gx),
+                py + Fixed::from_int(gz),
+            ));
         }
         let styles = [
             ProjStyle::Rice,
@@ -189,7 +198,7 @@ fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> s
             });
         }
     });
-    let mut ticks = [std::time::Duration::ZERO; 30];
+    let mut ticks = [std::time::Duration::ZERO; 60];
     for dt in &mut ticks {
         mock::advance_ms(16);
         let start = std::time::Instant::now();
@@ -202,7 +211,7 @@ fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> s
     );
     let first = ticks[0];
     ticks.sort_unstable();
-    println!("first: {first:?}, p95: {:?}", ticks[28]);
+    println!("first: {first:?}, p95: {:?}", ticks[56]);
     ticks.iter().sum::<std::time::Duration>() / ticks.len() as u32
 }
 
@@ -231,4 +240,115 @@ fn frame_cost_danmaku_300_2x() {
         "danmaku 300 bullets + 192 foes, scale 2: {:?} per frame",
         measure_danmaku(2, 300, 192, false)
     );
+}
+
+/// The three additional 1x scenes from the engineering performance budget.
+/// Each runs a live simulation and asserts the mechanic was still on screen.
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_tower_and_bosses_1x() {
+    use p0nic::sim::{BossLaser, BossNode, BossNodeKind, RunMode};
+    for (label, boss) in [
+        ("tower", None),
+        ("laser", Some(EnemyId::Golem)),
+        ("blackout", Some(EnemyId::ProdOutage)),
+    ] {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        let flush: fn(&[u8], PhysicalRect) = |_, _| {};
+        let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, flush));
+        let game = install(&mut app);
+        game.set_mode(if boss.is_some() {
+            RunMode::Classic
+        } else {
+            RunMode::Tower
+        });
+        game.set_run_seed(0x5eed);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+        });
+        if boss == Some(EnemyId::Golem) {
+            game.toggle_camera();
+        }
+        for _ in 0..90 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        if let Some(kind) = boss {
+            game.update(|g| {
+                let sim = &mut g.sim;
+                let x = sim.player.x;
+                let y = sim.player.y + Fixed::from_int(160);
+                let mut e = foe(9001, kind, x, y);
+                e.radius = Fixed::from_int(48);
+                e.phase = 1;
+                e.hp = Fixed::from_int(1450);
+                e.max_hp = Fixed::from_int(2600);
+                sim.enemies.clear();
+                sim.enemies.push(e);
+                sim.boss_uid = Some(e.uid);
+                sim.boss_arena.gimmick_timer = Fixed::from_int(5);
+                let dark = kind == EnemyId::ProdOutage;
+                sim.boss_arena.blackout = dark;
+                for (slot, (dx, dy)) in [(15, -86), (-110, -82), (0, 118)].into_iter().enumerate() {
+                    sim.boss_arena.nodes[slot] = BossNode {
+                        active: true,
+                        kind: if dark {
+                            BossNodeKind::ServerRack
+                        } else {
+                            BossNodeKind::StonePillar
+                        },
+                        x: x + Fixed::from_int(dx),
+                        y: y + Fixed::from_int(dy),
+                        radius: Fixed::from_int(27),
+                        hp: Fixed::from_int(999),
+                        max_hp: Fixed::from_int(999),
+                        timer: Fixed::ONE,
+                        aux: Fixed::ZERO,
+                    };
+                }
+                sim.boss_arena.laser = BossLaser {
+                    active: !dark,
+                    origin_x: x,
+                    origin_y: y,
+                    angle: -Fixed::PI / 2,
+                    angular_vel: Fixed::from_ratio(4, 10),
+                    charge_timer: Fixed::ZERO,
+                    active_timer: Fixed::from_int(5),
+                    length: Fixed::from_int(860),
+                    width: Fixed::from_int(22),
+                    tick_cd: Fixed::from_int(5),
+                };
+            });
+        }
+        let mut times = [std::time::Duration::ZERO; 60];
+        for dt in &mut times {
+            mock::advance_ms(16);
+            let start = std::time::Instant::now();
+            app.tick();
+            *dt = start.elapsed();
+        }
+        game.read(|g| {
+            assert_eq!(g.sim.phase, p0nic::sim::Phase::Arena);
+            match boss {
+                None => assert!(g.sim.tower.active),
+                Some(EnemyId::Golem) => {
+                    let beam = g.sim.boss_arena.laser;
+                    assert!(beam.active && g.fx.rig.third_person);
+                    let length = g.sim.laser_occluded_length(
+                        beam.origin_x,
+                        beam.origin_y,
+                        beam.angle,
+                        beam.length,
+                    );
+                    assert!(length < beam.length, "the boss beam must hit cover");
+                }
+                _ => assert!(g.sim.boss_arena.blackout),
+            }
+        });
+        times.sort_unstable();
+        let mean = times.iter().sum::<std::time::Duration>() / times.len() as u32;
+        println!("{label}, 1x: {mean:?} per frame, p95: {:?}", times[56]);
+    }
 }

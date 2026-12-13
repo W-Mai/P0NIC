@@ -1,5 +1,8 @@
 //! Reuse the stage's sampled voxel rasterizer, retaining the depth of each
 //! visible sample until the textured wall pass has finished.
+#[cfg(not(target_arch = "wasm32"))]
+mod workers;
+
 use super::{
     Camera, Fixed, Game, Geometry, HeroFrame, MUTATED_UID, PART_UID_BASE, PLAYER_UID, Pose,
     PreparedSpriteStack, StackVisual, actor_visual, body_stack, camera, part_stack,
@@ -118,8 +121,17 @@ pub(in crate::view::arena) fn draw_actors(
     pixels: [u16; 2],
     tile: &mut SceneCanvas<'_, '_>,
 ) {
+    let actors = &game.fx.actors;
+    #[cfg(not(target_arch = "wasm32"))]
+    if actors.len() >= 32 {
+        return workers::draw(actors, cam, pixels, tile);
+    }
+    draw_batch(actors, cam, pixels, tile);
+}
+
+fn draw_batch(actors: &[Actor], cam: Camera, pixels: [u16; 2], tile: &mut SceneCanvas<'_, '_>) {
     let projection = camera::projection(cam, pixels);
-    for actor in &game.fx.actors {
+    for actor in actors {
         let transform = actor.transform(cam);
         if super::flat::draw(actor, transform, &projection, tile)
             || super::perspective::draw(actor, transform, &projection, tile)
