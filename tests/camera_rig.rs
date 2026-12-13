@@ -4,7 +4,12 @@
 
 use mirui::core::model::ModelHandle;
 use mirui::core::time::mock;
+use mirui::input::event::{
+    input::PointerKind,
+    sim::{SimCommand, SimulatedInput, sim_input_system},
+};
 use mirui::prelude::*;
+use mirui::surface::InputEvent;
 use mirui::types::Fixed;
 use p0nic::data::WeaponId;
 use p0nic::input::MoveControl;
@@ -538,6 +543,66 @@ fn manual_cursor_aims_at_the_projected_world_point_in_both_views() {
     });
 }
 
+fn mouse_motion(x: Fixed, y: Fixed) -> SimulatedInput {
+    let event = InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 0,
+        x,
+        y,
+    };
+    SimulatedInput::new(vec![SimCommand::at(0, event)])
+}
+
+#[test]
+fn a_stationary_cursor_stays_on_target_during_camera_follow() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    let x = Fixed::from_int(814);
+    let y = Fixed::from_int(338);
+    app.add_system(sim_input_system::system());
+    game.update(|g| {
+        g.skip_cine();
+        g.toggle_aim();
+    });
+    app.add_resource(mouse_motion(x, y));
+    for third in [false, true] {
+        if third {
+            game.update(|g| {
+                g.fx.rig.toggle(Fixed::ZERO);
+                settle(&mut g.fx.rig);
+            });
+        }
+        mock::advance_ms(16);
+        app.tick();
+        let start = game.read(|g| g.fx.camera().center);
+        game.update(|g| g.input.set_move(MoveControl::Right, true));
+        for frame in 0..24 {
+            mock::advance_ms(33);
+            app.tick();
+            game.read(|g| {
+                let ac = &g.sim.active;
+                let marker = project(
+                    g.fx.camera(),
+                    g.fx.view_rect,
+                    [ac.manual_aim_x, Fixed::from_int(8), ac.manual_aim_y],
+                )
+                .unwrap();
+                assert!(
+                    (marker.x - x).abs() < Fixed::from_int(2)
+                        && (marker.y - y).abs() < Fixed::from_int(2),
+                    "third {third}, frame {frame}, cursor ({x:?}, {y:?}), crosshair {marker:?}"
+                );
+            });
+        }
+        game.update(|g| g.input.set_move(MoveControl::Right, false));
+        assert_ne!(start, game.read(|g| g.fx.camera().center));
+    }
+}
+
 #[test]
 fn manual_right_stick_follows_camera_without_turning_it_or_snapping_to_the_mouse() {
     let _clock = mock::install();
@@ -579,11 +644,6 @@ fn manual_right_stick_follows_camera_without_turning_it_or_snapping_to_the_mouse
 
 #[test]
 fn real_pointer_motion_reclaims_aim_on_that_frame_and_touch_resumes_auto() {
-    use mirui::input::event::{
-        input::PointerKind,
-        sim::{SimCommand, SimulatedInput, sim_input_system},
-    };
-    use mirui::surface::InputEvent;
     use p0nic::{input::InputMode, sim::AimMode};
 
     let _clock = mock::install();
@@ -604,13 +664,7 @@ fn real_pointer_motion_reclaims_aim_on_that_frame_and_touch_resumes_auto() {
     game.toggle_aim();
     let x = Fixed::from_int(737);
     let y = Fixed::from_int(325);
-    let event = InputEvent::PointerMove {
-        kind: PointerKind::Mouse,
-        id: 0,
-        x,
-        y,
-    };
-    app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+    app.add_resource(mouse_motion(x, y));
     mock::advance_ms(16);
     app.tick();
     game.read(|g| {

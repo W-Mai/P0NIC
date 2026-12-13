@@ -158,6 +158,15 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
             [bw, bh],
             dt_ms,
         );
+        // This tick fired through the camera the player saw at input time.
+        // Reproject for the new view so the marker and next shot don't trail
+        // a stationary pointer as the player runs.
+        if !g.paused
+            && g.sim.phase == crate::sim::Phase::Arena
+            && g.sim.active.aim_mode == crate::sim::AimMode::Manual
+        {
+            g.update_manual_aim();
+        }
         let (visible, count) = visible_set(g);
         g.fx.visible = visible;
         g.fx.visible_count = count;

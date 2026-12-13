@@ -1563,7 +1563,8 @@ impl Game {
         }
     }
 
-    fn update_manual_aim(&mut self) {
+    #[model(local)]
+    pub(crate) fn update_manual_aim(&mut self) {
         use crate::view::arena::camera;
         let player = [self.sim.player.x, self.sim.player.y];
         let (bw, bh) = self.sim.world_bounds();
