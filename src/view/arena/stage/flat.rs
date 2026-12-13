@@ -36,10 +36,30 @@ pub(super) fn draw(
         let dy = -scale * (a * right[2] + b * forward[2]);
         [dx * scale / scale, dy * scale / scale]
     });
+    // Each axis spans less than one pixel. Pack four nonnegative Q8
+    // distances from the minimum in separate 16-bit lanes. The carry out
+    // of each fractional byte tells us which column or row it falls in.
+    const LANES: u64 = 0x0001_0001_0001_0001;
+    const CARRY: u64 = LANES << 8;
+    let mut lo = offsets[0];
+    for [x, y] in offsets {
+        lo = [lo[0].min(x), lo[1].min(y)];
+    }
+    let mut deltas = [0u64; 2];
+    for (i, sample) in offsets.iter().enumerate() {
+        for axis in 0..2 {
+            let d = (sample[axis] - lo[axis]).to_bits();
+            if d > 255 {
+                return false;
+            }
+            deltas[axis] |= (d as u64) << (16 * i);
+        }
+    }
+    let mut tinted = [[0; 4]; 256];
+    let palette = actor.colors(&mut tinted);
     let level = actor.stack.levels()[0];
     let [left, top, right_edge, bottom] = tile.color.clip;
-    let pitch = tile.color.pitch;
-    let [ox, oy] = tile.color.origin;
+    let mut write = super::cast::sample_writer(tile);
     for k in 0..level.layer_count() {
         let z = if up[1].is_positive() {
             level.layer_count() - 1 - k
@@ -50,21 +70,28 @@ pub(super) fn draw(
         let layer = core::array::from_fn(|i| origin[i] + h * up[i]);
         for s in level.layer(z).unwrap_or_default() {
             let [u, depth, v] = grid.at(layer, i32::from(s.x), i32::from(s.y));
-            let x = p.center[0] + scale * u;
-            let y = p.center[1] - scale * v;
-            let mut prev = usize::MAX;
-            for [dx, dy] in offsets {
-                let xx = (x + dx).round().to_int();
-                let yy = (y + dy).round().to_int();
-                if xx < left || xx >= right_edge || yy < top || yy >= bottom {
-                    continue;
-                }
-                let at = (yy - oy) as usize * pitch + (xx - ox) as usize;
-                if at != prev && depth <= tile.depth[at] {
-                    tile.depth[at] = depth;
-                    tile.color.put(at, actor.shade(usize::from(s.color)));
-                }
-                prev = at;
+            let x = (p.center[0] + scale * u + lo[0] + Fixed::HALF).to_bits();
+            let y = (p.center[1] - scale * v + lo[1] + Fixed::HALF).to_bits();
+            let x0 = x >> 8;
+            let y0 = y >> 8;
+            if x0 + 1 < left || y0 + 1 < top || x0 >= right_edge || y0 >= bottom {
+                continue;
+            }
+            let right = deltas[0] + (x & 255) as u64 * LANES;
+            let down = deltas[1] + (y & 255) as u64 * LANES;
+            let color = palette[usize::from(s.color)];
+            let mut emit = |x, y| write(x, y, depth, color);
+            if (!right & !down) & CARRY != 0 {
+                emit(x0, y0);
+            }
+            if (right & !down) & CARRY != 0 {
+                emit(x0 + 1, y0);
+            }
+            if (!right & down) & CARRY != 0 {
+                emit(x0, y0 + 1);
+            }
+            if (right & down) & CARRY != 0 {
+                emit(x0 + 1, y0 + 1);
             }
         }
     }

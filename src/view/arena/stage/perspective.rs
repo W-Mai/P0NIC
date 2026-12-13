@@ -8,12 +8,20 @@ use mirui_sprite_stack::raster::{Projection, SceneCanvas, sprites::StackTransfor
 const NEAR: Fixed = Fixed::from_ratio(2, 10);
 const CACHE: usize = 64;
 
+// A footprint is at most a few dozen pixels wide at the near plane.
+// Add signed Q8 offsets to an origin relative to its top left corner.
+// Both sums are nonnegative and fit in 16 bits, so a single addition
+// yields the exact two coordinates, including any subpixel carry.
+fn pair(x: i32, y: i32) -> u32 {
+    (x as u32).wrapping_add((y as u32) << 16)
+}
+
 #[derive(Clone, Copy)]
 struct Footprint {
     denominator: Fixed,
     scale: Fixed,
     bounds: [i32; 4],
-    offsets: [[i16; 2]; 64],
+    offsets: [u32; 64],
 }
 
 impl Footprint {
@@ -21,7 +29,7 @@ impl Footprint {
         denominator: Fixed::ZERO,
         scale: Fixed::ZERO,
         bounds: [0; 4],
-        offsets: [[0; 2]; 64],
+        offsets: [0; 64],
     };
 
     fn set(&mut self, den: Fixed, scale: Fixed, reference: Fixed, offsets: &[[Fixed; 2]]) {
@@ -31,7 +39,7 @@ impl Footprint {
         for (out, &[a, b]) in self.offsets.iter_mut().zip(offsets) {
             let dx = (a * scale / reference).to_bits();
             let dy = (b * scale / reference).to_bits();
-            *out = [dx as i16, dy as i16];
+            *out = pair(dx, dy);
             rect = [
                 rect[0].min(dx),
                 rect[1].min(dy),
@@ -95,6 +103,9 @@ pub(super) fn draw(
         ];
     }
     let [l, top, r, b] = tile.color.clip;
+    let mut tinted = [[0; 4]; 256];
+    let palette = actor.colors(&mut tinted);
+    let mut write = super::cast::sample_writer(tile);
     let mut cache = [Footprint::EMPTY; CACHE];
     for k in 0..level.layer_count() {
         let z = if reverse {
@@ -122,26 +133,34 @@ pub(super) fn draw(
             if x1 < l || y1 < top || x0 >= r || y0 >= b {
                 continue;
             }
-            let mut prev = usize::MAX;
-            let mut emit = |xx: i32, yy: i32| {
-                if xx < l || yy < top || xx >= r || yy >= b {
-                    return;
-                }
-                let at = tile.color.index(xx, yy);
-                if at != prev && depth <= tile.depth[at] {
-                    tile.depth[at] = depth;
-                    tile.color.put(at, actor.shade(usize::from(s.color)));
-                }
-                prev = at;
-            };
+            let color = palette[usize::from(s.color)];
+            let mut emit = |x, y| write(x, y, depth, color);
+            let base = pair(x - (x0 << 8), y - (y0 << 8));
             if x0 == x1 && y1 - y0 <= 1 || y0 == y1 && x1 - x0 <= 1 {
                 emit(x0, y0);
                 if x0 != x1 || y0 != y1 {
                     emit(x1, y1);
                 }
+            } else if x1 - x0 < 8 && y1 - y0 < 8 {
+                // All sub-samples of a voxel have the same depth and colour.
+                // Union their exact destinations before testing depth. Never
+                // fill the bounding box: oblique cells can have empty corners.
+                let mut covered = 0u64;
+                for &offset in &f.offsets[..offsets.len()] {
+                    let xy = offset.wrapping_add(base);
+                    let col = (xy >> 8) & 255;
+                    let row = xy >> 24;
+                    covered |= 1 << (row * 8 + col);
+                }
+                while covered != 0 {
+                    let bit = covered.trailing_zeros() as i32;
+                    emit(x0 + bit % 8, y0 + bit / 8);
+                    covered &= covered - 1;
+                }
             } else {
-                for &[a, b] in &f.offsets[..offsets.len()] {
-                    emit((x + i32::from(a)) >> 8, (y + i32::from(b)) >> 8)
+                for &offset in &f.offsets[..offsets.len()] {
+                    let xy = offset.wrapping_add(base);
+                    emit(x0 + ((xy >> 8) & 255) as i32, y0 + (xy >> 24) as i32);
                 }
             }
         }

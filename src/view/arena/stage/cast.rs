@@ -47,6 +47,23 @@ impl Actor {
         }
     }
 
+    // Most actors use their native palette with no flash. Resolve the rare
+    // overrides once per palette entry instead of once per visible voxel.
+    pub(super) fn colors<'a>(&self, out: &'a mut [[u8; 4]; 256]) -> &'a [[u8; 4]] {
+        if self.flash.is_zero() && core::ptr::eq(self.palette, self.stack.palette()) {
+            return self.palette;
+        }
+        let count = self
+            .palette
+            .len()
+            .min(self.stack.palette().len())
+            .min(out.len());
+        for (i, c) in out[..count].iter_mut().enumerate() {
+            *c = self.shade(i).to_le_bytes();
+        }
+        &out[..count]
+    }
+
     pub(super) fn shade(&self, i: usize) -> u32 {
         let [r, g, b, _] = self.palette[i];
         let a = self.stack.palette()[i][3];
@@ -97,6 +114,28 @@ impl Actor {
             stack.depth_radius += stack.axes[i][1].abs() * radius;
         }
         stack
+    }
+}
+
+/// Both projections must clip against the same tile and accept depth ties
+/// in draw order. All samples from one cell share a single RGBA value.
+pub(super) fn sample_writer(
+    tile: &mut SceneCanvas<'_, '_>,
+) -> impl FnMut(i32, i32, Fixed, [u8; 4]) {
+    let [left, top, right, bottom] = tile.color.clip;
+    let [ox, oy] = tile.color.origin;
+    let pitch = tile.color.pitch;
+    let colors = tile.color.bytes.as_chunks_mut::<4>().0;
+    let depths = &mut *tile.depth;
+    move |x, y, depth, color| {
+        if x < left || x >= right || y < top || y >= bottom {
+            return;
+        }
+        let at = (y - oy) as usize * pitch + (x - ox) as usize;
+        if depth <= depths[at] {
+            depths[at] = depth;
+            colors[at] = color;
+        }
     }
 }
 
@@ -190,7 +229,84 @@ mod tests {
     use super::*;
     use crate::data::EnemyId;
     use crate::view::arena::stage::enemy_stack;
-    use mirui_sprite_stack::raster::{Frame, Workspace};
+    use mirui_sprite_stack::raster::{Frame, Projection, Workspace};
+
+    fn matches_reference(
+        actor: &Actor,
+        t: StackTransform,
+        p: &Projection,
+        tile: &mut SceneCanvas<'_, '_>,
+        cover: bool,
+    ) -> bool {
+        let reset = |tile: &mut SceneCanvas<'_, '_>| {
+            tile.color.bytes.fill(0);
+            tile.depth.fill(Fixed::MAX);
+            if cover {
+                for z in tile.depth.iter_mut().step_by(5) {
+                    *z = Fixed::MIN;
+                }
+            }
+        };
+        reset(tile);
+        if p.perspective.is_positive() {
+            assert!(super::super::perspective::draw(actor, t, p, tile));
+        } else {
+            assert!(super::super::flat::draw(actor, t, p, tile));
+        }
+        let colors = tile.color.bytes.to_vec();
+        let depths = tile.depth.to_vec();
+        if cover {
+            assert!(colors.iter().any(|c| *c != 0));
+        }
+        reset(tile);
+        let mut reference =
+            ProjectedStack::<64>::new(actor.stack, t, p, Fixed::ONE, |_, _| Some(Fixed::ZERO))
+                .unwrap();
+        reference.prepare_regions(p);
+        reference
+            .view()
+            .draw(tile, p, |s| actor.shade(s.color as usize));
+        colors == tile.color.bytes && depths == tile.depth
+    }
+
+    #[test]
+    fn clipped_near_voxels_preserve_coverage_and_existing_occluders() {
+        let mut frame = Frame::new(103, 71).unwrap();
+        let mut work = Workspace::new(103, 71).unwrap();
+        let mut cam = camera::camera([Fixed::ZERO; 3]);
+        cam.pitch = Fixed::from_int(30);
+        cam.focal_distance = Some(Fixed::from_int(220));
+        cam.scale = Fixed::from_int(4);
+        let p = camera::projection(cam, [103, 71]);
+        work.with_canvas(&mut frame, |tile| {
+            tile.color.set_bounds([8, 3, 94, 64]);
+            // Cross the 8x8 footprint boundary, including negative offsets,
+            // oblique rotations, existing cover and the large-cell fallback.
+            for depth in [0, -96, -146] {
+                for yaw in [0, 26, 47, 135, 270] {
+                    let actor = Actor::new(
+                        enemy_stack(EnemyId::Hakimi, Fixed::ONE, false),
+                        Pose {
+                            position: [Fixed::ZERO; 3],
+                            yaw: Fixed::from_int(yaw),
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::from_int(7),
+                        },
+                    );
+                    let mut t = actor.transform(cam);
+                    t.origin = [
+                        Fixed::from_ratio(-5, 7),
+                        Fixed::from_int(depth),
+                        Fixed::from_ratio(-11, 3),
+                    ];
+                    assert!(
+                        matches_reference(&actor, t, &p, tile, true),
+                        "depth={depth}, yaw={yaw}"
+                    );
+                }
+            }
+        });
+    }
 
     #[test]
     fn optimized_samples_match_reference_colour_and_depth() {
@@ -217,7 +333,7 @@ mod tests {
                         .enumerate()
                     {
                         for yaw in [0, 35, 90, 147, 216, 300] {
-                            let actor = Actor::new(
+                            let mut actor = Actor::new(
                                 enemy_stack(id, Fixed::ONE, false),
                                 Pose {
                                     position: [
@@ -231,32 +347,14 @@ mod tests {
                                 },
                             )
                             .with_flash(Fixed::HALF);
-                            let t = actor.transform(cam);
-                            tile.color.bytes.fill(0);
-                            tile.depth.fill(Fixed::MAX);
-                            if perspective {
-                                assert!(super::super::perspective::draw(&actor, t, &p, tile));
-                            } else {
-                                assert!(super::super::flat::draw(&actor, t, &p, tile));
+                            if yaw == 35 {
+                                // Alternate reward palettes provide RGB while the
+                                // original stack continues to own opacity.
+                                actor.palette = &[[180, 130, 70, 31]; 256];
                             }
-                            let pixels = tile.color.bytes.to_vec();
-                            let depth = tile.depth.to_vec();
-                            tile.color.bytes.fill(0);
-                            tile.depth.fill(Fixed::MAX);
-                            let mut reference = ProjectedStack::<64>::new(
-                                actor.stack,
-                                t,
-                                &p,
-                                Fixed::ONE,
-                                |_, _| Some(Fixed::ZERO),
-                            )
-                            .unwrap();
-                            reference.prepare_regions(&p);
-                            reference
-                                .view()
-                                .draw(tile, &p, |s| actor.shade(s.color as usize));
+                            let t = actor.transform(cam);
                             assert!(
-                                pixels == tile.color.bytes && depth == tile.depth,
+                                matches_reference(&actor, t, &p, tile, false),
                                 "{id:?} yaw={yaw}, scale={scale:?}"
                             );
                         }
