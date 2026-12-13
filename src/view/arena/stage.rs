@@ -133,13 +133,15 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         let target = [fixed(player.x), Fixed::ZERO, fixed(player.y)];
         // Match the on-screen controls, including touch on hybrid devices.
         g.fx.rig.touch = g.input_mode == crate::input::InputMode::Touch;
-        // At the map edge a full half-view inset would push the hero under
-        // a thumb. Allow the apron into view and limit the edge bias to
-        // 1/8 of each axis, before follow lag and the cinematic adjustments.
+        // Let the apron come into view at the boundary. The full half-view
+        // inset put the hero's feet at the edge and clipped their head,
+        // especially after switching from touch to a keyboard or gamepad.
         let inset = if g.fx.rig.touch {
             Fixed::from_ratio(1, 4)
+        } else if rect.w.min(rect.h) < Fixed::from_int(360) {
+            Fixed::from_ratio(3, 8)
         } else {
-            Fixed::ONE
+            Fixed::HALF
         };
         let free = Fixed::ONE - g.fx.rig.blend().clamp(Fixed::ZERO, Fixed::ONE);
         let cine_relax = (Fixed::ONE

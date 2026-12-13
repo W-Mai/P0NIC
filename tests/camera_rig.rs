@@ -386,6 +386,49 @@ fn touch_camera_keeps_corners_and_third_person_clear_of_thumb_controls() {
 }
 
 #[test]
+fn switching_from_touch_keeps_the_whole_hero_visible_at_the_map_boundary() {
+    use p0nic::input::InputMode;
+    let _clock = mock::install();
+    for (w, h) in [(400, 225), (874, 402), (1280, 720), (390, 844)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_mode(p0nic::sim::RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+        });
+        for (x, y) in [(16, 16), (1584, 16), (1584, 984), (16, 984)] {
+            game.update(|g| {
+                g.sim.player.x = Fixed::from_int(x);
+                g.sim.player.y = Fixed::from_int(y);
+            });
+            for mode in [InputMode::Touch, InputMode::Keyboard, InputMode::Gamepad] {
+                game.set_input_mode(mode);
+                for _ in 0..5 {
+                    mock::advance_ms(33);
+                    app.tick();
+                }
+                game.read(|g| {
+                    let view = g.fx.view_rect;
+                    let player = &g.sim.player;
+                    for height in [0, 40] {
+                        let subject = [player.x, Fixed::from_int(height), player.y];
+                        let p = project(g.fx.camera(), view, subject).unwrap();
+                        for fraction in [p.x / view.w, p.y / view.h] {
+                            assert!(
+                                (fraction - Fixed::HALF).abs() < Fixed::from_ratio(38, 100),
+                                "{mode:?} {w}x{h} at {x}, {y} projected to {p:?}"
+                            );
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[test]
 fn g_at_a_cleared_elevator_pans_and_replays_the_floor_title() {
     use mirui::input::event::input::PhysicalKey;
     let _clock = mock::install();

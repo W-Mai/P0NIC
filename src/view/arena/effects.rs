@@ -47,7 +47,17 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
 }
 
 pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
-    hazards_airborne(p, cam, view, &game.sim, game.clock_ms);
+    if game.sim.hazards.iter().any(|h| h.sky.is_some() || h.palm) {
+        let draw =
+            |p: &mut ArenaPainter<'_, '_>| hazards_airborne(p, cam, view, &game.sim, game.clock_ms);
+        let player = &game.sim.player;
+        let [x, y, depth] = to_camera(cam, [player.x, Fixed::from_int(13), player.y]);
+        if let Some((center, scale)) = project_camera_space(cam, view, x, y, depth) {
+            p.over_subject(center, scale * 32, draw);
+        } else {
+            draw(p);
+        }
+    }
     world_props_airborne_fx(
         p,
         cam,
@@ -2817,19 +2827,11 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
         let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
         if let Some(kind) = hazard.sky {
             let color = sky_color(kind);
-            let rr = r * (Fixed::from_ratio(3, 4) + left / 4);
-            p.soft_ring_ellipse(
-                center,
-                rr,
-                rr * squash,
-                Color { a: 160, ..color },
-                Fixed::from_int(3),
-            );
             p.ellipse(
                 center,
                 r * progress,
                 r * progress * squash,
-                Color { a: 42, ..color },
+                Color { a: 55, ..color },
             );
             let sh = r * (Fixed::from_ratio(3, 10) + progress * Fixed::from_ratio(6, 10));
             p.stain(
@@ -2839,6 +2841,23 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
                 Color::rgb(12, 10, 14),
                 progress,
                 77,
+            );
+            // The damage footprint does not shrink. Keep its rim stationary
+            // and warm it up as the payload descends, even on a grey floor.
+            let heat = (progress * 90).to_int() as u8;
+            p.pixel_ring_ellipse(
+                center,
+                r + Fixed::from_int(2),
+                r * squash + Fixed::from_int(2),
+                Color::rgba(73, 25, 44, 164),
+                Fixed::from_int(4),
+            );
+            p.soft_ring_ellipse(
+                center,
+                r,
+                r * squash,
+                Color::rgba(255, 177 - heat, 82, 159 + heat),
+                Fixed::from_int(2),
             );
         } else {
             let color = match hazard.kind {
@@ -2901,12 +2920,15 @@ fn hazards_airborne(
         let progress = Fixed::ONE - left;
         if let Some(kind) = hazard.sky {
             let height = left * fixed(220.0);
-            if let Some(obj) = project(cam, view, [fixed(hazard.x), height, fixed(hazard.y)]) {
+            let pos = [hazard.x, height, hazard.y];
+            if !p.occluded(pos)
+                && let Some(obj) = project(cam, view, pos)
+            {
                 let size = r * Fixed::from_ratio(8, 10);
                 let spin = fixed(hazard.x + hazard.y) + hazard.delay * 3;
                 sky_shape(p, obj, size, kind, spin, clock_ms);
             }
-        } else if hazard.palm {
+        } else if hazard.palm && !p.occluded(base) {
             palm(
                 p,
                 center,

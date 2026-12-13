@@ -128,6 +128,21 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         self.sight.is_some_and(|s| s.blocked(point))
     }
 
+    /// Keep the overlap translucent even when many shapes land together.
+    /// Only the airborne attack pass is affected. Walls and warnings remain
+    /// in the saved scene and foreground bullets are drawn afterwards.
+    #[inline(never)]
+    pub(super) fn over_subject(&mut self, at: Point, radius: Fixed, paint: impl FnOnce(&mut Self)) {
+        let saved = self
+            .grid
+            .as_ref()
+            .and_then(|g| grid::Underlay::capture(g, at, radius));
+        paint(self);
+        if let (Some(patch), Some(grid)) = (saved, &mut self.grid) {
+            patch.reveal(grid);
+        }
+    }
+
     pub fn draw(&mut self, command: &DrawCommand<'_>) {
         self.paint.draw(command);
     }

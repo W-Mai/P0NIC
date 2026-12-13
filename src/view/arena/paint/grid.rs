@@ -24,6 +24,80 @@ pub(super) struct Grid {
     view: Rect,
 }
 
+// Local to a falling attack. Save the already depth-tested scene, including
+// any nearer walls, so a second hazard cannot make the player disappear.
+// The radius is in world-buffer pixels, independent of DPR.
+const MAX_RADIUS: i32 = 48;
+pub(super) struct Underlay {
+    center: [i32; 2],
+    radius: i32,
+    pixels: [[u8; 4]; (4 * MAX_RADIUS * MAX_RADIUS) as usize],
+}
+
+impl Underlay {
+    fn rows(&self, grid: &Grid) -> impl Iterator<Item = (usize, usize, usize, i32, i32)> + use<> {
+        let [x, y] = self.center;
+        let r = self.radius;
+        let left = (x - r).max(0);
+        let count = ((x + r).min(grid.width) - left).max(0) as usize;
+        let stride = grid.width;
+        ((y - r).max(0)..(y + r).min(grid.height))
+            .enumerate()
+            .map(move |(i, row)| {
+                (
+                    i * count,
+                    (row * stride + left) as usize,
+                    count,
+                    left - x,
+                    row - y,
+                )
+            })
+    }
+
+    pub(super) fn capture(grid: &Grid, at: Point, radius: Fixed) -> Option<Self> {
+        let to_cell = |v: Fixed| (v / grid.step).round().to_int();
+        let x = to_cell(at.x - grid.origin.x);
+        let y = to_cell(at.y - grid.origin.y);
+        let radius = to_cell(radius).clamp(2, MAX_RADIUS);
+        if x + radius <= 0
+            || y + radius <= 0
+            || x - radius >= grid.width
+            || y - radius >= grid.height
+        {
+            return None;
+        }
+        let mut patch = Self {
+            center: [x, y],
+            radius,
+            pixels: [[0; 4]; (4 * MAX_RADIUS * MAX_RADIUS) as usize],
+        };
+        let (src, _) = grid.rgba.as_chunks::<4>();
+        for (i, j, n, _, _) in patch.rows(grid) {
+            patch.pixels[i..i + n].copy_from_slice(&src[j..j + n]);
+        }
+        Some(patch)
+    }
+
+    pub(super) fn reveal(&self, grid: &mut Grid) {
+        let outer = self.radius * self.radius;
+        let fade = (outer * 3 / 5).max(1);
+        for (i, j, n, x, y) in self.rows(grid) {
+            let row = &mut grid.rgba.as_chunks_mut::<4>().0[j..j + n];
+            for (k, pixel) in row.iter_mut().enumerate() {
+                let old = self.pixels[i + k];
+                if *pixel == old {
+                    continue;
+                }
+                let dx = x + k as i32;
+                let weight = (outer - dx * dx - y * y).clamp(0, fade);
+                if weight > 0 {
+                    blend(pixel, old, (weight * 212 / fade) as u8);
+                }
+            }
+        }
+    }
+}
+
 impl Grid {
     pub(super) fn new(view: Rect) -> Option<Self> {
         let (origin, sx, sy, _) = placement(view);
@@ -258,6 +332,41 @@ mod tests {
             Fixed::from_int(w),
             Fixed::from_int(h),
         )
+    }
+
+    #[test]
+    fn falling_shapes_reveal_the_composited_scene_once_and_only_near_the_player() {
+        let mut grid = Grid::new(view(641, 359)).unwrap();
+        let scene = Color::rgb(230, 128, 28);
+        let rock = Color::rgb(30, 14, 48);
+        let center = Point::new(Fixed::from_int(320), Fixed::from_int(180));
+        grid.fill(grid.view, scene, None);
+        let before = grid.rgba.clone();
+        let patch = Underlay::capture(&grid, center, Fixed::from_int(48)).unwrap();
+        // Capture + reveal without an overlap must be byte-identical.
+        patch.reveal(&mut grid);
+        assert_eq!(grid.rgba, before);
+        for _ in 0..3 {
+            grid.fill(grid.view, rock, None);
+        }
+        patch.reveal(&mut grid);
+        let [x, y] = patch.center;
+        let at = |offset| grid.rgba[((y * grid.width + x + offset) * 4) as usize];
+        assert!((190..210).contains(&at(0)));
+        assert!(at(patch.radius - 1) < at(0));
+        assert_eq!(at(patch.radius), rock.r);
+        assert_eq!(at(-patch.radius), rock.r);
+        // Corner clipping and a very close perspective projection.
+        for x in [-8, 648] {
+            for y in [-8, 368] {
+                let c = Point::new(Fixed::from_int(x), Fixed::from_int(y));
+                Underlay::capture(&grid, c, Fixed::from_int(800))
+                    .unwrap()
+                    .reveal(&mut grid);
+            }
+        }
+        let off = Point::new(Fixed::from_int(-150), Fixed::ZERO);
+        assert!(Underlay::capture(&grid, off, Fixed::from_int(32)).is_none());
     }
 
     #[test]
