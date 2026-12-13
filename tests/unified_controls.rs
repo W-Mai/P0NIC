@@ -1616,7 +1616,7 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
             assert_eq!(item.tier, 4);
             assert_eq!(item.def, p0nic::data::ItemId::Disclaimer);
             assert_eq!(g.audit_reward, Some(AuditReward::Item(item.def)));
-            assert_eq!(g.items.entries().count(), g.sim.items.len());
+            assert_eq!(g.items.as_ref(), g.sim.items.as_slice());
         });
         assert!(visible(&app, "DEBT CLEARED"));
         if width < 500 {
@@ -1801,5 +1801,83 @@ fn a_tower_finish_reports_the_floor_without_inflating_classic_bests() {
         };
         assert!(shown(badge), "{width}x{height} missing {badge}");
         assert!(shown("Peak 79%"), "{width}x{height} missing debt peak");
+    }
+}
+
+#[test]
+fn paging_a_loadout_moves_inspection_and_the_next_trade_together() {
+    use p0nic::sim::ItemInst;
+    use p0nic::ui::shop::{ITEMS_PER_PAGE_COMPACT, ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_ITEM_BASE};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    for (width, height, per) in [
+        (1280, 720, ITEMS_PER_PAGE_WIDE),
+        (390, 758, ITEMS_PER_PAGE_COMPACT),
+        (710, 363, ITEMS_PER_PAGE_COMPACT),
+    ] {
+        let mut app = App::headless(width, height);
+        let game = install(&mut app);
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(InputMode::Gamepad);
+            g.sim.phase = Phase::Shop;
+            g.sim.debt.pct = 50;
+            g.sim.items = vec![
+                ItemInst {
+                    def: ItemId::LifeStone,
+                    tier: 1
+                };
+                2 * per
+            ];
+            g.sim.items[per + 3] = ItemInst {
+                def: ItemId::Overclock,
+                tier: 4,
+            };
+            g.sim.items.push(ItemInst {
+                def: ItemId::Magnet,
+                tier: 3,
+            });
+        });
+        for _ in 0..4 {
+            mock::advance_ms(20);
+            app.tick();
+        }
+        game.switch_shop_tab(1);
+        game.select_owned_item(3);
+        let before = game.items();
+        assert_eq!(before.len(), 2 * per + 1);
+        game.update(|g| {
+            assert!(g.dispatch_action(UiAction::PageNext));
+            assert_eq!(g.selected_item_index, Some(per + 3));
+            assert_eq!(
+                g.focus_index,
+                SHOP_FOCUS_ITEM_BASE + ((per + 3) % ITEMS_PER_PAGE_WIDE) as u8
+            );
+            assert!(g.dispatch_action(UiAction::TabNext));
+            assert_eq!(g.selected_item_index, Some(2 * per));
+            assert!(g.dispatch_action(UiAction::Secondary));
+            assert!(g.sim.items.iter().all(|it| it.def != ItemId::Magnet));
+            assert_eq!(g.selected_item_index, Some(2 * per - 1));
+            g.select_owned_item(3);
+            assert!(g.dispatch_action(UiAction::PageNext));
+            assert!(g.dispatch_action(UiAction::Reroll));
+            assert_eq!(g.sim.debt.pct, 35, "{width}x{height}");
+            assert!(g.sim.items.iter().all(|it| it.def == ItemId::LifeStone));
+        });
+        assert_eq!(game.items().len(), 2 * per - 1);
+        assert_eq!(before.len(), 2 * per + 1);
+        // Replacing an item at capacity can change its identity, but not length.
+        game.update(|g| {
+            g.sim.items[3] = ItemInst {
+                def: ItemId::Magnet,
+                tier: 4,
+            }
+        });
+        mock::advance_ms(32);
+        app.tick();
+        assert_eq!(game.items()[3].def, ItemId::Magnet);
+        assert_eq!(game.items()[3].tier, 4);
     }
 }

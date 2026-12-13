@@ -985,3 +985,92 @@ fn the_audit_reward_extends_the_legacy_inventory_after_history_without_shifting_
     assert_eq!(old.history[0].score, 12345);
     assert_eq!(old.daily_best_score, 7580);
 }
+
+#[test]
+fn resumed_inventory_keeps_page_and_transaction_indices_past_byte_boundaries() {
+    use p0nic::input::{InputMode, UiAction};
+    use p0nic::sim::{ItemInst, Offer, OfferKind, Phase, RunMode};
+    use p0nic::ui::shop::{ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_ITEM_BASE};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("long-inventory");
+    const LAST: usize = 256 * ITEMS_PER_PAGE_WIDE;
+    {
+        let mut app = App::headless(390, 758);
+        let game = install_with_storage(&mut app, open(&path));
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.phase = Phase::Shop;
+            g.sim.add_tech_debt(50, false);
+            g.sim.offers = vec![
+                Offer {
+                    kind: OfferKind::Item(ItemId::LifeStone, 1),
+                    price: 5,
+                    locked: false,
+                    sold: false
+                };
+                4
+            ];
+            g.sim.items = vec![
+                ItemInst {
+                    def: ItemId::Disclaimer,
+                    tier: 1
+                };
+                LAST - 1
+            ];
+            g.sim.items.push(ItemInst {
+                def: ItemId::Magnet,
+                tier: 3,
+            });
+            g.sim.items.push(ItemInst {
+                def: ItemId::LifeStone,
+                tier: 4,
+            });
+        });
+        game.toggle_lock(0);
+    }
+    {
+        let mut app = App::headless(1280, 720);
+        let game = install_with_storage(&mut app, open(&path));
+        game.quick_deploy();
+        assert_eq!(game.hud().phase, Phase::Shop);
+        assert_eq!(game.read(|g| g.sim.items.len()), LAST + 1);
+        game.switch_shop_tab(1);
+        game.select_owned_item(LAST);
+        let refund = game.read(|g| g.sim.item_sell_value(LAST));
+        let before = game.hud().materials;
+        game.sell_item_at(LAST);
+        game.read(|g| {
+            assert_eq!(
+                g.sim.items[0].def,
+                ItemId::Disclaimer,
+                "sale removed slot 0"
+            );
+            assert_eq!(g.sim.items.len(), LAST);
+            assert_eq!(g.sim.items[LAST - 1].def, ItemId::Magnet);
+            assert_eq!(g.sim.player.materials, before + refund);
+        });
+        assert_eq!(game.items().len(), LAST);
+        assert_eq!(game.items().get(LAST - 1).unwrap().def, ItemId::Magnet);
+        assert_eq!(game.selected_item_index(), Some(LAST - 1));
+        assert_eq!(game.item_page(), 255);
+        game.update(|g| {
+            g.set_input_mode(InputMode::Gamepad);
+            assert_eq!(g.focus_index, SHOP_FOCUS_ITEM_BASE + 11);
+            assert!(g.dispatch_action(UiAction::Reroll));
+        });
+        assert_eq!(game.hud().debt_pct, 35, "melt must remove the selected T3");
+        assert_eq!(game.items().len(), LAST - 1);
+        game.save_progress();
+    }
+    let mut app = App::headless(710, 363);
+    let game = install_with_storage(&mut app, open(&path));
+    game.quick_deploy();
+    assert_eq!(game.hud().phase, Phase::Shop);
+    assert_eq!(game.items().len(), LAST - 1);
+    assert_eq!(game.hud().debt_pct, 35);
+    game.read(|g| assert!(g.sim.items.iter().all(|it| it.def == ItemId::Disclaimer)));
+    let _ = fs::remove_dir_all(path.parent().unwrap());
+}

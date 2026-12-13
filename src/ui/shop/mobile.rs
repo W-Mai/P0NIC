@@ -68,9 +68,7 @@ fn height(game: &GameHandle) -> i32 {
 }
 
 fn item(game: &GameHandle) -> Option<usize> {
-    game.selected_item_index()
-        .map(usize::from)
-        .filter(|&i| i < item_count(game))
+    game.selected_item_index().filter(|&i| i < item_count(game))
 }
 
 fn selected(game: &GameHandle) -> usize {
@@ -105,8 +103,8 @@ fn art_live(g: &Game) -> bool {
 fn art(g: &Game, slot: u8) -> Option<SlotEntryData> {
     let s = usize::from(slot);
     let (kind, tier) = if let Some(i) = g.selected_item_index {
-        let it = g.items.get(page_start(i.into()) + s)?;
-        (EntryKind::Item(it.def()), it.tier())
+        let it = g.items.get(page_start(i) + s)?;
+        (EntryKind::Item(it.def), it.tier)
     } else {
         let r = g.ring_slots[s];
         let kind = match r.kind {
@@ -242,8 +240,8 @@ fn accent(game: &GameHandle, s: usize) -> ColorToken {
 fn title(game: &GameHandle, s: usize) -> String {
     if item(game).is_some() {
         return gear_index(game, s)
-            .and_then(|i| game.items().get(i))
-            .map(|it| i18n::phrase(it.def().def().name).get().to_string())
+            .and_then(|i| game.items().get(i).copied())
+            .map(|it| i18n::phrase(it.def.def().name).get().to_string())
             .unwrap_or_default();
     }
     format!(

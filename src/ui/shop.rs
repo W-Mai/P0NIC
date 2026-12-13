@@ -343,9 +343,9 @@ fn active_inspect_target(game: &GameHandle) -> InspectTarget {
             return InspectTarget::Ring(usize::from(sel));
         }
         if let Some(idx) = game.selected_item_index()
-            && usize::from(idx) < item_count(game)
+            && idx < item_count(game)
         {
-            return InspectTarget::Item(usize::from(idx));
+            return InspectTarget::Item(idx);
         }
     }
     InspectTarget::Idle
@@ -846,7 +846,7 @@ fn execute_workbench(game: &GameHandle, wb: u8) {
 }
 
 fn item_count(game: &GameHandle) -> usize {
-    game.items().entries().count()
+    game.items().len()
 }
 
 fn item_page_count(game: &GameHandle, per_page: usize) -> usize {
@@ -856,40 +856,40 @@ fn item_page_count(game: &GameHandle, per_page: usize) -> usize {
 fn visible_item_index(game: &GameHandle, slot: usize, per_page: usize) -> Option<usize> {
     let count = item_count(game);
     let pages = count.div_ceil(per_page.max(1)).max(1);
-    let page = usize::from(game.item_page()).min(pages - 1);
+    let page = game.item_page().min(pages - 1);
     let idx = page * per_page + slot;
     (idx < count).then_some(idx)
 }
 
 fn item_header_at(game: &GameHandle, idx: usize) -> String {
     let _ = game.revision();
-    let Some(item) = game.items().get(idx) else {
+    let Some(item) = game.items().get(idx).copied() else {
         return String::new();
     };
-    let def = item.def().def();
-    let tag = i18n::phrase(item_transform_tag(item.def()).def().short).get();
+    let def = item.def.def();
+    let tag = i18n::phrase(item_transform_tag(item.def).def().short).get();
     format!(
         "{} T{} [{tag}]",
         i18n::phrase(def.name).get(),
-        item.tier().max(1)
+        item.tier.max(1)
     )
 }
 
 fn item_short_tag_at(game: &GameHandle, idx: usize) -> Phrase {
     let _ = game.revision();
-    let Some(item) = game.items().get(idx) else {
+    let Some(item) = game.items().get(idx).copied() else {
         return i18n::EMPTY_SLOT;
     };
-    i18n::phrase(item_transform_tag(item.def()).def().short)
+    i18n::phrase(item_transform_tag(item.def).def().short)
 }
 
 fn item_primary_stat_at(game: &GameHandle, idx: usize) -> (String, ColorToken) {
     let _ = game.revision();
-    let Some(item) = game.items().get(idx) else {
+    let Some(item) = game.items().get(idx).copied() else {
         return (String::new(), ColorToken::OnSurfaceVariant);
     };
-    let def = item.def().def();
-    if let Some((stat, val)) = item_mod(def, item.tier(), 0) {
+    let def = item.def.def();
+    if let Some((stat, val)) = item_mod(def, item.tier, 0) {
         let pct = if stat.meta().percent { "%" } else { "" };
         let color = if val > 0 {
             ColorToken::Success
@@ -912,11 +912,11 @@ fn item_primary_stat_at(game: &GameHandle, idx: usize) -> (String, ColorToken) {
 
 fn item_stats_line_at(game: &GameHandle, idx: usize) -> String {
     let _ = game.revision();
-    let Some(item) = game.items().get(idx) else {
+    let Some(item) = game.items().get(idx).copied() else {
         return String::new();
     };
-    let def = item.def().def();
-    let tier = item.tier();
+    let def = item.def.def();
+    let tier = item.tier;
     let mut parts = String::new();
     for n in 0..4 {
         let Some((stat, val)) = item_mod(def, tier, n) else {
@@ -980,7 +980,7 @@ fn item_melt_label_at(game: &GameHandle, idx: usize) -> String {
 
 fn item_tier_at(game: &GameHandle, idx: usize) -> u8 {
     let _ = game.revision();
-    game.items().get(idx).map(|i| i.tier()).unwrap_or(1)
+    game.items().get(idx).map(|i| i.tier).unwrap_or(1)
 }
 
 #[compose]
@@ -1755,7 +1755,7 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${
                             let pages = item_page_count(&game, ITEMS_PER_PAGE_WIDE);
-                            let p = usize::from(game.item_page()).min(pages - 1) + 1;
+                            let p = game.item_page().min(pages - 1) + 1;
                             format!("{p} / {pages}")
                         },
                         capacity: 12
@@ -1874,7 +1874,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                 border_width: ${
                     if shop_hover().get() == Some(focus_slot)
                         || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                        || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                        || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some_and(|i| game.selected_item_index() == Some(i))
                     {
                         2
                     } else {
@@ -1883,7 +1883,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                 },
                 border_color: ${
                     if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
-                        if game.selected_item_index() == Some(i as u8) {
+                        if game.selected_item_index() == Some(i) {
                             theme::COIN
                         } else if shop_hover().get() == Some(focus_slot)
                             || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
@@ -1909,7 +1909,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     height: Dimension::px(3),
                     bg_color: ${
                         if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
-                            if game.selected_item_index() == Some(i as u8) {
+                            if game.selected_item_index() == Some(i) {
                                 theme::COIN
                             } else {
                                 theme::tier(item_tier_at(&game, i))
@@ -1930,7 +1930,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     visible: ${
                         shop_hover().get() == Some(focus_slot)
                             || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                            || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                            || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some_and(|i| game.selected_item_index() == Some(i))
                     }
                 ) [
                     Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
@@ -1983,7 +1983,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                                 if let Some(i) = visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE) {
                                     game.items()
                                         .get(i)
-                                        .map(|it| i18n::phrase(it.def().def().name))
+                                        .map(|it| i18n::phrase(it.def.def().name))
                                         .unwrap_or(i18n::EMPTY_SLOT)
                                 } else {
                                     i18n::EMPTY_SLOT
@@ -2002,7 +2002,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                         View (
                             visible: ${
                                 !visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                                    .is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                                    .is_some_and(|i| game.selected_item_index() == Some(i))
                             },
                             width: Dimension::FULL,
                             height: Dimension::FULL,
@@ -2032,7 +2032,7 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                         Row (
                             visible: ${
                                 visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
-                                    .is_some_and(|i| game.selected_item_index() == Some(i as u8))
+                                    .is_some_and(|i| game.selected_item_index() == Some(i))
                             },
                             width: Dimension::FULL,
                             height: Dimension::FULL,
@@ -3546,12 +3546,16 @@ fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
     }
 }
 
+pub(crate) fn compact() -> bool {
+    is_compact(Fixed::from_int(
+        crate::ui::safe_area::current().content_width(),
+    ))
+}
+
 /// Compact shops have no spare margin above their tabs.
 /// Reserve the contract row for that notification, then return to the receipt.
 fn compact_toast(game: &GameHandle) -> bool {
-    is_compact(Fixed::from_int(
-        crate::ui::safe_area::current().content_width(),
-    )) && crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms())
+    compact() && crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms())
 }
 
 fn show_compact_message(game: &GameHandle) -> bool {

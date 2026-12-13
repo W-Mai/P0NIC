@@ -731,7 +731,7 @@ fn collected(game: model!(Game)) -> Entity {
                         text_color: theme::COIN,
                         text: ${
                             let pages = results_item_pages(&game);
-                            let page = usize::from(game.item_page()).min(pages - 1) + 1;
+                            let page = game.item_page().min(pages - 1) + 1;
                             format!("{page}/{pages}")
                         },
                         capacity: 12
@@ -984,7 +984,7 @@ fn results_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
             usize::from(page) * COMPACT_ITEM_CELLS
         } else {
             let pages = game.sim.items.len().div_ceil(ITEM_SLOTS).max(1);
-            usize::from(game.item_page).min(pages - 1) * ITEM_SLOTS
+            game.item_page.min(pages - 1) * ITEM_SLOTS
         };
         let idx = start + (slot - WEAPON_SLOTS);
         let item = game.sim.items.get(idx)?;

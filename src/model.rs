@@ -3,13 +3,14 @@
 //! changes. The simulation is a non-observed field driven only inside `tick`.
 
 use mirui::core::i18n::Locale;
-use mirui::core::model::{ModelHandle, ModelList};
+use mirui::core::model::ModelHandle;
 use mirui::core::reactive::Signal;
 use mirui::core::time::clock_now_ns;
 use mirui::input::event::input::PhysicalKey;
 use mirui::prelude::*;
 use mirui::types::Fixed64;
 use mirui_sprite_stack::StackStage;
+use std::rc::Rc;
 
 use crate::audio::CueId;
 use crate::data::{
@@ -29,7 +30,6 @@ use crate::view::arena::camera::Threat;
 /// Seed a run falls back to when the caller pins none. A pinned seed replays
 /// exactly; an unpinned run takes a fresh one (see `Game::next_seed`).
 pub const DEFAULT_RUN_SEED: u64 = 0x504F_5441_544F_4252;
-const MAX_ITEMS: usize = 64;
 
 /// Cards per row in the character-select grid. The arrow keys move by one row
 /// at a time, so the model and the screen share this.
@@ -551,18 +551,8 @@ impl Default for WeaponView {
     }
 }
 
-/// Item mirror. A `#[model]` so it can live in the owned `ModelList`.
-#[model]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ItemView {
-    #[observe]
-    pub def: ItemId,
-    #[observe]
-    pub tier: u8,
-}
-
-#[model]
-impl ItemView {}
+/// Read-only inventory entries retain the same identity and tier as in the simulation.
+pub type ItemView = crate::sim::ItemInst;
 
 /// Signature accent colour for each 3-piece Transformation (assembly FX + cinema plate).
 pub fn transform_color(tag: TransformTag) -> Color {
@@ -776,10 +766,10 @@ pub struct Game {
     pub ring_swap_armed: bool,
     /// Selected owned item index (`0..items.len()`) for safe inspection / sell / melt.
     #[observe]
-    pub selected_item_index: Option<u8>,
+    pub selected_item_index: Option<usize>,
     /// Current page (`0..`) of owned items shown in the Shop inventory strip.
     #[observe]
-    pub item_page: u8,
+    pub item_page: usize,
     #[observe]
     pub results_tab: ResultsTab,
     /// Remembered Tab 0 (`Market`) focus index so `Market -> Loadout -> Market` restores your exact spot.
@@ -789,7 +779,10 @@ pub struct Game {
     pub toasts: [ToastEntry; 3],
     /// Per-reaction throttle timestamps (`ms`) so repeated puddle hits never spam toasts.
     reaction_toast_ms: [u64; 5],
-    pub items: model!(owned ModelList<ItemView>),
+    /// One immutable slice per inventory change. Keeping thousands of
+    /// individual reactive child models active penalizes every arena tick.
+    #[observe]
+    pub items: Rc<[ItemView]>,
     #[observe]
     pub stats: [i32; STAT_COUNT],
     #[observe]
@@ -856,7 +849,6 @@ impl Game {
         self.tainted_unlock_ms = 0;
         self.tainted_unlock_char = None;
         self.route_picker = None;
-        self.items.clear();
         self.selected_ring_slot = None;
         self.ring_swap_armed = false;
         self.selected_item_index = None;
@@ -888,7 +880,6 @@ impl Game {
             self.fx
                 .rig
                 .restore(self.sim.in_third_person, self.sim.cam_yaw_rad);
-            self.sync_items();
             self.selected_fork = self.sim.route_fork.selected;
             if self.sim.boss_uid.is_some()
                 || self
@@ -1059,7 +1050,7 @@ impl Game {
             results_tab: ResultsTab::Report,
             toasts: [ToastEntry::default(); 3],
             reaction_toast_ms: [0; 5],
-            items: ModelList::bounded(MAX_ITEMS).into(),
+            items: Rc::default(),
             stats: sim.stats.values,
             reroll_cost: sim.reroll_cost(),
             summary: None,
@@ -1223,7 +1214,6 @@ impl Game {
             let mut trig_phase: Option<(EnemyId, u8)> = None;
             let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
             let mut audit = None;
-            let mut items_dirty = false;
             let mut player_hit = false;
             let mut shield_broke = false;
             let mut merged_this_tick = false;
@@ -1315,7 +1305,6 @@ impl Game {
                                 }
                             }
                             SimEvent::CrateOpened { item, tier } => {
-                                items_dirty = true;
                                 if pending_toast_n < pending_toasts.len() {
                                     pending_toasts[pending_toast_n] =
                                         ToastKind::ItemGained { item, tier };
@@ -1402,7 +1391,6 @@ impl Game {
                                 let payout = if converted_materials > 0 {
                                     AuditReward::Materials(converted_materials)
                                 } else {
-                                    items_dirty = true;
                                     AuditReward::Item(reward)
                                 };
                                 audit = Some((x, y, payout));
@@ -1422,9 +1410,6 @@ impl Game {
                                 self.clean_arch_banner_ms = self.clock_ms.max(1);
                                 self.clean_arch_reward_item = reward_item;
                                 self.clean_arch_debt_cut = debt_refactored;
-                                if reward_item.is_some() {
-                                    items_dirty = true;
-                                }
                             }
                             SimEvent::ShopRobbed { .. } => {
                                 self.shop_robbed_banner_ms = self.clock_ms.max(1);
@@ -1439,7 +1424,6 @@ impl Game {
                 }
             } else if self.autoplay == Autoplay::All {
                 crate::sim::bot_menu(&mut self.sim);
-                self.sync_items();
             }
             // Left alone, the camera turns toward wherever the fight is.
             if !self.has_camera_cine() {
@@ -1461,9 +1445,6 @@ impl Game {
                     regular_cues[regular_n] = Some(cue);
                     regular_n += 1;
                 }
-            }
-            if items_dirty {
-                self.sync_items();
             }
             for tk in pending_toasts.into_iter().take(pending_toast_n) {
                 self.push_toast(tk);
@@ -2256,9 +2237,9 @@ impl Game {
         let per_page = ITEMS_PER_PAGE_WIDE;
         let cols = ITEMS_GRID_COLS as u8;
         let page_count = self.sim.items.len().div_ceil(per_page).max(1);
-        let visible_items_on_page = |page_u8: u8, count: usize| -> u8 {
+        let visible_items_on_page = |current: usize, count: usize| -> u8 {
             let pages = count.div_ceil(per_page).max(1);
-            let page = usize::from(page_u8).min(pages - 1);
+            let page = current.min(pages - 1);
             count.saturating_sub(page * per_page).min(per_page) as u8
         };
 
@@ -2349,7 +2330,7 @@ impl Game {
                                 let max_slot = vis.saturating_sub(1);
                                 if slot < max_slot {
                                     prev + 1
-                                } else if usize::from(self.item_page) + 1 < page_count {
+                                } else if self.item_page + 1 < page_count {
                                     self.item_page += 1;
                                     self.revision = self.revision.wrapping_add(1);
                                     SHOP_FOCUS_ITEM_BASE
@@ -2416,12 +2397,12 @@ impl Game {
                 } else if tab == 1
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8).contains(&next)
                 {
-                    let page = usize::from(self.item_page);
+                    let page = self.item_page;
                     let idx = page * per_page + usize::from(next - SHOP_FOCUS_ITEM_BASE);
                     if idx < self.sim.items.len() {
                         self.selected_ring_slot = None;
                         self.ring_swap_armed = false;
-                        self.selected_item_index = Some(idx as u8);
+                        self.selected_item_index = Some(idx);
                     }
                 } else {
                     self.selected_ring_slot = None;
@@ -2465,7 +2446,7 @@ impl Game {
                         }
                     }
                     20..=31 if tab == 1 => {
-                        let page = usize::from(self.item_page);
+                        let page = self.item_page;
                         let idx =
                             page * per_page + usize::from(self.focus_index - SHOP_FOCUS_ITEM_BASE);
                         self.select_owned_item(idx);
@@ -2492,15 +2473,6 @@ impl Game {
                         .contains(&self.focus_index)
                     {
                         self.melt_selected_item();
-                        if self.sim.items.is_empty() {
-                            self.focus_index = RING_FOCUS_BASE;
-                            self.selected_ring_slot = Some(0);
-                        } else {
-                            let vis = visible_items_on_page(self.item_page, self.sim.items.len());
-                            let slot = (self.focus_index - SHOP_FOCUS_ITEM_BASE)
-                                .min(vis.saturating_sub(1));
-                            self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
-                        }
                     }
                 } else {
                     self.smart_reroll();
@@ -2521,15 +2493,6 @@ impl Game {
                         .contains(&self.focus_index)
                 {
                     self.sell_selected_item();
-                    if self.sim.items.is_empty() {
-                        self.focus_index = RING_FOCUS_BASE;
-                        self.selected_ring_slot = Some(0);
-                    } else {
-                        let vis = visible_items_on_page(self.item_page, self.sim.items.len());
-                        let slot =
-                            (self.focus_index - SHOP_FOCUS_ITEM_BASE).min(vis.saturating_sub(1));
-                        self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
-                    }
                 }
                 true
             }
@@ -2543,15 +2506,7 @@ impl Game {
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
                         .contains(&self.focus_index)
                 {
-                    self.step_item_page(-1, per_page);
-                    let vis = visible_items_on_page(self.item_page, self.sim.items.len());
-                    if vis > 0 {
-                        let slot = (self.focus_index - SHOP_FOCUS_ITEM_BASE).min(vis - 1);
-                        self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
-                        self.selected_item_index = Some(
-                            (usize::from(self.item_page) * per_page + usize::from(slot)) as u8,
-                        );
-                    }
+                    self.page_loadout(-1);
                 } else {
                     self.toggle_shop_tab_action();
                 }
@@ -2567,15 +2522,7 @@ impl Game {
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
                         .contains(&self.focus_index)
                 {
-                    self.step_item_page(1, per_page);
-                    let vis = visible_items_on_page(self.item_page, self.sim.items.len());
-                    if vis > 0 {
-                        let slot = (self.focus_index - SHOP_FOCUS_ITEM_BASE).min(vis - 1);
-                        self.focus_index = SHOP_FOCUS_ITEM_BASE + slot;
-                        self.selected_item_index = Some(
-                            (usize::from(self.item_page) * per_page + usize::from(slot)) as u8,
-                        );
-                    }
+                    self.page_loadout(1);
                 } else {
                     self.toggle_shop_tab_action();
                 }
@@ -2583,7 +2530,7 @@ impl Game {
             }
             UiAction::PagePrev => {
                 if tab == 1 && has_items {
-                    self.step_item_page(-1, per_page);
+                    self.page_loadout(-1);
                 } else if tab == 1 {
                     self.switch_shop_tab(0);
                 }
@@ -2591,7 +2538,7 @@ impl Game {
             }
             UiAction::PageNext => {
                 if tab == 1 && has_items {
-                    self.step_item_page(1, per_page);
+                    self.page_loadout(1);
                 } else if tab == 0 {
                     self.switch_shop_tab(1);
                 }
@@ -2944,7 +2891,6 @@ impl Game {
             self.selected_ring_slot = None;
             self.ring_swap_armed = false;
             self.selected_item_index = None;
-            self.sync_items();
             self.refresh();
         }
     }
@@ -2955,7 +2901,6 @@ impl Game {
             self.ring_swap_armed = false;
             self.selected_item_index = None;
             self.cues.push(crate::audio::SHOP_BUY);
-            self.sync_items();
             self.refresh();
         }
     }
@@ -3005,7 +2950,6 @@ impl Game {
         if self.sim.refactor_merge_three() {
             self.selected_item_index = None;
             self.cues.push(crate::audio::LEVEL_UP);
-            self.sync_items();
             self.clamp_item_selection();
             if let Some(inst) = self.sim.items.last().copied() {
                 self.push_toast(ToastKind::ItemGained {
@@ -3020,7 +2964,6 @@ impl Game {
     pub fn refactor_item_for_debt(&mut self, index: usize) {
         if self.sim.refactor_item_for_debt(index) {
             self.cues.push(crate::audio::SHOP_SELL);
-            self.sync_items();
             self.clamp_item_selection();
             self.refresh();
         }
@@ -3029,7 +2972,6 @@ impl Game {
     pub fn buy_clearance_box(&mut self) {
         if self.sim.buy_clearance_box().is_some() {
             self.cues.push(crate::audio::SHOP_BUY);
-            self.sync_items();
             // Immediately announce the newly rolled item via toast + pre-select in Loadout!
             if let Some(inst) = self.sim.items.last().copied() {
                 let last = self.sim.items.len() - 1;
@@ -3039,8 +2981,8 @@ impl Game {
                 });
                 self.selected_ring_slot = None;
                 self.ring_swap_armed = false;
-                self.selected_item_index = Some(last as u8);
-                self.item_page = (last / crate::ui::shop::ITEMS_PER_PAGE_WIDE) as u8;
+                self.selected_item_index = Some(last);
+                self.item_page = last / crate::ui::shop::ITEMS_PER_PAGE_WIDE;
             }
             self.refresh();
         }
@@ -3179,7 +3121,7 @@ impl Game {
         if index >= self.sim.items.len() {
             return;
         }
-        self.selected_item_index = Some(index as u8);
+        self.focus_owned_item(index);
         self.sell_selected_item();
         if index >= self.sim.items.len() {
             crate::ui::shop::clear_shop_hover();
@@ -3191,7 +3133,7 @@ impl Game {
         if index >= self.sim.items.len() {
             return;
         }
-        self.selected_item_index = Some(index as u8);
+        self.focus_owned_item(index);
         self.melt_selected_item();
         if index >= self.sim.items.len() {
             crate::ui::shop::clear_shop_hover();
@@ -3237,17 +3179,66 @@ impl Game {
         if index >= self.sim.items.len() {
             return;
         }
-        self.selected_ring_slot = None;
-        self.ring_swap_armed = false;
-        self.selected_item_index = Some(index as u8);
+        self.focus_owned_item(index);
         self.cues.push(crate::audio::UI_MOVE);
     }
 
-    /// Step the owned-items page in the Shop (`per_page` items per page).
+    // The focus ID identifies a tile on the twelve-slot desktop grid. The
+    // compact board shows one half of that grid at a time. Keep the complete
+    // inventory index for operations and derive both views from it.
+    #[model(local)]
+    fn focus_owned_item(&mut self, index: usize) {
+        use crate::ui::shop::{ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_ITEM_BASE};
+        self.selected_ring_slot = None;
+        self.ring_swap_armed = false;
+        self.selected_item_index = Some(index);
+        self.item_page = index / ITEMS_PER_PAGE_WIDE;
+        self.focus_index = SHOP_FOCUS_ITEM_BASE + (index % ITEMS_PER_PAGE_WIDE) as u8;
+    }
+
+    /// Keep the same tile under the cursor on a page turn. The last
+    /// (possibly short) page clamps the cursor to its last actual item.
+    #[model(local)]
+    fn page_loadout(&mut self, delta: i8) {
+        use crate::ui::shop::{ITEMS_PER_PAGE_COMPACT, ITEMS_PER_PAGE_WIDE};
+        let count = self.sim.items.len();
+        if count == 0 {
+            return;
+        }
+        let per = if crate::ui::shop::compact() {
+            ITEMS_PER_PAGE_COMPACT
+        } else {
+            ITEMS_PER_PAGE_WIDE
+        };
+        let old = self
+            .selected_item_index
+            .unwrap_or(self.item_page * ITEMS_PER_PAGE_WIDE);
+        let next = (old / per)
+            .saturating_add_signed(isize::from(delta))
+            .min((count - 1) / per);
+        let index = (next * per + old % per).min(count - 1);
+        if Some(index) != self.selected_item_index {
+            crate::ui::shop::clear_shop_hover();
+            self.select_owned_item(index);
+            self.revision = self.revision.wrapping_add(1);
+        }
+    }
+
+    /// Step the inventory page on the desktop Shop or Results screen.
     pub fn step_item_page(&mut self, delta: i8, per_page: usize) {
         let count = self.sim.items.len();
-        let pages = count.div_ceil(per_page.max(1)).max(1) as i32;
-        let next = (i32::from(self.item_page) + i32::from(delta)).clamp(0, pages - 1) as u8;
+        if self.screen == Screen::Arena
+            && self.sim.phase == Phase::Shop
+            && self.selected_item_index.is_some()
+        {
+            self.page_loadout(delta);
+            return;
+        }
+        let last = count.saturating_sub(1) / per_page.max(1);
+        let next = self
+            .item_page
+            .saturating_add_signed(isize::from(delta))
+            .min(last);
         if next != self.item_page {
             self.item_page = next;
             self.revision = self.revision.wrapping_add(1);
@@ -3260,10 +3251,8 @@ impl Game {
         let Some(idx) = self.selected_item_index else {
             return;
         };
-        let i = usize::from(idx);
-        if self.sim.sell_item(i) {
+        if self.sim.sell_item(idx) {
             self.cues.push(crate::audio::SHOP_SELL);
-            self.sync_items();
             self.clamp_item_selection();
             self.refresh();
         }
@@ -3274,10 +3263,8 @@ impl Game {
         let Some(idx) = self.selected_item_index else {
             return;
         };
-        let i = usize::from(idx);
-        if self.sim.debt.pct > 0 && self.sim.refactor_item_for_debt(i) {
+        if self.sim.debt.pct > 0 && self.sim.refactor_item_for_debt(idx) {
             self.cues.push(crate::audio::SHOP_SELL);
-            self.sync_items();
             self.clamp_item_selection();
             self.refresh();
         }
@@ -3286,16 +3273,17 @@ impl Game {
     fn clamp_item_selection(&mut self) {
         let count = self.sim.items.len();
         if count == 0 {
-            self.selected_item_index = None;
+            if self.selected_item_index.take().is_some() {
+                self.focus_index = crate::ui::circuit::RING_FOCUS_BASE;
+                self.selected_ring_slot = Some(0);
+            }
             self.item_page = 0;
-        } else if let Some(idx) = self.selected_item_index
-            && usize::from(idx) >= count
-        {
-            self.selected_item_index = Some((count - 1) as u8);
-        }
-        let max_page = count.saturating_sub(1) / crate::ui::shop::ITEMS_PER_PAGE_WIDE;
-        if usize::from(self.item_page) > max_page {
-            self.item_page = max_page as u8;
+        } else if let Some(index) = self.selected_item_index {
+            self.focus_owned_item(index.min(count - 1));
+        } else {
+            self.item_page = self
+                .item_page
+                .min((count - 1) / crate::ui::shop::ITEMS_PER_PAGE_WIDE);
         }
     }
 
@@ -3441,7 +3429,6 @@ impl Game {
         };
         if ok {
             self.cues.push(crate::audio::SHOP_BUY);
-            self.sync_items();
             self.check_run_end();
             self.refresh();
         }
@@ -3471,7 +3458,6 @@ impl Game {
         };
         if ok {
             self.cues.push(crate::audio::SHOP_BUY);
-            self.sync_items();
             self.check_run_end();
             self.refresh();
         }
@@ -3490,7 +3476,6 @@ impl Game {
         };
         if ok {
             self.cues.push(crate::audio::SHOP_BUY);
-            self.sync_items();
             self.check_run_end();
             self.refresh();
         }
@@ -3518,7 +3503,6 @@ impl Game {
         }
         if self.sim.trigger_active_artifact() {
             self.cues.push(crate::audio::SHOP_BUY);
-            self.sync_items();
             self.refresh();
         }
     }
@@ -3592,7 +3576,7 @@ impl Game {
 
     pub fn sell_item(&mut self, index: usize) {
         if self.sim.sell_item(index) {
-            self.sync_items();
+            self.clamp_item_selection();
             self.refresh();
         }
     }
@@ -4796,18 +4780,9 @@ impl Game {
         self.selected_fork = self.sim.route_fork.selected;
         self.stats = self.sim.stats.values;
         self.reroll_cost = self.sim.reroll_cost();
-        if self.items.entries().count() != self.sim.items.len() {
-            self.sync_items();
-        }
-    }
-
-    fn sync_items(&mut self) {
-        self.items.clear();
-        for inst in &self.sim.items {
-            let _ = self.items.try_push(ItemView {
-                def: inst.def,
-                tier: inst.tier,
-            });
+        // A capped loadout can replace an item without changing the length.
+        if self.items.as_ref() != self.sim.items.as_slice() {
+            self.items = Rc::from(self.sim.items.as_slice());
         }
     }
 }
