@@ -691,3 +691,164 @@ fn full_storage_keeps_the_game_paused_until_a_real_checkpoint_succeeds() {
     assert_eq!(game.read(|g| g.sim.kills), 7);
     fs::remove_dir_all(path.parent().unwrap()).ok();
 }
+
+#[test]
+fn replacing_a_checkpoint_requires_explicit_confirmation_with_each_input_mode() {
+    use mirui::input::event::input::PhysicalKey;
+    use p0nic::input::{InputMode, NavDir, UiAction};
+    use p0nic::model::RunChange;
+
+    let _clock = mock::install();
+    let path = temp_save("confirm");
+    let mut app = App::headless(640, 294);
+    let game = install_with_storage(&mut app, open(&path));
+    game.set_run_seed(8080);
+    game.start_run();
+    game.update(|g| g.sim.kills = 41);
+    game.toggle_pause();
+    game.save_to_title();
+    let saved = fs::read(&path).unwrap();
+
+    // Keyboard shortcut, default selection and a title shortcut while modal.
+    game.update(|g| {
+        assert!(g.on_key(PhysicalKey::KeyD, true, false));
+        assert_eq!(g.pending_run_change, Some(RunChange::Daily));
+        assert!(g.on_key(PhysicalKey::KeyD, true, false));
+        assert!(g.on_key(PhysicalKey::KeyS, true, false));
+        assert!(!g.discard_selected);
+        assert!(g.on_key(PhysicalKey::Enter, true, false));
+        assert_eq!(g.pending_run_change, None);
+        assert_eq!(g.screen, Screen::Title);
+    });
+    // Browsing a different loadout does not arm a destructive Enter.
+    game.confirm();
+    game.confirm();
+    game.confirm();
+    assert_eq!(game.pending_run_change(), Some(RunChange::New));
+    game.update(|g| {
+        assert!(g.dispatch_action(UiAction::PrimaryConfirm));
+        assert_eq!(g.screen, Screen::WeaponSelect);
+        assert_eq!(g.pending_run_change, None);
+    });
+    game.back();
+    game.back();
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    game.quick_deploy();
+    assert_eq!(game.read(|g| g.sim.kills), 41);
+
+    game.set_input_mode(InputMode::Gamepad);
+    game.update(|g| {
+        g.focus_index = 2;
+        for action in [
+            UiAction::Nav(NavDir::Right),
+            UiAction::Confirm,
+            UiAction::Nav(NavDir::Right),
+        ] {
+            assert!(g.dispatch_action(action));
+        }
+        assert!(g.discard_selected);
+        assert_eq!(g.pending_run_change, Some(RunChange::Abandon));
+        assert!(g.dispatch_action(UiAction::Back));
+        assert!(g.paused);
+        assert!(g.can_resume);
+        assert!(!g.discard_selected);
+    });
+    game.save_to_title();
+    game.set_input_mode(InputMode::Touch);
+    game.request_run_change(RunChange::Daily);
+    game.resolve_run_change(true);
+    assert_eq!(game.screen(), Screen::Arena);
+    assert!(game.read(|g| g.sim.daily_run));
+    game.toggle_pause();
+    game.request_run_change(RunChange::Abandon);
+    game.resolve_run_change(true);
+    assert_eq!(game.screen(), Screen::Results);
+    assert!(!game.can_resume());
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn touch_prompt_blocks_the_title_until_a_choice_is_tapped() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
+    use mirui::surface::framebuf::FramebufSurface;
+    use mirui::types::PhysicalRect;
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::input::InputMode;
+    use p0nic::model::RunChange;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("tap");
+    let mut app = App::new(FramebufSurface::with_scale(
+        548,
+        278,
+        Fixed::ONE,
+        |_: &[u8], _: PhysicalRect| {},
+    ));
+    let game = install_with_storage(&mut app, open(&path));
+    app.add_system(sim_input_system::system());
+    game.set_lang(Lang::En);
+    game.set_input_mode(InputMode::Touch);
+    game.start_run();
+    game.toggle_pause();
+    game.save_to_title();
+
+    let mut tap = |prefix: &str| {
+        for _ in 0..3 {
+            mock::advance_ms(100);
+            app.tick();
+            app.render().unwrap();
+        }
+        let r = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find_map(|(e, t)| {
+                let r = app.world.get::<ComputedRect>(e)?.0;
+                (r.w > Fixed::ZERO
+                    && r.h > Fixed::ZERO
+                    && r.y >= Fixed::ZERO
+                    && r.y + r.h <= Fixed::from_int(278)
+                    && t.resolve(None).starts_with(prefix))
+                .then_some(r)
+            })
+            .unwrap_or_else(|| panic!("missing {prefix}"));
+        let x = r.x + r.w / 4;
+        let y = r.y + r.h / 2;
+        let kind = PointerKind::Touch;
+        for event in [
+            InputEvent::PointerDown { kind, id: 0, x, y },
+            InputEvent::PointerUp { kind, id: 0, x, y },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            mock::advance_ms(16);
+            app.tick();
+            app.render().unwrap();
+        }
+        for _ in 0..2 {
+            mock::advance_ms(16);
+            app.tick();
+            app.render().unwrap();
+        }
+    };
+
+    tap("Settings");
+    assert!(p0nic::ui::settings::settings_ui().get().open);
+    tap("Continue ·");
+    assert_eq!(game.screen(), Screen::Title);
+    assert!(p0nic::ui::settings::settings_ui().get().open);
+    game.update(|g| assert!(g.dispatch_action(p0nic::input::UiAction::Back)));
+    tap("Daily Tower");
+    assert_eq!(game.pending_run_change(), Some(RunChange::Daily));
+    tap("Continue ·");
+    assert_eq!(game.screen(), Screen::Title);
+    assert_eq!(game.pending_run_change(), Some(RunChange::Daily));
+    tap("Cancel");
+    assert_eq!(game.pending_run_change(), None);
+    tap("Continue ·");
+    assert_eq!(game.screen(), Screen::Arena);
+    assert!(game.paused());
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}

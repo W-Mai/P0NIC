@@ -4,9 +4,8 @@
 
 use mirui::core::i18n::Phrase;
 use mirui::prelude::*;
-use mirui::ui::IgnoreHitTest;
-use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
+use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::i18n::{self, Lang};
@@ -107,7 +106,7 @@ pub fn pause(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) {
+        ) [HitTarget] {
             pause_content (game.clone())
         }
     }
@@ -251,7 +250,7 @@ fn pause_content(game: model!(Game)) -> Entity {
                         ) [
                             Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                             InteractionFeedback,
-                        ] on Tap { game.abandon(); } {
+                        ] on Tap { game.request_run_change(crate::model::RunChange::Abandon); } {
                             View (
                                 position: Position::Absolute,
                                 top: 0,

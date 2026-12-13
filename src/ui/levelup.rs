@@ -8,7 +8,7 @@
 
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
-use mirui::ui::{IgnoreHitTest, InteractionFeedback};
+use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{ItemId, Stat};
 use crate::i18n;
@@ -123,7 +123,7 @@ pub fn levelup(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) {
+        ) [HitTarget] {
             levelup_content (game.clone())
         }
     }

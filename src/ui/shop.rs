@@ -20,7 +20,7 @@ use mirui::core::model::ModelHandle;
 use mirui::input::event::PointerCursor;
 use mirui::prelude::*;
 use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
-use mirui::ui::{ComputedRect, IgnoreHitTest, InteractionFeedback};
+use mirui::ui::{ComputedRect, HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{MiddlewareScope, TransformTag, item_transform_tag};
 use crate::i18n::{self, Lang};
@@ -1128,7 +1128,7 @@ pub fn shop(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) {
+        ) [HitTarget] {
             shop_content (game.clone())
         }
     }

@@ -14,6 +14,7 @@ pub mod minimap;
 pub mod pause;
 pub mod records;
 pub mod results;
+mod run_change;
 pub(crate) mod safe_area;
 pub mod settings;
 pub mod shop;
@@ -34,6 +35,7 @@ use crate::ui::cine::cine;
 use crate::ui::codex::codex;
 use crate::ui::records::records;
 use crate::ui::results::results;
+use crate::ui::run_change::prompt;
 use crate::ui::settings::settings;
 use crate::ui::splash::splash;
 use crate::ui::title::title;
@@ -63,6 +65,7 @@ pub fn root(game: model!(Game)) -> Entity {
             records (game.clone())
             settings (game.clone())
             achievement_banner (game.clone())
+            prompt (game.clone())
         }
     }
 }

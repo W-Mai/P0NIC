@@ -31,8 +31,9 @@ use crate::materials;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::model::TITLE_FOCUS_QUIT;
 use crate::model::{
-    Game, Screen, TITLE_FOCUS_ACH, TITLE_FOCUS_CODEX, TITLE_FOCUS_DAILY, TITLE_FOCUS_MODE,
-    TITLE_FOCUS_QUICK, TITLE_FOCUS_RECORDS, TITLE_FOCUS_SETTINGS, TITLE_FOCUS_START, logo_lift_at,
+    Game, GameHandle, Screen, TITLE_FOCUS_ACH, TITLE_FOCUS_CODEX, TITLE_FOCUS_DAILY,
+    TITLE_FOCUS_MODE, TITLE_FOCUS_QUICK, TITLE_FOCUS_RECORDS, TITLE_FOCUS_SETTINGS,
+    TITLE_FOCUS_START, logo_lift_at,
 };
 use crate::sim::RunMode;
 use crate::theme;
@@ -45,6 +46,12 @@ use crate::ui::widgets::{
     CAPTION, LABEL, PROMPT_CONFIRM, is_compact, line_box, prompt_cap_on_primary,
 };
 use crate::view::menu::{menu_stage, slot_banter, stage_bubble};
+
+// Reading the save directly doesn't subscribe the menu to the first run.
+// Refresh both button skins and layout when returning from a run or results.
+fn returning_player(game: &GameHandle) -> bool {
+    game.screen() == Screen::Title && (game.can_resume() || game.read(Game::has_quick_deploy))
+}
 
 fn saved_stage(run: crate::save::run::Preview, lang: Lang) -> String {
     let n = run.reached;
@@ -167,6 +174,7 @@ const BUBBLE_TEXT: StylePreset<Text> = style! {
 };
 
 const CODEX_ENTRY: Phrase = Phrase::new("Codex", "图鉴");
+const AWARDS_ENTRY: Phrase = Phrase::new("Awards", "成就");
 const ACHIEVEMENTS_ENTRY: Phrase = Phrase::new("Achievements", "成就");
 const SETTINGS_ENTRY: Phrase = Phrase::new("Settings", "设置");
 const RECORDS_ENTRY: Phrase = i18n::RECORDS;
@@ -196,7 +204,7 @@ pub fn sync_title_hover(
         return;
     }
     let overlay_open = meta_ui().get().open || settings_ui().get().open;
-    if overlay_open || game.screen() != Screen::Title {
+    if overlay_open || game.pending_run_change().is_some() || game.screen() != Screen::Title {
         return;
     }
     let pos = [cursor.x, cursor.y];
@@ -524,6 +532,7 @@ pub fn title(game: model!(Game)) -> Entity {
 
 #[compose]
 fn title_controls(game: model!(Game)) -> Entity {
+    let daily_color = ColorToken::Tertiary;
     ui! {
         View (
             position: Position::Absolute,
@@ -654,7 +663,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                 }
                 mode_selector_compact (game.clone())
                 View (
-                    visible: ${ game.read(|g| g.has_quick_deploy()) },
+                    visible: ${ returning_player(&game) },
                     height: Dimension::px(28),
                     padding: (Dimension::px(10), Dimension::px(0)),
                     align: AlignItems::Center,
@@ -680,7 +689,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnPrimary,
                         text: ${
-                            let _ = game.can_resume();
+                            let _ = (game.screen(), game.can_resume());
                             let lang = game.lang();
                             game.read(|g| match g.checkpoints.preview {
                                 Some(run) => format!("{} · {} · Lv.{}", i18n::CONTINUE_RUN.get(), saved_stage(run, lang), run.level),
@@ -700,7 +709,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                     InteractionFeedback,
                 ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
                     View (
-                        visible: ${ !game.read(|g| g.has_quick_deploy()) },
+                        visible: ${ !returning_player(&game) },
                         position: Position::Absolute,
                         top: 0,
                         left: 0,
@@ -726,14 +735,14 @@ fn title_controls(game: model!(Game)) -> Entity {
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
-                            if game.read(|g| g.has_quick_deploy()) {
+                            if returning_player(&game) {
                                 ColorToken::OnSurface
                             } else {
                                 ColorToken::OnPrimary
                             }
                         },
                         text: ${
-                            if game.read(|g| g.has_quick_deploy()) {
+                            if returning_player(&game) {
                                 i18n::NEW_LOADOUT
                             } else {
                                 i18n::START_GAME
@@ -744,11 +753,30 @@ fn title_controls(game: model!(Game)) -> Entity {
                 Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
                     compact_util_btn (game.clone(), RECORDS_ENTRY, 0)
                     compact_util_btn (game.clone(), CODEX_ENTRY, 1)
-                    compact_util_btn (game.clone(), ACHIEVEMENTS_ENTRY, 2)
+                    compact_util_btn (game.clone(), AWARDS_ENTRY, 2)
                     compact_util_btn (game.clone(), SETTINGS_ENTRY, 3)
                 }
-                Row (width: Dimension::FULL, justify: JustifyContent::FlexStart) {
+                Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
                     language_switch (game.clone())
+                    View (
+                        grow: 1,
+                        height: Dimension::px(30),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        TitleMenuItem { slot: TITLE_FOCUS_DAILY },
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+                        InteractionFeedback,
+                    ] on Tap { game.request_run_change(crate::model::RunChange::Daily); } {
+                        row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, daily_color)
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            text_color: ColorToken::Tertiary,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::DAILY_TOWER }
+                        )
+                    }
                 }
             }
 
@@ -770,7 +798,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                 align: AlignItems::Center
             ) [IgnoreHitTest] {
                 View (
-                    visible: ${ game.revision() > 0 && game.read(|g| g.has_quick_deploy()) },
+                    visible: ${ game.revision() > 0 && returning_player(&game) },
                     height: Dimension::px(34),
                     padding: (Dimension::px(12), Dimension::px(0)),
                     align: AlignItems::Center,
@@ -1112,7 +1140,7 @@ fn compact_mode_tab(
 fn quick_deploy_row(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.read(|g| g.has_quick_deploy()) },
+            visible: ${ returning_player(&game) },
             width: Dimension::FULL,
             height: Dimension::px(60),
             padding: Padding {
@@ -1193,7 +1221,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
         View (
             width: Dimension::FULL,
             height: ${
-                if game.read(|g| g.has_quick_deploy()) {
+                if returning_player(&game) {
                     Dimension::px(38)
                 } else {
                     Dimension::px(50)
@@ -1213,7 +1241,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
         } {
             // Fresh save wears the glowing Primary gold skin directly on Start Game.
             View (
-                visible: ${ !game.read(|g| g.has_quick_deploy()) },
+                visible: ${ !returning_player(&game) },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -1226,7 +1254,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ]
             View (
-                visible: ${ game.read(|g| g.has_quick_deploy()) && game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch },
+                visible: ${ returning_player(&game) && game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -1248,7 +1276,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                     Text (
                         style: PRIMARY_TITLE,
                         font_size: ${
-                            if game.read(|g| g.has_quick_deploy()) {
+                            if returning_player(&game) {
                                 FontSize::pixels(theme::TEXT_BODY)
                             } else {
                                 FontSize::pixels(theme::TEXT_HEADLINE)
@@ -1256,14 +1284,14 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                         },
                         height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                         text_color: ${
-                            if game.read(|g| g.has_quick_deploy()) {
+                            if returning_player(&game) {
                                 ColorToken::OnSurface
                             } else {
                                 ColorToken::OnPrimary
                             }
                         },
                         text: ${
-                            if game.read(|g| g.has_quick_deploy()) {
+                            if returning_player(&game) {
                                 i18n::NEW_LOADOUT
                             } else {
                                 i18n::START_GAME
@@ -1272,7 +1300,7 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                     )
                 }
                 View (
-                    visible: ${ !game.read(|g| g.has_quick_deploy()) && game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch }
+                    visible: ${ !returning_player(&game) && game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch }
                 ) {
                     prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                 }
@@ -1504,7 +1532,7 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
             Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
             InteractionFeedback,
         ] on Tap {
-            game.start_daily_challenge();
+            game.request_run_change(crate::model::RunChange::Daily);
         } {
             row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, accent)
             Row (

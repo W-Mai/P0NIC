@@ -531,6 +531,14 @@ pub enum Cine {
     Transform { tag: TransformTag },
 }
 
+/// A user action that would replace or remove a live checkpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunChange {
+    New,
+    Daily,
+    Abandon,
+}
+
 #[model]
 pub struct Game {
     #[observe]
@@ -699,6 +707,10 @@ pub struct Game {
     pub can_resume: bool,
     #[observe]
     pub checkpoint_failed: bool,
+    #[observe]
+    pub pending_run_change: Option<RunChange>,
+    #[observe]
+    pub discard_selected: bool,
     pub(crate) checkpoints: crate::save::run::Checkpoints,
     before_defeat: Option<crate::save::BeforeDefeat>,
     /// Shared with the installed `I18n` resource; `set_lang` flips it.
@@ -720,6 +732,7 @@ impl Game {
     }
 
     fn enter_run(&mut self, restored: bool) {
+        self.pending_run_change = None;
         self.clear_cine();
         self.boss_warned_wave = 0;
         self.stats_panel = false;
@@ -951,6 +964,8 @@ impl Game {
             save,
             can_resume: false,
             checkpoint_failed: false,
+            pending_run_change: None,
+            discard_selected: false,
             checkpoints: Default::default(),
             before_defeat: None,
             locale,
@@ -1515,6 +1530,23 @@ impl Game {
     /// Unified semantic action dispatcher shared by keyboard, gamepad and touch.
     #[model(local)]
     pub fn dispatch_action(&mut self, action: UiAction) -> bool {
+        if self.pending_run_change.is_some() {
+            match action {
+                UiAction::Back | UiAction::Pause => self.resolve_run_change(false),
+                UiAction::Confirm | UiAction::PrimaryConfirm => {
+                    self.resolve_run_change(self.discard_selected)
+                }
+                UiAction::Nav(dir) => {
+                    let discard = matches!(dir, NavDir::Right | NavDir::Down);
+                    if self.discard_selected != discard {
+                        self.discard_selected = discard;
+                        self.cues.push(crate::audio::UI_MOVE);
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
         // 1. Settings overlay takes top priority (can open from Title or Pause).
         if crate::ui::settings::settings_ui().get().open {
             match action {
@@ -1841,10 +1873,7 @@ impl Game {
                                     self.cues.push(crate::audio::UI_MOVE);
                                 }
                                 2 if self.can_resume => self.save_to_title(),
-                                2 | 5 => {
-                                    self.abandon();
-                                    self.cues.push(crate::audio::UI_MOVE);
-                                }
+                                2 | 5 => self.request_run_change(RunChange::Abandon),
                                 3 => {
                                     self.set_lang(self.lang.toggle());
                                     self.cues.push(crate::audio::UI_MOVE);
@@ -2484,8 +2513,15 @@ impl Game {
             return true;
         }
 
-        // Settings overlay owns every press while open.
-        if crate::ui::settings::settings_ui().get().open {
+        // Modal overlays own every press, including title and inventory shortcuts.
+        if self.pending_run_change.is_some() || crate::ui::settings::settings_ui().get().open {
+            // D opens the daily prompt and S normally opens settings. Neither
+            // title shortcut may double as navigation to the destructive choice.
+            if self.pending_run_change == Some(RunChange::Daily)
+                && matches!(key, PhysicalKey::KeyD | PhysicalKey::KeyS)
+            {
+                return true;
+            }
             if let Some(dir) = input::nav_dir(key) {
                 return self.dispatch_action(UiAction::Nav(dir));
             }
@@ -2538,7 +2574,7 @@ impl Game {
                 PhysicalKey::KeyR => return self.dispatch_action(UiAction::Reroll),
                 PhysicalKey::KeyS => return self.dispatch_action(UiAction::OpenSettings),
                 PhysicalKey::KeyD => {
-                    self.start_daily_challenge();
+                    self.request_run_change(RunChange::Daily);
                     return true;
                 }
                 PhysicalKey::KeyM => {
@@ -3747,6 +3783,39 @@ impl Game {
         self.seed_pinned = false;
     }
 
+    /// Keep the existing run until the final confirmation. Browsing another
+    /// loadout, changing focus, or pressing Enter twice can't discard it.
+    pub fn request_run_change(&mut self, action: RunChange) {
+        if self.pending_run_change.is_some() {
+            return;
+        }
+        self.pending_run_change = Some(action);
+        self.discard_selected = false;
+        if !self.can_resume {
+            self.resolve_run_change(true);
+        }
+    }
+
+    pub fn resolve_run_change(&mut self, discard: bool) {
+        let Some(action) = self.pending_run_change.take() else {
+            return;
+        };
+        self.discard_selected = false;
+        if !discard {
+            self.cues.push(crate::audio::UI_MOVE);
+            return;
+        }
+        match (action, self.screen) {
+            (RunChange::New, Screen::WeaponSelect) => self.start_run(),
+            (RunChange::Daily, Screen::Title) => self.start_daily_challenge(),
+            (RunChange::Abandon, Screen::Arena) if self.paused => {
+                self.abandon();
+                self.cues.push(crate::audio::UI_MOVE);
+            }
+            _ => {}
+        }
+    }
+
     pub fn abandon(&mut self) {
         if self.screen == Screen::Arena {
             self.clear_run_save();
@@ -3930,7 +3999,7 @@ impl Game {
                 crate::ui::settings::settings_ui().update(|s| s.open = true);
                 self.cues.push(crate::audio::UI_MOVE);
             }
-            TITLE_FOCUS_DAILY => self.start_daily_challenge(),
+            TITLE_FOCUS_DAILY => self.request_run_change(RunChange::Daily),
             TITLE_FOCUS_QUIT => {
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -4019,7 +4088,7 @@ impl Game {
                     self.screen = Screen::WeaponSelect;
                 }
             }
-            Screen::WeaponSelect => self.start_run(),
+            Screen::WeaponSelect => self.request_run_change(RunChange::New),
             Screen::Arena => {
                 if self.paused {
                     self.toggle_pause();

@@ -7,9 +7,8 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::ui::IgnoreHitTest;
-use mirui::ui::InteractionFeedback;
 use mirui::ui::widgets::Text;
+use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::i18n::{self, Lang};
@@ -185,7 +184,7 @@ pub fn settings(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) {
+        ) [HitTarget] {
             settings_content (game.clone())
         }
     }

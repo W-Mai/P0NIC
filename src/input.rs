@@ -291,7 +291,7 @@ pub fn key(event: event!(Key), game: model!(Game)) -> bool {
                     }
                     _ => false,
                 };
-                if is_skip_key && game.skip_cine() {
+                if is_skip_key && game.pending_run_change.is_none() && game.skip_cine() {
                     handled = true;
                     return;
                 }
