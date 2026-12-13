@@ -51,6 +51,8 @@ pub enum ProjStyle {
     OomSupernova,
     MiniCat,
     ReflectedBolt,
+    /// A live debt-collector link. Ordinary boss orbs never seal a slot.
+    InterestChain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -378,10 +380,14 @@ impl Sim {
             } else {
                 let damage = self.projectiles[i].damage;
                 if dist(x, y, px, py) <= radius + self.player.radius {
+                    let chain = self.projectiles[i].style == ProjStyle::InterestChain;
                     if self.dash.just_window > Fixed::ZERO {
                         self.try_just_dodge(x, y);
+                        removed = chain;
                     } else {
-                        self.hurt_player(damage, x, y);
+                        if self.hurt_player(damage, x, y) && chain {
+                            self.interest_chain_hit();
+                        }
                         removed = true;
                     }
                 } else if self.projectiles[i].last_hit != u32::MAX
@@ -422,7 +428,7 @@ impl Sim {
             return;
         }
         let radius = match style {
-            ProjStyle::BossOrb => Fixed::from_int(8),
+            ProjStyle::BossOrb | ProjStyle::InterestChain => Fixed::from_int(8),
             _ => Fixed::from_int(5),
         };
         self.projectiles.push(Projectile {

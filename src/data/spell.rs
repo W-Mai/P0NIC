@@ -18,6 +18,7 @@ pub enum SkyKind {
     Ember,
     CodeBlock,
     Pager,
+    AuditStamp,
 }
 
 /// The large-area move a spell card casts. All of them resolve into circular
@@ -268,6 +269,38 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         MoveKind::MultiRing
     ),
 ];
+
+/// The Collector shares the Tyrant's health thresholds and timing. The
+/// attack, HUD and phase callout must all select the same role-specific card.
+pub(crate) fn audit_card(phase: u8) -> &'static SpellCard {
+    static CARDS: [SpellCard; 3] = [
+        card!(
+            EnemyId::Tyrant as u16,
+            "Seal rain",
+            "审计章雨",
+            7,
+            100,
+            MoveKind::SkyFall(SkyKind::AuditStamp)
+        ),
+        card!(
+            EnemyId::Tyrant as u16,
+            "Interest",
+            "复利震荡",
+            3,
+            66,
+            MoveKind::MultiRing
+        ),
+        card!(
+            EnemyId::Tyrant as u16,
+            "Seizure",
+            "强制清算",
+            11,
+            33,
+            MoveKind::LaserSweep(SkyKind::AuditStamp)
+        ),
+    ];
+    &CARDS[usize::from(phase.min(2))]
+}
 
 /// The card for `kind` at `phase` (0 = 100%, 1 = 66%, 2 = 33%), if any.
 pub fn boss_card(kind: EnemyId, phase: u8) -> Option<&'static SpellCard> {

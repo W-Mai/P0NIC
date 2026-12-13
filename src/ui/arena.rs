@@ -529,10 +529,12 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_SHIELD,
                 value: ${ ratio(game.hud().shield, game.hud().max_shield) }
             )
-            // Tech Debt heat bar (visible whenever debt > 0%; label hidden on compact mobile to keep boss_plate clear).
+            // Only reserve a caption on small displays during the alarm.
+            // This also works when the purchase happened in a different scene.
             View (
                 width: Dimension::FULL,
-                visible: @width { !is_compact(width) }
+                visible: ${ game.hud().collector_eta.is_some()
+                    || !is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())) }
             ) [IgnoreHitTest] {
                 Row (
                     width: Dimension::FULL,
@@ -546,7 +548,11 @@ fn vitals(game: model!(Game)) -> Entity {
                         text_color: ${
                             if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
                         },
-                        text: ${ i18n::TECH_DEBT }
+                        text: ${ match game.hud().collector_eta {
+                            Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
+                            Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
+                            None => i18n::TECH_DEBT.get().to_string(),
+                        } }, capacity: 40
                     )
                     Text (
                         style: LABEL,
@@ -795,7 +801,11 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     visible: ${ !game.hud().boss_staggered },
                     style: CARD_NAME, grow: 1, min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurface, text: ${ boss_title(&game) }, capacity: 48
+                    text_color: ColorToken::OnSurface, text: ${
+                        if game.hud().boss_is_collector && boss_strip_width(&game) < 154 {
+                            if game.hud().lock_pct > 0 { HIT_DRONE } else { Phrase::new("Audit", "审计官") }
+                        } else { boss_title(&game) }
+                    }, capacity: 48
                 )
                 Text (
                     visible: ${ game.hud().boss_staggered || boss_strip_width(&game) >= 154 },
@@ -810,6 +820,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     capacity: 64
                 )
                 Text (
+                    visible: ${ boss_strip_width(&game) >= 112 || !game.hud().boss_is_collector },
                     style: CAPTION, shrink: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ format_args!("{}/{}", active_segment(&game)+1, boss_segments(&game)) }, capacity: 8
@@ -1271,9 +1282,19 @@ fn active_segment(game: &crate::model::GameHandle) -> usize {
     active
 }
 
+const HIT_DRONE: Phrase = Phrase::new("Hit drone", "击破无人机");
+
 /// The name of the spell card the fight is in, or nothing for a boss without
 /// cards.
 fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
+    let hud = game.hud();
+    if hud.boss_is_collector {
+        return if hud.lock_pct > 0 {
+            HIT_DRONE
+        } else {
+            i18n::phrase(crate::data::audit_card(hud.boss_phase.saturating_sub(1)).name)
+        };
+    }
     let Some(kind) = boss_kind(game) else {
         return Phrase::new("", "");
     };
@@ -1705,7 +1726,7 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
             ]
             Row (width: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                 View (
-                    visible: ${ matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
+                    visible: ${ !game.ring_slots()[slot].locked && matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
                     width: @width { Dimension::px(pick(width, 12, 16)) },
                     height: @width { Dimension::px(pick(width, 12, 16)) },
                     shrink: 0
@@ -1732,16 +1753,9 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                             ColorToken::OnSurface
                         }
                     },
-                    text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
-                )
-                Text (
-                    visible: ${ game.ring_slots()[slot].locked },
-                    shrink: 0,
-                    style: CAPTION,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::Error,
-                    text: ${ i18n::RING_SLOT_LOCKED }
+                    text: ${ if game.ring_slots()[slot].locked {
+                        i18n::RING_SLOT_LOCKED
+                    } else { ring_slot_phrase(game.ring_slots()[slot]) } }
                 )
             }
             tier_pips (${ game.ring_slots()[slot].tier })
@@ -1759,7 +1773,7 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 value: ${
                     let s = game.ring_slots()[slot];
                     if s.locked {
-                        1.0
+                        ratio(i32::from(game.hud().lock_pct), 100)
                     } else {
                         1.0 - (s.cooldown_pct as f32 / 100.0).clamp(0.0, 1.0)
                     }
@@ -3654,18 +3668,6 @@ pub(super) fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, Str
             String::new(),
             ColorToken::Error,
         ),
-        ToastKind::DebtOverflow => {
-            let badge = match lang {
-                Lang::Zh => String::from("爆仓"),
-                Lang::En => String::from("OVERFLOW"),
-            };
-            (
-                badge,
-                i18n::TOAST_DEBT_OVERFLOW.get().to_string(),
-                String::new(),
-                ColorToken::Error,
-            )
-        }
         ToastKind::VoidAbsorbed(id) => {
             let name = i18n::phrase(id.def().name).get();
             let (badge, title, desc) = match lang {

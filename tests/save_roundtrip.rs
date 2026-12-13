@@ -955,3 +955,33 @@ fn repeated_restarts_match_an_uninterrupted_classic_run() {
     println!("{steps} steps, {restarts:?} restarts in combat, shops and upgrades");
     fs::remove_dir_all(path.parent().unwrap()).ok();
 }
+
+#[test]
+fn the_audit_reward_extends_the_legacy_inventory_after_history_without_shifting_counters() {
+    let mut meta = MetaState {
+        runs: 23,
+        wins: 2,
+        daily_best_day: 20261211,
+        daily_best_score: 7580,
+        history_len: 1,
+        ..MetaState::default()
+    };
+    meta.history[0].score = 12345;
+    meta.record_item(ItemId::ScrapBin, 3);
+    meta.record_weapon(p0nic::data::WeaponId::Missile, 4);
+    let legacy = meta.encode();
+    assert_eq!(legacy[0], 7);
+    assert_eq!(MetaState::decode(&legacy).unwrap(), meta);
+    meta.record_item(ItemId::Disclaimer, 4);
+    let extended = meta.encode();
+    assert_eq!(extended[0], 8);
+    assert_eq!(extended.len(), legacy.len() + 7);
+    assert_eq!(&extended[1..legacy.len()], &legacy[1..]);
+    assert_eq!(MetaState::decode(&extended).unwrap(), meta);
+    assert!(MetaState::decode(&extended[..extended.len() - 1]).is_none());
+    let old = MetaState::decode(&legacy).unwrap();
+    assert!(!old.item_discovered(ItemId::Disclaimer));
+    assert!(old.item_discovered(ItemId::ScrapBin));
+    assert_eq!(old.history[0].score, 12345);
+    assert_eq!(old.daily_best_score, 7580);
+}

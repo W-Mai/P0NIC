@@ -9,6 +9,12 @@ use crate::data::{
 use crate::sim::{Phase, Rng, Sim, SimEvent};
 
 const ITEM_WORDS: usize = ItemId::COUNT.div_ceil(64);
+// Versions 2–7 have three parallel item arrays followed by the weapon
+// counters. Keep those offsets stable. Version 8 appends the new record
+// after the history, and only once the reward has actually been seen.
+const LEGACY_ITEMS: usize = 808;
+const _: () =
+    assert!(ItemId::Disclaimer as usize == LEGACY_ITEMS && ItemId::COUNT == LEGACY_ITEMS + 1);
 const WEAPON_WORDS: usize = WeaponId::COUNT.div_ceil(64);
 const CHAR_WORDS: usize = CharacterId::COUNT.div_ceil(64);
 const ACH_WORDS: usize = ACH_COUNT.div_ceil(64);
@@ -450,6 +456,9 @@ impl MetaState {
 
     // ---- unlocks + discovery weighting ----
     pub fn item_unlocked(&self, i: ItemId) -> bool {
+        if i == ItemId::Disclaimer {
+            return self.item_discovered(i);
+        }
         if bit(&self.granted_items, i as usize) {
             return true;
         }
@@ -501,7 +510,8 @@ impl MetaState {
 
     /// Isaac-style weight (x10): unseen unlocked x2.5, recent x2, else x1.
     pub fn item_weight(&self, i: ItemId) -> u32 {
-        if !self.item_unlocked(i) {
+        // The collector's trophy never enters a random pool, even once met.
+        if i == ItemId::Disclaimer || !self.item_unlocked(i) {
             return 0;
         }
         let c = self.item_count[i as usize];
@@ -638,7 +648,10 @@ impl MetaState {
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
-        v.push(7u8); // version (7 = Daily Tower challenge & 10-run history log appended)
+        let extra = self.item_count[LEGACY_ITEMS] != 0
+            || self.item_max_level[LEGACY_ITEMS] != 0
+            || self.item_last_run[LEGACY_ITEMS] != 0;
+        v.push(if extra { 8 } else { 7 });
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -648,11 +661,11 @@ impl MetaState {
         v.extend_from_slice(&self.graze.to_le_bytes());
         v.extend_from_slice(&self.total_damage.to_le_bytes());
         v.extend_from_slice(&self.total_taken.to_le_bytes());
-        for x in self.item_count {
+        for x in &self.item_count[..LEGACY_ITEMS] {
             v.extend_from_slice(&x.to_le_bytes());
         }
-        v.extend_from_slice(&self.item_max_level);
-        for x in self.item_last_run {
+        v.extend_from_slice(&self.item_max_level[..LEGACY_ITEMS]);
+        for x in &self.item_last_run[..LEGACY_ITEMS] {
             v.extend_from_slice(&x.to_le_bytes());
         }
         for x in self.weapon_count {
@@ -714,17 +727,22 @@ impl MetaState {
             v.push(e.ending);
             v.extend_from_slice(&e.score.to_le_bytes());
         }
+        if extra {
+            v.extend_from_slice(&self.item_count[LEGACY_ITEMS].to_le_bytes());
+            v.push(self.item_max_level[LEGACY_ITEMS]);
+            v.extend_from_slice(&self.item_last_run[LEGACY_ITEMS].to_le_bytes());
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=7).contains(&ver) {
+        if !(1..=8).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
-        let inn = if ver == 1 { 800 } else { ItemId::COUNT };
+        let inn = if ver == 1 { 800 } else { LEGACY_ITEMS };
         let wn = if ver == 1 { 300 } else { WeaponId::COUNT };
         let enn = if ver == 1 { 24 } else { EnemyId::COUNT };
         let mut cur = Cur { b, c: 1 };
@@ -819,6 +837,11 @@ impl MetaState {
                     score: cur.u32()?,
                 };
             }
+        }
+        if ver >= 8 {
+            m.item_count[LEGACY_ITEMS] = cur.u16()?;
+            m.item_max_level[LEGACY_ITEMS] = cur.u8()?;
+            m.item_last_run[LEGACY_ITEMS] = cur.u32()?;
         }
         Some(m)
     }

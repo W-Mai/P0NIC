@@ -597,7 +597,7 @@ pub enum ItemPool {
 /// Classify any of the 808 existing items into its stratified loot pool.
 pub fn item_pool(id: ItemId) -> ItemPool {
     let def = id.def();
-    if def.owner.is_some() {
+    if def.owner.is_some() || id == ItemId::Disclaimer {
         return ItemPool::RuleBreaker;
     }
     let idx = id as usize;
@@ -647,6 +647,7 @@ pub fn item_transform_tag(id: ItemId) -> TransformTag {
             | EffectSpec::ExtraProjectile => return TransformTag::HardwareOps,
 
             EffectSpec::FreeReroll
+            | EffectSpec::Disclaimer
             | EffectSpec::Involution
             | EffectSpec::Overtime
             | EffectSpec::Interest

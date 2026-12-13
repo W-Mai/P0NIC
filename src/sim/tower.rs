@@ -741,7 +741,7 @@ impl Sim {
         self.projectiles.clear();
         self.hazards.clear();
         self.pickups.clear();
-        self.boss_arena.clear_arena();
+        self.reset_boss_arena();
         self.boss_uid = None;
         self.player.real_hp_lost_wave = Fixed::ZERO;
         self.debt.clean_reward_claimed = false;

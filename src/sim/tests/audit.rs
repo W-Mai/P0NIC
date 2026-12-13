@@ -1,0 +1,312 @@
+//! Exercise the audit through actual shots, the arena clock and resumable state.
+use super::*;
+use crate::data::{ActiveArtifactId, MiddlewareId};
+
+fn resume(sim: &Sim) -> Sim {
+    let mut bytes = Vec::new();
+    assert!(sim.save_checkpoint(&mut bytes));
+    Sim::load_checkpoint(&bytes).unwrap()
+}
+
+#[test]
+fn alarm_keeps_combat_time_through_cinematics_resume_and_a_full_room() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    assert_eq!(sim.collector_eta(), None);
+    sim.add_tech_debt(100, false);
+    assert_eq!(sim.collector_eta(), Some(3));
+    sim.update_boss_arena(Fixed::ONE);
+    sim.cinematic = true;
+    for _ in 0..6 {
+        sim.update_boss_arena(Fixed::ONE);
+    }
+    assert_eq!(sim.collector_eta(), Some(2));
+    sim = resume(&sim);
+    sim.update_boss_arena(Fixed::ONE);
+    assert_eq!(sim.collector_eta(), Some(1));
+    while sim.enemies.len() < MAX_ENEMIES {
+        push_enemy(
+            &mut sim,
+            EnemyId::Chaser,
+            Fixed::ONE,
+            Fixed::ONE,
+            Fixed::ONE,
+        );
+    }
+    sim.update_boss_arena(Fixed::ONE);
+    assert_eq!(sim.collector_eta(), Some(0));
+    assert!(!sim.live_collector());
+    sim.enemies.pop();
+    sim.update_boss_arena(FIXED_DT);
+    assert!(sim.live_collector());
+    assert_eq!(sim.collector_eta(), None);
+    assert_eq!(sim.boss_arena.collector_countdown, Fixed::ZERO);
+    sim.enemies.swap_remove(0);
+    for _ in 0..4 {
+        sim.update_boss_arena(Fixed::ONE);
+    }
+    assert_eq!(
+        sim.enemies
+            .iter()
+            .filter(|e| e.boss_role == BossRole::DebtCollector)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn debt_repayment_cancels_an_alarm_but_not_a_live_encounter() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.add_tech_debt(100, false);
+    sim.update_boss_arena(Fixed::from_int(2));
+    sim.reduce_tech_debt(1);
+    assert_eq!(sim.collector_eta(), None);
+    assert!(!sim.debt.collector_active);
+    sim.add_tech_debt(1, false);
+    assert_eq!(sim.collector_eta(), Some(3));
+    sim.spawn_debt_collector();
+    sim.reduce_tech_debt(20);
+    assert!(sim.debt.collector_active);
+    assert_eq!(sim.evaluate_ending(), EndingId::AssetForfeiture);
+    sim.drain_events().for_each(drop);
+    sim.enemies[0].hp = Fixed::ZERO;
+    sim.reap_enemies();
+    assert_eq!(sim.debt.pct, 0);
+    assert!(!sim.debt.collector_active);
+    assert!(
+        sim.drain_events()
+            .any(|event| matches!(event, SimEvent::TechDebtChanged { pct: 0, delta: -80 }))
+    );
+}
+
+#[test]
+fn reverting_a_balance_rearms_and_cancels_the_alarm_without_consuming_a_pass() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.grant_item(ItemId::BuckPass, 1);
+    for pct in [100, 20] {
+        sim.equip_active_artifact(ActiveArtifactId::GitRevertHourglass);
+        sim.active.revert_ring[0] = active::RevertSnapshot {
+            valid: true,
+            x: sim.player.x,
+            y: sim.player.y,
+            hp: sim.player.hp,
+            shield: sim.player.shield,
+            debt_pct: pct,
+        };
+        assert!(sim.trigger_active_artifact());
+        assert_eq!(sim.debt.pct, pct);
+        assert_eq!(sim.debt.collector_active, pct == 100);
+        assert_eq!(sim.collector_eta(), (pct == 100).then_some(3));
+        assert!(!sim.debt.buck_pass_used);
+        sim.update_boss_arena(Fixed::ONE);
+    }
+}
+
+fn volley() -> Sim {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.player.invuln = Fixed::ZERO;
+    sim.add_tech_debt(100, false);
+    sim.spawn_debt_collector();
+    sim.boss_arena.gimmick_timer = Fixed::ZERO;
+    sim.update_boss_arena(FIXED_DT);
+    assert_eq!(sim.boss_arena.locked_ring_slot, None, "nothing has landed");
+    assert_eq!(sim.hazards[0].sky, Some(SkyKind::AuditStamp));
+    assert_eq!(sim.projectiles.len(), 3);
+    assert!(
+        sim.projectiles
+            .iter()
+            .all(|p| p.style == ProjStyle::InterestChain)
+    );
+    sim
+}
+
+fn break_drone(sim: &mut Sim) {
+    let n = *sim
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
+        .unwrap();
+    assert!(sim.hit_boss_node(n.x, n.y, Fixed::ONE, n.hp));
+}
+
+fn connect(sim: &mut Sim) {
+    let p = &mut sim.projectiles[0];
+    p.x = sim.player.x;
+    p.y = sim.player.y;
+    sim.update_projectiles(FIXED_DT);
+}
+
+#[test]
+fn chains_only_seal_on_a_real_hit_and_the_drone_can_counter_either_side_of_impact() {
+    for scenario in 0..5 {
+        let mut sim = volley();
+        match scenario {
+            0 => sim.player.invuln = Fixed::ONE,
+            1 => sim.dash.just_window = Fixed::ONE,
+            2 => {
+                sim.grant_item(ItemId::UndoCtrlZ, 1);
+            }
+            3 => break_drone(&mut sim),
+            _ => sim.projectiles[0].style = ProjStyle::BossOrb,
+        }
+        connect(&mut sim);
+        assert_eq!(sim.boss_arena.locked_ring_slot, None, "case {scenario}");
+    }
+    let mut sim = resume(&volley());
+    sim.player.shield = Fixed::from_int(200);
+    let hp = sim.player.hp;
+    connect(&mut sim);
+    assert_eq!(sim.player.hp, hp);
+    assert!(sim.player.shield < Fixed::from_int(200));
+    assert_eq!(sim.boss_arena.locked_ring_slot, Some(0));
+    sim.update_boss_arena(Fixed::ONE);
+    let mut timed = resume(&sim);
+    timed.update_boss_arena(Fixed::ONE);
+    assert_eq!(timed.boss_arena.locked_ring_slot, Some(0));
+    timed.update_boss_arena(Fixed::ONE);
+    assert_eq!(timed.boss_arena.locked_ring_slot, None);
+    break_drone(&mut sim);
+    assert_eq!(sim.boss_arena.locked_ring_slot, None);
+    assert_eq!(sim.boss_arena.locked_slot_timer, Fixed::ZERO);
+    assert!(
+        sim.projectiles
+            .iter()
+            .all(|p| p.style == ProjStyle::BossOrb)
+    );
+    assert_eq!(sim.enemies[0].posture, Fixed::from_int(35));
+}
+
+#[test]
+fn a_locked_middleware_really_stops_modifying_shots_and_recovers_on_release() {
+    let mut sim = volley();
+    assert!(sim.grant_middleware(MiddlewareId::RecurseProxy, 2));
+    let base = sim.compiled_ring;
+    let slot = sim.middlewares.iter().position(Option::is_some).unwrap();
+    let targets = sim.ring_slot_targets(slot);
+    assert_eq!(targets[0], Some(0));
+    for _ in 0..32 {
+        sim.interest_chain_hit();
+        if sim.boss_arena.locked_ring_slot == Some(slot as u8) {
+            break;
+        }
+        sim.boss_arena.locked_ring_slot = None;
+    }
+    assert_eq!(sim.boss_arena.locked_ring_slot, Some(slot as u8));
+    assert_eq!(sim.ring_slot_targets(slot), [None; 2]);
+    assert_ne!(sim.compiled_ring[0], base[0]);
+    let mut recovered = resume(&sim);
+    break_drone(&mut sim);
+    assert_eq!(sim.compiled_ring, base);
+    assert_eq!(sim.ring_slot_targets(slot), targets);
+    recovered.enemies[0].hp = Fixed::ZERO;
+    recovered.reap_enemies();
+    assert_eq!(recovered.boss_arena.locked_ring_slot, None);
+    assert_eq!(recovered.ring_slot_targets(slot), targets);
+}
+
+#[test]
+fn a_full_architect_rack_reports_materials_instead_of_a_nonexistent_drop() {
+    let mut sim = Sim::new_with_options(
+        RunConfig {
+            character: CharacterId::Ranger,
+            ..cfg(WeaponId::Missile)
+        },
+        RunMode::Classic,
+        true,
+    );
+    for _ in 0..TAINTED_ARCHITECT_ITEM_CAP {
+        sim.grant_item(ItemId::LifeStone, 4);
+    }
+    let before = sim.items.clone();
+    sim.add_tech_debt(100, false);
+    sim.spawn_debt_collector();
+    sim.enemies[0].hp = Fixed::ZERO;
+    sim.reap_enemies();
+    assert_eq!(sim.items, before);
+    assert!(sim.drain_events().any(|ev| matches!(
+        ev,
+        SimEvent::CollectorDefeated {
+            converted_materials: 15,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn only_audit_wins_grant_the_disclaimer_and_the_preview_tracks_stacks_and_rates() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    let reward = ItemId::Disclaimer;
+    assert!(!sim.meta.item_unlocked(reward));
+    assert_eq!(sim.revive_cost(), 35);
+    for (n, raw) in [30, 25, 20, 20].into_iter().enumerate() {
+        sim.add_tech_debt(100, false);
+        // Later clears may have earned Capital Debt. Reach the cap naturally.
+        sim.add_tech_debt(100, false);
+        let uid = sim.spawn_debt_collector();
+        sim.enemies.iter_mut().find(|e| e.uid == uid).unwrap().hp = Fixed::ZERO;
+        sim.reap_enemies();
+        assert_eq!(sim.items[n].def, reward);
+        assert_eq!(sim.items[n].tier, 4);
+        assert!(sim.meta.item_unlocked(reward));
+        assert_eq!(sim.meta.item_weight(reward), 0);
+        assert_eq!(sim.meta.item_acquires(reward), (n + 1) as u16);
+        assert_eq!(sim.meta.item_max_level(reward), 4);
+        let mut replay = resume(&sim);
+        replay.phase = Phase::Defeat;
+        let expected = replay.preview_tech_debt(raw, false);
+        assert_eq!(replay.revive_cost(), expected);
+        assert!(replay.hotfix_revive());
+        assert_eq!(replay.debt.pct, expected);
+    }
+}
+
+#[test]
+fn a_partner_dying_during_an_audit_does_not_clear_the_surviving_collectors_drone() {
+    let mut sim = volley();
+    connect(&mut sim);
+    assert!(sim.boss_arena.locked_ring_slot.is_some());
+    let uid = sim.boss_uid.unwrap();
+    push_enemy(
+        &mut sim,
+        EnemyId::Golem,
+        Fixed::from_int(160),
+        Fixed::from_int(124),
+        Fixed::ZERO,
+    );
+    sim.reap_enemies();
+    assert_eq!(sim.boss_uid, Some(uid));
+    assert!(sim.boss_arena.locked_ring_slot.is_some());
+    break_drone(&mut sim);
+    assert!(sim.boss_arena.locked_ring_slot.is_none());
+}
+
+#[test]
+fn closing_an_audit_cancels_only_the_collectors_pending_stamps() {
+    let mut sim = volley();
+    sim.spawn_boss_stamp_hazard(sim.player.x, sim.player.y, Fixed::ONE);
+    let mut sim = resume(&sim);
+    let uid = sim.boss_uid.unwrap();
+    sim.enemies.iter_mut().find(|e| e.uid == uid).unwrap().hp = Fixed::ZERO;
+    sim.reap_enemies();
+    assert_eq!(sim.hazards.len(), 1);
+    assert_eq!(sim.hazards[0].sky, Some(SkyKind::Calendar));
+}
+
+#[test]
+fn collector_cards_replace_the_tyrants_blades_without_changing_his_own_attacks() {
+    let mut sim = volley();
+    for phase in [0, 2] {
+        for (role, sky) in [
+            (BossRole::DebtCollector, SkyKind::AuditStamp),
+            (BossRole::Standard, SkyKind::Sword),
+        ] {
+            sim.enemies[0].phase = phase;
+            sim.enemies[0].boss_role = role;
+            sim.hazards.clear();
+            sim.spell_cd[0] = Fixed::ZERO;
+            sim.boss_spell(0);
+            assert_eq!(sim.hazards.len(), if phase == 0 { 3 } else { 8 });
+            assert!(sim.hazards.iter().all(|h| h.sky == Some(sky)));
+        }
+    }
+}

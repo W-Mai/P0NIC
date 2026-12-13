@@ -372,6 +372,9 @@ impl Sim {
 
     /// Exact weapon slot(s) currently modified by the Middleware sitting at `slot`.
     pub fn ring_slot_targets(&self, slot: usize) -> [Option<usize>; 2] {
+        if self.boss_arena.locked_ring_slot.map(usize::from) == Some(slot) {
+            return [None; 2];
+        }
         let Some(m) = self.middlewares.get(slot).and_then(|m| *m) else {
             return [None; 2];
         };
@@ -413,8 +416,7 @@ impl Sim {
     /// middleware effect back around to slot `#1` (or earlier slots).
     pub fn ring_wraps_to_first(&self) -> bool {
         self.compiled_ring[MAX_WEAPONS - 1].linked_next
-            || self.middlewares[MAX_WEAPONS - 1]
-                .is_some_and(|_| self.next_weapon_slot(MAX_WEAPONS - 1).is_some())
+            || self.ring_slot_targets(MAX_WEAPONS - 1)[0].is_some()
     }
 
     /// Bitmask of all compiled AST synergies currently active on occupied weapon
@@ -488,17 +490,8 @@ impl Sim {
             let Some(m) = self.middlewares[s] else {
                 continue;
             };
-            let def = m.id.def();
-            let mut targets = [None; 2];
-            targets[0] = self.next_weapon_slot(s);
-            if def.scope == MiddlewareScope::BothNeighbors {
-                let prev = self.prev_weapon_slot(s);
-                if prev != targets[0] {
-                    targets[1] = prev;
-                }
-            }
             let mut applied_any = false;
-            for t in targets.into_iter().flatten() {
+            for t in self.ring_slot_targets(s).into_iter().flatten() {
                 applied_any = true;
                 apply_middleware_to_slot(&mut compiled[t], m);
                 compiled[t].linked_next = true;

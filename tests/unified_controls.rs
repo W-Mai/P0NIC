@@ -1521,3 +1521,93 @@ fn simultaneous_bosses_keep_the_nameplate_hit_camera_and_surviving_hp_bar_in_syn
         assert!((y - death[1]).abs() < Fixed::from_int(12));
     });
 }
+
+#[test]
+fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::model::{AuditReward, Cine};
+
+    let _clock = mock::install();
+    for (width, height) in [(400, 225), (1280, 720)] {
+        mock::set_ms(0);
+        let mut app = App::headless(width, height);
+        let game = install(&mut app);
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(Lang::En);
+            g.sim.add_tech_debt(100, false);
+            g.sim.player.invuln = Fixed::from_int(16);
+            g.sim.weapons[0].cooldown = Fixed::from_int(12);
+        });
+        let frames = |app: &mut App<_, _>, n: usize| {
+            for _ in 0..n {
+                mock::advance_ms(32);
+                app.tick();
+            }
+        };
+        let visible = |app: &App<_, _>, name: &str| {
+            app.world.query::<Text>().iter().any(|(e, t)| {
+                t.resolve(None).contains(name)
+                    && app.world.get::<ComputedRect>(e).is_some_and(|c| {
+                        let r = c.0;
+                        r.w > Fixed::ZERO
+                            && r.h > Fixed::ZERO
+                            && r.x >= Fixed::ZERO
+                            && r.y >= Fixed::ZERO
+                            && r.x + r.w <= Fixed::from(width)
+                            && r.y + r.h <= Fixed::from(height)
+                    })
+            })
+        };
+        frames(&mut app, 8);
+        for sec in [3, 2, 1] {
+            assert_eq!(game.hud().collector_eta, Some(sec));
+            assert!(
+                visible(&app, &format!("Audit {sec}s")),
+                "{width}x{height}: audit {sec}"
+            );
+            frames(&mut app, 32);
+        }
+        assert!(game.hud().boss_is_collector);
+        assert_eq!(game.hud().collector_eta, None);
+        assert!(!visible(&app, "Audit 1s"));
+        assert!(game.read(|g| matches!(g.cine, Cine::BossIntro { .. })));
+        game.update(|g| {
+            g.skip_cine();
+        });
+        frames(&mut app, 35);
+        assert!(visible(
+            &app,
+            if width < 500 { "Audit" } else { "Seal rain" }
+        ));
+        game.update(|g| {
+            g.sim.boss_arena.locked_ring_slot = Some(0);
+            g.sim.boss_arena.locked_slot_timer = Fixed::from_int(3);
+        });
+        frames(&mut app, 4);
+        assert!(visible(&app, "Hit drone"), "{width}x{height} counter");
+        game.update(|g| {
+            let uid = g.sim.boss_uid.unwrap();
+            g.sim.enemies.iter_mut().find(|e| e.uid == uid).unwrap().hp = Fixed::ZERO;
+        });
+        frames(&mut app, 10);
+        game.read(|g| {
+            assert!(matches!(g.cine, Cine::BossDeath { .. }));
+            assert_eq!(g.sim.debt.pct, 0);
+            assert_eq!(g.sim.debt.collectors_defeated, 1);
+            let item = g.sim.items.last().unwrap();
+            assert_eq!(item.tier, 4);
+            assert_eq!(item.def, p0nic::data::ItemId::Disclaimer);
+            assert_eq!(g.audit_reward, Some(AuditReward::Item(item.def)));
+            assert_eq!(g.items.entries().count(), g.sim.items.len());
+        });
+        assert!(visible(&app, "DEBT CLEARED"));
+        assert!(visible(&app, "T4  ·"));
+        frames(&mut app, 86);
+        assert_eq!(game.audit_reward(), None);
+        assert!(!visible(&app, "DEBT CLEARED"));
+    }
+}

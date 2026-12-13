@@ -811,7 +811,8 @@ impl Sim {
         self.compile_ring();
     }
 
-    pub(crate) fn grant_item(&mut self, def: ItemId, tier: u8) {
+    /// False if the Minimalist Architect converted a surplus item to materials.
+    pub(crate) fn grant_item(&mut self, def: ItemId, tier: u8) -> bool {
         if self.tainted_kind() == Some(TaintedKind::MinimalistArchitect)
             && self.items.len() >= TAINTED_ARCHITECT_ITEM_CAP
         {
@@ -822,7 +823,7 @@ impl Sim {
                 self.items.swap_remove(min_i);
             } else {
                 self.player.materials += 15;
-                return;
+                return false;
             }
         }
         self.items.push(ItemInst { def, tier });
@@ -831,6 +832,7 @@ impl Sim {
             self.player.revives = self.player.revives.saturating_add(1);
         }
         self.recompute_stats();
+        true
     }
 
     /// Roll a weapon/item tier from wave progress and Luck.
@@ -885,20 +887,21 @@ impl Sim {
     }
 
     /// Apply a hit to the player: Panic Dash Just Dodge, dodge, UndoCtrlZ, blue Slack Shield, armor, invuln, thorns.
-    pub(crate) fn hurt_player(&mut self, amount: Fixed, x: Fixed, y: Fixed) {
+    /// Returns true only when damage connects, including a hit absorbed by a shield.
+    pub(crate) fn hurt_player(&mut self, amount: Fixed, x: Fixed, y: Fixed) -> bool {
         if self.cinematic {
-            return;
+            return false;
         }
         if !self.player.alive || amount <= Fixed::ZERO {
-            return;
+            return false;
         }
         // Frame-tight Panic Dash contact triggers Just Dodge during i-frames!
         if self.dash.just_window > Fixed::ZERO {
             self.try_just_dodge(x, y);
-            return;
+            return false;
         }
         if self.player.invuln > Fixed::ZERO {
-            return;
+            return false;
         }
         let amount = if self.has_effect(ItemEffect::Yolo) {
             amount * Fixed::from_ratio(13, 10)
@@ -924,7 +927,7 @@ impl Sim {
                 let (px, py) = (self.player.x, self.player.y);
                 self.explode(px, py, Fixed::from_int(80), Fixed::from_int(12), None);
             }
-            return;
+            return false;
         }
         // Ctrl+Z: once per wave, undo the incoming hit and restore 30% blue Slack Shield.
         if self.has_effect(ItemEffect::UndoShield) && !self.undo_used {
@@ -932,7 +935,7 @@ impl Sim {
             let boost = self.player.max_shield * Fixed::from_ratio(3, 10);
             self.add_shield(boost);
             self.player.invuln = self.player.invuln.max(Fixed::from_ratio(4, 5));
-            return;
+            return false;
         }
         let armor = Fixed::from_int(self.stat(Stat::Armor));
         let mut dmg = amount * armor_multiplier(armor);
@@ -1000,6 +1003,7 @@ impl Sim {
             self.thorns_burst(px, py);
         }
         self.meme_on_hurt(dmg);
+        true
     }
 
     fn thorns_burst(&mut self, x: Fixed, y: Fixed) {
@@ -1205,9 +1209,9 @@ impl Sim {
         // Clear black holes and boss arena gimmicks between waves.
         self.black_holes = [BlackHole::default(); MAX_BLACK_HOLES];
         self.pointer_arc_n = 0;
-        self.boss_arena.clear_arena();
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
         self.enemies.clear();
+        self.reset_boss_arena();
         self.boss_uid = None;
         let mut i = 0;
         while i < self.projectiles.len() {

@@ -7,7 +7,9 @@ use super::*;
 use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, MiddlewareId};
 
 const MAGIC: &[u8; 4] = b"P0NR";
-const VERSION: u16 = 3;
+// v4 adds InterestChain, AuditStamp and the collector-exclusive item ID.
+// Their wire tags were appended, so old checkpoints keep the same layout.
+const VERSION: u16 = 4;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -350,6 +352,7 @@ tags!(ProjStyle {
     OomSupernova = 33,
     MiniCat = 34,
     ReflectedBolt = 35,
+    InterestChain = 36,
 });
 
 tags!(PropKind {
@@ -404,6 +407,7 @@ tags!(SkyKind {
     Ember = 6,
     CodeBlock = 7,
     Pager = 8,
+    AuditStamp = 9,
 });
 
 tags!(SurfaceKind {
@@ -957,6 +961,8 @@ impl Sim {
             && self.route_fork.progress.debt_paid <= 25
             && self.debt.pct <= 100
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
+            && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
+            && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
             && self.items.len() <= MAX_SAVED_ITEMS
             && self.items.iter().all(|i| valid_tier(i.tier))
             && self.weapons.len() <= MAX_WEAPONS
@@ -1140,6 +1146,14 @@ mod tests {
             checksum(&old).put(&mut old);
             Sim::load_checkpoint(&old).unwrap()
         };
+        let mut old = Vec::from(*MAGIC);
+        3_u16.put(&mut old);
+        classic.put(&mut old);
+        classic.daily_started_on.put(&mut old);
+        classic.route_fork.progress.put(&mut old);
+        checksum(&old).put(&mut old);
+        assert_eq!(bytes(&Sim::load_checkpoint(&old).unwrap()), bytes(&classic));
+
         let mut continued = v2(&classic);
         assert_eq!(continued.route_fork.progress.kills(), 1);
         continued.enemies[0].hp = Fixed::ZERO;
@@ -1194,6 +1208,12 @@ mod tests {
         game.active.revert_idx = 5;
         assert!(!game.save_checkpoint(&mut data));
         game.active.revert_idx = 0;
+        game.boss_arena.collector_countdown = boss_ai::AUDIT_DELAY + Fixed::ONE;
+        assert!(!game.save_checkpoint(&mut data));
+        game.boss_arena.collector_countdown = Fixed::ZERO;
+        game.boss_arena.locked_slot_timer = -Fixed::ONE;
+        assert!(!game.save_checkpoint(&mut data));
+        game.boss_arena.locked_slot_timer = Fixed::ZERO;
         game.phase = Phase::Defeat;
         assert!(!game.save_checkpoint(&mut data));
     }

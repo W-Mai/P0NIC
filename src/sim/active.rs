@@ -445,7 +445,7 @@ impl Sim {
                     }
                     self.player.hp = snap.hp.clamp(Fixed::ONE, self.player.max_hp);
                     self.player.shield = snap.shield.clamp(Fixed::ZERO, self.player.max_shield);
-                    self.debt.pct = snap.debt_pct;
+                    self.set_tech_debt(snap.debt_pct);
                     self.player.invuln = self.player.invuln.max(Fixed::ONE);
                 }
             }
@@ -675,49 +675,50 @@ impl Sim {
     pub fn add_tech_debt(&mut self, raw_delta: u8, for_purchase: bool) -> u8 {
         let (actual, spend_pass) = self.debt_charge(raw_delta, for_purchase);
         self.debt.buck_pass_used |= spend_pass;
-        if actual == 0 {
-            return 0;
+        self.set_tech_debt(self.debt.pct + actual);
+        actual
+    }
+
+    /// The audit alarm belongs to one continuous stretch at 100%. Paying
+    /// down debt cancels an alarm, but cannot despawn a collector in the room.
+    /// Revert restores a balance, so it must not apply purchase discounts.
+    fn set_tech_debt(&mut self, pct: u8) {
+        let pct = pct.min(100);
+        let delta = i16::from(pct) - i16::from(self.debt.pct);
+        let live = self.live_collector();
+        self.debt.collector_active = pct == 100 || live;
+        if pct < 100 || live {
+            self.boss_arena.collector_countdown = Fixed::ZERO;
         }
-        self.debt.pct += actual;
+        if delta == 0 {
+            return;
+        }
+        self.debt.pct = pct;
         if self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker) {
             self.recompute_stats();
         }
-        self.emit(SimEvent::TechDebtChanged {
-            pct: self.debt.pct,
-            delta: i16::from(actual),
-        });
-        if self.debt.pct == 100 {
-            self.debt.collector_active = true;
+        self.emit(SimEvent::TechDebtChanged { pct, delta });
+        if pct == 100 && !live {
             self.emit(SimEvent::TechDebtOverflow);
         }
-        actual
     }
 
     /// Reduce Tech Debt safely (Refactor, DropDb, RefactorClean, Collector kill).
     pub fn reduce_tech_debt(&mut self, amount: u8) -> u8 {
-        let prev = self.debt.pct;
-        self.debt.pct = prev.saturating_sub(amount);
-        let actual = prev.saturating_sub(self.debt.pct);
-        if self.debt.pct < 100 {
-            self.debt.collector_active = false;
-        }
-        if actual > 0 && self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker) {
-            self.recompute_stats();
-        }
-        if actual > 0 {
-            self.emit(SimEvent::TechDebtChanged {
-                pct: self.debt.pct,
-                delta: -i16::from(actual),
-            });
-        }
+        let actual = self.debt.pct.min(amount);
+        self.set_tech_debt(self.debt.pct - actual);
         actual
     }
 
-    const REVIVE_DEBT: u8 = 35;
+    /// Collector trophies apply before the global debt rate, free pass and cap.
+    fn base_revive_debt(&self) -> u8 {
+        let copies = self.count_effect(ItemEffect::Disclaimer).min(3) as u8;
+        35 - 5 * copies
+    }
 
     /// The debt actually incurred after the cap, mitigation and any free pass.
     pub fn revive_cost(&self) -> u8 {
-        self.preview_tech_debt(Self::REVIVE_DEBT, false)
+        self.preview_tech_debt(self.base_revive_debt(), false)
     }
 
     /// An abandoned run is also shown on the results screen, but is final.
@@ -730,7 +731,7 @@ impl Sim {
         if !self.can_hotfix_revive() {
             return false;
         }
-        self.add_tech_debt(Self::REVIVE_DEBT, false);
+        self.add_tech_debt(self.base_revive_debt(), false);
         self.player.alive = true;
         self.player.hp = (self.player.max_hp * Fixed::from_ratio(2, 5)).max(Fixed::ONE);
         self.player.shield = self.player.max_shield;

@@ -364,13 +364,16 @@ impl Sim {
         }
         let kind = self.enemies[i].kind;
         let role = self.enemies[i].boss_role;
-        let Some(card) = crate::data::boss_card(kind, self.enemies[i].phase) else {
-            return;
-        };
-        let base_cd = if role == super::boss_ai::BossRole::DebtCollector {
-            (6 - i32::from(self.debt.collectors_defeated.min(2))).max(4)
+        let phase = self.enemies[i].phase;
+        let (card, base_cd) = if role == super::boss_ai::BossRole::DebtCollector {
+            (
+                crate::data::audit_card(phase),
+                6 - i32::from(self.debt.collectors_defeated.min(2)),
+            )
+        } else if let Some(card) = crate::data::boss_card(kind, phase) {
+            (card, 6)
         } else {
-            6
+            return;
         };
         self.spell_cd[i] = Fixed::from_int(base_cd);
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
@@ -380,9 +383,9 @@ impl Sim {
         if role == super::boss_ai::BossRole::DebtCollector && self.debt.collectors_defeated >= 1 {
             let extra = match (self.rng.below(4) + u32::from(self.debt.collectors_defeated)) % 4 {
                 0 => MoveKind::MultiRing,
-                1 => MoveKind::LaserSweep(SkyKind::Calendar),
+                1 => MoveKind::LaserSweep(SkyKind::AuditStamp),
                 2 => MoveKind::MergeConflict,
-                _ => MoveKind::SkyFall(SkyKind::Calendar),
+                _ => MoveKind::SkyFall(SkyKind::AuditStamp),
             };
             self.cast_move(extra, ex, ey, dmg);
         }

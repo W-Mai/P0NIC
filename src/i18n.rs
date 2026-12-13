@@ -384,8 +384,8 @@ pub const CINE_TAG_MERGE: Phrase =
 pub const CINE_TAG_OUTAGE: Phrase =
     Phrase::new("Somebody is getting paged.", "线上报警响彻整栋写字楼。");
 pub const CINE_TAG_COLLECTOR: Phrase = Phrase::new(
-    "Tech debt defaulted. Liquidation begins.",
-    "技术债爆仓，终极审计官前来清算。",
+    "Break the drone to unlock your slot.",
+    "击破账单无人机，解除锁链。",
 );
 pub const CINE_TAG_NASDAQ: Phrase = Phrase::new(
     "Valuation bubble critical. Bell tower breaches.",
@@ -927,10 +927,6 @@ pub const ACH_KB_HINT: Phrase = Phrase::new(
 pub const TOAST_RING_FULL: Phrase = Phrase::new(
     "6-Ring Full! Sell or merge a slot in Shop first.",
     "6环已满！请先在商店出售或合成槽位。",
-);
-pub const TOAST_DEBT_OVERFLOW: Phrase = Phrase::new(
-    "100% DEBT OVERFLOW! Debt Collector inbound!",
-    "技术债 100% 爆仓！终极追债官即将降临！",
 );
 pub const REACT_COFFEE_SHOCK: Phrase = Phrase::new(
     "Fusion: Coffee + Lightning -> 300% Chain Shock!",

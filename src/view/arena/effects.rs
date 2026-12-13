@@ -38,12 +38,10 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     }
     swings(p, cam, view, &game.fx);
     rings_ground(p, cam, view, &game.fx);
-    if cam.focal_distance.is_some() {
-        // Opaque billboards have no voxel depth. Keep the flash and smoke
-        // behind the actors in perspective, with sparks still above them.
-        deaths_airborne(p, cam, view, &game.fx);
-        rings_airborne(p, cam, view, &game.fx);
-    }
+    // Explosions have no voxel depth. In both cameras the actors silhouette
+    // against the smoke and fire, with just the smaller sparks in front.
+    deaths_airborne(p, cam, view, &game.fx);
+    rings_airborne(p, cam, view, &game.fx);
 }
 
 pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
@@ -87,10 +85,6 @@ pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
         enters(p, cam, view, &game.fx);
     }
     statuses(p, cam, view, &game.sim, &game.fx, game.clock_ms);
-    if cam.focal_distance.is_none() {
-        deaths_airborne(p, cam, view, &game.fx);
-        rings_airborne(p, cam, view, &game.fx);
-    }
     crate::view::arena::optics::paint_airborne_optics(p, cam, view, game);
     bits(p, cam, view, &game.fx);
     sparks(p, cam, view, &game.fx);
@@ -2919,7 +2913,14 @@ fn hazards_airborne(
         };
         let progress = Fixed::ONE - left;
         if let Some(kind) = hazard.sky {
-            let height = left * fixed(220.0);
+            // The seal is much taller than the other payloads. A shorter
+            // drop keeps its handle below the HUD for more of the windup.
+            let height = left
+                * if kind == crate::sim::SkyKind::AuditStamp {
+                    fixed(150.0)
+                } else {
+                    fixed(220.0)
+                };
             let pos = [hazard.x, height, hazard.y];
             if !p.occluded(pos)
                 && let Some(obj) = project(cam, view, pos)
@@ -2943,7 +2944,57 @@ fn hazards_airborne(
     }
 }
 
-/// Nine payloads, each with crisp dark pixel outlines & arcade bevel highlights.
+/// Upright lacquer seal. Its brass collar and glowing pad stay readable as
+/// the handle crosses the boss HUD, even in the smallest combat buffer.
+fn audit_stamp(p: &mut ArenaPainter<'_, '_>, c: Point, s: Fixed) {
+    let step = ((s.to_int() + 23) / 48 * 2).clamp(2, 4);
+    let mut block = |x: i32, y: i32, w: i32, h: i32, color: Color| {
+        p.fill(
+            Rect::new(
+                c.x + Fixed::from_int(x * step),
+                c.y + Fixed::from_int(y * step),
+                Fixed::from_int(w * step),
+                Fixed::from_int(h * step),
+            ),
+            color,
+            Fixed::ZERO,
+        );
+    };
+    let ink = Color::rgb(49, 15, 42);
+    let shade = Color::rgb(126, 23, 55);
+    let red = Color::rgb(224, 38, 58);
+    let coral = Color::rgb(255, 92, 85);
+    let glint = Color::rgb(255, 235, 193);
+    let brass = Color::rgb(247, 165, 66);
+    // Stepped handle with a pale mark on the front.
+    block(-4, -11, 8, 12, ink);
+    block(-6, -9, 12, 6, ink);
+    block(-3, -10, 6, 11, shade);
+    block(-5, -8, 10, 4, shade);
+    block(-4, -9, 7, 5, red);
+    block(-3, -10, 5, 1, coral);
+    block(-4, -9, 2, 3, coral);
+    block(-4, -9, 1, 2, glint);
+    block(-2, -4, 2, 4, red);
+    block(-1, -9, 2, 3, glint);
+    block(-1, -5, 2, 1, glint);
+    block(-5, -1, 10, 3, ink);
+    block(-4, 0, 8, 1, brass);
+    block(-3, 0, 3, 1, glint);
+    // Forged base and hot ink pad.
+    block(-8, 2, 16, 8, ink);
+    block(-10, 4, 20, 4, ink);
+    block(-7, 3, 14, 3, shade);
+    block(-9, 5, 18, 2, shade);
+    block(-7, 3, 11, 2, red);
+    block(-7, 3, 6, 1, coral);
+    block(-9, 5, 18, 1, brass);
+    block(-8, 5, 7, 1, glint);
+    block(-7, 8, 14, 1, red);
+    block(-6, 8, 10, 1, coral);
+}
+
+/// Falling payloads with crisp dark pixel outlines and bevel highlights.
 fn sky_shape(
     p: &mut ArenaPainter<'_, '_>,
     c: Point,
@@ -3214,6 +3265,7 @@ fn sky_shape(
                 );
             }
         }
+        K::AuditStamp => audit_stamp(p, c, s),
         K::Pager => {
             let area = Rect::new(
                 c.x - s,
@@ -3268,6 +3320,7 @@ fn sky_color(kind: crate::sim::SkyKind) -> Color {
         K::Ember => Color::rgb(255, 140, 60),
         K::CodeBlock => Color::rgb(120, 200, 255),
         K::Pager => Color::rgb(150, 220, 140),
+        K::AuditStamp => Color::rgb(255, 70, 86),
     }
 }
 
@@ -3646,6 +3699,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
     let bespoke = matches!(
         style,
         ProjStyle::Keycap
+            | ProjStyle::InterestChain
             | ProjStyle::Copy
             | ProjStyle::Bsod
             | ProjStyle::Regex
@@ -3688,6 +3742,9 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
 }
 
 fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
+    if style == ProjStyle::InterestChain {
+        return Color::rgb(255, 66, 144);
+    }
     if !from_player {
         return Color::rgb(240, 110, 110);
     }
@@ -3961,6 +4018,35 @@ fn projectiles(
         }
         let perp = [-dir[1], dir[0]];
         match proj.style {
+            ProjStyle::InterestChain => {
+                // Two linked diamonds follow the projected flight direction.
+                // A hollow link behind the bright core distinguishes the
+                // seal from ordinary red orbs even at low world resolution.
+                let size = r.clamp(Fixed::from_int(5), Fixed::from_int(18));
+                let point = |u: i32, v: i32| {
+                    Point::new(
+                        center.x + (dir[0] * u + perp[0] * v) * size / 10,
+                        center.y + (dir[1] * u + perp[1] * v) * size / 10,
+                    )
+                };
+                let width = (size / 4).max(Fixed::from_int(2));
+                for (x, c) in [(-14, Color::rgb(208, 108, 255)), (0, color)] {
+                    let corners = [
+                        point(x + 10, 0),
+                        point(x, 8),
+                        point(x - 10, 0),
+                        point(x, -8),
+                    ];
+                    for edge in 0..4 {
+                        p.line(corners[edge], corners[(edge + 1) % 4], c, width);
+                    }
+                }
+                p.disc(
+                    center,
+                    (size / 3).max(Fixed::from_int(2)),
+                    Color::rgb(255, 242, 210),
+                );
+            }
             ProjStyle::OomSupernova => {
                 // Silky 12-frame 30 FPS 48x48 accretion vortex + pulsing golden shock halo!
                 let pulse = (Fixed::sin_rad(proj.life * 16) + Fixed::ONE) * Fixed::HALF;

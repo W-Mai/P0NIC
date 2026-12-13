@@ -144,7 +144,7 @@ fn item_shape(def: &ItemDef) -> Shape {
             E::ExtraProjectile => return Shape::Bow,
             E::DodgeBlast | E::DropDb | E::P0Incident => return Shape::Bomb,
             E::SlackRegen | E::Hotfix | E::Revive => return Shape::Potion,
-            E::Confuse | E::AcceptAll | E::CardCheck => return Shape::Scroll,
+            E::Confuse | E::AcceptAll | E::CardCheck | E::Disclaimer => return Shape::Scroll,
             E::UndoShield | E::Overtime | E::Deadlock | E::Breakpoint => return Shape::Clock,
             E::BlameShield => return Shape::Shield,
             E::WorksOnMyMachine => return Shape::Laptop,
@@ -305,6 +305,10 @@ const UNKNOWN: Palette = Palette::new([74, 70, 86], [46, 42, 56], [100, 94, 112]
 /// by rarity tier so items never collapse into 4 flat monochrome colours!
 fn item_palette(id: ItemId) -> Palette {
     use crate::data::EffectSpec as E;
+    if id == ItemId::Disclaimer {
+        // Gilt rollers, dark binding, red wax seal.
+        return Palette::new([255, 203, 97], [93, 38, 55], [243, 58, 72]);
+    }
     let def = id.def();
     let mut h: u32 = 2_166_136_261;
     for b in def.name.0.bytes().chain(def.name.1.bytes()) {

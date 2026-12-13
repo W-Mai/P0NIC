@@ -260,7 +260,6 @@ pub enum ToastKind {
     },
     RingFull,
     SurfaceReaction(ElementReactionKind),
-    DebtOverflow,
     CheckpointFailed,
     VoidAbsorbed(ActiveArtifactId),
     VoidBoosted(u8),
@@ -341,6 +340,14 @@ impl RouteView {
     }
 }
 
+/// The actual payout of an audit, displayed during the defeat animation
+/// while the regular loot feed is hidden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuditReward {
+    Item(ItemId),
+    Materials(i32),
+}
+
 /// Plain read-only HUD mirror of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudView {
@@ -351,6 +358,8 @@ pub struct HudView {
     pub max_shield: i32,
     pub debt_pct: u8,
     pub debt_tier: u8,
+    pub collector_eta: Option<u8>,
+    pub lock_pct: u8,
     pub clean_arch_ready: bool,
     pub tainted: bool,
     pub blueprint_pm: bool,
@@ -416,6 +425,8 @@ impl Default for HudView {
             max_shield: 20,
             debt_pct: 0,
             debt_tier: 0,
+            collector_eta: None,
+            lock_pct: 0,
             clean_arch_ready: false,
             tainted: false,
             blueprint_pm: false,
@@ -715,6 +726,8 @@ pub struct Game {
     /// The camera's story beat, if one is playing.
     #[observe]
     pub cine: Cine,
+    #[observe]
+    pub audit_reward: Option<AuditReward>,
     /// How long the beat has run, and how long it lasts, in milliseconds.
     #[observe]
     pub cine_ms: u32,
@@ -1014,6 +1027,7 @@ impl Game {
             tainted_unlock_char: None,
             danger,
             cine: Cine::None,
+            audit_reward: None,
             cine_ms: 0,
             cine_len_ms: 0,
             cine_target: None,
@@ -1197,6 +1211,7 @@ impl Game {
             let mut trig_intro: Option<EnemyId> = None;
             let mut trig_phase: Option<(EnemyId, u8)> = None;
             let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
+            let mut audit = None;
             let mut items_dirty = false;
             let mut player_hit = false;
             let mut shield_broke = false;
@@ -1339,12 +1354,6 @@ impl Game {
                                     pending_toast_n += 1;
                                 }
                             }
-                            SimEvent::TechDebtOverflow => {
-                                if pending_toast_n < pending_toasts.len() {
-                                    pending_toasts[pending_toast_n] = ToastKind::DebtOverflow;
-                                    pending_toast_n += 1;
-                                }
-                            }
                             SimEvent::VoidArtifactAbsorbed { artifact } => {
                                 if pending_toast_n < pending_toasts.len() {
                                     pending_toasts[pending_toast_n] =
@@ -1372,6 +1381,21 @@ impl Game {
                                 trig_intro.get_or_insert(kind);
                             }
                             SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
+                            SimEvent::CollectorDefeated {
+                                x,
+                                y,
+                                reward,
+                                converted_materials,
+                                ..
+                            } => {
+                                let payout = if converted_materials > 0 {
+                                    AuditReward::Materials(converted_materials)
+                                } else {
+                                    items_dirty = true;
+                                    AuditReward::Item(reward)
+                                };
+                                audit = Some((x, y, payout));
+                            }
                             SimEvent::EnemyKilled {
                                 boss: true,
                                 kind,
@@ -1435,7 +1459,19 @@ impl Game {
             }
             // Trigger at most one highest-priority beat per tick so audio cues
             // never duplicate or stomp each other.
-            if let Some((kind, x, y)) = trig_death {
+            if let Some((x, y, payout)) = audit {
+                // The collector uses the Tyrant hull. Keep the encounter role
+                // from the event, since the live HP bar may now name a twin.
+                self.audit_reward = Some(payout);
+                self.cine_target = Some([x, y]);
+                self.start_cine(
+                    Cine::BossDeath {
+                        boss: EnemyId::Tyrant,
+                    },
+                    2_600,
+                );
+            } else if let Some((kind, x, y)) = trig_death {
+                self.audit_reward = None;
                 self.cine_target = Some([x, y]);
                 self.start_cine(Cine::BossDeath { boss: kind }, 2_600);
             } else if let Some(kind) = trig_intro {
@@ -3505,7 +3541,7 @@ impl Game {
         }
     }
 
-    /// Explicit Hotfix Revive (+35% Tech Debt) from the Defeat results screen.
+    /// Explicit Hotfix Revive, charged at the cost shown on the defeat screen.
     pub fn hotfix_revive(&mut self) {
         if self.screen != Screen::Results {
             return;
@@ -3665,6 +3701,7 @@ impl Game {
         );
         let was_transform = matches!(self.cine, Cine::Transform { .. });
         self.cine = Cine::None;
+        self.audit_reward = None;
         self.cine_ms = 0;
         self.cine_len_ms = 0;
         self.cine_target = None;
@@ -3824,7 +3861,16 @@ impl Game {
                     self.fx.cine_intro(fx, fy, c);
                 }
                 Cine::BossDeath { boss } => {
-                    let pal = boss_palette(boss);
+                    let pal = if self.audit_reward.is_some() {
+                        use mirui::prelude::Color;
+                        [
+                            Color::rgb(255, 194, 54),
+                            Color::rgb(255, 239, 157),
+                            Color::rgb(255, 250, 221),
+                        ]
+                    } else {
+                        boss_palette(boss)
+                    };
                     self.fx.cine_death(fx, fy, pal);
                 }
                 Cine::Transform { tag } => {
@@ -4554,6 +4600,12 @@ impl Game {
             max_shield: player.max_shield.round().to_int(),
             debt_pct: self.sim.debt.pct,
             debt_tier: self.sim.debt.tier(),
+            collector_eta: self.sim.collector_eta(),
+            lock_pct: (self.sim.boss_arena.locked_slot_timer / crate::sim::boss_ai::CHAIN_DURATION
+                * 100)
+                .ceil()
+                .to_int()
+                .clamp(0, 100) as u8,
             clean_arch_ready: self.sim.debt.pct < 30
                 && self.sim.player.real_hp_lost_wave == Fixed::ZERO
                 && !self.sim.debt.clean_reward_claimed,

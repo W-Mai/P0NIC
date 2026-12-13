@@ -6,6 +6,8 @@ use super::*;
 use crate::data::{CharacterId, EnemyId, ItemId, Stat, WeaponId, WeaponKind};
 use stats::armor_multiplier;
 
+mod audit;
+
 fn cfg(weapon: WeaponId) -> RunConfig {
     RunConfig {
         character: CharacterId::Allrounder,
@@ -2390,11 +2392,14 @@ fn debt_collector_drops_audit_stamp_and_scales_repeat_spells() {
         y: Fixed::ZERO,
     };
     sim.step(FIXED_DT, idle);
-    assert!(
+    assert_eq!(
         sim.hazards
             .iter()
-            .any(|h| h.kind == super::pickups::HazardKind::BossRing),
-        "Debt Collector must drop tracking Audit Red Stamp hazards"
+            .filter(|h| h.kind == super::pickups::HazardKind::BossRing
+                && h.sky == Some(SkyKind::AuditStamp))
+            .count(),
+        2,
+        "a repeat collector stamps the player's position and a second location"
     );
 }
 

@@ -815,14 +815,16 @@ pub enum ItemId {
     FrameLoop,
     NullSlip,
     ScrapBin,
+    /// Collector-exclusive T4 reward. Never insert into the legacy ID range.
+    Disclaimer,
 }
 
 /// Legacy alias kept for existing call sites.
 pub type ItemEffect = EffectSpec;
 
 impl ItemId {
-    pub const COUNT: usize = 808;
-    pub const ALL: [Self; 808] = [
+    pub const COUNT: usize = 809;
+    pub const ALL: [Self; Self::COUNT] = [
         ItemId::LifeStone,
         ItemId::RegenRing,
         ItemId::HitRing,
@@ -1631,6 +1633,7 @@ impl ItemId {
         ItemId::FrameLoop,
         ItemId::NullSlip,
         ItemId::ScrapBin,
+        ItemId::Disclaimer,
     ];
 
     pub fn def(self) -> &'static ItemDef {
@@ -1695,6 +1698,8 @@ pub enum EffectSpec {
     Goods,
     OldSelf,
     CyberRecon,
+    /// Each copy discounts the base debt of a hotfix revival.
+    Disclaimer,
 }
 
 pub struct ItemDef {
@@ -7503,6 +7508,19 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         EffectSpec::HarvestBonus,
         Some(CharacterId::GarbageCollector)
     ),
+    ItemDef {
+        id: ItemId::Disclaimer,
+        name: ("Disclaimer", "免责声明"),
+        desc: (
+            "Collector reward. Revive base debt -5 points per copy (max 3).",
+            "击败审计官获得。每份降低 5 点复活基础债务，最多叠 3 份。",
+        ),
+        mods: &[],
+        effects: &[EffectSpec::Disclaimer],
+        price: [20, 35, 55, 85],
+        rarity: 4,
+        owner: None,
+    },
 ];
 
 /// Old pure-stat items retired from the shop / crate pool this round.

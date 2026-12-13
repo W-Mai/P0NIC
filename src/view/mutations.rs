@@ -587,6 +587,7 @@ fn item_parts(item: &ItemInst) -> Parts {
                 parts.tint = Some(TINT_RED);
             }
             EffectSpec::BlameShield => parts.gait = Some(Gait::Stomp),
+            EffectSpec::Disclaimer => parts.back = Some(Accessory::ShieldPlates),
             EffectSpec::ShitMountain => parts.orbit = Some(Accessory::Flies),
             EffectSpec::DropDb => parts.back = Some(Accessory::Database),
             EffectSpec::P0Incident => {

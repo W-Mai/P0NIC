@@ -1214,6 +1214,64 @@ fn main() {
                 app.tick();
             }
         }
+        "audit_inbound" | "audit_volley" | "audit_volley_3d" | "audit_lock" | "audit_cleared" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            if scene.ends_with("_3d") {
+                game.toggle_camera();
+            }
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                s.add_tech_debt(100, false);
+                if scene != "audit_inbound" {
+                    let uid = s.spawn_debt_collector();
+                    let boss = s.enemies.iter_mut().find(|e| e.uid == uid).unwrap();
+                    let yaw = if scene.ends_with("_3d") {
+                        g.fx.rig.yaw()
+                    } else {
+                        Fixed::ZERO
+                    };
+                    if scene.ends_with("_3d") {
+                        boss.x = s.player.x + Fixed::from_int(210) * Fixed::sin_deg(yaw)
+                            - Fixed::from_int(105) * Fixed::cos_deg(yaw);
+                        boss.y = s.player.y
+                            + Fixed::from_int(210) * Fixed::cos_deg(yaw)
+                            + Fixed::from_int(105) * Fixed::sin_deg(yaw);
+                    } else {
+                        boss.x = s.player.x + Fixed::from_int(182);
+                        boss.y = s.player.y + Fixed::from_int(40);
+                    }
+                    boss.state = sim::AiState::Chase;
+                    s.boss_arena.gimmick_timer = Fixed::ZERO;
+                    if scene == "audit_cleared" {
+                        boss.hp = Fixed::ZERO;
+                    }
+                    s.player.invuln = Fixed::ZERO;
+                    if scene == "audit_lock" {
+                        s.player.max_hp = Fixed::from_int(100);
+                        s.player.hp = s.player.max_hp;
+                    }
+                    s.weapons[0].cooldown = Fixed::from_int(2);
+                    s.drain_events().for_each(drop);
+                }
+            });
+            if scene == "audit_lock" {
+                for _ in 0..47 {
+                    mock::advance_ms(16);
+                    app.tick();
+                }
+            }
+        }
         "vfx_boss_auras" | "vfx_boss_auras_3d" => {
             let third_person = scene == "vfx_boss_auras_3d";
             game.set_mode(p0nic::sim::RunMode::Classic);
@@ -2924,7 +2982,8 @@ fn main() {
                 app.tick();
             }
         }
-        "results_rich" | "results_defeat" | "results_build" | "results_records" => {
+        "results_rich" | "results_defeat" | "results_build" | "results_disclaimer"
+        | "results_records" => {
             game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);
             game.update(|g| {
@@ -2932,10 +2991,15 @@ fn main() {
                 let all = p0nic::data::ItemId::ALL;
                 let step = (all.len() / 18).max(1);
                 for slot in 0..18 {
-                    let id = all[(slot * step) % all.len()];
+                    let reward = scene == "results_disclaimer" && slot == 12;
+                    let id = if reward {
+                        p0nic::data::ItemId::Disclaimer
+                    } else {
+                        all[(slot * step) % all.len()]
+                    };
                     g.sim.items.push(p0nic::sim::ItemInst {
                         def: id,
-                        tier: ((slot % 4) + 1) as u8,
+                        tier: if reward { 4 } else { ((slot % 4) + 1) as u8 },
                     });
                 }
                 if scene != "results_rich" {
@@ -2958,7 +3022,7 @@ fn main() {
                 app.tick();
             }
             match scene.as_str() {
-                "results_build" => {
+                "results_build" | "results_disclaimer" => {
                     game.show_results_tab(p0nic::model::ResultsTab::Gear(2));
                     for _ in 0..6 {
                         mock::advance_ms(16);

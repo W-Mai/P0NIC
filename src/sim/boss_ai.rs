@@ -6,13 +6,17 @@ use mirui::types::Fixed;
 
 use super::enemies::{AiState, Enemy};
 use super::pickups::{Hazard, HazardKind};
-use super::{ARENA_H, ARENA_W, MAX_ENEMIES, MAX_WEAPONS, Sim, SimEvent, dist};
+use super::{
+    ARENA_H, ARENA_W, MAX_ENEMIES, MAX_WEAPONS, ProjStyle, RingEntry, Sim, SimEvent, dist,
+};
 use crate::data::{EnemyId, ItemPool, MiddlewareId, SkyKind};
 
 pub const MAX_BOSS_NODES: usize = 12;
 pub const BOSS_STAGGER_DURATION: Fixed = Fixed::from_ratio(7, 2); // 3.5s
 pub const BOSS_PHASE_INVULN: Fixed = Fixed::from_ratio(3, 4); // 0.75s
 pub const BOSS_DPS_CAP_PCT: i32 = 18; // 18% max HP per second before 35% soft dampener
+pub(super) const AUDIT_DELAY: Fixed = Fixed::from_int(3);
+pub const CHAIN_DURATION: Fixed = Fixed::from_int(3);
 
 /// Distinguishes standard bosses from special dual-branch / overflow / secret encounters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -140,7 +144,7 @@ pub struct BossArenaState {
     /// MergeHell P2 5-second `git rebase` sync-kill countdown while one twin is downed.
     pub merge_rebase_timer: Fixed,
     pub merge_split_done: bool,
-    /// Countdown from hitting 100% Tech Debt until Debt Collector breaks through the wall.
+    /// Elapsed combat time at 100% debt. At AUDIT_DELAY a full room queues an immediate spawn.
     pub collector_countdown: Fixed,
     /// Total bosses defeated this run (used for Tyrant P3 phantom & 404 memory shift).
     pub defeated_mask: u16,
@@ -241,16 +245,28 @@ impl Sim {
         (Fixed::ZERO, Fixed::ZERO, ARENA_W, ARENA_H)
     }
 
-    /// Spawn the 100% Tech Debt Overflow Debt Collector boss right into the arena!
-    pub fn spawn_debt_collector(&mut self) -> u32 {
-        if self.enemies.len() >= MAX_ENEMIES {
-            return 0;
-        }
-        if self
-            .enemies
+    pub(crate) fn live_collector(&self) -> bool {
+        self.enemies
             .iter()
             .any(|e| e.alive && e.boss_role == BossRole::DebtCollector)
-        {
+    }
+
+    /// None outside an alarm. Zero means the collector is waiting for space.
+    pub fn collector_eta(&self) -> Option<u8> {
+        (self.debt.pct == 100 && !self.live_collector()).then(|| {
+            (AUDIT_DELAY
+                - self
+                    .boss_arena
+                    .collector_countdown
+                    .clamp(Fixed::ZERO, AUDIT_DELAY))
+            .ceil()
+            .to_int() as u8
+        })
+    }
+
+    /// Spawn the 100% Tech Debt Overflow Debt Collector boss right into the arena!
+    pub fn spawn_debt_collector(&mut self) -> u32 {
+        if self.enemies.len() >= MAX_ENEMIES || self.live_collector() {
             return 0;
         }
         let wave_scale = Fixed::from_int((self.wave.max(1) as i32 + 3) / 4).max(Fixed::ONE);
@@ -304,6 +320,7 @@ impl Sim {
         self.spell_cd[idx] = Fixed::ZERO;
         self.boss_uid = Some(uid);
         self.debt.collector_active = true;
+        self.boss_arena.collector_countdown = Fixed::ZERO;
         // Dramatic wall-breach entry: smash nearby office props & cracked walls on arrival!
         self.hit_world_prop_opts(
             sx,
@@ -1072,10 +1089,62 @@ impl Sim {
         }
     }
 
+    /// The ring remains intact while a shot is in flight. A hit locks one
+    /// occupied slot, never more than one per volley. A locked middleware
+    /// stays installed (including its set bonus) but stops modifying attacks.
+    pub(crate) fn interest_chain_hit(&mut self) {
+        if self.boss_arena.locked_ring_slot.is_some() || !self.live_collector() {
+            return;
+        }
+        let mut occupied = [0u8; MAX_WEAPONS];
+        let mut count = 0;
+        for s in 0..MAX_WEAPONS {
+            if !matches!(self.ring_entry(s), RingEntry::Empty) {
+                occupied[count] = s as u8;
+                count += 1;
+            }
+        }
+        if count != 0 {
+            let slot = occupied[self.rng.below(count as u32) as usize];
+            self.boss_arena.locked_ring_slot = Some(slot);
+            self.boss_arena.locked_slot_timer = CHAIN_DURATION;
+            if self.middlewares[usize::from(slot)].is_some() {
+                self.compile_ring();
+            }
+        }
+    }
+
+    fn release_chain(&mut self) {
+        self.boss_arena.locked_slot_timer = Fixed::ZERO;
+        if let Some(slot) = self.boss_arena.locked_ring_slot.take()
+            && self.middlewares[usize::from(slot)].is_some()
+        {
+            self.compile_ring();
+        }
+    }
+
+    fn break_chain(&mut self) {
+        self.release_chain();
+        // A drone can be broken inside the indexed projectile loop. Defuse
+        // the rest of its volley in place rather than removing elements.
+        for p in &mut self.projectiles {
+            if !p.from_player && p.style == ProjStyle::InterestChain {
+                p.style = ProjStyle::BossOrb;
+            }
+        }
+    }
+
+    pub(crate) fn reset_boss_arena(&mut self) {
+        self.release_chain();
+        self.boss_arena.clear_arena();
+        self.debt.collector_active = self.debt.pct == 100 || self.live_collector();
+    }
+
     fn spawn_bill_drone(&mut self, bx: Fixed, by: Fixed) {
         let (bw, bh) = self.world_bounds();
         let dx = (bx + Fixed::from_int(110)).clamp(Fixed::from_int(80), bw - Fixed::from_int(80));
         let dy = (by - Fixed::from_int(70)).clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
+        let (dx, dy) = self.snap_spawn_to_tower_room(dx, dy);
         self.spawn_boss_node(BossNode {
             active: true,
             kind: BossNodeKind::BillDrone,
@@ -1168,9 +1237,13 @@ impl Sim {
             }
             BossNodeKind::BillDrone => {
                 // Unlock Collector's chained ring slot & +35 posture!
-                self.boss_arena.locked_ring_slot = None;
-                self.boss_arena.locked_slot_timer = Fixed::ZERO;
-                if let Some(bi) = boss_idx {
+                self.break_chain();
+                if let Some(bi) = self
+                    .enemies
+                    .iter()
+                    .position(|e| e.alive && e.boss_role == BossRole::DebtCollector)
+                    .or(boss_idx)
+                {
                     self.add_boss_posture(bi, Fixed::from_int(35));
                 }
             }
@@ -1236,35 +1309,29 @@ impl Sim {
         }
         self.boss_arena.weakpoint_cd = (self.boss_arena.weakpoint_cd - dt).max(Fixed::ZERO);
         // 1. Tech Debt 100% OVERFLOW -> Debt Collector spawns after 3s alarm countdown!
-        if self.debt.pct >= 100 && !self.cinematic {
-            let live_collector = self
-                .enemies
-                .iter()
-                .any(|e| e.alive && e.boss_role == BossRole::DebtCollector);
-            if !live_collector {
-                self.boss_arena.collector_countdown += dt;
-                if self.boss_arena.collector_countdown >= Fixed::from_int(3) {
-                    self.boss_arena.collector_countdown = Fixed::ZERO;
-                    self.spawn_debt_collector();
-                }
-            }
-        } else {
+        if self.debt.pct < 100 || self.live_collector() {
             self.boss_arena.collector_countdown = Fixed::ZERO;
+        } else if !self.cinematic {
+            self.boss_arena.collector_countdown =
+                (self.boss_arena.collector_countdown + dt).min(AUDIT_DELAY);
+            if self.boss_arena.collector_countdown >= AUDIT_DELAY {
+                self.spawn_debt_collector();
+            }
         }
 
         // 2. Decay ring slot lock from Debt Collector Interest Chain.
-        if self.boss_arena.locked_slot_timer > Fixed::ZERO {
+        if !self.cinematic && self.boss_arena.locked_ring_slot.is_some() {
             self.boss_arena.locked_slot_timer =
                 (self.boss_arena.locked_slot_timer - dt).max(Fixed::ZERO);
             if self.boss_arena.locked_slot_timer <= Fixed::ZERO {
-                self.boss_arena.locked_ring_slot = None;
+                self.release_chain();
             }
         }
 
         // 3. Per-boss timers: phase_invuln, stagger_timer, sliding DPS window decay.
         let mut live_boss_idx: Option<usize> = None;
         for i in 0..self.enemies.len() {
-            if !self.enemies[i].alive {
+            if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
             }
             let is_boss = (self.enemies[i].kind.def().boss
@@ -1316,7 +1383,7 @@ impl Sim {
                 || self.boss_arena.laser.active
                 || self.boss_arena.board.active
             {
-                self.boss_arena.clear_arena();
+                self.reset_boss_arena();
             }
             return;
         };
@@ -1339,13 +1406,25 @@ impl Sim {
                 let (px, py) = (self.player.x, self.player.y);
                 let dmg = self.enemy_damage(&self.enemies[bi]);
                 // 1) Tracking Audit Red Stamp ("审计红章") slams player's position (+2nd stamp on repeats)!
-                self.spawn_boss_stamp_hazard(px, py, dmg);
+                self.stamp_hazard(px, py, dmg, SkyKind::AuditStamp);
                 if self.debt.collectors_defeated >= 1 {
                     let ox = self.rng.range(Fixed::from_int(-110), Fixed::from_int(110));
                     let oy = self.rng.range(Fixed::from_int(-110), Fixed::from_int(110));
-                    self.spawn_boss_stamp_hazard(px + ox, py + oy, dmg);
+                    self.stamp_hazard(px + ox, py + oy, dmg, SkyKind::AuditStamp);
                 }
-                // 2) Fire crimson-violet Interest Chain volley toward player.
+                // 2) A bill drone gives the player a counter even before
+                // impact. If no node slot is available only fire normal orbs.
+                self.spawn_bill_drone(bx, by);
+                let style = if self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .any(|n| n.active && n.kind == BossNodeKind::BillDrone)
+                {
+                    ProjStyle::InterestChain
+                } else {
+                    ProjStyle::BossOrb
+                };
                 let aim = Fixed::atan2(py - by, px - bx);
                 for k in -1..=1i32 {
                     let a = aim + Fixed::from_ratio(k * 18, 100);
@@ -1355,24 +1434,9 @@ impl Sim {
                         a,
                         Fixed::from_int(300),
                         dmg * Fixed::from_ratio(2, 3),
-                        super::projectiles::ProjStyle::BossOrb,
+                        style,
                     );
                 }
-                // 3) Lock 1 random occupied ring slot for 3s & spawn a BillDrone to smash!
-                let mut occupied = [0u8; MAX_WEAPONS];
-                let mut occ_n = 0usize;
-                for s in 0..MAX_WEAPONS {
-                    if !matches!(self.ring_entry(s), super::RingEntry::Empty) {
-                        occupied[occ_n] = s as u8;
-                        occ_n += 1;
-                    }
-                }
-                if occ_n > 0 {
-                    let pick = occupied[self.rng.below(occ_n as u32) as usize];
-                    self.boss_arena.locked_ring_slot = Some(pick);
-                    self.boss_arena.locked_slot_timer = Fixed::from_int(3);
-                }
-                self.spawn_bill_drone(bx, by);
             } else if role == BossRole::NasdaqBehemoth {
                 self.boss_arena.gimmick_timer = Fixed::from_ratio(11, 2);
                 let (rx0, ry0, rw, rh) = self.boss_arena_rect();
@@ -1979,18 +2043,28 @@ impl Sim {
                 e.hp = Fixed::ZERO;
             }
         }
-        self.boss_arena.clear_arena();
+        // Killing a second boss must not remove a surviving collector's
+        // bill drone or its lock while the collector is still attacking.
+        if !self.live_collector() {
+            self.reset_boss_arena();
+        }
         if role == BossRole::DebtCollector {
-            self.debt.pct = 0;
-            self.debt.collector_active = false;
+            self.hazards.retain(|h| h.sky != Some(SkyKind::AuditStamp));
+            self.break_chain();
+            self.reduce_tech_debt(100);
             self.debt.collectors_defeated = self.debt.collectors_defeated.saturating_add(1);
-            // Award a guaranteed Tier 4 RuleBreaker item ("Disclaimer / 免责声明" flavor reward)!
-            let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-            self.grant_item(reward, 4);
+            let reward = crate::data::ItemId::Disclaimer;
+            let before = self.player.materials;
+            let granted = self.grant_item(reward, 4);
             self.emit(SimEvent::CollectorDefeated {
                 x,
                 y,
                 reward,
+                converted_materials: if granted {
+                    0
+                } else {
+                    self.player.materials - before
+                },
                 defeated_total: self.debt.collectors_defeated,
             });
         } else if role == BossRole::NasdaqBehemoth {
@@ -2077,9 +2151,11 @@ impl Sim {
         }
     }
 
-    /// Helper: keep `SkyKind` & `Hazard` referenced for boss-specific sky drops.
-    #[allow(dead_code)]
     pub(crate) fn spawn_boss_stamp_hazard(&mut self, x: Fixed, y: Fixed, dmg: Fixed) {
+        self.stamp_hazard(x, y, dmg, SkyKind::Calendar);
+    }
+
+    fn stamp_hazard(&mut self, x: Fixed, y: Fixed, dmg: Fixed, sky: SkyKind) {
         self.add_hazard(Hazard {
             x,
             y,
@@ -2088,7 +2164,7 @@ impl Sim {
             total: Fixed::from_ratio(4, 5),
             damage: dmg,
             kind: HazardKind::BossRing,
-            sky: Some(SkyKind::Calendar),
+            sky: Some(sky),
             palm: false,
         });
     }

@@ -254,6 +254,8 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
         reward: ItemId,
+        /// Nonzero if the Architect's full rack converted the drop instead.
+        converted_materials: i32,
         defeated_total: u8,
     },
     /// A destructible 3D office prop shattered.

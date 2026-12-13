@@ -13,7 +13,8 @@ use crate::data::{EnemyId, TransformTag};
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{
-    Cine, Game, Screen, TRANSFORM_BACK_LOCK_MS, TRANSFORM_HEAD_LOCK_MS, TRANSFORM_ORBIT_LOCK_MS,
+    AuditReward, Cine, Game, Screen, TRANSFORM_BACK_LOCK_MS, TRANSFORM_HEAD_LOCK_MS,
+    TRANSFORM_ORBIT_LOCK_MS,
 };
 use crate::sim::{BossRole, Phase};
 use crate::theme;
@@ -221,12 +222,15 @@ fn skip_hint(mode: InputMode) -> Phrase {
     }
 }
 
-fn card_name_of(cine: Cine, lang: Lang) -> &'static str {
+fn card_name_of(cine: Cine, role: BossRole, lang: Lang) -> &'static str {
     let phase_idx = match cine {
         // `Cine::PhaseBeat` stores 1-based phase (`2` or `3`); `boss_card` is 0-based.
         Cine::PhaseBeat { phase, .. } => phase.saturating_sub(1),
         _ => 0,
     };
+    if role == BossRole::DebtCollector {
+        return i18n::phrase(crate::data::audit_card(phase_idx).name).pick(locale_of(lang));
+    }
     match boss_of(cine) {
         Some(b) => match crate::data::boss_card(b, phase_idx) {
             Some(c) => {
@@ -240,6 +244,14 @@ fn card_name_of(cine: Cine, lang: Lang) -> &'static str {
             None => "",
         },
         None => "",
+    }
+}
+
+fn clear_reward(reward: Option<AuditReward>) -> String {
+    match reward {
+        Some(AuditReward::Item(id)) => format!("T4  ·  {}", i18n::phrase(id.def().name).get()),
+        Some(AuditReward::Materials(n)) => format!("{} +{n}", i18n::MATERIALS.get()),
+        None => i18n::CINE_BOSS_CLEARED_SUB.get().to_string(),
     }
 }
 
@@ -557,7 +569,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Primary,
-                        text: ${ card_name_of(game.cine(), game.lang()) },
+                        text: ${ card_name_of(game.cine(), game.hud().boss_role, game.lang()) },
                         capacity: 48
                     )
                 }
@@ -567,9 +579,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
             Column (
                 visible: ${ matches!(game.cine(), Cine::BossDeath { .. }) },
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(22)) },
-                left: 0,
-                width: Dimension::FULL,
+                top: ${ crate::ui::safe_area::current().top + crate::ui::safe_area::current().content_height() * 22 / 100 },
+                left: ${ crate::ui::safe_area::current().left },
+                width: ${ crate::ui::safe_area::current().width() },
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
             ) [IgnoreHitTest] {
@@ -584,16 +596,18 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 ] {
                     Text (
                         style: LABEL,
-                        font_size: theme::TEXT_HEADLINE,
+                        font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                         height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                        text_color: ColorToken::Success,
-                        text: ${ i18n::CINE_BOSS_CLEARED }
+                        text_color: ${ if game.audit_reward().is_some() { theme::COIN } else { ColorToken::Success } },
+                        text: ${ if game.audit_reward().is_some() {
+                            Phrase::new("DEBT CLEARED  0%", "技术债已核销  0%")
+                        } else { i18n::CINE_BOSS_CLEARED } }
                     )
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::OnSurfaceVariant,
-                        text: ${ i18n::CINE_BOSS_CLEARED_SUB }
+                        text_color: ${ if game.audit_reward().is_some() { ColorToken::OnSurface } else { ColorToken::OnSurfaceVariant } },
+                        text: ${ clear_reward(game.audit_reward()) }, capacity: 128
                     )
                 }
             }
