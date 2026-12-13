@@ -479,6 +479,134 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
     }
 }
 
+#[test]
+fn floor_titles_clear_the_minimap_and_player_in_all_touch_layouts() {
+    use mirui::ui::{InteractionFeedback, Parent, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::{i18n::Lang, input::InputMode, ui::minimap::MinimapCanvas};
+
+    let _clock = mock::install();
+    for (w, h) in [
+        (320, 624),
+        (360, 225),
+        (390, 758),
+        (400, 240),
+        (500, 240),
+        (540, 252),
+        (548, 280),
+        (560, 240),
+        (590, 290),
+        (640, 294),
+        (710, 314),
+        (710, 369),
+        (1280, 720),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_mode(sim::RunMode::Tower);
+        game.start_run();
+        for (floor, lang, name) in [
+            (1, Lang::En, "Tower of Crunch"),
+            (7, Lang::En, "Core Prod Database"),
+            (6, Lang::Zh, "未定义虚空层"),
+        ] {
+            game.update(|g| {
+                g.skip_cine();
+                g.set_input_mode(InputMode::Touch);
+                g.set_lang(lang);
+                g.sim.enter_tower_floor(floor, 0);
+            });
+            tick(&mut app, 5);
+            let world = &app.world;
+            let plate = |child| {
+                let parent = world.get::<Parent>(child).unwrap().0;
+                world.get::<ComputedRect>(parent).unwrap().0
+            };
+            let map = world
+                .query::<MinimapCanvas>()
+                .iter()
+                .find(|(e, m)| !m.full && !is_hidden_in_tree(world, *e))
+                .map(|(e, _)| plate(e))
+                .expect("visible minimap");
+            let title = world
+                .query::<Text>()
+                .iter()
+                .find(|(e, t)| t.resolve(None).contains(name) && !is_hidden_in_tree(world, *e))
+                .map(|(e, _)| plate(e))
+                .unwrap_or_else(|| panic!("{w}x{h}: missing {name}"));
+            assert!(title.w > Fixed::ZERO && title.h > Fixed::ZERO);
+            assert!(title.x >= Fixed::ZERO && title.x + title.w <= Fixed::from(w));
+            let hero = Rect::new(
+                Fixed::from(w) / 2 - Fixed::from_int(14),
+                Fixed::from(h) / 2 - Fixed::from_int(14),
+                28,
+                28,
+            );
+            assert!(
+                title.intersect(&hero).is_none(),
+                "{w}x{h}: {name} over hero"
+            );
+            assert!(title.intersect(&map).is_none(), "{w}x{h}: {name} over map");
+            for (e, _) in world.query::<InteractionFeedback>().iter() {
+                if is_hidden_in_tree(world, e) {
+                    continue;
+                }
+                let Some(ComputedRect(button)) = world.get::<ComputedRect>(e) else {
+                    continue;
+                };
+                assert!(
+                    title.intersect(button).is_none(),
+                    "{w}x{h}: {name} {title:?} over button {button:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tower_boss_strip_keeps_the_player_and_map_in_view_on_phones() {
+    use mirui::ui::{Parent, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::{i18n::Lang, input::InputMode, ui::minimap::MinimapCanvas};
+
+    let _clock = mock::install();
+    for (w, h) in [(360, 240), (390, 758), (400, 240), (548, 280), (560, 240)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_mode(sim::RunMode::Tower);
+        game.set_run_seed(1);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(InputMode::Touch);
+            g.set_lang(Lang::En);
+            g.sim.spawn_debt_collector();
+            drop(g.sim.drain_events());
+        });
+        tick(&mut app, 5);
+        let world = &app.world;
+        let parent = |e| world.get::<Parent>(e).unwrap().0;
+        let map = world
+            .query::<MinimapCanvas>()
+            .iter()
+            .find(|(e, m)| !m.full && !is_hidden_in_tree(world, *e))
+            .map(|(e, _)| world.get::<ComputedRect>(parent(e)).unwrap().0)
+            .expect("visible minimap");
+        let boss = world
+            .query::<Text>()
+            .iter()
+            .find(|(e, t)| t.resolve(None) == "Audit" && !is_hidden_in_tree(world, *e))
+            .map(|(e, _)| world.get::<ComputedRect>(parent(parent(e))).unwrap().0)
+            .unwrap_or_else(|| panic!("{w}x{h}: missing audit strip"));
+        assert!(boss.w > Fixed::ZERO && boss.h > Fixed::ZERO);
+        assert!(boss.y + boss.h <= Fixed::from(h) / 2 - Fixed::from_int(16));
+        assert!(
+            boss.intersect(&map).is_none(),
+            "{w}x{h}: {boss:?} vs {map:?}"
+        );
+    }
+}
+
 /// Inspect the composited frame, so a second copy in the transparent stage
 /// cannot silently undo the depth test in the wall pass.
 #[test]

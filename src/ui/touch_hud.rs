@@ -271,6 +271,11 @@ pub fn virtual_joystick(game: model!(Game)) -> Entity {
     }
 }
 
+fn narrow_arc() -> bool {
+    let area = crate::ui::safe_area::current();
+    area.short_landscape() && area.content_width() < 410
+}
+
 /// Right-hand ergonomic Touch Action Arc (visible ONLY in `InputMode::Touch`
 /// during live combat): 1 large primary Dash button + up to 2 satellite buttons
 /// (Active Artifact + Hotfix Macro, auto-hidden when empty) so 75%+ of the
@@ -302,11 +307,14 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     && !game.cine().hides_hud()
             }
         ) [IgnoreHitTest] {
-            Row (gap: theme::GAP_SM, align: AlignItems::FlexEnd) {
+            Row (
+                column_gap: ${ if narrow_arc() { theme::GAP_XS } else { theme::GAP_SM } },
+                align: AlignItems::FlexEnd
+            ) {
                 // Satellite #2: Single-use Hotfix Macro pixel arcade button (auto-hidden when empty).
                 View (
                     visible: ${ game.hud().macro_slot.is_some() },
-                    width: @width { pick(width, 48, 58) },
+                    width: @width { pick(width, if narrow_arc() { 44 } else { 48 }, 58) },
                     height: @width { pick(width, 48, 58) },
                     padding: (Dimension::px(4), Dimension::px(4)),
                     align: AlignItems::Center,
@@ -339,21 +347,22 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 // A vertical stack reaches the pause and stats buttons when
                 // browser chrome leaves only a shallow landscape viewport.
                 View (
-                    direction: @width {
-                        if width >= Fixed::from_int(500) && crate::ui::widgets::viewport_is_short() {
+                    direction: ${
+                        let area = crate::ui::safe_area::current();
+                        if area.short_landscape() || (area.content_width() >= 500 && crate::ui::widgets::viewport_is_short()) {
                             mirui::ui::layout::FlexDirection::Row
                         } else {
                             mirui::ui::layout::FlexDirection::Column
                         }
                     },
                     row_gap: theme::GAP_SM,
-                    column_gap: theme::GAP_SM,
+                    column_gap: ${ if narrow_arc() { theme::GAP_XS } else { theme::GAP_SM } },
                     align: AlignItems::FlexEnd
                 ) {
                     // Satellite #1: Chargeable Active Artifact pixel arcade button + charge meter.
                     View (
                         visible: ${ game.hud().active_artifact.is_some() },
-                        width: @width { pick(width, 54, 64) },
+                        width: @width { pick(width, if narrow_arc() { 50 } else { 54 }, 64) },
                         height: @width { pick(width, 54, 64) },
                         padding: (Dimension::px(4), Dimension::px(4)),
                         align: AlignItems::Center,
@@ -406,7 +415,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     }
                     // Primary large Panic Dash pixel arcade keycap button + cooldown bar.
                     View (
-                        width: @width { pick(width, 66, 78) },
+                        width: @width { pick(width, if narrow_arc() { 56 } else { 66 }, 78) },
                         height: @width { pick(width, 66, 78) },
                         padding: (Dimension::px(6), Dimension::px(6)),
                         align: AlignItems::Center,

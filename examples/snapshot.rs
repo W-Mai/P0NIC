@@ -399,6 +399,29 @@ fn main() {
             enter_arena(&game);
             game.abandon();
         }
+        "touch_arrival" | "touch_arrival_404" | "touch_arrival_b2" => {
+            game.set_mode(sim::RunMode::Tower);
+            game.set_run_seed(1);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                g.set_input_mode(p0nic::input::InputMode::Touch);
+                match scene.as_str() {
+                    "touch_arrival_404" => g.sim.enter_tower_floor(6, 0),
+                    "touch_arrival_b2" => g.sim.enter_tower_floor(7, 0),
+                    _ => {
+                        // The former collector spawn clamped onto this corner.
+                        g.sim.player.x = Fixed::from_int(1640);
+                        g.sim.player.y = Fixed::from_int(1560);
+                    }
+                }
+                g.sim.add_tech_debt(100, false);
+            });
+            for _ in 0..24 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "tower1f" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

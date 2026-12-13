@@ -95,57 +95,113 @@ fn banner_alpha(elapsed: u64) -> u8 {
 }
 
 /// The opening banner's wording, per language.
-fn wave_banner_text(lang: crate::i18n::Lang, wave: u32, tower: bool, floor: u8, lap: u8) -> String {
+fn wave_banner_text(
+    lang: Lang,
+    wave: u32,
+    tower: bool,
+    floor: u8,
+    lap: u8,
+    stacked: bool,
+) -> String {
     if tower {
+        let sep = if stacked { "\n" } else { " · " };
         if floor == 7 {
             return match lang {
-                crate::i18n::Lang::Zh => "B2 · 核心生产数据库".to_string(),
-                crate::i18n::Lang::En => "B2 · Core Prod Database".to_string(),
+                Lang::Zh => format!("B2{sep}核心生产数据库"),
+                Lang::En => format!("B2{sep}Core Prod Database"),
             };
         }
         if floor == 6 {
             return match lang {
-                crate::i18n::Lang::Zh => "404 未定义虚空层".to_string(),
-                crate::i18n::Lang::En => "Floor 404 · Undefined Void".to_string(),
+                Lang::Zh if stacked => "404\n未定义虚空层".to_string(),
+                Lang::Zh => "404 未定义虚空层".to_string(),
+                Lang::En => format!("Floor 404{sep}Undefined Void"),
             };
         }
         if floor == 5 {
             return match lang {
-                crate::i18n::Lang::Zh => "5F · 纳斯达克敲钟塔".to_string(),
-                crate::i18n::Lang::En => "5F · Nasdaq Bell Tower".to_string(),
+                Lang::Zh => format!("5F{sep}纳斯达克敲钟塔"),
+                Lang::En => format!("5F{sep}Nasdaq Bell Tower"),
             };
         }
         return match (lang, lap > 0) {
-            (crate::i18n::Lang::Zh, true) => format!("二周目 L{lap} · 第 {floor} 层"),
-            (crate::i18n::Lang::Zh, false) => format!("大厂爬塔 · 第 {floor} 层"),
-            (crate::i18n::Lang::En, true) => format!("Victory Lap {lap} · Floor {floor}F"),
-            (crate::i18n::Lang::En, false) => format!("Tower of Crunch · Floor {floor}F"),
+            (Lang::Zh, true) => format!("二周目 L{lap}{sep}第 {floor} 层"),
+            (Lang::Zh, false) => format!("大厂爬塔{sep}第 {floor} 层"),
+            (Lang::En, true) => format!("Victory Lap {lap}{sep}Floor {floor}F"),
+            (Lang::En, false) => format!("Tower of Crunch{sep}Floor {floor}F"),
         };
     }
     match lang {
-        crate::i18n::Lang::Zh => format!("第 {wave} 波"),
-        crate::i18n::Lang::En => format!("Wave {wave}"),
+        Lang::Zh => format!("第 {wave} 波"),
+        Lang::En => format!("Wave {wave}"),
     }
 }
 
-// Reserve the space taken by vitals on the left and the speed button,
-// stats and map on the right. Use the safe width, never the render size.
-fn banner_layout(game: &crate::model::GameHandle) -> (i32, u16) {
-    let _ = game.revision();
-    let area = crate::ui::safe_area::current();
-    let width = game.read(|g| g.input.viewport[0]) - Fixed::from_int(area.left + area.right);
-    if !game.hud().tower_active {
-        return (pick(width, 46, 154), crate::ui::widgets::title_size(width));
+struct BannerLayout {
+    left: i32,
+    width: i32,
+    top: i32,
+    size: u16,
+    stacked: bool,
+}
+
+impl BannerLayout {
+    fn text_height(&self) -> i32 {
+        line_box(self.size) * if self.stacked { 2 } else { 1 }
     }
-    match width.to_int() {
-        // Below both plates, with room for the minimap beside the title.
-        ..=459 if area.content_height() >= 420 => (116, theme::TEXT_CAPTION),
-        ..=459 => (82, theme::TEXT_CAPTION),
-        460..=959 => (pick(width, 56, 132), theme::TEXT_BODY),
-        // In the gap between the plates, including the longer English titles.
+}
+
+fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
+    let area = crate::ui::safe_area::current();
+    let w = area.content_width();
+    let width = Fixed::from_int(w);
+    let mut layout = BannerLayout {
+        left: 0,
+        width: w,
+        top: pick(width, 46, 154),
+        size: crate::ui::widgets::title_size(width),
+        stacked: false,
+    };
+    if !game.hud().tower_active {
+        return layout;
+    }
+    // On short screens the opening plate has to clear the *player* as
+    // well as the map. Split longer titles at the floor separator.
+    if game.input_mode() == InputMode::Touch && area.content_height() < 420 {
+        let (left, right, top) = if area.map_beside_timer() {
+            // "Materials" replaces "Mats" at the compact width breakpoint.
+            let margin = if w < crate::ui::widgets::COMPACT_WIDTH {
+                272
+            } else {
+                296
+            };
+            (136, w - margin, 8)
+        } else {
+            // Below the timer, between vitals and the map.
+            (136, w - 94, 60)
+        };
+        let span = right - left;
+        return BannerLayout {
+            left,
+            width: span.max(1),
+            top,
+            size: if span >= 248 {
+                theme::TEXT_BODY
+            } else {
+                theme::TEXT_CAPTION
+            },
+            stacked: span < 190,
+        };
+    }
+    (layout.top, layout.size) = match w {
+        // In portrait the map sits below the timer, ending at y=132.
+        ..=459 => (142, theme::TEXT_CAPTION),
+        460..=519 => (60, theme::TEXT_CAPTION),
+        520..=959 => (pick(width, 56, 132), theme::TEXT_BODY),
         960..=1119 => (HUD_EDGE, theme::TEXT_BODY),
         _ => (HUD_EDGE, theme::TEXT_HEADLINE),
-    }
+    };
+    layout
 }
 
 /// Opening wave banner: under the HUD plates and above the fight, fading, and
@@ -155,9 +211,9 @@ fn wave_banner(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: ${ banner_layout(&game).0 },
-            left: 0,
-            width: Dimension::FULL,
+            top: ${ banner_layout(&game).top },
+            left: ${ banner_layout(&game).left },
+            width: ${ Dimension::px(banner_layout(&game).width) },
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             visible: ${ game.hud().phase == Phase::Arena
@@ -177,14 +233,15 @@ fn wave_banner(game: model!(Game)) -> Entity {
                 Text (
                     style: TITLE,
                     opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) },
-                    font_size: ${ FontSize::pixels(banner_layout(&game).1) },
-                    height: ${ Dimension::px(line_box(banner_layout(&game).1)) },
+                    font_size: ${ FontSize::pixels(banner_layout(&game).size) },
+                    height: ${ Dimension::px(banner_layout(&game).text_height()) },
                     text: ${ wave_banner_text(
                         game.lang(),
                         game.hud().wave,
                         game.hud().tower_active,
                         game.hud().tower_floor,
                         game.hud().tower_lap,
+                        banner_layout(&game).stacked,
                     ) },
                     capacity: 36
                 )
@@ -265,6 +322,7 @@ fn combat_hud(game: model!(Game)) -> Entity {
                 context_hover_card (game.clone())
                 hud_bottom (game.clone())
             }
+            boss_strip (game.clone())
             boss_meter (game.clone())
             boss_arrow (game.clone())
             virtual_joystick (game.clone())
@@ -326,7 +384,6 @@ fn hud_top(game: model!(Game)) -> Entity {
                 surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
-            boss_strip (game.clone())
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                     tower_minimap (game.clone(), true)
@@ -775,20 +832,29 @@ fn boss_title(game: &crate::model::GameHandle) -> Phrase {
     }
 }
 
-// The strip sits between vitals and the run controls. Reserve extra room
-// when the tower map joins the controls on short landscape screens.
+// The full plate obscures the player on a short phone and clips into
+// the minimap on a tall one. Use the opening title's space during fights.
+fn boss_below_timer() -> bool {
+    crate::ui::safe_area::current().content_width() < 398
+}
+
 fn boss_strip_width(game: &crate::model::GameHandle) -> i32 {
-    let _ = game.revision();
     let area = crate::ui::safe_area::current();
-    let [w, h] = game.read(|g| g.input.viewport);
-    let beside =
-        game.hud().tower_active && game.input_mode() == InputMode::Touch && area.short_landscape();
-    let room = w.to_int() - area.left - area.right - if beside { 412 } else { 330 };
-    if h.to_int() < crate::ui::widgets::COMPACT_HEIGHT && room >= 68 {
-        room.min(228)
-    } else {
-        0
+    let w = area.content_width();
+    if !is_compact(Fixed::from_int(w)) {
+        return 0;
     }
+    if boss_below_timer() {
+        return (w - if game.hud().tower_active { 230 } else { 146 }).clamp(1, 228);
+    }
+    let beside =
+        game.hud().tower_active && game.input_mode() == InputMode::Touch && area.map_beside_timer();
+    let groups = if w < crate::ui::widgets::COMPACT_WIDTH {
+        330
+    } else {
+        360
+    };
+    (w - groups - if beside { 86 } else { 0 }).min(228)
 }
 
 #[compose]
@@ -796,6 +862,9 @@ fn boss_strip(game: model!(Game)) -> Entity {
     ui! {
         Column (
             visible: ${ plate_visible(&game) && boss_strip_width(&game) > 0 },
+            position: Position::Absolute,
+            left: 136,
+            top: ${ if boss_below_timer() { 60 } else { 6 } },
             width: ${ Dimension::px(boss_strip_width(&game)) }, height: Dimension::px(40),
             padding: Padding::px(4),
             gap: 1, align: AlignItems::Stretch
@@ -806,8 +875,10 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     style: CARD_NAME, grow: 1, min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface, text: ${
-                        if game.hud().boss_is_collector && boss_strip_width(&game) < 154 {
-                            if game.hud().lock_pct > 0 { HIT_DRONE } else { Phrase::new("Audit", "审计官") }
+                        let width = boss_strip_width(&game);
+                        if game.hud().boss_is_collector && width < 212 {
+                            if game.hud().lock_pct > 0 && width < 154 { HIT_DRONE }
+                            else { Phrase::new("Audit", "审计官") }
                         } else { boss_title(&game) }
                     }, capacity: 48
                 )
@@ -3725,7 +3796,7 @@ fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
     let (w, h) = (area.content_width(), area.content_height());
     let compact = is_compact(Fixed::from_int(w));
     let tower = game.hud().tower_active;
-    let beside = tower && game.input_mode() == InputMode::Touch && area.short_landscape();
+    let beside = tower && game.input_mode() == InputMode::Touch && area.map_beside_timer();
     let boss = plate_visible(game);
     let (x0, x1, y) = if game.hud().phase == Phase::Shop {
         (12, w - 12, 8)
@@ -3779,8 +3850,9 @@ fn banner_has_room(game: &crate::model::GameHandle) -> bool {
         .take(layout.slots)
         .take_while(|&&e| toast_live(e, now))
         .count();
-    let (top, size) = banner_layout(game);
-    top + line_box(size) + 8 <= layout.top || top >= layout.top + rows as i32 * 68
+    let banner = banner_layout(game);
+    banner.top + banner.text_height() + 8 <= layout.top
+        || banner.top >= layout.top + rows as i32 * 68
 }
 
 /// The newest acquisitions go first. Rotate overflow through the last

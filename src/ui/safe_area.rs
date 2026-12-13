@@ -42,9 +42,14 @@ impl SafeArea {
         }
     }
 
-    /// Short landscape screens cannot stack the map over the touch controls.
     pub fn short_landscape(self) -> bool {
         self.h < 326 && self.w > self.h
+    }
+
+    /// Leave room for vitals, the floor or boss strip, and the timer.
+    /// Narrower touch screens use a shallow map below the timer instead.
+    pub fn map_beside_timer(self) -> bool {
+        self.short_landscape() && self.w >= 540
     }
 
     pub fn width(self) -> Dimension {

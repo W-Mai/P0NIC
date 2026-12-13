@@ -246,15 +246,27 @@ fn floor_badge(floor: u8, lap: u8) -> String {
     }
 }
 
+fn shallow_map(game: &crate::model::GameHandle) -> bool {
+    let area = crate::ui::safe_area::current();
+    game.input_mode() == crate::input::InputMode::Touch
+        && area.short_landscape()
+        && !area.map_beside_timer()
+}
+
 /// Compact top-right minimap card (visible only in Tower of Crunch combat).
 /// Tap or press `M` to expand the full-floor blueprint schematic.
 #[compose]
 pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
     ui! {
-        Column (
+        View (
             visible: ${ game.hud().tower_active && game.hud().phase == Phase::Arena
                 && beside_status == (game.input_mode() == crate::input::InputMode::Touch
-                    && crate::ui::safe_area::current().short_landscape()) },
+                    && crate::ui::safe_area::current().map_beside_timer()) },
+            direction: ${ if shallow_map(&game) {
+                mirui::ui::layout::FlexDirection::Row
+            } else {
+                mirui::ui::layout::FlexDirection::Column
+            } },
             width: @width { Dimension::px(pick(width, 82, 124)) },
             padding: Padding::px(4),
             row_gap: 2,
@@ -265,7 +277,7 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
             InteractionFeedback,
         ] on Tap { game.toggle_full_map(); } {
             Row (
-                width: Dimension::FULL,
+                width: ${ if shallow_map(&game) { Dimension::Auto } else { Dimension::FULL } },
                 justify: JustifyContent::SpaceBetween,
                 align: AlignItems::Center
             ) {
@@ -297,8 +309,11 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
                 )
             }
             View (
-                width: Dimension::FULL,
-                height: @width { Dimension::px(pick(width, 48, 76)) }
+                width: ${ if shallow_map(&game) { Dimension::Auto } else { Dimension::FULL } },
+                grow: 1,
+                height: ${ Dimension::px(if shallow_map(&game) { 36 } else {
+                    pick(Fixed::from_int(crate::ui::safe_area::current().content_width()), 48, 76)
+                }) }
             ) [
                 MinimapCanvas { game: game.clone(), full: false },
                 IgnoreHitTest,
