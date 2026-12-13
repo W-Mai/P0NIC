@@ -11,7 +11,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v4 adds InterestChain, AuditStamp and the collector-exclusive item ID.
 // Their wire tags were appended, so old checkpoints keep the same layout.
 // v5 appends achievement counters and the run's peak debt.
-const VERSION: u16 = 5;
+// v6 appends the other faces of the Architect's rotating pedestals.
+const VERSION: u16 = 6;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -602,7 +603,7 @@ record!(Pedestal {
     room_id,
     is_vault,
     is_angel,
-});
+} reset { alternate: None });
 record!(Pickup {
     x,
     y,
@@ -904,6 +905,9 @@ impl Sim {
         self.daily_started_on.put(out);
         self.route_fork.progress.put(out);
         self.feats.put(out);
+        for ped in &self.world_props.pedestals {
+            ped.alternate.put(out);
+        }
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -950,6 +954,20 @@ impl Sim {
             sim.feats.wave.incomplete = sim.phase == Phase::Arena;
             sim.feats.peak_debt = sim.peak_debt();
         }
+        if version >= 6 {
+            for ped in &mut sim.world_props.pedestals {
+                ped.alternate = Option::get(&mut payload)?;
+            }
+        } else if sim.tainted_kind() == Some(TaintedKind::MinimalistArchitect) {
+            // An older passive could turn an earned T4 into a weapon or a
+            // lower-tier item. Repair only the still unclaimed twin drops.
+            for pi in 0..props::MAX_PEDESTALS {
+                if sim.is_twin_pedestal(pi) && !sim.is_twin_drop(pi) {
+                    let id = sim.meta_pick_item_pool(crate::data::ItemPool::RuleBreaker);
+                    sim.world_props.pedestals[pi].kind = OfferKind::Item(id, 4);
+                }
+            }
+        }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
 
@@ -984,6 +1002,12 @@ impl Sim {
         }
         let valid_slot = |i: u8| usize::from(i) < MAX_WEAPONS;
         let valid_tier = |i: u8| (1..=4).contains(&i);
+        let valid_offer = |o| match o {
+            OfferKind::Weapon(_, tier)
+            | OfferKind::Item(_, tier)
+            | OfferKind::Middleware(_, tier) => valid_tier(tier),
+            OfferKind::ActiveArtifact(_) => true,
+        };
         let (w, h) = self.world_bounds();
         self.config.danger <= 5
             && (1..=28).contains(&self.wave)
@@ -1018,6 +1042,27 @@ impl Sim {
             && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
             && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
             && self.items.len() <= MAX_SAVED_ITEMS
+            && self
+                .world_props
+                .pedestals
+                .iter()
+                .enumerate()
+                .all(|(pi, p)| {
+                    if !p.active {
+                        return true;
+                    }
+                    if self.is_twin_pedestal(pi)
+                        && (!self.is_twin_drop(pi)
+                            || p.alternate
+                                .is_some_and(|other| !matches!(other, OfferKind::Item(_, 4))))
+                    {
+                        return false;
+                    }
+                    valid_offer(p.kind)
+                        && p.alternate
+                            .is_none_or(|other| valid_offer(other) && p.kind != other)
+                })
+            && self.offers.iter().all(|o| valid_offer(o.kind))
             && self.items.iter().all(|i| valid_tier(i.tier))
             && self.weapons.len() <= MAX_WEAPONS
             && self
@@ -1219,6 +1264,105 @@ mod tests {
         assert!(continued.route_fork.bounty_done);
         classic.end_wave();
         assert_eq!(v2(&classic).route_fork.progress.kills(), 0);
+    }
+
+    #[test]
+    fn architect_pair_keeps_phase_price_and_random_stream_until_an_explicit_reroll() {
+        let mut sim = run(RunMode::Tower);
+        sim.config.character = CharacterId::Ranger;
+        sim.tainted = true;
+        sim.world_props.clear();
+        let (x, y) = (sim.player.x, sim.player.y);
+        let period = Fixed::from_ratio(3, 2);
+        for (room, offer) in [
+            OfferKind::Item(ItemId::LifeStone, 4),
+            OfferKind::Weapon(WeaponId::Missile, 3),
+            OfferKind::Middleware(MiddlewareId::BountyHook, 2),
+            OfferKind::ActiveArtifact(ActiveArtifactId::VoidProjector),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(sim.spawn_pedestal(offer, x, y, 37, room as u8, false, false));
+        }
+        let initial = sim.world_props.pedestals;
+        sim.update_tainted(period - Fixed::HALF);
+        sim = resume(&sim);
+        assert_eq!(sim.world_props.pedestals, initial);
+        sim.update_tainted(Fixed::HALF);
+        for (old, ped) in initial.iter().zip(&sim.world_props.pedestals).take(4) {
+            assert_eq!(ped.alternate, Some(old.kind));
+            assert_ne!(ped.kind, old.kind);
+            assert_eq!(ped.price, 37);
+            assert_eq!(
+                shop::offer_effective_tier(ped.kind),
+                shop::offer_effective_tier(old.kind)
+            );
+        }
+        let once = bytes(&sim);
+        sim = resume(&sim);
+        for _ in 0..10 {
+            sim.update_tainted(period);
+            sim.update_tainted(period);
+        }
+        assert_eq!(
+            bytes(&sim),
+            once,
+            "steady swaps must not redraw from either RNG"
+        );
+        let other = sim.world_props.pedestals[0];
+        assert_eq!(sim.reroll_room_pedestals(1), 1);
+        assert_eq!(sim.world_props.pedestals[0], other);
+        let rolled = sim.world_props.pedestals[1].kind;
+        assert!(sim.world_props.pedestals[1].alternate.is_none());
+        sim.update_tainted(period);
+        assert_eq!(sim.world_props.pedestals[1].alternate, Some(rolled));
+        sim.world_props.pedestals[1].active = false;
+        assert!(sim.spawn_pedestal(initial[0].kind, x, y, 0, 0, false, false));
+        assert!(sim.world_props.pedestals[1].alternate.is_none());
+        sim.update_tainted(period);
+        sim = resume(&sim);
+        assert_eq!(
+            sim.world_props.pedestals[1].alternate,
+            Some(initial[0].kind)
+        );
+    }
+
+    #[test]
+    fn architect_v5_recovers_only_unclaimed_damaged_twins() {
+        let mut sim = run(RunMode::Classic);
+        sim.wave = 11;
+        sim.config.character = CharacterId::Ranger;
+        sim.tainted = true;
+        sim.route_fork.progress.enabled = true;
+        sim.route_fork.active = RouteForkKind::DoubleTrouble;
+        sim.route_fork.double_done = true;
+        let (x, y) = (sim.player.x, sim.player.y);
+        let broken = OfferKind::Weapon(WeaponId::ShortClub, 2);
+        let preserved = OfferKind::Item(ItemId::LifeStone, 4);
+        assert!(sim.spawn_pedestal(broken, x, y, 0, 0, false, true));
+        assert!(sim.spawn_pedestal(preserved, x, y, 0, 0, false, true));
+        assert!(sim.spawn_pedestal(broken, x, y, 0, 0, false, false));
+        assert!(sim.spawn_pedestal(broken, x, y, 0, 0, false, true));
+        sim.world_props.pedestals[3].active = false;
+        let mut old = Vec::from(*MAGIC);
+        5_u16.put(&mut old);
+        sim.put(&mut old);
+        sim.daily_started_on.put(&mut old);
+        sim.route_fork.progress.put(&mut old);
+        sim.feats.put(&mut old);
+        checksum(&old).put(&mut old);
+        let mut restored = Sim::load_checkpoint(&old).unwrap();
+        assert!(restored.is_twin_drop(0));
+        assert_eq!(restored.world_props.pedestals[1].kind, preserved);
+        assert_eq!(restored.world_props.pedestals[2].kind, broken);
+        assert!(!restored.world_props.pedestals[3].active);
+        restored = resume(&restored);
+        restored.apply_active_route_fork_reward();
+        restored.apply_active_route_fork_reward();
+        assert_eq!(restored.items.len(), 2);
+        assert!(restored.items.iter().all(|it| it.tier == 4));
+        assert!(restored.world_props.pedestals[2].active);
     }
 
     #[test]

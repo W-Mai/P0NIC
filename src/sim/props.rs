@@ -126,6 +126,8 @@ pub struct SurfacePatch {
 pub struct Pedestal {
     pub active: bool,
     pub kind: OfferKind,
+    /// The other face of a Minimalist Architect pedestal, once first rolled.
+    pub alternate: Option<OfferKind>,
     pub x: Fixed,
     pub y: Fixed,
     pub price: i32,
@@ -278,6 +280,7 @@ impl Sim {
         *slot = Pedestal {
             active: true,
             kind,
+            alternate: None,
             x,
             y,
             price,
@@ -778,6 +781,8 @@ impl Sim {
             if room_id != u8::MAX && self.world_props.pedestals[pi].room_id != room_id {
                 continue;
             }
+            // A paid/manual reroll replaces the pair, including the hidden face.
+            self.world_props.pedestals[pi].alternate = None;
             // Re-rolling earned twin drops may change the item, never the tier
             // or eligibility for automatic pickup.
             if self.is_twin_drop(pi) {

@@ -419,15 +419,23 @@ impl Sim {
         }
     }
 
-    pub(crate) fn is_twin_drop(&self, pi: usize) -> bool {
+    pub(super) fn is_twin_pedestal(&self, pi: usize) -> bool {
         let ped = self.world_props.pedestals[pi];
         !self.tower.active
+            && self.route_fork.active == RouteForkKind::DoubleTrouble
             && self.route_fork.double_done
             && ped.active
             && ped.is_angel
             && ped.price == 0
             && ped.room_id == 0
-            && matches!(ped.kind, super::shop::OfferKind::Item(_, 4))
+    }
+
+    pub(crate) fn is_twin_drop(&self, pi: usize) -> bool {
+        self.is_twin_pedestal(pi)
+            && matches!(
+                self.world_props.pedestals[pi].kind,
+                super::shop::OfferKind::Item(_, 4)
+            )
     }
 
     pub(crate) fn apply_active_route_fork_reward(&mut self) {

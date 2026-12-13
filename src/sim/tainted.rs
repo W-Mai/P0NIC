@@ -6,9 +6,10 @@ use mirui::types::Fixed;
 
 use super::active::DecoyState;
 use super::props::{ElementStimulus, MAX_PEDESTALS, SurfaceKind};
+use super::shop::{OfferKind, offer_effective_tier};
 use super::synergy::AstFlags;
 use super::{Sim, SimEvent, dist};
-use crate::data::{ActiveArtifactId, CharacterId, HotfixMacroId, ItemPool, MiddlewareId, WeaponId};
+use crate::data::{ActiveArtifactId, CharacterId, HotfixMacroId, ItemPool, MiddlewareId};
 
 pub const TAINTED_ARCHITECT_ITEM_CAP: usize = 8;
 
@@ -253,34 +254,59 @@ impl Sim {
         a.union(b)
     }
 
+    /// Roll the second face only once. Keep the paid tier and the
+    /// encounter's reward type, and never offer the same entry twice.
+    fn other_pedestal_face(&mut self, pi: usize) -> OfferKind {
+        let current = self.world_props.pedestals[pi].kind;
+        let tier = offer_effective_tier(current).max(2);
+        let skip = match current {
+            OfferKind::Item(id, _) => Some(id),
+            _ => None,
+        };
+        if !self.is_twin_drop(pi) {
+            if self.rng.chance(Fixed::from_ratio(35, 100)) {
+                let mut n = self.rng.below(MiddlewareId::COUNT as u32) as usize;
+                if matches!(current, OfferKind::Middleware(id, _) if id==MiddlewareId::ALL[n]) {
+                    n = (n + 1) % MiddlewareId::COUNT;
+                }
+                return OfferKind::Middleware(MiddlewareId::ALL[n], tier);
+            }
+            if self.rng.chance(Fixed::HALF) {
+                let id = self.meta_pick_weapon();
+                if !matches!(current, OfferKind::Weapon(w, _) if w == id) {
+                    return OfferKind::Weapon(id, tier);
+                }
+            }
+        }
+        OfferKind::Item(
+            self.meta_pick_item_except(ItemPool::RuleBreaker, skip),
+            tier,
+        )
+    }
+
     /// Per-tick Tainted passive driver:
     /// - `MinimalistArchitect`: every 1.5s cycle active 3D pedestals between high-tier offers.
     /// - `ZenDuck`: standing in any elemental puddle regenerates +4 Blue Shield/sec (+1 per 0.25s).
     pub(crate) fn update_tainted(&mut self, dt: Fixed) {
         match self.tainted_kind() {
             Some(TaintedKind::MinimalistArchitect) => {
+                let period = Fixed::from_ratio(3, 2);
                 self.tainted_cycle_timer += dt;
-                if self.tainted_cycle_timer < Fixed::from_ratio(3, 2) {
+                if self.tainted_cycle_timer < period {
                     return;
                 }
-                self.tainted_cycle_timer = Fixed::ZERO;
+                self.tainted_cycle_timer -= period;
                 for pi in 0..MAX_PEDESTALS {
-                    if !self.world_props.pedestals[pi].active {
+                    let ped = self.world_props.pedestals[pi];
+                    if !ped.active {
                         continue;
                     }
-                    let tier = self.roll_tier().max(2);
-                    let next = if self.rng.chance(Fixed::from_ratio(35, 100)) {
-                        let m =
-                            MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
-                        super::shop::OfferKind::Middleware(m, tier)
-                    } else if self.rng.chance(Fixed::HALF) {
-                        let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                        super::shop::OfferKind::Item(it, tier)
-                    } else {
-                        let w = WeaponId::ALL[self.rng.below(WeaponId::COUNT as u32) as usize];
-                        super::shop::OfferKind::Weapon(w, tier)
-                    };
-                    self.world_props.pedestals[pi].kind = next;
+                    let next = ped
+                        .alternate
+                        .unwrap_or_else(|| self.other_pedestal_face(pi));
+                    let slot = &mut self.world_props.pedestals[pi];
+                    slot.alternate = Some(ped.kind);
+                    slot.kind = next;
                 }
             }
             Some(TaintedKind::ZenDuck) => {

@@ -3594,6 +3594,51 @@ mod classic_routes {
     }
 
     #[test]
+    fn architect_rotation_preserves_both_twin_rewards_through_resume() {
+        let mut sim = start(11, DoubleTrouble);
+        sim.config.character = CharacterId::Ranger;
+        sim.tainted = true;
+        sim.player.real_hp_lost_wave = Fixed::ONE;
+        for uid in sim.route_fork.double_uids {
+            kill(&mut sim, uid);
+        }
+        let drops = |s: &Sim| {
+            s.world_props
+                .pedestals
+                .iter()
+                .filter(|p| p.active && p.is_angel)
+                .map(|p| p.kind)
+                .collect::<Vec<_>>()
+        };
+        let first = drops(&sim);
+        assert_eq!(first.len(), 2);
+        sim.update_tainted(Fixed::from_ratio(3, 2));
+        let other = drops(&sim);
+        assert!(
+            other.iter().all(|k| matches!(k, OfferKind::Item(_, 4))),
+            "got {other:?}"
+        );
+        assert!(first.iter().zip(&other).all(|(a, b)| a != b));
+        for turn in 0..5 {
+            sim = restore(&sim);
+            sim.update_tainted(Fixed::from_ratio(3, 2));
+            assert_eq!(
+                drops(&sim),
+                if turn % 2 == 0 {
+                    first.clone()
+                } else {
+                    other.clone()
+                }
+            );
+        }
+        sim.update_tainted(Fixed::from_ratio(3, 2));
+        assert_eq!(drops(&sim), other);
+        sim.end_wave();
+        assert_eq!(sim.items.len(), 2);
+        assert!(sim.items.iter().all(|it| it.tier == 4));
+    }
+
+    #[test]
     fn twin_pedestals_survive_reroll_claim_resume_and_auto_collection() {
         for manual in 0..=2 {
             let mut sim = start(11, DoubleTrouble);

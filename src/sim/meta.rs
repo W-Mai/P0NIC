@@ -953,9 +953,19 @@ impl Sim {
 
     /// Discovery-weighted item pick restricted to one stratified [`ItemPool`].
     pub fn meta_pick_item_pool(&mut self, pool: crate::data::ItemPool) -> ItemId {
+        self.meta_pick_item_except(pool, None)
+    }
+
+    /// Weight the eligible pool once, excluding the visible half of a
+    /// rotating pedestal instead of drawing repeatedly until it changes.
+    pub(super) fn meta_pick_item_except(
+        &mut self,
+        pool: crate::data::ItemPool,
+        skip: Option<ItemId>,
+    ) -> ItemId {
         let mut total = 0u32;
         for i in ItemId::ALL {
-            if self.item_eligible_in_pool(i, pool) {
+            if Some(i) != skip && self.item_eligible_in_pool(i, pool) {
                 total += self.meta.item_weight(i);
             }
         }
@@ -964,7 +974,7 @@ impl Sim {
         }
         let mut roll = self.meta_rng.below(total);
         for i in ItemId::ALL {
-            if !self.item_eligible_in_pool(i, pool) {
+            if Some(i) == skip || !self.item_eligible_in_pool(i, pool) {
                 continue;
             }
             let w = self.meta.item_weight(i);
