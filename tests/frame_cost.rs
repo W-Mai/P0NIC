@@ -242,7 +242,8 @@ fn frame_cost_danmaku_300_2x() {
     );
 }
 
-/// The three additional 1x scenes from the engineering performance budget.
+/// The additional 1x scenes from the engineering performance budget.
+/// Exercise the tower both at rest and with a continuously moving camera.
 /// Each runs a live simulation and asserts the mechanic was still on screen.
 #[test]
 #[ignore = "perf probe"]
@@ -250,6 +251,7 @@ fn frame_cost_tower_and_bosses_1x() {
     use p0nic::sim::{BossLaser, BossNode, BossNodeKind, RunMode};
     for (label, boss) in [
         ("tower", None),
+        ("tower moving", None),
         ("laser", Some(EnemyId::Golem)),
         ("blackout", Some(EnemyId::ProdOutage)),
     ] {
@@ -322,13 +324,28 @@ fn frame_cost_tower_and_bosses_1x() {
                 };
             });
         }
+        let moving = label == "tower moving";
+        if moving {
+            game.update(|g| g.input.set_move(p0nic::input::MoveControl::Right, true));
+        }
+        let mut centre = game.read(|g| g.fx.camera().center);
+        let mut moved = 0;
         let mut times = [std::time::Duration::ZERO; 60];
         for dt in &mut times {
             mock::advance_ms(16);
             let start = std::time::Instant::now();
             app.tick();
             *dt = start.elapsed();
+            if moving {
+                let next = game.read(|g| g.fx.camera().center);
+                moved += usize::from(next != centre);
+                centre = next;
+            }
         }
+        assert!(
+            !moving || moved >= 45,
+            "camera moved on only {moved} of 60 frames"
+        );
         game.read(|g| {
             assert_eq!(g.sim.phase, p0nic::sim::Phase::Arena);
             match boss {

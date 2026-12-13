@@ -28,10 +28,9 @@ use crate::view::arena::camera::{
 use crate::view::arena::ground::{TILE, cell_hash, slab_color, theme};
 use crate::view::arena::paint::ArenaPainter;
 
+mod terrain;
+
 thread_local! {
-    /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
-    /// floor casting (sized once to the pixel-art frame, zero per-frame alloc).
-    static FLOOR_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
     /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
     static SCENE_FRAME: RefCell<Option<(VoxelFrame, Workspace)>> = const { RefCell::new(None) };
@@ -1241,194 +1240,186 @@ pub(super) fn rasterize_textured_floor(
         let cols_i = TOWER_COLS as i32;
         let rows_i = TOWER_ROWS as i32;
         return crate::materials::tower_mips(t.floor, |tiles| {
-            FLOOR_BUF.with(|cell| {
-                let mut buf = cell.borrow_mut();
-                let needed = fw * fh * 4;
-                if buf.len() != needed {
-                    buf.resize(needed, 0);
-                }
-                let mut y_min = fh;
-                let mut y_max = 0usize;
+            let view = terrain::View {
+                cam,
+                pixels,
+                material: terrain::Material::Tower {
+                    floor: t.floor,
+                    glitch: if is_f6 || is_b2 { glitch_tick } else { 0 },
+                },
+            };
+            view.paint(
+                p,
+                (origin, sx, sy),
+                Some((&t.tiles, &cell_meta)),
+                optics,
+                |buf| {
+                    let mut y_min = fh;
+                    let mut y_max = 0usize;
 
-                for py in 0..fh {
-                    let dy_px = half_h - (py as f64 + 0.5);
-                    let a_den = sc * sp - dy_px * cp * persp;
-                    if a_den <= 1e-4 {
-                        continue;
-                    }
-                    let b_num = dy_px * (1.0 + cy * sp * persp) + sc * cy * cp;
-                    let forward = b_num / a_den;
-                    let depth = forward * cp + cy * sp;
-                    let denom = 1.0 + depth * persp;
-                    if denom < 0.12 || depth > 2600.0 {
-                        continue;
-                    }
-                    if py < y_min {
-                        y_min = py;
-                    }
-                    y_max = py + 1;
-
-                    let filter = filter_row(denom, a_den);
-                    let step_r = denom / sc;
-                    let right_0 = (0.5 - half_w) * step_r;
-                    let wx_0 = cx + forward * syaw + right_0 * cyaw;
-                    let wz_0 = cz + forward * cyaw - right_0 * syaw;
-                    // Step directly in Q48.16 tile-space (`wx / 80`) to eliminate ALL
-                    // 4 integer divisions per floor pixel!
-                    let dtx = (step_r * cyaw * inv_tile * FP_SCALE) as i64;
-                    let dtz = (-step_r * syaw * inv_tile * FP_SCALE) as i64;
-                    let mut tx_fp = (wx_0 * inv_tile * FP_SCALE) as i64;
-                    let mut tz_fp = (wz_0 * inv_tile * FP_SCALE) as i64;
-
-                    // Per-floor atmospheric depth fog toward biome void (3D perspective only).
-                    let fog = if persp > 0.0 && depth > 420.0 {
-                        (((depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
-                    } else {
-                        0
-                    };
-                    let inv_fog = 256 - fog;
-
-                    let row_out = &mut buf[py * fw * 4..(py + 1) * fw * 4];
-                    for px in 0..fw {
-                        let ix_i = (tx_fp >> 16) as i32;
-                        let iz_i = (tz_fp >> 16) as i32;
-                        let fx = (tx_fp & 0xFFFF) as usize;
-                        let fz = (tz_fp & 0xFFFF) as usize;
-                        tx_fp = tx_fp.wrapping_add(dtx);
-                        tz_fp = tz_fp.wrapping_add(dtz);
-                        let dst = &mut row_out[px * 4..px * 4 + 4];
-                        if ix_i < 0 || iz_i < 0 || ix_i >= cols_i || iz_i >= rows_i {
-                            dst.copy_from_slice(&[0, 0, 0, 0]);
+                    for py in 0..fh {
+                        let dy_px = half_h - (py as f64 + 0.5);
+                        let a_den = sc * sp - dy_px * cp * persp;
+                        if a_den <= 1e-4 {
                             continue;
                         }
-                        let ix = ix_i as usize;
-                        let iz = iz_i as usize;
-                        let cell_idx = iz * TOWER_COLS + ix;
-                        let tk = TileKind::from_u8(t.tiles[cell_idx]);
-                        if matches!(
-                            tk,
-                            TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
-                        ) {
-                            dst.copy_from_slice(&[0, 0, 0, 0]);
+                        let b_num = dy_px * (1.0 + cy * sp * persp) + sc * cy * cp;
+                        let forward = b_num / a_den;
+                        let depth = forward * cp + cy * sp;
+                        let denom = 1.0 + depth * persp;
+                        if denom < 0.12 || depth > 2600.0 {
                             continue;
                         }
-                        let variant = (cell_hash(ix_i, iz_i) as usize) & 3;
-                        let src = filter.sample(&tiles[variant], fx, 65535 - fz);
-                        let mut r = i32::from(src[0]);
-                        let mut g = i32::from(src[1]);
-                        let mut b = i32::from(src[2]);
+                        if py < y_min {
+                            y_min = py;
+                        }
+                        y_max = py + 1;
 
-                        let meta = cell_meta[cell_idx];
-                        match meta & 0x07 {
-                            1 => {
-                                r = (r * 238 + 82 * 18) >> 8;
-                                g = (g * 238 + 128 * 18) >> 8;
-                                b = (b * 238 + 198 * 18) >> 8;
-                            }
-                            2 => {
-                                r = (r * 222 + 255 * 34) >> 8;
-                                g = (g * 222 + 206 * 34) >> 8;
-                                b = (b * 222 + 86 * 34) >> 8;
-                            }
-                            6 => {
-                                r = (r * 220 + 166 * 36) >> 8;
-                                g = (g * 220 + 98 * 36) >> 8;
-                                b = (b * 220 + 255 * 36) >> 8;
-                            }
-                            7 => {
-                                r = (r * 224 + 210 * 32) >> 8;
-                                g = (g * 224 + 56 * 32) >> 8;
-                                b = (b * 224 + 78 * 32) >> 8;
-                            }
-                            _ => {}
-                        }
-                        if tk == TileKind::DoorOpen {
-                            r = (r * 228 + 86 * 28) >> 8;
-                            g = (g * 228 + 224 * 28) >> 8;
-                            b = (b * 228 + 198 * 28) >> 8;
-                        } else if matches!(tk, TileKind::DoorLaser | TileKind::DoorVault) {
-                            r = (r * 196 + 218 * 60) >> 8;
-                            g = (g * 196 + 52 * 60) >> 8;
-                            b = (b * 196 + 76 * 60) >> 8;
-                        } else if tk == TileKind::WallGlass {
-                            r = (r * 218 + 62 * 38) >> 8;
-                            g = (g * 218 + 196 * 38) >> 8;
-                            b = (b * 218 + 238 * 38) >> 8;
-                        }
-                        if is_f6 && ((ix ^ iz) + glitch_tick).is_multiple_of(7) {
-                            r = (r * 224 + 218 * 32) >> 8;
-                            g = (g * 224 + 62 * 32) >> 8;
-                            b = (b * 224 + 245 * 32) >> 8;
-                        } else if is_b2 && ((ix + iz * 3) + glitch_tick).is_multiple_of(9) {
-                            r = (r * 228 + 46 * 28) >> 8;
-                            g = (g * 228 + 244 * 28) >> 8;
-                            b = (b * 228 + 152 * 28) >> 8;
-                        }
+                        let filter = filter_row(denom, a_den);
+                        let step_r = denom / sc;
+                        let right_0 = (0.5 - half_w) * step_r;
+                        let wx_0 = cx + forward * syaw + right_0 * cyaw;
+                        let wz_0 = cz + forward * cyaw - right_0 * syaw;
+                        // Step directly in Q48.16 tile-space (`wx / 80`) to eliminate ALL
+                        // 4 integer divisions per floor pixel!
+                        let dtx = (step_r * cyaw * inv_tile * FP_SCALE) as i64;
+                        let dtz = (-step_r * syaw * inv_tile * FP_SCALE) as i64;
+                        let mut tx_fp = (wx_0 * inv_tile * FP_SCALE) as i64;
+                        let mut tz_fp = (wz_0 * inv_tile * FP_SCALE) as i64;
 
-                        // Smooth 4-sided + corner distance ambient occlusion (`0..18u` ramp).
-                        let wall_flags = meta & 0x78;
-                        if wall_flags != 0 {
-                            let lx = ((fx * 80) >> 16) as i32;
-                            let lz = ((fz * 80) >> 16) as i32;
-                            let mut dx_w = 24i32;
-                            let mut dz_w = 24i32;
-                            if (wall_flags & (1 << 3)) != 0 {
-                                dx_w = dx_w.min(lx);
+                        // Per-floor atmospheric depth fog toward biome void (3D perspective only).
+                        let fog = if persp > 0.0 && depth > 420.0 {
+                            (((depth - 420.0) / 960.0).clamp(0.0, 0.56) * 256.0) as i32
+                        } else {
+                            0
+                        };
+                        let inv_fog = 256 - fog;
+
+                        let row_out = &mut buf[py * fw * 4..(py + 1) * fw * 4];
+                        for px in 0..fw {
+                            let ix_i = (tx_fp >> 16) as i32;
+                            let iz_i = (tz_fp >> 16) as i32;
+                            let fx = (tx_fp & 0xFFFF) as usize;
+                            let fz = (tz_fp & 0xFFFF) as usize;
+                            tx_fp = tx_fp.wrapping_add(dtx);
+                            tz_fp = tz_fp.wrapping_add(dtz);
+                            let dst = &mut row_out[px * 4..px * 4 + 4];
+                            if ix_i < 0 || iz_i < 0 || ix_i >= cols_i || iz_i >= rows_i {
+                                dst.copy_from_slice(&[0, 0, 0, 0]);
+                                continue;
                             }
-                            if (wall_flags & (1 << 4)) != 0 {
-                                dx_w = dx_w.min(TILE - 1 - lx);
+                            let ix = ix_i as usize;
+                            let iz = iz_i as usize;
+                            let cell_idx = iz * TOWER_COLS + ix;
+                            let tk = TileKind::from_u8(t.tiles[cell_idx]);
+                            if matches!(
+                                tk,
+                                TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
+                            ) {
+                                dst.copy_from_slice(&[0, 0, 0, 0]);
+                                continue;
                             }
-                            if (wall_flags & (1 << 5)) != 0 {
-                                dz_w = dz_w.min(lz);
-                            }
-                            if (wall_flags & (1 << 6)) != 0 {
-                                dz_w = dz_w.min(TILE - 1 - lz);
-                            }
-                            let min_d = dx_w.min(dz_w);
-                            if min_d < 18 {
-                                let mut shade = 152 + min_d * 6;
-                                // Deepen inside-corner pockets where two walls meet.
-                                if dx_w < 14 && dz_w < 14 {
-                                    shade -= (14 - dx_w.max(dz_w)) * 3;
+                            let variant = (cell_hash(ix_i, iz_i) as usize) & 3;
+                            let src = filter.sample(&tiles[variant], fx, 65535 - fz);
+                            let mut r = i32::from(src[0]);
+                            let mut g = i32::from(src[1]);
+                            let mut b = i32::from(src[2]);
+
+                            let meta = cell_meta[cell_idx];
+                            match meta & 0x07 {
+                                1 => {
+                                    r = (r * 238 + 82 * 18) >> 8;
+                                    g = (g * 238 + 128 * 18) >> 8;
+                                    b = (b * 238 + 198 * 18) >> 8;
                                 }
-                                shade = shade.clamp(128, 256);
-                                r = (r * shade) >> 8;
-                                g = (g * shade) >> 8;
-                                b = (b * shade) >> 8;
+                                2 => {
+                                    r = (r * 222 + 255 * 34) >> 8;
+                                    g = (g * 222 + 206 * 34) >> 8;
+                                    b = (b * 222 + 86 * 34) >> 8;
+                                }
+                                6 => {
+                                    r = (r * 220 + 166 * 36) >> 8;
+                                    g = (g * 220 + 98 * 36) >> 8;
+                                    b = (b * 220 + 255 * 36) >> 8;
+                                }
+                                7 => {
+                                    r = (r * 224 + 210 * 32) >> 8;
+                                    g = (g * 224 + 56 * 32) >> 8;
+                                    b = (b * 224 + 78 * 32) >> 8;
+                                }
+                                _ => {}
                             }
-                        }
+                            if tk == TileKind::DoorOpen {
+                                r = (r * 228 + 86 * 28) >> 8;
+                                g = (g * 228 + 224 * 28) >> 8;
+                                b = (b * 228 + 198 * 28) >> 8;
+                            } else if matches!(tk, TileKind::DoorLaser | TileKind::DoorVault) {
+                                r = (r * 196 + 218 * 60) >> 8;
+                                g = (g * 196 + 52 * 60) >> 8;
+                                b = (b * 196 + 76 * 60) >> 8;
+                            } else if tk == TileKind::WallGlass {
+                                r = (r * 218 + 62 * 38) >> 8;
+                                g = (g * 218 + 196 * 38) >> 8;
+                                b = (b * 218 + 238 * 38) >> 8;
+                            }
+                            if is_f6 && ((ix ^ iz) + glitch_tick).is_multiple_of(7) {
+                                r = (r * 224 + 218 * 32) >> 8;
+                                g = (g * 224 + 62 * 32) >> 8;
+                                b = (b * 224 + 245 * 32) >> 8;
+                            } else if is_b2 && ((ix + iz * 3) + glitch_tick).is_multiple_of(9) {
+                                r = (r * 228 + 46 * 28) >> 8;
+                                g = (g * 228 + 244 * 28) >> 8;
+                                b = (b * 228 + 152 * 28) >> 8;
+                            }
 
-                        if fog > 0 {
-                            r = (r * inv_fog + fog_r * fog) >> 8;
-                            g = (g * inv_fog + fog_g * fog) >> 8;
-                            b = (b * inv_fog + fog_b * fog) >> 8;
-                        }
-                        dst[0] = r.clamp(0, 255) as u8;
-                        dst[1] = g.clamp(0, 255) as u8;
-                        dst[2] = b.clamp(0, 255) as u8;
-                        dst[3] = 255;
-                    }
-                }
+                            // Smooth 4-sided + corner distance ambient occlusion (`0..18u` ramp).
+                            let wall_flags = meta & 0x78;
+                            if wall_flags != 0 {
+                                let lx = ((fx * 80) >> 16) as i32;
+                                let lz = ((fz * 80) >> 16) as i32;
+                                let mut dx_w = 24i32;
+                                let mut dz_w = 24i32;
+                                if (wall_flags & (1 << 3)) != 0 {
+                                    dx_w = dx_w.min(lx);
+                                }
+                                if (wall_flags & (1 << 4)) != 0 {
+                                    dx_w = dx_w.min(TILE - 1 - lx);
+                                }
+                                if (wall_flags & (1 << 5)) != 0 {
+                                    dz_w = dz_w.min(lz);
+                                }
+                                if (wall_flags & (1 << 6)) != 0 {
+                                    dz_w = dz_w.min(TILE - 1 - lz);
+                                }
+                                let min_d = dx_w.min(dz_w);
+                                if min_d < 18 {
+                                    let mut shade = 152 + min_d * 6;
+                                    // Deepen inside-corner pockets where two walls meet.
+                                    if dx_w < 14 && dz_w < 14 {
+                                        shade -= (14 - dx_w.max(dz_w)) * 3;
+                                    }
+                                    shade = shade.clamp(128, 256);
+                                    r = (r * shade) >> 8;
+                                    g = (g * shade) >> 8;
+                                    b = (b * shade) >> 8;
+                                }
+                            }
 
-                if y_max > y_min {
-                    if let Some(opt) = optics {
-                        opt.apply_to_buffer(&mut buf, fw, fh, y_min, y_max);
+                            if fog > 0 {
+                                r = (r * inv_fog + fog_r * fog) >> 8;
+                                g = (g * inv_fog + fog_g * fog) >> 8;
+                                b = (b * inv_fog + fog_b * fog) >> 8;
+                            }
+                            dst[0] = r.clamp(0, 255) as u8;
+                            dst[1] = g.clamp(0, 255) as u8;
+                            dst[2] = b.clamp(0, 255) as u8;
+                            dst[3] = 255;
+                        }
                     }
-                    let sub_h = (y_max - y_min) as u16;
-                    let slice = &buf[y_min * fw * 4..y_max * fw * 4];
-                    if let Ok(tex) =
-                        Texture::from_ref(slice, fw as u16, sub_h, ColorFormat::RGBA8888)
-                    {
-                        let dest = Rect::new(
-                            origin.x,
-                            origin.y + Fixed::from_int(y_min as i32) * sy,
-                            Fixed::from_int(fw as i32) * sx,
-                            Fixed::from_int(i32::from(sub_h)) * sy,
-                        );
-                        p.blit(dest, &tex);
-                    }
-                }
-            });
+
+                    y_min..y_max
+                },
+            );
             true
         })
         .unwrap_or(false);
@@ -1452,12 +1443,17 @@ pub(super) fn rasterize_textured_floor(
     let border_tile_fp = ((3.0 * inv_tile) * FP_SCALE) as i64;
 
     crate::materials::classic_mips(th.slab_a, |classic_tiles| {
-        FLOOR_BUF.with(|cell| {
-            let mut buf = cell.borrow_mut();
-            let needed = fw * fh * 4;
-            if buf.len() != needed {
-                buf.resize(needed, 0);
-            }
+        let view = terrain::View {
+            cam,
+            pixels,
+            material: terrain::Material::Classic {
+                bounds: [aw_i, ah_i],
+                slabs: [th.slab_a, th.slab_b],
+                void: th.void,
+                edge: th.edge,
+            },
+        };
+        view.paint(p, (origin, sx, sy), None, optics, |buf| {
             let mut y_min = fh;
             let mut y_max = 0usize;
 
@@ -1571,22 +1567,7 @@ pub(super) fn rasterize_textured_floor(
                 }
             }
 
-            if y_max > y_min {
-                if let Some(opt) = optics {
-                    opt.apply_to_buffer(&mut buf, fw, fh, y_min, y_max);
-                }
-                let sub_h = (y_max - y_min) as u16;
-                let slice = &buf[y_min * fw * 4..y_max * fw * 4];
-                if let Ok(tex) = Texture::from_ref(slice, fw as u16, sub_h, ColorFormat::RGBA8888) {
-                    let dest = Rect::new(
-                        origin.x,
-                        origin.y + Fixed::from_int(y_min as i32) * sy,
-                        Fixed::from_int(fw as i32) * sx,
-                        Fixed::from_int(i32::from(sub_h)) * sy,
-                    );
-                    p.blit(dest, &tex);
-                }
-            }
+            y_min..y_max
         });
         true
     })
