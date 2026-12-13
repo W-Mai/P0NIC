@@ -1,4 +1,4 @@
-//! At phone scale a single pixel can receive dozens of voxel samples.
+//! In the orthographic view a phone pixel can receive dozens of samples.
 //! Keep the original surface cells and their submission order. Dropping a
 //! cell with just six solid neighbours can expose holes on diagonals, so
 //! require a complete 3×3×3 block and leave headroom for subpixel rounding.
@@ -23,10 +23,10 @@ struct Shell {
 pub(super) fn select(
     kind: EnemyId,
     stack: &'static PreparedSpriteStack<'static>,
-    largest_cell: Fixed,
+    scale: Fixed,
 ) -> Option<SparseLevel<'static>> {
     static CACHE: [OnceLock<Shell>; EnemyId::COUNT] = [const { OnceLock::new() }; EnemyId::COUNT];
-    if largest_cell > MAX_CELL
+    if scale > MAX_CELL
         || kind.def().boss
         || !core::ptr::eq(stack, model(ModelKind::Enemy(kind)).stack)
         || stack.extent()[0] > 64

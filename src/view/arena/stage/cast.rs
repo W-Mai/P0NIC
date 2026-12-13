@@ -39,9 +39,9 @@ impl Actor {
         self
     }
 
-    pub(super) fn level(&self, largest_cell: Fixed) -> mirui_sprite_stack::SparseLevel<'static> {
+    pub(super) fn flat_level(&self, scale: Fixed) -> mirui_sprite_stack::SparseLevel<'static> {
         if let Some(kind) = self.enemy
-            && let Some(shell) = super::shell::select(kind, self.stack, largest_cell)
+            && let Some(shell) = super::shell::select(kind, self.stack, scale)
         {
             return shell;
         }
@@ -357,6 +357,42 @@ mod tests {
                         matches_reference(&actor, t, &p, tile, true),
                         "{id:?}, third={third}"
                     );
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn perspective_keeps_off_axis_details_at_phone_scale() {
+        // At this field of view the turret's yellow lamp at (290, 69)
+        // and the tank's bright panel at (311, 69) both need interior
+        // samples, even though a cell is smaller than one pixel.
+        let mut frame = Frame::new(320, 147).unwrap();
+        let mut work = Workspace::new(320, 147).unwrap();
+        let mut cam = camera::camera([Fixed::ZERO; 3]);
+        cam.pitch = Fixed::from_int(22);
+        cam.scale = Fixed::from_bits(165);
+        cam.focal_distance = Some(Fixed::from_int(260));
+        let p = camera::projection(cam, [320, 147]);
+        work.with_canvas(&mut frame, |tile| {
+            for (id, x, z) in [(EnemyId::Turret, 240, 40), (EnemyId::Tank, 220, 0)] {
+                for side in [1, -1] {
+                    let actor = Actor::new(
+                        enemy_stack(id, Fixed::ONE, false),
+                        Pose {
+                            position: [side * x, -16, z].map(Fixed::from_int),
+                            yaw: Fixed::ZERO,
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::ZERO,
+                        },
+                    )
+                    .with_enemy(id);
+                    for cover in [false, true] {
+                        assert!(
+                            matches_reference(&actor, actor.transform(cam), &p, tile, cover),
+                            "{id:?} side={side}, cover={cover}"
+                        );
+                    }
                 }
             }
         });

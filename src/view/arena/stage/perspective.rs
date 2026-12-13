@@ -69,11 +69,15 @@ pub(super) fn draw(
     }
     let [right, forward, up] = t.axes;
     let [px, py, pz] = actor.stack.pivot_q8().map(Fixed::from_bits);
+    // A Q8 scale step can move an off-axis sample a whole pixel. The
+    // orthographic shell can then expose the wrong colour or depth, even
+    // on distant actors. Keep every cell throughout the camera transition.
+    let level = actor.stack.levels()[0];
     let [u, d, v] = t.origin;
     let plane = -u * up[0] + (-p.divide_perspective(Fixed::ONE) - d) * up[1] - v * up[2];
     let height = |z: usize| (Fixed::from_int(z as i32) - pz) * t.layer_spacing;
     let reverse = plane < height(0);
-    if !reverse && plane <= height(actor.stack.levels()[0].layer_count() - 1) {
+    if !reverse && plane <= height(level.layer_count() - 1) {
         return false;
     }
     let Some([_, _, reference, _]) = p.project_camera(u, v, d) else {
@@ -87,7 +91,6 @@ pub(super) fn draw(
         core::array::from_fn::<_, 3, _>(|i| t.origin[i] + (-px * right[i] + py * forward[i]));
     let near = Fixed::ONE + p.apply_perspective(d) - p.apply_perspective(t.depth_radius);
     let biggest = p.scale / near.max(NEAR);
-    let level = actor.level(biggest);
     let n = (biggest * 2 - Fixed::from_ratio(24, 100))
         .ceil()
         .to_int()
@@ -136,9 +139,12 @@ pub(super) fn draw(
             let color = palette[usize::from(s.color)];
             let mut emit = |x, y| write(x, y, depth, color);
             let base = pair(x - (x0 << 8), y - (y0 << 8));
-            if x0 == x1 && y1 - y0 <= 1 || y0 == y1 && x1 - x0 <= 1 {
+            // A single pixel or an adjacent horizontal/vertical pair
+            // needs no coverage mask. Both extents are nonnegative.
+            let span = (x1 - x0) + (y1 - y0);
+            if span <= 1 {
                 emit(x0, y0);
-                if x0 != x1 || y0 != y1 {
+                if span != 0 {
                     emit(x1, y1);
                 }
             } else if x1 - x0 < 8 && y1 - y0 < 8 {

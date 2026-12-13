@@ -57,7 +57,7 @@ pub(super) fn draw(
     }
     let mut tinted = [[0; 4]; 256];
     let palette = actor.colors(&mut tinted);
-    let level = actor.level(scale);
+    let level = actor.flat_level(scale);
     let [left, top, right_edge, bottom] = tile.color.clip;
     let mut write = super::cast::sample_writer(tile);
     for k in 0..level.layer_count() {
