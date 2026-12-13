@@ -13,7 +13,12 @@ usage: tools/web_smoke.py [--mobile] [--size WxH[@dpr]] <url> <out-prefix> [step
   step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | click:<x>:<y>
        | probe:<js expression> | shot:<name> | resize:WxH[@dpr] | canvas:WxH
        | insets:top,right,bottom,left | tap:x:y | altenter | fullscreen:on|off
-       | throttle:factor
+       | throttle:factor | press:x:y | move:x:y | lift
+
+Each press adds a finger. Move the latest finger, then lift all fingers.
+For a dash while steering in the 874x402 touch arena, use e.g.
+    press:188:193 move:240:212 wait:0.3 press:750:252 wait:0.1 shot:held \
+        lift wait:0.16 shot:cooldown
 
 Check the backing store and full-window CSS fit across a live resize:
     tools/web_smoke.py --size 2560x1440@2 <url> /tmp/check \
@@ -228,6 +233,14 @@ def main() -> int:
         send("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
         send("Page.navigate", {"url": url}, session)
 
+        fingers = []
+
+        def lift():
+            if not fingers:
+                raise SystemExit("lift requires press first")
+            send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []}, session)
+            fingers.clear()
+
         for step in steps:
             kind, _, rest = step.partition(":")
             if kind == "wait":
@@ -241,19 +254,27 @@ def main() -> int:
                 insets = tuple(map(int, rest.split(",")))
                 values = dict(zip(("top", "right", "bottom", "left"), insets))
                 send("Emulation.setSafeAreaInsetsOverride", {"insets": values}, session)
-            elif kind == "tap":
+            elif kind in ("tap", "press", "move"):
+                if kind == "tap" and fingers:
+                    raise SystemExit("use press for another finger or lift before tap")
+                if kind == "move" and not fingers:
+                    raise SystemExit("move requires press first")
                 x, y = map(int, rest.split(":"))
+                if kind == "move":
+                    fingers[-1].update(x=x, y=y)
+                else:
+                    fingers.append({"x": x, "y": y, "id": len(fingers) + 1})
+                phase = "touchMove" if kind == "move" else "touchStart"
                 send(
                     "Input.dispatchTouchEvent",
-                    {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]},
+                    {"type": phase, "touchPoints": fingers},
                     session,
                 )
-                pump(0.08)
-                send(
-                    "Input.dispatchTouchEvent",
-                    {"type": "touchEnd", "touchPoints": []},
-                    session,
-                )
+                if kind == "tap":
+                    pump(0.08)
+                    lift()
+            elif kind == "lift":
+                lift()
             elif kind == "altenter":
                 for action in ("rawKeyDown", "keyUp"):
                     send(

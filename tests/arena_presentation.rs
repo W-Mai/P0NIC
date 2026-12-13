@@ -480,6 +480,107 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
 }
 
 #[test]
+fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::touch::{TouchPhase, TouchSample, apply_sample, should_capture_combat_touch};
+    use p0nic::{i18n::Lang, input::InputMode, ui::minimap::MinimapCanvas};
+
+    let _clock = mock::install();
+    for (w, h) in [(360, 240), (390, 758), (548, 280), (710, 369)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_mode(sim::RunMode::Tower);
+        game.set_run_seed(1);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(InputMode::Touch);
+            g.set_lang(Lang::En);
+            if !g.fx.rig.third_person {
+                g.toggle_camera();
+            }
+        });
+        tick(&mut app, 5);
+        let world = &app.world;
+        let label = |name: &str| {
+            world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    (t.resolve(None) == name && !is_hidden_in_tree(world, e))
+                        .then(|| world.get::<ComputedRect>(e).unwrap().0)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h}: missing {name}"))
+        };
+        let map = world
+            .query::<MinimapCanvas>()
+            .iter()
+            .find_map(|(e, m)| {
+                (!m.full && !is_hidden_in_tree(world, e))
+                    .then(|| world.get::<ComputedRect>(e).unwrap().0)
+            })
+            .expect("visible minimap");
+        let dash = label("Dash");
+        let buttons = [dash, label("4/4"), label("Macro"), map];
+        game.update(|g| {
+            let down = TouchSample {
+                phase: TouchPhase::Down,
+                id: 1,
+                x: Fixed::from(w) * 3 / 4,
+                y: Fixed::from(h) / 2,
+            };
+            for b in buttons {
+                let (x, y) = (b.x + b.w / 2, b.y + b.h / 2);
+                assert!(!should_capture_combat_touch(g, x, y), "{w}x{h}: {b:?}");
+                assert!(!apply_sample(g, TouchSample { x, y, ..down }, 90));
+                assert_eq!(g.input.stick.look_pointer_id, None);
+                assert!(!g.input.stick.active);
+            }
+            assert!(apply_sample(g, down, 100));
+            assert_eq!(g.input.stick.look_pointer_id, Some(1));
+            // A swipe that ends over a button must still release its pointer.
+            let up = TouchSample {
+                phase: TouchPhase::Up,
+                x: dash.x,
+                y: dash.y,
+                ..down
+            };
+            assert!(apply_sample(g, up, 120));
+            assert_eq!(g.input.stick.look_pointer_id, None);
+            let thumb = TouchSample {
+                x: Fixed::from(w) / 4,
+                id: 2,
+                ..down
+            };
+            assert!(apply_sample(g, thumb, 130));
+            let tap = TouchSample {
+                x: dash.x,
+                y: dash.y,
+                ..down
+            };
+            assert!(!apply_sample(g, tap, 131));
+            assert_eq!(g.input.stick.pointer_id, Some(2));
+            g.toggle_full_map();
+            assert!(!g.input.stick.active);
+            assert!(!should_capture_combat_touch(g, down.x, down.y));
+            assert!(!apply_sample(g, down, 140));
+            g.toggle_full_map();
+            g.use_macro();
+        });
+        tick(&mut app, 4);
+        game.read(|g| {
+            assert!(g.hud.macro_slot.is_none());
+            let old = buttons[2];
+            assert!(
+                should_capture_combat_touch(g, old.x + old.w / 2, old.y + old.h / 2),
+                "{w}x{h}: spent macro left a dead patch"
+            );
+        });
+    }
+}
+
+#[test]
 fn floor_titles_clear_the_minimap_and_player_in_all_touch_layouts() {
     use mirui::ui::{InteractionFeedback, Parent, branch::is_hidden_in_tree, widgets::Text};
     use p0nic::{i18n::Lang, input::InputMode, ui::minimap::MinimapCanvas};

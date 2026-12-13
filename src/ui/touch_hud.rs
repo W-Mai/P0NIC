@@ -34,6 +34,10 @@ fn touch_macro_tech_icon(game: &Game, _slot: usize) -> Option<usize> {
 
 const FADE_MS: u64 = 240;
 
+/// UI buttons inside the playfield that must not also start a drag.
+#[component]
+pub struct CombatButton;
+
 #[component]
 pub struct VirtualJoystick {
     pub game: model!(Game),
@@ -321,6 +325,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     justify: JustifyContent::Center
                 ) [
                     Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                    CombatButton,
                     InteractionFeedback,
                 ] on Tap { game.use_macro(); } {
                     Column (align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
@@ -369,6 +374,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        CombatButton,
                         InteractionFeedback,
                     ] on Tap { game.use_active(); } {
                         Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {
@@ -422,6 +428,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center
                     ) [
                         Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        CombatButton,
                         InteractionFeedback,
                     ] on Tap { game.dash(); } {
                         Column (width: Dimension::FULL, align: AlignItems::Center, row_gap: 2, column_gap: 0) [IgnoreHitTest] {

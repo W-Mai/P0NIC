@@ -192,14 +192,29 @@ fn attach_touch_listeners(canvas: &HtmlCanvasElement, game: GameHandle) {
     register("touchend", TouchPhase::Up);
     register("touchcancel", TouchPhase::Cancel);
 
-    // Also catch pointerdown with pointerType == "touch" for hybrid devices.
+    // Route a steering finger to the raw touch queue alone. If mirui sees
+    // that pointerdown too, its single tap recognizer cancels the other
+    // thumb's Dash / Artifact / Macro tap as a multi-finger gesture.
+    // A control press or menu tap still follows the normal pointer path.
+    let canvas_cl = canvas.clone();
     let pointer_cb = Closure::<dyn FnMut(PointerEvent)>::new(move |ev: PointerEvent| {
         if ev.pointer_type() == "touch" {
             touch::mark_touch_detected();
+            let (x, y) = client_to_logical(
+                &canvas_cl,
+                f64::from(ev.client_x()),
+                f64::from(ev.client_y()),
+            );
+            if game.read(|g| touch::should_capture_combat_touch(g, x, y)) {
+                ev.stop_immediate_propagation();
+            }
         }
     });
-    let _ =
-        canvas.add_event_listener_with_callback("pointerdown", pointer_cb.as_ref().unchecked_ref());
+    let _ = canvas.add_event_listener_with_callback_and_bool(
+        "pointerdown",
+        pointer_cb.as_ref().unchecked_ref(),
+        true,
+    );
     pointer_cb.forget();
 }
 

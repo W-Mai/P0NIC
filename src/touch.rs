@@ -135,6 +135,22 @@ fn controls(game: &Game) -> mirui::types::Rect {
     )
 }
 
+fn combat_input_enabled(game: &Game) -> bool {
+    game.screen == Screen::Arena
+        && game.hud.phase == Phase::Arena
+        && !game.paused
+        && !game.full_map_open
+        && !crate::ui::settings::settings_ui().get().open
+        && !crate::ui::codex::meta_ui().get().open
+}
+
+fn over_button(game: &Game, x: Fixed, y: Fixed) -> bool {
+    game.input
+        .touch_buttons
+        .iter()
+        .any(|r| x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h)
+}
+
 /// Apply one touch sample to `game`. Returns `true` when claimed by a cinematic,
 /// the virtual joystick or the look-swipe control.
 pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
@@ -143,13 +159,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
         game.skip_cine();
     }
 
-    let in_combat = game.screen == Screen::Arena
-        && game.hud.phase == Phase::Arena
-        && !game.paused
-        && !crate::ui::settings::settings_ui().get().open
-        && !crate::ui::codex::meta_ui().get().open;
-
-    if !in_combat {
+    if !combat_input_enabled(game) {
         if game.input.stick.active || game.input.stick.look_pointer_id.is_some() {
             game.input.stick.clear();
             game.input.stick.fade_ms = now_ms;
@@ -177,7 +187,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
                 return true;
             }
             let (x, y) = (sample.x - rect.x, sample.y - rect.y);
-            if x < Fixed::ZERO || x >= vw {
+            if x < Fixed::ZERO || x >= vw || over_button(game, sample.x, sample.y) {
                 return false;
             }
             if game.input.stick.pointer_id.is_none() && in_joystick_zone(x, y, vw, vh) {
@@ -286,12 +296,7 @@ pub fn drain_into(game: &mut Game, now_ms: u64) {
 /// Hint for whether a touch at `(x, y)` on a viewport `(vw, vh)` during live
 /// combat should prevent browser default gestures / click synthesis.
 pub fn should_capture_combat_touch(game: &Game, x: Fixed, y: Fixed) -> bool {
-    let in_combat = game.screen == Screen::Arena
-        && game.hud.phase == Phase::Arena
-        && !game.paused
-        && !crate::ui::settings::settings_ui().get().open
-        && !crate::ui::codex::meta_ui().get().open;
-    if !in_combat {
+    if !combat_input_enabled(game) || over_button(game, x, y) {
         return false;
     }
     let rect = controls(game);

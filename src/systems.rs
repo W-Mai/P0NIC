@@ -10,8 +10,10 @@ use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
 use mirui::input::event::PointerCursor;
 use mirui::prelude::*;
+use mirui::ui::{ComputedRect, Hidden};
 
 use crate::model::{CUE_SLOTS, Game};
+use crate::ui::touch_hud::CombatButton;
 
 fn now_ms() -> u64 {
     clock_now_ns() / 1_000_000
@@ -22,12 +24,26 @@ pub fn step_game(
     game: model!(Game),
     audio: res!(optional AudioHandle),
     viewport: res!(RenderViewport),
+    buttons: query!(CombatButton, ComputedRect, optional Hidden),
 ) {
     let now = now_ms();
     game.update(|state| {
         let (w, h) = viewport.0.logical_size();
         crate::ui::widgets::publish_viewport_size(w, h);
         state.input.viewport = [Fixed::from(w), Fixed::from(h)];
+        // Use the actual last frame, including rotation, cutouts and any
+        // missing action slots. Never approximate the arc by a dead corner.
+        state.input.touch_buttons.fill(Rect::ZERO);
+        if state.input_mode == crate::input::InputMode::Touch {
+            let mut slots = state.input.touch_buttons.iter_mut();
+            for (_, rect, hidden) in buttons {
+                if hidden.is_none()
+                    && let Some(slot) = slots.next()
+                {
+                    *slot = rect.0;
+                }
+            }
+        }
         crate::touch::drain_into(state, now);
         crate::gamepad::poll_into(state, now);
     });

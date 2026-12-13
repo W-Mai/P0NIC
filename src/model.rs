@@ -3354,6 +3354,9 @@ impl Game {
     pub fn toggle_full_map(&mut self) {
         if self.screen == Screen::Arena && self.sim.tower.active {
             self.full_map_open = !self.full_map_open;
+            if self.full_map_open {
+                self.input.stick.clear();
+            }
             self.cues.push(crate::audio::UI_MOVE);
         }
     }

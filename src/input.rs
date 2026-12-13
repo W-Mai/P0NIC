@@ -162,6 +162,9 @@ pub struct InputState {
     pub stick: TouchStickState,
     /// Last observed logical viewport size, used for touch hit-zone layout.
     pub viewport: [Fixed; 2],
+    /// Last laid-out dash, artifact, macro and minimap hit targets. These
+    /// use full canvas coordinates, including any safe-area offset.
+    pub touch_buttons: [Rect; 4],
 }
 
 impl Default for InputState {
@@ -177,6 +180,7 @@ impl Default for InputState {
             analog_aim: [Fixed::ZERO; 2],
             stick: TouchStickState::default(),
             viewport: [Fixed::from_int(1280), Fixed::from_int(720)],
+            touch_buttons: [Rect::ZERO; 4],
         }
     }
 }
