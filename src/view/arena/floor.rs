@@ -34,7 +34,7 @@ thread_local! {
     static FLOOR_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Reusable `RGBA8888` scanline buffer for perspective-correct 3D `.mirx`
     /// pixel-art wall rasterization (exact pixel lock to `StackViewport`).
-    static TOWER_FRAME: RefCell<Option<(VoxelFrame, Workspace)>> = const { RefCell::new(None) };
+    static SCENE_FRAME: RefCell<Option<(VoxelFrame, Workspace)>> = const { RefCell::new(None) };
     static WALL_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     /// Reusable 2-row `RGBA8888` strip (`<= 640×2`, 5 KB) for 1-blit sky dither seams.
     static SKY_SEAM_BUF: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
@@ -543,20 +543,35 @@ fn emit_textured_world_quad(
     }
 }
 
-/// Only one pass owns the actors. Retain the ordinary viewport for
-/// orthographic views and the untextured fallback.
-pub(super) fn tower_depth_pass(game: &Game, cam: Camera) -> bool {
-    game.sim.tower.active
-        && cam.focal_distance.is_some()
-        && crate::materials::wall_mips(|_| ()).is_some()
+/// The perspective tower already drew its actors in the wall pass. Other
+/// views use the same colour/depth storage, with no second viewport.
+pub(super) fn paint_actors(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    let (origin, sx, sy, pixels) = placement(view);
+    let [w, h] = pixels;
+    if w == 0 || h == 0 || game.fx.actors.is_empty() {
+        return;
+    }
+    with_scene_canvas(w.into(), h.into(), |tile| {
+        tile.color.bytes.fill(0);
+        tile.depth.fill(Fixed::MAX);
+        super::stage::draw_actors(game, cam, pixels, tile);
+        let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888) else {
+            return false;
+        };
+        p.blit(
+            Rect::new(origin.x, origin.y, Fixed::from(w) * sx, Fixed::from(h) * sy),
+            &tex,
+        );
+        true
+    });
 }
 
-fn with_tower_canvas(
+fn with_scene_canvas(
     fw: usize,
     fh: usize,
     draw: impl FnOnce(&mut SceneCanvas<'_, '_>) -> bool,
 ) -> bool {
-    TOWER_FRAME.with(|cell| {
+    SCENE_FRAME.with(|cell| {
         let mut frame = cell.borrow_mut();
         if frame
             .as_ref()
@@ -610,7 +625,7 @@ pub(super) fn rasterize_tower_walls_3d(
     const UV_QUAD: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
     const UV_ROOF: [[f64; 2]; 4] = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
 
-    with_tower_canvas(fw, fh, |tile| {
+    with_scene_canvas(fw, fh, |tile| {
         let Some(mut wcam) = WallCam::from_cam(cam, fw, fh) else {
             return false;
         };

@@ -362,9 +362,10 @@ pub struct Fx {
     player: [Fixed; 3],
     pub view_rect: Rect,
     /// Visible actor uids (player sentinel + nearest on-screen enemies), shared
-    /// by the ground shadows and the stage reconciliation so they never disagree.
+    /// by the ground shadows, actor pass and overhead readouts.
     pub visible: [u32; 128],
     pub visible_count: usize,
+    pub(super) actors: Vec<super::stage::Actor>,
     pub hurt: Fixed,
     pub level: Fixed,
     bsod_window: Fixed,
@@ -439,6 +440,7 @@ impl Default for Fx {
             ),
             visible: [0u32; 128],
             visible_count: 0,
+            actors: Vec::with_capacity(super::stage::CAP),
             hurt: Fixed::ZERO,
             level: Fixed::ZERO,
             bsod_window: Fixed::ZERO,
@@ -492,6 +494,13 @@ impl Default for Fx {
 impl Fx {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The sampled geometry actually submitted to the arena depth pass.
+    pub fn actor_stacks(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &mirui_sprite_stack::PreparedSpriteStack<'static>> {
+        self.actors.iter().map(|a| a.stack)
     }
 
     /// Advance effect lifetimes and decay the screen flashes. Called by the model.

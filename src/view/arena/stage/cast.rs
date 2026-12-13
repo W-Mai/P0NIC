@@ -10,8 +10,9 @@ use mirui_sprite_stack::raster::{
     sprites::{ProjectedStack, StackTransform},
 };
 
-pub(super) struct Actor {
-    stack: &'static PreparedSpriteStack<'static>,
+#[derive(Clone, Copy)]
+pub(in crate::view::arena) struct Actor {
+    pub(in crate::view::arena) stack: &'static PreparedSpriteStack<'static>,
     pose: Pose,
     pub(super) palette: &'static [[u8; 4]],
     flash: Fixed,
@@ -43,7 +44,7 @@ impl Actor {
         }
     }
 
-    fn shade(&self, i: usize) -> u32 {
+    pub(super) fn shade(&self, i: usize) -> u32 {
         let [r, g, b, _] = self.palette[i];
         let a = self.stack.palette()[i][3];
         if self.flash.is_zero() {
@@ -96,13 +97,10 @@ impl Actor {
     }
 }
 
-pub(in crate::view::arena) fn draw_actors(
-    game: &Game,
-    cam: Camera,
-    pixels: [u16; 2],
-    tile: &mut SceneCanvas<'_, '_>,
-) {
-    let projection = camera::projection(cam, pixels);
+/// Resolve each pose once. No per-actor ECS bindings, even when the nearest
+/// hundred enemies change every frame.
+pub(super) fn prepare(game: &mut Game) {
+    game.fx.actors.clear();
     let hero = HeroFrame::of(game);
     for &uid in &game.fx.visible[..game.fx.visible_count] {
         let actor = match uid {
@@ -110,19 +108,100 @@ pub(in crate::view::arena) fn draw_actors(
             PART_UID_BASE.. => part_stack(&hero, (uid - PART_UID_BASE) as u8),
             _ => actor_visual(game, uid),
         };
+        game.fx.actors.push(actor);
+    }
+}
+
+pub(in crate::view::arena) fn draw_actors(
+    game: &Game,
+    cam: Camera,
+    pixels: [u16; 2],
+    tile: &mut SceneCanvas<'_, '_>,
+) {
+    let projection = camera::projection(cam, pixels);
+    for actor in &game.fx.actors {
+        let transform = actor.transform(cam);
+        if super::flat::draw(actor, transform, &projection, tile) {
+            continue;
+        }
         // Up to 32 source layers, including variants scaled to 1.875x.
-        let Some(mut stack) = ProjectedStack::<64>::new(
-            actor.stack,
-            actor.transform(cam),
-            &projection,
-            Fixed::ONE,
-            |_, _| Some(Fixed::ZERO),
-        ) else {
+        let Some(mut stack) =
+            ProjectedStack::<64>::new(actor.stack, transform, &projection, Fixed::ONE, |_, _| {
+                Some(Fixed::ZERO)
+            })
+        else {
             continue;
         };
         stack.prepare_regions(&projection);
         stack
             .view()
             .draw(tile, &projection, |s| actor.shade(usize::from(s.color)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::EnemyId;
+    use crate::view::arena::stage::enemy_stack;
+    use mirui_sprite_stack::raster::{Frame, Workspace};
+
+    #[test]
+    fn orthographic_samples_match_reference_colour_and_depth() {
+        let mut frame = Frame::new(83, 55).unwrap();
+        let mut work = Workspace::new(83, 55).unwrap();
+        let mut cam = camera::camera([Fixed::ZERO; 3]);
+        work.with_canvas(&mut frame, |tile| {
+            for scale in [
+                Fixed::ONE,
+                Fixed::from_ratio(42, 100),
+                Fixed::from_ratio(3, 4),
+            ] {
+                cam.scale = scale;
+                let p = camera::projection(cam, [83, 55]);
+                for (k, id) in [EnemyId::Hakimi, EnemyId::Runner, EnemyId::Tank]
+                    .into_iter()
+                    .enumerate()
+                {
+                    for yaw in [0, 35, 90, 147, 216, 300] {
+                        let actor = Actor::new(
+                            enemy_stack(id, Fixed::ONE, false),
+                            Pose {
+                                position: [
+                                    Fixed::from_ratio(103 * k as i32 - 106, 3),
+                                    Fixed::HALF,
+                                    Fixed::from_int(4),
+                                ],
+                                yaw: Fixed::from_int(yaw),
+                                pitch: Fixed::ZERO,
+                                roll: Fixed::from_int(k as i32 * 3),
+                            },
+                        )
+                        .with_flash(Fixed::HALF);
+                        let t = actor.transform(cam);
+                        tile.color.bytes.fill(0);
+                        tile.depth.fill(Fixed::MAX);
+                        assert!(super::super::flat::draw(&actor, t, &p, tile));
+                        let pixels = tile.color.bytes.to_vec();
+                        let depth = tile.depth.to_vec();
+                        tile.color.bytes.fill(0);
+                        tile.depth.fill(Fixed::MAX);
+                        let mut reference =
+                            ProjectedStack::<64>::new(actor.stack, t, &p, Fixed::ONE, |_, _| {
+                                Some(Fixed::ZERO)
+                            })
+                            .unwrap();
+                        reference.prepare_regions(&p);
+                        reference
+                            .view()
+                            .draw(tile, &p, |s| actor.shade(s.color as usize));
+                        assert!(
+                            pixels == tile.color.bytes && depth == tile.depth,
+                            "{id:?} yaw={yaw}, scale={scale:?}"
+                        );
+                    }
+                }
+            }
+        });
     }
 }

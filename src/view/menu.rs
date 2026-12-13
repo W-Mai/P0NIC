@@ -389,7 +389,7 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                stage: ${ stage_handle(&game) },
+                stage: ${ stage_handle() },
                 camera: ${ stage_camera(&game) },
                 resolution: title_resolution()
             )
@@ -572,7 +572,7 @@ fn reconcile(
             commands.despawn(entity);
         }
     }
-    let stage = stage_handle(game);
+    let stage = stage_handle();
     for (slot, &wanted) in desired.iter().enumerate() {
         if wanted && mounted & (1 << slot) == 0 {
             commands.stage(&stage).spawn(
@@ -854,10 +854,8 @@ fn slot_radius(game: &Game, slot: usize) -> Fixed {
     slot_prop(game, slot).model.radius
 }
 
-fn stage_handle(game: &GameHandle) -> StackStageHandle {
-    STAGE
-        .with(|slot| slot.borrow().clone())
-        .unwrap_or_else(|| game.stage())
+fn stage_handle() -> StackStageHandle {
+    STAGE.with(|slot| slot.borrow().clone().expect("title stage installed"))
 }
 
 fn stage_camera(game: &GameHandle) -> Camera {

@@ -207,7 +207,7 @@ fn a_mutated_hero_renders_and_stays_inside_the_member_cap() {
     });
     tick(&mut app, 12);
     app.render().unwrap();
-    let members = app.world.query::<StackVisual>().iter().count();
+    let members = game.read(|g| g.fx.actor_stacks().len());
     assert!(members >= 8, "hero, shadow and parts: {members}");
     assert!(members <= CAP, "member cap exceeded: {members}");
     // A mutated hero draws its own shadow, so it leaves the uid the ground view
@@ -219,9 +219,7 @@ fn a_mutated_hero_renders_and_stays_inside_the_member_cap() {
     assert!(!plain, "a mutated hero keeps its own shadow");
     assert!(mutated, "and is still listed as a stage member");
 
-    // Clearing or selling every accessory-granting item while its stage member
-    // is still mounted must not panic when `revision` fires before `reconcile`
-    // despawns the retired part entities.
+    // Removing accessories must not leave a stale entry in the next batch.
     game.update(|g| {
         g.sim.items.clear();
         g.sim.weapons.clear();
@@ -263,7 +261,7 @@ fn a_crowded_arena_with_a_mutated_hero_stays_inside_the_member_cap() {
     });
     tick(&mut app, 20);
     app.render().unwrap();
-    let members = app.world.query::<StackVisual>().iter().count();
+    let members = game.read(|g| g.fx.actor_stacks().len());
     assert!(members <= CAP, "member cap exceeded: {members}");
 }
 
@@ -371,11 +369,15 @@ fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
     });
     tick(&mut app, 20);
     app.render().unwrap();
-    let members = app.world.query::<StackVisual>().iter().count();
+    let members = game.read(|g| g.fx.actor_stacks().len());
     assert!(members >= 60, "a crowded arena: {members}");
     assert!(members <= CAP, "member cap exceeded: {members}");
-    let staged = game.stage().read(|stage| stage.len());
-    assert!(staged <= 192, "stage capacity exceeded: {staged}");
+    assert_eq!(members, game.read(|g| g.fx.visible_count));
+    assert_eq!(
+        app.world.query::<StackVisual>().iter().count(),
+        0,
+        "the old viewport must not duplicate the combat batch"
+    );
 }
 
 // A counting allocator for the whole test binary: the variant pool may build a

@@ -1,4 +1,4 @@
-//! Arena presentation tests: stage reconciliation + member cap, follow-camera
+//! Arena presentation tests: actor batch and member cap, follow-camera
 //! centring, projection consistency, and the fixed-capacity effect pools.
 
 use mirui::core::model::ModelHandle;
@@ -56,7 +56,7 @@ fn fx_pools_ingest_and_decay_without_allocating() {
 }
 
 #[test]
-fn stage_reconciles_members_and_respects_cap() {
+fn stage_batches_members_and_respects_cap() {
     let _clock = mock::install();
     mock::set_ms(0);
     let mut app = App::headless(640, 360);
@@ -65,7 +65,7 @@ fn stage_reconciles_members_and_respects_cap() {
     tick(&mut app, 12);
     app.render().unwrap();
     assert!(
-        app.world.query::<StackVisual>().iter().count() >= 1,
+        game.read(|g| g.fx.actor_stacks().len()) >= 1,
         "player member"
     );
 
@@ -83,7 +83,7 @@ fn stage_reconciles_members_and_respects_cap() {
         }
     });
     tick(&mut app, 20);
-    let members = app.world.query::<StackVisual>().iter().count();
+    let members = game.read(|g| g.fx.actor_stacks().len());
     assert!(members >= 1);
     assert!(members <= 128, "member cap exceeded: {members}");
 }
@@ -157,7 +157,7 @@ fn bench_crowded_frame_time() {
     let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
     let (enemies, members) = (
         game.read(|g| g.sim.enemies.len()),
-        app.world.query::<StackVisual>().iter().count(),
+        game.read(|g| g.fx.actor_stacks().len()),
     );
     println!("crowded frame: {enemies} enemies, {members} members, {ms:.2} ms/frame");
 }
@@ -190,7 +190,7 @@ fn shadows_pair_with_stage_and_boss_bar_sits_above() {
     // reconciles, so member count and visible count agree (no orphan shadows).
     let (visible, members) = (
         game.read(|g| g.fx.visible_count),
-        app.world.query::<StackVisual>().iter().count(),
+        game.read(|g| g.fx.actor_stacks().len()),
     );
     assert_eq!(visible, members, "shadows and stage members must pair");
     assert!(visible >= 1);
@@ -263,7 +263,19 @@ fn every_on_screen_actor_has_a_stage_member() {
         }
         (g.fx.visible_count, n)
     });
-    let mut sampled = 0;
+    let mut sampled = game.read(|g| {
+        assert_eq!(g.fx.actor_stacks().len(), visible);
+        g.fx.actor_stacks()
+            .filter(|stack| {
+                let level = stack.levels()[0];
+                (0..level.layer_count()).any(|z| level.layer(z).is_some_and(|row| !row.is_empty()))
+            })
+            .count()
+    });
+    assert_eq!(
+        sampled, visible,
+        "every visible actor has a populated stack"
+    );
     let mut livefield = 0;
     let mut other = 0;
     for (_, v) in app.world.query::<StackVisual>().iter() {

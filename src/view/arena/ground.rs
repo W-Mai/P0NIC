@@ -252,14 +252,15 @@ pub fn paint_ground(
         }
     }
 
-    if game.sim.tower.active {
-        tower_floor_overlay(&mut p, cam, view, game);
+    let actors_drawn = if game.sim.tower.active {
+        tower_floor_overlay(&mut p, cam, view, game)
     } else {
         // Lantern light around the player, then the ground residue & elemental puddles, under the cast.
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
         decals(&mut p, cam, view, &game.fx, game.clock_ms);
         elemental_surfaces(&mut p, cam, view, &game.sim, game.clock_ms);
-    }
+        false
+    };
 
     spots(&mut p, cam, view, game.clock_ms);
     weather(&mut p, view, game.clock_ms);
@@ -320,6 +321,9 @@ pub fn paint_ground(
             Fixed::ZERO,
         );
         inset += thick;
+    }
+    if !actors_drawn {
+        floor::paint_actors(&mut p, cam, view, game);
     }
 }
 
@@ -437,7 +441,7 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
 ///    `floor::emit_world_quad` / `floor::emit_world_segment` (near-plane clipped,
 ///    viewport clipped, and `MAX_EDGE_PX`-subdivided) so nothing ever overflows
 ///    the software rasterizer's Q24.8 shoelace or pops out near the camera.
-fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) -> bool {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
     let sim = &game.sim;
     let fx = &game.fx;
@@ -451,7 +455,7 @@ fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     } else {
         match floor::Frame::new(p, cam, view) {
             Some(f) => Some(f),
-            None => return,
+            None => return false,
         }
     };
 
@@ -1024,7 +1028,7 @@ fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
             clock_ms,
         )
     {
-        return;
+        return cam.focal_distance.is_some();
     }
 
     let floor_wall_tex_idx = usize::from(tower.floor.saturating_sub(1)).min(6);
@@ -1919,6 +1923,7 @@ fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
             }
         }
     }
+    false
 }
 
 /// Lantern light around the player: a single pre-baked smooth radial RGBA8888

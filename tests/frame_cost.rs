@@ -69,8 +69,8 @@ fn frame_cost_third_person_2x() {
     println!("third person, scale 2: {:?} per frame", measure(2, true));
 }
 
-/// 300 live danmaku bullets + 192 enemies: the density budget probe.
-fn measure_danmaku(scale: u16) -> std::time::Duration {
+/// Seed the same crowd for the density and fusion budget probes.
+fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> std::time::Duration {
     let _clock = mock::install();
     mock::set_ms(0);
     let flush: fn(&[u8], PhysicalRect) = |_buf, _area| {};
@@ -89,9 +89,18 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
         mock::advance_ms(16);
         app.tick();
     }
+    if third_person {
+        game.toggle_camera();
+        for _ in 0..90 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+    }
     game.update(|state| {
+        state.sim.enemies.clear();
+        state.sim.projectiles.clear();
         let (px, py) = (state.sim.player.x, state.sim.player.y);
-        for i in 0..192i32 {
+        for i in 0..foes {
             let gx = (i % 16) * 40 - 320;
             let gz = (i / 16) * 40 - 240;
             state.sim.enemies.push(Enemy {
@@ -141,7 +150,7 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
             ProjStyle::Laser,
             ProjStyle::CurveLaser,
         ];
-        for i in 0..300i32 {
+        for i in 0..bullets {
             let a = Fixed::from_int(i * 137 % 360);
             let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
             let d = Fixed::from_int(40 + (i * 29) % 160);
@@ -180,12 +189,30 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
             });
         }
     });
-    let start = std::time::Instant::now();
-    for _ in 0..30 {
+    let mut ticks = [std::time::Duration::ZERO; 30];
+    for dt in &mut ticks {
         mock::advance_ms(16);
+        let start = std::time::Instant::now();
         app.tick();
+        *dt = start.elapsed();
     }
-    start.elapsed() / 30
+    assert!(
+        game.read(|g| g.sim.oom_fusions_count > 0 && g.sim.phase == p0nic::sim::Phase::Arena),
+        "the stress probe must trigger an OOM fusion and stay in combat"
+    );
+    let first = ticks[0];
+    ticks.sort_unstable();
+    println!("first: {first:?}, p95: {:?}", ticks[28]);
+    ticks.iter().sum::<std::time::Duration>() / ticks.len() as u32
+}
+
+#[test]
+#[ignore = "perf probe"]
+fn frame_cost_fusion_240_1x() {
+    for (foes, third) in [(0, false), (96, false), (192, false), (192, true)] {
+        let mean = measure_danmaku(1, 240, foes, third);
+        println!("240 shots + {foes} foes, third person {third}: {mean:?} per frame");
+    }
 }
 
 #[test]
@@ -193,7 +220,7 @@ fn measure_danmaku(scale: u16) -> std::time::Duration {
 fn frame_cost_danmaku_300_1x() {
     println!(
         "danmaku 300 bullets + 192 foes, scale 1: {:?} per frame",
-        measure_danmaku(1)
+        measure_danmaku(1, 300, 192, false)
     );
 }
 
@@ -202,6 +229,6 @@ fn frame_cost_danmaku_300_1x() {
 fn frame_cost_danmaku_300_2x() {
     println!(
         "danmaku 300 bullets + 192 foes, scale 2: {:?} per frame",
-        measure_danmaku(2)
+        measure_danmaku(2, 300, 192, false)
     );
 }

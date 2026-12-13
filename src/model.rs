@@ -30,8 +30,6 @@ use crate::view::arena::camera::Threat;
 /// exactly; an unpinned run takes a fresh one (see `Game::next_seed`).
 pub const DEFAULT_RUN_SEED: u64 = 0x504F_5441_544F_4252;
 const MAX_ITEMS: usize = 64;
-/// Fixed number of sprite-stack stage members the arena may show at once.
-pub const STAGE_CAPACITY: usize = 192;
 
 /// Cards per row in the character-select grid. The arrow keys move by one row
 /// at a time, so the model and the screen share this.
@@ -696,8 +694,6 @@ pub struct Game {
     pub save: SaveHandle,
     /// Shared with the installed `I18n` resource; `set_lang` flips it.
     pub locale: Signal<Locale>,
-    /// Voxel stage for the arena `StackViewport` (empty in the shell).
-    pub stage: model!(owned StackStage),
     /// Voxel stage for the results portrait: the dressed hero and its parts.
     pub portrait_stage: model!(owned StackStage),
     last_ms: u64,
@@ -836,7 +832,6 @@ impl Game {
             combat_audio: Default::default(),
             save,
             locale,
-            stage: StackStage::bounded(STAGE_CAPACITY).into(),
             portrait_stage: StackStage::bounded(crate::view::arena::stage::PORTRAIT_CAPACITY)
                 .into(),
             last_ms: 0,

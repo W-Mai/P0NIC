@@ -1,22 +1,7 @@
-//! Sprite-stack stage: one `StackVisual` member per visible actor, reconciled
-//! against the simulation each frame with a presence-bitmask diff, capped to the
-//! nearest actors and culled off-screen. Also drives the smoothed follow camera.
-//!
-//! The hero is dressed from the run's inventory: [`crate::view::mutations`]
-//! folds the items into a [`Look`] and the hero gets stage members of its own
-//! for what that look carries — a ground shadow that follows its scale and
-//! hover, a head and a back piece, three orbiters, the aura ring and the morph
-//! pop's sparkles. While the hero is unmutated the ground view keeps drawing
-//! its shadow at the sim's collision radius; once a mutation changes the hero's
-//! size or lift the hero leaves the shared visible list and the stage draws
-//! that shadow itself.
-//!
-//! Perspective tower views draw the same actors directly into the wall pass
-//! to share per-sample depth. Other views use the transparent viewport.
-//! The arena's viewport is stage-only, and that path draws a member from its
-//! own stack: a `SampledStyle` is only read when a viewport carries content. So
-//! a mutated member is drawn from a rescaled, retinted copy of its stack,
-//! built once per model, tint and scale bucket and kept for the rest of the run.
+//! The follow camera builds one bounded batch from the visible actor IDs.
+//! Both views draw that batch directly into a colour/depth canvas. Tower
+//! walls can therefore depth-test each sample. Portraits still use Mirui's
+//! retained stage, sharing the same poses, tints and rescaled variants.
 
 use core::cell::Cell;
 use std::sync::OnceLock;
@@ -120,17 +105,6 @@ const POOL: usize = HERO_REGION + PART_REGION + ENEMY_REGION + SPECIAL_BOSS_REGI
 /// The shadow disc's own radius, in world units.
 const SHADOW_RADIUS: Fixed = Fixed::from_int(20);
 
-#[component]
-struct ArenaMember {
-    uid: u32,
-}
-
-/// One of the hero's own parts.
-#[component]
-struct HeroPart {
-    slot: u8,
-}
-
 /// Smooth the follow camera toward the player and record the viewport rect.
 /// Runs in `Normal` (after `step_game`'s `fx.tick`) so the cull sees the same
 /// post-shake camera the stage and the vector layers paint with.
@@ -180,107 +154,8 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         let (visible, count) = visible_set(g);
         g.fx.visible = visible;
         g.fx.visible_count = count;
+        cast::prepare(g);
     });
-}
-
-/// Keep one stage member per visible actor and one per hero part; spawn
-/// missing, despawn gone.
-#[system(order = Normal)]
-pub fn reconcile(
-    game: model!(Game),
-    members: query!(Entity, ArenaMember, StackVisual),
-    parts: query!(Entity, HeroPart),
-    commands: commands!(),
-) {
-    // A second copy in the transparent viewport would overpaint the roofs.
-    if game.read(|g| super::floor::tower_depth_pass(g, g.fx.camera())) {
-        for (entity, _, _) in members {
-            commands.despawn(entity);
-        }
-        for (entity, _) in parts {
-            commands.despawn(entity);
-        }
-        return;
-    }
-    let (desired, count) = game.read(|g| (g.fx.visible, g.fx.visible_count));
-    let (alive, hero_uid, wanted) = game.read(|g| {
-        (
-            g.sim.player.alive,
-            if ground_shadows_hero(g) {
-                PLAYER_UID
-            } else {
-                MUTATED_UID
-            },
-            wanted_parts(g),
-        )
-    });
-    let mut present = [0u64; 2];
-    let mut hero = false;
-    for (entity, member, _) in members {
-        // The hero and its parts are tracked on their own, outside the enemy
-        // diff, because their uids are sentinels rather than sim uids.
-        if member.uid == PLAYER_UID || member.uid == MUTATED_UID {
-            if alive && member.uid == hero_uid {
-                hero = true;
-            } else {
-                commands.despawn(entity);
-            }
-            continue;
-        }
-        if member.uid >= PART_UID_BASE {
-            commands.despawn(entity);
-            continue;
-        }
-        if let Some(pos) = desired[..count].iter().position(|&uid| uid == member.uid) {
-            present[pos / 64] |= 1u64 << (pos % 64);
-        } else {
-            commands.despawn(entity);
-        }
-    }
-    let stage = game.stage();
-    for pos in 0..count {
-        let uid = desired[pos];
-        if uid == PLAYER_UID || uid == MUTATED_UID || uid >= PART_UID_BASE {
-            continue;
-        }
-        if present[pos / 64] & (1u64 << (pos % 64)) == 0 {
-            commands.stage(&stage).spawn(
-                ArenaMember { uid },
-                StackVisual::from_model(game, move |handle| {
-                    handle.revision();
-                    handle.read(|data| actor_visual(data, uid).visual())
-                }),
-            );
-        }
-    }
-    if alive && !hero {
-        commands.stage(&stage).spawn(
-            ArenaMember { uid: hero_uid },
-            StackVisual::from_model(game, move |handle| {
-                handle.revision();
-                handle.read(|data| body_stack(&HeroFrame::of(data)).visual())
-            }),
-        );
-    }
-    let mut mounted = 0u32;
-    for (entity, part) in parts {
-        if wanted & (1 << part.slot) != 0 {
-            mounted |= 1 << part.slot;
-        } else {
-            commands.despawn(entity);
-        }
-    }
-    for slot in 0..PART_SLOTS {
-        if wanted & (1 << slot) != 0 && mounted & (1 << slot) == 0 {
-            commands.stage(&stage).spawn(
-                HeroPart { slot },
-                StackVisual::from_model(game, move |handle| {
-                    handle.revision();
-                    handle.read(|data| part_stack(&HeroFrame::of(data), slot).visual())
-                }),
-            );
-        }
-    }
 }
 
 /// The hero's parts this frame, as a bitmask over the part slots.
@@ -407,7 +282,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let pz = fixed(game.sim.player.y);
     let mut candidates = [(0u32, Fixed::MAX); MAX_ENEMIES];
     let mut n = 0;
-    for enemy in &game.sim.enemies {
+    for enemy in game.sim.enemies.iter().take(MAX_ENEMIES) {
         if !enemy.alive {
             continue;
         }
@@ -611,9 +486,9 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
         || project(cam, view, [x, head, z]).is_some_and(inside)
 }
 
-mod tower;
-use tower::Actor;
-pub(super) use tower::draw_actors;
+mod cast;
+mod flat;
+pub(super) use cast::{Actor, draw_actors};
 
 fn actor_visual(game: &Game, uid: u32) -> Actor {
     if (PROP_UID_BASE..PART_UID_BASE).contains(&uid) {
