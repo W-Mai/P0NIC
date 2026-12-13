@@ -15,7 +15,7 @@ use mirui_sprite_stack::{Resolution, StackViewport};
 use crate::audio;
 use crate::i18n;
 use crate::input::InputMode;
-use crate::model::{Game, GameHandle, ResultsTab, RingSlotKind, Screen, fixed};
+use crate::model::{Game, GameHandle, ResultsTab, RingSlotKind, Screen};
 use crate::sim::{EndingId, Phase, UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
@@ -176,16 +176,119 @@ fn ending_meta(ending: EndingId) -> (Phrase, Phrase, Phrase, ColorToken) {
 }
 
 /// A summary field as a whole number, whatever numeric type the simulation uses.
-fn count<T: Into<Fixed>>(value: T) -> i32 {
-    fixed(value).to_int()
+/// Keep the eight existing ending IDs, but tell the right story for the mode.
+fn ending_copy(game: &GameHandle) -> (Phrase, Phrase) {
+    let Some(s) = game.summary() else {
+        return (NOTHING, NOTHING);
+    };
+    if game.read(|g| g.sim.tower.active) {
+        match s.ending {
+            EndingId::ZenSlacker => {
+                return (
+                    Phrase::new("Zen Slacker", "禅系摆烂王"),
+                    Phrase::new(
+                        "Debt stayed below 30% all the way to 4F. You left before the tea went cold.",
+                        "直到打通 4F，技术债都没到 30%。电梯到站，手里的茶还热着。",
+                    ),
+                );
+            }
+            EndingId::OvertimeLegend => {
+                return (
+                    i18n::ENDING_CLOCKOUT_NAME,
+                    Phrase::new(
+                        "The lift doors close on 4F. Someone else can take the night shift.",
+                        "4F 的电梯门缓缓合上。今晚的值班表上没有你的名字。",
+                    ),
+                );
+            }
+            _ => {}
+        }
+    }
+    let (_, name, desc, _) = ending_meta(s.ending);
+    (name, desc)
 }
 
-/// Entrance count-up: tiles roll from 0 to their value over 600ms.
-const COUNT_UP_MS: u64 = 600;
+fn debt_report(game: &GameHandle) -> String {
+    let (current, peak) = game.read(|g| {
+        (
+            g.sim.debt.pct,
+            g.sim.debt_history_complete().then(|| g.sim.peak_debt()),
+        )
+    });
+    let label = Phrase::new("Peak", "峰值").get();
+    match peak {
+        Some(p) => format!("{} {current}%  {label} {p}%", i18n::TECH_DEBT.get()),
+        None => format!("{} {current}%  {label} --", i18n::TECH_DEBT.get()),
+    }
+}
 
-fn rolled(value: i32, elapsed: u64) -> i32 {
-    let t = elapsed.min(COUNT_UP_MS) as i64;
-    (i64::from(value) * t / COUNT_UP_MS as i64) as i32
+// Keep each number and its caption in the same column. The shortest view
+// needs enough width even for the English caption under a five-digit score.
+fn metric(game: &GameHandle, i: usize, profile: bool) -> (Phrase, u32) {
+    let Some(s) = game.summary() else {
+        return (NOTHING, 0);
+    };
+    if profile {
+        return game.read(|g| match i {
+            0 if g.sim.tower.active => (
+                Phrase::new("Best floor", "最高楼层"),
+                u32::from(g.sim.meta.tower_best_floor),
+            ),
+            0 => (
+                Phrase::new("Best wave", "最高波次"),
+                u32::from(g.save.best_waves()[s.character as usize]),
+            ),
+            1 => (i18n::TOTAL_KILLS, g.save.total_kills()),
+            2 => (i18n::RUNS, g.save.runs()),
+            _ => (Phrase::new("Wins", "胜场"), g.save.victories()),
+        });
+    }
+    match i {
+        0 if game.hud().tower_active => (
+            Phrase::new("Floor", "楼层"),
+            u32::from(game.hud().tower_floor),
+        ),
+        0 => (i18n::WAVE, s.wave),
+        1 => (i18n::KILLS, s.kills),
+        2 => (i18n::LEVEL, s.level),
+        _ => (
+            if safe_area::current().content_width() < 440 {
+                Phrase::new("Mats", "材料")
+            } else {
+                i18n::MATERIALS
+            },
+            s.materials.max(0) as u32,
+        ),
+    }
+}
+
+// Hidden floors have names (404 and B2), never present their array indices
+// or animate through intermediate floor numbers.
+enum Figure {
+    Count(u32),
+    Floor(u8),
+}
+
+impl core::fmt::Display for Figure {
+    fn fmt(&self, out: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Figure::Count(n) => write!(out, "{n}"),
+            Figure::Floor(n) => out.write_str(super::records::tower_floor_badge(n)),
+        }
+    }
+}
+
+fn figure(game: &GameHandle, i: usize, profile: bool, animate: bool) -> Figure {
+    let value = metric(game, i, profile).1;
+    if i == 0 && game.hud().tower_active {
+        return Figure::Floor(value as u8);
+    }
+    if animate {
+        let elapsed = game.clock_ms().saturating_sub(game.screen_ms()).min(600);
+        Figure::Count((u64::from(value) * elapsed / 600) as u32)
+    } else {
+        Figure::Count(value)
+    }
 }
 
 #[compose]
@@ -240,7 +343,7 @@ fn results_content(game: model!(Game)) -> Entity {
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ format_args!("{} {}", i18n::WAVE.get(), wave_reached(&game)) },
+                        text: ${ format_args!("{} {}", metric(&game,0,false).0.get(), figure(&game,0,false,false)) },
                         capacity: 32
                     )
                     award (game.clone())
@@ -319,9 +422,7 @@ fn panel(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text_color: ColorToken::OnSurface,
                             text: ${
-                                game.summary()
-                                    .map(|s| ending_meta(s.ending).1)
-                                    .unwrap_or(i18n::ENDING_CLOCKOUT_NAME)
+                                ending_copy(&game).0
                             }
                         )
                         Text (
@@ -338,9 +439,7 @@ fn panel(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${
-                            game.summary()
-                                .map(|s| ending_meta(s.ending).2)
-                                .unwrap_or(NOTHING)
+                            ending_copy(&game).1
                         },
                         capacity: 192
                     )
@@ -349,45 +448,24 @@ fn panel(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${
                             format_args!(
-                                "{} {}/{}",
+                                "{} {}/{}   ·   {}",
                                 i18n::ENDINGS_LABEL.get(),
                                 game.summary().map(|s| s.endings_unlocked).unwrap_or(0),
-                                EndingId::COUNT
+                                EndingId::COUNT, debt_report(&game)
                             )
                         },
-                        capacity: 24
+                        capacity: 96
                     )
                 }
                 Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
-                    stat_tile (
-                        game.clone(),
-                        ${ game.summary().map(|s| count(s.wave)).unwrap_or(0) },
-                        ${ i18n::WAVE },
-                        ${ ColorToken::Primary }
-                    )
-                    stat_tile (
-                        game.clone(),
-                        ${ game.summary().map(|s| count(s.kills)).unwrap_or(0) },
-                        ${ i18n::KILLS },
-                        ${ ColorToken::Primary }
-                    )
-                    stat_tile (
-                        game.clone(),
-                        ${ game.summary().map(|s| count(s.level)).unwrap_or(0) },
-                        ${ i18n::LEVEL },
-                        ${ ColorToken::Primary }
-                    )
-                    stat_tile (
-                        game.clone(),
-                        ${ game.summary().map(|s| count(s.materials)).unwrap_or(0) },
-                        ${ i18n::MATERIALS },
-                        ${ theme::COIN }
-                    )
+                    walk ${ 0..4usize } with i by i {
+                        stat_tile (game.clone(), i)
+                    }
                 }
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{} · {} {} · {} {} · {} {} · {} {}", game.summary().map(|s| i18n::phrase(s.character.def().name)).unwrap_or(i18n::CHARACTER), i18n::WAVE.get(), game.summary().and_then(|s| game.read(|g| g.save.best_waves().get(s.character as usize).copied())).unwrap_or(0), i18n::TOTAL_KILLS.get(), game.read(|g| g.save.total_kills()), i18n::RUNS, game.read(|g| g.save.runs()), i18n::VICTORY.get(), game.read(|g| g.save.victories())) },
+                    text: ${ format_args!("{} · {} {} · {} {} · {} {} · {} {}", game.summary().map(|s| i18n::phrase(s.character.def().name)).unwrap_or(i18n::CHARACTER), metric(&game,0,true).0.get(), figure(&game,0,true,false), i18n::TOTAL_KILLS.get(), game.read(|g| g.save.total_kills()), i18n::RUNS, game.read(|g| g.save.runs()), i18n::VICTORY.get(), game.read(|g| g.save.victories())) },
                     capacity: 128
                 )
                 Row (
@@ -1002,11 +1080,6 @@ fn hero_name(game: &GameHandle) -> Phrase {
     game.read(|g| i18n::phrase(g.sim.config.character.def().name))
 }
 
-/// The wave the run ended on.
-fn wave_reached(game: &GameHandle) -> i32 {
-    game.summary().map(|s| count(s.wave)).unwrap_or(0)
-}
-
 /// The name of one unlock a run opened, with the separator before it. An
 /// empty slot draws nothing.
 #[compose]
@@ -1040,12 +1113,7 @@ fn unlock_phrase(unlock: Option<Unlock>) -> mirui::core::i18n::Phrase {
 
 /// One run summary tile: the figure over its caption on a stat surface.
 #[compose]
-fn stat_tile(
-    game: model!(Game),
-    value: prop!(i32),
-    label: prop!(mirui::core::i18n::Phrase),
-    ink: prop!(ColorToken),
-) -> Entity {
+fn stat_tile(game: model!(Game), index: usize) -> Entity {
     ui! {
         Column (
             grow: 1,
@@ -1060,14 +1128,14 @@ fn stat_tile(
                 style: FIGURE,
                 font_size: theme::TEXT_HEADLINE,
                 height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                text_color: ${ ink.get() },
-                text: ${ format_args!("{}", rolled(value.get(), game.clock_ms().saturating_sub(game.screen_ms()))) },
+                text_color: ${ if index == 3 { theme::COIN } else { ColorToken::Primary } },
+                text: ${ format_args!("{}", figure(&game, index, false, true)) },
                 capacity: 16
             )
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ label }
+                text: ${ metric(&game,index,false).0 }
             )
         }
     }

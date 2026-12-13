@@ -1631,3 +1631,175 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         }
     }
 }
+
+#[test]
+fn passing_a_level_consumes_one_roll_and_keeps_the_grid_inside_the_screen() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::i18n::Lang;
+    use p0nic::view::menu::CardSlot;
+    let _clock = mock::install();
+    for (width, height, lang, columns) in [
+        (320, 240, Lang::En, 2),
+        (400, 225, Lang::Zh, 2),
+        (390, 758, Lang::Zh, 1),
+        (710, 363, Lang::En, 2),
+        (834, 540, Lang::En, 2),
+        (1280, 720, Lang::Zh, 4),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::new(FramebufSurface::with_scale(
+            width,
+            height,
+            Fixed::ONE,
+            FLUSH,
+        ));
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(lang);
+            g.set_input_mode(InputMode::Touch);
+            g.sim.wave_time = g.sim.wave_len;
+            g.sim.pending_levelups = 4;
+        });
+        for _ in 0..18 {
+            mock::advance_ms(32);
+            app.tick();
+        }
+        app.render().unwrap();
+        assert_eq!(game.hud().phase, Phase::LevelUp);
+        let baseline = game.read(|g| (g.sim.stats, g.sim.weapons.len()));
+        let rect = |e| app.world.get::<ComputedRect>(e).map(|r| r.0);
+        let mut cards = app
+            .world
+            .query::<CardSlot>()
+            .iter()
+            .filter(|(_, c)| game.read(|g| (c.live)(g)))
+            .map(|(e, c)| (c.slot, rect(e).unwrap()))
+            .collect::<Vec<_>>();
+        cards.sort_by_key(|c| c.0);
+        assert_eq!(cards.len(), 4);
+        let button = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find(|(_, t)| matches!(t.resolve(None).as_ref(), "放弃本次" | "Pass once"))
+            .and_then(|(e, _)| rect(e))
+            .expect("touch pass action");
+        assert!(
+            button.x >= Fixed::ZERO
+                && button.x + button.w <= Fixed::from(width)
+                && button.y >= Fixed::ZERO
+        );
+        for (i, (_, r)) in cards.iter().enumerate() {
+            assert!(
+                r.x >= Fixed::ZERO && r.x + r.w <= Fixed::from(width),
+                "{width}x{height} {r:?}"
+            );
+            assert!(
+                r.y >= button.y + button.h && r.y + r.h <= Fixed::from(height),
+                "{width}x{height} {r:?} vs {button:?}"
+            );
+            assert_eq!(
+                i < columns,
+                r.y == cards[0].1.y,
+                "{width}x{height} {cards:?}"
+            );
+            for (_, other) in &cards[..i] {
+                assert!(r.x >= other.x + other.w || r.y >= other.y + other.h);
+            }
+        }
+        let (x, y) = (button.x + button.w / 2, button.y + button.h / 2);
+        let kind = PointerKind::Touch;
+        for event in [
+            InputEvent::PointerDown { kind, id: 0, x, y },
+            InputEvent::PointerUp { kind, id: 0, x, y },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            mock::advance_ms(16);
+            app.tick();
+            app.render().unwrap();
+        }
+        assert_eq!(game.read(|g| g.sim.pending_levelups), 3);
+        press(&mut app, PhysicalKey::KeyL);
+        assert_eq!(game.read(|g| g.sim.pending_levelups), 2);
+        let mut driver = GamepadDriver::default();
+        let (_, _, _, actions) = driver.apply(
+            GamepadSnapshot {
+                connected: true,
+                buttons: btn::Y,
+                ..Default::default()
+            },
+            100,
+            false,
+        );
+        game.update(|g| {
+            g.set_input_mode(InputMode::Gamepad);
+            g.set_focus_index(0);
+            assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+            assert_eq!(g.focus_index, if columns == 2 { 2 } else { 1 });
+            for action in actions.iter() {
+                assert!(g.dispatch_action(action));
+            }
+        });
+        assert_eq!(game.read(|g| g.sim.pending_levelups), 1);
+        assert_eq!(game.read(|g| (g.sim.stats, g.sim.weapons.len())), baseline);
+        press(&mut app, PhysicalKey::Digit1);
+        assert_eq!(game.hud().phase, Phase::Shop);
+        assert_eq!(game.read(|g| g.sim.pending_levelups), 0);
+    }
+}
+
+#[test]
+fn a_tower_finish_reports_the_floor_without_inflating_classic_bests() {
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::i18n::Lang;
+    let _clock = mock::install();
+    for (width, height, floor, badge) in [
+        (1280, 720, 4, "4F"),
+        (710, 363, 6, "404"),
+        (390, 758, 7, "B2"),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(width, height);
+        let game = install(&mut app);
+        game.set_mode(RunMode::Tower);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(Lang::En);
+            g.sim.enter_tower_floor(floor, 0);
+            g.sim.add_tech_debt(79, false);
+            g.sim.reduce_tech_debt(100);
+            g.sim.tower.elevator_ready = true;
+            assert!(g.sim.take_tower_elevator(false));
+        });
+        for _ in 0..26 {
+            mock::advance_ms(32);
+            app.tick();
+        }
+        app.render().unwrap();
+        assert_eq!(game.screen(), Screen::Results);
+        game.read(|g| {
+            assert_eq!(g.save.best_waves()[g.sim.config.character as usize], 0);
+            assert_eq!(g.sim.meta.best_wave, 0);
+            assert_eq!(g.sim.meta.tower_best_floor, floor);
+            assert_eq!(g.sim.meta.max_debt_survived, 79);
+            assert_eq!(g.save.victories(), 1);
+        });
+        let shown = |needle: &str| {
+            app.world.query::<Text>().iter().any(|(e, t)| {
+                t.resolve(None).contains(needle)
+                    && app
+                        .world
+                        .get::<ComputedRect>(e)
+                        .is_some_and(|r| r.0.w > Fixed::ZERO && r.0.h > Fixed::ZERO)
+            })
+        };
+        assert!(shown(badge), "{width}x{height} missing {badge}");
+        assert!(shown("Peak 79%"), "{width}x{height} missing debt peak");
+    }
+}

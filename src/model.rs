@@ -2039,24 +2039,13 @@ impl Game {
                     match action {
                         UiAction::Nav(dir) => {
                             let prev = self.focus_index.min(3);
-                            let compact = self.input.viewport[0] < Fixed::from_int(560);
+                            let stride = crate::ui::levelup::columns() as u8;
+                            let step = if stride == 4 { 1 } else { stride };
                             let next = match dir {
                                 NavDir::Left => prev.saturating_sub(1),
                                 NavDir::Right => (prev + 1).min(3),
-                                NavDir::Up => {
-                                    if compact {
-                                        prev.saturating_sub(2)
-                                    } else {
-                                        prev.saturating_sub(1)
-                                    }
-                                }
-                                NavDir::Down => {
-                                    if compact {
-                                        (prev + 2).min(3)
-                                    } else {
-                                        (prev + 1).min(3)
-                                    }
-                                }
+                                NavDir::Up => prev.saturating_sub(step),
+                                NavDir::Down => (prev + step).min(3),
                             };
                             self.focus_index = next;
                             if next != prev {
@@ -2067,6 +2056,10 @@ impl Game {
                         UiAction::Confirm | UiAction::PrimaryConfirm => {
                             self.choose_upgrade(usize::from(self.focus_index.min(3)));
                             self.cues.push(crate::audio::UI_CONFIRM);
+                            true
+                        }
+                        UiAction::Secondary => {
+                            self.skip_upgrade();
                             true
                         }
                         UiAction::Pause | UiAction::Back => {
@@ -2931,6 +2924,17 @@ impl Game {
 
     pub fn choose_upgrade(&mut self, index: usize) {
         if self.sim.choose_upgrade(index) {
+            self.refresh();
+        }
+    }
+
+    pub fn skip_upgrade(&mut self) {
+        if self.screen == Screen::Arena
+            && !self.paused
+            && !self.stats_panel
+            && self.sim.skip_upgrade()
+        {
+            self.cues.push(crate::audio::UI_MOVE);
             self.refresh();
         }
     }
@@ -4414,7 +4418,12 @@ impl Game {
             self.save.update(|s| s.meta_bytes = meta_bytes);
             self.save.record_run(
                 summary.character,
-                summary.wave,
+                // A tower's scaling wave is not a Classic personal best.
+                if self.sim.tower.active {
+                    0
+                } else {
+                    summary.wave
+                },
                 summary.kills,
                 summary.victory,
             );

@@ -85,14 +85,21 @@ fn report_line(game: &GameHandle) -> String {
         return String::new();
     };
     let secs = s.time.to_int().max(0);
+    let debt = debt_report(game);
+    if panel_width() < 366 {
+        return format!(
+            "D{}   {:02}:{:02}   ·   {debt}",
+            s.danger,
+            secs / 60,
+            secs % 60
+        );
+    }
     format!(
-        "{}  ·  D{}   {:02}:{:02}   ·   {} {}%",
+        "{}  ·  D{}   {:02}:{:02}   ·   {debt}",
         hero_name(game).get(),
         s.danger,
         secs / 60,
-        secs % 60,
-        i18n::TECH_DEBT.get(),
-        game.hud().debt_pct
+        secs % 60
     )
 }
 
@@ -236,42 +243,6 @@ fn action(game: model!(Game), slot: u8) -> Entity {
     }
 }
 
-// Keep each number and its caption in the same column. The shortest view
-// needs enough width even for the English caption under a five-digit score.
-fn metric(game: &GameHandle, i: usize, profile: bool) -> (Phrase, u32) {
-    let Some(s) = game.summary() else {
-        return (NOTHING, 0);
-    };
-    if profile {
-        return game.read(|g| match i {
-            0 => (
-                Phrase::new("Best wave", "最高波次"),
-                u32::from(g.save.best_waves()[s.character as usize]),
-            ),
-            1 => (i18n::TOTAL_KILLS, g.save.total_kills()),
-            2 => (i18n::RUNS, g.save.runs()),
-            _ => (Phrase::new("Wins", "胜场"), g.save.victories()),
-        });
-    }
-    match i {
-        0 if game.hud().tower_active => (
-            Phrase::new("Floor", "楼层"),
-            u32::from(game.hud().tower_floor),
-        ),
-        0 => (i18n::WAVE, s.wave),
-        1 => (i18n::KILLS, s.kills),
-        2 => (i18n::LEVEL, s.level),
-        _ => (
-            if safe_area::current().content_width() < 440 {
-                Phrase::new("Mats", "材料")
-            } else {
-                i18n::MATERIALS
-            },
-            s.materials.max(0) as u32,
-        ),
-    }
-}
-
 #[compose]
 fn stats(game: model!(Game), profile: bool) -> Entity {
     ui! {
@@ -298,7 +269,7 @@ fn tile(game: model!(Game), i: usize, profile: bool) -> Entity {
                 font_size: ${ if metric(&game,i,profile).1 >= 100_000 || short() { 16 } else { 22 } },
                 height: ${ if short() { 20 } else { 28 } },
                 text_color: ${ [theme::COIN, theme::ROUTE_TWINS, theme::METER_SHIELD, ColorToken::Secondary][i] },
-                text: ${ format_args!("{}", metric(&game,i,profile).1) }, capacity: 16
+                text: ${ format_args!("{}", figure(&game,i,profile,false)) }, capacity: 16
             )
             Text (
                 style: CAPTION, height: 15,
@@ -348,14 +319,14 @@ fn report(game: model!(Game)) -> Entity {
                     width: Dimension::FULL, height: ${ if short() { 16 } else { 24 } },
                     style: LABEL, font_size: ${ if short() { 12 } else { 16 } },
                     text_color: ${ game.summary().map(|s| ending_meta(s.ending).3).unwrap_or(theme::COIN) },
-                    text: ${ game.summary().map(|s| ending_meta(s.ending).1).unwrap_or(NOTHING) }
+                    text: ${ ending_copy(&game).0 }
                 )
                 Text (
                     style: BODY,
                     width: Dimension::FULL,
                     height: ${ if short() { 46 } else { 64 } },
                     text: ${ if finished(&game) {
-                        game.summary().map(|s| ending_meta(s.ending).2).unwrap_or(NOTHING)
+                        ending_copy(&game).1
                     } else { RETIRED } }, capacity: 256
                 )
             }

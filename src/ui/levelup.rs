@@ -1,4 +1,4 @@
-//! Level-up overlay: four upgrade choices, pick with a click or digits 1-4.
+//! Level-up overlay: four choices or a single-roll pass, on touch, keyboard and pad.
 //!
 //! The overlay keeps its scrim and centred panel. Every box wears a [`Surface`]
 //! and every label sits in a line box, so the four cards read as one family
@@ -6,6 +6,7 @@
 //! width, never from its own content, so the panel cannot be pushed wider than
 //! the viewport.
 
+use mirui::core::i18n::Phrase;
 use mirui::prelude::*;
 use mirui::ui::widgets::Text;
 use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
@@ -19,22 +20,50 @@ use crate::theme;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, STAT_LABEL, STAT_VALUE, TITLE, card_width,
-    choice_grant, choice_is_stat, choice_note, choice_phrase, digit_cap, digit_hint, gap,
-    grid_height, is_compact, line_box, pad, pick, tier_pips, title_size, weapon_damage,
+    CAPTION, CARD_NAME, CARD_NOTE, DIM, FIGURE, TITLE, card_width, choice_grant, choice_is_stat,
+    choice_note, choice_phrase, digit_cap, digit_hint, gap, grid_height, is_compact, line_box, pad,
+    pick, tier_pips, title_size, weapon_damage,
 };
-use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_entry};
 use crate::view::models::EntryKind;
 
-/// Cards per row: four abreast on a desktop viewport, two rows of two at the
-/// headless size.
-const PER_ROW_WIDE: i32 = 4;
-const PER_ROW_COMPACT: i32 = 2;
-const ROWS_COMPACT: i32 = 2;
-/// Card height at each size: head, name, figure and a two-line note on a
-/// desktop viewport; head-with-name and figure at the headless size.
-const CARD_H_COMPACT: i32 = 56;
-const CARD_H_WIDE: i32 = 138;
+/// Use the actual safe rectangle for both the grid and directional focus.
+/// A tall phone has space to show a full description on every row.
+pub(crate) fn columns() -> i32 {
+    let area = super::safe_area::current();
+    if area.content_width() < 540 && area.content_height() >= 490 {
+        1
+    } else if area.content_width() >= PANEL_W_WIDE && area.content_height() >= 540 {
+        4
+    } else {
+        2
+    }
+}
+
+fn card_height() -> i32 {
+    let h = super::safe_area::current().content_height();
+    match columns() {
+        1 => ((h - 94) / 4).clamp(94, 122),
+        2 => ((h - 76) / 2).clamp(56, 138),
+        _ => 138,
+    }
+}
+
+fn small_icon() -> bool {
+    let width = super::safe_area::current()
+        .content_width()
+        .min(PANEL_W_WIDE);
+    card_height() < 108 || (width - 24) / columns() < 214
+}
+
+fn pass_label(input: InputMode) -> Phrase {
+    match input {
+        InputMode::Keyboard => Phrase::new("Pass  [L]", "放弃本次  [L]"),
+        InputMode::Gamepad => Phrase::new("Pass  [Y]", "放弃本次  [Y]"),
+        InputMode::Touch => Phrase::new("Pass once", "放弃本次"),
+    }
+}
+
 /// Panel width on a desktop viewport; the compact layout takes the full width.
 const PANEL_W_WIDE: i32 = 920;
 /// Entrance deal: milliseconds between two cards, how long one card takes to
@@ -50,7 +79,7 @@ const CARD_GLINT_MS: u32 = 2400;
 const CARD_GLINT_STEP_MS: u32 = 150;
 /// The entry's model slot on a choice card at each size, and where it sits.
 const SLOT_WIDE: i32 = 54;
-const SLOT_COMPACT: i32 = 24;
+const SLOT_COMPACT: i32 = 26;
 const SLOT_LEFT_WIDE: i32 = 8;
 const SLOT_LEFT_COMPACT: i32 = 3;
 /// Where the text column starts: clear of the slot and a gap.
@@ -64,7 +93,11 @@ fn card_padding(width: Fixed) -> Padding {
         top: Dimension::px(inset),
         right: Dimension::px(inset),
         bottom: Dimension::px(inset),
-        left: Dimension::px(pick(width, TEXT_LEFT_COMPACT, TEXT_LEFT_WIDE)),
+        left: Dimension::px(if small_icon() {
+            TEXT_LEFT_COMPACT
+        } else {
+            TEXT_LEFT_WIDE
+        }),
     }
 }
 
@@ -144,9 +177,9 @@ fn levelup_content(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { pick(width, Dimension::FULL, Dimension::px(PANEL_W_WIDE)) },
+                width: @width { Dimension::px((width.to_int()-16).clamp(1,PANEL_W_WIDE)) },
                 min_width: 0,
-                padding: @width { pad(width, theme::GAP_XS, theme::GAP_LG) },
+                padding: @width { pad(width, theme::GAP_SM, theme::GAP_LG) },
                 row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
                 column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
                 align: AlignItems::Stretch,
@@ -167,10 +200,26 @@ fn levelup_content(game: model!(Game)) -> Entity {
                         text: ${ i18n::LEVEL_UP }
                     )
                     Text (
+                        visible: @width { width >= Fixed::from_int(420) },
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${ i18n::CHOOSE_UPGRADE }
                     )
+                    View (
+                        width: 110,
+                        height: ${ if super::safe_area::current().content_height() < 300 { 32 } else { 40 } },
+                        justify: JustifyContent::Center, align: AlignItems::Center
+                    ) [
+                        Surface { skin: Skin::Quiet, accent: ColorToken::OnSurfaceVariant },
+                        InteractionFeedback,
+                    ] on Tap { game.skip_upgrade(); } {
+                        Text (
+                            style: CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::OnSurface,
+                            text: ${ pass_label(game.input_mode()) }
+                        )
+                    }
                 }
                 Row (
                     width: Dimension::FULL,
@@ -178,7 +227,7 @@ fn levelup_content(game: model!(Game)) -> Entity {
                     column_gap: theme::GAP_SM,
                     wrap: FlexWrap::Wrap,
                     justify: JustifyContent::Center,
-                    height: @width { pick(width, grid_height(ROWS_COMPACT, CARD_H_COMPACT), Dimension::px(CARD_H_WIDE)) },
+                    height: ${ grid_height(4 / columns(), card_height()) },
                     container: true
                 ) {
                     walk ${ 0..4usize } with index by index {
@@ -213,9 +262,9 @@ fn levelup_content(game: model!(Game)) -> Entity {
 fn choice_card(game: model!(Game), index: usize) -> Entity {
     ui! {
         View (
-            width: @width { card_width(width, pick(width, PER_ROW_COMPACT, PER_ROW_WIDE)) },
+            width: @width { card_width(width, columns()) },
             min_width: 0,
-            height: @width { Dimension::px(pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+            height: ${ Dimension::px(card_height()) },
             translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, index)) },
             scale_x: ${ deal_scale(&game, index) },
             scale_y: ${ deal_scale(&game, index) }
@@ -279,21 +328,29 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
             ]
             // The skins above paint over earlier children, so the model slots
             // come last and sit on top of whichever variant is showing.
-            card_model_wide (
-                game.clone(), index as u8, Some(choice_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
-                (CARD_H_WIDE - SLOT_WIDE) / 2
-            )
-            card_model_compact (
-                game.clone(), index as u8, Some(choice_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
-                (CARD_H_COMPACT - SLOT_COMPACT) / 2
-            )
+            View (
+                visible: ${ !small_icon() },
+                position: Position::Absolute, left: SLOT_LEFT_WIDE,
+                top: ${ (card_height() - SLOT_WIDE) / 2 },
+                width: SLOT_WIDE, height: SLOT_WIDE
+            ) [IgnoreHitTest] {
+                card_model_entry (game.clone(), index as u8, Some(choice_slot), SLOT_WIDE, 0, 0)
+            }
+            View (
+                visible: ${ small_icon() },
+                position: Position::Absolute, left: SLOT_LEFT_COMPACT,
+                top: ${ (card_height() - SLOT_COMPACT) / 2 },
+                width: SLOT_COMPACT, height: SLOT_COMPACT
+            ) [IgnoreHitTest] {
+                card_model_entry (game.clone(), index as u8, Some(choice_slot), SLOT_COMPACT, 0, 0)
+            }
         }
     }
 }
 
 /// What a choice card shows: tier pips, key cap, what it is, what it grants
-/// and the definition's own flavour line. At the headless size the name shares
-/// the head's line and the note is dropped.
+/// and the definition's flavour line. Short screens reserve a row for
+/// the name before making room for the description.
 #[compose]
 fn choice_body(game: model!(Game), index: usize) -> Entity {
     ui! {
@@ -309,7 +366,7 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
-                visible: @width { !is_compact(width) }
+                visible: ${ card_height() >= 80 }
             ) {
                 tier_pips (${ game.choices()[index].tier })
                 View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
@@ -320,7 +377,7 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::FULL,
                 gap: theme::GAP_XS,
                 align: AlignItems::Center,
-                visible: @width { is_compact(width) }
+                visible: ${ card_height() < 80 }
             ) {
                 tier_pips (${ game.choices()[index].tier })
                 View (visible: ${ game.input_mode() == InputMode::Keyboard }) {
@@ -337,9 +394,9 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
             }
             Text (
                 style: CARD_NAME,
-                font_size: theme::TEXT_BODY,
-                height: Dimension::px(line_box(theme::TEXT_BODY)),
-                visible: @width { !is_compact(width) },
+                font_size: ${ if card_height() < 100 { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
+                height: ${ Dimension::px(line_box(if card_height() < 100 { theme::TEXT_CAPTION } else { theme::TEXT_BODY })) },
+                visible: ${ card_height() >= 80 },
                 text: ${ choice_phrase(game.choices()[index]) }
             )
             Text (
@@ -352,24 +409,24 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
             Row (
                 width: Dimension::FULL,
                 height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                align: AlignItems::Center,
+                align: AlignItems::Center, justify: JustifyContent::Center, gap: theme::GAP_XS,
                 visible: ${ !choice_is_stat(game.choices()[index]) }
             ) {
                 Text (
-                    style: STAT_LABEL,
+                    style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ i18n::phrase(Stat::Damage.meta().name) }
                 )
                 Text (
-                    style: STAT_VALUE,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    style: FIGURE,
+                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                     text: ${ format_args!("{}", weapon_damage_of(&game, index)) },
                     capacity: 8
                 )
             }
             Text (
                 style: CARD_NOTE,
-                visible: @width { !is_compact(width) },
+                visible: ${ card_height() >= 114 },
                 height: Dimension::px(line_box(theme::TEXT_CAPTION) * 2),
                 text: ${ choice_note(game.choices()[index]) }
             )

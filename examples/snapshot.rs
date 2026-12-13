@@ -270,10 +270,13 @@ fn main() {
                 90_000,
             );
         }
-        "levelup" => {
+        "levelup" | "levelup_touch" => {
             game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);
             advance_to_phase(&mut app, &game, Phase::LevelUp);
+            if scene == "levelup_touch" {
+                game.set_input_mode(p0nic::input::InputMode::Touch);
+            }
         }
         "routes" | "routes_late" | "routes_risk" | "bounty" | "bounty_3d" | "pantry" | "twins"
         | "route_result" => {
@@ -3001,6 +3004,40 @@ fn main() {
                 ];
             });
             for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "results_zen" | "results_repaid" => {
+            game.set_mode(sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                let s = &mut g.sim;
+                s.enter_tower_floor(4, 0);
+                s.add_tech_debt(if scene == "results_zen" { 29 } else { 79 }, false);
+                s.reduce_tech_debt(100);
+                let hall = s
+                    .tower
+                    .rooms
+                    .iter()
+                    .position(|r| r.kind == sim::RoomKind::BossHall)
+                    .unwrap();
+                s.tower.rooms[hall].combat_waves_left = 0;
+                s.tower.active_combat_room = Some(hall as u8);
+                s.step(
+                    sim::FIXED_DT,
+                    sim::MoveInput {
+                        x: Fixed::ZERO,
+                        y: Fixed::ZERO,
+                    },
+                );
+                assert!(s.take_tower_elevator(false));
+            });
+            if width < 960 || height < 540 {
+                game.set_input_mode(p0nic::input::InputMode::Touch);
+            }
+            for _ in 0..30 {
                 mock::advance_ms(16);
                 app.tick();
             }

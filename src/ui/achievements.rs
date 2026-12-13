@@ -1,11 +1,11 @@
-//! Achievements: the sixty-four goals, reached ones first and lit, each with
+//! Achievements: reached goals first and lit, each with
 //! its progress against its target and what it unlocks. The same page arrows
 //! as the codex turn the list.
 //!
 //! This module also owns the unlock banner: a plate that drops in at the top
 //! of whatever screen is up for a couple of seconds when an achievement
-//! completes. `SimEvent::AchievementUnlocked` never reaches the view layer, so
-//! the banner watches the meta state's done bits for a fresh one instead.
+//! completes. Settlement queues the new IDs, while a loaded profile is
+//! baselined silently.
 
 use core::cell::RefCell;
 
@@ -16,7 +16,7 @@ use mirui::ui::widgets::{ProgressBar, Text};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
-use crate::data::{ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef};
+use crate::data::{ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef, RunStat};
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
@@ -84,7 +84,7 @@ struct Banner {
     /// needs and `copy_words` copies the overlap.
     seen: [u64; 8],
     current: Option<(u16, u64)>,
-    pending: [u16; 16],
+    pending: [u16; ACH_COUNT],
     pending_len: usize,
 }
 
@@ -94,7 +94,7 @@ thread_local! {
             primed: false,
             seen: [0; 8],
             current: None,
-            pending: [0; 16],
+            pending: [0; ACH_COUNT],
             pending_len: 0,
         })
     };
@@ -106,6 +106,9 @@ thread_local! {
 
 /// Queue a newly settled achievement unlock for sequential toast display.
 pub fn enqueue_unlocked(id: u16) {
+    let Some(def) = ACHIEVEMENTS.get(usize::from(id)) else {
+        return;
+    };
     BANNER.with(|cell| {
         let mut banner = cell.borrow_mut();
         let word = usize::from(id) / 64;
@@ -115,7 +118,14 @@ pub fn enqueue_unlocked(id: u16) {
         }
         let idx = banner.pending_len;
         if idx < banner.pending.len() && !banner.pending[..idx].contains(&id) {
-            banner.pending[idx] = id;
+            // The hidden certification should appear on its own result,
+            // even when a new profile unlocks dozens of goals in one run.
+            if matches!(def.cond, AchCond::Run(RunStat::CleanTower, _)) {
+                banner.pending.copy_within(..idx, 1);
+                banner.pending[0] = id;
+            } else {
+                banner.pending[idx] = id;
+            }
             banner.pending_len = idx + 1;
         }
     });
@@ -383,8 +393,10 @@ pub fn slot_entry(game: &GameHandle, slot: usize, compact: bool) -> (EntryKind, 
 /// bronze for no reward, silver for an item, gold for a weapon and the gem cup
 /// for a character.
 fn achievement_kind(def: &AchievementDef) -> EntryKind {
-    if let AchCond::Combo(first, _) = def.cond {
-        return EntryKind::Item(first);
+    match def.cond {
+        AchCond::Combo(first, _) | AchCond::WinWith(first) => return EntryKind::Item(first),
+        AchCond::Run(RunStat::CleanTower, _) => return EntryKind::Trophy(3),
+        _ => {}
     }
     EntryKind::Trophy(match def.reward {
         AchReward::None => 0,
