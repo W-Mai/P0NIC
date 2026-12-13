@@ -20,7 +20,6 @@ pub(crate) fn current() -> SafeArea {
     AREA.with(Signal::get)
 }
 
-#[cfg(any(target_arch = "wasm32", test))]
 pub(crate) fn publish(size: (u16, u16), edges: [i32; 4]) {
     let next = SafeArea::new(size, edges);
     AREA.with(|area| {

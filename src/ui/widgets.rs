@@ -52,7 +52,15 @@ thread_local! {
 
 /// Publish the live logical viewport size so responsive compact checks adapt
 /// immediately to mobile portrait <-> landscape rotations.
-pub fn publish_viewport_size(_width: u16, height: u16) {
+pub fn publish_viewport_size(width: u16, height: u16) {
+    // Desktop and headless surfaces have no cutout, but responsive controls
+    // still need the actual height on first layout and after every resize.
+    #[cfg(not(target_arch = "wasm32"))]
+    if width != 0 && height != 0 {
+        super::safe_area::publish((width, height), [0; 4]);
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = width;
     if height > 0 {
         VIEWPORT_HEIGHT.with(|h| h.set(i32::from(height)));
     }

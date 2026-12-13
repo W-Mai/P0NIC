@@ -70,7 +70,7 @@ pub fn boss_marker(game: model!(Game), grounds: query!(ground::ArenaGround, Comp
             .sim
             .enemies
             .iter()
-            .find(|e| e.alive && e.kind.def().boss)
+            .find(|e| e.alive && Some(e.uid) == g.sim.boss_uid)
             .map(|b| [fixed(b.x), Fixed::ZERO, fixed(b.y)])
             .or_else(|| {
                 g.sim.hazards.iter().find_map(|h| match h.kind {

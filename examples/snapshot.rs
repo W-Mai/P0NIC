@@ -275,6 +275,71 @@ fn main() {
             enter_arena(&game);
             advance_to_phase(&mut app, &game, Phase::LevelUp);
         }
+        "routes" | "routes_late" | "routes_risk" | "bounty" | "bounty_3d" | "pantry" | "twins"
+        | "route_result" => {
+            use sim::RouteForkKind::*;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.phase = Phase::Shop;
+                g.sim.wave = if matches!(scene.as_str(), "routes_late" | "twins") {
+                    10
+                } else {
+                    1
+                };
+                g.sim.route_fork.choices = match scene.as_str() {
+                    "routes_late" | "twins" => [StandardSprint, ServerAnomaly, DoubleTrouble],
+                    "routes_risk" => [StandardSprint, EliteBounty, CapitalGamble],
+                    _ => [StandardSprint, EliteBounty, PantryIncident],
+                };
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
+            });
+            mock::advance_ms(16);
+            app.tick();
+            game.request_next_wave();
+            if !scene.starts_with("routes") {
+                game.start_route(if matches!(scene.as_str(), "pantry" | "twins") {
+                    2
+                } else {
+                    1
+                });
+                if scene == "twins" {
+                    // Skip advances the intro into its return pan. Let that
+                    // finish before checking both indicators and the HUD.
+                    for _ in 0..48 {
+                        mock::advance_ms(17);
+                        app.tick();
+                        game.update(|g| {
+                            g.skip_cine();
+                        });
+                    }
+                }
+                if scene == "bounty_3d" {
+                    game.toggle_camera();
+                }
+                game.update(|g| {
+                    g.skip_cine();
+                    if scene == "pantry" {
+                        g.sim.route_fork.pantry_progress = Fixed::from_int(2);
+                    } else if scene == "route_result" {
+                        for e in &mut g.sim.enemies {
+                            e.hp = Fixed::ZERO;
+                        }
+                        g.sim.wave_time = g.sim.wave_len;
+                        g.sim.player.xp_next = 200;
+                    } else if scene.starts_with("bounty") {
+                        let (x, y) = (g.sim.player.x, g.sim.player.y);
+                        for (i, e) in g.sim.enemies.iter_mut().enumerate() {
+                            e.x = x + Fixed::from_int(if i == 0 { -180 } else { 200 });
+                            e.y = y - Fixed::from_int(if i == 0 { 70 } else { 140 });
+                        }
+                    }
+                });
+            }
+        }
         "shop" => {
             game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);

@@ -1290,3 +1290,234 @@ fn compact_loadout_keeps_six_slots_and_a_separate_inspector_after_paging() {
         }
     }
 }
+
+#[test]
+fn route_picker_keeps_shop_shortcuts_isolated_and_commits_only_on_confirm() {
+    use p0nic::sim::RouteForkKind::*;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(710, 369);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.phase = Phase::Shop;
+        g.sim.route_fork.choices = [StandardSprint, EliteBounty, PantryIncident];
+        g.sim.offers = vec![
+            Offer {
+                kind: OfferKind::Item(ItemId::LifeStone, 1),
+                price: 10,
+                locked: false,
+                sold: false,
+            };
+            4
+        ];
+        g.sim.player.materials = 200;
+    });
+    mock::advance_ms(32);
+    app.tick();
+    game.select_route_fork(1);
+    press(&mut app, PhysicalKey::Enter);
+    assert_eq!(game.route_picker(), Some(1));
+    for key in [
+        PhysicalKey::KeyR,
+        PhysicalKey::KeyL,
+        PhysicalKey::Digit4,
+        PhysicalKey::Tab,
+    ] {
+        press(&mut app, key);
+    }
+    assert_eq!(game.route_picker(), Some(1));
+    assert_eq!(game.hud().materials, 200);
+    assert_eq!(game.read(|g| g.sim.reroll_count), 0);
+    assert_eq!(p0nic::ui::shop::shop_tab(), 0);
+    press(&mut app, PhysicalKey::ArrowRight);
+    assert_eq!(game.route_picker(), Some(2));
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!game.paused());
+    assert_eq!(game.route_picker(), None);
+    assert_eq!(game.selected_fork(), 1);
+    assert_eq!(game.hud().wave, 1);
+
+    game.update(|g| {
+        g.set_input_mode(InputMode::Gamepad);
+        g.focus_index = 5;
+        assert!(g.dispatch_action(UiAction::Confirm));
+        assert_eq!(g.route_picker, Some(1));
+        assert!(g.dispatch_action(UiAction::Nav(NavDir::Right)));
+        assert!(g.dispatch_action(UiAction::Confirm));
+        assert_eq!(g.sim.route_fork.active, PantryIncident);
+        assert_eq!(g.sim.phase, Phase::Arena);
+        assert_eq!(g.sim.wave, 2);
+        assert!(g.hud.route.is_some());
+        assert!(g.route_picker.is_none());
+
+        g.sim.phase = Phase::Shop;
+        g.sim.wave = 4;
+        g.request_next_wave();
+        assert_eq!(g.sim.phase, Phase::Arena);
+        assert_eq!(g.sim.wave, 5);
+        assert!(g.hud.route.is_none());
+        assert!(g.route_picker.is_none());
+    });
+}
+
+#[test]
+fn route_cards_fit_in_both_orientations_and_touch_starts_the_tapped_contract() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::ui::{ComputedRect, widgets::Text};
+    use p0nic::i18n::{self, Lang};
+    use p0nic::sim::RouteForkKind::*;
+    use p0nic::view::menu::CardSlot;
+    let _clock = mock::install();
+    for (width, height, lang) in [
+        (400, 225, Lang::Zh),
+        (710, 369, Lang::En),
+        (390, 758, Lang::En),
+        (632, 326, Lang::Zh),
+        (320, 568, Lang::Zh),
+        (1280, 720, Lang::En),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::new(FramebufSurface::with_scale(
+            width,
+            height,
+            Fixed::ONE,
+            FLUSH,
+        ));
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(lang);
+            g.set_input_mode(InputMode::Touch);
+            g.sim.phase = Phase::Shop;
+            g.sim.route_fork.choices = [StandardSprint, EliteBounty, CapitalGamble];
+        });
+        mock::advance_ms(33);
+        app.tick();
+        game.request_next_wave();
+        for _ in 0..4 {
+            mock::advance_ms(32);
+            app.tick();
+            app.render().unwrap();
+        }
+        let rect = |e| app.world.get::<ComputedRect>(e).map(|c| c.0);
+        let mut cards = app
+            .world
+            .query::<CardSlot>()
+            .iter()
+            .filter(|(_, c)| game.read(|g| (c.live)(g)))
+            .map(|(e, c)| (c.slot, rect(e).unwrap()))
+            .collect::<Vec<_>>();
+        cards.sort_by_key(|(slot, _)| *slot);
+        assert_eq!(cards.len(), 3);
+        let titles = [
+            i18n::FORK_SPRINT_NAME,
+            i18n::FORK_BOUNTY_NAME,
+            i18n::FORK_GAMBLE_NAME,
+        ];
+        for (i, &(slot, r)) in cards.iter().enumerate() {
+            assert_eq!(slot as usize, i);
+            assert!(r.x >= Fixed::ZERO && r.x + r.w <= Fixed::from(width));
+            assert!(r.y >= Fixed::ZERO && r.y + r.h <= Fixed::from(height));
+            assert!(r.h >= Fixed::from_int(44));
+            if i != 0 {
+                let prev = cards[i - 1].1;
+                assert!(prev.x + prev.w < r.x || prev.y + prev.h < r.y);
+            }
+            let title = titles[i].pick(lang.locale());
+            let visible = app
+                .world
+                .query::<Text>()
+                .iter()
+                .filter(|(_, text)| text.resolve(None) == title)
+                .filter_map(|(e, _)| rect(e))
+                .any(|t| {
+                    t.w > Fixed::ZERO
+                        && t.h > Fixed::ZERO
+                        && t.x >= r.x
+                        && t.x + t.w <= r.x + r.w
+                        && t.y >= r.y
+                        && t.y + t.h <= r.y + r.h
+                });
+            assert!(visible, "{width}x{height} missing title {title} in {r:?}");
+        }
+        let r = cards[2].1;
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        let kind = PointerKind::Touch;
+        for event in [
+            InputEvent::PointerDown { kind, id: 0, x, y },
+            InputEvent::PointerUp { kind, id: 0, x, y },
+        ] {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            mock::advance_ms(16);
+            app.tick();
+            app.render().unwrap();
+        }
+        assert_eq!(game.hud().phase, Phase::Arena, "{width}x{height}");
+        assert_eq!(game.hud().wave, 2);
+        assert_eq!(game.read(|g| g.sim.route_fork.active), CapitalGamble);
+    }
+}
+
+#[test]
+fn simultaneous_bosses_keep_the_nameplate_hit_camera_and_surviving_hp_bar_in_sync() {
+    use p0nic::model::Cine;
+    use p0nic::sim::RouteForkKind::*;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(400, 225);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.phase = Phase::Shop;
+        g.sim.wave = 10;
+        g.sim.route_fork.choices = [StandardSprint, EliteBounty, DoubleTrouble];
+    });
+    mock::advance_ms(32);
+    app.tick();
+    game.request_next_wave();
+    game.start_route(2);
+    mock::advance_ms(33);
+    app.tick();
+    let (primary, partner, first_kind) = game.read(|g| {
+        let [first, second] = g.sim.route_fork.double_uids;
+        let boss = g.sim.enemies.iter().find(|e| e.uid == first).unwrap();
+        let kind = boss.kind;
+        assert_eq!(g.sim.boss_uid, Some(first));
+        assert!(matches!(g.cine, Cine::BossIntro { boss, .. } if boss == kind));
+        assert_eq!(g.cine_focus(), Some([boss.x, boss.y]));
+        (first, second, kind)
+    });
+    game.update(|g| assert!(g.skip_cine()));
+    for _ in 0..24 {
+        mock::advance_ms(33);
+        app.tick();
+    }
+    game.update(|g| {
+        let boss = g.sim.enemies.iter_mut().find(|e| e.uid == primary).unwrap();
+        boss.hp = Fixed::ZERO;
+        boss.chill = Fixed::ONE;
+    });
+    let death = game.read(|g| {
+        let boss = g.sim.enemies.iter().find(|e| e.uid == primary).unwrap();
+        [boss.x, boss.y]
+    });
+    mock::advance_ms(33);
+    app.tick();
+    game.read(|g| {
+        assert_eq!(g.sim.boss_uid, Some(partner));
+        assert_eq!(g.cine, Cine::BossDeath { boss: first_kind });
+        let [x, y] = g.cine_focus().unwrap();
+        // A final sim step can move the boss a few units before reaping.
+        assert!((x - death[0]).abs() < Fixed::from_int(12));
+        assert!((y - death[1]).abs() < Fixed::from_int(12));
+    });
+}

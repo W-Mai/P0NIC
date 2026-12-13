@@ -63,6 +63,7 @@ pub const RESTART: Phrase = Phrase::new("Restart", "重新开始");
 pub const UNLOCKED: Phrase = Phrase::new("Unlocked", "解锁");
 pub const LIST_SEP: Phrase = Phrase::new(", ", "、");
 pub const TO_TITLE: Phrase = Phrase::new("Back to Title", "返回标题");
+pub const PICK_ROUTE: Phrase = Phrase::new("Pick route", "选择路线");
 pub const NEXT_WAVE: Phrase = Phrase::new("Next Wave", "下一波");
 pub const LEVEL_UP: Phrase = Phrase::new("Level Up", "升级");
 pub const SHOP: Phrase = Phrase::new("Shop", "商店");
@@ -581,13 +582,20 @@ pub const MODE_HINT_TOWER: Phrase =
 
 pub const ROUTE_FORK_TITLE: Phrase = Phrase::new("Next Wave Route", "下波路线选择");
 pub const FORK_SPRINT_NAME: Phrase = Phrase::new("Standard Sprint", "常规加薪");
-pub const FORK_SPRINT_DESC: Phrase = Phrase::new("+15% coin bonus", "+15%金币补给");
+pub const FORK_SPRINT_DESC: Phrase = Phrase::new("+15% on wave income", "本波收入 +15%");
 pub const FORK_BOUNTY_NAME: Phrase = Phrase::new("P0 Bounty", "P0悬赏");
-pub const FORK_BOUNTY_DESC: Phrase = Phrase::new("2 Elites -> T3 Plug", "2精英掉T3插件");
+pub const FORK_BOUNTY_DESC: Phrase = Phrase::new(
+    "Hunt 2 elites for a T3 plugin",
+    "限时击杀 2 名精英得 T3 插件",
+);
 pub const FORK_PANTRY_NAME: Phrase = Phrase::new("Pantry Leak", "茶水故障");
-pub const FORK_PANTRY_DESC: Phrase = Phrase::new("Full Shield + Item", "满蓝盾+高阶道具");
+pub const FORK_PANTRY_DESC: Phrase =
+    Phrase::new("Hold 4s for shield + an item", "占点 4 秒得满盾和道具");
 pub const FORK_GAMBLE_NAME: Phrase = Phrase::new("Capital Bet", "资本对赌");
-pub const FORK_GAMBLE_DESC: Phrase = Phrase::new("+100 Coin -25% Debt", "+100币 消25%债");
+pub const FORK_GAMBLE_DESC: Phrase = Phrase::new(
+    "+100 coins · -25% debt · 30% off",
+    "+100 币 · 清 25% 债 · 七折",
+);
 pub const FORK_SERVER_NAME: Phrase = Phrase::new("Server Cryo", "机房异常");
 pub const FORK_SERVER_DESC: Phrase = Phrase::new("2x XP + Cryo/Bombs", "双倍经验+液氮炸桶");
 pub const FORK_DOUBLE_NAME: Phrase = Phrase::new("Double Boss", "双王压测");
@@ -1019,9 +1027,9 @@ pub const SHOP_TOWER_REST_BANNER: Phrase = Phrase::new(
     "Tower Rest — Switch to Loadout [Tab] to tune 6-Ring & gear, or press Enter to resume floor.",
     "爬塔商店休整 — 按 Tab 切至构型编排整理 6环与道具，或按 Enter 继续探索。",
 );
-pub const SHOP_WAVE1_ROUTE_HINT: Phrase = Phrase::new(
-    "Wave 1 Prep — Next-wave Route Forks unlock starting at Wave 2.",
-    "第 1 波备战 — 下波路线选择将在第 2 波起解锁。",
+pub const SHOP_BOSS_ROUTE_HINT: Phrase = Phrase::new(
+    "Boss next wave. No route modifiers.",
+    "下一波为固定首领战，不叠加路线效果。",
 );
 pub const SHOP_UNLINKED_ALERT: Phrase = Phrase::new("Unlinked!", "插件未联动!");
 pub const SHOP_SET_IDLE_HINT: Phrase = Phrase::new(

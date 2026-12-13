@@ -27,6 +27,12 @@ pub fn tier(tier: u8) -> ColorToken {
 /// accent and from `Primary`, which marks the current selection.
 pub const COIN: ColorToken = ColorToken::custom("potato.coin");
 
+/// Indigo and rose keep normal and high-risk contracts distinct from
+/// gold keyboard focus and red failure feedback.
+pub const ROUTE_SPRINT: ColorToken = ColorToken::custom("potato.route-sprint");
+pub const ROUTE_GAMBLE: ColorToken = ColorToken::custom("potato.route-gamble");
+pub const ROUTE_TWINS: ColorToken = ColorToken::custom("potato.route-twins");
+
 /// Resting card fill, one step above `Surface`.
 pub const CARD: ColorToken = ColorToken::custom("potato.card");
 /// Card fill for the current selection.
@@ -121,6 +127,9 @@ pub fn arena() -> Theme {
         (TIER[2], rgb(204, 128, 255)),
         (TIER[3], rgb(255, 152, 64)),
         (COIN, rgb(255, 210, 88)),
+        (ROUTE_SPRINT, rgb(164, 162, 255)),
+        (ROUTE_GAMBLE, rgb(255, 134, 213)),
+        (ROUTE_TWINS, rgb(255, 118, 124)),
         (CARD, rgb(41, 36, 68)),
         (CARD_SELECTED, rgb(76, 56, 24)),
         (CARD_MUTED, rgb(22, 20, 38)),

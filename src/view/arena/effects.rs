@@ -105,6 +105,7 @@ pub fn paint_readouts(
     let mut p = ArenaPainter::new(paint);
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
+    route_bearings(&mut p, cam, view, game);
     if game.damage_numbers() {
         let font = fonts.resolve(FontToken::Default.cache_key());
         numbers(&mut p, cam, view, game, &font);
@@ -6188,6 +6189,106 @@ fn ctrl_f_lock(
 /// Health bars for exactly the actors that have a live stage member this frame
 /// (the same `fx.visible` list the ground shadows and the reconcile use), so a
 /// bar never floats over an actor with no voxel.
+/// Rotate the vector on the ground plane, including behind the near plane.
+/// Normalizing in world space avoids a flipped cue or a divide by zero when
+/// the camera passes directly over the target.
+fn route_bearing(cam: Camera, dx: Fixed, dz: Fixed) -> Option<(Fixed, Fixed)> {
+    let length = crate::sim::dist(dx, dz, Fixed::ZERO, Fixed::ZERO);
+    if length < Fixed::ONE {
+        return None;
+    }
+    let (s, c) = (Fixed::sin_deg(cam.yaw), Fixed::cos_deg(cam.yaw));
+    Some(((dx * c - dz * s) / length, -(dx * s + dz * c) / length))
+}
+
+fn route_arrow(p: &mut ArenaPainter<'_, '_>, at: Point, dir: (Fixed, Fixed), color: Color) {
+    let (dx, dy) = dir;
+    let point =
+        |f: i32, side: i32| Point::new(at.x + dx * f - dy * side, at.y + dy * f + dx * side);
+    for (n, ink) in [(2, Color::rgba(39, 24, 48, 230)), (0, color)] {
+        p.quad(
+            [
+                point(7 + n, 0),
+                point(-5 - n, 7 + 2 * n),
+                point(-2 - n, 0),
+                point(-5 - n, -7 - 2 * n),
+            ],
+            ink,
+        );
+    }
+    p.line(
+        point(3, 0),
+        point(0, -3),
+        Color::rgb(255, 248, 211),
+        Fixed::from_int(2),
+    );
+}
+
+/// If a target is outside the camera, point from the player instead of
+/// drawing under a thumb or behind a cutout at the edge of the screen.
+fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    use crate::sim::RouteForkKind::*;
+    let sim = &game.sim;
+    let r = &sim.route_fork;
+    if !r.progress.enabled || sim.phase != crate::sim::Phase::Arena || sim.cinematic {
+        return;
+    }
+    let (px, py) = (sim.player.x, sim.player.y);
+    let Some(hero) = project(cam, view, [px, Fixed::from_int(12), py]) else {
+        return;
+    };
+    let edge = Fixed::from_int(22);
+    let reach = (view.h / 6).clamp(Fixed::from_int(36), Fixed::from_int(78));
+    let mut indicate = |x: Fixed, y: Fixed, color| {
+        if let Some(at) = project(cam, view, [x, Fixed::ZERO, y])
+            && at.x >= view.x + edge
+            && at.x < view.x + view.w - edge
+            && at.y >= view.y + edge
+            && at.y < view.y + view.h - edge
+        {
+            return;
+        }
+        if let Some((dx, dy)) = route_bearing(cam, x - px, y - py) {
+            let pos = Point::new(hero.x + reach * dx, hero.y + reach * dy);
+            route_arrow(p, pos, (dx, dy), color);
+        }
+    };
+    match r.active {
+        EliteBounty if r.bounty_timer > Fixed::ZERO && !r.bounty_done => {
+            for e in &sim.enemies {
+                if e.alive && r.bounty_uids.contains(&e.uid) {
+                    indicate(e.x, e.y, BOUNTY_INK);
+                }
+            }
+        }
+        PantryIncident if !r.pantry_done => {
+            indicate(
+                crate::sim::ARENA_W / 2,
+                crate::sim::ARENA_H / 2,
+                Color::rgb(104, 250, 224),
+            );
+        }
+        DoubleTrouble if !r.double_done => {
+            for e in &sim.enemies {
+                if e.alive && Some(e.uid) != sim.boss_uid && r.double_uids.contains(&e.uid) {
+                    indicate(e.x, e.y, TWIN_INK);
+                }
+            }
+        }
+        DoubleTrouble => {
+            for (i, drop) in sim.world_props.pedestals.iter().enumerate() {
+                if sim.is_twin_drop(i) {
+                    indicate(drop.x, drop.y, BOUNTY_INK);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+const BOUNTY_INK: Color = Color::rgb(255, 181, 55);
+const TWIN_INK: Color = Color::rgb(252, 116, 142);
+
 fn health_bars(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -6202,7 +6303,17 @@ fn health_bars(
         let Some(enemy) = sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
             continue;
         };
-        if enemy.hp >= enemy.max_hp {
+        let r = &sim.route_fork;
+        let marked = r.progress.enabled
+            && sim.phase == crate::sim::Phase::Arena
+            && match r.active {
+                crate::sim::RouteForkKind::EliteBounty => {
+                    r.bounty_timer > Fixed::ZERO && r.bounty_uids.contains(&uid)
+                }
+                crate::sim::RouteForkKind::DoubleTrouble => r.double_uids.contains(&uid),
+                _ => false,
+            };
+        if enemy.hp >= enemy.max_hp && !marked {
             continue;
         }
         let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
@@ -6248,6 +6359,14 @@ fn health_bars(
             .max(view.x.to_int() + 2)
             .min(view.x.to_int() + view.w.to_int() - w_i - 2))
             & !1;
+        if marked {
+            route_arrow(
+                p,
+                Point::new(top.x, Fixed::from_int(y_i - 12)),
+                (Fixed::ZERO, Fixed::ONE),
+                if boss { TWIN_INK } else { BOUNTY_INK },
+            );
+        }
         // Crisp 2px pixel-bordered mini-meter with sunlit top highlight!
         p.fill(
             Rect::new(
@@ -7334,6 +7453,20 @@ mod tests {
             Fixed::ZERO,
             c * Fixed::from_int(reach),
         ]
+    }
+
+    #[test]
+    fn contract_bearings_follow_yaw_and_keep_their_sign_behind_the_camera() {
+        for yaw in [0, 33, 90, 180, 270, 324] {
+            let cam = third_person(yaw);
+            let [x, _, z] = ahead(yaw, 900);
+            assert!(project(cam, view(), [-x, Fixed::ZERO, -z]).is_none());
+            let (right, up) = route_bearing(cam, x, z).unwrap();
+            let (left, down) = route_bearing(cam, -x, -z).unwrap();
+            assert!(right.abs() < fixed(0.02) && left.abs() < fixed(0.02));
+            assert!(up < fixed(-0.98) && down > fixed(0.98));
+            assert!(route_bearing(cam, Fixed::ZERO, Fixed::ZERO).is_none());
+        }
     }
 
     #[test]

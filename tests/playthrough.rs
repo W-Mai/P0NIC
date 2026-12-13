@@ -172,9 +172,15 @@ fn full_flow_title_to_restart() {
         );
     }
 
-    // Enter starts the next wave.
+    // Enter opens the three contracts. Digit1 now selects a route, not stock.
     let wave = game.hud().wave;
+    let coins = game.hud().materials;
     press(&mut app, PhysicalKey::Enter);
+    assert_eq!(game.hud().phase, Phase::Shop);
+    assert_eq!(game.route_picker(), Some(0));
+    press(&mut app, PhysicalKey::Digit1);
+    assert_eq!(game.hud().materials, coins);
+    assert_eq!(game.route_picker(), None);
     assert_eq!(game.hud().phase, Phase::Arena);
     assert_eq!(game.hud().wave, wave + 1);
 

@@ -31,6 +31,7 @@ use crate::ui::levelup::levelup;
 use crate::ui::live::{Glint, Pulse};
 use crate::ui::minimap::{full_floor_map, tower_minimap};
 use crate::ui::pause::pause;
+use crate::ui::route::objective;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::touch_hud::{touch_action_arc, virtual_joystick};
@@ -319,6 +320,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                     ]
                     vitals (game.clone())
                 }
+                objective (game.clone())
                 surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
@@ -3770,6 +3772,8 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
             }
             Column (
                 visible: ${ game.hud().phase == Phase::Shop
+                    && game.route_picker().is_none()
+                    && crate::ui::safe_area::current().content_height() >= 326
                     && !(crate::ui::shop::shop_tab() == 1 && crate::ui::widgets::is_compact(game.read(|g| g.input.viewport[0]))) },
                 position: Position::Absolute,
                 top: 0,

@@ -278,6 +278,69 @@ pub const SURFACE_BUFF_CRYO: u8 = 1 << 1;
 pub const SURFACE_BUFF_STEAM: u8 = 1 << 2;
 pub const SURFACE_BUFF_AMERICANO: u8 = 1 << 3;
 
+/// A small, quantized objective snapshot. No live entity references or
+/// growing text buffers cross from the fixed-step sim into the HUD.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RouteView {
+    Sprint { bonus: i32 },
+    Bounty { kills: u32, seconds: i32 },
+    BountyPaid(crate::sim::route_fork::BountyPrize),
+    Capture { tenths: i32, inside: bool },
+    Repaired { tier: u8 },
+    Gamble { repaid: u8 },
+    Anomaly,
+    Twins { kills: u32 },
+    Drops { remaining: u8 },
+}
+
+impl RouteView {
+    fn read(sim: &Sim) -> Option<Self> {
+        use crate::sim::route_fork::{CAPTURE_RADIUS, CAPTURE_TIME};
+        let r = sim.route_fork;
+        let p = r.progress;
+        if !p.enabled {
+            return None;
+        }
+        let live = sim.phase == Phase::Arena;
+        Some(match r.active {
+            RouteForkKind::StandardSprint => Self::Sprint {
+                bonus: p.sprint_bonus(),
+            },
+            RouteForkKind::EliteBounty if r.bounty_done => Self::BountyPaid(p.bounty_prize),
+            RouteForkKind::EliteBounty => Self::Bounty {
+                kills: p.kills(),
+                seconds: if live {
+                    r.bounty_timer.min(sim.wave_time_left()).ceil().to_int()
+                } else {
+                    0
+                },
+            },
+            RouteForkKind::PantryIncident if r.pantry_done => Self::Repaired {
+                tier: p.pantry_tier,
+            },
+            RouteForkKind::PantryIncident => Self::Capture {
+                tenths: (r.pantry_progress.min(CAPTURE_TIME) * 10).trunc_to_int(),
+                inside: crate::sim::dist(
+                    sim.player.x,
+                    sim.player.y,
+                    crate::sim::ARENA_W * Fixed::HALF,
+                    crate::sim::ARENA_H * Fixed::HALF,
+                ) <= CAPTURE_RADIUS,
+            },
+            RouteForkKind::CapitalGamble => Self::Gamble {
+                repaid: p.debt_paid,
+            },
+            RouteForkKind::ServerAnomaly => Self::Anomaly,
+            RouteForkKind::DoubleTrouble if r.double_done => Self::Drops {
+                remaining: (0..crate::sim::MAX_PEDESTALS)
+                    .filter(|&i| sim.is_twin_drop(i))
+                    .count() as u8,
+            },
+            RouteForkKind::DoubleTrouble => Self::Twins { kills: p.kills() },
+        })
+    }
+}
+
 /// Plain read-only HUD mirror of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudView {
@@ -315,6 +378,7 @@ pub struct HudView {
     pub tower_lockdown_secs: u8,
     pub tower_elevator_ready: bool,
     pub shop_discount_pct: u8,
+    pub route: Option<RouteView>,
     /// Standing elemental surface buffs bitmask (`SURFACE_BUFF_*`).
     pub surface_buffs: u8,
     pub context_prompt: ContextPrompt,
@@ -379,6 +443,7 @@ impl Default for HudView {
             tower_lockdown_secs: 0,
             tower_elevator_ready: false,
             shop_discount_pct: 0,
+            route: None,
             surface_buffs: 0,
             context_prompt: ContextPrompt::None,
             level: 0,
@@ -604,6 +669,10 @@ pub struct Game {
     pub route_forks: [RouteForkKind; 3],
     #[observe]
     pub selected_fork: u8,
+    /// Local focus while comparing the three contracts. Back leaves the
+    /// saved shop selection and inventory untouched.
+    #[observe]
+    pub route_picker: Option<u8>,
     /// Newly unlocked 3-piece Transformation banner tag & clock timestamp.
     #[observe]
     pub transform_banner_tag: Option<TransformTag>,
@@ -750,6 +819,7 @@ impl Game {
         self.shop_robbed_banner_ms = 0;
         self.tainted_unlock_ms = 0;
         self.tainted_unlock_char = None;
+        self.route_picker = None;
         self.items.clear();
         self.selected_ring_slot = None;
         self.ring_swap_armed = false;
@@ -918,6 +988,7 @@ impl Game {
                 RouteForkKind::PantryIncident,
             ],
             selected_fork: 0,
+            route_picker: None,
             transform_banner_tag: None,
             transform_banner_ms: 0,
             pending_transform_queue: 0,
@@ -1025,6 +1096,7 @@ impl Game {
         }
         if self.last_phase != Some(self.sim.phase) {
             self.last_phase = Some(self.sim.phase);
+            self.route_picker = None;
             self.phase_ms = now_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             if self.sim.phase == Phase::Shop {
@@ -1281,7 +1353,11 @@ impl Game {
                                     pending_toast_n += 1;
                                 }
                             }
-                            SimEvent::BossSpawned { kind } => trig_intro = Some(kind),
+                            SimEvent::BossSpawned { kind } => {
+                                // Simultaneous twins share one intro. The first
+                                // spawn owns the main HP bar until it dies.
+                                trig_intro.get_or_insert(kind);
+                            }
                             SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
                             SimEvent::EnemyKilled {
                                 boss: true,
@@ -2092,6 +2168,23 @@ impl Game {
             SHOP_FOCUS_FORK_BASE, SHOP_FOCUS_ITEM_BASE, SHOP_FOCUS_MERGE, shop_tab,
         };
 
+        if let Some(slot) = self.route_picker {
+            match action {
+                UiAction::Nav(dir) => {
+                    let step = match dir {
+                        NavDir::Left | NavDir::Up => 2,
+                        NavDir::Right | NavDir::Down => 1,
+                    };
+                    self.route_picker = Some((slot + step) % 3);
+                    self.cues.push(crate::audio::UI_MOVE);
+                }
+                UiAction::Confirm | UiAction::PrimaryConfirm => self.start_route(usize::from(slot)),
+                UiAction::Back | UiAction::Pause => self.close_routes(),
+                _ => {}
+            }
+            return true;
+        }
+
         let tab = shop_tab();
         let has_items = !self.sim.items.is_empty();
         let has_forks = crate::sim::route_fork::offers_routes(self.sim.tower.active, self.sim.wave);
@@ -2276,8 +2369,7 @@ impl Game {
                 true
             }
             UiAction::PrimaryConfirm => {
-                self.next_wave();
-                self.cues.push(crate::audio::UI_CONFIRM);
+                self.request_next_wave();
                 true
             }
             UiAction::Confirm => {
@@ -2293,8 +2385,7 @@ impl Game {
                         }
                     }
                     5 => {
-                        self.next_wave();
-                        self.cues.push(crate::audio::UI_CONFIRM);
+                        self.request_next_wave();
                     }
                     10..=15 if tab == 1 => {
                         let slot = usize::from(self.focus_index - RING_FOCUS_BASE);
@@ -2323,8 +2414,7 @@ impl Game {
                         ));
                     }
                     _ => {
-                        self.next_wave();
-                        self.cues.push(crate::audio::UI_CONFIRM);
+                        self.request_next_wave();
                     }
                 }
                 true
@@ -2591,6 +2681,21 @@ impl Game {
                     }
                 }
             }
+        } else if self.route_picker.is_some() && !self.paused && self.screen == Screen::Arena {
+            // Consume every shop shortcut here. A hidden stock card must
+            // never buy, lock, or reroll while the player compares routes.
+            if let Some(dir) = input::arrow_nav_dir(key) {
+                return self.dispatch_action(UiAction::Nav(dir));
+            }
+            match key {
+                PhysicalKey::Escape | PhysicalKey::Backspace => self.close_routes(),
+                PhysicalKey::Enter | PhysicalKey::Space => self.request_next_wave(),
+                PhysicalKey::Digit1 | PhysicalKey::Numpad1 => self.start_route(0),
+                PhysicalKey::Digit2 | PhysicalKey::Numpad2 => self.start_route(1),
+                PhysicalKey::Digit3 | PhysicalKey::Numpad3 => self.start_route(2),
+                _ => {}
+            }
+            return true;
         } else if !in_combat {
             let arrow_only = self.paused
                 || self.screen == Screen::Results
@@ -3181,6 +3286,37 @@ impl Game {
         }
     }
 
+    /// Keep the shop phase (and its autosave) until a card actually starts
+    /// combat. Scripted encounters and the tower skip the chooser entirely.
+    pub fn request_next_wave(&mut self) {
+        if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Shop {
+            return;
+        }
+        if let Some(slot) = self.route_picker {
+            self.start_route(usize::from(slot));
+        } else if crate::sim::route_fork::offers_routes(self.sim.tower.active, self.sim.wave) {
+            crate::ui::shop::clear_shop_hover();
+            self.route_picker = Some(self.sim.route_fork.selected);
+            self.cues.push(crate::audio::UI_MOVE);
+        } else {
+            self.next_wave();
+            self.cues.push(crate::audio::UI_CONFIRM);
+        }
+    }
+
+    pub fn close_routes(&mut self) {
+        if self.route_picker.take().is_some() {
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    pub fn start_route(&mut self, index: usize) {
+        if self.route_picker.is_some() && !self.paused && self.sim.select_route_fork(index) {
+            self.next_wave();
+            self.cues.push(crate::audio::UI_CONFIRM);
+        }
+    }
+
     pub fn select_route_fork(&mut self, index: usize) {
         if self.sim.select_route_fork(index) {
             self.cues.push(crate::audio::UI_MOVE);
@@ -3438,19 +3574,23 @@ impl Game {
         (self.cine_ms, self.cine_len_ms)
     }
 
-    /// Where the beat looks: the live boss's world position, falling back to
-    /// the cached coordinates for `BossWarn` (not yet spawned) and `BossDeath`
-    /// (just reaped).
+    /// A kill belongs to the defeated boss even when the HP bar and edge
+    /// indicator have already been handed off to its surviving partner.
     pub fn cine_focus(&self) -> Option<[Fixed; 2]> {
-        if matches!(self.cine, Cine::Transform { .. }) {
-            return Some([self.sim.player.x, self.sim.player.y]);
-        }
-        if let Some(uid) = self.sim.boss_uid
-            && let Some(enemy) = self.sim.enemies.iter().find(|enemy| enemy.uid == uid)
-        {
-            return Some([enemy.x, enemy.y]);
-        }
-        self.cine_target
+        let kind = match self.cine {
+            Cine::Transform { .. } => return Some([self.sim.player.x, self.sim.player.y]),
+            Cine::BossDeath { .. } | Cine::BossWarn { .. } => return self.cine_target,
+            Cine::BossIntro { boss, .. } | Cine::PhaseBeat { boss, .. } => Some(boss),
+            _ => None,
+        };
+        self.sim
+            .enemies
+            .iter()
+            .filter(|e| e.alive && e.boss_role != crate::sim::BossRole::Phantom)
+            .filter(|e| kind.map_or(Some(e.uid) == self.sim.boss_uid, |k| e.kind == k))
+            .max_by_key(|e| Some(e.uid) == self.sim.boss_uid)
+            .map(|enemy| [enemy.x, enemy.y])
+            .or(self.cine_target)
     }
 
     /// Whether the active beat pauses/protects combat simulation.
@@ -4092,7 +4232,7 @@ impl Game {
                 if self.paused {
                     self.toggle_pause();
                 } else if self.sim.phase == Phase::Shop {
-                    self.next_wave();
+                    self.request_next_wave();
                 }
             }
             Screen::Results => self.start_run(),
@@ -4281,6 +4421,7 @@ impl Game {
             .and_then(|uid| self.sim.enemies.iter().find(|enemy| enemy.uid == uid));
         if self.last_phase != Some(self.sim.phase) {
             self.last_phase = Some(self.sim.phase);
+            self.route_picker = None;
             self.phase_ms = self.clock_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             if self.sim.phase == Phase::Shop {
@@ -4396,6 +4537,7 @@ impl Game {
             tower_lockdown_secs: lockdown_secs,
             tower_elevator_ready: self.sim.tower.elevator_ready,
             shop_discount_pct: self.sim.route_fork.shop_discount_pct,
+            route: RouteView::read(&self.sim),
             surface_buffs: (u8::from(self.sim.world_props.player_coffee_haste)
                 * SURFACE_BUFF_COFFEE)
                 | (u8::from(self.sim.world_props.player_cryo_skate) * SURFACE_BUFF_CRYO)
@@ -4624,6 +4766,7 @@ impl Game {
                 }
                 match self.sim.phase {
                     Phase::LevelUp => self.choose_upgrade(index),
+                    Phase::Shop if self.route_picker.is_some() => self.start_route(index),
                     Phase::Shop => self.buy(index),
                     _ => {}
                 }

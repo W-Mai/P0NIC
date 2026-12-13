@@ -12,7 +12,9 @@
 //!   Next Wave / Resume Floor.
 
 mod mobile;
+mod routes;
 use mobile::mobile_studio;
+use routes::route_picker;
 use std::cell::RefCell;
 
 use mirui::core::i18n::Phrase;
@@ -37,6 +39,7 @@ use crate::ui::circuit::{
     unlinked_middleware_count,
 };
 use crate::ui::live::{Glint, Pulse};
+use crate::ui::route;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, CARD_NOTE, DIM, FIGURE, LABEL, PROMPT_CONFIRM,
@@ -234,6 +237,7 @@ pub fn sync_shop_hover(
 ) {
     let live = game.screen() == Screen::Arena
         && game.hud().phase == Phase::Shop
+        && game.route_picker().is_none()
         && !game.paused()
         && !crate::ui::settings::settings_ui().get().open
         && !crate::ui::codex::meta_ui().get().open;
@@ -477,7 +481,10 @@ fn card_padding(width: Fixed) -> Padding {
 }
 
 fn shop_live(game: &Game) -> bool {
-    game.screen == Screen::Arena && game.hud.phase == Phase::Shop && shop_tab() == 0
+    game.screen == Screen::Arena
+        && game.hud.phase == Phase::Shop
+        && game.route_picker.is_none()
+        && shop_tab() == 0
 }
 
 fn offer_tech_icon(game: &Game, slot: usize) -> Option<usize> {
@@ -1130,6 +1137,7 @@ pub fn shop(game: model!(Game)) -> Entity {
             container: true
         ) [HitTarget] {
             shop_content (game.clone())
+            route_picker (game.clone())
         }
     }
 }
@@ -1138,6 +1146,7 @@ pub fn shop(game: model!(Game)) -> Entity {
 fn shop_content(game: model!(Game)) -> Entity {
     ui! {
         Column (
+            visible: ${ game.route_picker().is_none() },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top },
             left: ${ crate::ui::safe_area::current().left },
@@ -1492,6 +1501,13 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                 )
             }
 
+            Text (
+                visible: ${ game.hud().route.is_some() },
+                style: CAPTION, grow: 1, min_width: 0, height: 20,
+                text_color: ${ route::color(game.hud()) },
+                text: ${ format_args!("W{}   {}", game.hud().wave, route::Label(game.hud().route, game.lang(), true)) },
+                capacity: 80
+            )
             Row (gap: theme::GAP_MD, align: AlignItems::Center) {
                 // Hoverable Tech Debt machined telemetry badge with left LED bar.
                 Row (
@@ -1615,7 +1631,7 @@ fn market_build_ribbon(game: model!(Game)) -> Entity {
 }
 
 /// Tab 0 bottom band (`54px` fixed): shows Classic Next-Wave Route Forks (waves 2..19),
-/// or a calm fixed-height status banner on Wave 1 / Tower so the panel height never shifts!
+/// or a fixed-height status banner for a forced boss / Tower so the panel height never shifts!
 #[compose]
 fn market_route_band(game: model!(Game)) -> Entity {
     ui! {
@@ -1670,7 +1686,7 @@ fn market_route_band(game: model!(Game)) -> Entity {
                         if game.hud().tower_active {
                             i18n::SHOP_TOWER_REST_BANNER
                         } else {
-                            i18n::SHOP_WAVE1_ROUTE_HINT
+                            i18n::SHOP_BOSS_ROUTE_HINT
                         }
                     }
                 )
@@ -3436,7 +3452,7 @@ fn next_wave_button(game: model!(Game)) -> Entity {
             Surface { skin: Skin::Primary, accent: ColorToken::Primary },
             Glint { game: game.clone(), period_ms: GLINT_MS },
             InteractionFeedback,
-        ] on Tap { game.next_wave(); } {
+        ] on Tap { game.request_next_wave(); } {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -3463,7 +3479,9 @@ fn next_wave_button(game: model!(Game)) -> Entity {
                     font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                     height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                     text_color: ColorToken::OnPrimary,
-                    text: ${ if game.hud().tower_active { i18n::RESUME_FLOOR } else { i18n::NEXT_WAVE } }
+                    text: ${ if game.hud().tower_active { i18n::RESUME_FLOOR }
+                    else if crate::sim::route_fork::is_route_wave(game.hud().wave + 1) { i18n::PICK_ROUTE }
+                    else { i18n::NEXT_WAVE } }
                 )
                 View (
                     width: Dimension::px(CAP_SLOT_W),
@@ -3498,12 +3516,12 @@ fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
         RouteForkKind::StandardSprint => (
             i18n::FORK_SPRINT_NAME,
             i18n::FORK_SPRINT_DESC,
-            ColorToken::Primary,
+            theme::ROUTE_SPRINT,
         ),
         RouteForkKind::EliteBounty => (
             i18n::FORK_BOUNTY_NAME,
             i18n::FORK_BOUNTY_DESC,
-            ColorToken::Error,
+            theme::TIER[3],
         ),
         RouteForkKind::PantryIncident => (
             i18n::FORK_PANTRY_NAME,
@@ -3513,16 +3531,67 @@ fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
         RouteForkKind::CapitalGamble => (
             i18n::FORK_GAMBLE_NAME,
             i18n::FORK_GAMBLE_DESC,
-            ColorToken::Tertiary,
+            theme::ROUTE_GAMBLE,
         ),
         RouteForkKind::ServerAnomaly => (
             i18n::FORK_SERVER_NAME,
             i18n::FORK_SERVER_DESC,
             theme::METER_SHIELD,
         ),
-        RouteForkKind::DoubleTrouble => {
-            (i18n::FORK_DOUBLE_NAME, i18n::FORK_DOUBLE_DESC, theme::COIN)
-        }
+        RouteForkKind::DoubleTrouble => (
+            i18n::FORK_DOUBLE_NAME,
+            i18n::FORK_DOUBLE_DESC,
+            theme::ROUTE_TWINS,
+        ),
+    }
+}
+
+/// On a very short phone the usual top toast would obscure the shop tabs.
+/// Reserve the contract row for that notification, then return to the receipt.
+fn compact_toast(game: &GameHandle) -> bool {
+    crate::ui::safe_area::current().content_height() < 326
+        && crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms())
+}
+
+fn show_compact_message(game: &GameHandle) -> bool {
+    !(SHOP_FOCUS_FORK_BASE..SHOP_FOCUS_FORK_BASE + 3).contains(&game.focus_index())
+        && (compact_toast(game)
+            || game.hud().route.is_some()
+            || (!game.hud().tower_active
+                && !crate::sim::route_fork::is_route_wave(game.hud().wave + 1)))
+}
+
+fn compact_label(game: &GameHandle) -> String {
+    let hud = game.hud();
+    if compact_toast(game) {
+        return mobile::toast(game);
+    }
+    let receipt = if hud.route.is_some() {
+        format!(
+            "W{}  {}    ",
+            hud.wave,
+            route::Label(hud.route, game.lang(), true)
+        )
+    } else {
+        String::new()
+    };
+    if let Some(boss) = crate::data::WAVES
+        .get(hud.wave as usize)
+        .and_then(|w| w.boss)
+    {
+        format!(
+            "{receipt}W{}  {}",
+            hud.wave + 1,
+            i18n::phrase(boss.def().name).get()
+        )
+    } else {
+        format!(
+            "{receipt}W{}  {}",
+            hud.wave + 1,
+            fork_meta(game.route_forks()[game.selected_fork() as usize])
+                .0
+                .get()
+        )
     }
 }
 
@@ -3530,14 +3599,28 @@ fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
 fn route_fork_strip_compact(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            visible: ${ crate::sim::route_fork::offers_routes(game.hud().tower_active, game.hud().wave) },
-            width: Dimension::FULL,
-            height: Dimension::px(22),
-            gap: theme::GAP_XS,
-            align: AlignItems::Stretch
+            visible: ${ !game.hud().tower_active || compact_toast(&game) },
+            width: Dimension::FULL, height: 22, align: AlignItems::Stretch
         ) {
-            walk ${ 0..3usize } with idx by idx {
-                route_fork_card (game.clone(), idx)
+            Row (
+                visible: ${ show_compact_message(&game) },
+                width: Dimension::FULL, height: Dimension::FULL,
+                align: AlignItems::Center, justify: JustifyContent::Center
+            ) [Surface {skin: Skin::Well, accent: ColorToken::Primary}, IgnoreHitTest] {
+                Text (
+                    style: OFFER_ACTION, height: 18, width: Dimension::FULL,
+                    text_color: ${ if compact_toast(&game) { theme::COIN } else { route::color(game.hud()) } },
+                    text: ${ compact_label(&game) }, capacity: 512
+                )
+            }
+            Row (
+                visible: ${ !show_compact_message(&game) && crate::sim::route_fork::offers_routes(game.hud().tower_active,game.hud().wave) },
+                width: Dimension::FULL, height: Dimension::FULL, gap: theme::GAP_XS,
+                align: AlignItems::Stretch
+            ) {
+                walk ${ 0..3usize } with idx by idx {
+                    route_fork_card (game.clone(), idx)
+                }
             }
         }
     }

@@ -36,7 +36,7 @@ fn sell_current(game: &GameHandle, gear: bool) {
     }
 }
 
-fn toast(game: &GameHandle) -> String {
+pub(super) fn toast(game: &GameHandle) -> String {
     let (badge, name, details, _) = crate::ui::arena::toast_parts(game.toasts()[0], game.lang());
     format!("{badge}  {name}  {details}")
 }
@@ -96,6 +96,7 @@ fn step_page(game: &GameHandle, forward: bool) {
 fn art_live(g: &Game) -> bool {
     g.screen == Screen::Arena
         && g.hud.phase == Phase::Shop
+        && g.route_picker.is_none()
         && shop_tab() == 1
         && is_compact(g.input.viewport[0])
 }
