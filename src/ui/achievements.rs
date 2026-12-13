@@ -17,37 +17,101 @@ use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;
 use crate::data::{ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef, RunStat};
-use crate::i18n::{self, Lang};
+use crate::i18n;
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, Screen};
 use crate::sim::MetaState;
 use crate::theme;
-use crate::ui::codex::{jump_page, last_page_of, meta_ui, turn_page};
+use crate::ui::codex::{jump_page, last_page_of, meta_ui};
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
-    CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, card_width, gap, is_compact, line_box,
-    pad, pick, prompt_cap, ratio,
+    CAPTION, CAPTION_START, LABEL, METER_BAR, PROMPT_BACK, is_compact, line_box, pick, prompt_cap,
+    ratio,
 };
-use crate::view::menu::{CardSlot, card_focus, card_model, cards_compact, pin_card};
+use crate::view::menu::{CardSlot, card_focus, card_model, pin_card};
 use crate::view::models::EntryKind;
 
-/// Achievements per page: two columns of six on a desktop viewport, one column
-/// of four on the compact one.
-pub(crate) const WIDE_PER_PAGE: usize = 12;
-pub(crate) const COMPACT_PER_PAGE: usize = 4;
-/// Columns per row, rows per page, card height and gap at each size. The grid
-/// declares its own height: the flex pass measures a wrapping row as one line.
-const WIDE_COLUMNS: i32 = 2;
-const COMPACT_COLUMNS: i32 = 1;
-const WIDE_ROWS: i32 = 6;
-const COMPACT_ROWS: i32 = 4;
-const WIDE_CARD_H: i32 = 50;
-const COMPACT_CARD_H: i32 = 28;
-const WIDE_GAP: i32 = 6;
-const COMPACT_GAP: i32 = 3;
-/// The square a card gives its trophy or model, at each size.
-const WIDE_SLOT: i32 = 38;
-const COMPACT_SLOT: i32 = 20;
+/// Measure the controls first. Only the remaining safe height is available
+/// for trophies, including the last row of a partially filled page.
+#[derive(Clone, Copy, Debug)]
+struct Layout {
+    outer: i32,
+    inner: i32,
+    gap: i32,
+    filter: i32,
+    detail: i32,
+    footer: i32,
+    columns: i32,
+    rows: i32,
+    card: i32,
+    width: i32,
+}
+
+impl Layout {
+    fn new(w: i32, h: i32) -> Self {
+        let wide = w >= 840 && h >= 580;
+        let short = h < 308;
+        let (outer, inner, gap, filter, footer) = if short {
+            (4, 6, 3, 24, 26)
+        } else if wide {
+            (20, 16, 8, 34, 36)
+        } else {
+            (6, 8, 4, 32, 36)
+        };
+        let width = ((w - 2 * outer).min(1040) - 2 * inner).max(1);
+        let columns = if width >= 516 { 2 } else { 1 };
+        let detail = if short { 44 } else { 50 };
+        let controls = 2 * (outer + inner) + 22 + 4 + filter + footer + detail + 3 * gap;
+        let available = h - controls;
+        // Prefer two lines and a meter per card on tall screens. Keep the
+        // inspector on short screens, where the cards become single rows.
+        let target = if short {
+            28
+        } else if h < 420 {
+            40
+        } else {
+            50
+        };
+        let limit = if columns == 1 { 12 } else { 6 };
+        let rows = ((available + gap) / (target + gap)).clamp(1, limit);
+        let card = ((available + gap) / rows - gap).clamp(24, 64);
+        Self {
+            outer,
+            inner,
+            gap,
+            filter,
+            detail,
+            footer,
+            columns,
+            rows,
+            card,
+            width,
+        }
+    }
+
+    fn height(self) -> i32 {
+        self.rows * self.card + (self.rows - 1) * self.gap
+    }
+
+    fn show_condition(self) -> bool {
+        self.card >= 40 && self.card_width() >= 300
+    }
+
+    fn card_width(self) -> i32 {
+        (self.width - self.gap * (self.columns - 1)) / self.columns
+    }
+}
+
+fn layout() -> Layout {
+    let safe = super::safe_area::current();
+    Layout::new(safe.content_width(), safe.content_height())
+}
+
+pub(crate) fn page_size() -> usize {
+    let grid = layout();
+    (grid.rows * grid.columns) as usize
+}
+
 /// What the detail strip shows while no card is focused.
 const NOTHING: Phrase = Phrase::new("", "");
 
@@ -55,18 +119,14 @@ const ACH_FILTER_LABELS: [Phrase; 4] = [
     Phrase::new("All", "全部"),
     Phrase::new("Unlocked", "已达成"),
     Phrase::new("Locked", "未解锁"),
-    Phrase::new("With Reward", "含奖励"),
+    Phrase::new("Rewards", "含奖励"),
 ];
 const ACH_REWARD_PREFIX: Phrase = Phrase::new("Unlock", "解锁");
-const ACH_IDLE_PROMPT: Phrase = Phrase::new(
-    "Hover or tap a trophy (Space / A) to inspect condition & unlock reward",
-    "悬停、点击奖杯或按 Space / A 查看达成条件与解锁奖励",
+const NO_MATCHES: Phrase = Phrase::new(
+    "No achievements match this filter.",
+    "没有符合筛选条件的成就。",
 );
 
-/// Height of a wrapping grid: its rows, their gaps and nothing else.
-const fn grid_h(rows: i32, card: i32, gap: i32) -> i32 {
-    rows * card + gap * (rows - 1)
-}
 /// How long the unlock banner stays up.
 const BANNER_MS: u64 = 4_500;
 
@@ -279,42 +339,36 @@ fn done_count(meta: &MetaState) -> usize {
     (0..ACH_COUNT).filter(|&a| meta.ach_done(a as u16)).count()
 }
 
-/// The achievement sitting in `slot` of the filtered, reached-first sorted list.
+/// The achievement in this page-local slot. Reached goals sort first.
 fn slot_achievement(game: &GameHandle, slot: usize) -> Option<u16> {
     let _ = game.revision();
-    let filter = meta_ui().get().ach_filter;
+    let state = meta_ui().get();
+    let per = page_size();
+    let index = state.achievement_page(per) * per + slot;
     game.read(|game| {
         let meta = &game.sim.meta;
-        let done_matched = (0..ACH_COUNT)
-            .filter(|&a| meta.ach_done(a as u16) && ach_matches_filter(meta, a, filter))
-            .count();
-        if slot < done_matched {
-            (0..ACH_COUNT)
-                .filter(|&a| meta.ach_done(a as u16) && ach_matches_filter(meta, a, filter))
-                .nth(slot)
-                .map(|a| a as u16)
-        } else {
-            (0..ACH_COUNT)
-                .filter(|&a| !meta.ach_done(a as u16) && ach_matches_filter(meta, a, filter))
-                .nth(slot - done_matched)
-                .map(|a| a as u16)
-        }
+        [true, false]
+            .into_iter()
+            .flat_map(|done| {
+                (0..ACH_COUNT).filter(move |&a| {
+                    meta.ach_done(a as u16) == done && ach_matches_filter(meta, a, state.ach_filter)
+                })
+            })
+            .nth(index)
+            .map(|a| a as u16)
     })
 }
 
-/// The slots on the current filtered page.
-fn slot_range(game: &GameHandle, per_page: usize) -> core::ops::Range<usize> {
+/// Key the mounted 3D viewport by slot and card height. Its camera is
+/// sized at composition time and must be rebuilt after a rotation.
+fn page_slots(game: &GameHandle) -> impl Iterator<Item = (usize, i32)> {
     let _ = game.revision();
     let state = meta_ui().get();
     let total = game.read(|g| filtered_count(&g.sim.meta, state.ach_filter));
-    let index = if per_page == WIDE_PER_PAGE {
-        state.page
-    } else {
-        state.page_compact
-    };
-    let page = usize::from(index).min(last_page_of(total, per_page));
-    let start = page * per_page;
-    start..(start + per_page).min(total)
+    let per = page_size();
+    let start = state.achievement_page(per) * per;
+    let h = layout().card;
+    (0..total.saturating_sub(start).min(per)).map(move |slot| (slot, h))
 }
 
 /// The reward an achievement grants, as a phrase, or `None` when it grants
@@ -361,32 +415,28 @@ fn slot_reward(game: &GameHandle, slot: usize) -> Option<Phrase> {
 
 /// The current page and the last one at a layout's page size, counted from
 /// one.
-fn page_number(game: &GameHandle, per_page: usize) -> (u8, u8) {
+fn page_number(game: &GameHandle) -> (u8, u8) {
     let _ = game.revision();
     let state = meta_ui().get();
     let total = game.read(|g| filtered_count(&g.sim.meta, state.ach_filter));
-    let last = last_page_of(total, per_page) as u8;
-    let index = if per_page == WIDE_PER_PAGE {
-        state.page
-    } else {
-        state.page_compact
-    };
-    (index.min(last) + 1, last + 1)
+    let per = page_size();
+    let last = last_page_of(total, per);
+    (
+        state.achievement_page(per).min(last) as u8 + 1,
+        last as u8 + 1,
+    )
 }
 
 /// What the card in `slot` shows: the item a combo condition names, else a
 /// trophy in the metal its reward earns. Locked trophies render subtly dimmed (`met = reached`).
-pub fn slot_entry(game: &GameHandle, slot: usize, compact: bool) -> (EntryKind, bool) {
-    let per_page = if compact {
-        COMPACT_PER_PAGE
-    } else {
-        WIDE_PER_PAGE
+pub fn slot_entry(game: &GameHandle, slot: usize, _compact: bool) -> (EntryKind, bool) {
+    let Some(id) = slot_achievement(game, slot) else {
+        return (EntryKind::Trophy(0), false);
     };
-    let range = slot_range(game, per_page);
-    let Some(id) = slot_achievement(game, range.start + slot) else {
-        return (EntryKind::Trophy(0), true);
-    };
-    (achievement_kind(&ACHIEVEMENTS[usize::from(id)]), true)
+    (
+        achievement_kind(&ACHIEVEMENTS[usize::from(id)]),
+        game.read(|g| g.sim.meta.ach_done(id)),
+    )
 }
 
 /// An achievement's model: the item its combo condition names, else a trophy —
@@ -411,7 +461,7 @@ fn achievement_kind(def: &AchievementDef) -> EntryKind {
 pub fn achievement_banner(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() != Screen::Results && banner_id(&game).is_some() },
+            visible: ${ game.screen() != Screen::Results && banner_id(&game).is_some() && !meta_ui().get().open },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top + 14 },
             left: ${ crate::ui::safe_area::current().left },
@@ -477,27 +527,22 @@ pub fn achievements(game: model!(Game)) -> Entity {
                 height: ${ crate::ui::safe_area::current().height() },
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
-                padding: @width { pad(width, 6, 24) },
+                padding: @width { Padding::px(layout().outer) },
                 container: true
             ) {
                 Column (
                     width: Dimension::FULL,
                     max_width: 1040,
-                    padding: @width { pad(width, 6, 16) },
-                    row_gap: @width { gap(width, 4, 8) },
-                    column_gap: @width { gap(width, 4, 8) },
+                    padding: @width { Padding::px(layout().inner) },
+                    row_gap: ${ layout().gap },
+                    column_gap: ${ layout().gap },
                     align: AlignItems::Stretch,
                     container: true
                 ) [
                     Surface { skin: Skin::Panel, accent: ColorToken::Primary },
                 ] {
                     achievements_head (game.clone())
-                    View (width: Dimension::FULL, visible: @width { !is_compact(width) }) {
-                        achievements_body_wide (game.clone())
-                    }
-                    View (width: Dimension::FULL, visible: @width { is_compact(width) }) {
-                        achievements_body_compact (game.clone())
-                    }
+                    achievements_body (game.clone())
                     achievements_detail (game.clone())
                     achievements_foot (game.clone())
                 }
@@ -512,8 +557,7 @@ fn achievements_head(game: model!(Game)) -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
-            row_gap: 6,
-            column_gap: 6,
+            gap: 4,
             align: AlignItems::Stretch
         ) {
             Row (
@@ -543,8 +587,8 @@ fn achievements_head(game: model!(Game)) -> Entity {
                     )
                 }
                 View (
-                    visible: @width { !is_compact(width) },
-                    width: Dimension::px(200),
+                    visible: ${ layout().width >= 282 },
+                    width: ${ (layout().width - 224).clamp(48, 200) },
                     height: Dimension::px(8),
                     align: AlignItems::Stretch
                 ) [IgnoreHitTest] {
@@ -574,8 +618,9 @@ fn achievements_head(game: model!(Game)) -> Entity {
 fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
     ui! {
         View (
-            height: Dimension::px(22),
-            padding: (Dimension::px(10), Dimension::px(0)),
+            height: ${ layout().filter },
+            grow: 1,
+            padding: (Dimension::px(5), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             border_width: 1,
@@ -591,12 +636,7 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
             InteractionFeedback,
         ] on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| {
-                s.ach_filter = filter as u8;
-                s.page = 0;
-                s.page_compact = 0;
-                s.cursor = 0;
-            });
+            meta_ui().update(|s| s.filter_achievements(filter as u8));
         } {
             Text (
                 style: LABEL,
@@ -615,22 +655,26 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
     }
 }
 
-/// The current page of the sorted list, two to a row.
+/// Keep the last page at the same height so the pager stays under the thumb.
 #[compose]
-fn achievements_body_wide(game: model!(Game)) -> Entity {
+fn achievements_body(game: model!(Game)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
             wrap: FlexWrap::Wrap,
-            container: true,
-            height: Dimension::px(grid_h(WIDE_ROWS, WIDE_CARD_H, WIDE_GAP)),
-            row_gap: Dimension::px(WIDE_GAP),
-            column_gap: Dimension::px(WIDE_GAP),
-            align: AlignItems::Stretch,
-            justify: JustifyContent::Center
+            height: ${ layout().height() },
+            row_gap: ${ layout().gap },
+            column_gap: ${ layout().gap },
+            align: AlignItems::FlexStart,
+            justify: JustifyContent::FlexStart
         ) {
-            walk ${ slot_range(&game, WIDE_PER_PAGE) } with slot by slot {
-                achievement_card_wide (game.clone(), slot)
+            Text (
+                visible: ${ page_slots(&game).next().is_none() },
+                style: CAPTION, width: Dimension::FULL, height: Dimension::FULL,
+                text: ${ NO_MATCHES }
+            ) [IgnoreHitTest]
+            walk ${ page_slots(&game) } with cell by cell {
+                achievement_card (game.clone(), cell.0, cell.1)
             }
         }
     }
@@ -650,6 +694,7 @@ fn detail_meta(game: &GameHandle) -> (String, ColorToken) {
     let reward =
         slot_reward(game, slot).map(|p| format!("{}: {}", ACH_REWARD_PREFIX.get(), p.get()));
     let txt = match reward {
+        Some(r) if layout().width < 420 => r,
         Some(r) => format!("{status} · {r}"),
         None => status,
     };
@@ -667,7 +712,12 @@ fn detail_body_text(game: &GameHandle) -> String {
     if let Some(slot) = focused_slot(game) {
         slot_desc(game, slot).get().to_string()
     } else {
-        ACH_IDLE_PROMPT.get().to_string()
+        Phrase::new(
+            "Change the filter to see other goals.",
+            "切换筛选条件以查看其他目标。",
+        )
+        .get()
+        .to_string()
     }
 }
 
@@ -677,8 +727,8 @@ fn achievements_detail(game: model!(Game)) -> Entity {
     ui! {
         Column (
             width: Dimension::FULL,
-            height: Dimension::px(48),
-            padding: (Dimension::px(10), Dimension::px(5)),
+            height: ${ layout().detail },
+            padding: (Dimension::px(8), Dimension::px(4)),
             row_gap: 4,
             column_gap: 4,
             align: AlignItems::Stretch,
@@ -721,18 +771,18 @@ fn achievements_detail(game: model!(Game)) -> Entity {
     }
 }
 
-/// The sorted slot the focused card shows, when a card is focused.
+/// Keep a useful inspection target even on touch devices without hover.
 fn focused_slot(game: &GameHandle) -> Option<usize> {
-    let _ = game.revision();
-    let slot = usize::from(card_focus()?);
-    let per_page = if cards_compact() {
-        COMPACT_PER_PAGE
-    } else {
-        WIDE_PER_PAGE
-    };
-    let range = slot_range(game, per_page);
-    let slot = range.start + slot;
-    (slot < range.end).then_some(slot)
+    let count = page_slots(game).count();
+    if count == 0 {
+        return None;
+    }
+    Some(
+        card_focus()
+            .map(usize::from)
+            .filter(|&slot| slot < count)
+            .unwrap_or(0),
+    )
 }
 
 /// The focused achievement's name, or nothing while no card is focused.
@@ -740,36 +790,13 @@ fn detail_name(game: &GameHandle) -> Phrase {
     focused_slot(game).map_or(NOTHING, |slot| slot_name(game, slot))
 }
 
-/// The same page on the compact viewport, one to a row.
-#[compose]
-fn achievements_body_compact(game: model!(Game)) -> Entity {
-    ui! {
-        Row (
-            width: Dimension::FULL,
-            wrap: FlexWrap::Wrap,
-            container: true,
-            height: Dimension::px(grid_h(COMPACT_ROWS, COMPACT_CARD_H, COMPACT_GAP)),
-            row_gap: Dimension::px(COMPACT_GAP),
-            column_gap: Dimension::px(COMPACT_GAP),
-            align: AlignItems::Stretch,
-            justify: JustifyContent::Center
-        ) {
-            walk ${ slot_range(&game, COMPACT_PER_PAGE) } with slot by slot {
-                achievement_card_compact (game.clone(), slot)
-            }
-        }
-    }
-}
-
-/// Whether the achievement cards are on screen: the meta screen is open on
-/// the achievement list rather than a collection tab.
 fn achievements_live(game: &Game) -> bool {
     let state = meta_ui().get();
     game.screen == Screen::Title && state.open && state.achievements && !state.records
 }
 
-fn ach_card_border(game: &GameHandle, slot: usize, page_slot: u8) -> ColorToken {
-    if card_focus() == Some(page_slot) {
+fn ach_card_border(game: &GameHandle, slot: usize) -> ColorToken {
+    if focused_slot(game) == Some(slot) {
         theme::METER_SHIELD
     } else if slot_reached(game, slot) {
         theme::COIN
@@ -778,76 +805,40 @@ fn ach_card_border(game: &GameHandle, slot: usize, page_slot: u8) -> ColorToken 
     }
 }
 
-/// Unified single-subtree trophy card with gold accent bar, inline ProgressBar, and labeled unlock reward.
 #[compose]
-fn achievement_card_wide(game: model!(Game), slot: usize) -> Entity {
-    let page_slot = (slot - slot_range(&game, WIDE_PER_PAGE).start) as u8;
+fn achievement_card(game: model!(Game), slot: usize, height: i32) -> Entity {
+    let icon = (height - 8).clamp(18, 38);
     ui! {
         Column (
-            width: @width { card_width(width, WIDE_COLUMNS) },
-            height: Dimension::px(WIDE_CARD_H),
+            width: ${ layout().card_width() },
+            height: Dimension::px(height),
             padding: Padding {
-                left: Dimension::px(8 + WIDE_SLOT + 8),
-                right: Dimension::px(10),
-                top: Dimension::px(5),
-                bottom: Dimension::px(4)
-            },
-            align: AlignItems::Stretch,
-            justify: JustifyContent::SpaceBetween,
-            border_width: ${ if card_focus() == Some(page_slot) || slot_reached(&game, slot) { 2 } else { 1 } },
-            border_color: ${ ach_card_border(&game, slot, page_slot) }
-        ) [
-            Surface { skin: Skin::Card, accent: ColorToken::Primary },
-            CardSlot { slot: page_slot, live: achievements_live },
-        ] on Tap {
-            pin_card(page_slot);
-        } {
-            // Top 2px gold/cyan LED bar.
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::px(2),
-                bg_color: ${ ach_card_border(&game, slot, page_slot) }
-            ) [IgnoreHitTest]
-            card_model (game.clone(), page_slot, WIDE_SLOT, 8, (WIDE_CARD_H - WIDE_SLOT) / 2)
-            card_lines (game.clone(), slot)
-        }
-    }
-}
-
-/// The same card on the compact viewport, one to a row.
-#[compose]
-fn achievement_card_compact(game: model!(Game), slot: usize) -> Entity {
-    let page_slot = (slot - slot_range(&game, COMPACT_PER_PAGE).start) as u8;
-    ui! {
-        Column (
-            width: @width { card_width(width, COMPACT_COLUMNS) },
-            height: Dimension::px(COMPACT_CARD_H),
-            padding: Padding {
-                left: Dimension::px(6 + COMPACT_SLOT + 6),
-                right: Dimension::px(6),
+                left: Dimension::px(12 + icon),
+                right: Dimension::px(8),
                 top: Dimension::px(3),
                 bottom: Dimension::px(3)
             },
             align: AlignItems::Stretch,
             justify: JustifyContent::Center,
-            border_width: 1,
-            border_color: ${ ach_card_border(&game, slot, page_slot) }
+            border_width: ${ if focused_slot(&game) == Some(slot) { 2 } else { 1 } },
+            border_color: ${ ach_card_border(&game, slot) }
         ) [
             Surface { skin: Skin::Card, accent: ColorToken::Primary },
-            CardSlot { slot: page_slot, live: achievements_live },
+            CardSlot { slot: slot as u8, live: achievements_live },
         ] on Tap {
-            pin_card(page_slot);
+            pin_card(slot as u8);
         } {
-            card_model (game.clone(), page_slot, COMPACT_SLOT, 6, (COMPACT_CARD_H - COMPACT_SLOT) / 2)
+            View (
+                visible: ${ focused_slot(&game) == Some(slot) },
+                position: Position::Absolute, left: 2, top: 5,
+                width: 3, height: Dimension::px(height - 10), bg_color: theme::METER_SHIELD
+            ) [IgnoreHitTest]
+            card_model (game.clone(), slot as u8, icon, 6, (height - icon) / 2)
             card_lines (game.clone(), slot)
         }
     }
 }
 
-/// Single-subtree card lines: title + status/progress, condition + labeled unlock reward, plus live ProgressBar.
 #[compose]
 fn card_lines(game: model!(Game), slot: usize) -> Entity {
     ui! {
@@ -888,7 +879,7 @@ fn card_lines(game: model!(Game), slot: usize) -> Entity {
             }
             Row (
                 width: Dimension::FULL,
-                visible: @width { !is_compact(width) },
+                visible: ${ layout().show_condition() },
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: theme::GAP_XS
@@ -906,21 +897,17 @@ fn card_lines(game: model!(Game), slot: usize) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: theme::COIN,
-                    visible: ${ slot_reward(&game, slot).is_some() },
+                    visible: ${ layout().card_width() >= 472 && slot_reward(&game, slot).is_some() },
                     text: ${
-                        match slot_reward(&game, slot) {
-                            Some(p) => match game.lang() {
-                                Lang::Zh => format!("解锁: {}", p.get()),
-                                Lang::En => format!("Unlock: {}", p.get()),
-                            },
-                            None => String::new(),
-                        }
+                        slot_reward(&game, slot)
+                            .map(|p| format!("{}: {}", ACH_REWARD_PREFIX.get(), p.get()))
+                            .unwrap_or_default()
                     },
                     capacity: 56
                 )
             }
             View (
-                visible: @width { !is_compact(width) },
+                visible: ${ let l = layout(); l.card >= 50 || (l.card >= 32 && !l.show_condition()) },
                 width: Dimension::FULL,
                 height: Dimension::px(4),
                 align: AlignItems::Stretch
@@ -955,7 +942,7 @@ fn achievements_foot(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween
         ) {
             View (
-                height: Dimension::px(24),
+                height: ${ layout().footer },
                 padding: (Dimension::px(8), Dimension::px(0)),
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
@@ -974,7 +961,7 @@ fn achievements_foot(game: model!(Game)) -> Entity {
                     text: ${ BACK }
                 )
             }
-            View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+            View (visible: ${ layout().width >= 790 }) [IgnoreHitTest] {
                 Text (
                     visible: ${ game.input_mode() != InputMode::Touch },
                     style: CAPTION,
@@ -990,108 +977,53 @@ fn achievements_foot(game: model!(Game)) -> Entity {
                 )
             }
             Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-                ach_jump_btn (game.clone(), -5)
-                page_arrow (game.clone(), false)
+                page_button (game.clone(), -5)
+                page_button (game.clone(), -1)
                 Text (
                     style: CAPTION,
-                    visible: @width { !is_compact(width) },
+                    width: Dimension::px(68),
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        format_args!(
-                            "{} {}/{}",
-                            PAGE.get(),
-                            page_number(&game, WIDE_PER_PAGE).0,
-                            page_number(&game, WIDE_PER_PAGE).1
-                        )
+                        let (page, total) = page_number(&game);
+                        format_args!("{} {}/{}", PAGE.get(), page, total)
                     },
                     capacity: 32
                 )
-                Text (
-                    style: CAPTION,
-                    visible: @width { is_compact(width) },
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${
-                        format_args!(
-                            "{} {}/{}",
-                            PAGE.get(),
-                            page_number(&game, COMPACT_PER_PAGE).0,
-                            page_number(&game, COMPACT_PER_PAGE).1
-                        )
-                    },
-                    capacity: 32
-                )
-                page_arrow (game.clone(), true)
-                ach_jump_btn (game.clone(), 5)
+                page_button (game.clone(), 1)
+                page_button (game.clone(), 5)
             }
         }
     }
 }
 
 #[compose]
-fn ach_jump_btn(game: model!(Game), delta: i32) -> Entity {
+fn page_button(game: model!(Game), delta: i32) -> Entity {
     ui! {
         View (
-            visible: @width { !is_compact(width) },
-            width: Dimension::px(28),
-            height: Dimension::px(24),
+            visible: ${ delta.abs() == 1 || layout().width >= 284 },
+            width: ${ let l = layout(); (l.footer + 4).min(((l.width-172)/4).max(26)) },
+            height: ${ layout().footer },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
             InteractionFeedback,
         ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            let total = game.read(|g| filtered_count(&g.sim.meta, meta_ui().get().ach_filter));
-            jump_page(
-                delta,
-                last_page_of(total, WIDE_PER_PAGE) as u8,
-                last_page_of(total, COMPACT_PER_PAGE) as u8,
-            );
-            meta_ui().update(|s| s.cursor = 0);
+            let (page, total) = page_number(&game);
+            if (delta > 0 && page < total) || (delta < 0 && page > 1) {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                jump_page(delta, total - 1, total - 1);
+            }
         } {
             Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::OnSurfaceVariant,
-                text: ${ if delta > 0 { ">>" } else { "<<" } }
-            )
-        }
-    }
-}
-
-/// Fixed-width page arrow (dims cleanly at boundaries instead of jittering pager text).
-#[compose]
-fn page_arrow(game: model!(Game), forward: bool) -> Entity {
-    ui! {
-        View (
-            width: Dimension::px(28),
-            height: Dimension::px(24),
-            align: AlignItems::Center,
-            justify: JustifyContent::Center
-        ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-            InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            let total = game.read(|g| filtered_count(&g.sim.meta, meta_ui().get().ach_filter));
-            turn_page(
-                forward,
-                last_page_of(total, WIDE_PER_PAGE) as u8,
-                last_page_of(total, COMPACT_PER_PAGE) as u8,
-            );
-            meta_ui().update(|s| s.cursor = 0);
-        } {
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
+                style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${
-                    let (cur, max_p) = page_number(&game, WIDE_PER_PAGE);
-                    let enabled = if forward { cur < max_p } else { cur > 1 };
-                    if enabled { ColorToken::OnSurface } else { ColorToken::OnSurfaceVariant }
+                    let (cur, last) = page_number(&game);
+                    let enabled = if delta > 0 { cur < last } else { cur > 1 };
+                    if enabled { ColorToken::OnSurface } else { theme::EDGE_SOFT }
                 },
-                text: ${ if forward { ">" } else { "<" } }
+                text: ${ match delta { -5 => "<<", -1 => "<", 1 => ">", _ => ">>" } }
             )
         }
     }

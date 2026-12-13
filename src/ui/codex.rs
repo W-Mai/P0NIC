@@ -171,11 +171,40 @@ pub struct MetaUi {
     pub exclusive: bool,
     /// Achievements status filter: `0` All, `1` Unlocked, `2` Locked, `3` With Reward.
     pub ach_filter: u8,
+    /// Count when the player last turned an achievement page. Reflow uses
+    /// its first entry as an anchor, even across several rotations.
+    pub ach_page_size: u8,
     /// Gamepad/keyboard card-inspection cursor on the current page.
     pub cursor: u8,
 }
 
+fn page_sizes(achievements: bool) -> (usize, usize) {
+    if achievements {
+        let per = crate::ui::achievements::page_size();
+        (per, per)
+    } else {
+        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
+    }
+}
+
 impl MetaUi {
+    pub(super) fn achievement_page(&self, per: usize) -> usize {
+        let previous = if self.ach_page_size == 0 {
+            per
+        } else {
+            usize::from(self.ach_page_size)
+        };
+        usize::from(self.page) * previous / per
+    }
+
+    pub(super) fn filter_achievements(&mut self, filter: u8) {
+        crate::view::menu::clear_card_pin();
+        self.ach_filter = filter;
+        self.page = 0;
+        self.page_compact = 0;
+        self.cursor = 0;
+    }
+
     /// Open Codex (`false`) or Achievements (`true`) from the title.
     pub fn show(&mut self, achievements: bool) {
         self.open = true;
@@ -188,6 +217,7 @@ impl MetaUi {
         self.rarity = 0;
         self.exclusive = false;
         self.ach_filter = 0;
+        self.ach_page_size = 0;
         self.cursor = 0;
     }
 
@@ -201,6 +231,7 @@ impl MetaUi {
         self.page = 0;
         self.page_compact = 0;
         self.ach_filter = 0;
+        self.ach_page_size = 0;
         self.cursor = 0;
     }
 }
@@ -258,14 +289,7 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
         };
     }
     let achievements = state.achievements;
-    let (wide_per, compact_per) = if achievements {
-        (
-            crate::ui::achievements::WIDE_PER_PAGE,
-            crate::ui::achievements::COMPACT_PER_PAGE,
-        )
-    } else {
-        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
-    };
+    let (wide_per, compact_per) = page_sizes(achievements);
     let last = |per_page: usize, total: usize| last_page_of(total, per_page) as u8;
     let total = if achievements {
         crate::ui::achievements::filtered_count(&game.sim.meta, state.ach_filter)
@@ -279,7 +303,9 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             } else {
                 wide_per
             };
-            let page = if cards_compact() {
+            let page = if achievements {
+                state.achievement_page(per).min(last_page_of(total, per))
+            } else if cards_compact() {
                 usize::from(state.page_compact)
             } else {
                 usize::from(state.page)
@@ -326,21 +352,11 @@ pub fn handle_meta_action(game: &mut Game, action: UiAction) -> bool {
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Reroll | UiAction::TabNext | UiAction::Nav(NavDir::Down) if achievements => {
-            meta_ui().update(|s| {
-                s.ach_filter = (s.ach_filter + 1) % 4;
-                s.page = 0;
-                s.page_compact = 0;
-                s.cursor = 0;
-            });
+            meta_ui().update(|s| s.filter_achievements((s.ach_filter + 1) % 4));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::TabPrev | UiAction::Nav(NavDir::Up) if achievements => {
-            meta_ui().update(|s| {
-                s.ach_filter = (s.ach_filter + 3) % 4;
-                s.page = 0;
-                s.page_compact = 0;
-                s.cursor = 0;
-            });
+            meta_ui().update(|s| s.filter_achievements((s.ach_filter + 3) % 4));
             game.cues.push(crate::audio::UI_MOVE);
         }
         UiAction::Secondary if !achievements && state.tab == 0 => {
@@ -386,14 +402,7 @@ pub fn jump_meta_end(game: &Game, to_end: bool) {
     } else {
         visible_len_raw(usize::from(state.tab))
     };
-    let (wide_per, compact_per) = if state.achievements {
-        (
-            crate::ui::achievements::WIDE_PER_PAGE,
-            crate::ui::achievements::COMPACT_PER_PAGE,
-        )
-    } else {
-        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
-    };
+    let (wide_per, compact_per) = page_sizes(state.achievements);
     jump_page(
         if to_end { i32::MAX } else { i32::MIN },
         last_page_of(total, wide_per) as u8,
@@ -436,14 +445,7 @@ pub fn meta_key(key: &Key, achievements: bool, game: &GameHandle) -> bool {
         let total = visible_len(game, usize::from(meta_ui().get().tab));
         (total, total)
     };
-    let (wide_per, compact_per) = if achievements {
-        (
-            crate::ui::achievements::WIDE_PER_PAGE,
-            crate::ui::achievements::COMPACT_PER_PAGE,
-        )
-    } else {
-        (WIDE_PER_PAGE, COMPACT_PER_PAGE)
-    };
+    let (wide_per, compact_per) = page_sizes(achievements);
     match physical {
         PhysicalKey::Escape => meta_ui().update(|state| state.open = false),
         PhysicalKey::ArrowRight => turn_page(
@@ -573,8 +575,20 @@ pub fn jump_page(step: i32, last: u8, last_compact: u8) {
             step if step > 0 => page.saturating_add(step as u8).min(last),
             _ => page.saturating_sub(step.unsigned_abs() as u8),
         };
-        state.page = to(state.page, last);
-        state.page_compact = to(state.page_compact, last_compact);
+        if state.achievements {
+            let per = crate::ui::achievements::page_size();
+            let page = state.achievement_page(per).min(usize::from(last)) as u8;
+            state.page = to(page, last);
+            if state.page != page {
+                crate::view::menu::clear_card_pin();
+                state.cursor = 0;
+            }
+            state.page_compact = state.page;
+            state.ach_page_size = per as u8;
+        } else {
+            state.page = to(state.page, last);
+            state.page_compact = to(state.page_compact, last_compact);
+        }
     });
 }
 

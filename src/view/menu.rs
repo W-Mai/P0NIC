@@ -1471,6 +1471,11 @@ pub fn cards_compact() -> bool {
     CARDS.with(|cards| cards.borrow().compact)
 }
 
+/// A different page can put the very same trophy model in the same slot.
+pub(crate) fn clear_card_pin() {
+    CARDS.with(|cards| cards.borrow_mut().pinned = NO_SLOT);
+}
+
 /// Pin a card's description, or let go of it when it is already pinned.
 pub fn pin_card(slot: u8) {
     CARDS.with(|cards| {

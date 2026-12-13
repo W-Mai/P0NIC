@@ -1,8 +1,7 @@
 //! Headless checks for the collection screens: every keyboard shortcut, the
 //! unlock banner's rise and fall, and a save that has already made progress.
 //!
-//! Input goes through the simulated-input resource, as the playthrough does —
-//! no direct World access.
+//! Drive simulated input and inspect the resulting card and label bounds.
 
 use mirui::core::model::ModelHandle;
 use mirui::core::time::mock;
@@ -408,4 +407,209 @@ fn codex_tech_tab_lists_all_35_tech_entries_and_pages_cleanly() {
     let (macro_kind, macro_met) = slot_entry(&game, 10, false);
     assert!(matches!(macro_kind, EntryKind::Macro(_)));
     assert!(macro_met);
+}
+
+fn open_meta_label<B: Surface, F: RendererFactory<B>>(
+    app: &App<B, F>,
+    name: &str,
+) -> Option<mirui::types::Rect> {
+    use mirui::ui::{ComputedRect, widgets::Text};
+    app.world
+        .query::<Text>()
+        .iter()
+        .filter_map(|(e, text)| {
+            let r = app.world.get::<ComputedRect>(e)?.0;
+            (!mirui::ui::branch::is_hidden_in_tree(&app.world, e)
+                && r.w > Fixed::ZERO
+                && r.h > Fixed::ZERO
+                && text.resolve(None).as_ref() == name)
+                .then_some(r)
+        })
+        .max_by_key(|r| r.y)
+}
+
+fn touch_label<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, name: &str) {
+    use mirui::input::event::input::PointerKind;
+    let r = open_meta_label(app, name).unwrap_or_else(|| panic!("missing {name}"));
+    let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+    let kind = PointerKind::Touch;
+    for event in [
+        InputEvent::PointerDown { kind, id: 0, x, y },
+        InputEvent::PointerUp { kind, id: 0, x, y },
+    ] {
+        app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+        tick(app);
+        app.render().unwrap();
+    }
+    tick(app);
+    app.render().unwrap();
+}
+
+#[test]
+fn trophy_grid_reflows_and_keeps_the_inspector_and_pager_reachable() {
+    use mirui::ui::ComputedRect;
+    use p0nic::{data::ACHIEVEMENTS, i18n::Lang, input::InputMode, view::menu::CardSlot};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(390, 758);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+    game.update(|g| {
+        g.set_lang(Lang::En);
+        g.set_input_mode(InputMode::Touch);
+    });
+    meta_ui().update(|s| s.show(true));
+    for (w, h, columns) in [
+        (390, 758, 1),
+        (710, 363, 2),
+        (320, 240, 1),
+        (400, 225, 1),
+        (540, 282, 2),
+        (844, 390, 2),
+        (1280, 720, 2),
+        (390, 758, 1),
+    ] {
+        app.resize(w, h);
+        settle_trophies(&mut app);
+        let visible = |text: &str| {
+            open_meta_label(&app, text).unwrap_or_else(|| panic!("{w}x{h}: {text} not visible"))
+        };
+        let title = visible("Achievements");
+        let filters = visible("Rewards");
+        let next = visible(">");
+        let mut cards = app
+            .world
+            .query::<CardSlot>()
+            .iter()
+            .filter(|(_, c)| game.read(|g| (c.live)(g)))
+            .filter_map(|(e, c)| app.world.get::<ComputedRect>(e).map(|r| (c.slot, r.0)))
+            .collect::<Vec<_>>();
+        cards.sort_by_key(|c| c.0);
+        let per = cards.len();
+        assert!(per >= 2 && (w != 390 || per >= 9), "{w}x{h}: {per} cards");
+        let state = meta_ui().get();
+        let anchor = usize::from(state.page) * usize::from(state.ach_page_size);
+        let start = anchor / per * per;
+        let detail = visible(ACHIEVEMENTS[start].desc.0);
+        for r in [
+            title,
+            filters,
+            detail,
+            next,
+            visible("Back"),
+            visible("<"),
+            visible("<<"),
+            visible(">>"),
+        ] {
+            assert!(
+                r.x >= Fixed::ZERO
+                    && r.y >= Fixed::ZERO
+                    && r.x + r.w <= Fixed::from(w)
+                    && r.y + r.h <= Fixed::from(h),
+                "{w}x{h} control offscreen {r:?}"
+            );
+        }
+        assert!(detail.y + detail.h <= next.y);
+        for (i, (slot, r)) in cards.iter().enumerate() {
+            assert_eq!(usize::from(*slot), i);
+            assert!(
+                r.w > Fixed::ZERO && r.x >= Fixed::ZERO && r.x + r.w <= Fixed::from(w),
+                "{w}x{h} {r:?}"
+            );
+            assert!(
+                r.h > Fixed::ZERO && r.y >= filters.y + filters.h && r.y + r.h <= detail.y,
+                "{w}x{h} {r:?} vs {filters:?} / {detail:?}"
+            );
+            assert_eq!(i < columns, r.y == cards[0].1.y, "{w}x{h}: {cards:?}");
+            for (_, other) in &cards[..i] {
+                assert!(r.x >= other.x + other.w || r.y >= other.y + other.h);
+            }
+        }
+        touch_label(&mut app, ">");
+        assert!(
+            open_meta_label(&app, ACHIEVEMENTS[start + per].desc.0).is_some(),
+            "{w}x{h} next page didn't advance"
+        );
+    }
+    touch_label(&mut app, "Unlocked");
+    assert!(open_meta_label(&app, "No achievements match this filter.").is_some());
+    touch_label(&mut app, "Locked");
+    assert!(open_meta_label(&app, ACHIEVEMENTS[0].desc.0).is_some());
+    touch_label(&mut app, "Back");
+    assert!(!meta_ui().get().open);
+}
+
+#[test]
+fn all_trophies_are_on_exactly_one_page_and_the_last_page_clamps() {
+    use p0nic::{data::ACHIEVEMENTS, i18n::Lang, view::menu::CardSlot};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(710, 363);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+    game.update(|g| g.set_lang(Lang::En));
+    meta_ui().update(|s| s.show(true));
+    let mut checked = 0;
+    while checked < ACHIEVEMENTS.len() {
+        settle_trophies(&mut app);
+        let count = app
+            .world
+            .query::<CardSlot>()
+            .iter()
+            .filter(|(_, c)| game.read(|g| (c.live)(g)))
+            .count();
+        assert!(count > 0);
+        for def in &ACHIEVEMENTS[checked..checked + count] {
+            assert!(
+                open_meta_label(&app, def.name.0).is_some(),
+                "missing {}",
+                def.name.0
+            );
+        }
+        checked += count;
+        press(&mut app, PhysicalKey::ArrowRight);
+    }
+    let last = meta_ui().get().page;
+    assert!(last > 1);
+    touch_label(&mut app, ">");
+    assert_eq!(meta_ui().get().page, last);
+    press(&mut app, PhysicalKey::Home);
+    assert_eq!(meta_ui().get().page, 0);
+    touch_label(&mut app, ">>");
+    assert_eq!(meta_ui().get().page, 5);
+    press(&mut app, PhysicalKey::End);
+    assert_eq!(meta_ui().get().page, last);
+}
+
+#[test]
+fn paging_between_identical_trophy_models_releases_the_previous_pin() {
+    use p0nic::{data::ACHIEVEMENTS, i18n::Lang, input::InputMode};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(320, 240);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    tick(&mut app);
+    game.update(|g| {
+        g.set_lang(Lang::En);
+        g.set_input_mode(InputMode::Touch);
+    });
+    meta_ui().update(|s| s.show(true));
+    settle_trophies(&mut app);
+    // Warm Up and Wave 5 in slot 1 both use the bronze trophy.
+    touch_label(&mut app, ACHIEVEMENTS[1].name.0);
+    settle_trophies(&mut app);
+    assert!(open_meta_label(&app, ACHIEVEMENTS[1].desc.0).is_some());
+    touch_label(&mut app, ">");
+    settle_trophies(&mut app);
+    assert!(open_meta_label(&app, ACHIEVEMENTS[3].desc.0).is_some());
+}
+
+fn settle_trophies<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
+    for _ in 0..4 {
+        tick(app);
+    }
+    app.render().unwrap();
 }

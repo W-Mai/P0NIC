@@ -2875,23 +2875,36 @@ fn main() {
                 app.tick();
             }
         }
-        "achievements_redesign" => {
+        "achievements_redesign" | "achievements_touch" => {
             game.update(|g| {
+                if scene == "achievements_touch" {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
                 // Unlock a realistic subset of achievements so both done & locked cards show.
                 for id in [0u16, 1, 2, 3, 5, 8, 12, 17, 24, 31, 40, 48] {
+                    if scene == "achievements_touch" && id > 2 {
+                        break;
+                    }
                     g.sim.meta.ach[usize::from(id) / 64] |= 1u64 << (usize::from(id) % 64);
                 }
-                g.sim.meta.boss_kills = 6;
-                g.sim.meta.runs = 14;
-                g.sim.meta.wins = 3;
-                g.sim.meta.best_wave = 18;
+                if scene == "achievements_touch" {
+                    g.sim.meta.enemy_kills[0] = 745;
+                    g.sim.meta.playtime_ms = 264_000;
+                    g.sim.meta.best_wave = 4;
+                    g.sim.meta.runs = 3;
+                } else {
+                    g.sim.meta.boss_kills = 6;
+                    g.sim.meta.runs = 14;
+                    g.sim.meta.wins = 3;
+                    g.sim.meta.best_wave = 18;
+                }
             });
             p0nic::ui::codex::meta_ui().update(|m| m.show(true));
             for _ in 0..8 {
                 mock::advance_ms(16);
                 app.tick();
             }
-            p0nic::view::menu::pin_card(0);
+            p0nic::view::menu::pin_card(if scene == "achievements_touch" { 2 } else { 0 });
             for _ in 0..6 {
                 mock::advance_ms(16);
                 app.tick();
