@@ -6,7 +6,7 @@ use super::*;
 use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, MiddlewareId};
 
 const MAGIC: &[u8; 4] = b"P0NR";
-const VERSION: u16 = 1;
+const VERSION: u16 = 2;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -822,6 +822,8 @@ record!(Sim {
     hp_hit_pending: false,
     unlocks: Unlocks::default(),
     cinematic: false,
+    // v2 optional extension, decoded after the v1 record.
+    daily_started_on: None,
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -841,6 +843,7 @@ impl Sim {
         out.extend_from_slice(MAGIC);
         VERSION.put(out);
         self.put(out);
+        self.daily_started_on.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -850,13 +853,17 @@ impl Sim {
             return None;
         }
         let (mut payload, mut trailer) = bytes.split_at_checked(bytes.len().checked_sub(8)?)?;
-        if checksum(payload) != u64::get(&mut trailer)?
-            || payload.split_off(..4)? != MAGIC
-            || u16::get(&mut payload)? != VERSION
-        {
+        if checksum(payload) != u64::get(&mut trailer)? || payload.split_off(..4)? != MAGIC {
             return None;
         }
-        let sim = Self::get(&mut payload)?;
+        let version = u16::get(&mut payload)?;
+        if !(1..=VERSION).contains(&version) {
+            return None;
+        }
+        let mut sim = Self::get(&mut payload)?;
+        if version >= 2 {
+            sim.daily_started_on = Option::get(&mut payload)?;
+        }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
 
@@ -1071,6 +1078,27 @@ mod tests {
         let restored = resume(&sim);
         assert_eq!(restored.projectiles.len(), MAX_PROJECTILES);
         assert_eq!(restored.items.len(), MAX_SAVED_ITEMS);
+    }
+
+    #[test]
+    fn old_runs_remain_loadable_and_daily_scores_stay_on_the_attempt_day() {
+        let mut old = Vec::new();
+        old.extend_from_slice(MAGIC);
+        1_u16.put(&mut old);
+        let classic = run(RunMode::Classic);
+        classic.put(&mut old);
+        checksum(&old).put(&mut old);
+        assert_eq!(bytes(&Sim::load_checkpoint(&old).unwrap()), bytes(&classic));
+
+        let day = 20_261_213;
+        let daily = Sim::new_daily(day);
+        let mut continued = resume(&daily);
+        assert_eq!(continued.daily_started_on, Some(day));
+        continued.phase = Phase::Victory;
+        continued.settle_meta();
+        assert!(continued.meta.daily_cleared_on(day));
+        assert!(continued.meta.daily_best_on(day) > 0);
+        assert_eq!(continued.meta.daily_best_on(day + 1), 0);
     }
 
     #[test]

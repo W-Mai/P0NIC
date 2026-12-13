@@ -34,6 +34,7 @@ pub(crate) fn split(backend: Option<StorageHandle>) -> (Option<StorageHandle>, O
 #[derive(Clone, Copy)]
 pub(crate) struct Preview {
     pub character: CharacterId,
+    pub daily: bool,
     pub mode: RunMode,
     pub reached: u32,
     pub level: u32,
@@ -42,6 +43,7 @@ impl Preview {
     fn from_sim(sim: &Sim) -> Self {
         Self {
             character: sim.config.character,
+            daily: sim.daily_run,
             mode: sim.mode,
             reached: if sim.tower.active {
                 u32::from(sim.tower.floor)

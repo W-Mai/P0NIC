@@ -93,9 +93,10 @@ pub fn daily_challenge_spec(day_code: u32) -> DailySpec {
     let seed = splitmix64(u64::from(day_code) ^ 0x5030_4E49_435F_4441).max(1);
     let h1 = splitmix64(seed ^ 0x1337_CAFE_BABE_0001);
     let h2 = splitmix64(seed ^ 0x1337_CAFE_BABE_0002);
-    let character = CharacterId::ALL[(h1 as usize) % CharacterId::COUNT];
+    // Reduce in u64 before narrowing the index. usize is only 32 bits on Web.
+    let character = CharacterId::ALL[(h1 % CharacterId::COUNT as u64) as usize];
     let starters = character.def().start_weapons;
-    let weapon = starters[(h2 as usize) % starters.len()];
+    let weapon = starters[(h2 % starters.len() as u64) as usize];
     let tainted = day_code.is_multiple_of(5);
     DailySpec {
         day_code,
@@ -246,14 +247,15 @@ impl MetaState {
 
     /// Record a Daily Tower attempt for `day_code` (`YYYYMMDD`), tracking best score & clear.
     pub fn record_daily_result(&mut self, day_code: u32, score: u32, victory: bool) {
-        if self.daily_best_day != day_code {
+        // Finishing an older challenge cannot displace a newer day's record.
+        if self.daily_best_day < day_code {
             self.daily_best_day = day_code;
             self.daily_best_score = score;
-        } else {
+        } else if self.daily_best_day == day_code {
             self.daily_best_score = self.daily_best_score.max(score);
         }
         if victory {
-            self.daily_cleared_day = day_code;
+            self.daily_cleared_day = self.daily_cleared_day.max(day_code);
         }
     }
 
@@ -1050,8 +1052,10 @@ impl Sim {
             score,
         });
         if self.daily_run {
-            self.meta
-                .record_daily_result(daily_day_code(), score, victory);
+            // v1 checkpoints and callers that set only the legacy flag have
+            // no original date. New attempts always carry their UTC start day.
+            let day = self.daily_started_on.unwrap_or_else(daily_day_code);
+            self.meta.record_daily_result(day, score, victory);
         }
         let newly = self.meta.settle_achievements(&ctx);
         for a in 0..ACH_COUNT {

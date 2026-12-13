@@ -317,6 +317,8 @@ pub struct Sim {
     pub blueprint_frags: u8,
     /// True when this run is a Daily Tower fixed-seed challenge.
     pub daily_run: bool,
+    /// UTC day of the challenge, retained across midnight and restarts.
+    pub(crate) daily_started_on: Option<u32>,
 }
 
 impl Sim {
@@ -457,6 +459,7 @@ impl Sim {
             tainted_cycle_timer: Fixed::ZERO,
             blueprint_frags: 0,
             daily_run: false,
+            daily_started_on: None,
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -469,6 +472,24 @@ impl Sim {
     /// Create a run explicitly configured for either `RunMode::Classic` or `RunMode::Tower`.
     pub fn new_with_mode(config: RunConfig, mode: RunMode) -> Self {
         Self::new_with_options(config, mode, false)
+    }
+
+    /// Build a daily run from a single captured UTC date.
+    pub fn new_daily(day: u32) -> Self {
+        let spec = daily_challenge_spec(day);
+        let mut sim = Self::new_with_options(
+            RunConfig {
+                character: spec.character,
+                weapon: spec.weapon,
+                danger: spec.danger,
+                seed: spec.seed,
+            },
+            RunMode::Tower,
+            spec.tainted,
+        );
+        sim.daily_run = true;
+        sim.daily_started_on = Some(day);
+        sim
     }
 
     /// Create a run with explicit `RunMode` and `tainted` (`里世界`) flag.

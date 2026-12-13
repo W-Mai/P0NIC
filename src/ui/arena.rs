@@ -1868,7 +1868,7 @@ fn stats_panel(game: model!(Game)) -> Entity {
                         style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurfaceVariant,
-                        text: ${ i18n::phrase(game.selected_character().def().name) }
+                        text: ${ i18n::phrase(game.hud().character.def().name) }
                     )
                 }
                 View (visible: @width { !is_compact(width) }) {

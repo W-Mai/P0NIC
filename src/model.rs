@@ -281,6 +281,7 @@ pub const SURFACE_BUFF_AMERICANO: u8 = 1 << 3;
 /// Plain read-only HUD mirror of the simulation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HudView {
+    pub character: CharacterId,
     pub hp: i32,
     pub max_hp: i32,
     pub shield: i32,
@@ -344,6 +345,7 @@ pub struct HudView {
 impl Default for HudView {
     fn default() -> Self {
         Self {
+            character: CharacterId::ALL[0],
             hp: 0,
             max_hp: 0,
             shield: 0,
@@ -756,6 +758,13 @@ impl Game {
         if restored {
             // Discard old UI state and camera motion. Never replay an unlock,
             // entrance or transformation just because the host restarted.
+            if !self.sim.daily_run {
+                self.selected_character = self.sim.config.character;
+                self.selected_weapon = self.sim.config.weapon;
+                self.selected_mode = self.sim.mode;
+                self.selected_tainted = self.sim.tainted;
+                self.danger = self.sim.config.danger;
+            }
             self.hud.transformations = self.sim.transformations;
             self.fx
                 .rig
@@ -3848,18 +3857,7 @@ impl Game {
     /// Launch today's deterministic fixed-seed Daily Tower Challenge directly
     /// into Arena (preserves personal `last_*` Quick Deploy configuration).
     pub fn start_daily_challenge(&mut self) {
-        let spec = crate::sim::daily_challenge_spec(crate::sim::daily_day_code());
-        self.sim = Sim::new_with_options(
-            RunConfig {
-                character: spec.character,
-                weapon: spec.weapon,
-                danger: spec.danger,
-                seed: spec.seed,
-            },
-            RunMode::Tower,
-            spec.tainted,
-        );
-        self.sim.daily_run = true;
+        self.sim = Sim::new_daily(crate::sim::daily_day_code());
         let meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
@@ -4294,6 +4292,7 @@ impl Game {
             .to_int()
             .clamp(0, 255) as u8;
         self.hud = HudView {
+            character: self.sim.config.character,
             hp: player.hp.round().to_int(),
             max_hp: player.max_hp.round().to_int(),
             shield: player.shield.round().to_int(),

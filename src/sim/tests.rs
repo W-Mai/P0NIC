@@ -3314,6 +3314,22 @@ fn all_18_tainted_heroes_have_distinct_bespoke_kits() {
 }
 
 #[test]
+fn daily_loadout_uses_all_seed_bits_and_older_results_do_not_displace_today() {
+    // This date used to pick the Intern instead of the Guardian on wasm32.
+    let spec = daily_challenge_spec(20_261_213);
+    assert_eq!(spec.seed, 14_857_914_969_116_236_040);
+    assert_eq!(
+        (spec.character, spec.weapon),
+        (CharacterId::Guardian, WeaponId::Sweep)
+    );
+    let mut meta = MetaState::default();
+    meta.record_daily_result(20_261_214, 500, true);
+    meta.record_daily_result(20_261_213, 800, true);
+    assert_eq!(meta.daily_best_on(20_261_214), 500);
+    assert!(meta.daily_cleared_on(20_261_214));
+}
+
+#[test]
 fn meta_v7_daily_challenge_and_10_run_history_round_trip() {
     use super::meta::{
         HIST_FLAG_DAILY, HIST_FLAG_TOWER, HIST_FLAG_VICTORY, HISTORY_CAP, MetaState,

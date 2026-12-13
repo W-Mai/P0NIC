@@ -249,8 +249,8 @@ impl Sim {
             .seed
             .wrapping_add(u64::from(self.tainted_glitch_epoch).wrapping_mul(31))
             .wrapping_add((slot as u64).wrapping_mul(17));
-        let a = pool[(h as usize) % pool.len()];
-        let b = pool[((h >> 3) as usize + 1) % pool.len()];
+        let a = pool[(h % pool.len() as u64) as usize];
+        let b = pool[(((h >> 3) + 1) % pool.len() as u64) as usize];
         a.union(b)
     }
 

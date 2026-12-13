@@ -613,6 +613,7 @@ fn shop_and_daily_resume_without_rerolling_or_restarting() {
         game.quick_deploy();
         assert!(!game.paused());
         assert_eq!(game.hud().phase, Phase::Shop);
+        assert_eq!(game.selected_mode(), RunMode::Classic);
         game.read(|g| {
             assert_eq!(g.sim.offers[2].price, 15);
             assert!(g.sim.offers[2].locked);
@@ -630,6 +631,7 @@ fn shop_and_daily_resume_without_rerolling_or_restarting() {
     game.quick_deploy();
     game.read(|g| {
         assert!(g.sim.daily_run);
+        assert_eq!(g.hud.character, g.sim.config.character);
         assert_eq!(g.sim.mode, RunMode::Tower);
         assert_eq!(g.sim.config.seed, seed);
         assert_eq!(g.sim.kills, 21);

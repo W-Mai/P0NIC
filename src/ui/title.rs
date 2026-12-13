@@ -48,6 +48,13 @@ use crate::view::menu::{menu_stage, slot_banter, stage_bubble};
 
 fn saved_stage(run: crate::save::run::Preview, lang: Lang) -> String {
     let n = run.reached;
+    if run.daily {
+        return format!(
+            "{} {}",
+            i18n::DAILY_HUD_BADGE.get(),
+            tower_floor_badge(n as u8)
+        );
+    }
     match (run.mode, lang) {
         (RunMode::Tower, _) => tower_floor_badge(n as u8).to_owned(),
         (_, Lang::Zh) => format!("第 {n} 波"),
