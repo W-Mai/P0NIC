@@ -1223,40 +1223,25 @@ impl Game {
             let mut regular_cues = [None; CUE_SLOTS];
             let mut regular_n = 0usize;
             if self.sim.phase == Phase::Arena {
-                let turn = self.input.turn_input_fixed();
+                // Touch controls have no manual-aim toggle. A resumed keyboard
+                // or controller run must never leave them locked to a stale point.
+                if self.input_mode == InputMode::Touch {
+                    self.sim.active.aim_mode = AimMode::Auto;
+                }
+                let manual = self.sim.active.aim_mode == AimMode::Manual;
+                let turn = self.input.camera_turn(manual);
                 if !turn.is_zero() {
                     self.fx.rig.turn(turn * Fixed::from_int(TURN_RATE) * dt);
                 }
                 self.input.consume_touch_turn();
 
                 let move_input = match self.autoplay {
-                    Autoplay::Off => self.input.move_input(),
+                    Autoplay::Off => self.player_move(),
+                    // The bot already steers in world coordinates.
                     Autoplay::Move | Autoplay::All => crate::sim::bot_move(&self.sim),
                 };
-                // Third person steers relative to the camera heading, as a 3D
-                // game would; the top-down view keeps its screen axes.
-                let move_input = if self.fx.rig.third_person {
-                    Self::camera_relative(move_input, self.fx.rig.yaw())
-                } else {
-                    move_input
-                };
-                // Manual aim: prefer gamepad right-stick twin-stick vector when active,
-                // otherwise map pointer vector around screen centre onto arena world space.
-                if self.sim.active.aim_mode == AimMode::Manual {
-                    let [ax, ay] = self.input.analog_aim;
-                    if !ax.is_zero() || !ay.is_zero() {
-                        let aim_x = self.sim.player.x + ax * Fixed::from_int(220);
-                        let aim_y = self.sim.player.y + ay * Fixed::from_int(220);
-                        self.sim.set_manual_aim(aim_x, aim_y);
-                    } else if self.input.pointer_present {
-                        let vw = self.input.viewport[0].max(Fixed::from_int(320));
-                        let vh = self.input.viewport[1].max(Fixed::from_int(180));
-                        let dx = self.input.pointer[0] - vw * Fixed::HALF;
-                        let dy = vh * Fixed::HALF - self.input.pointer[1];
-                        let aim_x = self.sim.player.x + dx * Fixed::from_ratio(3, 2);
-                        let aim_y = self.sim.player.y + dy * Fixed::from_ratio(3, 2);
-                        self.sim.set_manual_aim(aim_x, aim_y);
-                    }
+                if manual {
+                    self.update_manual_aim();
                 }
                 self.sync_camera();
                 let step_dt = dt * self.time_scale();
@@ -1436,8 +1421,10 @@ impl Game {
             }
             // Left alone, the camera turns toward wherever the fight is.
             if !self.has_camera_cine() {
-                let threat = self.threat();
-                self.fx.rig.drift(elapsed_ms, threat);
+                if self.sim.active.aim_mode == AimMode::Auto {
+                    let threat = self.threat();
+                    self.fx.rig.drift(elapsed_ms, threat);
+                }
             } else if let Some([bx, by]) = self.cine_focus() {
                 let [px, py] = self.player_pos();
                 // Camera heading 0 deg looks along +z (+y in sim), 90 deg along +x.
@@ -1561,6 +1548,40 @@ impl Game {
             self.sim.cam_shift_slow = Fixed::from_ratio(35, 100);
         }
         self.cues.push(crate::audio::UI_MOVE);
+    }
+
+    fn player_move(&self) -> crate::sim::MoveInput {
+        let input = self.input.move_input();
+        if self.fx.rig.third_person {
+            Self::camera_relative(input, self.fx.rig.yaw())
+        } else {
+            input
+        }
+    }
+
+    fn update_manual_aim(&mut self) {
+        use crate::view::arena::camera;
+        let player = [self.sim.player.x, self.sim.player.y];
+        let (bw, bh) = self.sim.world_bounds();
+        let [x, y] = self.input.analog_aim;
+        let target = if !x.is_zero() || !y.is_zero() {
+            let dir = Self::camera_relative(crate::sim::MoveInput { x, y }, self.fx.rig.yaw());
+            let ray = [dir.x, dir.y].map(|v| f64::from(v.to_f32()) * 220.0);
+            Some(camera::clip_aim(player, ray, [bw, bh]))
+        } else if self.input.pointer_present && self.input_mode == InputMode::Keyboard {
+            camera::pointer_aim(
+                self.fx.camera(),
+                self.fx.view_rect,
+                self.input.pointer,
+                player,
+                [bw, bh],
+            )
+        } else {
+            None
+        };
+        if let Some([x, y]) = target {
+            self.sim.set_manual_aim(x, y);
+        }
     }
 
     /// Rotate a screen-relative move (right, forward) into world axes for a
@@ -3501,13 +3522,7 @@ impl Game {
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
             return;
         }
-        let raw = self.input.move_input();
-        let dir = if self.fx.rig.third_person {
-            Self::camera_relative(raw, self.fx.rig.yaw())
-        } else {
-            raw
-        };
-        if self.sim.trigger_dash(dir) {
+        if self.sim.trigger_dash(self.player_move()) {
             self.cues.push(crate::audio::UI_MOVE);
             self.refresh();
         }

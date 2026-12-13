@@ -56,11 +56,7 @@ pub struct GamepadSnapshot {
 
 impl GamepadSnapshot {
     pub fn any_input(&self) -> bool {
-        self.buttons != 0
-            || self.lx.abs() > STICK_DEADZONE
-            || self.ly.abs() > STICK_DEADZONE
-            || self.rx.abs() > STICK_DEADZONE
-            || self.ry.abs() > STICK_DEADZONE
+        self.buttons != 0 || stick_active(self.lx, self.ly) || stick_active(self.rx, self.ry)
     }
 }
 
@@ -72,6 +68,11 @@ pub struct GamepadDriver {
     nav_held: Option<NavDir>,
     nav_next_ms: u64,
     had_analog: bool,
+}
+
+fn stick_active(x: f32, y: f32) -> bool {
+    let length_sq = x * x + y * y;
+    length_sq.is_finite() && length_sq > STICK_DEADZONE * STICK_DEADZONE
 }
 
 /// Rescale a 2D stick with radial deadzone into `[-1, 1]` Fixed values.
@@ -285,8 +286,9 @@ impl GamepadDriver {
             self.nav_held = None;
         }
 
+        // A vertical aim has no turn component but must be cleared at disconnect.
         self.had_analog =
-            !move_axis[0].is_zero() || !move_axis[1].is_zero() || !turn_axis.is_zero();
+            move_axis != [Fixed::ZERO; 2] || (in_combat && stick_active(snap.rx, snap.ry));
         (move_axis, turn_axis, active, actions)
     }
 }
@@ -307,7 +309,7 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
     DRIVER.with(|cell| {
         let mut driver = cell.borrow_mut();
         let (move_axis, turn_axis, active, actions) = driver.apply(snap, now_ms, in_combat);
-        if active {
+        if active && snap.connected {
             game.set_input_mode(InputMode::Gamepad);
         }
         if snap.connected {
@@ -665,6 +667,25 @@ mod tests {
         let [x, y] = radial_stick(0.0, -1.0);
         assert_eq!(x, Fixed::ZERO);
         assert!(y > Fixed::from_f32(0.95), "stick up maps to +y in sim");
+    }
+
+    #[test]
+    fn vertical_and_diagonal_aim_are_active_and_clear_once_on_disconnect() {
+        let mut driver = GamepadDriver::default();
+        for (rx, ry) in [(0.0, -1.0), (0.18, 0.18)] {
+            let stick = GamepadSnapshot {
+                connected: true,
+                rx,
+                ry,
+                ..Default::default()
+            };
+            let (_, turn, active, _) = driver.apply(stick, 0, true);
+            assert!(active);
+            assert!(turn.is_zero());
+            assert_ne!(radial_stick(rx, ry), [Fixed::ZERO; 2]);
+            assert!(driver.apply(GamepadSnapshot::default(), 16, true).2);
+            assert!(!driver.apply(GamepadSnapshot::default(), 32, true).2);
+        }
     }
 
     #[test]

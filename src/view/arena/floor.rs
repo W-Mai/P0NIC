@@ -2208,25 +2208,7 @@ fn normalize(poly: &mut Poly) {
 /// A world segment cut at the near plane, projected and cut to the view, so the
 /// stroker never sees a span outside the frame.
 fn world_segment(f: Frame, a: [Fixed; 3], b: [Fixed; 3]) -> Option<(Point, Point)> {
-    let (mut ca, mut cb) = (to_camera(f.cam, a), to_camera(f.cam, b));
-    if ca[2] < f.near || cb[2] < f.near {
-        if ca[2] < f.near && cb[2] < f.near {
-            return None;
-        }
-        let t = (f.near - ca[2]) / (cb[2] - ca[2]);
-        let cut = [
-            ca[0] + (cb[0] - ca[0]) * t,
-            ca[1] + (cb[1] - ca[1]) * t,
-            f.near,
-        ];
-        if ca[2] < f.near {
-            ca = cut;
-        } else {
-            cb = cut;
-        }
-    }
-    let (pa, _) = project_camera_space(f.cam, f.view, ca[0], ca[1], ca[2])?;
-    let (pb, _) = project_camera_space(f.cam, f.view, cb[0], cb[1], cb[2])?;
+    let (pa, pb) = super::camera::project_segment(f.cam, f.view, a, b)?;
     clip_segment(f.view, pa, pb)
 }
 

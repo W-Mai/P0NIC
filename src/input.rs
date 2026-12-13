@@ -211,8 +211,19 @@ impl InputState {
     /// Smooth camera turn in `[-1, 1]` combining keyboard, gamepad right stick
     /// and touch swipe.
     pub fn turn_input_fixed(&self) -> Fixed {
+        self.camera_turn(false)
+    }
+
+    /// In manual aim the right stick belongs to the reticle. Keyboard
+    /// turns and touch swipes still control the camera.
+    pub(crate) fn camera_turn(&self, manual: bool) -> Fixed {
         let key = Fixed::from_int(i32::from(self.turn_input()));
-        (key + self.analog_turn + self.stick.look_turn).clamp(-Fixed::ONE, Fixed::ONE)
+        let stick = if manual {
+            Fixed::ZERO
+        } else {
+            self.analog_turn
+        };
+        (key + stick + self.stick.look_turn).clamp(-Fixed::ONE, Fixed::ONE)
     }
 
     /// Decay single-frame touch swipe turn after the camera consumes it.

@@ -497,6 +497,99 @@ pub fn project(camera: Camera, viewport: Rect, world: [Fixed; 3]) -> Option<Poin
     project_camera_space(camera, viewport, right, up, depth).map(|(point, _)| point)
 }
 
+/// Project a world segment, cutting through the near plane before dividing.
+/// Both floor edges and aim lines can end behind the third-person camera.
+pub(super) fn project_segment(
+    cam: Camera,
+    view: Rect,
+    a: [Fixed; 3],
+    b: [Fixed; 3],
+) -> Option<(Point, Point)> {
+    let near = near_depth(cam);
+    let (mut ca, mut cb) = (to_camera(cam, a), to_camera(cam, b));
+    if ca[2] < near || cb[2] < near {
+        if ca[2] < near && cb[2] < near {
+            return None;
+        }
+        let t = (near - ca[2]) / (cb[2] - ca[2]);
+        let cut = [
+            ca[0] + (cb[0] - ca[0]) * t,
+            ca[1] + (cb[1] - ca[1]) * t,
+            near,
+        ];
+        if ca[2] < near {
+            ca = cut;
+        } else {
+            cb = cut;
+        }
+    }
+    let (pa, _) = project_camera_space(cam, view, ca[0], ca[1], ca[2])?;
+    let (pb, _) = project_camera_space(cam, view, cb[0], cb[1], cb[2])?;
+    Some((pa, pb))
+}
+
+/// Height of the combat reticle above the floor, shared by picking and display.
+pub(crate) const AIM_HEIGHT: Fixed = Fixed::from_int(8);
+
+/// Intersect a pointer ray with the reticle plane. Use the full rendered
+/// viewport, not the inset HUD or the centre of the player. As in the floor
+/// renderer, keep the division wide near the horizon.
+pub(crate) fn pointer_aim(
+    cam: Camera,
+    view: Rect,
+    pointer: [Fixed; 2],
+    player: [Fixed; 2],
+    bounds: [Fixed; 2],
+) -> Option<[Fixed; 2]> {
+    if !view.w.is_positive() || !view.h.is_positive() {
+        return None;
+    }
+    let (origin, sx, sy, pixels) = placement(view);
+    if pixels.contains(&0) || !sx.is_positive() || !sy.is_positive() || !cam.scale.is_positive() {
+        return None;
+    }
+    let wide = |v: Fixed| f64::from(v.to_f32());
+    let p = projection(cam, pixels);
+    let u = (wide(pointer[0]) - wide(origin.x)) / wide(sx) - wide(p.center[0]);
+    let v = wide(p.center[1]) - (wide(pointer[1]) - wide(origin.y)) / wide(sy);
+    let (s, c) = (wide(Fixed::sin_deg(cam.yaw)), wide(Fixed::cos_deg(cam.yaw)));
+    let (sp, cp) = (
+        wide(Fixed::sin_deg(cam.pitch)),
+        wide(Fixed::cos_deg(cam.pitch)),
+    );
+    let scale = wide(cam.scale);
+    let perspective = f64::from(p.perspective.to_f32());
+    let height = wide(cam.center[1] - AIM_HEIGHT);
+    // Invert to_camera and the perspective divide. At or above the
+    // horizon the ray keeps its bearing and ends at the world boundary.
+    let divisor = (scale * sp - v * cp * perspective).max(1e-8);
+    let forward = (v * (1.0 + height * sp * perspective) + scale * height * cp) / divisor;
+    let right = u * (1.0 + (forward * cp + height * sp) * perspective) / scale;
+    // Fixed-point sine and cosine are not quite an orthonormal basis.
+    let norm = c * c + s * s;
+    let target = [
+        wide(cam.center[0]) + (right * c + forward * s) / norm,
+        wide(cam.center[2]) + (forward * c - right * s) / norm,
+    ];
+    let ray = [target[0] - wide(player[0]), target[1] - wide(player[1])];
+    Some(clip_aim(player, ray, bounds))
+}
+
+/// Clip the entire ray. Independently clamping each coordinate would bend
+/// diagonal aim towards the corner when the hero is near a wall.
+pub(crate) fn clip_aim(player: [Fixed; 2], ray: [f64; 2], bounds: [Fixed; 2]) -> [Fixed; 2] {
+    let start = player.map(|p| f64::from(p.to_f32()));
+    let mut reach = 1.0_f64;
+    for axis in 0..2 {
+        if ray[axis] > 0.0 {
+            reach = reach.min((f64::from(bounds[axis].to_f32()) - start[axis]) / ray[axis]);
+        } else if ray[axis] < 0.0 {
+            reach = reach.min(-start[axis] / ray[axis]);
+        }
+    }
+    core::array::from_fn(|i| Fixed::from_f32((start[i] + ray[i] * reach.max(0.0)) as f32))
+}
+
 /// True while the camera is the plain top-down pose, where world axes map to
 /// screen axes and a floor cell projects to an axis-aligned rectangle.
 pub fn is_flat(camera: Camera) -> bool {
@@ -577,6 +670,31 @@ pub fn clamp_center(center: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picking_preserves_diagonal_bearing_at_a_wall_and_handles_the_horizon() {
+        let f = Fixed::from_int;
+        assert_eq!(
+            clip_aim([f(95), f(25)], [40.0, 80.0], [f(100); 2]),
+            [f(100), f(35)]
+        );
+        let mut rig = CameraRig::new();
+        rig.restore(true, Fixed::ZERO);
+        let center = [f(800), f(450)];
+        let bounds = [f(1600), f(900)];
+        let cam = rig_camera([center[0], Fixed::ZERO, center[1]], &rig);
+        assert_eq!(pointer_aim(cam, Rect::ZERO, center, center, bounds), None);
+        let view = Rect::new(f(0), f(0), f(1280), f(720));
+        let sky = pointer_aim(cam, view, [f(640), f(0)], center, bounds).unwrap();
+        assert_eq!(sky, [bounds[0], center[1]]);
+        let pos = [center[0], AIM_HEIGHT, center[1]];
+        let behind = [f(400), AIM_HEIGHT, center[1]];
+        assert!(project(cam, view, behind).is_none());
+        let (start, end) =
+            project_segment(cam, view, pos, behind).expect("visible portion of the sightline");
+        assert_eq!(start.x, end.x);
+        assert!(start.y < view.h && end.y > view.h);
+    }
 
     #[test]
     fn touch_has_a_smaller_quiet_zone_and_limits_diagonal_dash_lag() {

@@ -28,7 +28,7 @@ fn snap2_extent(v: Fixed, min_px: i32) -> i32 {
 /// Liang-Barsky 2D segment clip against `[min_x, max_x] × [min_y, max_y]`.
 /// Returns clipped `(x0, y0, x1, y1)` or `None` if completely outside.
 #[inline]
-fn clip_segment(
+pub(super) fn clip_segment(
     mut x0: f32,
     mut y0: f32,
     mut x1: f32,

@@ -475,3 +475,190 @@ fn g_at_a_cleared_elevator_pans_and_replays_the_floor_title() {
         assert!(g.clock_ms - g.phase_ms >= 500);
     });
 }
+
+#[test]
+fn manual_cursor_aims_at_the_projected_world_point_in_both_views() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.toggle_aim();
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        for (i, (w, h)) in [(1280, 720), (711, 363), (390, 758)]
+            .into_iter()
+            .enumerate()
+        {
+            let view = Rect::new(
+                Fixed::from_int(7),
+                Fixed::from_int(12),
+                Fixed::from_int(w),
+                Fixed::from_int(h),
+            );
+            g.fx.view_rect = view;
+            g.input.viewport = [view.w + view.x * 2, view.h + view.y * 2];
+            if i == 1 {
+                g.fx.rig.toggle(Fixed::ZERO);
+            }
+            if i == 2 {
+                g.fx.rig.turn(Fixed::from_int(38));
+            }
+            settle(&mut g.fx.rig);
+            // Aiming should survive an off-centre camera and a rotated phone.
+            g.fx.follow(
+                [px + Fixed::from_int(15), Fixed::ZERO, py],
+                [Fixed::ZERO; 2],
+                [Fixed::from_int(1600), Fixed::from_int(900)],
+                33,
+            );
+            let cam = g.fx.camera();
+            let wanted = [
+                px + Fixed::from_int(48),
+                Fixed::from_int(8),
+                py - Fixed::from_int(24),
+            ];
+            let cursor = project(cam, view, wanted).unwrap();
+            g.input.set_pointer(cursor.x, cursor.y, true);
+            g.tick(16 * (i as u64 + 1));
+            let aim = [
+                g.sim.active.manual_aim_x,
+                wanted[1],
+                g.sim.active.manual_aim_y,
+            ];
+            let drawn = project(cam, view, aim).unwrap();
+            assert!(
+                (drawn.x - cursor.x).abs() < Fixed::from_int(2)
+                    && (drawn.y - cursor.y).abs() < Fixed::from_int(2),
+                "view {i}: cursor {cursor:?}, crosshair {drawn:?}, wanted {wanted:?}, aim {aim:?}"
+            );
+        }
+    });
+}
+
+#[test]
+fn manual_right_stick_follows_camera_without_turning_it_or_snapping_to_the_mouse() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.fx.rig.toggle(Fixed::ZERO);
+        settle(&mut g.fx.rig);
+        g.set_input_mode(p0nic::input::InputMode::Gamepad);
+        g.input
+            .set_pointer(Fixed::from_int(21), Fixed::from_int(31), true);
+        g.toggle_aim();
+        let (px, py) = (g.sim.player.x, g.sim.player.y);
+        let yaw = g.fx.rig.heading();
+        assert_eq!(yaw, Fixed::from_int(90));
+        g.input.set_analog_aim(Fixed::ONE, Fixed::ZERO);
+        g.input.set_analog_turn(Fixed::ONE);
+        g.tick(16);
+        assert_eq!(g.fx.rig.heading(), yaw);
+        let locked = (g.sim.active.manual_aim_x, g.sim.active.manual_aim_y);
+        assert!((locked.0 - px).abs() < Fixed::ONE && locked.1 < py);
+        g.input.set_analog_aim(Fixed::ZERO, Fixed::ZERO);
+        g.input.set_analog_turn(Fixed::ZERO);
+        g.tick(32);
+        assert_eq!(
+            (g.sim.active.manual_aim_x, g.sim.active.manual_aim_y),
+            locked
+        );
+        g.toggle_aim();
+        g.input.set_analog_turn(Fixed::ONE);
+        g.tick(48);
+        assert!(g.fx.rig.heading() > yaw);
+    });
+}
+
+#[test]
+fn real_pointer_motion_reclaims_aim_on_that_frame_and_touch_resumes_auto() {
+    use mirui::input::event::{
+        input::PointerKind,
+        sim::{SimCommand, SimulatedInput, sim_input_system},
+    };
+    use mirui::surface::InputEvent;
+    use p0nic::{input::InputMode, sim::AimMode};
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+    });
+    for _ in 0..4 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    game.set_input_mode(InputMode::Gamepad);
+    game.toggle_aim();
+    let x = Fixed::from_int(737);
+    let y = Fixed::from_int(325);
+    let event = InputEvent::PointerMove {
+        kind: PointerKind::Mouse,
+        id: 0,
+        x,
+        y,
+    };
+    app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+    mock::advance_ms(16);
+    app.tick();
+    game.read(|g| {
+        assert_eq!(g.input_mode, InputMode::Keyboard);
+        let ac = &g.sim.active;
+        let marker = project(
+            g.fx.camera(),
+            g.fx.view_rect,
+            [ac.manual_aim_x, Fixed::from_int(8), ac.manual_aim_y],
+        )
+        .unwrap();
+        assert!(
+            (marker.x - x).abs() < Fixed::from_int(2) && (marker.y - y).abs() < Fixed::from_int(2),
+            "{marker:?}"
+        );
+    });
+    game.set_input_mode(InputMode::Gamepad);
+    mock::advance_ms(16);
+    app.tick();
+    assert_eq!(game.input_mode(), InputMode::Gamepad);
+    game.set_input_mode(InputMode::Touch);
+    mock::advance_ms(16);
+    app.tick();
+    game.read(|g| assert_eq!(g.sim.active.aim_mode, AimMode::Auto));
+}
+
+#[test]
+fn third_person_autoplay_steers_away_from_the_wall_in_world_coordinates() {
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_autoplay(Autoplay::Move);
+        g.fx.rig.toggle(Fixed::ZERO);
+        settle(&mut g.fx.rig);
+        let x = Fixed::from_int(50);
+        g.sim.player.x = x;
+        let desired = p0nic::sim::bot_move(&g.sim);
+        assert!(desired.x > desired.y.abs());
+        let y = g.sim.player.y;
+        g.tick(32);
+        assert!(
+            g.sim.player.x - x > (g.sim.player.y - y).abs(),
+            "the bot should move right"
+        );
+    });
+}

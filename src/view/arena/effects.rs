@@ -114,6 +114,73 @@ pub fn paint_readouts(
         let font = fonts.resolve(FontToken::Default.cache_key());
         numbers(&mut p, cam, view, game, &font);
     }
+    if game.sim.active.aim_mode == crate::sim::AimMode::Manual
+        && game.sim.phase == crate::sim::Phase::Arena
+        && game.sim.player.alive
+    {
+        manual_sight(&mut p, cam, view, &game.sim);
+    }
+}
+
+/// Keep the crosshair in the high-resolution overlay. Only the indicator
+/// stops at the edge of the safe area, never the underlying world-space ray.
+fn manual_sight(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    let pos = [sim.player.x, super::camera::AIM_HEIGHT, sim.player.y];
+    let target = [
+        sim.active.manual_aim_x,
+        super::camera::AIM_HEIGHT,
+        sim.active.manual_aim_y,
+    ];
+    let Some((pc, aim)) = super::camera::project_segment(cam, view, pos, target) else {
+        return;
+    };
+    let area = crate::ui::safe_area::current();
+    let bounds = [
+        view.x.to_f32() + area.left as f32 + 18.0,
+        view.y.to_f32() + area.top as f32 + 18.0,
+        (view.x + view.w).to_f32() - area.right as f32 - 18.0,
+        (view.y + view.h).to_f32() - area.bottom as f32 - 18.0,
+    ];
+    let Some((_, _, x, y)) = super::paint::clip_segment(
+        pc.x.to_f32(),
+        pc.y.to_f32(),
+        aim.x.to_f32(),
+        aim.y.to_f32(),
+        bounds,
+    ) else {
+        return;
+    };
+    let ac = Point::new(Fixed::from_f32(x), Fixed::from_f32(y));
+    p.line(pc, ac, Color::rgba(92, 236, 255, 58), Fixed::ONE);
+    let r = Fixed::from_int(11);
+    let tick = Fixed::from_int(5);
+    let col = Color::rgba(88, 244, 255, 235);
+    p.soft_ring(ac, r, col, Fixed::from_int(2));
+    p.line(
+        Point::new(ac.x - r - tick, ac.y),
+        Point::new(ac.x - r + Fixed::from_int(2), ac.y),
+        col,
+        Fixed::from_int(2),
+    );
+    p.line(
+        Point::new(ac.x + r - Fixed::from_int(2), ac.y),
+        Point::new(ac.x + r + tick, ac.y),
+        col,
+        Fixed::from_int(2),
+    );
+    p.line(
+        Point::new(ac.x, ac.y - r - tick),
+        Point::new(ac.x, ac.y - r + Fixed::from_int(2)),
+        col,
+        Fixed::from_int(2),
+    );
+    p.line(
+        Point::new(ac.x, ac.y + r - Fixed::from_int(2)),
+        Point::new(ac.x, ac.y + r + tick),
+        col,
+        Fixed::from_int(2),
+    );
+    p.disc(ac, Fixed::from_int(2), Color::rgba(255, 232, 118, 250));
 }
 
 /// Widget-pixel radius of a world radius at a stage point: the scale at that
@@ -2683,61 +2750,11 @@ fn synergy_airborne_fx(
         }
     }
 
-    // 8. Manual Aim tactical crosshair & faint sightline (2D & 3D).
-    if sim.active.aim_mode == crate::sim::AimMode::Manual
+    if third_person
+        && sim.active.aim_mode == crate::sim::AimMode::Auto
         && sim.phase == crate::sim::Phase::Arena
         && sim.player.alive
     {
-        let aim_pt = [
-            fixed(sim.active.manual_aim_x),
-            Fixed::from_int(8),
-            fixed(sim.active.manual_aim_y),
-        ];
-        if let Some(ac) = project(cam, view, aim_pt)
-            && on_screen(view, ac)
-        {
-            if let Some(pc) = project(
-                cam,
-                view,
-                [
-                    fixed(sim.player.x),
-                    Fixed::from_int(10),
-                    fixed(sim.player.y),
-                ],
-            ) {
-                p.line(pc, ac, Color::rgba(92, 236, 255, 58), Fixed::ONE);
-            }
-            let r = Fixed::from_int(11);
-            let tick = Fixed::from_int(5);
-            let col = Color::rgba(88, 244, 255, 235);
-            p.soft_ring(ac, r, col, Fixed::from_int(2));
-            p.line(
-                Point::new(ac.x - r - tick, ac.y),
-                Point::new(ac.x - r + Fixed::from_int(2), ac.y),
-                col,
-                Fixed::from_int(2),
-            );
-            p.line(
-                Point::new(ac.x + r - Fixed::from_int(2), ac.y),
-                Point::new(ac.x + r + tick, ac.y),
-                col,
-                Fixed::from_int(2),
-            );
-            p.line(
-                Point::new(ac.x, ac.y - r - tick),
-                Point::new(ac.x, ac.y - r + Fixed::from_int(2)),
-                col,
-                Fixed::from_int(2),
-            );
-            p.line(
-                Point::new(ac.x, ac.y + r - Fixed::from_int(2)),
-                Point::new(ac.x, ac.y + r + tick),
-                col,
-                Fixed::from_int(2),
-            );
-            p.disc(ac, Fixed::from_int(2), Color::rgba(255, 232, 118, 250));
-        }
-    } else if third_person && sim.phase == crate::sim::Phase::Arena && sim.player.alive {
         // Subtle 3D over-the-shoulder center aim bracket (brightens when a Boss is live).
         let cx = view.x + view.w * Fixed::HALF;
         let cy = view.y + view.h * Fixed::from_ratio(44, 100);

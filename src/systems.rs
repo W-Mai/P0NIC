@@ -8,10 +8,11 @@ use mirui::app::RenderViewport;
 use mirui::audio::AudioHandle;
 use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
-use mirui::input::event::PointerCursor;
+use mirui::input::event::{PointerCursor, input::PointerKind};
 use mirui::prelude::*;
 use mirui::ui::{ComputedRect, Hidden};
 
+use crate::input::InputMode;
 use crate::model::{CUE_SLOTS, Game};
 use crate::ui::touch_hud::CombatButton;
 
@@ -34,7 +35,7 @@ pub fn step_game(
         // Use the actual last frame, including rotation, cutouts and any
         // missing action slots. Never approximate the arc by a dead corner.
         state.input.touch_buttons.fill(Rect::ZERO);
-        if state.input_mode == crate::input::InputMode::Touch {
+        if state.input_mode == InputMode::Touch {
             let mut slots = state.input.touch_buttons.iter_mut();
             for (_, rect, hidden) in buttons {
                 if hidden.is_none()
@@ -66,5 +67,16 @@ pub fn track_pointer(game: model!(Game), cursor: res!(optional PointerCursor)) {
     let Some(cursor) = cursor else {
         return;
     };
-    game.update(|state| state.input.set_pointer(cursor.x, cursor.y, cursor.present));
+    game.update(|state| {
+        // A resting cursor must not steal aim when the right stick centres.
+        // An actual mouse/pen move can take over on the same input frame.
+        if state.input_mode == InputMode::Gamepad
+            && cursor.present
+            && matches!(cursor.kind, PointerKind::Mouse | PointerKind::Pen)
+            && (!state.input.pointer_present || state.input.pointer != [cursor.x, cursor.y])
+        {
+            state.set_input_mode(InputMode::Keyboard);
+        }
+        state.input.set_pointer(cursor.x, cursor.y, cursor.present);
+    });
 }
