@@ -1528,6 +1528,32 @@ fn hidden_endgame_floors_5f_nasdaq_and_404_void_boss_shapeshift() {
 }
 
 #[test]
+fn capped_intern_purchases_never_pay_down_other_debt() {
+    let mut sim = Sim::new_with_options(cfg(WeaponId::Missile), RunMode::Classic, true);
+    assert_eq!(sim.add_tech_debt(75, true), 75);
+    assert_eq!(sim.add_tech_debt(20, false), 20);
+    let offer = OfferKind::Weapon(WeaponId::Missile, 1);
+    assert!(sim.spawn_pedestal(offer, sim.player.x, sim.player.y, 20, 0, false, false));
+    assert_eq!(sim.preview_tech_debt(10, true), 0);
+    assert!(sim.interact_nearest_pedestal(true));
+    assert_eq!(sim.debt.pct, 95);
+
+    sim.grant_item(ItemId::BuckPass, 1);
+    assert_eq!(sim.add_tech_debt(20, true), 0);
+    assert!(!sim.debt.buck_pass_used);
+    assert_eq!(sim.preview_tech_debt(35, false), 0);
+    assert!(!sim.debt.buck_pass_used);
+    assert_eq!(sim.add_tech_debt(35, false), 0);
+    assert!(sim.debt.buck_pass_used);
+    assert_eq!(sim.preview_tech_debt(35, false), 5);
+    assert_eq!(sim.add_tech_debt(35, false), 5);
+    assert_eq!(sim.debt.pct, 100);
+    assert!(sim.debt.collector_active);
+    assert_eq!(sim.add_tech_debt(25, true), 0);
+    assert_eq!(sim.debt.pct, 100);
+}
+
+#[test]
 fn five_tainted_heroes_rewrite_rules_and_dark_closet_unlocks_meta() {
     use super::props::PropKind;
     use super::tainted::{TAINTED_ARCHITECT_ITEM_CAP, TaintedKind};

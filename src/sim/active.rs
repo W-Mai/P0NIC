@@ -632,17 +632,12 @@ impl Sim {
         true
     }
 
-    /// Preview the exact Tech Debt delta that `add_tech_debt` will apply right
-    /// now (incorporating Capital Reaper -25%, PiePromise -20%, BuckPass/BlameShield
-    /// one-time pass, and Zero-Margin Intern 89% purchase cap). Zero side effects.
-    pub fn preview_tech_debt(&self, raw_delta: u8, for_purchase: bool) -> u8 {
+    /// Net increase and whether this charge spends the once-per-wave pass.
+    /// A purchase cap only limits *new* debt. Hotfixes and robberies may
+    /// already have pushed a Zero-Margin Intern above 89%.
+    fn debt_charge(&self, raw_delta: u8, for_purchase: bool) -> (u8, bool) {
         if raw_delta == 0 {
-            return 0;
-        }
-        if !self.debt.buck_pass_used
-            && (self.has_effect(ItemEffect::BuckPass) || self.has_effect(ItemEffect::BlameShield))
-        {
-            return 0;
+            return (0, false);
         }
         let mut delta = i32::from(raw_delta);
         if self.has_transformation(TransformTag::CapitalDebt) {
@@ -653,57 +648,45 @@ impl Sim {
         }
         let applied = delta.clamp(1, 100) as u8;
         let prev = self.debt.pct;
-        let cap = if for_purchase
+        let cap: u8 = if for_purchase
             && self.tainted_kind() == Some(super::tainted::TaintedKind::ZeroMarginIntern)
         {
             89
         } else {
             100
         };
-        prev.saturating_add(applied).min(cap).saturating_sub(prev)
+        let increase = applied.min(cap.saturating_sub(prev));
+        if increase > 0
+            && !self.debt.buck_pass_used
+            && (self.has_effect(ItemEffect::BuckPass) || self.has_effect(ItemEffect::BlameShield))
+        {
+            (0, true)
+        } else {
+            (increase, false)
+        }
     }
 
-    /// Add Tech Debt with mitigation from Capital Reaper (-25%), PiePromise (-20% on purchases),
-    /// and once-per-wave BuckPass / BlameShield pass.
+    /// Preview the exact increase without consuming a debt pass.
+    pub fn preview_tech_debt(&self, raw_delta: u8, for_purchase: bool) -> u8 {
+        self.debt_charge(raw_delta, for_purchase).0
+    }
+
+    /// Apply the same mitigations and limits as the shop and pedestal preview.
     pub fn add_tech_debt(&mut self, raw_delta: u8, for_purchase: bool) -> u8 {
-        if raw_delta == 0 {
+        let (actual, spend_pass) = self.debt_charge(raw_delta, for_purchase);
+        self.debt.buck_pass_used |= spend_pass;
+        if actual == 0 {
             return 0;
         }
-        // BuckPass / BlameShield once-per-wave debt pass!
-        if !self.debt.buck_pass_used
-            && (self.has_effect(ItemEffect::BuckPass) || self.has_effect(ItemEffect::BlameShield))
-        {
-            self.debt.buck_pass_used = true;
-            return 0;
-        }
-        let mut delta = i32::from(raw_delta);
-        if self.has_transformation(TransformTag::CapitalDebt) {
-            delta = (delta * 75 + 50) / 100;
-        }
-        if for_purchase && self.has_effect(ItemEffect::FreeReroll) {
-            delta = (delta * 80 + 50) / 100;
-        }
-        let applied = delta.clamp(1, 100) as u8;
-        let prev = self.debt.pct;
-        let cap = if for_purchase
-            && self.tainted_kind() == Some(super::tainted::TaintedKind::ZeroMarginIntern)
-        {
-            89
-        } else {
-            100
-        };
-        self.debt.pct = prev.saturating_add(applied).min(cap);
-        let actual = self.debt.pct.saturating_sub(prev);
-        if actual > 0 && self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker) {
+        self.debt.pct += actual;
+        if self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker) {
             self.recompute_stats();
         }
-        if actual > 0 {
-            self.emit(SimEvent::TechDebtChanged {
-                pct: self.debt.pct,
-                delta: i16::from(actual),
-            });
-        }
-        if prev < 100 && self.debt.pct == 100 {
+        self.emit(SimEvent::TechDebtChanged {
+            pct: self.debt.pct,
+            delta: i16::from(actual),
+        });
+        if self.debt.pct == 100 {
             self.debt.collector_active = true;
             self.emit(SimEvent::TechDebtOverflow);
         }
