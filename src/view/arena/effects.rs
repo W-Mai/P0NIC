@@ -15,11 +15,6 @@ use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models;
 
-#[component]
-pub struct ArenaEffects {
-    pub game: model!(Game),
-}
-
 /// Ground-plane effects painted at the end of [`ArenaGround`] strictly BELOW
 /// the 3D `StackViewport` so floor pads, boss zones, pickups (XP gems, heals,
 /// crates), death stains, spawn rings, melee sweeps, and explosion blasts never
@@ -51,16 +46,10 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     }
 }
 
-#[view(component = ArenaEffects, invalidation = Visual)]
-pub fn paint_effects(game: model!(component.game, watch(revision)), paint: paint!()) {
-    let view = paint.rect();
-    let cam = game.fx.camera();
-    let mut p = ArenaPainter::new(paint);
-    p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
-
-    hazards_airborne(&mut p, cam, view, &game.sim, game.clock_ms);
+pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+    hazards_airborne(p, cam, view, &game.sim, game.clock_ms);
     world_props_airborne_fx(
-        &mut p,
+        p,
         cam,
         view,
         &game.sim,
@@ -68,7 +57,7 @@ pub fn paint_effects(game: model!(component.game, watch(revision)), paint: paint
         game.clock_ms,
     );
     boss_arena_airborne_fx(
-        &mut p,
+        p,
         cam,
         view,
         &game.sim,
@@ -76,26 +65,27 @@ pub fn paint_effects(game: model!(component.game, watch(revision)), paint: paint
         game.clock_ms,
     );
     synergy_airborne_fx(
-        &mut p,
+        p,
         cam,
         view,
         &game.sim,
         game.fx.rig.third_person,
         game.clock_ms,
     );
-    projectiles(&mut p, cam, view, &game.sim, game.clock_ms);
+    projectiles(p, cam, view, &game.sim, game.clock_ms);
     if game.fx.enter_live > 0 {
-        enters(&mut p, cam, view, &game.fx);
+        enters(p, cam, view, &game.fx);
     }
-    statuses(&mut p, cam, view, &game.sim, &game.fx, game.clock_ms);
+    statuses(p, cam, view, &game.sim, &game.fx, game.clock_ms);
     if cam.focal_distance.is_none() {
-        deaths_airborne(&mut p, cam, view, &game.fx);
-        rings_airborne(&mut p, cam, view, &game.fx);
+        deaths_airborne(p, cam, view, &game.fx);
+        rings_airborne(p, cam, view, &game.fx);
     }
-    crate::view::arena::optics::paint_airborne_optics(&mut p, cam, view, game);
-    bits(&mut p, cam, view, &game.fx);
-    sparks(&mut p, cam, view, &game.fx);
-    chains(&mut p, cam, view, &game.fx, game.clock_ms);
+    crate::view::arena::optics::paint_airborne_optics(p, cam, view, game);
+    bits(p, cam, view, &game.fx);
+    sparks(p, cam, view, &game.fx);
+    chains(p, cam, view, &game.fx, game.clock_ms);
+    flashes(p, view, &game.fx);
 }
 
 /// A sibling of the scaled battlefield, sharing its camera and visibility.
@@ -119,7 +109,6 @@ pub fn paint_readouts(
         let font = fonts.resolve(FontToken::Default.cache_key());
         numbers(&mut p, cam, view, game, &font);
     }
-    flashes(&mut p, view, &game.fx);
 }
 
 /// Widget-pixel radius of a world radius at a stage point: the scale at that

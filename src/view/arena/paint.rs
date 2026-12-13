@@ -5,6 +5,8 @@
 //! anti-aliased vector diagonals ever appear inside the 3D pixel arena, with
 //! zero per-frame heap allocation on both software and web renderers.
 
+mod grid;
+
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::texture::Texture;
@@ -93,6 +95,7 @@ pub struct ArenaPainter<'paint, 'frame> {
     paint: &'paint mut PaintCtx<'frame>,
     transform: Transform,
     clip: Rect,
+    grid: Option<grid::Grid>,
     pub(super) sight: Option<super::visibility::Sight<'paint>>,
 }
 
@@ -104,7 +107,20 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             paint,
             transform,
             clip,
+            grid: None,
             sight: None,
+        }
+    }
+
+    pub(super) fn world(paint: &'paint mut PaintCtx<'frame>) -> Self {
+        let mut painter = Self::new(paint);
+        painter.grid = grid::Grid::new(painter.clip);
+        painter
+    }
+
+    pub(super) fn finish(mut self) {
+        if let Some(grid) = self.grid.take() {
+            grid.present(&mut self);
         }
     }
 
@@ -131,6 +147,9 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
         if color.a == 0 || area.w <= Fixed::ZERO || area.h <= Fixed::ZERO {
             return;
         }
+        if let Some(grid) = &mut self.grid {
+            return grid.fill(area, color, None);
+        }
         self.paint.draw(&DrawCommand::Fill {
             area,
             transform: self.transform,
@@ -151,6 +170,9 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
     pub fn blit_alpha(&mut self, area: Rect, texture: &Texture<'_>, opa: u8) {
         if area.w <= Fixed::ZERO || area.h <= Fixed::ZERO || opa == 0 {
             return;
+        }
+        if let Some(grid) = &mut self.grid {
+            return grid.blit(area, texture, opa);
         }
         self.paint.draw(&DrawCommand::Blit {
             pos: Point::new(area.x, area.y),
@@ -345,6 +367,9 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             return;
         }
         let w = Fixed::from_int(snap2_extent(width, 2));
+        if let Some(grid) = &mut self.grid {
+            return grid.fill(area, color, Some(w));
+        }
         self.paint.draw(&DrawCommand::Border {
             area,
             transform: self.transform,

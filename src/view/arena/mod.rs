@@ -23,7 +23,6 @@ use mirui::ui::ComputedRect;
 /// Register the arena's custom views and stage systems.
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandle) {
     app.with_widget(ground::paint_ground::view());
-    app.with_widget(effects::paint_effects::view());
     app.with_widget(effects::paint_readouts::view());
     app.add_system(stage::camera_follow::system(game.clone()));
     app.add_system(stage::track_portrait::system(game.clone()));
@@ -44,9 +43,6 @@ pub fn layers(game: model!(Game)) -> Entity {
         ] {
             View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL) [
                 ground::ArenaGround { game: game.clone() },
-            ]
-            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL) [
-                effects::ArenaEffects { game: game.clone() },
             ]
         }
     }

@@ -46,7 +46,7 @@ pub fn paint_ground(
     let view = paint.rect();
     let cam = game.fx.camera();
     set_theme(game.sim.wave, game.sim.boss_uid.is_some(), &theme_res);
-    let mut p = ArenaPainter::new(paint);
+    let mut p = ArenaPainter::world(paint);
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
 
     let (bw, bh) = game.sim.world_bounds();
@@ -325,6 +325,8 @@ pub fn paint_ground(
     if !actors_drawn {
         floor::paint_actors(&mut p, cam, view, game);
     }
+    super::effects::paint_airborne(&mut p, cam, view, game);
+    p.finish();
 }
 
 fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
