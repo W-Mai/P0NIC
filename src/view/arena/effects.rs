@@ -150,7 +150,10 @@ fn manual_sight(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &cra
     ) else {
         return;
     };
-    let ac = Point::new(Fixed::from_f32(x), Fixed::from_f32(y));
+    // Rounding each primitive down separately biases the marker up and
+    // left. Share the closest grid point across the ring, ticks and dot.
+    let snap = |v: f32| Fixed::from_int((v * 0.5).round() as i32 * 2);
+    let ac = Point::new(snap(x), snap(y));
     p.line(pc, ac, Color::rgba(92, 236, 255, 58), Fixed::ONE);
     let r = Fixed::from_int(11);
     let tick = Fixed::from_int(5);

@@ -54,6 +54,9 @@ impl ResolutionHandle {
 
 /// Wraps a CPU-framebuffer surface, optionally rendering at a lower resolution.
 pub struct ScaledSurface<S> {
+    // Drop the watch before dropping SDL itself.
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    mouse: Option<crate::input::mouse::desktop::Registration>,
     inner: S,
     divisor: u16,
     ui_only: bool,
@@ -83,6 +86,15 @@ pub struct ScaledSurface<S> {
     inner_logical: (u16, u16),
 }
 
+#[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+impl ScaledSurface<mirui::surface::sdl::SdlSurface> {
+    /// Route auxiliary mouse buttons separately from taps on the game's SDL window.
+    pub fn with_combat_mouse(mut self) -> Self {
+        self.mouse = Some(crate::input::mouse::desktop::Registration::new());
+        self
+    }
+}
+
 impl<S: FramebufferAccess> ScaledSurface<S> {
     /// `divisor` is the output-to-internal pixel ratio along each axis; 0 picks
     /// automatic sizing based on the inner surface's logical dimensions.
@@ -107,6 +119,8 @@ impl<S: FramebufferAccess> ScaledSurface<S> {
             divisor.max(1)
         };
         let mut surface = Self {
+            #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+            mouse: None,
             inner,
             divisor,
             ui_only,
@@ -403,6 +417,11 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
         let event = self.inner.poll_event();
         self.sync();
         let event = self.remap(event?);
+        #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+        let event = match &self.mouse {
+            Some(watch) => watch.translate(event),
+            None => event,
+        };
         match event {
             InputEvent::PointerDown {
                 kind: mirui::surface::PointerKind::Touch,

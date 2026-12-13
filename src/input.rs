@@ -9,8 +9,19 @@ use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::input::event::lifecycle::{HostFocusChanged, HostVisibilityChanged};
 use mirui::prelude::*;
 
-use crate::model::Game;
-use crate::sim::MoveInput;
+use crate::model::{Game, Screen};
+use crate::sim::{MoveInput, Phase};
+
+#[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
+pub(crate) mod mouse;
+pub(crate) fn combat_input_enabled(game: &Game) -> bool {
+    game.screen == Screen::Arena
+        && game.hud.phase == Phase::Arena
+        && !game.paused
+        && !game.full_map_open
+        && !crate::ui::settings::settings_ui().get().open
+        && !crate::ui::codex::meta_ui().get().open
+}
 
 /// Active input device, used to adapt on-screen prompts and touch controls.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

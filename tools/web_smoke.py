@@ -11,6 +11,7 @@ Build and serve the bundle first:
 
 usage: tools/web_smoke.py [--mobile] [--size WxH[@dpr]] <url> <out-prefix> [step ...]
   step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | click:<x>:<y>
+       | right:<x>:<y> | middle:<x>:<y>
        | reload | probe:<js expression> | shot:<name> | resize:WxH[@dpr] | canvas:WxH
        | insets:top,right,bottom,left | tap:x:y | altenter | fullscreen:on|off
        | throttle:factor | press:x:y | move:x:y | lift
@@ -198,11 +199,11 @@ def smoke(profile: str) -> int:
                 session,
             )
 
-    def click(x: int, y: int, session: str) -> None:
+    def click(x: int, y: int, session: str, button: str) -> None:
         for kind in ("mousePressed", "mouseReleased"):
             send(
                 "Input.dispatchMouseEvent",
-                {"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1},
+                {"type": kind, "x": x, "y": y, "button": button, "clickCount": 1},
                 session,
             )
 
@@ -337,9 +338,9 @@ def smoke(profile: str) -> int:
             elif kind == "key":
                 code, label, virtual_key = rest.split(":")
                 key(code, label, int(virtual_key), session)
-            elif kind == "click":
+            elif kind in ("click", "right", "middle"):
                 x, y = (int(part) for part in rest.split(":"))
-                click(x, y, session)
+                click(x, y, session, "left" if kind == "click" else kind)
             elif kind == "probe":
                 probe(rest, session)
             else:

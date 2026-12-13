@@ -9,9 +9,8 @@ use std::cell::RefCell;
 
 use mirui::types::Fixed;
 
-use crate::input::InputMode;
-use crate::model::{Game, Screen};
-use crate::sim::Phase;
+use crate::input::{InputMode, combat_input_enabled};
+use crate::model::Game;
 
 /// Maximum queued touch events between two frames (fixed ring, zero alloc).
 const QUEUE_CAP: usize = 32;
@@ -133,15 +132,6 @@ fn controls(game: &Game) -> mirui::types::Rect {
         (game.input.viewport[0] - Fixed::from_int(area.left + area.right)).max(Fixed::ONE),
         (game.input.viewport[1] - Fixed::from_int(area.top + area.bottom)).max(Fixed::ONE),
     )
-}
-
-fn combat_input_enabled(game: &Game) -> bool {
-    game.screen == Screen::Arena
-        && game.hud.phase == Phase::Arena
-        && !game.paused
-        && !game.full_map_open
-        && !crate::ui::settings::settings_ui().get().open
-        && !crate::ui::codex::meta_ui().get().open
 }
 
 fn over_button(game: &Game, x: Fixed, y: Fixed) -> bool {

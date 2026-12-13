@@ -18,6 +18,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, PointerEvent, TouchEvent};
 
+use crate::input::mouse::{Button, Buttons};
 use crate::model::GameHandle;
 use crate::settings;
 use crate::touch::{self, TouchPhase};
@@ -49,6 +50,7 @@ pub fn start() {
     let touch = canvas.has_attribute("data-touch");
     TOUCH_HOST.with(|v| v.set(touch));
     let surface = GameCanvas {
+        mouse: attach_mouse_buttons(&canvas),
         safe_area: canvas
             .owner_document()
             .and_then(|doc| doc.get_element_by_id("safe-area"))
@@ -150,6 +152,41 @@ fn client_to_logical(canvas: &HtmlCanvasElement, cx: f64, cy: f64) -> (Fixed, Fi
     (Fixed::from_f32(lx), Fixed::from_f32(ly))
 }
 
+/// Mirror the button identity before the canvas host flattens it to a pointer.
+/// The original event supplies capture, focus and logical coordinates.
+fn attach_mouse_buttons(canvas: &HtmlCanvasElement) -> std::rc::Rc<Buttons> {
+    let buttons = std::rc::Rc::new(Buttons::new());
+    for (name, down) in [("pointerdown", true), ("pointerup", false)] {
+        let edges = buttons.clone();
+        let listener = Closure::<dyn FnMut(PointerEvent)>::new(move |ev: PointerEvent| {
+            if ev.pointer_type() == "mouse" {
+                edges.record(
+                    down,
+                    match ev.button() {
+                        0 => Button::Primary,
+                        1 => Button::Middle,
+                        2 => Button::Right,
+                        _ => Button::Other,
+                    },
+                );
+            }
+        });
+        let _ = canvas.add_event_listener_with_callback_and_bool(
+            name,
+            listener.as_ref().unchecked_ref(),
+            true,
+        );
+        listener.forget();
+    }
+    let prevent =
+        Closure::<dyn FnMut(web_sys::Event)>::new(|ev: web_sys::Event| ev.prevent_default());
+    for name in ["contextmenu", "auxclick"] {
+        let _ = canvas.add_event_listener_with_callback(name, prevent.as_ref().unchecked_ref());
+    }
+    prevent.forget();
+    buttons
+}
+
 /// Attaches multi-touch listeners on `<canvas id="mirui">` so touch devices
 /// automatically reveal the floating virtual joystick in combat while keeping
 /// menu and HUD taps passing cleanly into mirui.
@@ -243,6 +280,7 @@ fn logical_size(css: (u16, u16), touch: bool) -> (u16, u16) {
 /// Keep mirui's input queue and 2D renderer, but own the backing dimensions.
 /// Calling WebCanvasSurface::display_info or needs_redraw would reapply DPR.
 struct GameCanvas {
+    mouse: std::rc::Rc<Buttons>,
     safe_area: Option<web_sys::HtmlElement>,
     inner: WebCanvasSurface,
     touch: bool,
@@ -291,7 +329,9 @@ impl Surface for GameCanvas {
     }
 
     fn poll_event(&mut self) -> Option<InputEvent> {
-        self.inner.poll_event()
+        self.inner
+            .poll_event()
+            .map(|event| self.mouse.translate(event))
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {

@@ -45,6 +45,8 @@ pub fn step_game(
                 }
             }
         }
+        #[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
+        crate::input::mouse::drain_into(state);
         crate::touch::drain_into(state, now);
         crate::gamepad::poll_into(state, now);
     });

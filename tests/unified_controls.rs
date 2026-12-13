@@ -1076,6 +1076,46 @@ fn shop_safe_inspect_move_sell_melt_and_gamepad_full_coverage() {
 }
 
 #[test]
+fn combat_b_dashes_except_while_closing_stats_or_choosing_a_rift() {
+    use p0nic::model::ContextPrompt;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    let mut pad = GamepadDriver::default();
+    let (_, _, _, edges) = pad.apply(
+        GamepadSnapshot {
+            connected: true,
+            buttons: btn::B,
+            ..Default::default()
+        },
+        16,
+        true,
+    );
+    let action = edges.iter().next().expect("one B press");
+    game.update(|g| {
+        g.set_input_mode(InputMode::Gamepad);
+        g.skip_cine();
+        g.toggle_stats();
+        assert!(g.dispatch_action(action));
+        assert!(!g.stats_panel && g.sim.dash.cooldown.is_zero());
+        g.hud.context_prompt = ContextPrompt::GlitchRift {
+            can_nasdaq: true,
+            can_void_404: true,
+            can_prod_b2: true,
+        };
+        assert!(g.dispatch_action(action));
+        assert!(g.sim.dash.cooldown.is_zero());
+        g.hud.context_prompt = ContextPrompt::None;
+        assert!(g.dispatch_action(action));
+        assert!(g.sim.dash.cooldown.is_positive());
+        assert!(!g.paused);
+    });
+}
+
+#[test]
 fn deterministic_toasts_and_surface_reactions_fire_cleanly() {
     let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
     let _clock = mock::install();

@@ -2125,6 +2125,8 @@ impl Game {
                                 self.interact_tertiary();
                             } else if self.stats_panel {
                                 self.toggle_stats();
+                            } else {
+                                self.dash();
                             }
                             true
                         }
@@ -2782,7 +2784,17 @@ impl Game {
                 true
             }
             PhysicalKey::KeyB if in_combat => {
-                self.interact_tertiary();
+                if matches!(
+                    self.hud.context_prompt,
+                    ContextPrompt::GlitchRift {
+                        can_prod_b2: true,
+                        ..
+                    }
+                ) {
+                    self.interact_tertiary();
+                } else {
+                    self.dispatch_action(UiAction::InteractTertiary);
+                }
                 true
             }
             PhysicalKey::KeyE
@@ -3521,6 +3533,9 @@ impl Game {
     pub fn dash(&mut self) {
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
             return;
+        }
+        if self.sim.active.aim_mode == AimMode::Manual {
+            self.update_manual_aim();
         }
         if self.sim.trigger_dash(self.player_move()) {
             self.cues.push(crate::audio::UI_MOVE);

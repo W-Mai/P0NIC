@@ -10,7 +10,6 @@ use mirui::types::Fixed;
 
 use crate::input::{InputMode, NavDir, UiAction};
 use crate::model::{Game, Screen};
-use crate::sim::Phase;
 
 /// Radial inner deadzone for analog sticks (fraction of full throw).
 const STICK_DEADZONE: f32 = 0.22;
@@ -299,12 +298,7 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
         return;
     }
     let snap = platform_poll();
-    let in_combat = game.screen == Screen::Arena
-        && game.hud.phase == Phase::Arena
-        && !game.paused
-        && !game.full_map_open
-        && !crate::ui::settings::settings_ui().get().open
-        && !crate::ui::codex::meta_ui().get().open;
+    let in_combat = crate::input::combat_input_enabled(game);
 
     DRIVER.with(|cell| {
         let mut driver = cell.borrow_mut();

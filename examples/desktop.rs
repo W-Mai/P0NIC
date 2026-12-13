@@ -211,7 +211,7 @@ fn main() {
         options.vsync,
         options.fps
     );
-    let mut app = App::new(surface);
+    let mut app = App::new(surface.with_combat_mouse());
     if !explicit {
         p0nic::view::arena::resolution::enable(&mut app);
     }

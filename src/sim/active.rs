@@ -231,8 +231,18 @@ impl Sim {
             dx = dx / len;
             dy = dy / len;
         } else {
-            dx = Fixed::cos_rad(self.player.facing);
-            dy = Fixed::sin_rad(self.player.facing);
+            // With no movement input, a manual aim is a deliberate direction.
+            // Fall back to facing when the marker is exactly on the hero.
+            let mx = self.active.manual_aim_x - self.player.x;
+            let my = self.active.manual_aim_y - self.player.y;
+            let heading =
+                if self.active.aim_mode == AimMode::Manual && (!mx.is_zero() || !my.is_zero()) {
+                    Fixed::atan2(my, mx)
+                } else {
+                    self.player.facing
+                };
+            dx = Fixed::cos_rad(heading);
+            dy = Fixed::sin_rad(heading);
         }
         let haste = Fixed::from_int(self.stat(Stat::Speed) + self.stat(Stat::AttackSpeed)) / 400;
         let mut cd = (DASH_COOLDOWN
