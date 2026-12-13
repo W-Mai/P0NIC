@@ -342,7 +342,7 @@ impl Sim {
                 }
                 _ if consumed_pedestals < 2 => {
                     self.world_props.pedestals[pi].active = false;
-                    if ped.is_angel {
+                    if self.tower.active && ped.is_angel {
                         for other in &mut self.world_props.pedestals {
                             if other.active && other.is_angel && other.room_id == ped.room_id {
                                 other.active = false;

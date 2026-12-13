@@ -73,7 +73,7 @@ impl Sim {
         let wdef = self.wave_def();
         let danger = self.danger();
         let gamble_hp = if !self.tower.active
-            && self.wave >= 3
+            && self.route_fork.progress.enabled
             && self.route_fork.active == super::RouteForkKind::CapitalGamble
         {
             Fixed::from_ratio(13, 10)
@@ -244,7 +244,7 @@ impl Sim {
                 self.enemies[i].hp = Fixed::ZERO;
             }
             let gamble_speed = if !self.tower.active
-                && self.wave >= 3
+                && self.route_fork.progress.enabled
                 && self.route_fork.active == super::RouteForkKind::CapitalGamble
             {
                 Fixed::from_ratio(5, 4)
@@ -252,10 +252,10 @@ impl Sim {
                 Fixed::ONE
             };
             // Tech Debt >= 30% (Warning / Red-Hot / Overflow): normal foes accelerate +10%.
-            // EliteBounty Swift affix: bounty elites accelerate +30%!
+            // The Swift bounty runner accelerates by 30%.
             let bounty_swift = !self.tower.active
                 && self.route_fork.active == super::RouteForkKind::EliteBounty
-                && self.route_fork.bounty_uids.contains(&self.enemies[i].uid);
+                && self.route_fork.bounty_uids[0] == self.enemies[i].uid;
             let debt_speed = if self.debt.pct >= 30 && !def.boss {
                 Fixed::from_ratio(11, 10)
             } else {
@@ -812,6 +812,7 @@ impl Sim {
                     (def.boss || role != BossRole::Standard) && role != BossRole::Phantom;
                 self.enemies[i].alive = false;
                 self.kills += 1;
+                self.record_route_kill(uid);
                 self.emit(SimEvent::EnemyKilled {
                     uid,
                     kind,

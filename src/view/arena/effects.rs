@@ -824,7 +824,7 @@ fn boss_arena_ground_fx(
 
     // 0. Classic Mode PantryIncident 4.0s center coffee-machine capture circle!
     if !sim.tower.active
-        && sim.wave >= 3
+        && sim.route_fork.progress.enabled
         && sim.route_fork.active == RouteForkKind::PantryIncident
         && !sim.route_fork.pantry_done
     {
@@ -836,8 +836,8 @@ fn boss_arena_ground_fx(
         if let Some(c) = project(cam, view, base)
             && on_screen(view, c)
         {
-            let r = radius_px(cam, view, base, Fixed::from_int(115));
-            let prog = (sim.route_fork.pantry_progress / Fixed::from_int(4))
+            let r = radius_px(cam, view, base, crate::sim::route_fork::CAPTURE_RADIUS);
+            let prog = (sim.route_fork.pantry_progress / crate::sim::route_fork::CAPTURE_TIME)
                 .clamp(Fixed::ZERO, Fixed::ONE);
             p.soft_ring_ellipse(
                 c,

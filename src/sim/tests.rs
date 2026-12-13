@@ -2759,7 +2759,7 @@ fn dimensional_3d_cone_coffee_chain_shredder_and_classic_route_forks() {
 
     // 4. Classic Route Fork: PantryIncident 4.0s center capture circle refills Shield + grants item!
     let mut pf = Sim::new(cfg(WeaponId::Missile));
-    pf.wave = 5;
+    pf.wave = 4;
     pf.route_fork.choices = [
         RouteForkKind::StandardSprint,
         RouteForkKind::PantryIncident,
@@ -2787,7 +2787,7 @@ fn dimensional_3d_cone_coffee_chain_shredder_and_classic_route_forks() {
 
     // 5. Classic Route Fork: DoubleTrouble spawns 2 bosses without clobbering boss_uid & drops 2 T4 pedestals!
     let mut dt_sim = Sim::new(cfg(WeaponId::Missile));
-    dt_sim.wave = 12;
+    dt_sim.wave = 11;
     dt_sim.route_fork.choices = [
         RouteForkKind::StandardSprint,
         RouteForkKind::PantryIncident,
@@ -3445,4 +3445,267 @@ fn impact_metadata_survives_kills_and_stays_aligned_across_drains() {
     drop(sim.drain_events());
     sim.damage_from(0, f(1), false, None, None);
     assert!(sim.drain_with_contacts().all(|(_, h)| h.is_none()));
+}
+mod classic_routes {
+    use super::*;
+    use crate::data::{ActiveArtifactId, HotfixMacroId, MiddlewareId};
+    use RouteForkKind::*;
+    use route_fork::{BountyPrize, CAPTURE_TIME, offers_routes};
+
+    fn start(wave: u32, kind: RouteForkKind) -> Sim {
+        let mut sim = Sim::new(cfg(WeaponId::Missile));
+        sim.wave = wave - 1;
+        sim.enter_shop();
+        sim.route_fork.choices[1] = kind;
+        assert!(sim.select_route_fork(1));
+        assert!(sim.next_wave());
+        assert_eq!(sim.route_fork.active, kind);
+        sim
+    }
+
+    fn kill(sim: &mut Sim, uid: u32) {
+        sim.enemies.iter_mut().find(|e| e.uid == uid).unwrap().hp = Fixed::ZERO;
+        sim.reap_enemies();
+        sim.update_route_fork(FIXED_DT);
+    }
+
+    fn restore(sim: &Sim) -> Sim {
+        let mut saved = Vec::new();
+        assert!(sim.save_checkpoint(&mut saved));
+        Sim::load_checkpoint(&saved).unwrap()
+    }
+
+    #[test]
+    fn cards_follow_the_incoming_wave_and_never_replace_scripted_bosses() {
+        let mut sim = Sim::new(cfg(WeaponId::Missile));
+        let mut seen = [false; 6];
+        for wave in 2..=WAVE_COUNT {
+            sim.wave = wave - 1;
+            sim.enter_shop();
+            let rng = sim.rng;
+            let allowed = WAVES[wave as usize - 1].boss.is_none() && wave < WAVE_COUNT;
+            assert_eq!(offers_routes(false, sim.wave), allowed);
+            assert!(!offers_routes(true, sim.wave));
+            for seed in 1..=64 {
+                sim.config.seed = seed;
+                sim.roll_route_forks();
+                assert_eq!(sim.rng, rng);
+                assert_eq!(sim.select_route_fork(1), allowed);
+                assert!(!sim.select_route_fork(3));
+                if allowed {
+                    let [base, a, b] = sim.route_fork.choices;
+                    assert_eq!(base, StandardSprint);
+                    assert!(a != b && a != base && b != base);
+                    for k in [base, a, b] {
+                        seen[k as usize] = true;
+                        assert!(k != DoubleTrouble || wave >= 11);
+                    }
+                }
+            }
+            if !allowed {
+                sim.route_fork.selected = 2;
+                sim.route_fork.choices[2] = DoubleTrouble;
+                assert!(sim.next_wave());
+                assert!(sim.boss_pending);
+                assert!(!sim.route_fork.progress.enabled);
+                assert!(sim.enemies.is_empty());
+                let coins = sim.player.materials;
+                sim.apply_active_route_fork_reward();
+                assert_eq!(sim.player.materials, coins);
+            }
+        }
+        assert!(seen.into_iter().all(|s| s));
+        assert!(!offers_routes(false, u32::MAX));
+    }
+
+    #[test]
+    fn wave_end_or_despawn_is_not_a_bounty_or_double_boss_kill() {
+        for kind in [EliteBounty, DoubleTrouble] {
+            for killed in 0..2 {
+                let mut sim = start(11, kind);
+                if killed == 1 {
+                    let uid = sim.enemies[0].uid;
+                    kill(&mut sim, uid);
+                }
+                sim.enemies.clear();
+                sim.update_route_fork(FIXED_DT);
+                sim.end_wave();
+                assert_eq!(sim.route_fork.progress.kills(), killed);
+                assert!(!sim.route_fork.double_done && !sim.route_fork.bounty_done);
+                assert_eq!(sim.ring_used(), 1);
+                assert!(sim.items.is_empty());
+            }
+        }
+        let mut expired = start(6, EliteBounty);
+        let [a, b] = expired.route_fork.bounty_uids;
+        kill(&mut expired, a);
+        expired.route_fork.bounty_timer = FIXED_DT;
+        expired.update_route_fork(FIXED_DT);
+        kill(&mut expired, b);
+        expired.end_wave();
+        assert_eq!(expired.route_fork.progress.kills(), 1);
+        assert!(!expired.route_fork.bounty_done);
+        assert_eq!(expired.ring_used(), 1);
+    }
+
+    #[test]
+    fn timed_bounty_survives_resume_and_pays_on_the_last_playable_tick_once() {
+        let mut sim = start(2, EliteBounty);
+        assert_eq!(sim.route_fork.bounty_timer, sim.wave_len);
+        sim.cinematic = true;
+        sim.update_route_fork(FIXED_DT);
+        assert_eq!(sim.route_fork.bounty_timer, sim.wave_len);
+        sim.cinematic = false;
+        let [a, b] = sim.route_fork.bounty_uids;
+        kill(&mut sim, b);
+        sim = restore(&sim);
+        assert_eq!(sim.route_fork.progress.kills(), 1);
+        sim.route_fork.bounty_timer = FIXED_DT;
+        kill(&mut sim, a);
+        assert!(sim.route_fork.bounty_done);
+        assert_eq!(sim.route_fork.progress.bounty_prize, BountyPrize::Plugin);
+        sim = restore(&sim);
+        sim.update_route_fork(FIXED_DT);
+        sim.end_wave();
+        assert_eq!(sim.ring_used(), 2);
+        assert_eq!(sim.middlewares.iter().flatten().next().unwrap().tier, 3);
+    }
+
+    #[test]
+    fn full_ring_bounty_preserves_equipped_macro() {
+        let mut sim = start(3, EliteBounty);
+        for &id in MiddlewareId::ALL.iter().take(MAX_WEAPONS - 1) {
+            assert!(sim.grant_middleware(id, 1));
+        }
+        sim.active.macro_slot = Some(HotfixMacroId::SudoSu);
+        let [a, b] = sim.route_fork.bounty_uids;
+        kill(&mut sim, a);
+        let coins = sim.player.materials;
+        kill(&mut sim, b);
+        assert_eq!(sim.active.macro_slot, Some(HotfixMacroId::SudoSu));
+        assert_eq!(sim.player.materials, coins + 40);
+        assert_eq!(sim.route_fork.progress.bounty_prize, BountyPrize::Credits);
+    }
+
+    #[test]
+    fn twin_pedestals_survive_reroll_claim_resume_and_auto_collection() {
+        for manual in 0..=2 {
+            let mut sim = start(11, DoubleTrouble);
+            let [a, b] = sim.route_fork.double_uids;
+            kill(&mut sim, a);
+            // Damage between the two kills cancels the separate flawless bonus.
+            assert!(!sim.debt.clean_reward_claimed);
+            sim.player.real_hp_lost_wave = Fixed::ONE;
+            sim = restore(&sim);
+            kill(&mut sim, b);
+            assert_eq!(sim.reroll_room_pedestals(0), 2);
+            for n in 0..manual {
+                let p = *sim.world_props.pedestals.iter().find(|p| p.active).unwrap();
+                sim.player.x = p.x;
+                sim.player.y = p.y;
+                assert!(sim.interact_nearest_pedestal(false));
+                assert_eq!(sim.items.len(), n + 1);
+                sim = restore(&sim);
+            }
+            sim.end_wave();
+            assert!(!sim.world_props.pedestals.iter().any(|p| p.active));
+            assert_eq!(sim.items.len(), 2);
+            assert!(sim.items.iter().all(|it| it.tier == 4));
+        }
+    }
+
+    #[test]
+    fn void_projector_consumes_both_earned_drops_and_cannot_collect_again() {
+        let mut sim = start(11, DoubleTrouble);
+        for uid in sim.route_fork.double_uids {
+            kill(&mut sim, uid);
+        }
+        assert!(sim.debt.clean_reward_claimed);
+        assert_eq!(sim.items.len(), 1, "one flawless encounter bonus");
+        sim.equip_active_artifact(ActiveArtifactId::VoidProjector);
+        sim.active.charge = sim.active.max_charge;
+        let bonus = sim.extra_shield_bonus;
+        assert!(sim.trigger_active_artifact());
+        assert_eq!(sim.extra_shield_bonus, bonus + Fixed::from_int(12));
+        sim.end_wave();
+        assert_eq!(sim.items.len(), 1, "consumed drops cannot be claimed again");
+    }
+
+    #[test]
+    fn pantry_progress_decays_outside_and_requires_a_live_player() {
+        let mut sim = start(2, PantryIncident);
+        sim.player.shield = Fixed::ZERO;
+        sim.update_route_fork(Fixed::ONE);
+        sim.player.x = Fixed::from_int(50);
+        sim.update_route_fork(Fixed::ONE);
+        assert_eq!(sim.route_fork.pantry_progress, Fixed::HALF);
+        sim = restore(&sim);
+        sim.player.x = ARENA_W * Fixed::HALF;
+        sim.route_fork.pantry_progress = CAPTURE_TIME - FIXED_DT;
+        sim.player.hp = Fixed::ZERO;
+        sim.update_route_fork(FIXED_DT);
+        assert!(!sim.route_fork.pantry_done);
+        sim.player.hp = Fixed::ONE;
+        sim.wave_damage_taken = Fixed::ONE;
+        sim.end_wave();
+        assert_eq!(sim.player.shield, Fixed::ZERO);
+        assert!(sim.items.is_empty());
+    }
+
+    #[test]
+    fn salary_only_applies_to_this_wave_and_includes_floor_pickups() {
+        let mut sim = start(2, StandardSprint);
+        assert_eq!(sim.world_props.props.iter().filter(|p| p.active).count(), 3);
+        sim.player.materials = 2_000;
+        sim.collect_material(40);
+        sim = restore(&sim);
+        sim.spawn_pickup(PickupKind::Material, Fixed::ONE, Fixed::ONE, 60);
+        let harvest = sim.stat(Stat::Harvest).max(0);
+        sim.end_wave();
+        assert_eq!(sim.route_fork.progress.collected, 100 + harvest);
+        assert_eq!(
+            sim.player.materials,
+            2100 + harvest + (100 + harvest) * 15 / 100
+        );
+    }
+
+    #[test]
+    fn capital_discount_includes_locked_stock_and_expires_even_if_still_locked() {
+        let mut sim = Sim::new(cfg(WeaponId::Missile));
+        sim.enter_shop();
+        assert!(sim.toggle_lock(0));
+        let original = sim.offers[0];
+        sim.route_fork.choices[2] = CapitalGamble;
+        assert!(sim.select_route_fork(2));
+        assert!(sim.next_wave());
+        sim.debt.pct = 12;
+        sim.end_wave();
+        assert_eq!(sim.route_fork.progress.debt_paid, 12);
+        assert_eq!(sim.offers[0].kind, original.kind);
+        assert_eq!(sim.offers[0].price, original.price * 70 / 100);
+        sim.gen_offers();
+        assert_eq!(sim.offers[0].price, original.price * 70 / 100);
+        assert!(sim.next_wave());
+        sim.end_wave();
+        assert_eq!(sim.offers[0], original);
+    }
+
+    #[test]
+    fn anomaly_doubles_xp_and_environmental_damage_on_wave_two() {
+        fn battery_hit(kind: RouteForkKind) -> Fixed {
+            let mut sim = start(2, kind);
+            sim.collect_material(2);
+            assert_eq!(sim.player.xp, if kind == ServerAnomaly { 4 } else { 2 });
+            sim.world_props.clear();
+            let (x, y) = (sim.player.x, sim.player.y);
+            assert!(sim.spawn_prop(PropKind::ExplosiveBattery, x, y, 0));
+            push_enemy(&mut sim, EnemyId::Runner, x, y, Fixed::from_int(1000));
+            assert!(sim.hit_world_prop(x, y, Fixed::ONE, Fixed::from_int(50), false));
+            sim.update_world_props(Fixed::ONE);
+            Fixed::from_int(1000) - sim.enemies[0].hp
+        }
+        let damage = battery_hit(StandardSprint);
+        assert!(damage > Fixed::ZERO);
+        assert_eq!(battery_hit(ServerAnomaly), damage * 2);
+    }
 }

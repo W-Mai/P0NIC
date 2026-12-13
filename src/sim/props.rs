@@ -219,8 +219,8 @@ impl Sim {
         true
     }
 
-    /// Spawn a classic-arena wave's scatter of 3~4 interactive office props
-    /// (CoffeeMachine, OilDrum, CryoTank, ExplosiveBattery, LootServerBlue, CubicleDesk).
+    /// Draw three props from spaced anchors without replacement. At most
+    /// two anchors can be excluded by the player and the objective spawns.
     pub(crate) fn spawn_classic_wave_props(&mut self) {
         self.world_props.clear();
         let kinds = [
@@ -231,20 +231,32 @@ impl Sim {
             PropKind::OilDrum,
             PropKind::CubicleDesk,
         ];
-        let count = 3 + (self.wave % 2) as usize;
-        for k in 0..count {
-            let pick = (self.rng.below(kinds.len() as u32) as usize + k) % kinds.len();
-            let px = self
-                .rng
-                .range(Fixed::from_int(220), super::ARENA_W - Fixed::from_int(220));
-            let py = self
-                .rng
-                .range(Fixed::from_int(180), super::ARENA_H - Fixed::from_int(180));
-            // Keep center spawn clear so player never gets wedged on wave start.
+        let mut anchors = [
+            (300, 240),
+            (800, 240),
+            (1300, 240),
+            (480, 500),
+            (1120, 500),
+            (300, 760),
+            (800, 760),
+            (1300, 760),
+        ];
+        let mut n = 0;
+        for i in (0..anchors.len()).rev() {
+            let j = self.rng.below(i as u32 + 1) as usize;
+            anchors.swap(i, j);
+            let (x, y) = anchors[i];
+            let px = Fixed::from_int(x + self.rng.below(121) as i32 - 60);
+            let py = Fixed::from_int(y + self.rng.below(121) as i32 - 60);
             if dist(px, py, self.player.x, self.player.y) < Fixed::from_int(150) {
                 continue;
             }
-            self.spawn_prop(kinds[pick], px, py, 0);
+            let kind = kinds[self.rng.below(kinds.len() as u32) as usize];
+            self.spawn_prop(kind, px, py, 0);
+            n += 1;
+            if n == 3 {
+                break;
+            }
         }
     }
 
@@ -469,14 +481,7 @@ impl Sim {
         }
 
         // ServerAnomaly Classic Route Fork doubles elemental chain reaction damage!
-        let elem_mult = if !self.tower.active
-            && self.wave >= 3
-            && self.route_fork.active == super::RouteForkKind::ServerAnomaly
-        {
-            Fixed::from_int(2)
-        } else {
-            Fixed::ONE
-        };
+        let elem_mult = self.environment_multiplier();
 
         // Apply 300% High-Voltage Coffee Shock across every chained coffee puddle!
         if shock_n > 0 {
@@ -656,10 +661,20 @@ impl Sim {
         self.emit(SimEvent::ShopRobbed { x, y });
     }
 
+    fn environment_multiplier(&self) -> Fixed {
+        if self.route_fork.progress.enabled
+            && self.route_fork.active == super::RouteForkKind::ServerAnomaly
+        {
+            Fixed::from_int(2)
+        } else {
+            Fixed::ONE
+        }
+    }
+
     fn on_prop_destroyed(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) {
         match kind {
             PropKind::CubicleDesk => {
-                self.player.materials += 4;
+                self.earn_wave_income(4);
                 // 35% chance smashing an office desk drops a free Cat* CatalogMicro item!
                 if self.rng.chance(Fixed::from_ratio(35, 100)) {
                     let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
@@ -677,7 +692,13 @@ impl Sim {
                 }
             }
             PropKind::ExplosiveBattery => {
-                self.explode_with_breach(x, y, Fixed::from_int(145), Fixed::from_int(48), None);
+                self.explode_with_breach(
+                    x,
+                    y,
+                    Fixed::from_int(145),
+                    Fixed::from_int(48) * self.environment_multiplier(),
+                    None,
+                );
             }
             PropKind::CoffeeMachine => {
                 self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(78));
@@ -747,6 +768,14 @@ impl Sim {
             if room_id != u8::MAX && self.world_props.pedestals[pi].room_id != room_id {
                 continue;
             }
+            // Re-rolling earned twin drops may change the item, never the tier
+            // or eligibility for automatic pickup.
+            if self.is_twin_drop(pi) {
+                let id = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                self.world_props.pedestals[pi].kind = OfferKind::Item(id, 4);
+                count = count.saturating_add(1);
+                continue;
+            }
             let tier = self.roll_tier().max(2);
             let new_kind = if self.rng.chance(Fixed::from_ratio(35, 100)) {
                 let m = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
@@ -791,6 +820,10 @@ impl Sim {
         let Some(idx) = self.nearest_pedestal() else {
             return false;
         };
+        self.claim_pedestal(idx, with_debt)
+    }
+
+    pub(crate) fn claim_pedestal(&mut self, idx: usize, with_debt: bool) -> bool {
         let ped = self.world_props.pedestals[idx];
         if !ped.active {
             return false;
@@ -846,7 +879,7 @@ impl Sim {
         }
         self.world_props.pedestals[idx].active = false;
         // Angel Pantry choice: picking one Angel pedestal clears the sibling Angel pedestals.
-        if ped.is_angel {
+        if self.tower.active && ped.is_angel {
             for other in &mut self.world_props.pedestals {
                 if other.active && other.is_angel && other.room_id == ped.room_id {
                     other.active = false;
@@ -980,9 +1013,10 @@ impl Sim {
                                 let burn_dmg = (self.enemies[ei].max_hp
                                     * Fixed::from_ratio(3, 100))
                                 .max(Fixed::from_int(8));
-                                self.damage_from(ei, burn_dmg, false, None, None);
+                                let mult = self.environment_multiplier();
+                                self.damage_from(ei, burn_dmg * mult, false, None, None);
                                 self.enemies[ei].burn = Fixed::from_int(2);
-                                self.enemies[ei].burn_dps = Fixed::from_int(6);
+                                self.enemies[ei].burn_dps = Fixed::from_int(6) * mult;
                             }
                             SurfaceKind::Cryo => {
                                 self.enemies[ei].chill =

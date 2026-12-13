@@ -2,11 +2,12 @@
 //! codec. Integers are little-endian, IDs are checked, indices have the same
 //! width on desktop and wasm, and every allocation has a domain-specific cap.
 //! Bump VERSION for incompatible field, tag, array length or content ID changes.
+use super::route_fork::{BountyPrize, RouteProgress};
 use super::*;
 use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, MiddlewareId};
 
 const MAGIC: &[u8; 4] = b"P0NR";
-const VERSION: u16 = 2;
+const VERSION: u16 = 3;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -708,6 +709,22 @@ record!(RouteForkState {
     bounty_done,
     double_uids,
     double_done,
+} reset {
+    progress: RouteProgress::default(),
+});
+tags!(BountyPrize {
+    None = 0,
+    Plugin = 1,
+    Macro = 2,
+    Credits = 3,
+});
+record!(RouteProgress {
+    enabled,
+    defeated,
+    collected,
+    bounty_prize,
+    pantry_tier,
+    debt_paid,
 });
 record!(RunConfig {
     character,
@@ -844,6 +861,7 @@ impl Sim {
         VERSION.put(out);
         self.put(out);
         self.daily_started_on.put(out);
+        self.route_fork.progress.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -863,6 +881,25 @@ impl Sim {
         let mut sim = Self::get(&mut payload)?;
         if version >= 2 {
             sim.daily_started_on = Option::get(&mut payload)?;
+        }
+        if version >= 3 {
+            sim.route_fork.progress = RouteProgress::get(&mut payload)?;
+        } else if !sim.tower.active && sim.wave >= 3 {
+            // Older runs allowed contracts even on fixed bosses. Honor an active
+            // contract, but never infer kills from a cleared shop/level-up field.
+            sim.route_fork.progress.enabled = true;
+            if sim.phase == Phase::Arena {
+                let targets = match sim.route_fork.active {
+                    RouteForkKind::EliteBounty => sim.route_fork.bounty_uids,
+                    RouteForkKind::DoubleTrouble => sim.route_fork.double_uids,
+                    _ => [0; 2],
+                };
+                for (i, uid) in targets.into_iter().enumerate() {
+                    if uid != 0 && !sim.enemies.iter().any(|e| e.uid == uid) {
+                        sim.route_fork.progress.defeated |= 1 << i;
+                    }
+                }
+            }
         }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
@@ -913,6 +950,11 @@ impl Sim {
             && self.active.revert_idx < self.active.revert_ring.len()
             && self.pointer_arc_n <= self.pointer_arcs.len()
             && self.route_fork.selected < 3
+            && (!self.route_fork.progress.enabled || !t.active)
+            && self.route_fork.progress.defeated <= 3
+            && (0..=1_000_000_000).contains(&self.route_fork.progress.collected)
+            && self.route_fork.progress.pantry_tier <= 4
+            && self.route_fork.progress.debt_paid <= 25
             && self.debt.pct <= 100
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
             && self.items.len() <= MAX_SAVED_ITEMS
@@ -1078,6 +1120,34 @@ mod tests {
         let restored = resume(&sim);
         assert_eq!(restored.projectiles.len(), MAX_PROJECTILES);
         assert_eq!(restored.items.len(), MAX_SAVED_ITEMS);
+    }
+
+    #[test]
+    fn v2_route_in_progress_preserves_one_prior_kill_but_shop_cleanup_never_counts() {
+        let mut classic = run(RunMode::Classic);
+        classic.wave = 2;
+        classic.enter_shop();
+        classic.route_fork.choices[1] = RouteForkKind::EliteBounty;
+        assert!(classic.select_route_fork(1));
+        assert!(classic.next_wave());
+        classic.enemies[0].hp = Fixed::ZERO;
+        classic.reap_enemies();
+        let v2 = |s: &Sim| {
+            let mut old = Vec::from(*MAGIC);
+            2_u16.put(&mut old);
+            s.put(&mut old);
+            s.daily_started_on.put(&mut old);
+            checksum(&old).put(&mut old);
+            Sim::load_checkpoint(&old).unwrap()
+        };
+        let mut continued = v2(&classic);
+        assert_eq!(continued.route_fork.progress.kills(), 1);
+        continued.enemies[0].hp = Fixed::ZERO;
+        continued.reap_enemies();
+        continued.update_route_fork(FIXED_DT);
+        assert!(continued.route_fork.bounty_done);
+        classic.end_wave();
+        assert_eq!(v2(&classic).route_fork.progress.kills(), 0);
     }
 
     #[test]

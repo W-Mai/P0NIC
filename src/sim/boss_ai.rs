@@ -2039,6 +2039,9 @@ impl Sim {
         // Killing DebtCollector only happens at 100% Tech Debt OVERFLOW (which then wipes debt to 0%), so it never qualifies!
         if !self.tower.active
             && role != BossRole::DebtCollector
+            // The two bosses are one encounter. The first kill is not a clear.
+            && (self.route_fork.active != super::RouteForkKind::DoubleTrouble
+                || self.route_fork.progress.kills() == 2)
             && self.player.real_hp_lost_wave == Fixed::ZERO
             && !self.debt.clean_reward_claimed
         {

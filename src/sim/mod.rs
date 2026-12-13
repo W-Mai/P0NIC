@@ -860,7 +860,7 @@ impl Sim {
             return;
         }
         let mut mult = if !self.tower.active
-            && self.wave >= 3
+            && self.route_fork.progress.enabled
             && self.route_fork.active == RouteForkKind::ServerAnomaly
         {
             2
@@ -1223,8 +1223,7 @@ impl Sim {
         while j < self.pickups.len() {
             if self.pickups[j].kind == PickupKind::Material {
                 let v = self.pickups[j].value;
-                self.player.materials += v;
-                self.gain_xp(v);
+                self.collect_material(v);
                 self.pickups.swap_remove(j);
             } else {
                 j += 1;
@@ -1243,7 +1242,7 @@ impl Sim {
             income += 3 + self.wave as i32;
         }
         if income > 0 {
-            self.player.materials += income;
+            self.earn_wave_income(income);
         }
         self.apply_active_route_fork_reward();
         self.emit(SimEvent::WaveCleared { wave: self.wave });

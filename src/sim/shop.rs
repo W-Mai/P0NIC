@@ -71,7 +71,10 @@ impl Sim {
         self.offers.clear();
         for (i, lo) in locked.iter().enumerate() {
             if i < n {
-                self.offers.push((*lo).unwrap());
+                // Lock the stock, not a temporary route discount.
+                let mut offer = (*lo).unwrap();
+                offer.price = self.stock_price(offer.kind);
+                self.offers.push(offer);
             } else {
                 let (kind, price) = self.roll_offer();
                 self.offers.push(Offer {
@@ -93,7 +96,22 @@ impl Sim {
         }
     }
 
+    fn stock_price(&self, kind: OfferKind) -> i32 {
+        let i = usize::from(offer_effective_tier(kind) - 1);
+        self.apply_shop_discount(match kind {
+            OfferKind::Weapon(id, _) => id.def().price[i],
+            OfferKind::Item(id, _) => id.def().price[i],
+            OfferKind::Middleware(id, _) => id.def().price[i],
+            OfferKind::ActiveArtifact(id) => id.def().price,
+        })
+    }
+
     fn roll_offer(&mut self) -> (OfferKind, i32) {
+        let kind = self.roll_stock();
+        (kind, self.stock_price(kind))
+    }
+
+    fn roll_stock(&mut self) -> OfferKind {
         let early = self.wave < 6;
         // Starting wave 2+, 14% chance for a 6-Slot Execution Ring Middleware plugin,
         // plus 4% chance for a chargeable Active Artifact.
@@ -101,17 +119,12 @@ impl Sim {
             let idx = self.rng.below(MiddlewareId::COUNT as u32) as usize;
             let id = MiddlewareId::ALL[idx];
             let tier = self.roll_tier().max(id.def().rarity.min(2));
-            let price =
-                self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
-            return (OfferKind::Middleware(id, tier), price);
+            return OfferKind::Middleware(id, tier);
         }
         if self.wave >= 3 && self.rng.chance(Fixed::from_ratio(5, 100)) {
             let idx = self.rng.below(ActiveArtifactId::COUNT as u32) as usize;
             let id = ActiveArtifactId::ALL[idx];
-            return (
-                OfferKind::ActiveArtifact(id),
-                self.apply_shop_discount(id.def().price),
-            );
+            return OfferKind::ActiveArtifact(id);
         }
         if self.rng.chance(Fixed::from_ratio(9, 20)) {
             let id = if early {
@@ -120,9 +133,7 @@ impl Sim {
                 self.meta_pick_weapon()
             };
             let tier = self.roll_tier();
-            let price =
-                self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
-            (OfferKind::Weapon(id, tier), price)
+            OfferKind::Weapon(id, tier)
         } else {
             // Stratified pool: primary shop slots NEVER dilute with random Cat* micro-mods
             // or retired items! Early waves draw CoreUtility; wave 6+ draws 55% Core / 45% RuleBreaker.
@@ -134,9 +145,7 @@ impl Sim {
                 self.meta_pick_item_pool(ItemPool::CoreUtility)
             };
             let tier = self.roll_tier();
-            let price =
-                self.apply_shop_discount(id.def().price[(tier.saturating_sub(1) as usize).min(3)]);
-            (OfferKind::Item(id, tier), price)
+            OfferKind::Item(id, tier)
         }
     }
 

@@ -2094,8 +2094,7 @@ impl Game {
 
         let tab = shop_tab();
         let has_items = !self.sim.items.is_empty();
-        let has_forks =
-            !self.sim.tower.active && self.sim.wave >= 2 && self.sim.wave < crate::data::WAVE_COUNT;
+        let has_forks = crate::sim::route_fork::offers_routes(self.sim.tower.active, self.sim.wave);
         let per_page = ITEMS_PER_PAGE_WIDE;
         let cols = ITEMS_GRID_COLS as u8;
         let page_count = self.sim.items.len().div_ceil(per_page).max(1);

@@ -205,7 +205,7 @@ fn is_hover_target_valid(game: &GameHandle, focus: u8) -> bool {
         SHOP_FOCUS_BOX | SHOP_FOCUS_DEBT | SHOP_FOCUS_MERGE => tab == 0,
         40..=42 => {
             let hud = game.hud();
-            tab == 0 && !hud.tower_active && hud.wave >= 2 && hud.wave < crate::data::WAVE_COUNT
+            tab == 0 && crate::sim::route_fork::offers_routes(hud.tower_active, hud.wave)
         }
         10..=15 => tab == 1,
         20..=31 => {
@@ -316,7 +316,7 @@ fn target_from_focus(game: &GameHandle, focus: u8) -> Option<InspectTarget> {
         SHOP_FOCUS_DEBT_INFO => Some(InspectTarget::DebtGuide),
         40..=42 if tab == 0 => {
             let hud = game.hud();
-            (!hud.tower_active && hud.wave >= 2 && hud.wave < crate::data::WAVE_COUNT)
+            (crate::sim::route_fork::offers_routes(hud.tower_active, hud.wave))
                 .then(|| InspectTarget::Fork(usize::from(focus - SHOP_FOCUS_FORK_BASE)))
         }
         _ => None,
@@ -1624,7 +1624,7 @@ fn market_route_band(game: model!(Game)) -> Entity {
             height: Dimension::px(FORK_H_WIDE)
         ) {
             Row (
-                visible: ${ !game.hud().tower_active && game.hud().wave >= 2 && game.hud().wave < 20 },
+                visible: ${ crate::sim::route_fork::offers_routes(game.hud().tower_active, game.hud().wave) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 gap: theme::GAP_XS,
@@ -1650,7 +1650,7 @@ fn market_route_band(game: model!(Game)) -> Entity {
                 }
             }
             Row (
-                visible: ${ game.hud().tower_active || game.hud().wave < 2 || game.hud().wave >= 20 },
+                visible: ${ !crate::sim::route_fork::offers_routes(game.hud().tower_active, game.hud().wave) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 padding: Padding::hv_px(14, 0),
@@ -3530,7 +3530,7 @@ fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
 fn route_fork_strip_compact(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            visible: ${ !game.hud().tower_active && game.hud().wave >= 2 && game.hud().wave < 20 },
+            visible: ${ crate::sim::route_fork::offers_routes(game.hud().tower_active, game.hud().wave) },
             width: Dimension::FULL,
             height: Dimension::px(22),
             gap: theme::GAP_XS,
