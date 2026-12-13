@@ -497,17 +497,7 @@ fn big_cells() -> bool {
 #[compose]
 fn gear_cell(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        View {
-            View (visible: ${ short() }) {
-                cell_at (game.clone(), slot, 24)
-            }
-            View (visible: ${ !short() && !big_cells() }) {
-                cell_at (game.clone(), slot, 34)
-            }
-            View (visible: ${ big_cells() }) {
-                cell_at (game.clone(), slot, WIDE_CELL)
-            }
-        }
+        cell_at (game.clone(), slot, ${ if short() { 24 } else if big_cells() { WIDE_CELL } else { 34 } })
     }
 }
 

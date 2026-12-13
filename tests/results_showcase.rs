@@ -90,6 +90,66 @@ fn results_show_the_dressed_hero_and_what_the_run_collected() {
 }
 
 #[test]
+fn gear_page_reuses_the_same_sockets_when_the_phone_rotates() {
+    use mirui::ui::ComputedRect;
+    use p0nic::model::ResultsTab;
+    use p0nic::sim::{Phase, RunMode};
+    use p0nic::view::menu::CardSlot;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(390, 758);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        for i in 0..8 {
+            g.sim.items.push(ItemInst {
+                def: ItemId::ALL[i],
+                tier: 1 + (i % 4) as u8,
+            });
+        }
+    });
+    settle(&mut app);
+    assert_eq!(mounted_cards(), 0);
+    game.update(|g| g.sim.phase = Phase::Defeat);
+    settle(&mut app);
+    game.show_results_tab(ResultsTab::Gear(1));
+
+    let mut socket = None;
+    for (width, height, side) in [
+        (390, 758, 46),
+        (320, 240, 24),
+        (568, 278, 34),
+        (710, 363, 46),
+    ] {
+        app.resize(width, height);
+        settle(&mut app);
+        assert_eq!(game.results_tab(), ResultsTab::Gear(1));
+        assert_eq!(mounted_cards(), 3, "one weapon and two items on page two");
+        let slots = app.world.query::<CardSlot>();
+        let mut visible = slots
+            .iter()
+            .filter(|(_, c)| c.slot == 6 && game.read(|g| (c.live)(g)))
+            .filter_map(|(e, _)| app.world.get::<ComputedRect>(e).map(|r| (e, r.0)))
+            .filter(|(_, r)| r.w > Fixed::ZERO && r.h > Fixed::ZERO);
+        let (entity, rect) = visible.next().expect("first item socket on page two");
+        assert!(
+            visible.next().is_none(),
+            "duplicate item cell after rotation"
+        );
+        assert_eq!(rect.w, Fixed::from_int(side));
+        assert_eq!(rect.h, rect.w);
+        assert_eq!(
+            *socket.get_or_insert(entity),
+            entity,
+            "the same socket should resize in place"
+        );
+    }
+}
+
+#[test]
 fn small_results_keep_revival_and_notifications_separate_and_inspect_the_last_item() {
     use mirui::input::event::input::PointerKind;
     use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};

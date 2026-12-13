@@ -27,7 +27,7 @@ use crate::ui::widgets::{
 };
 use crate::view::arena::stage::{PortraitPlate, portrait_camera, portrait_stage};
 use crate::view::menu::{
-    CardEntry, CardSlot, SlotEntryData, card_focus, card_model_entry, pin_card,
+    CardEntry, CardSlot, SlotEntryData, card_focus, card_model_fitted, pin_card,
 };
 use crate::view::models::EntryKind;
 
@@ -792,81 +792,87 @@ fn cell_wide(game: model!(Game), slot: usize) -> Entity {
     }
 }
 
-/// A cell: a recessed muted well when empty, or a rarity-coded machined PCB
-/// bay with tier LED pips when occupied. A tap pins its description.
+/// Keep the grid geometry fixed. Hidden results cells receive inventory
+/// changes during combat, so changing tiers must only invalidate paint.
+/// The model sits between the well and its LEDs.
+#[component]
+pub(crate) struct ResultsCell {
+    game: model!(Game),
+    slot: usize,
+    pips: bool,
+}
+
+#[view(component = ResultsCell, invalidation = Visual, priority = 60)]
+pub(crate) fn paint_results_cell(
+    cell: component!(),
+    game: model!(component.game, watch(revision)),
+    theme: res!(Theme),
+    paint: paint!(),
+) {
+    let tier = cell_tier(game, cell.slot);
+    if cell.pips {
+        let rect = paint.rect();
+        if rect.w < Fixed::from_int(WIDE_CELL) || tier == 0 {
+            return;
+        }
+        let transform = paint.transform();
+        let color = theme.resolve(theme::tier(tier));
+        for index in 0..i32::from(tier) {
+            crate::ui::surface::fill(
+                paint,
+                transform,
+                Rect::new(
+                    rect.x + Fixed::from_int(4 + 6 * index),
+                    // Centre the two-pixel LEDs six pixels above the edge.
+                    rect.y + rect.h - Fixed::from_int(7),
+                    Fixed::from_int(4),
+                    Fixed::from_int(2),
+                ),
+                color,
+                Fixed::ZERO,
+            );
+        }
+    } else {
+        let well = if tier == 0 {
+            Surface {
+                skin: Skin::CardMuted,
+                accent: theme::EDGE_SOFT,
+            }
+        } else {
+            Surface {
+                skin: Skin::Slot,
+                accent: theme::tier(tier),
+            }
+        };
+        crate::ui::surface::paint_skin(&well, &theme, paint);
+    }
+}
+
+/// A single resizable model per cell, with a tap to pin its description.
 #[compose]
-fn cell_at(game: model!(Game), slot: usize, size: i32) -> Entity {
-    let show_pips = size >= WIDE_CELL;
+fn cell_at(game: model!(Game), slot: usize, size: prop!(i32)) -> Entity {
     ui! {
-        View (width: Dimension::px(size), height: Dimension::px(size)) [
+        View (width: ${ size.get() }, height: ${ size.get() }) [
             CardSlot { slot: slot as u8, live: results_live },
             CardEntry { slot: slot as u8, resolve: results_slot },
         ] on Tap {
             pin_card(slot as u8);
         } {
             View (
-                visible: ${ results_tier(&game, slot) == 0 },
                 position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
+                top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
             ) [
-                Surface { skin: Skin::CardMuted, accent: theme::EDGE_SOFT },
+                ResultsCell { game: game.clone(), slot, pips: false },
                 IgnoreHitTest,
             ]
+            card_model_fitted (game.clone(), slot as u8, Some(results_slot), ${ [size.get(), 0, 0] })
             View (
-                visible: ${ results_tier(&game, slot) == 1 },
+                visible: ${ slot < WEAPON_SLOTS },
                 position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Slot, accent: theme::TIER[0] },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ results_tier(&game, slot) == 2 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Slot, accent: theme::TIER[1] },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ results_tier(&game, slot) == 3 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Slot, accent: theme::TIER[2] },
-                IgnoreHitTest,
-            ]
-            View (
-                visible: ${ results_tier(&game, slot) >= 4 },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL
-            ) [
-                Surface { skin: Skin::Slot, accent: theme::TIER[3] },
-                IgnoreHitTest,
-            ]
-            card_model_entry (game.clone(), slot as u8, Some(results_slot), size, 0, 0)
-            View (
-                visible: ${ slot < WEAPON_SLOTS && results_is_middleware(&game, slot) },
-                position: Position::Absolute,
-                top: Dimension::px((size - (size * 65 / 100)).max(2) / 2),
-                left: Dimension::px((size - (size * 65 / 100)).max(2) / 2),
-                width: Dimension::px((size * 65 / 100).max(12)),
-                height: Dimension::px((size * 65 / 100).max(12))
+                top: ${ (size.get() - (size.get() * 65 / 100)).max(2) / 2 },
+                left: ${ (size.get() - (size.get() * 65 / 100)).max(2) / 2 },
+                width: ${ (size.get() * 65 / 100).max(12) },
+                height: ${ (size.get() * 65 / 100).max(12) }
             ) [
                 TechIcon {
                     game: game.clone(),
@@ -875,23 +881,13 @@ fn cell_at(game: model!(Game), slot: usize, size: i32) -> Entity {
                 },
                 IgnoreHitTest,
             ]
-            Row (
-                visible: ${ show_pips && results_tier(&game, slot) > 0 },
+            View (
                 position: Position::Absolute,
-                left: Dimension::px(4),
-                top: Dimension::px(size - 6),
-                gap: Dimension::px(2),
-                align: AlignItems::Center
-            ) [IgnoreHitTest] {
-                walk ${ 1u8..=4u8 } with pip by pip {
-                    View (
-                        visible: ${ results_tier(&game, slot) >= pip },
-                        width: Dimension::px(4),
-                        height: Dimension::px(2),
-                        bg_color: ${ theme::tier(results_tier(&game, slot)) }
-                    ) [IgnoreHitTest]
-                }
-            }
+                top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
+            ) [
+                ResultsCell { game: game.clone(), slot, pips: true },
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ results_cell_focused(&game, slot) },
                 position: Position::Absolute,
@@ -921,13 +917,6 @@ fn results_item_pages(game: &GameHandle) -> usize {
     game.read(|g| g.sim.items.len().div_ceil(ITEM_SLOTS).max(1))
 }
 
-/// Whether `slot` in `0..WEAPON_SLOTS` holds a Middleware plugin.
-fn results_is_middleware(game: &GameHandle, slot: usize) -> bool {
-    game.ring_slots()
-        .get(slot)
-        .is_some_and(|s| matches!(s.kind, RingSlotKind::Middleware(_)))
-}
-
 /// Pixel-art `TechIcon` resolver for Middleware plugins mounted in the 6-Ring.
 fn results_ring_tech_icon(game: &Game, slot: usize) -> Option<usize> {
     match game.ring_slots.get(slot)?.kind {
@@ -937,17 +926,20 @@ fn results_ring_tech_icon(game: &Game, slot: usize) -> Option<usize> {
 }
 
 /// The rarity tier (`1..=4`) of a results cell, or `0` when the slot is empty.
+fn cell_tier(game: &Game, slot: usize) -> u8 {
+    if slot < WEAPON_SLOTS {
+        game.ring_slots
+            .get(slot)
+            .filter(|r| r.kind != RingSlotKind::Empty)
+            .map_or(0, |r| r.tier.clamp(1, 4))
+    } else {
+        results_slot(game, slot as u8).map_or(0, |data| data.tier)
+    }
+}
+
 fn results_tier(game: &GameHandle, slot: usize) -> u8 {
     let _ = game.revision();
-    game.read(|g| {
-        if slot < WEAPON_SLOTS {
-            let r = g.ring_slots.get(slot)?;
-            (r.kind != RingSlotKind::Empty).then_some(r.tier.clamp(1, 4))
-        } else {
-            results_slot(g, slot as u8).map(|data| data.tier)
-        }
-    })
-    .unwrap_or(0)
+    game.read(|g| cell_tier(g, slot))
 }
 
 /// Whether this occupied results cell is currently hovered or pinned.

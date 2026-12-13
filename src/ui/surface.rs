@@ -713,6 +713,10 @@ fn tile_ui_chrome(
 
 #[view(component = Surface, name = "Surface", priority = 60)]
 pub fn paint_surface(surface: component!(), theme: res!(Theme), paint: paint!()) {
+    paint_skin(surface, &theme, paint);
+}
+
+pub(super) fn paint_skin(surface: &Surface, theme: &Theme, paint: &mut PaintCtx<'_>) {
     let look = look(surface.skin);
     let rect = paint.rect();
     let transform = paint.transform();
