@@ -3546,11 +3546,12 @@ fn fork_meta(kind: RouteForkKind) -> (Phrase, Phrase, ColorToken) {
     }
 }
 
-/// On a very short phone the usual top toast would obscure the shop tabs.
+/// Compact shops have no spare margin above their tabs.
 /// Reserve the contract row for that notification, then return to the receipt.
 fn compact_toast(game: &GameHandle) -> bool {
-    crate::ui::safe_area::current().content_height() < 326
-        && crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms())
+    is_compact(Fixed::from_int(
+        crate::ui::safe_area::current().content_width(),
+    )) && crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms())
 }
 
 fn show_compact_message(game: &GameHandle) -> bool {

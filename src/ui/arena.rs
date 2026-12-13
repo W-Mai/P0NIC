@@ -139,6 +139,7 @@ fn banner_layout(game: &crate::model::GameHandle) -> (i32, u16) {
     }
     match width.to_int() {
         // Below both plates, with room for the minimap beside the title.
+        ..=459 if area.content_height() >= 420 => (116, theme::TEXT_CAPTION),
         ..=459 => (82, theme::TEXT_CAPTION),
         460..=959 => (pick(width, 56, 132), theme::TEXT_BODY),
         // In the gap between the plates, including the longer English titles.
@@ -162,7 +163,8 @@ fn wave_banner(game: model!(Game)) -> Entity {
             visible: ${ game.hud().phase == Phase::Arena
                 && game.hud().boss_name.is_none()
                 && game.cine() == crate::model::Cine::None
-                && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS }
+                && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS
+                && banner_has_room(&game) }
         ) [IgnoreHitTest] {
             View (padding: Padding::hv_px(8, 3), align: AlignItems::Center) [IgnoreHitTest] {
                 View (
@@ -712,7 +714,9 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ i18n::MATERIALS }
+                    text: ${ if crate::ui::safe_area::current().content_width() < 560 {
+                        Phrase::new("Mats", "材料")
+                    } else { i18n::MATERIALS } }
                 )
                 Text (
                     style: FIGURE,
@@ -3712,88 +3716,120 @@ pub(super) fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, Str
     }
 }
 
-/// Non-intrusive 3-slot live acquisition, fusion & clarity toast feed.
-/// Sits top-center in Arena (dropping cleanly below Boss plate when active),
-/// and top-center above the Shop panel during Shop.
+/// Anchor notifications in the free span of the top HUD, or below the HUD
+/// on portrait phones. All coordinates are relative to the safe area.
+#[derive(Debug, Clone, Copy)]
+struct ToastLayout {
+    left: i32,
+    top: i32,
+    width: i32,
+    slots: usize,
+}
+
+fn toast_layout(game: &crate::model::GameHandle) -> ToastLayout {
+    let area = crate::ui::safe_area::current();
+    let (w, h) = (area.content_width(), area.content_height());
+    let compact = is_compact(Fixed::from_int(w));
+    let tower = game.hud().tower_active;
+    let beside = tower && game.input_mode() == InputMode::Touch && area.short_landscape();
+    let boss = plate_visible(game);
+    let (x0, x1, y) = if game.hud().phase == Phase::Shop {
+        (12, w - 12, 8)
+    } else if compact {
+        // Vitals are 124 px. On short touch screens the map occupies another
+        // 82 px next to the speed, run state and pause controls.
+        let right = w - if beside { 304 } else { 218 };
+        if right - 138 >= 212 {
+            (138, right, if boss { 54 } else { 8 })
+        } else if h >= 420 {
+            (10, w - 10, if tower || boss { 150 } else { 124 })
+        } else if beside {
+            // The map sits left of the timer. Use the space below the
+            // clock rather than starting under the taller map.
+            (w - 174, w - 8, 60)
+        } else {
+            // Below the clock and boss strip, between buffs and minimap.
+            (136, w - if tower { 96 } else { 10 }, 60)
+        }
+    } else if w >= 1024 {
+        (326, w - 400, if boss { 90 } else { 14 })
+    } else {
+        (16, w - 16, if tower { 192 } else { 158 })
+    };
+    let width = (x1 - x0).clamp(1, if compact { 370 } else { 480 });
+    // Keep the area around the player free even with three simultaneous drops.
+    let slots = if game.hud().phase == Phase::Shop {
+        1
+    } else {
+        ((h / 2 - 30 - y) / 68).clamp(1, 3) as usize
+    };
+    ToastLayout {
+        left: x0 + (x1 - x0 - width) / 2,
+        top: y,
+        width,
+        slots,
+    }
+}
+
+/// A floor title must never peek out on either side of a notification.
+/// The permanent wave/floor readout stays visible above the fight.
+fn banner_has_room(game: &crate::model::GameHandle) -> bool {
+    let now = game.clock_ms();
+    let entries = game.toasts();
+    if !toast_live(entries[0], now) {
+        return true;
+    }
+    let layout = toast_layout(game);
+    let rows = entries
+        .iter()
+        .take(layout.slots)
+        .take_while(|&&e| toast_live(e, now))
+        .count();
+    let (top, size) = banner_layout(game);
+    top + line_box(size) + 8 <= layout.top || top >= layout.top + rows as i32 * 68
+}
+
+/// The newest acquisitions go first. Rotate overflow through the last
+/// visible row while it is still live instead of piling it over the hero.
+fn show_toast(game: &crate::model::GameHandle, slot: usize) -> bool {
+    let entries = game.toasts();
+    let now = game.clock_ms();
+    if !toast_live(entries[slot], now) {
+        return false;
+    }
+    if game.hud().phase == Phase::Shop {
+        return slot == 0;
+    }
+    let last = toast_layout(game).slots - 1;
+    if slot < last {
+        return true;
+    }
+    let n = entries[last..]
+        .iter()
+        .take_while(|&&entry| toast_live(entry, now))
+        .count();
+    let turn = now.saturating_sub(entries[0].at_ms) / 1150;
+    n != 0 && slot == last + (turn % n as u64) as usize
+}
+
 #[compose]
 fn loot_toast_feed(game: model!(Game)) -> Entity {
     ui! {
-        View (
-            visible: ${ game.screen() == Screen::Arena
-                && !game.paused()
-                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) },
+        Column (
+            visible: ${ game.screen() == Screen::Arena && !game.paused() && !game.full_map_open()
+                && !matches!(game.cine(), Cine::BossIntro { .. } | Cine::BossDeath { .. } | Cine::Transform { .. })
+                && (game.hud().phase == Phase::Arena
+                    || (game.hud().phase == Phase::Shop && game.route_picker().is_none()
+                        && !is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())))) },
             position: Position::Absolute,
-            top: ${ crate::ui::safe_area::current().top },
-            left: ${ crate::ui::safe_area::current().left },
-            width: ${ crate::ui::safe_area::current().width() },
-            height: ${ crate::ui::safe_area::current().height() }
+            top: ${ crate::ui::safe_area::current().top + toast_layout(&game).top },
+            left: ${ crate::ui::safe_area::current().left + toast_layout(&game).left },
+            width: ${ Dimension::px(toast_layout(&game).width) },
+            gap: 4,
+            align: AlignItems::Stretch
         ) [IgnoreHitTest] {
-            Column (
-                visible: ${ game.hud().phase == Phase::Arena && !plate_visible(&game) },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: @width { Padding {
-                    top: Dimension::px(pick(width, 8, 14)),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                } },
-                row_gap: 6,
-                column_gap: 6,
-                align: AlignItems::Center,
-                justify: JustifyContent::FlexStart
-            ) [IgnoreHitTest] {
-                walk ${ 0..3usize } with slot by slot {
-                    toast_pill (game.clone(), slot)
-                }
-            }
-            Column (
-                visible: ${ game.hud().phase == Phase::Arena && plate_visible(&game) },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: @width { Padding {
-                    top: Dimension::px(pick(width, 54, 88)),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                } },
-                row_gap: 6,
-                column_gap: 6,
-                align: AlignItems::Center,
-                justify: JustifyContent::FlexStart
-            ) [IgnoreHitTest] {
-                walk ${ 0..3usize } with slot by slot {
-                    toast_pill (game.clone(), slot)
-                }
-            }
-            Column (
-                visible: ${ game.hud().phase == Phase::Shop
-                    && game.route_picker().is_none()
-                    && crate::ui::safe_area::current().content_height() >= 326
-                    && !(crate::ui::shop::shop_tab() == 1 && crate::ui::widgets::is_compact(game.read(|g| g.input.viewport[0]))) },
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                padding: Padding {
-                    top: Dimension::px(8),
-                    right: Dimension::px(12),
-                    bottom: Dimension::px(0),
-                    left: Dimension::px(12),
-                },
-                row_gap: 4,
-                column_gap: 4,
-                align: AlignItems::Center,
-                justify: JustifyContent::FlexStart
-            ) [IgnoreHitTest] {
-                toast_pill (game.clone(), 0)
+            walk ${ 0..3usize } with slot by slot {
+                toast_pill (game.clone(), slot)
             }
         }
     }
@@ -3807,15 +3843,15 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
 fn toast_pill(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Column (
-            visible: ${ toast_live(game.toasts()[slot], game.clock_ms()) },
-            max_width: @width { Dimension::px(pick(width, 340, 620)) },
+            visible: ${ show_toast(&game, slot) },
+            width: Dimension::FULL,
             padding: Padding {
-                top: Dimension::px(6),
-                right: Dimension::px(14),
-                bottom: Dimension::px(5),
-                left: Dimension::px(13),
+                top: Dimension::px(4),
+                right: Dimension::px(7),
+                bottom: Dimension::px(3),
+                left: Dimension::px(10),
             },
-            row_gap: 3,
+            row_gap: 2,
             column_gap: 3,
             align: AlignItems::Stretch,
             shrink: 0
@@ -3842,7 +3878,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 height: Dimension::px(22),
                 bg_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 }
             ) [IgnoreHitTest]
-            Row (gap: 7, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+            Row (width: Dimension::FULL, gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                 View (
                     visible: ${ toast_has_tech_icon(game.toasts()[slot]) },
                     width: Dimension::px(18),
@@ -3879,26 +3915,22 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                         shrink: 0
                     )
                 }
-                // Highlighted item/event headline in rarity/semantic accent.
                 Text (
-                    style: LABEL,
-                    font_size: theme::TEXT_CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    style: crate::ui::widgets::NOTE,
+                    grow: 1, min_width: 0,
                     text_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
                     text: ${ toast_parts(game.toasts()[slot], game.lang()).1 },
-                    capacity: 160,
-                    shrink: 0
-                )
-                // Effect description in crisp bright surface ink for instant readability.
-                Text (
-                    visible: ${ !toast_parts(game.toasts()[slot], game.lang()).2.is_empty() },
-                    style: CAPTION_START,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurface,
-                    text: ${ format_args!("· {}", toast_parts(game.toasts()[slot], game.lang()).2) },
-                    capacity: 192
+                    capacity: 160
                 )
             }
+            Text (
+                visible: ${ !toast_parts(game.toasts()[slot], game.lang()).2.is_empty() },
+                width: Dimension::FULL,
+                style: crate::ui::widgets::NOTE,
+                text_color: ColorToken::OnSurface,
+                text: ${ toast_parts(game.toasts()[slot], game.lang()).2 },
+                capacity: 256
+            )
             // Live draining 2px lifetime progress bar at the base of the telemetry plate.
             ProgressBar (
                 style: METER_BAR,
@@ -3916,6 +3948,78 @@ mod tests {
     use super::*;
     use mirui::core::time::mock;
     use mirui::ui::ComputedRect;
+
+    #[test]
+    fn notifications_share_the_safe_width_with_the_clock_and_vitals() {
+        let _clock = mock::install();
+        for (w, h) in [(400, 240), (390, 758), (710, 369), (1280, 720)] {
+            mock::set_ms(100);
+            let mut app = App::headless(w, h);
+            let game = crate::install(&mut app);
+            game.update(|g| {
+                g.set_mode(crate::sim::RunMode::Classic);
+                g.start_run();
+                g.skip_cine();
+                g.set_lang(Lang::En);
+                g.set_input_mode(InputMode::Touch);
+                g.sim.player.invuln = Fixed::from_int(10);
+            });
+            mock::advance_ms(20);
+            app.tick();
+            game.update(|g| {
+                g.push_toast(ToastKind::RingFull);
+                g.push_toast(ToastKind::ItemGained {
+                    item: crate::data::ItemId::Disclaimer,
+                    tier: 4,
+                });
+            });
+            for _ in 0..6 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            let layout = toast_layout(&game);
+            let find = |label: &str| {
+                app.world
+                    .query::<Text>()
+                    .iter()
+                    .find_map(|(e, t)| {
+                        let rect = app.world.get::<ComputedRect>(e)?.0;
+                        (rect.w > Fixed::ZERO
+                            && rect.h > Fixed::ZERO
+                            && t.resolve(None).contains(label))
+                        .then_some(rect)
+                    })
+                    .unwrap_or_else(|| panic!("{w}x{h} missing {label}"))
+            };
+            let title = find("Disclaimer");
+            let effect = find("Collector reward");
+            let hp = find("HP");
+            let speed = find("1x");
+            assert!(
+                title.y + title.h <= effect.y,
+                "{w}x{h}: {title:?} / {effect:?}"
+            );
+            for row in [title, effect] {
+                assert!(row.x >= Fixed::from_int(layout.left));
+                assert!(row.x + row.w <= Fixed::from_int(layout.left + layout.width));
+                assert!(row.y + row.h < Fixed::from(h) / 2, "{w}x{h}: {row:?}");
+                for hud in [hp, speed] {
+                    assert!(
+                        row.x >= hud.x + hud.w || row.x + row.w <= hud.x || row.y >= hud.y + hud.h,
+                        "{w}x{h}: {row:?} vs {hud:?}"
+                    );
+                }
+            }
+            if layout.slots == 1 {
+                assert!(show_toast(&game, 0) && !show_toast(&game, 1));
+                for _ in 0..40 {
+                    mock::advance_ms(32);
+                    app.tick();
+                }
+                assert!(!show_toast(&game, 0) && show_toast(&game, 1));
+            }
+        }
+    }
 
     #[test]
     fn stagger_prompt_fits_between_the_two_touch_hud_plates() {
