@@ -3896,7 +3896,7 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
                 && !game.cine().hides_hud()
                 && (game.hud().phase == Phase::Arena
                     || (game.hud().phase == Phase::Shop && game.route_picker().is_none()
-                        && !is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())))) },
+                        && !crate::ui::shop::compact())) },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top + toast_layout(&game).top },
             left: ${ crate::ui::safe_area::current().left + toast_layout(&game).left },

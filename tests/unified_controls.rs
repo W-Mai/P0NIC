@@ -1881,3 +1881,139 @@ fn paging_a_loadout_moves_inspection_and_the_next_trade_together() {
         assert_eq!(game.items()[3].tier, 4);
     }
 }
+
+#[test]
+fn shop_controls_stay_inside_windows_between_phone_and_full_desktop() {
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::{i18n::Lang, ui::shop::ShopHoverTarget, view::menu::CardSlot};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_input_mode(InputMode::Touch);
+        g.set_lang(Lang::En);
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 1127;
+        g.sim.offers = vec![
+            Offer {
+                kind: OfferKind::Item(ItemId::LifeStone, 1),
+                price: 123,
+                locked: false,
+                sold: false
+            };
+            4
+        ];
+        g.sim.items = vec![
+            p0nic::sim::ItemInst {
+                def: ItemId::Magnet,
+                tier: 2
+            };
+            67
+        ];
+    });
+    for (w, h) in [
+        (1280, 720),
+        (1080, 640),
+        (1080, 580),
+        (1080, 640),
+        (1024, 642),
+        (960, 720),
+        (834, 540),
+        (568, 540),
+        (710, 363),
+        (548, 278),
+        (390, 758),
+        (320, 240),
+        (400, 225),
+        (1280, 720),
+    ] {
+        app.resize(w, h);
+        for tab in [0, 1] {
+            game.switch_shop_tab(tab);
+            if tab == 1 {
+                game.select_owned_item(66);
+            }
+            for _ in 0..6 {
+                mock::advance_ms(100);
+                app.tick();
+            }
+            app.render().unwrap();
+            let bounds = |e| {
+                let r = app.world.get::<ComputedRect>(e)?.0;
+                if is_hidden_in_tree(&app.world, e) || r.w <= Fixed::ZERO || r.h <= Fixed::ZERO {
+                    return None;
+                }
+                assert!(
+                    r.x >= Fixed::ZERO
+                        && r.y >= Fixed::ZERO
+                        && r.x + r.w <= Fixed::from(w)
+                        && r.y + r.h <= Fixed::from(h),
+                    "{w}x{h} tab {tab}: {r:?}"
+                );
+                Some(r)
+            };
+            let mut targets = app
+                .world
+                .query::<ShopHoverTarget>()
+                .iter()
+                .filter(|(_, t)| t.focus < 4)
+                .filter_map(|(e, t)| Some((t.focus, bounds(e)?)))
+                .collect::<Vec<_>>();
+            targets.sort_by_key(|t| t.0);
+            assert_eq!(
+                targets.len(),
+                if tab == 0 { 4 } else { 0 },
+                "{w}x{h} tab {tab}"
+            );
+            let label = |name: &str| {
+                app.world
+                    .query::<Text>()
+                    .iter()
+                    .filter(|(_, t)| t.resolve(None) == name)
+                    .find_map(|(e, _)| bounds(e))
+                    .unwrap_or_else(|| panic!("{w}x{h} tab {tab}: missing {name}"))
+            };
+            let header = label("Loadout");
+            let next = label("Pick route");
+            assert!(header.y + header.h <= next.y, "{w}x{h}");
+            for (i, (_, r)) in targets.iter().enumerate() {
+                assert!(
+                    r.y >= header.y + header.h && r.y + r.h <= next.y,
+                    "{w}x{h}: {r:?}"
+                );
+                for (_, prev) in &targets[..i] {
+                    assert!(r.x >= prev.x + prev.w || r.y >= prev.y + prev.h);
+                }
+            }
+            if tab == 1 && (w < 1080 || h < 640) {
+                let cards = app
+                    .world
+                    .query::<CardSlot>()
+                    .iter()
+                    .filter(|(_, c)| game.read(|g| (c.live)(g)))
+                    .filter_map(|(e, _)| bounds(e))
+                    .collect::<Vec<_>>();
+                assert_eq!(cards.len(), 6, "{w}x{h}: {cards:?}");
+                assert!(
+                    cards
+                        .iter()
+                        .all(|r| r.y >= header.y + header.h && r.y + r.h <= next.y)
+                );
+                label("12 / 12");
+                let name = p0nic::data::item_transform_tag(ItemId::Magnet).def().name.0;
+                assert!(
+                    app.world.query::<Text>().iter().any(|(e, t)| {
+                        !is_hidden_in_tree(&app.world, e)
+                            && t.resolve(None).starts_with(name)
+                            && t.resolve(None).contains("/3\n")
+                    }),
+                    "{w}x{h} missing set breakdown"
+                );
+            }
+        }
+    }
+}

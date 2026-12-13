@@ -1238,12 +1238,26 @@ pub fn card_model_entry(
     top: i32,
 ) -> Entity {
     ui! {
+        card_model_fitted (game.clone(), slot, resolve, [size, left, top])
+    }
+}
+
+/// A single live slot whose [side, left, top] and camera zoom change together
+/// as a card is resized. Do not layer differently sized viewports over it.
+#[compose]
+pub(crate) fn card_model_fitted(
+    game: model!(Game),
+    slot: u8,
+    resolve: Option<SlotEntry>,
+    frame: prop!([i32; 3]),
+) -> Entity {
+    ui! {
         View (
             position: Position::Absolute,
-            left: Dimension::px(left),
-            top: Dimension::px(top),
-            width: Dimension::px(size),
-            height: Dimension::px(size)
+            left: ${ Dimension::px(frame.get()[1]) },
+            top: ${ Dimension::px(frame.get()[2]) },
+            width: ${ Dimension::px(frame.get()[0]) },
+            height: ${ Dimension::px(frame.get()[0]) }
         ) [
             CardGlow { slot, game: game.clone(), resolve },
             IgnoreHitTest,
@@ -1255,7 +1269,7 @@ pub fn card_model_entry(
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 stage: ${ card_stage(slot) },
-                camera: ${ card_camera_entry(&game, slot, resolve, size) },
+                camera: ${ card_camera_entry(&game, slot, resolve, frame.get()[0]) },
                 resolution: mirui_sprite_stack::Resolution::Native
             ) [IgnoreHitTest]
         }

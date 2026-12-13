@@ -4,7 +4,7 @@ use super::*;
 use crate::data::{EnemyId, ItemId, WAVES};
 use crate::sim::route_fork::BOUNTY_SECONDS;
 use crate::ui::safe_area;
-use crate::view::menu::card_model_entry;
+use crate::ui::widgets::{is_compact, pick};
 use mirui::ui::layout::FlexDirection;
 
 const PICK: Phrase = Phrase::new("Choose a route", "选择路线");

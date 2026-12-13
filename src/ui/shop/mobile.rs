@@ -1,10 +1,10 @@
 //! Compact shop studio. The six-slot board and inspector share a row on
 //! phones in landscape and stack in portrait. Only the description scrolls.
 use super::*;
+use crate::data::weapon_transform_tag;
 use crate::ui::circuit::{
     SYNERGY_PILLS, ring_slot_phrase, slot_linked_to_selected, slot_telemetry_line,
 };
-use crate::view::menu::card_model_entry;
 use mirui::ui::layout::FlexDirection;
 
 const fn paragraph() -> ParagraphStyle {
@@ -59,12 +59,113 @@ fn is_selected(game: &GameHandle, slot: usize) -> bool {
     })
 }
 
-fn height(game: &GameHandle) -> i32 {
-    let available = crate::ui::safe_area::current()
-        .content_height()
-        .min(game.read(|g| g.input.viewport[1].to_int()));
-    // Two 4px insets, the shop header, footer and their gaps.
-    (available - 68).clamp(138, 516)
+pub(super) struct Metrics {
+    pub(super) header: i32,
+    pub(super) workbench: i32,
+    pub(super) card: i32,
+    pub(super) action: i32,
+    pub(super) route: i32,
+    pub(super) footer: i32,
+    studio: i32,
+}
+
+/// Both tabs use the same outer margins. Give extra vertical room to the
+/// touch targets first, then to each offer's stats and set progress.
+pub(super) fn metrics() -> Metrics {
+    let available = crate::ui::safe_area::current().content_height();
+    let (header, workbench, action, route, footer) = if available >= 320 {
+        (32, 28, 28, 30, 34)
+    } else {
+        (20, 20, 20, 22, 24)
+    };
+    // Two nested 4px insets at both ends, plus two gaps between the three bands.
+    let studio = available - 6 * theme::GAP_XS - header - footer;
+    let grid = studio - workbench - route - 2 * theme::GAP_XS;
+    let card = ((grid - theme::GAP_SM) / 2).clamp(48, 220);
+    Metrics {
+        header,
+        workbench,
+        card,
+        action,
+        route,
+        footer,
+        studio: studio.clamp(138, 560),
+    }
+}
+
+pub(super) fn narrow() -> bool {
+    crate::ui::safe_area::current().content_width() < 380
+}
+
+pub(super) fn large_art() -> bool {
+    metrics().card >= 148
+}
+
+pub(super) fn title_font() -> u16 {
+    if large_art() && crate::ui::safe_area::current().content_width() >= 500 {
+        theme::TEXT_BODY
+    } else {
+        theme::TEXT_CAPTION
+    }
+}
+
+pub(super) fn offer_frame() -> [i32; 3] {
+    if !large_art() {
+        return [SLOT_COMPACT, 3, 3];
+    }
+    let width = crate::ui::safe_area::current().content_width();
+    let card = (width - 4 * theme::GAP_XS - theme::GAP_SM) / COMPACT_COLS;
+    let side = (metrics().card - 118).clamp(30, 84);
+    [side, (card - side) / 2, 31]
+}
+
+fn side_by_side() -> bool {
+    let safe = crate::ui::safe_area::current();
+    metrics().studio < 340
+        || (safe.content_width() >= 600 && safe.content_width() >= safe.content_height())
+}
+
+pub(super) fn small_inspector() -> bool {
+    side_by_side() && crate::ui::safe_area::current().content_width() < 440
+}
+
+fn tile_width() -> i32 {
+    let width = crate::ui::safe_area::current().content_width() - 4 * theme::GAP_XS;
+    let board = if side_by_side() {
+        (width - 6) / 2
+    } else {
+        width
+    };
+    (board - 4) / 2
+}
+
+fn tile_height() -> i32 {
+    let h = if side_by_side() {
+        metrics().studio
+    } else {
+        (metrics().studio - 6) / 2
+    };
+    (h - 26 - 3 * theme::GAP_XS) / 3
+}
+
+fn tile_art() -> i32 {
+    let tile = tile_height();
+    if tile_width() < 116 {
+        18
+    } else {
+        (tile - 12).clamp(22, 52).min(tile_width() / 4)
+    }
+}
+
+pub(super) fn offer_tags(game: &GameHandle, index: usize) -> String {
+    let tier = offer_tier(game.offers()[index]).max(1);
+    let set = offer_set_badge(game, index).0;
+    let meta = offer_meta_badge(game, index).0;
+    if meta.is_empty() {
+        format!("T{tier} · {set}")
+    } else {
+        format!("T{tier} · {set} · {meta}")
+    }
 }
 
 fn item(game: &GameHandle) -> Option<usize> {
@@ -97,7 +198,7 @@ fn art_live(g: &Game) -> bool {
         && g.hud.phase == Phase::Shop
         && g.route_picker.is_none()
         && shop_tab() == 1
-        && is_compact(g.input.viewport[0])
+        && compact()
 }
 
 fn art(g: &Game, slot: u8) -> Option<SlotEntryData> {
@@ -150,6 +251,35 @@ fn links(game: &GameHandle) -> String {
     out
 }
 
+// The focused module and owned gear both participate in three-piece
+// transformations. Keep the effect readable even on a one-line tile.
+fn set_detail(game: &GameHandle) -> String {
+    let tag = if let Some(i) = item(game) {
+        let Some(it) = game.items().get(i).copied() else {
+            return String::new();
+        };
+        item_transform_tag(it.def)
+    } else {
+        match game.ring_slots()[selected(game)].kind {
+            RingSlotKind::Weapon(id) => weapon_transform_tag(id),
+            RingSlotKind::Middleware(id) => id.def().tag,
+            RingSlotKind::Empty => return String::new(),
+        }
+    };
+    let hud = game.hud();
+    let count = if hud.transformations & tag.bit() != 0 {
+        3
+    } else {
+        hud.tag_counts[tag as usize].min(3)
+    };
+    let def = tag.def();
+    format!(
+        "{} {count}/3\n{}",
+        i18n::phrase(def.name).get(),
+        i18n::phrase(def.desc).get()
+    )
+}
+
 fn stats(game: &GameHandle) -> String {
     let s = selected(game);
     let core = ring_slot_core_stats(game, s);
@@ -172,9 +302,9 @@ pub(super) fn mobile_studio(game: model!(Game)) -> Entity {
     ui! {
         Row (
             width: Dimension::FULL,
-            height: ${ Dimension::px(height(&game)) },
+            height: ${ Dimension::px(metrics().studio) },
             direction: ${
-                if height(&game) < 340 || (crate::ui::widgets::viewport_is_short() && game.read(|g| g.input.viewport[0].to_int()) >= 480) {
+                if side_by_side() {
                     FlexDirection::Row
                 } else {
                     FlexDirection::Column
@@ -265,7 +395,8 @@ fn module_card(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Row (
             grow: 1, min_width: 0, min_height: 0, padding: 3,
-            align: AlignItems::Center, gap: 2,
+            direction: ${ if tile_width() < 116 { FlexDirection::Column } else { FlexDirection::Row } },
+            align: AlignItems::Center, justify:JustifyContent::Center, gap: 2,
         ) [
             Surface {skin: Skin::Card, accent: ColorToken::Primary},
             CardSlot {slot: slot as u8, live: art_live},
@@ -277,15 +408,19 @@ fn module_card(game: model!(Game), slot: usize) -> Entity {
         } {
             View (visible:${is_selected(&game,slot)},position: Position::Absolute, left:0,top:0,width:Dimension::FULL,height:Dimension::FULL)
                 [Surface {skin:Skin::CardSelected,accent:theme::COIN},IgnoreHitTest]
-            View (width:Dimension::px(3),height:Dimension::FULL,shrink:0,bg_color:${accent(&game,slot)}) [IgnoreHitTest]
-            View (width: Dimension::px(24), height: Dimension::px(24),shrink:0,
+            View (visible:${tile_width() >= 116},width:Dimension::px(3),height:Dimension::FULL,shrink:0,bg_color:${accent(&game,slot)}) [IgnoreHitTest]
+            View (width: ${Dimension::px(tile_art())}, height: ${Dimension::px(tile_art())},shrink:0,
                 visible: ${gear_index(&game,slot).is_some() || (item(&game).is_none() && ring_slot_occupied(&game,slot))}
             ) [IgnoreHitTest] {
-                card_model_entry (game.clone(),slot as u8,Some(art),24,0,0)
+                card_model_fitted (game.clone(),slot as u8,Some(art),${ [tile_art(),0,0] })
             }
-            Column (grow: 1, min_width: 0, justify: JustifyContent::Center, align: AlignItems::Stretch) [IgnoreHitTest] {
+            Text (visible:${tile_width() < 116}, style: OFFER_ACTION, width: Dimension::FULL, height: 16, text: ${title(&game,slot)}, capacity: 128)
+            Column (visible:${tile_width() >= 116}, grow: 1, min_width: 0, justify: JustifyContent::Center, align: AlignItems::Stretch) [IgnoreHitTest] {
                 Text (style: OFFER_ACTION, height: Dimension::px(16), text: ${title(&game,slot)}, capacity: 128)
-                Text (style: OFFER_ACTION, height: Dimension::px(16), text_color: ${readout(&game,slot).1}, text: ${readout(&game,slot).0}, capacity: 512)
+                Text (
+                    style: OFFER_NOTE_3LINE, height: ${ Dimension::px(((tile_height() - 24) / 16).clamp(1,3) * 16) },
+                    text_color: ${readout(&game,slot).1}, text: ${readout(&game,slot).0}, capacity: 512
+                )
             }
         }
     }
@@ -332,6 +467,7 @@ fn inspector(game: model!(Game)) -> Entity {
                         capacity: 1536)
                     View (width:Dimension::FULL,height:Dimension::px(1),bg_color:theme::EDGE_SOFT)
                     Text (style: DETAIL, text_color: theme::COIN, text: ${links(&game)}, capacity: 768)
+                    Text (style: DETAIL, text_color: theme::METER_SHIELD, text: ${set_detail(&game)}, capacity: 512)
                     Text (style: CAPTION_START, visible: ${game.ring_swap_armed()}, text_color: theme::COIN, text: ${i18n::RING_SWAP_ARMED})
                 }
             }
@@ -353,10 +489,10 @@ fn inspector(game: model!(Game)) -> Entity {
                             text: ${ if i == 0 { i18n::RING_MOVE_LEFT } else { i18n::RING_MOVE_RIGHT } })
                     }
                 }
-                View (grow:1,min_width:0,align:AlignItems::Center,justify:JustifyContent::Center)
+                View (grow:1,min_width:36,align:AlignItems::Center,justify:JustifyContent::Center)
                 [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback]
                 on Tap {game.arm_ring_swap_at(selected(&game));} {
-                    Text (style: OFFER_ACTION, text_color: theme::COIN, text: ${if game.ring_swap_armed(){Phrase::new("Cancel","取消")}else{i18n::RING_SWAP_BTN}})
+                    Text (style: OFFER_ACTION, text_color: theme::COIN, text: ${if game.ring_swap_armed() && small_inspector(){Phrase::new("X","取消")}else if game.ring_swap_armed(){Phrase::new("Cancel","取消")}else{i18n::RING_SWAP_BTN}})
                 }
                 sell (game.clone(),false)
             }
@@ -377,7 +513,7 @@ fn inspector(game: model!(Game)) -> Entity {
 fn sell(game: model!(Game), gear: bool) -> Entity {
     ui! {
         View (visible: ${gear || ring_slot_can_sell(&game,selected(&game))},
-              width:Dimension::px(69),shrink:0,align:AlignItems::Center,justify:JustifyContent::Center)
+              width:${Dimension::px(if small_inspector(){54}else{69})},shrink:0,align:AlignItems::Center,justify:JustifyContent::Center)
         [Surface {skin:Skin::Quiet,accent:ColorToken::Error},InteractionFeedback]
         on Tap { sell_current(&game,gear); } {
             Text (style: OFFER_ACTION,text_color: ColorToken::Error,
