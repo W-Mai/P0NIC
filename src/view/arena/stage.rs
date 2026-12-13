@@ -505,6 +505,7 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
 mod cast;
 mod flat;
 mod perspective;
+mod shell;
 pub(super) use cast::{Actor, ActorPass};
 
 fn actor_visual(game: &Game, uid: u32) -> Actor {
@@ -585,6 +586,7 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
             roll,
         },
     )
+    .with_enemy(e.kind)
 }
 
 /// One interactive 3D voxel room prop (desk, server rack, battery, coffee

@@ -7,6 +7,7 @@ use super::{
     Camera, Fixed, Game, Geometry, HeroFrame, MUTATED_UID, PART_UID_BASE, PLAYER_UID, Pose,
     PreparedSpriteStack, StackVisual, actor_visual, body_stack, camera, part_stack,
 };
+use crate::data::EnemyId;
 use mirui::types::Color;
 use mirui_sprite_stack::raster::{
     SceneCanvas,
@@ -19,6 +20,7 @@ pub(in crate::view::arena) struct Actor {
     pose: Pose,
     pub(super) palette: &'static [[u8; 4]],
     flash: Fixed,
+    enemy: Option<EnemyId>,
 }
 
 impl Actor {
@@ -28,7 +30,22 @@ impl Actor {
             pose,
             palette: stack.palette(),
             flash: Fixed::ZERO,
+            enemy: None,
         }
+    }
+
+    pub(super) fn with_enemy(mut self, kind: EnemyId) -> Self {
+        self.enemy = Some(kind);
+        self
+    }
+
+    pub(super) fn level(&self, largest_cell: Fixed) -> mirui_sprite_stack::SparseLevel<'static> {
+        if let Some(kind) = self.enemy
+            && let Some(shell) = super::shell::select(kind, self.stack, largest_cell)
+        {
+            return shell;
+        }
+        self.stack.levels()[0]
     }
 
     pub(super) fn with_flash(mut self, flash: Fixed) -> Self {
@@ -227,7 +244,6 @@ fn draw_batch(actors: &[Actor], cam: Camera, pixels: [u16; 2], tile: &mut SceneC
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::EnemyId;
     use crate::view::arena::stage::enemy_stack;
     use mirui_sprite_stack::raster::{Frame, Projection, Workspace};
 
@@ -309,6 +325,44 @@ mod tests {
     }
 
     #[test]
+    fn subpixel_enemies_keep_the_full_colour_and_depth_behind_cover() {
+        let mut frame = Frame::new(80, 64).unwrap();
+        let mut work = Workspace::new(80, 64).unwrap();
+        let mut cam = camera::camera([Fixed::ZERO; 3]);
+        work.with_canvas(&mut frame, |tile| {
+            for third in [false, true] {
+                cam.pitch = Fixed::from_int(if third { 22 } else { 55 });
+                cam.yaw = Fixed::from_int(if third { 31 } else { 0 });
+                cam.focal_distance = third.then_some(Fixed::from_int(260));
+                cam.scale = Fixed::from_ratio(if third { 165 } else { 110 }, 256);
+                let p = camera::projection(cam, [80, 64]);
+                for id in EnemyId::ALL.into_iter().filter(|id| !id.def().boss) {
+                    let actor = Actor::new(
+                        enemy_stack(id, Fixed::ONE, false),
+                        Pose {
+                            position: [Fixed::ZERO; 3],
+                            yaw: Fixed::from_int(id as i32 * 113 % 360),
+                            pitch: Fixed::ZERO,
+                            roll: Fixed::from_int(3),
+                        },
+                    )
+                    .with_enemy(id);
+                    let mut t = actor.transform(cam);
+                    t.origin = [
+                        Fixed::from_ratio(-5, 7),
+                        Fixed::from_int(17),
+                        Fixed::from_ratio(-5, 3),
+                    ];
+                    assert!(
+                        matches_reference(&actor, t, &p, tile, true),
+                        "{id:?}, third={third}"
+                    );
+                }
+            }
+        });
+    }
+
+    #[test]
     fn optimized_samples_match_reference_colour_and_depth() {
         let mut frame = Frame::new(83, 55).unwrap();
         let mut work = Workspace::new(83, 55).unwrap();
@@ -346,6 +400,7 @@ mod tests {
                                     roll: Fixed::from_int(k as i32 * 3),
                                 },
                             )
+                            .with_enemy(id)
                             .with_flash(Fixed::HALF);
                             if yaw == 35 {
                                 // Alternate reward palettes provide RGB while the
