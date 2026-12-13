@@ -976,7 +976,7 @@ impl Game {
             self.sim.cinematic = self.blocks_sim_cine();
             self.sync_cine_camera();
 
-            let prev_real_hp_lost = self.sim.player.real_hp_lost_wave;
+            let mut hp_damaged = false;
             let mut trig_intro: Option<EnemyId> = None;
             let mut trig_phase: Option<(EnemyId, u8)> = None;
             let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
@@ -1037,6 +1037,7 @@ impl Game {
                         break;
                     }
                     self.sim.step(step_dt, move_input);
+                    hp_damaged |= self.sim.hp_hit_pending;
                     for (event, contact) in self.sim.drain_with_contacts() {
                         self.fx.ingest_contact(&event, contact);
                         let suppress_plain = matches!(
@@ -1246,8 +1247,7 @@ impl Game {
             // High-priority hero hurt & shield-break feedback: always placed at
             // the front of the cue queue so the 3-cue per-frame budget never
             // swallows player damage feedback behind routine gunfire/pickups.
-            if player_hit || shield_broke {
-                let hp_damaged = self.sim.player.real_hp_lost_wave > prev_real_hp_lost;
+            if hp_damaged || player_hit || shield_broke {
                 let hero = self.sim.config.character;
                 if shield_broke {
                     if hp_damaged {
@@ -1269,6 +1269,7 @@ impl Game {
             }
             self.sync_hud();
             if self.sim.phase == Phase::Arena
+                && !hp_damaged
                 && !player_hit
                 && !shield_broke
                 && let Some(cue) =

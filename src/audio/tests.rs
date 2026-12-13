@@ -495,6 +495,22 @@ fn player_hurt_and_shield_cues_prioritize_front_of_queue() {
         Some(HURT_RUBBER_DUCK.get()),
         "real HP hit should push hero-specific HURT_RUBBER_DUCK to front: {cues:?}"
     );
+
+    // A hit can arrive before the step, when the bounded event list is full.
+    // Neither the event nor a change in the wave counter is then observable.
+    mock::advance_ms(20);
+    game.update(|g| {
+        g.sim.enemies.clear();
+        g.sim.player.invuln = Fixed::ZERO;
+        g.sim
+            .events
+            .resize(crate::sim::MAX_EVENTS, SimEvent::LevelUp { level: 2 });
+        g.sim.hurt_player(Fixed::ONE, Fixed::ZERO, Fixed::ZERO);
+        assert!(g.sim.hp_hit_pending);
+        g.tick(1_080);
+        assert_eq!(g.take_cues()[0], Some(HURT_RUBBER_DUCK));
+        assert!(!g.sim.hp_hit_pending);
+    });
 }
 
 #[test]

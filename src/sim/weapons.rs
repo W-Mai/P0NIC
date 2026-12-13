@@ -671,6 +671,7 @@ impl Sim {
             && self.has_effect(ItemEffect::LegacyBug)
             && self.rng.chance(Fixed::from_ratio(1, 25))
         {
+            self.hp_hit_pending |= self.player.hp > Fixed::ZERO;
             self.player.hp = (self.player.hp - Fixed::ONE).max(Fixed::ZERO);
             self.emit(SimEvent::PlayerHit {
                 amount: Fixed::ONE,

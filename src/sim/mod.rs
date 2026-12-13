@@ -225,6 +225,9 @@ pub struct Sim {
     pub(crate) spawn_frac: Fixed64,
     pub(crate) events: Vec<SimEvent>,
     contacts: Vec<Option<Contact>>,
+    // Keep red damage audible even if the bounded event list fills, the
+    // player heals, or a room transition resets the flawless counter.
+    pub(crate) hp_hit_pending: bool,
     pub(crate) next_uid: u32,
     pub(crate) upgrade_bonus: [i32; STAT_COUNT],
     pub(crate) boss_pending: bool,
@@ -385,6 +388,7 @@ impl Sim {
             spawn_frac: Fixed64::ZERO,
             events: Vec::with_capacity(MAX_EVENTS),
             contacts: Vec::with_capacity(MAX_EVENTS),
+            hp_hit_pending: false,
             next_uid: 1,
             upgrade_bonus: [0; STAT_COUNT],
             boss_pending: WAVES[0].boss.is_some(),
@@ -534,6 +538,7 @@ impl Sim {
     }
 
     pub fn drain_events(&mut self) -> std::vec::Drain<'_, SimEvent> {
+        self.hp_hit_pending = false;
         self.contacts.clear();
         self.events.drain(..)
     }
@@ -541,6 +546,7 @@ impl Sim {
     pub(crate) fn drain_with_contacts(
         &mut self,
     ) -> impl Iterator<Item = (SimEvent, Option<Contact>)> + '_ {
+        self.hp_hit_pending = false;
         self.events
             .drain(..)
             .zip(self.contacts.drain(..).chain(std::iter::repeat(None)))
@@ -958,6 +964,7 @@ impl Sim {
             }
         }
         if hp_loss > Fixed::ZERO {
+            self.hp_hit_pending = true;
             self.player.hp -= hp_loss;
             self.player.real_hp_lost_wave += hp_loss;
         }

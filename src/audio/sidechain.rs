@@ -1,6 +1,8 @@
 //! Player damage keys a separate effects bus. Music loops and the director's
 //! sequenced tones bypass it. The cinematic master still controls all buses.
-use mirui::audio::{AudioCommand, AudioCue};
+use mirui::audio::{AudioCommand, AudioCue, CueId};
+
+mod voice;
 
 #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
 pub(super) mod sdl;
@@ -19,11 +21,29 @@ enum Bus {
     Hurt,
 }
 
+fn voice_rate(cue: CueId) -> Option<f32> {
+    // In hero cue order, from Allrounder to Garbage Collector.
+    const RATES: [f32; 18] = [
+        1.00, 0.89, 1.16, 1.08, 0.80, 1.05, 0.86, 1.13, 0.98, 0.94, 1.21, 0.91, 0.83, 1.03, 1.34,
+        0.96, 1.10, 0.88,
+    ];
+    let id = cue.get() % 256;
+    if id == super::PLAYER_HURT.get() {
+        return Some(1.);
+    }
+    RATES
+        .get(usize::from(id.checked_sub(super::HURT_ALLROUNDER.get())?))
+        .copied()
+}
+
+fn voice_gain(cue: CueId, gain: u8) -> f32 {
+    let steps = super::sfx::VOLUME_STEPS;
+    f32::from(steps.saturating_sub(cue.get() / 256)) / f32::from(steps) * f32::from(gain) / 255.
+}
+
 fn bus(cue: &AudioCue) -> Bus {
-    // Each SFX volume step adds 256 to the original id.
     let id = cue.id.get() % 256;
-    if id == super::PLAYER_HURT.get()
-        || (super::HURT_ALLROUNDER.get()..=super::HURT_GARBAGE_COLLECTOR.get()).contains(&id)
+    if voice_rate(cue.id).is_some()
         || id == super::SHIELD_HIT.get()
         || id == super::SHIELD_BREAK.get()
     {
@@ -40,7 +60,19 @@ mod pcm {
     use super::*;
     use mirui::audio::{AudioBank, AudioMixer, MixerError};
 
+    struct Playback {
+        cue: CueId,
+        pos: f32,
+        step: f32,
+        gain: f32,
+    }
+
     pub(super) struct Mix {
+        voice: Vec<f32>,
+        playing: Option<Playback>,
+        rate: u32,
+        master: u8,
+        muted: bool,
         bank: &'static AudioBank,
         music: AudioMixer<8>,
         effects: AudioMixer<5>,
@@ -57,6 +89,11 @@ mod pcm {
             let coefficient = |time: f64| (1.0 - (-1.0 / (f64::from(rate) * time)).exp()) as f32;
             Self {
                 bank,
+                voice: voice::synthesize(),
+                playing: None,
+                rate,
+                master: 220,
+                muted: false,
                 music: AudioMixer::new(bank, rate).expect("positive sample rate"),
                 effects: AudioMixer::new(bank, rate).expect("positive sample rate"),
                 hurt: AudioMixer::new(bank, rate).expect("positive sample rate"),
@@ -78,11 +115,37 @@ mod pcm {
                     match bus(sound) {
                         Bus::Music => self.music.apply(command),
                         Bus::Effects => self.effects.apply(command),
-                        Bus::Hurt => self.hurt.apply(command),
+                        Bus::Hurt => {
+                            if let Some(pitch) = voice_rate(cue) {
+                                self.playing = Some(Playback {
+                                    cue,
+                                    pos: 0.,
+                                    step: pitch * voice::RATE as f32 / self.rate as f32,
+                                    gain: voice_gain(cue, gain) * 18_000.,
+                                });
+                                self.hurt.apply(AudioCommand::Play {
+                                    cue,
+                                    gain: gain / 4,
+                                })
+                            } else {
+                                self.hurt.apply(command)
+                            }
+                        }
                     }
                 }
                 AudioCommand::Tone(_) => self.music.apply(command),
                 _ => {
+                    match command {
+                        AudioCommand::Stop { cue }
+                            if self.playing.as_ref().is_some_and(|v| v.cue == cue) =>
+                        {
+                            self.playing = None
+                        }
+                        AudioCommand::StopAll => self.playing = None,
+                        AudioCommand::SetMasterGain(gain) => self.master = gain,
+                        AudioCommand::SetMuted(muted) => self.muted = muted,
+                        _ => {}
+                    }
                     if matches!(
                         command,
                         AudioCommand::StopAll | AudioCommand::SetMuted(true)
@@ -109,6 +172,24 @@ mod pcm {
                 self.music.render_mono(&mut music[..n]);
                 self.effects.render_mono(&mut effects[..n]);
                 self.hurt.render_mono(&mut hurt[..n]);
+                if let Some(v) = &mut self.playing {
+                    let gain = if self.muted {
+                        0.
+                    } else {
+                        v.gain * f32::from(self.master) / 255.
+                    };
+                    for sample in &mut hurt[..n] {
+                        let j = v.pos as usize;
+                        if j + 1 >= self.voice.len() {
+                            self.playing = None;
+                            break;
+                        }
+                        let value =
+                            self.voice[j] + (self.voice[j + 1] - self.voice[j]) * v.pos.fract();
+                        *sample = sample.saturating_add((value * gain) as i16);
+                        v.pos += v.step;
+                    }
+                }
                 for (i, frame) in chunk.chunks_mut(channels).enumerate() {
                     // Bridge zero crossings and the tiny gaps between notes.
                     if hurt[i] != 0 {
@@ -156,6 +237,38 @@ mod tests {
                 _ => Bus::Effects,
             };
             assert_eq!(bus(cue), expected, "{id}");
+        }
+    }
+
+    #[test]
+    fn voiced_damage_obeys_volume_mute_and_stop_and_skips_shields() {
+        let mut mix = Mix::new(synth_bank(), 48_000);
+        let mut samples = [0; 4800];
+        let mut render = |cue, command| {
+            mix.apply(AudioCommand::StopAll).unwrap();
+            play(&mut mix, cue, 255);
+            mix.apply(command).unwrap();
+            mix.render(&mut samples, 1);
+            (samples.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() / samples.len() as f64)
+                .sqrt()
+        };
+        let normal = AudioCommand::SetMasterGain(220);
+        for hero in crate::data::CharacterId::ALL {
+            let cue = audio::hero_hurt_base(hero);
+            let full = render(cue, normal);
+            assert!(full > 3500., "{hero:?} voice too quiet: {full}");
+            let half = render(audio::sfx::volume_variant(cue, 10), normal);
+            assert!((0.48..0.52).contains(&(half / full)));
+            assert_eq!(render(cue, AudioCommand::Stop { cue }), 0.);
+        }
+        assert_eq!(
+            render(audio::PLAYER_HURT, AudioCommand::SetMasterGain(0)),
+            0.
+        );
+        assert!(render(audio::PLAYER_HURT, normal) > 3500.);
+        assert_eq!(render(audio::PLAYER_HURT, AudioCommand::SetMuted(true)), 0.);
+        for cue in [audio::SHIELD_HIT, audio::SHIELD_BREAK] {
+            assert!(super::voice_rate(cue).is_none());
         }
     }
 

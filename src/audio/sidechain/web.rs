@@ -1,16 +1,19 @@
 //! A single Web Audio graph. Native AudioParam automation affects notes
 //! already in flight and keeps running between animation frames.
-use super::{ATTACK, AudioCommand, Bus, FLOOR, RELEASE, bus};
+use super::{ATTACK, AudioCommand, Bus, FLOOR, RELEASE, bus, voice, voice_gain, voice_rate};
 use mirui::audio::{AudioBank, AudioOutputState, AudioSink, CueId, NoteEvent, Score, Waveform};
 use wasm_bindgen::JsValue;
-use web_sys::{AudioContext, AudioContextState, GainNode, OscillatorNode, OscillatorType};
+use web_sys::{
+    AudioBuffer, AudioContext, AudioContextState, AudioScheduledSourceNode, GainNode,
+    OscillatorType,
+};
 
 type Result<T = ()> = std::result::Result<T, JsValue>;
 const MAX_NOTES: usize = 96;
 const HURT_RESERVE: usize = 12; // shield shatter + hero on the same tick
 
 struct Note {
-    source: OscillatorNode,
+    source: AudioScheduledSourceNode,
     cue: Option<CueId>,
     end: f64,
     bus: Bus,
@@ -28,6 +31,7 @@ struct Repeat {
 struct Graph {
     ctx: AudioContext,
     master: GainNode,
+    grunt: AudioBuffer,
     effects: GainNode,
     notes: Vec<Note>,
     loops: Vec<Repeat>,
@@ -36,6 +40,9 @@ struct Graph {
 impl Graph {
     fn new() -> Result<Self> {
         let ctx = AudioContext::new()?;
+        let samples = voice::synthesize();
+        let grunt = ctx.create_buffer(1, samples.len() as u32, voice::RATE as f32)?;
+        grunt.copy_to_channel(&samples, 0)?;
         let master = ctx.create_gain()?;
         let effects = ctx.create_gain()?;
         effects.connect_with_audio_node(&master)?;
@@ -49,6 +56,7 @@ impl Graph {
         limiter.connect_with_audio_node(&ctx.destination())?;
         Ok(Self {
             ctx,
+            grunt,
             master,
             effects,
             notes: Vec::with_capacity(MAX_NOTES),
@@ -98,7 +106,7 @@ impl Graph {
         source.start_with_when(start)?;
         source.stop_with_when(end + 0.01)?;
         self.notes.push(Note {
-            source,
+            source: source.into(),
             cue,
             end,
             bus,
@@ -145,6 +153,29 @@ impl Graph {
         }
         let tick = 1. / f64::from(score.ticks_per_second);
         let before = self.notes.len();
+        let gain = if let Some(pitch) = voice_rate(cue) {
+            let level = voice_gain(cue, gain);
+            if level == 0. || before >= MAX_NOTES {
+                return Ok(());
+            }
+            let source = self.ctx.create_buffer_source()?;
+            source.set_buffer(Some(&self.grunt));
+            source.playback_rate().set_value(pitch);
+            let volume = self.ctx.create_gain()?;
+            volume.gain().set_value(level * 0.40);
+            source.connect_with_audio_node(&volume)?;
+            volume.connect_with_audio_node(&self.master)?;
+            source.start_with_when(start)?;
+            self.notes.push(Note {
+                source: source.into(),
+                cue: Some(cue),
+                end: start + self.grunt.duration() / f64::from(pitch),
+                bus,
+            });
+            gain / 4
+        } else {
+            gain
+        };
         for &note in score.notes {
             let at = start + f64::from(note.start_ticks) * tick;
             self.note(
