@@ -60,7 +60,7 @@ impl Sim {
         angle_diff(aim, self.cam_yaw_rad).abs() <= deg_to_rad(Fixed::from_int(half_deg))
     }
 
-    pub(crate) fn update_weapons(&mut self, dt: Fixed) {
+    pub(crate) fn update_weapons(&mut self, dt: Fixed, prefer_center: bool) {
         let (px, py) = (self.player.x, self.player.y);
         let mut as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
             .max(Fixed::from_ratio(1, 5))
@@ -112,6 +112,8 @@ impl Sim {
             } else {
                 let ti = if id == WeaponId::CtrlF {
                     self.max_hp_enemy(px, py, scan_range)
+                } else if prefer_center && self.in_third_person && def.kind == WeaponKind::Ranged {
+                    self.center_target(base_range, scan_range)
                 } else {
                     self.nearest_enemy(px, py, scan_range)
                 };
@@ -193,6 +195,45 @@ impl Sim {
                 self.fire_projectiles(id, tier, rslot, aim, px, py);
             }
         }
+    }
+
+    /// Touch has no second stick. Let a deliberate turn pick a visible lane,
+    /// without ignoring an enemy already within a step of touching the hero.
+    /// Only score on an attack, using the same angles as reach and stagger.
+    fn center_target(&self, base: Fixed, extended: Fixed) -> Option<usize> {
+        use super::BossRole;
+        let (px, py) = (self.player.x, self.player.y);
+        let mut best = None;
+        let mut rank = (u8::MAX, Fixed::MAX, Fixed::MAX);
+        let focus = deg_to_rad(Fixed::from_int(18));
+        let reach = deg_to_rad(Fixed::from_int(35));
+        for (i, e) in self.enemies.iter().enumerate() {
+            if !e.alive || e.state == AiState::Burrowed {
+                continue;
+            }
+            let d = dist(px, py, e.x, e.y);
+            if d > extended + e.radius {
+                continue;
+            }
+            let angle = angle_diff(Fixed::atan2(e.y - py, e.x - px), self.cam_yaw_rad).abs();
+            if d > base + e.radius && angle > reach {
+                continue;
+            }
+            let score = if d <= self.player.radius + e.radius + Fixed::from_int(12) {
+                (0, Fixed::ZERO, d)
+            } else if angle <= focus {
+                let boss = (e.kind.def().boss || e.boss_role != BossRole::Standard)
+                    && e.boss_role != BossRole::Phantom;
+                (if boss { 1 } else { 2 }, angle, d)
+            } else {
+                (3, Fixed::ZERO, d)
+            };
+            if score < rank && self.tower.shot_path_clear(px, py, e.x, e.y) {
+                best = Some(i);
+                rank = score;
+            }
+        }
+        best
     }
 
     pub(crate) fn nearest_enemy(&self, px: Fixed, py: Fixed, range: Fixed) -> Option<usize> {

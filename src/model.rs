@@ -1252,7 +1252,11 @@ impl Game {
                     if sub > 0 && (self.sim.phase != Phase::Arena || self.blocks_sim_cine()) {
                         break;
                     }
-                    self.sim.step(step_dt, move_input);
+                    self.sim.step_with_focus(
+                        step_dt,
+                        move_input,
+                        self.input_mode == InputMode::Touch && self.autoplay == Autoplay::Off,
+                    );
                     hp_damaged |= self.sim.hp_hit_pending;
                     for (event, contact) in self.sim.drain_with_contacts() {
                         self.fx.ingest_contact(&event, contact);

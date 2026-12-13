@@ -512,6 +512,11 @@ impl Sim {
     }
 
     pub fn step(&mut self, dt: Fixed, input: MoveInput) {
+        self.step_with_focus(dt, input, false);
+    }
+
+    /// Centre preference is live player input, never part of a checkpoint.
+    pub(crate) fn step_with_focus(&mut self, dt: Fixed, input: MoveInput, prefer_center: bool) {
         if dt <= Fixed::ZERO {
             return;
         }
@@ -542,7 +547,7 @@ impl Sim {
         self.update_active(dt);
         self.update_synergy(dt);
         self.meme_tick(dt);
-        self.update_weapons(dt);
+        self.update_weapons(dt, prefer_center);
         self.update_projectiles(dt);
         self.update_enemies(enemy_dt);
         self.update_boss_arena(enemy_dt);

@@ -248,7 +248,7 @@ fn weapon_cadence_respects_cooldown() {
         Fixed::from_int(10000),
     );
     // First attack happens immediately (cooldown starts 0).
-    sim.update_weapons(FIXED_DT);
+    sim.update_weapons(FIXED_DT, false);
     let cd = sim.weapons[0].cooldown;
     assert!(cd > Fixed::ZERO, "cooldown should reset after attack");
     let expected = WeaponId::ShortClub.def().cooldown[0];
@@ -3917,4 +3917,58 @@ fn blueprint_recycling_quotes_do_not_depend_on_the_remaining_fragments() {
     }
     assert_eq!(sim.blueprint_frags, 2);
     assert_eq!(sim.player.revives, 0);
+}
+
+#[test]
+fn touch_focus_respects_contact_range_walls_and_explicit_aim() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.player.x = f(120);
+    sim.player.y = f(120);
+    sim.cam_yaw_rad = Fixed::ZERO;
+    // North is closer, east is in the centre of the over-the-shoulder view.
+    push_enemy(&mut sim, EnemyId::Chaser, f(120), f(188), f(100));
+    push_enemy(&mut sim, EnemyId::Chaser, f(244), f(120), f(100));
+    push_enemy(&mut sim, EnemyId::Golem, f(297), f(161), f(200));
+    let fire = |s: &mut Sim, assist| {
+        s.weapons[0].cooldown = Fixed::ZERO;
+        s.update_weapons(FIXED_DT, assist);
+        assert!(s.weapons[0].cooldown.is_positive());
+        s.weapons[0].aim
+    };
+    assert!(fire(&mut sim, true) > Fixed::ONE, "flat view keeps nearest");
+    sim.in_third_person = true;
+    assert!(
+        fire(&mut sim, false) > Fixed::ONE,
+        "mouse and pad keep nearest"
+    );
+    let boss = fire(&mut sim, true);
+    assert!(
+        boss > Fixed::from_ratio(1, 10) && boss < Fixed::HALF,
+        "boss in focus {boss:?}"
+    );
+    sim.enemies[2].alive = false;
+    assert!(fire(&mut sim, true).abs() < Fixed::from_ratio(1, 100));
+    sim.enemies[0].y = f(147);
+    assert!(
+        fire(&mut sim, true) > Fixed::ONE,
+        "contact danger takes priority"
+    );
+    sim.enemies[0].y = f(188);
+    sim.tower.active = true;
+    sim.tower.set_tile(2, 1, TileKind::WallSolid);
+    assert!(
+        fire(&mut sim, true) > Fixed::ONE,
+        "do not aim through a wall"
+    );
+    sim.tower.set_tile(2, 1, TileKind::DoorOpen);
+    assert!(fire(&mut sim, true).abs() < Fixed::from_ratio(1, 100));
+    sim.enemies[1].x += sim.weapons[0].def.def().range * 2;
+    assert!(
+        fire(&mut sim, true) > Fixed::ONE,
+        "do not grant extra range"
+    );
+    sim.active.aim_mode = AimMode::Manual;
+    sim.set_manual_aim(f(120), f(30));
+    assert!(fire(&mut sim, true) < -Fixed::ONE, "manual direction wins");
 }

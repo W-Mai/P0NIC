@@ -662,3 +662,57 @@ fn third_person_autoplay_steers_away_from_the_wall_in_world_coordinates() {
         );
     });
 }
+
+#[test]
+fn swapping_from_touch_to_keyboard_drops_center_preference_on_the_next_attack() {
+    use p0nic::{
+        input::InputMode,
+        sim::{FIXED_DT, MoveInput},
+    };
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 294);
+    let game = install(&mut app);
+    game.set_run_seed(42);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.weapons[0].cooldown = Fixed::from_int(20);
+        for _ in 0..400 {
+            if g.sim.enemies.len() >= 2 {
+                break;
+            }
+            g.sim.step(
+                FIXED_DT,
+                MoveInput {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                },
+            );
+            g.sim.drain_events().for_each(drop);
+        }
+        g.sim.enemies.truncate(2);
+        assert_eq!(g.sim.enemies.len(), 2);
+        g.fx.rig.toggle(Fixed::ZERO);
+        settle(&mut g.fx.rig);
+        for (ms, mode) in [(16, InputMode::Touch), (32, InputMode::Keyboard)] {
+            g.set_input_mode(mode);
+            let (px, py) = (g.sim.player.x, g.sim.player.y);
+            for (e, (dx, dy)) in g.sim.enemies.iter_mut().zip([(0, 80), (155, 0)]) {
+                e.x = px + Fixed::from_int(dx);
+                e.y = py + Fixed::from_int(dy);
+            }
+            g.sim.weapons[0].cooldown = Fixed::ZERO;
+            g.tick(ms);
+            let shot = g.sim.weapons[0];
+            assert!(shot.cooldown.is_positive());
+            if mode == InputMode::Touch {
+                assert!(shot.aim.abs() < Fixed::from_ratio(1, 100));
+            } else {
+                assert!(shot.aim > Fixed::ONE);
+            }
+        }
+    });
+}
