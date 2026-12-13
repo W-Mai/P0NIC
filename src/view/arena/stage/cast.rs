@@ -399,6 +399,98 @@ mod tests {
     }
 
     #[test]
+    fn steep_foreground_surfaces_keep_the_top_colour_and_real_openings() {
+        use mirui_sprite_stack::{SparseLevel, StackSample};
+        // Two solid sheets with a square opening. A crack in the upper
+        // sheet exposes red or the floor. Filling the bounds hides the hole.
+        const COUNT: usize = 20 * 20 - 6 * 6;
+        static SAMPLES: [StackSample; COUNT * 2] = {
+            let mut samples = [StackSample {
+                x: 0,
+                y: 0,
+                color: 0,
+            }; COUNT * 2];
+            let mut i = 0;
+            let mut n = 0;
+            while n < 800 {
+                let x = (n % 20) as u8;
+                let y = (n / 20 % 20) as u8;
+                if x < 7 || x > 12 || y < 7 || y > 12 {
+                    samples[i] = StackSample {
+                        x,
+                        y,
+                        color: (n / 400) as u8,
+                    };
+                    i += 1;
+                }
+                n += 1;
+            }
+            samples
+        };
+        const TOP: [u8; 4] = [81, 216, 255, 255];
+        static LEVEL: [SparseLevel<'static>; 1] =
+            [SparseLevel::new(1, &[0, COUNT, COUNT * 2], &SAMPLES).unwrap()];
+        static STACK: PreparedSpriteStack<'static> = PreparedSpriteStack::new(
+            [20, 20, 2],
+            [2560, 2560, 0],
+            256,
+            &[[255, 0, 0, 255], TOP],
+            &LEVEL,
+        )
+        .unwrap();
+        let mut frame = Frame::new(180, 389).unwrap();
+        let mut work = Workspace::new(180, 389).unwrap();
+        let mut cam = camera::camera([Fixed::ZERO; 3]);
+        cam.pitch = Fixed::from_int(22);
+        cam.scale = Fixed::from_bits(202);
+        cam.focal_distance = Some(Fixed::from_int(260));
+        let p = camera::projection(cam, [180, 389]);
+        work.with_canvas(&mut frame, |tile| {
+            tile.color.set_bounds([0, 0, 145, 389]);
+            for yaw in [0, 27, 45, 90, 149, 230] {
+                let actor = Actor::new(
+                    &STACK,
+                    Pose {
+                        position: [20, -16, -175].map(Fixed::from_int),
+                        yaw: Fixed::from_int(yaw),
+                        pitch: Fixed::ZERO,
+                        roll: Fixed::ZERO,
+                    },
+                );
+                let t = actor.transform(cam);
+                tile.color.bytes.fill(0);
+                tile.depth.fill(Fixed::MAX);
+                for s in tile.depth.iter_mut().step_by(7) {
+                    *s = Fixed::MIN;
+                }
+                assert!(super::super::perspective::draw(&actor, t, &p, tile));
+                // Probe halfway between neighbouring cells as well as
+                // their centres. Only the former show the perspective gaps.
+                for x in -16..=16 {
+                    for y in -16..=16 {
+                        let [u, d, v] = core::array::from_fn(|k| {
+                            t.origin[k] + (t.axes[0][k] * x - t.axes[1][k] * y) / 2 + t.axes[2][k]
+                        });
+                        let [sx, sy, ..] = p.project_camera(u, v, d).unwrap();
+                        let i = (sy.round().to_int() * 180 + sx.round().to_int()) as usize;
+                        let color = &tile.color.bytes[i * 4..i * 4 + 4];
+                        if i.is_multiple_of(7) {
+                            assert_eq!(tile.depth[i], Fixed::MIN);
+                            assert_eq!(color, &[0; 4]);
+                        } else if sx.round().to_int() >= 145 || (x.abs() <= 1 && y.abs() <= 1) {
+                            assert_eq!(tile.depth[i], Fixed::MAX, "opening or clip at yaw {yaw}");
+                            assert_eq!(color, &[0; 4]);
+                        } else if i32::abs(x).max(i32::abs(y)) >= 10 {
+                            assert_eq!(color, &TOP, "yaw={yaw}, ({x},{y})");
+                            assert!((tile.depth[i] - d).abs() < Fixed::ONE);
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    #[test]
     fn optimized_samples_match_reference_colour_and_depth() {
         let mut frame = Frame::new(83, 55).unwrap();
         let mut work = Workspace::new(83, 55).unwrap();

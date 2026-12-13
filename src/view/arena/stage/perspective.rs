@@ -5,6 +5,8 @@ use super::Actor;
 use mirui::types::{Fixed, GridBasis};
 use mirui_sprite_stack::raster::{Projection, SceneCanvas, sprites::StackTransform};
 
+mod steep;
+
 const NEAR: Fixed = Fixed::from_ratio(2, 10);
 const CACHE: usize = 64;
 
@@ -89,7 +91,17 @@ pub(super) fn draw(
     let grid = GridBasis::new(right, forward.map(|s| -s));
     let origin =
         core::array::from_fn::<_, 3, _>(|i| t.origin[i] + (-px * right[i] + py * forward[i]));
-    let near = Fixed::ONE + p.apply_perspective(d) - p.apply_perspective(t.depth_radius);
+    let den = Fixed::ONE + p.apply_perspective(d);
+    let near = den - p.apply_perspective(t.depth_radius);
+    // At the bottom of a tall view the change in scale alone can move
+    // adjacent cells more than a pixel apart. Switch before the gap
+    // reaches one pixel, leaving the near-plane clipper in charge at the eye.
+    if near >= NEAR
+        && p.apply_perspective(-v) * reference >= den * Fixed::from_ratio(3, 4)
+        && steep::draw(actor, t, p, tile)
+    {
+        return true;
+    }
     let biggest = p.scale / near.max(NEAR);
     let n = (biggest * 2 - Fixed::from_ratio(24, 100))
         .ceil()
