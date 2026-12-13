@@ -8,6 +8,9 @@ use mirui::render::texture::{ColorFormat, Texture};
 
 use crate::view::arena::camera::placement;
 
+// Includes the padding at either edge of odd-sized views.
+const MAX_SIDE: usize = 642;
+
 thread_local! {
     static BUFFER: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
 }
@@ -42,7 +45,7 @@ impl Grid {
         };
         let width = ((view.x + view.w - x).ceil().to_int() + step - 1) / step;
         let height = ((view.y + view.h - y).ceil().to_int() + step - 1) / step;
-        if !(1..=642).contains(&width) || !(1..=642).contains(&height) {
+        if !(1..=MAX_SIDE as i32).contains(&width) || !(1..=MAX_SIDE as i32).contains(&height) {
             return None;
         }
         let mut rgba = BUFFER.take();
@@ -151,40 +154,86 @@ impl Grid {
         };
         let (w, h) = (i32::from(pixels.width()), i32::from(pixels.height()));
         let direct = pixels.direct_format() == Some(ColorFormat::RGBA8888);
-        // Floor, actor and wall textures are already at the grid resolution.
-        // Avoid both coordinate division and sampling transparent actor texels.
+        let aligned = direct && w == r - l && opacity == 255;
+        // Scale light masks and FX once per axis instead of one division and
+        // a texture format dispatch per pixel. The map is clipped to the grid.
+        let sample = |i: i32, size: i32, span: i32| {
+            ((i64::from(i) * 2 + 1) * i64::from(size) / (2 * i64::from(span))) as usize
+        };
+        let mut columns = [0_u16; MAX_SIDE];
+        let columns = &mut columns[..(x1 - x0) as usize];
+        if !aligned {
+            for (x, col) in (x0..x1).zip(&mut *columns) {
+                *col = sample(x - l, w, r - l) as u16;
+            }
+        }
         for y in y0..y1 {
             let row = (y * self.width + x0) as usize * 4;
-            let len = (x1 - x0) as usize * 4;
+            let len = columns.len() * 4;
             let out = &mut self.rgba[row..row + len];
-            let sy = ((i64::from(y - t) * 2 + 1) * i64::from(h) / (2 * i64::from(b - t))) as i32;
-            if direct && w == r - l && opacity == 255 {
-                let i = sy as usize * pixels.stride() + (x0 - l) as usize * 4;
-                let src = &pixels.bytes()[i..i + len];
-                for (s, d) in src
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .zip(out.as_chunks_mut::<4>().0)
-                {
-                    match s[3] {
-                        0 => {}
-                        255 => *d = *s,
-                        a => blend(d, *s, a),
-                    }
+            let sy = sample(y - t, h, b - t);
+            if aligned {
+                let i = sy * pixels.stride() + (x0 - l) as usize * 4;
+                blit_line(out, &pixels.bytes()[i..i + len]);
+            } else if direct {
+                let i = sy * pixels.stride();
+                let src = pixels.bytes()[i..i + w as usize * 4].as_chunks::<4>().0;
+                for (&x, d) in columns.iter().zip(out.as_chunks_mut::<4>().0) {
+                    over(d, src[usize::from(x)], opacity);
                 }
             } else {
-                for (x, d) in (x0..x1).zip(out.as_chunks_mut::<4>().0) {
-                    let sx =
-                        ((i64::from(x - l) * 2 + 1) * i64::from(w) / (2 * i64::from(r - l))) as i32;
-                    let c = pixels.get_pixel(sx, sy);
-                    let a = ((u16::from(c.a) * u16::from(opacity) + 127) / 255) as u8;
-                    if a > 0 {
-                        blend(d, [c.r, c.g, c.b, c.a], a);
-                    }
+                for (&x, d) in columns.iter().zip(out.as_chunks_mut::<4>().0) {
+                    let c = pixels.get_pixel(i32::from(x), sy as i32);
+                    over(d, [c.r, c.g, c.b, c.a], opacity);
                 }
             }
         }
+    }
+}
+
+// Most world layers have long fully opaque or fully transparent runs. Inspect
+// eight alpha bytes at once. Only mixed blocks need per-pixel compositing.
+fn blit_line(dst: &mut [u8], src: &[u8]) {
+    const ALPHA: u64 = 0xff00_0000_ff00_0000;
+    let (blocks, rest) = src.as_chunks::<32>();
+    let (out, tail) = dst.as_chunks_mut::<32>();
+    for (s, d) in blocks.iter().zip(out) {
+        let [a, b, c, e] = s
+            .as_chunks::<8>()
+            .0
+            .first_chunk::<4>()
+            .unwrap()
+            .map(u64::from_le_bytes);
+        if (a | b | c | e) & ALPHA == 0 {
+            continue;
+        }
+        if (a & b & c & e) & ALPHA == ALPHA {
+            *d = *s;
+        } else {
+            blit_mixed(d, s);
+        }
+    }
+    blit_mixed(tail, rest);
+}
+
+#[inline]
+fn blit_mixed(dst: &mut [u8], src: &[u8]) {
+    for (s, d) in src
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(dst.as_chunks_mut::<4>().0)
+    {
+        over(d, *s, 255);
+    }
+}
+
+#[inline]
+fn over(dst: &mut [u8; 4], src: [u8; 4], opacity: u8) {
+    match ((u16::from(src[3]) * u16::from(opacity) + 127) / 255) as u8 {
+        0 => {}
+        255 => *dst = src,
+        a => blend(dst, src, a),
     }
 }
 
@@ -223,7 +272,13 @@ mod tests {
             let mut g = Grid::new(v).unwrap();
             g.rgba.fill(39);
             g.fill(v, Color::rgb(1, 2, 3), None);
-            assert!(g.rgba.chunks_exact(4).all(|s| s == [1, 2, 3, 255]));
+            assert!(
+                g.rgba
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|&s| s == [1, 2, 3, 255])
+            );
             let (origin, sx, sy, [w, h]) = placement(v);
             let [l, t, r, b] = g.bounds(Rect::new(
                 origin.x,
@@ -233,6 +288,50 @@ mod tests {
             ));
             assert!(l >= 0 && t >= 0 && r <= g.width && b <= g.height);
             assert_eq!((r - l, b - t), (i32::from(w), i32::from(h)));
+        }
+    }
+
+    #[test]
+    fn scaled_and_aligned_blits_match_clipped_pixel_centres() {
+        let v = view(1280, 720);
+        let mut g = Grid::new(v).unwrap();
+        let (width, height) = (37, 13);
+        let pixels: Vec<_> = (0..width * height)
+            .flat_map(|i| {
+                let alpha = match i / 8 % 4 {
+                    0 => 0,
+                    1 => 255,
+                    _ => (i * 19) as u8,
+                };
+                [i as u8, 16, 95, alpha]
+            })
+            .collect();
+        let tex = Texture::from_ref(&pixels, width, height, ColorFormat::RGBA8888).unwrap();
+        for (x, y, w, h, opa) in [
+            (0, 0, 37, 13, 255),
+            (-5, -1, 37, 13, 255),
+            (-17, 2, 197, 49, 255),
+            (620, 310, 39, 82, 127),
+            (3, -2, 18, 6, 70),
+        ] {
+            g.fill(v, Color::rgb(220, 171, 10), None);
+            let mut rect = view(2 * w, 2 * h);
+            rect.x = Fixed::from_int(x * 2);
+            rect.y = Fixed::from_int(y * 2);
+            g.blit(rect, &tex, opa);
+            for (i, d) in g.rgba.as_chunks::<4>().0.iter().enumerate() {
+                let dx = i as i32 % g.width - x;
+                let dy = i as i32 / g.width - y;
+                let mut expected = [220, 171, 10, 255];
+                if (0..w).contains(&dx) && (0..h).contains(&dy) {
+                    let sx = (2 * dx + 1) * i32::from(width) / (2 * w);
+                    let sy = (2 * dy + 1) * i32::from(height) / (2 * h);
+                    let s = pixels.as_chunks::<4>().0[(sy * i32::from(width) + sx) as usize];
+                    let a = ((u16::from(s[3]) * u16::from(opa) + 127) / 255) as u8;
+                    blend(&mut expected, s, a);
+                }
+                assert_eq!(*d, expected);
+            }
         }
     }
 
