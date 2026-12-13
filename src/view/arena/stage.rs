@@ -494,7 +494,7 @@ fn actor_in_view(cam: Camera, view: Rect, x: Fixed, z: Fixed, head: Fixed) -> bo
 mod cast;
 mod flat;
 mod perspective;
-pub(super) use cast::{Actor, draw_actors};
+pub(super) use cast::{Actor, ActorPass};
 
 fn actor_visual(game: &Game, uid: u32) -> Actor {
     if (PROP_UID_BASE..PART_UID_BASE).contains(&uid) {

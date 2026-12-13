@@ -12,7 +12,7 @@
 
 use core::cell::RefCell;
 
-use crate::model::Game;
+use super::stage::ActorPass;
 use mirui::prelude::*;
 use mirui::render::texture::{ColorFormat, Texture};
 use mirui_sprite_stack::{
@@ -545,16 +545,16 @@ fn emit_textured_world_quad(
 
 /// The perspective tower already drew its actors in the wall pass. Other
 /// views use the same colour/depth storage, with no second viewport.
-pub(super) fn paint_actors(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
+pub(super) fn paint_actors(p: &mut ArenaPainter<'_, '_>, view: Rect, cast: &mut ActorPass<'_>) {
     let (origin, sx, sy, pixels) = placement(view);
     let [w, h] = pixels;
-    if w == 0 || h == 0 || game.fx.actors.is_empty() {
+    if w == 0 || h == 0 {
         return;
     }
     with_scene_canvas(w.into(), h.into(), |tile| {
         tile.color.bytes.fill(0);
         tile.depth.fill(Fixed::MAX);
-        super::stage::draw_actors(game, cam, pixels, tile);
+        cast.draw(tile);
         let Ok(tex) = Texture::from_ref(tile.color.bytes, w, h, ColorFormat::RGBA8888) else {
             return false;
         };
@@ -595,7 +595,8 @@ pub(super) fn rasterize_tower_walls_3d(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
     view: Rect,
-    game: &Game,
+    tower: &crate::sim::TowerState,
+    cast: &mut ActorPass<'_>,
     r_order: &[usize],
     c_order: &[usize],
     eye_x: Fixed,
@@ -604,7 +605,6 @@ pub(super) fn rasterize_tower_walls_3d(
     clock_ms: u64,
 ) -> bool {
     use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
-    let tower = &game.sim.tower;
     let (origin, sx, sy, pixels) = placement(view);
     let fw = usize::from(pixels[0]);
     let fh = usize::from(pixels[1]);
@@ -632,7 +632,7 @@ pub(super) fn rasterize_tower_walls_3d(
         tile.color.bytes.fill(0);
         tile.depth.fill(Fixed::MAX);
         if cam.focal_distance.is_some() {
-            super::stage::draw_actors(game, cam, pixels, tile);
+            cast.draw(tile);
             wcam.actor_depth = tile.depth;
         }
         let buf = &mut *tile.color.bytes;

@@ -12,8 +12,8 @@ use crate::model::{Game, fixed};
 use crate::sim::{ARENA_H, ARENA_W};
 use crate::theme;
 use crate::view::arena::camera::{is_flat, project, visible_half};
-use crate::view::arena::floor;
 use crate::view::arena::paint::ArenaPainter;
+use crate::view::arena::{floor, stage::ActorPass};
 
 pub(super) const TILE: i32 = 80;
 /// Slab shades as RGB triples so each slab can add a small hash jitter. Cool
@@ -45,6 +45,7 @@ pub fn paint_ground(
 ) {
     let view = paint.rect();
     let cam = game.fx.camera();
+    let mut cast = ActorPass::new(game, cam, view);
     set_theme(game.sim.wave, game.sim.boss_uid.is_some(), &theme_res);
     let mut p = ArenaPainter::world(paint);
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
@@ -253,7 +254,7 @@ pub fn paint_ground(
     }
 
     let actors_drawn = if game.sim.tower.active {
-        tower_floor_overlay(&mut p, cam, view, game)
+        tower_floor_overlay(&mut p, cam, view, game, &mut cast)
     } else {
         // Lantern light around the player, then the ground residue & elemental puddles, under the cast.
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
@@ -323,7 +324,7 @@ pub fn paint_ground(
         inset += thick;
     }
     if !actors_drawn {
-        floor::paint_actors(&mut p, cam, view, game);
+        floor::paint_actors(&mut p, view, &mut cast);
     }
     super::effects::paint_airborne(&mut p, cam, view, game);
     p.finish();
@@ -443,7 +444,13 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
 ///    `floor::emit_world_quad` / `floor::emit_world_segment` (near-plane clipped,
 ///    viewport clipped, and `MAX_EDGE_PX`-subdivided) so nothing ever overflows
 ///    the software rasterizer's Q24.8 shoelace or pops out near the camera.
-fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) -> bool {
+fn tower_floor_overlay(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    game: &Game,
+    cast: &mut ActorPass<'_>,
+) -> bool {
     use crate::sim::{RoomKind, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
     let sim = &game.sim;
     let fx = &game.fx;
@@ -1021,7 +1028,8 @@ fn tower_floor_overlay(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
             p,
             cam,
             view,
-            game,
+            tower,
+            cast,
             &r_order[..r_len],
             &c_order[..c_len],
             eye_x,

@@ -2,7 +2,7 @@
 //! the visible list, then merge in submission order. Equal-depth samples
 //! therefore resolve exactly as in a single pass. No shared mutable pixels,
 //! graphics handles, simulation state or UI dependencies cross threads.
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 
 use mirui_sprite_stack::raster::{Frame, Workspace};
@@ -10,7 +10,6 @@ use mirui_sprite_stack::raster::{Frame, Workspace};
 use super::{Actor, Camera, Fixed, SceneCanvas, draw_batch};
 
 const MAX_HELPERS: usize = 3;
-const MIN_BATCH: usize = 12;
 
 struct Batch {
     actors: Vec<Actor>,
@@ -66,7 +65,7 @@ impl Worker {
             submit,
             done,
             available: Some(Batch {
-                actors: Vec::with_capacity(super::super::CAP / 2),
+                actors: Vec::with_capacity(super::super::CAP),
                 samples: Vec::new(),
             }),
         })
@@ -98,35 +97,72 @@ impl Worker {
 }
 
 thread_local! {
-    static HELPERS: RefCell<Vec<Worker>> = RefCell::new({
-        let cores=std::thread::available_parallelism().map_or(1,usize::from);
-        (0..(cores-1).min(MAX_HELPERS)).filter_map(|_|Worker::start()).collect()
+    static HELPERS: Cell<Vec<Worker>> = Cell::new({
+        let cores = std::thread::available_parallelism().map_or(1, usize::from);
+        (0..(cores - 1).min(MAX_HELPERS))
+            .filter_map(|_| Worker::start())
+            .collect()
     });
 }
 
-pub(super) fn draw(
-    actors: &[Actor],
-    cam: Camera,
-    pixels: [u16; 2],
-    tile: &mut SceneCanvas<'_, '_>,
-) {
-    HELPERS.with_borrow_mut(|workers| {
-        let n = workers
-            .len()
-            .min((actors.len() / MIN_BATCH).saturating_sub(1));
-        let batch = |i| &actors[actors.len() * i / (n + 1)..actors.len() * (i + 1) / (n + 1)];
-        for (i, worker) in workers[..n].iter_mut().enumerate() {
-            worker.submit(batch(i + 1), cam, pixels);
+/// Only one batch per worker can ever be in flight. Taking the pool by
+/// value keeps nested paints serial and avoids a borrow across callbacks.
+pub(super) struct Pending {
+    workers: Vec<Worker>,
+    count: usize,
+}
+
+impl Pending {
+    pub(super) fn begin(actors: &[Actor], cam: Camera, pixels: [u16; 2]) -> Option<Self> {
+        if actors.is_empty() || pixels.contains(&0) {
+            return None;
         }
-        draw_batch(batch(0), cam, pixels, tile);
-        for (i, worker) in workers[..n].iter_mut().enumerate() {
+        let mut workers = HELPERS.take();
+        if workers.is_empty() {
+            return None;
+        }
+        let count = workers
+            .len()
+            .min(actors.len().div_ceil(24).max(2))
+            .min(actors.len());
+        for (i, worker) in workers[..count].iter_mut().enumerate() {
+            worker.submit(segment(actors, count, i), cam, pixels);
+        }
+        Some(Self { workers, count })
+    }
+
+    pub(super) fn join(
+        mut self,
+        actors: &[Actor],
+        cam: Camera,
+        pixels: [u16; 2],
+        tile: &mut SceneCanvas<'_, '_>,
+    ) {
+        for (i, worker) in self.workers[..self.count].iter_mut().enumerate() {
             if !worker.merge(tile) {
                 // A failed worker or resize must not lose any character.
-                draw_batch(batch(i + 1), cam, pixels, tile);
+                draw_batch(segment(actors, self.count, i), cam, pixels, tile);
             }
         }
-        workers.retain(|w| w.available.is_some());
-    });
+        self.count = 0;
+    }
+}
+
+fn segment(actors: &[Actor], count: usize, i: usize) -> &[Actor] {
+    &actors[actors.len() * i / count..actors.len() * (i + 1) / count]
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // A clipped or cancelled frame must not leak pixels into the next one.
+        for worker in &mut self.workers[..self.count] {
+            if worker.available.is_none() {
+                worker.available = worker.done.recv().ok();
+            }
+        }
+        self.workers.retain(|w| w.available.is_some());
+        HELPERS.set(std::mem::take(&mut self.workers));
+    }
 }
 
 #[cfg(test)]
@@ -175,7 +211,14 @@ mod tests {
                 let expected = (tile.depth.to_vec(), tile.color.bytes.to_vec());
                 tile.depth.fill(Fixed::MAX);
                 tile.color.bytes.fill(0);
-                draw(&actors, cam, pixels, tile);
+                // Drop an unpresented frame of a different size, then submit again.
+                drop(Pending::begin(&actors, cam, [45, 26]));
+                if let Some(jobs) = Pending::begin(&actors, cam, pixels) {
+                    assert!(Pending::begin(&actors, cam, pixels).is_none());
+                    jobs.join(&actors, cam, pixels, tile);
+                } else {
+                    draw_batch(&actors, cam, pixels, tile);
+                }
                 assert!(expected.0 == tile.depth && expected.1 == tile.color.bytes);
             });
         }

@@ -115,18 +115,50 @@ pub(super) fn prepare(game: &mut Game) {
     }
 }
 
-pub(in crate::view::arena) fn draw_actors(
-    game: &Game,
+/// Native jobs can project an expensive cast while the main thread paints
+/// the terrain. Join in the *current* frame before the first depth test.
+/// Tiny scenes and single-threaded hosts keep the direct path.
+pub(in crate::view::arena) struct ActorPass<'a> {
+    actors: &'a [Actor],
     cam: Camera,
     pixels: [u16; 2],
-    tile: &mut SceneCanvas<'_, '_>,
-) {
-    let actors = &game.fx.actors;
     #[cfg(not(target_arch = "wasm32"))]
-    if actors.len() >= 32 {
-        return workers::draw(actors, cam, pixels, tile);
+    pending: Option<workers::Pending>,
+}
+
+impl<'a> ActorPass<'a> {
+    pub(in crate::view::arena) fn new(
+        game: &'a Game,
+        cam: Camera,
+        view: mirui::types::Rect,
+    ) -> Self {
+        let actors = &game.fx.actors;
+        let pixels = camera::placement(view).3;
+        #[cfg(not(target_arch = "wasm32"))]
+        let pending = if actors.len() >= 24
+            || (cam.focal_distance.is_some() && game.sim.boss_uid.is_some())
+        {
+            workers::Pending::begin(actors, cam, pixels)
+        } else {
+            None
+        };
+        Self {
+            actors,
+            cam,
+            pixels,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending,
+        }
     }
-    draw_batch(actors, cam, pixels, tile);
+
+    pub(in crate::view::arena) fn draw(&mut self, tile: &mut SceneCanvas<'_, '_>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(jobs) = self.pending.take() {
+            jobs.join(self.actors, self.cam, self.pixels, tile);
+            return;
+        }
+        draw_batch(self.actors, self.cam, self.pixels, tile);
+    }
 }
 
 fn draw_batch(actors: &[Actor], cam: Camera, pixels: [u16; 2], tile: &mut SceneCanvas<'_, '_>) {
