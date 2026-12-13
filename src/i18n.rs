@@ -536,9 +536,14 @@ pub const CLEARANCE_BOX: Phrase = Phrase::new("Blind Box", "清仓盲盒");
 pub const ITEM_MODE_DEBT: Phrase = Phrase::new("Melt -Debt", "拆解消债");
 pub const RING_CIRCUIT: Phrase = Phrase::new("6-Ring", "6环电路");
 pub const RING_SWAP_HINT: Phrase = Phrase::new(
-    "Hover inspect · < / > or Q/E slide · Empty moves",
-    "悬停检视 · 点 < / > 或 Q/E 移位 · 点空槽直移",
+    "Drag to swap · Q/E to move",
+    "拖动换位 · Q/E 移位 · 点空槽直移",
 );
+pub const RING_DRAG_HINT: Phrase =
+    Phrase::new("Drop on a slot · Esc cancels", "拖到目标格 · Esc 取消");
+pub const RING_SWAP_PAD_HINT: Phrase =
+    Phrase::new("LB/RB to move · A to swap", "LB/RB 移位 · A 换位");
+pub const RING_SWAP_TOUCH_HINT: Phrase = Phrase::new("Tap Swap, then a slot", "点换位，再点目标格");
 pub const CLOSED_LOOP: Phrase = Phrase::new("LOOP -15% CD", "闭环 -15%CD");
 pub const RING_ACTIVE_COMBOS: Phrase = Phrase::new("Live Links", "生效联动");
 pub const SYN_RECURSE: Phrase = Phrase::new("Split x2", "递归分裂");

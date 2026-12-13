@@ -2,6 +2,7 @@
 //! phones in landscape and stack in portrait. Only the description scrolls.
 use super::*;
 use crate::data::weapon_transform_tag;
+use crate::ui::circuit::drag::{self, Board, RingCell, drag_outline};
 use crate::ui::circuit::{
     SYNERGY_PILLS, ring_slot_phrase, slot_linked_to_selected, slot_telemetry_line,
 };
@@ -402,7 +403,12 @@ fn module_card(game: model!(Game), slot: usize) -> Entity {
             CardSlot {slot: slot as u8, live: art_live},
             CardEntry {slot:slot as u8, resolve:art},
             InteractionFeedback,
-        ] on Tap {
+            RingCell {board: Board::Cards, slot: slot as u8},
+        ] on DragStart(drag::begin::callback(game.clone()))
+        on DragMove(drag::preview::callback(game.clone()))
+        on DragEnd(drag::drop_slot::callback(game.clone()))
+        on DragCancel { game.update(|g| g.ring_drag = None); }
+        on Tap {
             if let Some(i)=gear_index(&game,slot){game.select_owned_item(i);}
             else if item(&game).is_none(){game.tap_ring_slot(slot);}
         } {
@@ -422,6 +428,7 @@ fn module_card(game: model!(Game), slot: usize) -> Entity {
                     text_color: ${readout(&game,slot).1}, text: ${readout(&game,slot).0}, capacity: 512
                 )
             }
+            drag_outline (game.clone(), slot, true)
         }
     }
 }

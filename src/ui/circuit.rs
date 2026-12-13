@@ -12,6 +12,9 @@
 //! - Structured 2-line Circuit Inspector Deck with explicit `[< Left]`, `[Right >]`,
 //!   `[Swap]`, `[Unsafe Cast]`, and `[Sell +N]` action bar.
 
+pub mod drag;
+pub use drag::RingDrag;
+use drag::{Board, RingCell, drag_outline};
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
@@ -641,10 +644,16 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         }
                     },
                     text: ${
-                        if game.ring_swap_armed() {
+                        if game.ring_drag().is_some() && studio != game.paused() {
+                            i18n::RING_DRAG_HINT
+                        } else if game.ring_swap_armed() {
                             i18n::RING_SWAP_ARMED
                         } else {
-                            i18n::RING_SWAP_HINT
+                            match game.input_mode() {
+                                InputMode::Keyboard => i18n::RING_SWAP_HINT,
+                                InputMode::Touch => i18n::RING_SWAP_TOUCH_HINT,
+                                InputMode::Gamepad => i18n::RING_SWAP_PAD_HINT,
+                            }
                         }
                     }
                 )
@@ -713,12 +722,12 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
             ) {
                 Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                     walk ${ 0..3usize } with slot by slot {
-                        ring_node_compact (game.clone(), slot)
+                        ring_node_compact (game.clone(), slot, studio)
                     }
                 }
                 Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                     walk ${ 3..6usize } with slot by slot {
-                        ring_node_compact (game.clone(), slot)
+                        ring_node_compact (game.clone(), slot, studio)
                     }
                 }
             }
@@ -1247,7 +1256,8 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                 // Inline Left quick-shift tab (`<`) directly on hovered or selected occupied module (0-10px travel!).
                 View (
                     visible: ${
-                        inspected_ring_slot(&game) == Some(slot)
+                        game.ring_drag().is_none()
+                            && inspected_ring_slot(&game) == Some(slot)
                             && slot_occupied(game.ring_slots()[slot])
                     },
                     width: Dimension::px(shift_w),
@@ -1280,7 +1290,13 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     },
                     align: AlignItems::Center,
                     justify: JustifyContent::SpaceBetween
-                ) on Tap { game.tap_ring_slot(slot); } {
+                ) [
+                    RingCell { board: if studio { Board::Shop } else { Board::Pause }, slot: slot as u8 },
+                ] on Tap { game.tap_ring_slot(slot); }
+                on DragStart(drag::begin::callback(game.clone()))
+                on DragMove(drag::preview::callback(game.clone()))
+                on DragEnd(drag::drop_slot::callback(game.clone()))
+                on DragCancel { game.update(|g| g.ring_drag = None); } {
                     // Row 1: Slot badge (#1..#6) + Tier Pips OR Middleware TechIcon & Scope.
                     Row (width: Dimension::FULL, align: AlignItems::Center, justify: JustifyContent::SpaceBetween) [IgnoreHitTest] {
                         Text (
@@ -1398,7 +1414,8 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                 // Inline Right quick-shift tab (`>`) directly on hovered or selected occupied module (0-10px travel!).
                 View (
                     visible: ${
-                        inspected_ring_slot(&game) == Some(slot)
+                        game.ring_drag().is_none()
+                            && inspected_ring_slot(&game) == Some(slot)
                             && slot_occupied(game.ring_slots()[slot])
                     },
                     width: Dimension::px(shift_w),
@@ -1417,6 +1434,7 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                         text: ">"
                     )
                 }
+                drag_outline (game.clone(), slot, studio)
             }
             circuit_bus_connector (game.clone(), slot)
         }
@@ -1424,7 +1442,7 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
 }
 
 #[compose]
-fn ring_node_compact(game: model!(Game), slot: usize) -> Entity {
+fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
     let focus_slot = RING_FOCUS_BASE + slot as u8;
     ui! {
         View (
@@ -1447,7 +1465,12 @@ fn ring_node_compact(game: model!(Game), slot: usize) -> Entity {
         ) [
             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
             InteractionFeedback,
-        ] on Tap { game.tap_ring_slot(slot); } {
+            RingCell { board: if studio { Board::ShopStrip } else { Board::PauseStrip }, slot: slot as u8 },
+        ] on Tap { game.tap_ring_slot(slot); }
+        on DragStart(drag::begin::callback(game.clone()))
+        on DragMove(drag::preview::callback(game.clone()))
+        on DragEnd(drag::drop_slot::callback(game.clone()))
+        on DragCancel { game.update(|g| g.ring_drag = None); } {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -1468,6 +1491,7 @@ fn ring_node_compact(game: model!(Game), slot: usize) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ ring_slot_phrase(game.ring_slots()[slot]) }
             )
+            drag_outline (game.clone(), slot, studio)
         }
     }
 }

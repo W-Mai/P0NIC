@@ -108,6 +108,7 @@ cargo install p0nic
 | `G` / `H` | Take or buy pedestal / **Force-Buy on Debt** |
 | `Tab` / `M` | Toggle Stats & Sets / Full-floor Minimap |
 | `Esc` / `P` | Pause (freely rearrange your 6-Ring anytime) |
+| Left mouse drag | In Loadout or Pause, drop a module on an empty slot to move it, or on another module to swap. Press `Esc` or drop outside the slots to cancel |
 
 ---
 

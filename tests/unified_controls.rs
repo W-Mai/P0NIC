@@ -2173,3 +2173,221 @@ fn recycled_pedestal_only_announces_the_real_blueprint_payout() {
         game.toasts()
     );
 }
+
+#[test]
+fn drag_ring_accepts_only_a_mouse_release_on_the_same_visible_board() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::ui::{ComputedRect, branch::is_hidden_in_tree};
+    use p0nic::data::MiddlewareId;
+    use p0nic::model::RingSlotKind;
+    use p0nic::ui::circuit::drag::{Board, RingCell};
+
+    let _clock = mock::install();
+    for (width, height, pause) in [(1280, 720, false), (710, 363, false), (1280, 720, true)] {
+        mock::set_ms(10);
+        let mut app = App::headless(width, height);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.phase = Phase::Shop;
+            assert!(g.sim.grant_middleware(MiddlewareId::RecurseProxy, 2));
+            g.sim.items.push(p0nic::sim::ItemInst {
+                def: ItemId::LifeStone,
+                tier: 1,
+            });
+        });
+        app.tick();
+        game.switch_shop_tab(1);
+        if pause {
+            game.toggle_pause();
+        }
+        for _ in 0..4 {
+            mock::advance_ms(32);
+            app.tick();
+            app.render().unwrap();
+        }
+        let mut centres = [None; 6];
+        for (e, cell) in app.world.query::<RingCell>().iter() {
+            // The shop remains painted beneath the pause overlay.
+            if matches!(cell.board, Board::Pause | Board::PauseStrip) == pause
+                && !is_hidden_in_tree(&app.world, e)
+            {
+                let r = app.world.get::<ComputedRect>(e).unwrap().0;
+                let point = (r.x + r.w / 2, r.y + r.h / 2);
+                assert!(r.w > Fixed::ZERO && r.h > Fixed::ZERO);
+                assert!(
+                    centres[usize::from(cell.slot)].replace(point).is_none(),
+                    "{width} paused={pause}, duplicate {cell:?}"
+                );
+            }
+        }
+        let coords = centres.map(Option::unwrap);
+        let send = |app: &mut App<_, _>, event| {
+            app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            mock::advance_ms(16);
+            app.tick();
+            app.render().unwrap();
+        };
+        let drag = |app: &mut App<_, _>, kind: PointerKind, from: usize, to: usize| {
+            let (x, y) = coords[from];
+            send(app, InputEvent::PointerDown { kind, id: 0, x, y });
+            let (x, y) = coords[to];
+            send(app, InputEvent::PointerMove { kind, id: 0, x, y });
+        };
+        let kind = PointerKind::Mouse;
+        let release = |slot: usize| {
+            let (x, y) = coords[slot];
+            InputEvent::PointerUp { kind, id: 0, x, y }
+        };
+        let kinds = || game.ring_slots().map(|s| s.kind);
+        let before = kinds();
+        assert!(matches!(before[0], RingSlotKind::Weapon(_)));
+        assert!(matches!(before[1], RingSlotKind::Middleware(_)));
+        let money = game.hud().materials;
+        drag(&mut app, kind, 0, 1);
+        assert!(
+            game.ring_drag().is_some(),
+            "{width} pause={pause} {coords:?}"
+        );
+        assert_eq!(kinds(), before);
+        send(&mut app, release(1));
+        assert!(game.ring_drag().is_none());
+        let mut expected = before;
+        expected.swap(0, 1);
+        assert_eq!(kinds(), expected);
+        assert_eq!(game.selected_ring_slot(), Some(1));
+        assert_eq!(game.focus_index(), p0nic::ui::circuit::RING_FOCUS_BASE + 1);
+
+        // Drop coordinates win over the preceding hover, including when
+        // the destination is an empty socket or outside the panel.
+        drag(&mut app, kind, 1, 0);
+        send(&mut app, release(5));
+        expected.swap(1, 5);
+        assert_eq!(kinds(), expected);
+        drag(&mut app, kind, 5, 0);
+        send(
+            &mut app,
+            InputEvent::PointerUp {
+                kind,
+                id: 0,
+                x: Fixed::ONE,
+                y: Fixed::ONE,
+            },
+        );
+        assert_eq!(kinds(), expected);
+        assert!(game.ring_drag().is_none());
+        drag(&mut app, kind, 5, 1);
+        let (x, y) = coords[1];
+        send(&mut app, InputEvent::PointerCancel { kind, id: 0, x, y });
+        assert!(game.ring_drag().is_none());
+        assert_eq!(kinds(), expected);
+        drag(&mut app, kind, 5, 1);
+        assert!(game.ring_drag().is_some());
+        send(&mut app, key_event(PhysicalKey::Escape, true));
+        send(&mut app, key_event(PhysicalKey::Escape, false));
+        send(&mut app, release(1));
+        assert!(game.ring_drag().is_none());
+        assert_eq!(game.paused(), pause);
+        assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+        assert_eq!(kinds(), expected);
+        drag(&mut app, kind, 1, 0);
+        assert!(game.ring_drag().is_none(), "empty origin");
+        send(&mut app, release(0));
+        drag(&mut app, PointerKind::Touch, 0, 1);
+        send(
+            &mut app,
+            InputEvent::PointerUp {
+                kind: PointerKind::Touch,
+                id: 0,
+                x,
+                y,
+            },
+        );
+        assert_eq!(kinds(), expected);
+        if width < 1000 {
+            game.select_owned_item(0);
+            drag(&mut app, kind, 0, 1);
+            assert!(game.ring_drag().is_none(), "inventory shares the grid");
+            send(&mut app, release(1));
+            assert_eq!(game.selected_item_index(), Some(0));
+        } else {
+            drag(&mut app, kind, 0, 1);
+            game.set_focus(false);
+            send(&mut app, release(1));
+            assert!(game.ring_drag().is_none());
+            game.set_focus(true);
+        }
+        assert_eq!(kinds(), expected);
+        assert_eq!(game.hud().materials, money);
+    }
+}
+
+#[test]
+fn choosing_a_ring_target_keeps_the_origin_until_confirm_or_cancel() {
+    use p0nic::ui::circuit::RING_FOCUS_BASE as BASE;
+    let _clock = mock::install();
+    for (width, height, paused, down) in [
+        (1280, 720, false, 1),
+        (710, 363, false, 2),
+        (1280, 720, true, 1),
+        (710, 363, true, 3),
+    ] {
+        mock::set_ms(1);
+        let mut app = App::headless(width, height);
+        let game = install(&mut app);
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.phase = Phase::Shop;
+        });
+        app.tick();
+        game.switch_shop_tab(1);
+        if paused {
+            game.toggle_pause();
+        }
+        game.update(|g| {
+            g.set_input_mode(InputMode::Gamepad);
+            g.tap_ring_slot(0);
+            let old = g.ring_slots;
+            assert!(g.dispatch_action(UiAction::Confirm));
+            assert!(g.dispatch_action(UiAction::Nav(NavDir::Down)));
+            assert!(g.ring_swap_armed);
+            assert_eq!(g.focus_index, BASE + down);
+            assert_eq!(g.selected_ring_slot, Some(0));
+            assert_eq!(g.ring_slots, old);
+            assert!(g.dispatch_action(UiAction::Back));
+            assert_eq!(g.focus_index, BASE);
+            assert_eq!(g.paused, paused);
+            assert!(!g.ring_swap_armed);
+            assert_eq!(g.ring_slots, old);
+            assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+
+            assert!(g.dispatch_action(UiAction::Confirm));
+            assert!(g.dispatch_action(UiAction::Nav(NavDir::Left)));
+            assert_eq!(g.focus_index, BASE + 5);
+            assert_eq!(g.selected_ring_slot, Some(0));
+            assert!(g.dispatch_action(UiAction::Confirm));
+            assert_eq!(g.ring_slots[5].kind, old[0].kind);
+            assert_eq!(g.ring_slots[0].kind, old[5].kind);
+            assert_eq!(g.selected_ring_slot, Some(5));
+            assert!(!g.ring_swap_armed);
+
+            g.set_input_mode(InputMode::Keyboard);
+            for key in [
+                PhysicalKey::Space,
+                PhysicalKey::ArrowRight,
+                PhysicalKey::Space,
+            ] {
+                assert!(g.on_key(key, true, false));
+                g.on_key(key, false, false);
+            }
+            assert_eq!(g.ring_slots[0].kind, old[0].kind);
+            assert_eq!(g.selected_ring_slot, Some(0));
+            assert_eq!(g.focus_index, BASE);
+        });
+    }
+}

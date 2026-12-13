@@ -765,6 +765,9 @@ pub struct Game {
     /// True when the player explicitly armed 2-tap direct target swap on the 6-Ring.
     #[observe]
     pub ring_swap_armed: bool,
+    /// A mouse placement preview. Never part of a saved run.
+    #[observe]
+    pub ring_drag: Option<crate::ui::circuit::RingDrag>,
     /// Selected owned item index (`0..items.len()`) for safe inspection / sell / melt.
     #[observe]
     pub selected_item_index: Option<usize>,
@@ -852,6 +855,7 @@ impl Game {
         self.route_picker = None;
         self.selected_ring_slot = None;
         self.ring_swap_armed = false;
+        self.ring_drag = None;
         self.selected_item_index = None;
         self.item_page = 0;
         self.toasts = [ToastEntry::default(); 3];
@@ -1046,6 +1050,7 @@ impl Game {
             ring_slots: [RingSlotView::default(); 6],
             selected_ring_slot: None,
             ring_swap_armed: false,
+            ring_drag: None,
             selected_item_index: None,
             item_page: 0,
             results_tab: ResultsTab::Report,
@@ -1688,6 +1693,9 @@ impl Game {
     /// Unified semantic action dispatcher shared by keyboard, gamepad and touch.
     #[model(local)]
     pub fn dispatch_action(&mut self, action: UiAction) -> bool {
+        if self.ring_drag.take().is_some() && action == UiAction::Back {
+            return true;
+        }
         if self.pending_run_change.is_some() {
             match action {
                 UiAction::Back | UiAction::Pause => self.resolve_run_change(false),
@@ -1901,6 +1909,9 @@ impl Game {
                 _ => false,
             },
             Screen::Arena => {
+                if self.ring_swap_armed && self.pick_ring_target(action) {
+                    return true;
+                }
                 if self.paused {
                     let ring_base = crate::ui::circuit::RING_FOCUS_BASE;
                     match action {
@@ -3047,6 +3058,7 @@ impl Game {
     ///   immediately shift it next to a weapon in 1 tap!
     /// - Returning to Market restores your remembered Market focus (`last_market_focus`).
     pub fn switch_shop_tab(&mut self, tab: u8) {
+        self.ring_drag = None;
         let prev_tab = crate::ui::shop::shop_tab();
         let next = tab.min(1);
         if prev_tab == 0
@@ -3093,6 +3105,62 @@ impl Game {
         self.switch_shop_tab(next);
     }
 
+    /// While choosing a destination, navigation moves the focus only. The
+    /// selected slot is the source until confirm, back or leaving this board.
+    #[model(local)]
+    fn pick_ring_target(&mut self, action: UiAction) -> bool {
+        use crate::ui::circuit::RING_FOCUS_BASE;
+        let Some(source) = self.selected_ring_slot else {
+            self.ring_swap_armed = false;
+            return false;
+        };
+        if !self.paused
+            && (self.sim.phase != Phase::Shop
+                || self.route_picker.is_some()
+                || crate::ui::shop::shop_tab() != 1)
+        {
+            self.ring_swap_armed = false;
+            return false;
+        }
+        crate::ui::shop::clear_shop_hover();
+        match action {
+            UiAction::Nav(dir) => {
+                let pos = self
+                    .focus_index
+                    .checked_sub(RING_FOCUS_BASE)
+                    .filter(|&s| s < 6)
+                    .unwrap_or(source);
+                let vertical_step = if self.paused {
+                    if crate::ui::widgets::is_compact(self.input.viewport[0]) {
+                        3
+                    } else {
+                        1
+                    }
+                } else if crate::ui::shop::compact() {
+                    2
+                } else {
+                    1
+                };
+                let delta = match dir {
+                    NavDir::Left => 5,
+                    NavDir::Right => 1,
+                    NavDir::Up => 6 - vertical_step,
+                    NavDir::Down => vertical_step,
+                };
+                self.focus_index = RING_FOCUS_BASE + (pos + delta) % 6;
+                self.cues.push(crate::audio::UI_MOVE);
+                true
+            }
+            UiAction::Back | UiAction::Secondary => {
+                self.ring_swap_armed = false;
+                self.focus_index = RING_FOCUS_BASE + source;
+                self.cues.push(crate::audio::UI_MOVE);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Safe Select-to-Inspect on the 6-Slot Execution Ring:
     /// - Clicking any slot inspects it without accidental swaps;
     /// - Clicking an empty slot while an occupied slot is selected moves it there;
@@ -3123,8 +3191,8 @@ impl Game {
         self.cues.push(crate::audio::UI_MOVE);
     }
 
-    /// Move a specific 6-Ring slot 1 step clockwise (`+1`) or counter-clockwise
-    /// (`-1`), keeping selection, focus, and latched Shop hover tracking it.
+    /// Swap a module with the socket at a signed offset. Both a one-step
+    /// shift and a drag keep selection, focus and shop hover on the module.
     pub fn move_ring_slot_at(&mut self, slot: usize, delta: i8) {
         if slot >= 6 || self.sim.ring_entry(slot) == RingEntry::Empty {
             return;
@@ -3656,6 +3724,8 @@ impl Game {
 
     pub fn toggle_pause(&mut self) {
         if self.screen == Screen::Arena {
+            self.ring_drag = None;
+            self.ring_swap_armed = false;
             self.paused = !self.paused;
             if self.paused {
                 self.save_progress();
@@ -4350,6 +4420,7 @@ impl Game {
     pub fn set_focus(&mut self, focused: bool) {
         self.input.focused = focused;
         if !focused {
+            self.ring_drag = None;
             self.save_progress();
             self.input.clear();
         }
@@ -4358,6 +4429,7 @@ impl Game {
     pub fn set_visible(&mut self, visible: bool) {
         self.input.suspended = !visible;
         if !visible {
+            self.ring_drag = None;
             self.save_progress();
             self.input.clear();
         }
