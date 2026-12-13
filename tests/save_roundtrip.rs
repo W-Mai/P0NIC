@@ -852,3 +852,106 @@ fn touch_prompt_blocks_the_title_until_a_choice_is_tapped() {
     assert!(game.paused());
     fs::remove_dir_all(path.parent().unwrap()).ok();
 }
+
+/// Cross real file boundaries throughout one game, not just at the first wave.
+/// Keep an uninterrupted simulation alongside the restored one to catch drift.
+#[test]
+#[ignore = "plays a complete run and reinstalls the app at every shop and upgrade"]
+fn repeated_restarts_match_an_uninterrupted_classic_run() {
+    use p0nic::data::WeaponId;
+    use p0nic::sim::{FIXED_DT, MoveInput, Phase, RunConfig, RunMode, Sim, bot_menu, bot_move};
+
+    fn advance(sim: &mut Sim) {
+        if sim.phase != Phase::Arena {
+            bot_menu(sim);
+        }
+        let input = if sim.phase == Phase::Arena {
+            bot_move(sim)
+        } else {
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            }
+        };
+        sim.step(FIXED_DT, input);
+        sim.drain_events().for_each(drop);
+    }
+    let state = |s: &Sim| {
+        (
+            s.summary(),
+            s.phase,
+            s.wave_time,
+            (s.player.x, s.player.y, s.player.hp, s.debt.pct),
+            (
+                s.enemies.len(),
+                s.hazards.len(),
+                s.projectiles.len(),
+                s.pickups.len(),
+            ),
+            (
+                s.items.len(),
+                s.weapons.len(),
+                s.offers.len(),
+                s.choices.len(),
+            ),
+        )
+    };
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("campaign");
+    let config = RunConfig {
+        character: CharacterId::Allrounder,
+        weapon: WeaponId::Missile,
+        danger: 0,
+        seed: 1,
+    };
+    let mut control = Sim::new(config);
+    let mut steps = 0usize;
+    let mut restarts = [0; 3];
+    while !matches!(control.phase, Phase::Victory | Phase::Defeat) {
+        let mut app = App::headless(548, 278);
+        let game = install_with_storage(&mut app, open(&path));
+        if steps == 0 {
+            game.set_mode(RunMode::Classic);
+            game.select_character(config.character);
+            game.select_weapon(config.weapon);
+            game.set_run_seed(config.seed);
+            game.start_run();
+            // Starting through Game seeds the independent shop RNG from the
+            // profile. Both timelines must start with that same profile.
+            control.set_meta(game.read(|g| g.sim.meta));
+        } else {
+            assert!(game.can_resume());
+            game.quick_deploy();
+            assert_eq!(game.paused(), control.phase == Phase::Arena);
+            if game.paused() {
+                game.toggle_pause();
+            }
+        }
+        game.update(|g| {
+            assert_eq!(state(&g.sim), state(&control), "after reload at {steps}");
+            loop {
+                advance(&mut g.sim);
+                advance(&mut control);
+                steps += 1;
+                assert!(steps < 120_000, "campaign stalled");
+                assert_eq!(state(&g.sim), state(&control), "step {steps}");
+                match control.phase {
+                    Phase::Victory | Phase::Defeat => return,
+                    Phase::Arena if !steps.is_multiple_of(1103) => continue,
+                    Phase::Arena => restarts[0] += 1,
+                    Phase::Shop => restarts[1] += 1,
+                    Phase::LevelUp => restarts[2] += 1,
+                }
+                g.save_progress();
+                assert!(g.can_resume && !g.checkpoint_failed);
+                break;
+            }
+        });
+    }
+    assert!(restarts.iter().all(|&count| count > 0));
+    assert_eq!(control.phase, Phase::Victory);
+    assert_eq!(control.wave, WAVE_COUNT);
+    println!("{steps} steps, {restarts:?} restarts in combat, shops and upgrades");
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
