@@ -3608,7 +3608,11 @@ fn toast_has_tech_icon(entry: ToastEntry) -> bool {
 }
 
 /// Structured tactical toast readout: `(tag_badge, headline, detail_desc, accent_color)`.
-pub(super) fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, String, ColorToken) {
+pub(super) fn toast_parts(
+    entry: ToastEntry,
+    lang: Lang,
+    mode: InputMode,
+) -> (String, String, String, ColorToken) {
     match entry.kind {
         ToastKind::None => (
             String::new(),
@@ -3672,25 +3676,31 @@ pub(super) fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, Str
         ToastKind::ActiveEquipped { id } => {
             let def = id.def();
             let name = i18n::phrase(def.name).get();
-            let (badge, desc) = match lang {
-                Lang::Zh => (
-                    String::from("主动"),
-                    format!("充能 {} · Space / LB 释放", def.charge_cost),
-                ),
-                Lang::En => (
-                    String::from("ACTIVE"),
-                    format!("Charge {} · Space / LB", def.charge_cost),
-                ),
+            let key = prompt_text(mode, PromptKind::Active);
+            let cost = def.charge_cost;
+            let (badge, desc) = match (lang, mode) {
+                (Lang::Zh, InputMode::Touch) => ("主动", format!("充能 {cost} · 点技能图标")),
+                (Lang::En, InputMode::Touch) => ("ACTIVE", format!("Charge {cost} · Tap icon")),
+                (Lang::Zh, _) => ("主动", format!("充能 {cost} · 按 {key} 释放")),
+                (Lang::En, _) => ("ACTIVE", format!("Charge {cost} · Press {key}")),
             };
-            (badge, name.to_string(), desc, theme::COIN)
+            (badge.to_string(), name.to_string(), desc, theme::COIN)
         }
         ToastKind::MacroGained { id } => {
             let name = i18n::phrase(id.def().name).get();
-            let (badge, desc) = match lang {
-                Lang::Zh => (String::from("热修"), String::from("按 R / RB 释放")),
-                Lang::En => (String::from("MACRO"), String::from("Press R / RB to cast")),
+            let key = prompt_text(mode, PromptKind::Macro);
+            let (badge, desc) = match (lang, mode) {
+                (Lang::Zh, InputMode::Touch) => ("热修", String::from("点宏按钮释放")),
+                (Lang::En, InputMode::Touch) => ("MACRO", String::from("Tap Macro to cast")),
+                (Lang::Zh, _) => ("热修", format!("按 {key} 释放")),
+                (Lang::En, _) => ("MACRO", format!("Press {key} to cast")),
             };
-            (badge, name.to_string(), desc, ColorToken::Tertiary)
+            (
+                badge.to_string(),
+                name.to_string(),
+                desc,
+                ColorToken::Tertiary,
+            )
         }
         ToastKind::RingFull => {
             let badge = match lang {
@@ -3933,7 +3943,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::px(2),
-                bg_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 }
+                bg_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 }
             ) [IgnoreHitTest]
             // Dynamic 4px glowing vertical status pillar on the left edge.
             View (
@@ -3942,7 +3952,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 left: 3,
                 width: Dimension::px(4),
                 height: Dimension::px(22),
-                bg_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 }
+                bg_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 }
             ) [IgnoreHitTest]
             Row (width: Dimension::FULL, gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                 View (
@@ -3963,7 +3973,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                     height: Dimension::px(18),
                     padding: Padding::hv_px(6, 0),
                     border_width: 1,
-                    border_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
+                    border_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
                     shrink: 0
@@ -3975,8 +3985,8 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
-                        text: ${ toast_parts(game.toasts()[slot], game.lang()).0 },
+                        text_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
+                        text: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).0 },
                         capacity: 32,
                         shrink: 0
                     )
@@ -3984,17 +3994,17 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 Text (
                     style: crate::ui::widgets::NOTE,
                     grow: 1, min_width: 0,
-                    text_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
-                    text: ${ toast_parts(game.toasts()[slot], game.lang()).1 },
+                    text_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
+                    text: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).1 },
                     capacity: 160
                 )
             }
             Text (
-                visible: ${ !toast_parts(game.toasts()[slot], game.lang()).2.is_empty() },
+                visible: ${ !toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).2.is_empty() },
                 width: Dimension::FULL,
                 style: crate::ui::widgets::NOTE,
                 text_color: ColorToken::OnSurface,
-                text: ${ toast_parts(game.toasts()[slot], game.lang()).2 },
+                text: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).2 },
                 capacity: 256
             )
             // Live draining 2px lifetime progress bar at the base of the telemetry plate.
@@ -4002,7 +4012,7 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 style: METER_BAR,
                 height: Dimension::px(2),
                 track_color: theme::TRACK,
-                fill_color: ${ toast_parts(game.toasts()[slot], game.lang()).3 },
+                fill_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
                 value: ${ toast_life_ratio(game.toasts()[slot], game.clock_ms()) }
             )
         }
@@ -4014,6 +4024,32 @@ mod tests {
     use super::*;
     use mirui::core::time::mock;
     use mirui::ui::ComputedRect;
+
+    #[test]
+    fn pickup_prompts_match_the_input_in_use() {
+        let active = ToastEntry {
+            kind: ToastKind::ActiveEquipped {
+                id: crate::data::ActiveArtifactId::RollbackShield,
+            },
+            at_ms: 0,
+        };
+        let hotfix = ToastEntry {
+            kind: ToastKind::MacroGained {
+                id: crate::data::HotfixMacroId::HotfixShield,
+            },
+            at_ms: 0,
+        };
+        for lang in [Lang::En, Lang::Zh] {
+            let tap = if lang == Lang::Zh { "点" } else { "Tap" };
+            for (entry, key, pad) in [(active, "Space", "LB"), (hotfix, "R", "RB")] {
+                let touch = toast_parts(entry, lang, InputMode::Touch).2;
+                assert!(touch.contains(tap) && !touch.contains(pad) && !touch.contains(key));
+                let keyboard = toast_parts(entry, lang, InputMode::Keyboard).2;
+                assert!(keyboard.contains(key) && !keyboard.contains(pad));
+                assert!(toast_parts(entry, lang, InputMode::Gamepad).2.contains(pad));
+            }
+        }
+    }
 
     #[test]
     fn notifications_share_the_safe_width_with_the_clock_and_vitals() {

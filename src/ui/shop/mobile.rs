@@ -37,7 +37,8 @@ fn sell_current(game: &GameHandle, gear: bool) {
 }
 
 pub(super) fn toast(game: &GameHandle) -> String {
-    let (badge, name, details, _) = crate::ui::arena::toast_parts(game.toasts()[0], game.lang());
+    let (badge, name, details, _) =
+        crate::ui::arena::toast_parts(game.toasts()[0], game.lang(), game.input_mode());
     format!("{badge}  {name}  {details}")
 }
 
