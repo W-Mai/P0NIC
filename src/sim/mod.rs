@@ -9,6 +9,7 @@ use mirui::types::{Fixed, Fixed64};
 pub mod active;
 pub mod boss_ai;
 pub mod bot;
+pub(crate) mod checkpoint;
 pub mod enemies;
 pub mod events;
 pub mod pickups;

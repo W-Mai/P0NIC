@@ -1,0 +1,1102 @@
+//! Durable state for one live run. This schema is separate from the profile
+//! codec. Integers are little-endian, IDs are checked, indices have the same
+//! width on desktop and wasm, and every allocation has a domain-specific cap.
+//! Bump VERSION for incompatible field, tag, array length or content ID changes.
+use super::*;
+use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, MiddlewareId};
+
+const MAGIC: &[u8; 4] = b"P0NR";
+const VERSION: u16 = 1;
+const MAX_SAVED_ITEMS: usize = 8192;
+pub(crate) const MAX_BYTES: usize = 192 * 1024;
+
+trait Wire: Sized {
+    fn put(&self, out: &mut Vec<u8>);
+    fn get(input: &mut &[u8]) -> Option<Self>;
+}
+
+macro_rules! integers {
+    ($($ty:ty),*) => {$(
+        impl Wire for $ty {
+            fn put(&self, out: &mut Vec<u8>) { out.extend_from_slice(&self.to_le_bytes()); }
+            fn get(input: &mut &[u8]) -> Option<Self> {
+                Some(Self::from_le_bytes(input.split_off(..size_of::<Self>())?.try_into().ok()?))
+            }
+        }
+    )*};
+}
+integers!(u8, u16, u32, u64, i32, i64);
+
+impl Wire for usize {
+    fn put(&self, out: &mut Vec<u8>) {
+        (*self as u32).put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some(u32::get(input)? as usize)
+    }
+}
+
+impl Wire for bool {
+    fn put(&self, out: &mut Vec<u8>) {
+        u8::from(*self).put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        match u8::get(input)? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+}
+
+impl Wire for Fixed {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.to_bits().put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some(Self::from_bits(i32::get(input)?))
+    }
+}
+
+impl Wire for Fixed64 {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.to_bits().put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some(Self::from_bits(i64::get(input)?))
+    }
+}
+
+impl<T: Wire> Wire for Option<T> {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.is_some().put(out);
+        if let Some(value) = self {
+            value.put(out);
+        }
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some(if bool::get(input)? {
+            Some(T::get(input)?)
+        } else {
+            None
+        })
+    }
+}
+
+impl<T: Wire, const N: usize> Wire for [T; N] {
+    fn put(&self, out: &mut Vec<u8>) {
+        for v in self {
+            v.put(out);
+        }
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        let values: Vec<T> = (0..N).map(|_| T::get(input)).collect::<Option<_>>()?;
+        values.try_into().ok()
+    }
+}
+
+impl Wire for (Fixed, Fixed) {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.0.put(out);
+        self.1.put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some((Fixed::get(input)?, Fixed::get(input)?))
+    }
+}
+impl Wire for (Fixed, Fixed, Fixed) {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.0.put(out);
+        self.1.put(out);
+        self.2.put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some((Fixed::get(input)?, Fixed::get(input)?, Fixed::get(input)?))
+    }
+}
+
+// Preserve the simulation's warm pool capacities, including for empty rooms.
+macro_rules! pool {
+    ($ty:ty, $max:expr, $capacity:expr) => {
+        impl Wire for Vec<$ty> {
+            fn put(&self, out: &mut Vec<u8>) {
+                self.len().put(out);
+                for entry in self {
+                    entry.put(out);
+                }
+            }
+            fn get(input: &mut &[u8]) -> Option<Self> {
+                let n = usize::get(input)?;
+                if n > $max {
+                    return None;
+                }
+                let mut entries = Vec::with_capacity(n.max($capacity));
+                for _ in 0..n {
+                    entries.push(<$ty>::get(input)?);
+                }
+                Some(entries)
+            }
+        }
+    };
+}
+pool!(WeaponInst, MAX_WEAPONS, MAX_WEAPONS);
+pool!(ItemInst, MAX_SAVED_ITEMS, 8);
+pool!(Enemy, MAX_ENEMIES, MAX_ENEMIES);
+pool!(Projectile, MAX_PROJECTILES, MAX_PROJECTILES);
+pool!(Hazard, MAX_HAZARDS, MAX_HAZARDS);
+pool!(Pickup, MAX_PICKUPS, MAX_PICKUPS);
+pool!(Offer, 4, 4);
+pool!(UpgradeChoice, 4, 4);
+
+impl Wire for Rng {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.state.put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        let state = u64::get(input)?;
+        (state != 0).then_some(Rng::new(state))
+    }
+}
+
+impl Wire for AstFlags {
+    fn put(&self, out: &mut Vec<u8>) {
+        self.0.put(out);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        Some(Self(u32::get(input)?))
+    }
+}
+
+impl Wire for MetaState {
+    fn put(&self, out: &mut Vec<u8>) {
+        let bytes = self.encode();
+        bytes.len().put(out);
+        out.extend_from_slice(&bytes);
+    }
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        let len = usize::get(input)?;
+        MetaState::decode(input.split_off(..len)?)
+    }
+}
+
+macro_rules! ids {
+    ($($ty:ty),*) => {$(
+        impl Wire for $ty {
+            fn put(&self, out: &mut Vec<u8>) { (*self as u16).put(out); }
+            fn get(input: &mut &[u8]) -> Option<Self> {
+                Self::ALL.get(usize::from(u16::get(input)?)).copied()
+            }
+        }
+    )*};
+}
+ids!(
+    CharacterId,
+    WeaponId,
+    ItemId,
+    EnemyId,
+    Stat,
+    MiddlewareId,
+    ActiveArtifactId,
+    HotfixMacroId,
+    RouteForkKind
+);
+
+macro_rules! tags {
+    ($ty:ident { $($variant:ident $( ( $($field:ident),+ ) )? = $tag:literal),+ $(,)? }) => {
+        impl Wire for $ty {
+            fn put(&self, out: &mut Vec<u8>) {
+                match self {
+                    $( Self::$variant $( ($($field),+) )? => {
+                        out.push($tag);
+                        $( $($field.put(out);)+ )?
+                    }, )+
+                }
+            }
+            fn get(input: &mut &[u8]) -> Option<Self> {
+                match u8::get(input)? {
+                    $( $tag => Some(Self::$variant $( ($(tags!(@read input $field)),+) )?), )+
+                    _ => None
+                }
+            }
+        }
+    };
+    (@read $input:ident $field:ident) => { Wire::get($input)? };
+}
+
+// Construct each record exhaustively. New gameplay fields force a decision
+// about persistence at compile time. Only explicitly transient fields reset.
+macro_rules! record {
+    ($ty:ident { $($field:ident),+ $(,)? } $(reset { $($name:ident: $value:expr),+ $(,)? })?) => {
+        impl Wire for $ty {
+            fn put(&self, out: &mut Vec<u8>) { $( self.$field.put(out); )+ }
+            fn get(input: &mut &[u8]) -> Option<Self> {
+                Some(Self { $($field: Wire::get(input)?,)+ $($($name:$value,)+)? })
+            }
+        }
+    };
+}
+
+tags!(AiState {
+    Spawning = 0,
+    Chase = 1,
+    Windup = 2,
+    Dash = 3,
+    Recover = 4,
+    Shoot = 5,
+    Burrowed = 6,
+    Emerge = 7,
+    Flee = 8,
+    Idle = 9,
+    Laugh = 10,
+});
+
+tags!(AimMode {
+    Auto = 0,
+    Manual = 1,
+});
+
+tags!(BossNodeKind {
+    None = 0,
+    ApprovalZone = 1,
+    AlarmNode = 2,
+    SupportPillar = 3,
+    StickyNote = 4,
+    GoldStickyNote = 5,
+    BugEgg = 6,
+    CoolZone = 7,
+    CryoCooler = 8,
+    StonePillar = 9,
+    ServerRack = 10,
+    PayRaisePack = 11,
+    BillDrone = 12,
+    DbShard = 13,
+});
+
+tags!(BossRole {
+    Standard = 0,
+    DebtCollector = 1,
+    MergeIncoming = 2,
+    NasdaqBehemoth = 3,
+    Undefined404 = 4,
+    LegacyMonolith = 5,
+    Phantom = 6,
+});
+
+tags!(HazardKind {
+    Spawn(id, elite) = 0,
+    Explosion = 1,
+    Slam = 2,
+    Spore = 3,
+    BossRing = 4,
+    Laugh = 5,
+});
+
+tags!(OfferKind {
+    Weapon(id, tier) = 0,
+    Item(id, tier) = 1,
+    Middleware(id, tier) = 2,
+    ActiveArtifact(id) = 3,
+});
+
+tags!(Phase {
+    Arena = 0,
+    LevelUp = 1,
+    Shop = 2,
+    Victory = 3,
+    Defeat = 4,
+});
+
+tags!(PickupKind {
+    Material = 0,
+    Health = 1,
+    Crate = 2,
+});
+
+tags!(ProjStyle {
+    Bullet = 0,
+    Pellet = 1,
+    Arrow = 2,
+    Bolt = 3,
+    Orb = 4,
+    Fireball = 5,
+    IceShard = 6,
+    Spark = 7,
+    Grenade = 8,
+    Spore = 9,
+    Venom = 10,
+    BossOrb = 11,
+    Keycap = 12,
+    Copy = 13,
+    Bsod = 14,
+    TuiRing = 15,
+    PoDing = 16,
+    Regex = 17,
+    Merge = 18,
+    CtrlF = 19,
+    Rice = 20,
+    Kunai = 21,
+    Scale = 22,
+    Star = 23,
+    Heart = 24,
+    Butterfly = 25,
+    Ofuda = 26,
+    Magatama = 27,
+    Needle = 28,
+    Ring = 29,
+    BigOrb = 30,
+    Laser = 31,
+    CurveLaser = 32,
+    OomSupernova = 33,
+    MiniCat = 34,
+    ReflectedBolt = 35,
+});
+
+tags!(PropKind {
+    CubicleDesk = 0,
+    LootServerBlue = 1,
+    ExplosiveBattery = 2,
+    CoffeeMachine = 3,
+    OilDrum = 4,
+    CryoTank = 5,
+    StonePillar = 6,
+    VendingShredder = 7,
+    Shopkeeper = 8,
+    GlitchRift = 9,
+    ElevatorPortal = 10,
+    TaintedCloset = 11,
+});
+
+tags!(RoomKind {
+    Atrium = 0,
+    CombatPantry = 1,
+    CombatCubicles = 2,
+    CombatMeeting = 3,
+    Vault = 4,
+    Secret = 5,
+    BossHall = 6,
+    EliteTrial = 7,
+    ServerRack = 8,
+    BreakLounge = 9,
+});
+
+tags!(RunMode {
+    Classic = 0,
+    Tower = 1,
+});
+
+tags!(SignalKind {
+    None = 0,
+    Crit = 1,
+    Wet = 2,
+    Ignite = 3,
+    Freeze = 4,
+    Kill = 5,
+});
+
+tags!(SkyKind {
+    Cleaver = 0,
+    Egg = 1,
+    Boulder = 2,
+    Sword = 3,
+    Calendar = 4,
+    StickyNote = 5,
+    Ember = 6,
+    CodeBlock = 7,
+    Pager = 8,
+});
+
+tags!(SurfaceKind {
+    Coffee = 0,
+    Oil = 1,
+    Cryo = 2,
+    BurningOil = 3,
+    SteamMist = 4,
+    IcedAmericano = 5,
+});
+
+tags!(UpgradeKind {
+    Stat(id) = 0,
+    Weapon(id, tier) = 1,
+});
+
+record!(ActiveState {
+    aim_mode,
+    manual_aim_x,
+    manual_aim_y,
+    artifact,
+    charge,
+    max_charge,
+    charge_kills,
+    macro_slot,
+    decoy,
+    rollback_shield_timer,
+    root_mode_timer,
+    cherry_ghost,
+    turrets,
+    revert_ring,
+    revert_idx,
+    revert_accum,
+    hitstop_timer,
+    void_absorbed_mask,
+});
+record!(BlackHole {
+    active,
+    x,
+    y,
+    radius,
+    life,
+    damage,
+    absorbed,
+});
+record!(BossArenaState {
+    nodes,
+    laser,
+    board,
+    gimmick_timer,
+    blackout,
+    heat_pct,
+    armor_shred,
+    locked_ring_slot,
+    locked_slot_timer,
+    merge_rebase_timer,
+    merge_split_done,
+    collector_countdown,
+    defeated_mask,
+    pending_clear_bullets,
+    undefined_shift_idx,
+    player_in_cool_zone,
+    coupling_tick_cd,
+    weakpoint_cd,
+});
+record!(BossCheckerboard {
+    active,
+    parity,
+    warn_timer,
+    fire_flash,
+});
+record!(BossLaser {
+    active,
+    origin_x,
+    origin_y,
+    angle,
+    angular_vel,
+    charge_timer,
+    active_timer,
+    length,
+    width,
+    tick_cd,
+});
+record!(BossNode {
+    active,
+    kind,
+    x,
+    y,
+    radius,
+    hp,
+    max_hp,
+    timer,
+    aux,
+});
+record!(CherryGhost {
+    active,
+    weapon,
+    tier,
+    timer,
+    cooldown,
+});
+record!(CompiledSlot {
+    flags,
+    dmg_mult,
+    cd_mult,
+    extra_pellets,
+    recurse_depth,
+    bounce_left,
+    life_mult,
+    signal_out,
+    linked_next,
+    event_loop_crit,
+    event_loop_kill_back,
+    bounty_debt_crit,
+    shock_affinity,
+    thermal_affinity,
+});
+record!(DashState {
+    cooldown,
+    cooldown_max,
+    timer,
+    just_window,
+    just_triggered,
+    dir_x,
+    dir_y,
+    afterimages,
+});
+record!(DecoyState {
+    active,
+    x,
+    y,
+    timer,
+});
+record!(Enemy {
+    uid,
+    kind,
+    x,
+    y,
+    vx,
+    vy,
+    hp,
+    max_hp,
+    radius,
+    facing,
+    elite,
+    state,
+    state_time,
+    attack_cd,
+    hit_flash,
+    burn,
+    burn_dps,
+    chill,
+    anim,
+    phase,
+    dash_x,
+    dash_y,
+    alive,
+    boss_role,
+    posture,
+    stagger_timer,
+    stagger_count,
+    dps_window,
+    phase_invuln,
+});
+record!(Hazard {
+    x,
+    y,
+    radius,
+    delay,
+    total,
+    damage,
+    kind,
+    sky,
+    palm,
+});
+record!(ItemInst { def, tier });
+record!(MiddlewareInst { id, tier });
+record!(Offer {
+    kind,
+    price,
+    locked,
+    sold,
+});
+record!(Pedestal {
+    active,
+    kind,
+    x,
+    y,
+    price,
+    room_id,
+    is_vault,
+    is_angel,
+});
+record!(Pickup {
+    x,
+    y,
+    vx,
+    vy,
+    kind,
+    value,
+    age,
+    magnet,
+});
+record!(Player {
+    x,
+    y,
+    vx,
+    vy,
+    facing,
+    hp,
+    max_hp,
+    shield,
+    max_shield,
+    real_hp_lost_wave,
+    radius,
+    invuln,
+    hurt_flash,
+    alive,
+    revives,
+    level,
+    xp,
+    xp_next,
+    materials,
+    pickup_range,
+    walk_cycle,
+});
+record!(PointerArc { x0, y0, x1, y1 });
+record!(Projectile {
+    x,
+    y,
+    vx,
+    vy,
+    radius,
+    damage,
+    crit,
+    pierce_left,
+    life,
+    from_player,
+    weapon,
+    style,
+    explosion,
+    burn,
+    chill,
+    chain,
+    last_hit,
+    hit_count,
+    len,
+    path,
+    path_n,
+    accel,
+    sway,
+    delay,
+    ast,
+    slot,
+    recurse_depth,
+    bounce_left,
+    orbit_timer,
+    orbit_angle,
+});
+record!(Prop {
+    active,
+    kind,
+    x,
+    y,
+    radius,
+    hp,
+    max_hp,
+    timer,
+    room_id,
+    hits,
+});
+record!(RevertSnapshot {
+    valid,
+    x,
+    y,
+    hp,
+    shield,
+    debt_pct,
+});
+record!(RoomDef {
+    active,
+    id,
+    kind,
+    x0,
+    y0,
+    w,
+    h,
+    cleared,
+    entered,
+    discovered,
+    combat_waves_left,
+});
+record!(RouteForkState {
+    choices,
+    selected,
+    active,
+    shop_discount_pct,
+    pantry_progress,
+    pantry_spawn_cd,
+    pantry_done,
+    bounty_uids,
+    bounty_timer,
+    bounty_done,
+    double_uids,
+    double_done,
+});
+record!(RunConfig {
+    character,
+    weapon,
+    danger,
+    seed,
+});
+record!(Stats { values });
+record!(SurfacePatch {
+    active,
+    kind,
+    x,
+    y,
+    radius,
+    life,
+    max_life,
+    shock_flash,
+    tick_cd,
+});
+record!(TechDebtState {
+    pct,
+    borrowed_count,
+    collectors_defeated,
+    collector_active,
+    clean_reward_claimed,
+    buck_pass_used,
+});
+record!(TowerState {
+    active,
+    floor,
+    lap,
+    tiles,
+    tile_hp,
+    rooms,
+    room_count,
+    current_room,
+    active_combat_room,
+    combat_wave_timer,
+    vault_lockdown_timer,
+    vault_unlocked,
+    secret_breached,
+    boss_defeated_this_floor,
+    elevator_ready,
+    elevator_x,
+    elevator_y,
+    glitch_rift_ready,
+    glitch_rift_x,
+    glitch_rift_y,
+    can_enter_nasdaq_5f,
+    can_enter_void_404,
+    can_enter_prod_b2,
+    nasdaq_5f_defeated,
+    void_404_defeated,
+    prod_b2_defeated,
+    workbench_opened,
+    rooms_cleared_count,
+    black_market_rift_ready,
+    black_market_rift_spawned,
+    black_market_rift_x,
+    black_market_rift_y,
+    layout_id,
+    secret_host_room,
+});
+record!(UpgradeChoice { kind, tier, delta });
+record!(WeaponInst {
+    def,
+    tier,
+    ring_slot,
+    cooldown,
+    cooldown_total,
+    aim,
+    swing,
+    swing_dir,
+    idle_angle,
+});
+record!(WorkerTurret {
+    active,
+    x,
+    y,
+    timer,
+    cooldown,
+});
+record!(WorldPropsState {
+    props,
+    patches,
+    pedestals,
+    player_coffee_haste,
+    player_cryo_skate,
+    player_steam_dodge,
+    player_iced_americano,
+    shop_robbed,
+});
+
+record!(Sim {
+    config, rng, time, phase, wave, wave_time, wave_len, player, stats, weapons, items,
+    enemies, projectiles, pickups, hazards, choices, offers, pending_levelups, reroll_count,
+    kills, damage_dealt, damage_taken, boss_uid, spawn_accum, spawn_frac, next_uid,
+    upgrade_bonus, boss_pending, early_meme_done, undo_used, free_reroll_used, streak_time,
+    kill_stack, hotfix_cd, p0_timer, deadlock_timer, player_stun, grace_timer, idle_time,
+    resign_timer, perm_damage, charge_kills, dropdb_done, breakpoint_mask, cardcheck_done,
+    accept_done, vulnerable_uids, vuln_n, meta, meta_start, meta_rng, wave_damage_taken,
+    spell_cd, revives_used, middlewares, compiled_ring, ring_closed_loop, ring_link_count,
+    ring_triggered_mask, ring_pulse, ring_hot_cache, ring_shock_ready, ring_thermal_ready,
+    black_holes, pointer_arcs, pointer_arc_n, pointer_arc_tick, transformations, tag_counts,
+    agi_broadcast_timer, cat_missile_cd, oom_fusions_count, debt, dash, active, last_hit_slot,
+    extra_shield_bonus, boss_arena, in_third_person, cam_yaw_rad, cam_shift_slow, mode,
+    world_props, tower, route_fork, tainted, tainted_glitch_epoch, tainted_cycle_timer,
+    blueprint_frags, daily_run,
+} reset {
+    events: Vec::with_capacity(MAX_EVENTS),
+    contacts: Vec::with_capacity(MAX_EVENTS),
+    hp_hit_pending: false,
+    unlocks: Unlocks::default(),
+    cinematic: false,
+});
+
+// An integrity check for truncated/torn storage, not an authentication token.
+fn checksum(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf29ce484222325, |hash, &byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
+}
+
+impl Sim {
+    /// Only playable states can replace a previous good checkpoint.
+    pub(crate) fn save_checkpoint(&self, out: &mut Vec<u8>) -> bool {
+        if !self.can_resume() {
+            return false;
+        }
+        out.clear();
+        out.extend_from_slice(MAGIC);
+        VERSION.put(out);
+        self.put(out);
+        checksum(out).put(out);
+        out.len() <= MAX_BYTES
+    }
+
+    pub(crate) fn load_checkpoint(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > MAX_BYTES {
+            return None;
+        }
+        let (mut payload, mut trailer) = bytes.split_at_checked(bytes.len().checked_sub(8)?)?;
+        if checksum(payload) != u64::get(&mut trailer)?
+            || payload.split_off(..4)? != MAGIC
+            || u16::get(&mut payload)? != VERSION
+        {
+            return None;
+        }
+        let sim = Self::get(&mut payload)?;
+        (payload.is_empty() && sim.can_resume()).then_some(sim)
+    }
+
+    fn can_resume(&self) -> bool {
+        let t = &self.tower;
+        let ok_room = |n| n < t.room_count;
+        if self.mode == RunMode::Tower {
+            if !t.active
+                || !(1..=7).contains(&t.floor)
+                || usize::from(t.room_count) > MAX_ROOMS
+                || !ok_room(t.current_room)
+                || !ok_room(t.secret_host_room)
+                || t.active_combat_room.is_some_and(|r| !ok_room(r))
+                || usize::from(t.layout_id) >= tower::TOWER_LAYOUT_COUNT
+                || t.tiles.iter().any(|&n| n > TileKind::DoorVault as u8)
+                || t.rooms[..usize::from(t.room_count)]
+                    .iter()
+                    .enumerate()
+                    .any(|(i, r)| {
+                        !r.active
+                            || usize::from(r.id) != i
+                            || r.w == 0
+                            || r.h == 0
+                            || usize::from(r.x0) + usize::from(r.w) > TOWER_COLS
+                            || usize::from(r.y0) + usize::from(r.h) > TOWER_ROWS
+                    })
+            {
+                return false;
+            }
+        } else if t.active || self.wave > WAVE_COUNT {
+            return false;
+        }
+        let valid_slot = |i: u8| usize::from(i) < MAX_WEAPONS;
+        let valid_tier = |i: u8| (1..=4).contains(&i);
+        let (w, h) = self.world_bounds();
+        self.config.danger <= 5
+            && (1..=28).contains(&self.wave)
+            && self.player.alive
+            && self.player.hp > Fixed::ZERO
+            && self.player.max_hp > Fixed::ZERO
+            && self.player.x >= Fixed::ZERO
+            && self.player.x <= w
+            && self.player.y >= Fixed::ZERO
+            && self.player.y <= h
+            && self.player.xp_next > 0
+            && self.vuln_n <= self.vulnerable_uids.len()
+            && self.active.revert_idx < self.active.revert_ring.len()
+            && self.pointer_arc_n <= self.pointer_arcs.len()
+            && self.route_fork.selected < 3
+            && self.debt.pct <= 100
+            && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
+            && self.items.len() <= MAX_SAVED_ITEMS
+            && self.items.iter().all(|i| valid_tier(i.tier))
+            && self.weapons.len() <= MAX_WEAPONS
+            && self
+                .weapons
+                .iter()
+                .all(|w| valid_slot(w.ring_slot) && valid_tier(w.tier))
+            && self
+                .middlewares
+                .iter()
+                .flatten()
+                .all(|m| valid_tier(m.tier))
+            && self.projectiles.len() <= MAX_PROJECTILES
+            && self
+                .projectiles
+                .iter()
+                .all(|p| usize::from(p.path_n) <= p.path.len() && valid_slot(p.slot))
+            && self.enemies.len() <= MAX_ENEMIES
+            && self.hazards.len() <= MAX_HAZARDS
+            && self.pickups.len() <= MAX_PICKUPS
+            && self.offers.len() <= 4
+            && self.choices.len() <= 4
+            && match self.phase {
+                Phase::Arena => true,
+                Phase::Shop => !self.offers.is_empty(),
+                Phase::LevelUp => !self.choices.is_empty(),
+                Phase::Victory | Phase::Defeat => false,
+            }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(mode: RunMode) -> Sim {
+        Sim::new_with_options(
+            RunConfig {
+                character: CharacterId::Allrounder,
+                weapon: WeaponId::Missile,
+                danger: 3,
+                seed: 77,
+            },
+            mode,
+            false,
+        )
+    }
+    fn bytes(s: &Sim) -> Vec<u8> {
+        let mut data = Vec::new();
+        assert!(s.save_checkpoint(&mut data));
+        data
+    }
+    fn resume(s: &Sim) -> Sim {
+        let encoded = bytes(s);
+        let restored = Sim::load_checkpoint(&encoded).unwrap();
+        assert_eq!(encoded, bytes(&restored));
+        assert!(restored.enemies.capacity() >= MAX_ENEMIES);
+        assert!(restored.projectiles.capacity() >= MAX_PROJECTILES);
+        assert!(restored.events.is_empty());
+        restored
+    }
+
+    #[test]
+    fn continue_is_deterministic_across_combat_shop_choices_and_hidden_floors() {
+        let movement = MoveInput {
+            x: Fixed::HALF,
+            y: -Fixed::HALF,
+        };
+        let mut game = run(RunMode::Classic);
+        game.items.push(ItemInst {
+            def: *ItemId::ALL.last().unwrap(),
+            tier: 3,
+        });
+        game.weapons[0].def = *WeaponId::ALL.last().unwrap();
+        for _ in 0..275 {
+            game.step(FIXED_DT, movement);
+        }
+        assert!(!game.enemies.is_empty() || !game.hazards.is_empty());
+        let mut other = resume(&game);
+        for _ in 0..360 {
+            game.step(FIXED_DT, movement);
+            other.step(FIXED_DT, movement);
+        }
+        assert_eq!(bytes(&game), bytes(&other));
+
+        game.phase = Phase::Shop;
+        game.gen_offers();
+        game.offers[0].locked = true;
+        game.debt.pct = 77;
+        game.select_route_fork(2);
+        let mut other = resume(&game);
+        assert_eq!(other.debt.pct, 77);
+        game.gen_offers();
+        other.gen_offers();
+        assert_eq!(bytes(&game), bytes(&other));
+
+        game.phase = Phase::LevelUp;
+        game.gen_choices();
+        resume(&game);
+
+        let mut tower = run(RunMode::Tower);
+        tower.daily_run = true;
+        tower.in_third_person = true;
+        tower.cam_yaw_rad = Fixed::from_ratio(7, 4);
+        for floor in 1..=7 {
+            tower.enter_tower_floor(floor, 2);
+            let mut other = resume(&tower);
+            for _ in 0..40 {
+                tower.step(FIXED_DT, movement);
+                other.step(FIXED_DT, movement);
+            }
+            assert_eq!(bytes(&tower), bytes(&other));
+        }
+    }
+
+    #[test]
+    fn full_combat_pools_and_large_inventory_fit_one_checkpoint() {
+        let mut sim = run(RunMode::Tower);
+        let (x, y) = (sim.player.x, sim.player.y);
+        sim.spawn_enemy(EnemyId::Hakimi, x, y, true);
+        sim.spawn_enemy_shot(
+            x,
+            y,
+            Fixed::ZERO,
+            Fixed::ONE,
+            Fixed::ONE,
+            ProjStyle::CurveLaser,
+        );
+        sim.spawn_pickup(PickupKind::Crate, x, y, 1);
+        sim.items.resize(
+            MAX_SAVED_ITEMS,
+            ItemInst {
+                def: *ItemId::ALL.last().unwrap(),
+                tier: 4,
+            },
+        );
+        sim.enemies.resize(MAX_ENEMIES, sim.enemies[0]);
+        sim.projectiles[0].weapon = Some(WeaponId::Missile);
+        sim.projectiles.resize(MAX_PROJECTILES, sim.projectiles[0]);
+        sim.pickups.resize(MAX_PICKUPS, sim.pickups[0]);
+        sim.hazards.resize(
+            MAX_HAZARDS,
+            Hazard {
+                x,
+                y,
+                radius: Fixed::ONE,
+                delay: Fixed::ONE,
+                total: Fixed::ONE,
+                damage: Fixed::ONE,
+                kind: HazardKind::Spawn(EnemyId::Hakimi, true),
+                sky: Some(crate::data::SkyKind::Pager),
+                palm: true,
+            },
+        );
+        let mut bytes = Vec::new();
+        assert!(
+            sim.save_checkpoint(&mut bytes),
+            "full checkpoint needs {} bytes",
+            bytes.len()
+        );
+        let restored = resume(&sim);
+        assert_eq!(restored.projectiles.len(), MAX_PROJECTILES);
+        assert_eq!(restored.items.len(), MAX_SAVED_ITEMS);
+    }
+
+    #[test]
+    fn rejects_damage_unknown_versions_invalid_indices_and_finished_runs() {
+        let mut game = run(RunMode::Tower);
+        let mut data = bytes(&game);
+        let end = data.len() - 8;
+        for n in [0, 3, 7, 10, 100, end - 1, end, end + 7] {
+            assert!(Sim::load_checkpoint(&data[..n]).is_none());
+        }
+        data[88] ^= 1;
+        assert!(Sim::load_checkpoint(&data).is_none());
+        data[4] = 255;
+        let check = checksum(&data[..end]);
+        data[end..].copy_from_slice(&check.to_le_bytes());
+        assert!(Sim::load_checkpoint(&data).is_none());
+        assert!(<Vec<Enemy>>::get(&mut &[255, 255, 255, 255][..]).is_none());
+        assert!(WeaponId::get(&mut &[255, 255][..]).is_none());
+        assert!(ProjStyle::get(&mut &[255][..]).is_none());
+        game.tower.current_room = 255;
+        assert!(!game.save_checkpoint(&mut data));
+        game.tower.current_room = 0;
+        game.active.revert_idx = 5;
+        assert!(!game.save_checkpoint(&mut data));
+        game.active.revert_idx = 0;
+        game.phase = Phase::Defeat;
+        assert!(!game.save_checkpoint(&mut data));
+    }
+}

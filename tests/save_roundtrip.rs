@@ -390,3 +390,302 @@ fn meta_codec_v4_roundtrips_and_decodes_legacy_v3_bytes() {
     assert_eq!(dec_v3.oom_fusions_total, 0);
     assert_eq!(dec_v3.tainted_unlocked, 0);
 }
+
+#[test]
+fn interrupted_first_run_restores_in_place_and_paused_without_a_final_tick() {
+    use p0nic::input::{NavDir, UiAction};
+    use p0nic::model::TITLE_FOCUS_QUICK;
+    use p0nic::sim::RunMode;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("interrupted");
+    {
+        let mut app = App::headless(640, 294);
+        let game = install_with_storage(&mut app, open(&path));
+        assert!(!game.can_resume());
+        game.set_mode(RunMode::Tower);
+        game.set_run_seed(112233);
+        game.start_run();
+        assert!(game.can_resume());
+        game.toggle_camera();
+        game.update(|g| {
+            g.sim.enter_tower_floor(6, 1);
+            g.sim.player.materials = 923;
+            g.sim.debt.pct = 47;
+            g.sim.tower.rooms[1].cleared = true;
+            g.sim.tower.rooms_cleared_count = 1;
+            g.sim.active.charge = 3;
+        });
+        game.set_visible(false);
+        // Drop the app before a pending profile autosave gets a frame.
+    }
+    {
+        let mut app = App::headless(1280, 720);
+        let game = install_with_storage(&mut app, open(&path));
+        assert!(game.can_resume());
+        assert_eq!(game.focus_index(), TITLE_FOCUS_QUICK);
+        game.update(|g| {
+            assert!(g.dispatch_action(UiAction::Confirm));
+        });
+        assert_eq!(game.screen(), Screen::Arena);
+        assert!(game.paused());
+        game.read(|g| {
+            assert_eq!(g.sim.config.seed, 112233);
+            assert_eq!((g.sim.tower.floor, g.sim.tower.lap), (6, 1));
+            assert!(g.sim.tower.rooms[1].cleared);
+            assert_eq!(g.sim.player.materials, 923);
+            assert_eq!(g.sim.debt.pct, 47);
+            assert_eq!(g.sim.active.charge, 3);
+            assert_eq!(g.sim.meta.runs, 0);
+            assert!(g.fx.rig.third_person);
+            assert_eq!(g.fx.rig.blend(), Fixed::ONE);
+            assert_eq!(g.input.held, 0);
+        });
+        let t = game.read(|g| g.sim.time);
+        mock::advance_ms(1500);
+        app.tick();
+        assert_eq!(game.read(|g| g.sim.time), t);
+        assert!(
+            game.read(|g| g.fx.actor_stacks().len() > 0),
+            "a paused first frame must include its actors"
+        );
+        for _ in 0..2 {
+            game.update(|g| {
+                g.dispatch_action(UiAction::Nav(NavDir::Down));
+            });
+        }
+        assert_eq!(game.focus_index(), 2);
+        game.update(|g| {
+            g.dispatch_action(UiAction::Confirm);
+        });
+        assert_eq!(game.screen(), Screen::Title);
+        assert!(game.can_resume());
+        game.quick_deploy();
+        assert!(game.paused());
+        game.abandon();
+        assert!(!game.can_resume());
+    }
+    let mut app = App::headless(640, 294);
+    let game = install_with_storage(&mut app, open(&path));
+    assert!(!game.can_resume());
+    assert_eq!(game.read(|g| g.save.runs()), 0);
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn latest_room_survives_a_damaged_successor_and_a_new_run_drops_old_backups() {
+    use p0nic::sim::RunMode;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("backup");
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        game.set_mode(RunMode::Tower);
+        game.start_run();
+        game.update(|g| g.sim.enter_tower_floor(3, 0));
+        mock::advance_ms(16);
+        app.tick();
+        game.update(|g| g.sim.enter_tower_floor(4, 0));
+        game.set_focus(false);
+    }
+    let damage = || {
+        let mut store = FileStorage::open(&path).unwrap();
+        let mut bytes = store.read("potato_bro_run").unwrap().unwrap();
+        bytes.truncate(bytes.len() - 8);
+        store.write("potato_bro_run", &bytes).unwrap();
+    };
+    damage();
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        game.quick_deploy();
+        assert_eq!(game.read(|g| g.sim.tower.floor), 3);
+        game.back_to_title();
+        game.confirm();
+        assert!(game.can_resume(), "browsing loadouts keeps the active run");
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+    }
+    damage();
+    let mut app = App::headless(400, 225);
+    let game = install_with_storage(&mut app, open(&path));
+    assert!(!game.can_resume(), "the previous run must not reappear");
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn revive_undoes_only_the_provisional_defeat_and_never_duplicates_history() {
+    use p0nic::sim::RunMode;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("revive");
+    {
+        let mut app = App::headless(640, 360);
+        let game = install_with_storage(&mut app, open(&path));
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        let save = game.read(|g| g.save.clone());
+        game.update(|g| {
+            g.sim.kills = 11;
+            g.sim.oom_fusions_count = 2;
+            g.sim.player.hp = Fixed::from_int(-1000);
+            g.sim.player.revives = 0;
+        });
+        mock::advance_ms(33);
+        app.tick();
+        assert_eq!(game.screen(), Screen::Results);
+        assert_eq!(save.runs(), 1);
+        assert!(!game.can_resume());
+        // Spend long enough on Results for the normal autosave to finish.
+        // After each subsequent transition, close with no extra host tick.
+        app.persistence().save(&save).unwrap();
+        game.set_lang(Lang::En);
+        game.hotfix_revive();
+        assert!(game.can_resume());
+        assert_eq!(game.screen(), Screen::Arena);
+        assert_eq!(save.runs(), 0);
+        assert_eq!(save.total_kills(), 0);
+        assert_eq!(game.read(|g| g.sim.meta.history_len), 0);
+        assert_eq!(game.read(|g| g.sim.revives_used), 1);
+        assert_eq!(game.lang(), Lang::En);
+    }
+    {
+        let mut app = App::headless(640, 360);
+        let game = install_with_storage(&mut app, open(&path));
+        assert!(game.can_resume());
+        assert_eq!(game.lang(), Lang::En);
+        game.quick_deploy();
+        assert_eq!(game.read(|g| g.sim.debt.pct), 35);
+        game.toggle_pause();
+        game.update(|g| {
+            g.sim.kills = 17;
+            g.sim.player.hp = Fixed::from_int(-1000);
+            g.sim.player.revives = 0;
+            g.sim.player.invuln = Fixed::ZERO;
+        });
+        mock::advance_ms(33);
+        app.tick();
+        let save = game.read(|g| g.save.clone());
+        assert_eq!(game.screen(), Screen::Results);
+        assert_eq!(save.runs(), 1);
+        assert_eq!(save.total_kills(), 17);
+        assert_eq!(game.read(|g| g.sim.meta.history_len), 1);
+        assert_eq!(game.read(|g| g.sim.meta.oom_fusions_total), 2);
+    }
+    let mut app = App::headless(400, 225);
+    let game = install_with_storage(&mut app, open(&path));
+    assert_eq!(game.read(|g| g.sim.meta.runs), 1);
+    assert_eq!(game.read(|g| g.save.total_kills()), 17);
+    assert!(!game.can_resume());
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn shop_and_daily_resume_without_rerolling_or_restarting() {
+    use p0nic::sim::{Offer, OfferKind, Phase, RunMode};
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let path = temp_save("shop");
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.sim.phase = Phase::Shop;
+            g.sim.offers = vec![
+                Offer {
+                    kind: OfferKind::Item(ItemId::LifeStone, 2),
+                    price: 15,
+                    locked: false,
+                    sold: false
+                };
+                4
+            ];
+        });
+        game.toggle_lock(2);
+    }
+    let seed;
+    {
+        let mut app = App::headless(400, 225);
+        let game = install_with_storage(&mut app, open(&path));
+        game.quick_deploy();
+        assert!(!game.paused());
+        assert_eq!(game.hud().phase, Phase::Shop);
+        game.read(|g| {
+            assert_eq!(g.sim.offers[2].price, 15);
+            assert!(g.sim.offers[2].locked);
+            assert!(!g.sim.offers[1].locked);
+        });
+        game.abandon();
+        game.back_to_title();
+        game.start_daily_challenge();
+        seed = game.read(|g| g.sim.config.seed);
+        game.update(|g| g.sim.kills = 21);
+        game.toggle_pause();
+    }
+    let mut app = App::headless(400, 225);
+    let game = install_with_storage(&mut app, open(&path));
+    game.quick_deploy();
+    game.read(|g| {
+        assert!(g.sim.daily_run);
+        assert_eq!(g.sim.mode, RunMode::Tower);
+        assert_eq!(g.sim.config.seed, seed);
+        assert_eq!(g.sim.kills, 21);
+    });
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}
+
+#[test]
+fn full_storage_keeps_the_game_paused_until_a_real_checkpoint_succeeds() {
+    use mirui::core::storage::{StorageError, WriteOutcome};
+    use std::{cell::Cell, rc::Rc};
+
+    struct Limited {
+        backend: StorageHandle,
+        full: Rc<Cell<bool>>,
+    }
+    impl Storage for Limited {
+        fn read(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+            self.backend.read(key)
+        }
+        fn write(&mut self, key: &str, value: &[u8]) -> Result<WriteOutcome, StorageError> {
+            if self.full.get() && key == "potato_bro_run" {
+                return Err(StorageError::Capacity);
+            }
+            self.backend.write(key, value)
+        }
+        fn remove(&mut self, key: &str) -> Result<(), StorageError> {
+            self.backend.remove(key)
+        }
+    }
+    let _clock = mock::install();
+    let path = temp_save("quota");
+    let full = Rc::new(Cell::new(true));
+    {
+        let mut app = App::headless(640, 360);
+        let storage = Limited {
+            backend: open(&path).unwrap(),
+            full: full.clone(),
+        };
+        let game = install_with_storage(&mut app, Some(storage.into_handle()));
+        game.start_run();
+        game.update(|g| g.sim.kills = 7);
+        game.toggle_pause();
+        game.save_to_title();
+        assert!(game.checkpoint_failed());
+        assert_eq!(game.screen(), Screen::Arena);
+        assert!(game.paused());
+        full.set(false);
+        game.save_to_title();
+        assert!(!game.checkpoint_failed());
+        assert_eq!(game.screen(), Screen::Title);
+    }
+    let mut app = App::headless(640, 360);
+    let game = install_with_storage(&mut app, open(&path));
+    assert!(game.can_resume());
+    game.quick_deploy();
+    assert_eq!(game.read(|g| g.sim.kills), 7);
+    fs::remove_dir_all(path.parent().unwrap()).ok();
+}

@@ -183,6 +183,16 @@ impl CameraRig {
         }
     }
 
+    /// Restore the settled pose directly instead of flying across the map.
+    pub(crate) fn restore(&mut self, third_person: bool, facing: Fixed) {
+        *self = Self::new();
+        if third_person {
+            self.toggle(facing * 180 / Fixed::PI);
+            self.yaw = Spring::at(self.heading);
+            self.blend = Spring::at(Fixed64::ONE);
+        }
+    }
+
     /// Swap the target view. The third-person camera starts behind the player,
     /// whose sim facing is `facing` in radians (0 = +x, 90° = +y).
     pub fn toggle(&mut self, facing: Fixed) {

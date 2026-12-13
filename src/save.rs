@@ -2,6 +2,8 @@
 //! a backend the persistence plugin restores it at registration and autosaves
 //! every change, without one the session stays in memory.
 
+pub(crate) mod run;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 
@@ -182,6 +184,38 @@ fn combined_best_waves(legacy: &[u16; 10], ext: &[u16]) -> [u16; CharacterId::CO
         }
     }
     out
+}
+
+/// Defeat is saved immediately, including on quit. An explicit revive
+/// rolls back just this run's settlement without reverting new settings.
+pub(crate) struct BeforeDefeat {
+    pub meta: MetaState,
+    best_wave: [u16; 10],
+    best_wave_ext: Vec<u16>,
+    total_kills: u32,
+    runs: u32,
+    meta_bytes: Vec<u8>,
+}
+
+impl BeforeDefeat {
+    pub fn capture(save: &Save, meta: MetaState) -> Self {
+        Self {
+            meta,
+            best_wave: save.best_wave,
+            best_wave_ext: save.best_wave_ext.clone(),
+            total_kills: save.total_kills,
+            runs: save.runs,
+            meta_bytes: save.meta_bytes.clone(),
+        }
+    }
+
+    pub fn undo(self, save: &mut Save) {
+        save.best_wave = self.best_wave;
+        save.best_wave_ext = self.best_wave_ext;
+        save.total_kills = self.total_kills;
+        save.runs = self.runs;
+        save.meta_bytes = self.meta_bytes;
+    }
 }
 
 impl SaveHandle {

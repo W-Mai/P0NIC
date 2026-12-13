@@ -46,6 +46,15 @@ use crate::ui::widgets::{
 };
 use crate::view::menu::{menu_stage, slot_banter, stage_bubble};
 
+fn saved_stage(run: crate::save::run::Preview, lang: Lang) -> String {
+    let n = run.reached;
+    match (run.mode, lang) {
+        (RunMode::Tower, _) => tower_floor_badge(n as u8).to_owned(),
+        (_, Lang::Zh) => format!("第 {n} 波"),
+        (_, Lang::En) => format!("Wave {n}"),
+    }
+}
+
 const SEGMENT_W: i32 = 58;
 const SEGMENT_GAP: i32 = 3;
 const LOGO_HEADROOM: i32 = 12;
@@ -663,7 +672,15 @@ fn title_controls(game: model!(Game)) -> Entity {
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnPrimary,
-                        text: ${ i18n::QUICK_DEPLOY }
+                        text: ${
+                            let _ = game.can_resume();
+                            let lang = game.lang();
+                            game.read(|g| match g.checkpoints.preview {
+                                Some(run) => format!("{} · {} · Lv.{}", i18n::CONTINUE_RUN.get(), saved_stage(run, lang), run.level),
+                                None => i18n::QUICK_DEPLOY.get().to_string(),
+                            })
+                        },
+                        capacity: 48
                     )
                 }
                 View (
@@ -1120,7 +1137,7 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
                         Text (
                             style: PRIMARY_TITLE,
                             height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                            text: ${ i18n::QUICK_DEPLOY }
+                            text: ${ if game.can_resume() { i18n::CONTINUE_RUN } else { i18n::QUICK_DEPLOY } }
                         )
                     }
                     Text (
@@ -1129,6 +1146,11 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
                         text: ${
                             let _ = game.revision();
                             game.read(|g| {
+                                if let Some(run) = g.checkpoints.preview {
+                                    let ch = i18n::phrase(run.character.def().name).get();
+                                    let stage = saved_stage(run, g.lang);
+                                    return format!("{stage} · {ch} · Lv.{}", run.level);
+                                }
                                 let ch = i18n::phrase(g.selected_character.def().name).get();
                                 let wp = i18n::phrase(g.selected_weapon.def().name).get();
                                 let mode = if g.selected_mode == RunMode::Tower {

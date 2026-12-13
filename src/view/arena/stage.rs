@@ -120,8 +120,13 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         rect = computed.0;
     }
     game.update(|g| {
+        let resized = g.fx.view_rect != rect;
         g.fx.view_rect = rect;
-        if g.screen != crate::model::Screen::Arena || g.paused {
+        // A restored game can start paused with no previous camera or batch.
+        // Prepare the first frame (and rotations) without advancing gameplay.
+        if g.screen != crate::model::Screen::Arena
+            || (g.paused && !resized && !g.fx.actors.is_empty())
+        {
             return;
         }
         let player = &g.sim.player;

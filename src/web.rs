@@ -61,6 +61,7 @@ pub fn start() {
     crate::view::arena::resolution::enable(&mut app);
     let game = crate::install_with_storage(&mut app, crate::save::open_storage());
     game.enter_splash();
+    attach_save_listeners(&game);
     attach_touch_listeners(&canvas, game);
     app.prepare_text_layout()
         .expect("prepare text layout capacity");
@@ -103,6 +104,38 @@ pub fn start() {
         let _ = window.request_animation_frame(cb.as_ref().unwrap().as_ref().unchecked_ref());
     } else {
         app.into_runner().start_animation_frame();
+    }
+}
+
+// A backgrounded tab may never get another animation frame to drain
+// queued lifecycle events. Write directly before WebKit suspends it.
+fn attach_save_listeners(game: &GameHandle) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let Some(document) = window.document() else {
+        return;
+    };
+    let page = document.clone();
+    let handle = game.clone();
+    let hidden = Closure::<dyn FnMut()>::new(move || {
+        if page.hidden() {
+            handle.save_progress();
+        }
+    });
+    if document
+        .add_event_listener_with_callback("visibilitychange", hidden.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        hidden.forget();
+    }
+    let handle = game.clone();
+    let leave = Closure::<dyn FnMut()>::new(move || handle.save_progress());
+    if window
+        .add_event_listener_with_callback("pagehide", leave.as_ref().unchecked_ref())
+        .is_ok()
+    {
+        leave.forget();
     }
 }
 

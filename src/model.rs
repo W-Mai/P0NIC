@@ -261,6 +261,7 @@ pub enum ToastKind {
     RingFull,
     SurfaceReaction(ElementReactionKind),
     DebtOverflow,
+    CheckpointFailed,
     VoidAbsorbed(ActiveArtifactId),
     VoidBoosted(u8),
 }
@@ -692,6 +693,12 @@ pub struct Game {
     combat_audio: crate::audio::CombatAudio,
     /// Persistent records and settings.
     pub save: SaveHandle,
+    #[observe]
+    pub can_resume: bool,
+    #[observe]
+    pub checkpoint_failed: bool,
+    pub(crate) checkpoints: crate::save::run::Checkpoints,
+    before_defeat: Option<crate::save::BeforeDefeat>,
     /// Shared with the installed `I18n` resource; `set_lang` flips it.
     pub locale: Signal<Locale>,
     /// Voxel stage for the results portrait: the dressed hero and its parts.
@@ -704,6 +711,108 @@ pub struct Game {
 }
 
 impl Game {
+    pub(crate) fn attach_checkpoints(&mut self, backend: Option<crate::save::run::Shared>) {
+        self.checkpoints = crate::save::run::Checkpoints::open(backend, self.sim.meta.runs);
+        self.can_resume = self.checkpoints.preview.is_some();
+        self.focus_index = self.default_title_focus();
+    }
+
+    fn enter_run(&mut self, restored: bool) {
+        self.clear_cine();
+        self.boss_warned_wave = 0;
+        self.stats_panel = false;
+        crate::ui::settings::settings_ui().update(|s| s.open = false);
+        crate::ui::codex::meta_ui().update(|s| s.open = false);
+        self.full_map_open = false;
+        self.transform_banner_tag = None;
+        self.transform_banner_ms = 0;
+        self.pending_transform_queue = 0;
+        self.latest_transform = None;
+        self.transform_cine_stage = 0;
+        self.clean_arch_banner_ms = 0;
+        self.clean_arch_reward_item = None;
+        self.clean_arch_debt_cut = 0;
+        self.shop_robbed_banner_ms = 0;
+        self.tainted_unlock_ms = 0;
+        self.tainted_unlock_char = None;
+        self.items.clear();
+        self.selected_ring_slot = None;
+        self.ring_swap_armed = false;
+        self.selected_item_index = None;
+        self.item_page = 0;
+        self.toasts = [ToastEntry::default(); 3];
+        self.reaction_toast_ms = [0; 5];
+        self.summary = None;
+        self.unlocks = Unlocks::default();
+        self.fx.reset_run();
+        self.combat_audio = Default::default();
+        self.before_defeat = None;
+        self.last_phase = None;
+        self.dt_frac = Fixed64::ZERO;
+        self.screen = Screen::Arena;
+        self.input.clear();
+        self.last_ms = clock_now_ns() / 1_000_000;
+        self.paused = restored && self.sim.phase == Phase::Arena;
+        if restored {
+            // Discard old UI state and camera motion. Never replay an unlock,
+            // entrance or transformation just because the host restarted.
+            self.hud.transformations = self.sim.transformations;
+            self.fx
+                .rig
+                .restore(self.sim.in_third_person, self.sim.cam_yaw_rad);
+            self.sync_items();
+            self.selected_fork = self.sim.route_fork.selected;
+            if self.sim.boss_uid.is_some()
+                || self
+                    .sim
+                    .hazards
+                    .iter()
+                    .any(|h| matches!(h.kind, crate::sim::HazardKind::Spawn(k, _) if k.def().boss))
+            {
+                self.boss_warned_wave = self.sim.wave;
+            }
+        } else {
+            self.checkpoints.begin();
+            self.can_resume = false;
+            self.sync_camera();
+            if self.autoplay != Autoplay::All {
+                self.cine = Cine::StoryBeat { act: 1 };
+                self.cine_ms = 0;
+                self.cine_len_ms = 5_500;
+            }
+        }
+        self.refresh();
+    }
+
+    fn sync_camera(&mut self) {
+        self.sim.in_third_person = self.fx.rig.third_person;
+        let yaw = self.fx.rig.yaw();
+        self.sim.cam_yaw_rad = Fixed::atan2(Fixed::cos_deg(yaw), Fixed::sin_deg(yaw));
+    }
+
+    fn autosave_run(&mut self, force: bool) {
+        if self.screen != Screen::Arena
+            || !matches!(self.sim.phase, Phase::Arena | Phase::Shop | Phase::LevelUp)
+        {
+            return;
+        }
+        if self
+            .checkpoints
+            .write(&self.sim, &self.save, self.clock_ms, force)
+        {
+            self.push_toast(ToastKind::CheckpointFailed);
+        }
+        self.checkpoint_failed = self.checkpoints.failed();
+        // Keep the pause menu's retry action available even on the first write.
+        self.can_resume = self.checkpoints.preview.is_some() || self.checkpoint_failed;
+    }
+
+    fn clear_run_save(&mut self) {
+        self.checkpoints.finish();
+        self.can_resume = false;
+        self.checkpoint_failed = false;
+    }
+
     pub fn new(locale: Signal<Locale>, save: SaveHandle) -> Self {
         let lang = Lang::from_locale(locale.get_untracked());
         let selected_character = CharacterId::ALL[0];
@@ -831,6 +940,10 @@ impl Game {
             cues: CueQueue::default(),
             combat_audio: Default::default(),
             save,
+            can_resume: false,
+            checkpoint_failed: false,
+            checkpoints: Default::default(),
+            before_defeat: None,
             locale,
             portrait_stage: StackStage::bounded(crate::view::arena::stage::PORTRAIT_CAPACITY)
                 .into(),
@@ -1019,10 +1132,7 @@ impl Game {
                         self.sim.set_manual_aim(aim_x, aim_y);
                     }
                 }
-                self.sim.in_third_person = self.fx.rig.third_person;
-                let yaw_deg = self.fx.rig.yaw();
-                self.sim.cam_yaw_rad =
-                    Fixed::atan2(Fixed::cos_deg(yaw_deg), Fixed::sin_deg(yaw_deg));
+                self.sync_camera();
                 let step_dt = dt * self.time_scale();
                 // Physics-safe 2x sub-stepping: runs 2 equal sim steps and drains
                 // events between sub-steps so fire-rate, dodge windows, collision,
@@ -1277,6 +1387,7 @@ impl Game {
             }
             self.sync_menus();
             self.check_run_end();
+            self.autosave_run(false);
         }
     }
 
@@ -1289,6 +1400,7 @@ impl Game {
     pub fn toggle_camera(&mut self) {
         let facing = self.sim.player.facing * Fixed::from_int(180) / Fixed::PI;
         self.fx.rig.toggle(facing);
+        self.sync_camera();
         if self.screen == Screen::Arena && self.sim.phase == Phase::Arena && !self.paused {
             self.sim.cam_shift_slow = Fixed::from_ratio(35, 100);
         }
@@ -1597,6 +1709,8 @@ impl Game {
                             let prev = self.focus_index;
                             if prev >= ring_base {
                                 self.focus_index = 4;
+                            } else if prev == 5 {
+                                self.focus_index = 1;
                             } else {
                                 self.focus_index = prev.saturating_sub(1);
                             }
@@ -1607,7 +1721,9 @@ impl Game {
                         }
                         UiAction::Nav(NavDir::Down) => {
                             let prev = self.focus_index;
-                            if prev < 4 {
+                            if prev == 5 {
+                                self.focus_index = 3;
+                            } else if prev < 4 {
                                 self.focus_index = prev + 1;
                             } else if prev == 4 {
                                 self.focus_index = ring_base;
@@ -1617,6 +1733,13 @@ impl Game {
                             if self.focus_index != prev {
                                 self.cues.push(crate::audio::UI_MOVE);
                             }
+                            true
+                        }
+                        UiAction::Nav(NavDir::Left | NavDir::Right)
+                            if self.can_resume && matches!(self.focus_index, 2 | 5) =>
+                        {
+                            self.focus_index = if self.focus_index == 2 { 5 } else { 2 };
+                            self.cues.push(crate::audio::UI_MOVE);
                             true
                         }
                         UiAction::Nav(NavDir::Left) if self.focus_index == 3 => {
@@ -1708,7 +1831,8 @@ impl Game {
                                     crate::ui::settings::settings_ui().update(|s| s.open = true);
                                     self.cues.push(crate::audio::UI_MOVE);
                                 }
-                                2 => {
+                                2 if self.can_resume => self.save_to_title(),
+                                2 | 5 => {
                                     self.abandon();
                                     self.cues.push(crate::audio::UI_MOVE);
                                 }
@@ -2556,24 +2680,7 @@ impl Game {
     }
 
     pub fn start_run(&mut self) {
-        self.clear_cine();
-        self.boss_warned_wave = 0;
-        self.stats_panel = false;
-        crate::ui::settings::settings_ui().update(|s| s.open = false);
-        crate::ui::codex::meta_ui().update(|s| s.open = false);
         let seed = self.next_seed();
-        self.full_map_open = false;
-        self.transform_banner_tag = None;
-        self.transform_banner_ms = 0;
-        self.pending_transform_queue = 0;
-        self.latest_transform = None;
-        self.transform_cine_stage = 0;
-        self.clean_arch_banner_ms = 0;
-        self.clean_arch_reward_item = None;
-        self.clean_arch_debt_cut = 0;
-        self.shop_robbed_banner_ms = 0;
-        self.tainted_unlock_ms = 0;
-        self.tainted_unlock_char = None;
         self.sim = Sim::new_with_options(
             RunConfig {
                 character: self.selected_character,
@@ -2584,8 +2691,6 @@ impl Game {
             self.selected_mode,
             self.selected_tainted && self.tainted_unlocked(self.selected_character),
         );
-        self.fx.reset_run();
-        self.combat_audio = Default::default();
         let mut meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
@@ -2600,26 +2705,7 @@ impl Game {
         let encoded_meta = meta.encode();
         self.save.update(|s| s.meta_bytes = encoded_meta);
         self.sim.set_meta(meta);
-        self.items.clear();
-        self.selected_ring_slot = None;
-        self.ring_swap_armed = false;
-        self.selected_item_index = None;
-        self.item_page = 0;
-        self.toasts = [ToastEntry::default(); 3];
-        self.reaction_toast_ms = [0; 5];
-        self.summary = None;
-        self.unlocks = Unlocks::default();
-        self.paused = false;
-        self.screen = Screen::Arena;
-        self.input.clear();
-        self.last_ms = clock_now_ns() / 1_000_000;
-        // Kick off Act I non-blocking dispatch story beat cleanly on Wave 1.
-        if self.autoplay != Autoplay::All {
-            self.cine = Cine::StoryBeat { act: 1 };
-            self.cine_ms = 0;
-            self.cine_len_ms = 5_500;
-        }
-        self.refresh();
+        self.enter_run(false);
     }
 
     pub fn choose_upgrade(&mut self, index: usize) {
@@ -3203,6 +3289,13 @@ impl Game {
             return;
         }
         if self.sim.hotfix_revive() {
+            if let Some(before) = self.before_defeat.take() {
+                self.sim.meta = before.meta;
+                self.save.update(|s| before.undo(s));
+                self.checkpoints.flush_profile(&self.save);
+                self.sim.unlocks = Unlocks::default();
+                self.unlocks = Unlocks::default();
+            }
             self.summary = None;
             self.screen = Screen::Arena;
             self.paused = false;
@@ -3253,6 +3346,7 @@ impl Game {
         if self.screen == Screen::Arena {
             self.paused = !self.paused;
             if self.paused {
+                self.save_progress();
                 self.focus_index = 0;
             } else {
                 crate::ui::settings::settings_ui().update(|s| s.open = false);
@@ -3646,6 +3740,7 @@ impl Game {
 
     pub fn abandon(&mut self) {
         if self.screen == Screen::Arena {
+            self.clear_run_save();
             self.clear_cine();
             self.summary = Some(self.sim.summary());
             // Restore persisted meta so abandoned discoveries do not ghost into Codex.
@@ -3683,7 +3778,7 @@ impl Game {
 
     /// Whether the save has a prior run ready for 1-click Quick Deploy.
     pub fn has_quick_deploy(&self) -> bool {
-        self.save.runs() > 0 || self.sim.meta.runs > 0
+        self.can_resume || self.save.runs() > 0 || self.sim.meta.runs > 0
     }
 
     /// Default focused vertical menu item on entering Title.
@@ -3754,23 +3849,6 @@ impl Game {
     /// into Arena (preserves personal `last_*` Quick Deploy configuration).
     pub fn start_daily_challenge(&mut self) {
         let spec = crate::sim::daily_challenge_spec(crate::sim::daily_day_code());
-        self.clear_cine();
-        self.boss_warned_wave = 0;
-        self.stats_panel = false;
-        crate::ui::settings::settings_ui().update(|s| s.open = false);
-        crate::ui::codex::meta_ui().update(|s| s.open = false);
-        self.full_map_open = false;
-        self.transform_banner_tag = None;
-        self.transform_banner_ms = 0;
-        self.pending_transform_queue = 0;
-        self.latest_transform = None;
-        self.transform_cine_stage = 0;
-        self.clean_arch_banner_ms = 0;
-        self.clean_arch_reward_item = None;
-        self.clean_arch_debt_cut = 0;
-        self.shop_robbed_banner_ms = 0;
-        self.tainted_unlock_ms = 0;
-        self.tainted_unlock_char = None;
         self.sim = Sim::new_with_options(
             RunConfig {
                 character: spec.character,
@@ -3782,36 +3860,25 @@ impl Game {
             spec.tainted,
         );
         self.sim.daily_run = true;
-        self.fx.reset_run();
-        self.combat_audio = Default::default();
         let meta = self
             .save
             .read(|s| MetaState::decode(&s.meta_bytes).unwrap_or_default());
         self.sim.set_meta(meta);
-        self.items.clear();
-        self.selected_ring_slot = None;
-        self.ring_swap_armed = false;
-        self.selected_item_index = None;
-        self.item_page = 0;
-        self.toasts = [ToastEntry::default(); 3];
-        self.reaction_toast_ms = [0; 5];
-        self.summary = None;
-        self.unlocks = Unlocks::default();
-        self.paused = false;
-        self.screen = Screen::Arena;
-        self.input.clear();
-        self.last_ms = clock_now_ns() / 1_000_000;
         self.cues.push(crate::audio::UI_CONFIRM);
-        if self.autoplay != Autoplay::All {
-            self.cine = Cine::StoryBeat { act: 1 };
-            self.cine_ms = 0;
-            self.cine_len_ms = 5_500;
-        }
-        self.refresh();
+        self.enter_run(false);
     }
 
-    /// Launch directly into combat with the remembered/current loadout.
+    /// Continue the suspended run first. With no checkpoint this remains
+    /// one-click deployment of the selected loadout.
     pub fn quick_deploy(&mut self) {
+        if self.screen == Screen::Title && self.can_resume {
+            if let Some(sim) = self.checkpoints.restore() {
+                self.sim = sim;
+                self.cues.push(crate::audio::UI_CONFIRM);
+                self.enter_run(true);
+            }
+            return;
+        }
         if !self.character_unlocked(self.selected_character) {
             self.selected_character = CharacterId::ALL[0];
         }
@@ -3880,7 +3947,32 @@ impl Game {
         }
     }
 
+    /// Host lifecycle hooks use this directly, even if no further tick is due.
+    pub fn save_progress(&mut self) {
+        self.autosave_run(true);
+    }
+
+    pub fn save_to_title(&mut self) {
+        if self.screen != Screen::Arena || !self.paused || !self.can_resume {
+            return;
+        }
+        self.back_to_title();
+        if self.screen == Screen::Title {
+            self.cues.push(crate::audio::UI_CONFIRM);
+        }
+    }
+
     pub fn back_to_title(&mut self) {
+        if self.screen == Screen::Arena {
+            self.save_progress();
+            if self.checkpoint_failed {
+                return;
+            }
+            if let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes)) {
+                self.sim.set_meta(meta);
+            }
+        }
+        self.before_defeat = None;
         self.clear_cine();
         self.screen = Screen::Title;
         self.paused = false;
@@ -3907,6 +3999,7 @@ impl Game {
     pub fn set_focus(&mut self, focused: bool) {
         self.input.focused = focused;
         if !focused {
+            self.save_progress();
             self.input.clear();
         }
     }
@@ -3914,6 +4007,7 @@ impl Game {
     pub fn set_visible(&mut self, visible: bool) {
         self.input.suspended = !visible;
         if !visible {
+            self.save_progress();
             self.input.clear();
         }
     }
@@ -3985,6 +4079,11 @@ impl Game {
         if self.screen == Screen::Arena && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
         {
             self.clear_cine();
+            self.before_defeat =
+                (self.sim.phase == Phase::Defeat && self.sim.debt.pct < 100).then(|| {
+                    self.save
+                        .read(|s| crate::save::BeforeDefeat::capture(s, self.sim.meta))
+                });
             self.sim.settle_meta();
             let summary = self.sim.summary();
             self.unlocks = self.sim.unlocks;
@@ -4008,6 +4107,15 @@ impl Game {
                 summary.kills,
                 summary.victory,
             );
+            if self.checkpoints.flush_profile(&self.save) {
+                self.clear_run_save();
+            } else {
+                // Leave the last known-good run on disk if the profile write
+                // failed. A later profile autosave invalidates it by run count.
+                self.checkpoints.begin();
+                self.can_resume = false;
+                self.checkpoint_failed = false;
+            }
             self.summary = Some(summary);
             self.item_page = 0;
             self.screen = Screen::Results;
@@ -4057,6 +4165,7 @@ impl Game {
 
         self.sync_hud();
         self.sync_menus();
+        self.autosave_run(self.sim.phase != Phase::Arena);
         self.revision = self.revision.wrapping_add(1);
     }
 

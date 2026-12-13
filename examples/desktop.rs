@@ -271,10 +271,8 @@ fn run_loop<B: Surface, F: RendererFactory<B>>(
             start_fullscreen = false;
         }
         let cap = cli_fps.unwrap_or_else(|| u32::from(settings::fps_cap()));
-        if app.step() {
-            return;
-        }
-        if game.quit_requested() {
+        if app.step() || game.quit_requested() {
+            game.save_progress();
             let save = game.read(|state| state.save.clone());
             let _ = app.persistence().save(&save);
             return;

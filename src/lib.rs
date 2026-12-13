@@ -72,8 +72,11 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.add_resource(i18n);
 
     // Persistence and the save model come before the game model.
+    let (storage, runs) = save::run::split(storage);
     let save = save::install(app, storage);
-    let game = app.add_model(Game::new(locale, save)).finish();
+    let mut state = Game::new(locale, save);
+    state.attach_checkpoints(runs);
+    let game = app.add_model(state).finish();
     audio::install_with_game(app, &game);
 
     view::arena::install(app, &game);

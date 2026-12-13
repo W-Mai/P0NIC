@@ -213,32 +213,63 @@ fn pause_content(game: model!(Game)) -> Entity {
                             text: ${ i18n::SETTINGS }
                         )
                     }
-                    View (
-                        width: Dimension::px(ACTION_W),
-                        height: @width { control_height(width) },
-                        align: AlignItems::Center,
-                        justify: JustifyContent::Center
-                    ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
-                        InteractionFeedback,
-                    ] on Tap { game.abandon(); } {
+                    Row (width: Dimension::px(ACTION_W), gap: 6, align: AlignItems::Center) {
                         View (
-                            position: Position::Absolute,
-                            top: 0,
-                            left: 0,
-                            width: Dimension::FULL,
-                            height: Dimension::FULL,
-                            visible: ${ game.focus_index() == 2 && game.input_mode() != InputMode::Touch }
+                            visible: ${ game.can_resume() },
+                            grow: 1,
+                            height: @width { control_height(width) },
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
                         ) [
-                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
-                            IgnoreHitTest,
-                        ]
-                        Text (
-                            style: LABEL,
-                            font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                            height: Dimension::px(line_box(theme::TEXT_BODY)),
-                            text: ${ i18n::ABANDON }
-                        )
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.save_to_title(); } {
+                            View (
+                                position: Position::Absolute,
+                                top: 0,
+                                left: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                visible: ${ game.focus_index() == 2 && game.input_mode() != InputMode::Touch }
+                            ) [
+                                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                                text_color: ${ if game.checkpoint_failed() { ColorToken::Error } else { ColorToken::OnSurface } },
+                                text: ${ if game.checkpoint_failed() { i18n::RETRY_SAVE } else { i18n::SAVE_RETURN } }
+                            )
+                        }
+                        View (
+                            grow: 1,
+                            height: @width { control_height(width) },
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                            InteractionFeedback,
+                        ] on Tap { game.abandon(); } {
+                            View (
+                                position: Position::Absolute,
+                                top: 0,
+                                left: 0,
+                                width: Dimension::FULL,
+                                height: Dimension::FULL,
+                                visible: ${ game.focus_index() == (if game.can_resume() { 5 } else { 2 }) && game.input_mode() != InputMode::Touch }
+                            ) [
+                                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                                IgnoreHitTest,
+                            ]
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                                text: ${ i18n::ABANDON }
+                            )
+                        }
                     }
                     Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                         language_switch (game.clone())

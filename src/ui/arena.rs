@@ -3646,6 +3646,12 @@ pub(super) fn toast_parts(entry: ToastEntry, lang: Lang) -> (String, String, Str
             };
             (badge, msg, String::new(), col)
         }
+        ToastKind::CheckpointFailed => (
+            String::from("!"),
+            i18n::SAVE_FAILED.get().to_string(),
+            String::new(),
+            ColorToken::Error,
+        ),
         ToastKind::DebtOverflow => {
             let badge = match lang {
                 Lang::Zh => String::from("爆仓"),

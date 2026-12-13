@@ -5,7 +5,7 @@ use mirui::types::Fixed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rng {
-    state: u64,
+    pub(super) state: u64,
 }
 
 impl Rng {
