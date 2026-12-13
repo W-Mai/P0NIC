@@ -227,8 +227,7 @@ impl Sim {
             let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
             if !self.grant_middleware(mw, 4) {
                 let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                self.grant_item(it, 4);
-                self.emit(SimEvent::CrateOpened { item: it, tier: 4 });
+                self.grant_crate(it, 4);
             }
             self.add_shield(Fixed::from_int(12));
         }

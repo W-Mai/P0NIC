@@ -2017,3 +2017,119 @@ fn shop_controls_stay_inside_windows_between_phone_and_full_desktop() {
         }
     }
 }
+
+#[test]
+fn recycled_box_does_not_announce_or_select_the_last_owned_item() {
+    use p0nic::{
+        data::CharacterId,
+        model::ToastKind,
+        sim::{ItemInst, TAINTED_ARCHITECT_ITEM_CAP},
+    };
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let mut app = App::headless(710, 363);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.config.character = CharacterId::Ranger;
+        g.sim.tainted = true;
+        g.sim.items = vec![
+            ItemInst {
+                def: ItemId::LifeStone,
+                tier: 4
+            };
+            TAINTED_ARCHITECT_ITEM_CAP
+        ];
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 300;
+    });
+    app.tick();
+    game.update(|g| {
+        let spent = g.sim.clearance_box_cost();
+        g.buy_clearance_box();
+        assert_eq!(g.sim.player.materials, 300 - spent + 15);
+        assert_eq!(g.sim.items.len(), TAINTED_ARCHITECT_ITEM_CAP);
+        assert!(
+            !matches!(g.toasts[0].kind, ToastKind::ItemGained { .. }),
+            "{:?}",
+            g.toasts
+        );
+        assert!(g.selected_item_index.is_none());
+    });
+    mock::advance_ms(20);
+    app.tick();
+    assert!(
+        matches!(
+            game.toasts()[0].kind,
+            ToastKind::Recycled(p0nic::sim::Recycling {
+                materials: 15,
+                fragments: 0,
+                ..
+            })
+        ),
+        "{:?}",
+        game.toasts()
+    );
+    let first = game.toasts()[0];
+    mock::advance_ms(20);
+    app.tick();
+    assert_eq!(game.toasts()[0], first);
+    assert!(
+        !game
+            .toasts()
+            .iter()
+            .any(|t| matches!(t.kind, ToastKind::ItemGained { .. }))
+    );
+}
+
+#[test]
+fn recycled_pedestal_only_announces_the_real_blueprint_payout() {
+    use p0nic::{data::CharacterId, model::ToastKind};
+    let _clock = mock::install();
+    mock::set_ms(100);
+    let mut app = App::headless(710, 363);
+    let game = install(&mut app);
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.config.character = CharacterId::Tank;
+        g.sim.tainted = true;
+        g.sim.enemies.clear();
+        let (x, y) = (g.sim.player.x, g.sim.player.y);
+        assert!(
+            g.sim
+                .spawn_pedestal(OfferKind::Item(ItemId::Magnet, 3), x, y, 0, 0, false, false)
+        );
+        assert!(g.sim.interact_nearest_pedestal(false));
+        assert_eq!(g.sim.blueprint_frags, 2);
+        assert!(!g.sim.items.iter().any(|i| i.def == ItemId::Magnet));
+    });
+    mock::advance_ms(20);
+    app.tick();
+    assert!(
+        matches!(
+            game.toasts()[0].kind,
+            ToastKind::Recycled(p0nic::sim::Recycling {
+                source: OfferKind::Item(ItemId::Magnet, 3),
+                materials: 25,
+                fragments: 2
+            })
+        ),
+        "{:?}",
+        game.toasts()
+    );
+    assert!(
+        !game.toasts().iter().any(|t| matches!(
+            t.kind,
+            ToastKind::ItemGained {
+                item: ItemId::Magnet,
+                ..
+            }
+        )),
+        "{:?}",
+        game.toasts()
+    );
+}

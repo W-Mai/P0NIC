@@ -157,6 +157,7 @@ pub enum SimEvent {
         weapon: WeaponId,
         tier: u8,
     },
+    Recycled(super::Recycling),
     CrateOpened {
         item: ItemId,
         tier: u8,
@@ -267,6 +268,8 @@ pub enum SimEvent {
     /// Player claimed a 3D glowing artifact pedestal (free, paid, or Force Shipped on debt).
     PedestalClaimed {
         kind: OfferKind,
+        /// False when a Recycled receipt replaces the displayed equipment.
+        kept: bool,
         x: Fixed,
         y: Fixed,
         with_debt: bool,

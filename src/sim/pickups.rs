@@ -145,7 +145,6 @@ impl Sim {
         } else {
             self.meta_pick_item()
         };
-        self.grant_item(item, tier);
-        self.emit(SimEvent::CrateOpened { item, tier });
+        self.grant_crate(item, tier);
     }
 }

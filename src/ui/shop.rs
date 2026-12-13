@@ -543,11 +543,19 @@ fn debt_tier_caption(debt_pct: u8) -> (Phrase, ColorToken) {
     }
 }
 
+fn recycled_offer(game: &GameHandle, offer: OfferView) -> Option<crate::sim::Recycling> {
+    let _ = game.revision();
+    game.read(|g| g.sim.recycling_preview(offer.kind, false))
+}
+
 fn offer_set_badge(game: &GameHandle, index: usize) -> (String, ColorToken) {
     let _ = game.revision();
     let offer = game.offers()[index];
     if offer.sold {
         return (String::new(), ColorToken::OnSurfaceVariant);
+    }
+    if let Some(receipt) = recycled_offer(game, offer) {
+        return (crate::ui::arena::recycling_label(receipt), theme::COIN);
     }
     let tag = offer_transform_tag(offer.kind);
     let idx = tag as usize;
@@ -648,6 +656,13 @@ fn offer_inspect_detail(game: &GameHandle, index: usize) -> String {
     let offer = game.offers()[index];
     if offer.sold {
         return i18n::SHOP_INSPECT_IDLE_DESC.get().to_string();
+    }
+    if let Some(receipt) = recycled_offer(game, offer) {
+        return format!(
+            "{} · {}",
+            i18n::RECYCLED.get(),
+            crate::ui::arena::recycling_label(receipt)
+        );
     }
     match offer.kind {
         OfferKind::Weapon(id, tier) => {
@@ -3162,6 +3177,8 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             } else if game.hud().materials < o.price && game.hud().debt_pct < 100 {
                                 let dc = offer_mitigated_debt_cost(&game, o);
                                 format!("{}+{}%", i18n::FORCE_SHIP.get(), dc)
+                            } else if let Some(receipt) = recycled_offer(&game, o) {
+                                format!("{}+{}",i18n::RECYCLED.get(),receipt.materials)
                             } else {
                                 i18n::BUY.get().to_string()
                             }

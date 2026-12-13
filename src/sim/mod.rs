@@ -63,7 +63,7 @@ pub use props::{
 };
 pub use rng::Rng;
 pub use route_fork::{RouteForkKind, RouteForkState};
-pub use shop::{Offer, OfferKind};
+pub use shop::{Offer, OfferKind, Recycling};
 pub use stats::Stats;
 pub use synergy::{
     AstFlags, BlackHole, CompiledSlot, MAX_BLACK_HOLES, MAX_POINTER_ARCS, MiddlewareInst,
@@ -832,20 +832,80 @@ impl Sim {
         self.compile_ring();
     }
 
+    /// Remove the inventory entry and its consumable effects together.
+    /// Callers rebuild derived stats once the entire trade is complete.
+    fn remove_item(&mut self, index: usize) -> ItemInst {
+        let it = self.items.swap_remove(index);
+        if it.def.def().effects.contains(&ItemEffect::Revive) {
+            self.player.revives = self.player.revives.saturating_sub(1);
+        }
+        it
+    }
+
+    fn capped_slot(&self) -> Option<usize> {
+        if self.tainted_kind() != Some(TaintedKind::MinimalistArchitect)
+            || self.items.len() < TAINTED_ARCHITECT_ITEM_CAP
+        {
+            return None;
+        }
+        self.items
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, it)| it.tier)
+            .map(|(i, _)| i)
+    }
+
+    /// Use the same cap and dismantling rules in the price preview and the award.
+    pub fn recycling_preview(&self, source: OfferKind, pedestal: bool) -> Option<Recycling> {
+        if pedestal && self.tainted_kind() == Some(TaintedKind::BlueprintPm) {
+            let fragments = if shop::offer_effective_tier(source) >= 2 {
+                2
+            } else {
+                1
+            };
+            return Some(Recycling {
+                source,
+                materials: 25,
+                fragments,
+            });
+        }
+        if let OfferKind::Item(_, tier) = source
+            && let Some(i) = self.capped_slot()
+            && tier <= self.items[i].tier
+        {
+            return Some(Recycling {
+                source,
+                materials: 15,
+                fragments: 0,
+            });
+        }
+        None
+    }
+
+    fn recycle(&mut self, mut receipt: Recycling) {
+        let before = self.player.materials;
+        self.gain_materials(receipt.materials);
+        receipt.materials = self.player.materials - before;
+        self.emit(SimEvent::Recycled(receipt));
+        self.gain_blueprint_frags(receipt.fragments);
+    }
+
+    fn grant_crate(&mut self, item: ItemId, tier: u8) -> bool {
+        let kept = self.grant_item(item, tier);
+        if kept {
+            self.emit(SimEvent::CrateOpened { item, tier });
+        }
+        kept
+    }
+
     /// False if the Minimalist Architect converted a surplus item to materials.
     pub(crate) fn grant_item(&mut self, def: ItemId, tier: u8) -> bool {
-        if self.tainted_kind() == Some(TaintedKind::MinimalistArchitect)
-            && self.items.len() >= TAINTED_ARCHITECT_ITEM_CAP
-        {
-            if let Some((min_i, min_it)) =
-                self.items.iter().enumerate().min_by_key(|(_, it)| it.tier)
-                && tier > min_it.tier
-            {
-                self.items.swap_remove(min_i);
-            } else {
-                self.gain_materials(15);
-                return false;
-            }
+        if let Some(receipt) = self.recycling_preview(OfferKind::Item(def, tier), false) {
+            self.recycle(receipt);
+            return false;
+        }
+        if let Some(i) = self.capped_slot() {
+            self.remove_item(i);
         }
         self.items.push(ItemInst { def, tier });
         self.meta.record_item(def, tier);

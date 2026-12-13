@@ -2098,16 +2098,18 @@ impl Sim {
             self.debt.collectors_defeated = self.debt.collectors_defeated.saturating_add(1);
             let reward = crate::data::ItemId::Disclaimer;
             let before = self.player.materials;
-            let granted = self.grant_item(reward, 4);
+            // The audit has its own payout banner. Emit one receipt only.
+            if let Some(receipt) = self.recycling_preview(super::OfferKind::Item(reward, 4), false)
+            {
+                self.gain_materials(receipt.materials);
+            } else {
+                self.grant_item(reward, 4);
+            }
             self.emit(SimEvent::CollectorDefeated {
                 x,
                 y,
                 reward,
-                converted_materials: if granted {
-                    0
-                } else {
-                    self.player.materials - before
-                },
+                converted_materials: self.player.materials - before,
                 defeated_total: self.debt.collectors_defeated,
             });
         } else if role == BossRole::NasdaqBehemoth {
@@ -2166,11 +2168,11 @@ impl Sim {
             if self.debt.pct < 30 {
                 self.add_shield(Fixed::from_int(20));
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                self.grant_item(reward, 4);
+                let kept = self.grant_item(reward, 4);
                 self.emit(SimEvent::CleanArchitectureReward {
                     x,
                     y,
-                    reward_item: Some(reward),
+                    reward_item: kept.then_some(reward),
                     debt_refactored: 0,
                 });
             } else {
@@ -2181,8 +2183,7 @@ impl Sim {
                     None
                 } else {
                     let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                    self.grant_item(it, 3);
-                    Some(it)
+                    self.grant_item(it, 3).then_some(it)
                 };
                 self.emit(SimEvent::CleanArchitectureReward {
                     x,

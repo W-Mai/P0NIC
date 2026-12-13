@@ -353,11 +353,11 @@ impl Sim {
                     if self.route_fork.pantry_progress >= CAPTURE_TIME {
                         self.route_fork.pantry_done = true;
                         let tier = self.roll_tier().max(2);
-                        self.route_fork.progress.pantry_tier = tier;
                         let id = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                        self.grant_item(id, tier);
+                        if self.grant_crate(id, tier) {
+                            self.route_fork.progress.pantry_tier = tier;
+                        }
                         self.player.shield = self.player.max_shield;
-                        self.emit(SimEvent::CrateOpened { item: id, tier });
                         self.emit(SimEvent::Explosion {
                             x: cx,
                             y: cy,
@@ -395,8 +395,7 @@ impl Sim {
                         false,
                         true,
                     ) {
-                        self.grant_item(id, 4);
-                        self.emit(SimEvent::CrateOpened { item: id, tier: 4 });
+                        self.grant_crate(id, 4);
                     }
                 }
             }

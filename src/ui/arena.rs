@@ -2730,14 +2730,18 @@ fn wave_feedback(game: model!(Game)) -> Entity {
     }
 }
 
+fn offer_name(kind: OfferKind) -> Phrase {
+    match kind {
+        OfferKind::Weapon(w, _) => i18n::phrase(w.def().name),
+        OfferKind::Item(it, _) => i18n::phrase(it.def().name),
+        OfferKind::Middleware(m, _) => i18n::phrase(m.def().name),
+        OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().name),
+    }
+}
+
 fn context_title(prompt: ContextPrompt) -> Phrase {
     match prompt {
-        ContextPrompt::Pedestal { kind, .. } => match kind {
-            crate::sim::OfferKind::Weapon(w, _) => i18n::phrase(w.def().name),
-            crate::sim::OfferKind::Item(it, _) => i18n::phrase(it.def().name),
-            crate::sim::OfferKind::Middleware(m, _) => i18n::phrase(m.def().name),
-            crate::sim::OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().name),
-        },
+        ContextPrompt::Pedestal { kind, .. } => offer_name(kind),
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_TITLE,
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
@@ -3329,6 +3333,8 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                             i18n::CLEAN_ARCH_REFACTOR_DESC
                         } else if game.hud().tower_active {
                             i18n::CLEAN_ARCH_TOWER_DESC
+                        } else if game.clean_arch_reward_item().is_none() {
+                            i18n::CLEAN_ARCH_RECYCLED_DESC
                         } else {
                             i18n::CLEAN_ARCH_CLASSIC_DESC
                         }
@@ -3525,12 +3531,27 @@ fn surface_buff_pill(game: model!(Game), bit: u8, label: Phrase, accent: ColorTo
     }
 }
 
+pub(super) fn recycling_label(receipt: crate::sim::Recycling) -> String {
+    let mut result = format!("{} +{}", i18n::MATERIALS.get(), receipt.materials);
+    if receipt.fragments > 0 {
+        result.push_str(&format!(
+            " · {} +{}",
+            i18n::BLUEPRINT_FRAGS.get(),
+            receipt.fragments
+        ));
+    }
+    result
+}
+
 /// Enriched 3D Pedestal badge: Auto-Merge, 3-piece Set completion, or 6-Ring Full warning.
 fn context_pedestal_synergy_badge(game: &crate::model::GameHandle) -> (String, ColorToken) {
     let _ = game.revision();
     let ContextPrompt::Pedestal { kind, .. } = game.hud().context_prompt else {
         return (String::new(), ColorToken::OnSurfaceVariant);
     };
+    if let Some(receipt) = game.read(|g| g.sim.recycling_preview(kind, true)) {
+        return (recycling_label(receipt), theme::COIN);
+    }
     let (merge_tier, ring_full) = game.read(|g| {
         let m = g.sim.offer_auto_merge_tier(kind);
         let full = matches!(kind, OfferKind::Weapon(_, _) | OfferKind::Middleware(_, _))
@@ -3619,6 +3640,12 @@ pub(super) fn toast_parts(
             String::new(),
             String::new(),
             ColorToken::OnSurface,
+        ),
+        ToastKind::Recycled(receipt) => (
+            i18n::RECYCLED.get().to_string(),
+            recycling_label(receipt),
+            offer_name(receipt.source).get().to_string(),
+            theme::COIN,
         ),
         ToastKind::ItemGained { item, tier } => {
             let def = item.def();

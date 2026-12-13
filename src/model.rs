@@ -235,6 +235,7 @@ pub enum ContextPrompt {
 pub enum ToastKind {
     #[default]
     None,
+    Recycled(crate::sim::Recycling),
     ItemGained {
         item: ItemId,
         tier: u8,
@@ -1304,6 +1305,12 @@ impl Game {
                                     regular_n += 1;
                                 }
                             }
+                            SimEvent::Recycled(receipt)
+                                if pending_toast_n < pending_toasts.len() =>
+                            {
+                                pending_toasts[pending_toast_n] = ToastKind::Recycled(receipt);
+                                pending_toast_n += 1;
+                            }
                             SimEvent::CrateOpened { item, tier } => {
                                 if pending_toast_n < pending_toasts.len() {
                                     pending_toasts[pending_toast_n] =
@@ -1323,7 +1330,9 @@ impl Game {
                                     pending_toast_n += 1;
                                 }
                             }
-                            SimEvent::PedestalClaimed { kind, .. } => {
+                            SimEvent::PedestalClaimed {
+                                kind, kept: true, ..
+                            } => {
                                 let tk = match kind {
                                     OfferKind::Weapon(weapon, tier) if !merged_this_tick => {
                                         ToastKind::WeaponGained { weapon, tier }
@@ -1438,6 +1447,12 @@ impl Game {
             // Drain any residual events emitted outside `Phase::Arena` (e.g. menu/bot actions).
             for (event, contact) in self.sim.drain_with_contacts() {
                 self.fx.ingest_contact(&event, contact);
+                if let SimEvent::Recycled(receipt) = event
+                    && pending_toast_n < pending_toasts.len()
+                {
+                    pending_toasts[pending_toast_n] = ToastKind::Recycled(receipt);
+                    pending_toast_n += 1;
+                }
                 if !self.combat_audio.collect(&event, contact)
                     && let Some(cue) = crate::audio::cue_for(&event)
                     && regular_n < CUE_SLOTS
@@ -2970,10 +2985,11 @@ impl Game {
     }
 
     pub fn buy_clearance_box(&mut self) {
-        if self.sim.buy_clearance_box().is_some() {
+        if let Some((inst, kept)) = self.sim.roll_clearance_box() {
             self.cues.push(crate::audio::SHOP_BUY);
-            // Immediately announce the newly rolled item via toast + pre-select in Loadout!
-            if let Some(inst) = self.sim.items.last().copied() {
+            // A converted box leaves the inventory untouched. Its Recycled
+            // event supplies the receipt in the next menu or combat tick.
+            if kept {
                 let last = self.sim.items.len() - 1;
                 self.push_toast(ToastKind::ItemGained {
                     item: inst.def,

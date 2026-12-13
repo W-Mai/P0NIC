@@ -3715,3 +3715,161 @@ mod classic_routes {
         assert_eq!(battery_hit(ServerAnomaly), damage * 2);
     }
 }
+
+#[test]
+fn architect_replacement_releases_the_evicted_revive() {
+    let mut sim = Sim::new_with_options(
+        RunConfig {
+            character: CharacterId::Ranger,
+            ..cfg(WeaponId::ShortClub)
+        },
+        RunMode::Classic,
+        true,
+    );
+    let revives = sim.player.revives;
+    sim.grant_item(ItemId::Revive, 1);
+    assert_eq!(sim.player.revives, revives + 1);
+    for _ in 1..TAINTED_ARCHITECT_ITEM_CAP {
+        sim.grant_item(ItemId::LifeStone, 4);
+    }
+    assert!(!sim.grant_item(ItemId::Magnet, 1));
+    assert_eq!(sim.player.revives, revives + 1);
+    assert!(sim.grant_item(ItemId::Magnet, 2));
+    assert!(sim.items.iter().all(|i| i.def != ItemId::Revive));
+    assert_eq!(sim.player.revives, revives);
+}
+
+#[test]
+fn full_inventory_preview_matches_both_payment_methods_and_free_loot() {
+    let mut sim = Sim::new_with_options(
+        RunConfig {
+            character: CharacterId::Ranger,
+            ..cfg(WeaponId::ShortClub)
+        },
+        RunMode::Classic,
+        true,
+    );
+    for _ in 0..TAINTED_ARCHITECT_ITEM_CAP {
+        sim.grant_item(ItemId::LifeStone, 3);
+    }
+    let original = sim.items.clone();
+    let kind = OfferKind::Item(ItemId::Revive, 3);
+    let preview = sim.recycling_preview(kind, false).unwrap();
+    assert_eq!(
+        preview,
+        Recycling {
+            source: kind,
+            materials: 15,
+            fragments: 0
+        }
+    );
+    assert_eq!(sim.recycling_preview(kind, true), Some(preview));
+    assert_eq!(
+        sim.recycling_preview(OfferKind::Item(ItemId::Revive, 4), false),
+        None
+    );
+    sim.phase = Phase::Shop;
+    sim.player.materials = 100;
+    sim.offers = vec![
+        Offer {
+            kind,
+            price: 32,
+            sold: false,
+            locked: false
+        };
+        2
+    ];
+    sim.drain_events().for_each(drop);
+    assert!(sim.buy(0));
+    assert!(!sim.buy(0));
+    assert_eq!(sim.player.materials, 83);
+    assert!(sim.buy_with_debt(1));
+    assert!(!sim.buy_with_debt(1));
+    assert!(sim.debt.pct > 0);
+    assert_eq!(sim.player.materials, 98);
+    assert!(!sim.grant_crate(ItemId::Revive, 3));
+    assert_eq!(sim.player.materials, 113);
+    assert_eq!(sim.items, original);
+    assert_eq!(sim.player.revives, 0);
+    let events = sim.drain_events().collect::<Vec<_>>();
+    assert_eq!(
+        events
+            .iter()
+            .filter(|&&e| e == SimEvent::Recycled(preview))
+            .count(),
+        3
+    );
+    assert!(
+        events
+            .iter()
+            .all(|e| !matches!(e, SimEvent::CrateOpened { .. }))
+    );
+}
+
+#[test]
+fn blueprint_recycling_quotes_do_not_depend_on_the_remaining_fragments() {
+    let mut sim = Sim::new_with_options(
+        RunConfig {
+            character: CharacterId::Tank,
+            ..cfg(WeaponId::ShortClub)
+        },
+        RunMode::Classic,
+        true,
+    );
+    let (x, y) = (sim.player.x, sim.player.y);
+    sim.blueprint_frags = 3;
+    sim.player.materials = 0;
+    for (kind, fragments) in [
+        (OfferKind::Item(ItemId::Revive, 1), 1),
+        (OfferKind::Weapon(WeaponId::Missile, 2), 2),
+    ] {
+        let quote = sim.recycling_preview(kind, true).unwrap();
+        assert_eq!(
+            quote,
+            Recycling {
+                source: kind,
+                materials: 25,
+                fragments
+            }
+        );
+        assert_eq!(sim.recycling_preview(kind, false), None);
+        assert!(sim.spawn_pedestal(kind, x, y, 5, 0, false, false));
+        if fragments == 1 {
+            assert!(!sim.interact_nearest_pedestal(false));
+            assert_eq!(sim.blueprint_frags, 3);
+            assert_eq!(sim.player.materials, 0);
+            assert!(
+                !sim.drain_events()
+                    .any(|e| matches!(e, SimEvent::Recycled(_)))
+            );
+            sim.player.materials = 5;
+        }
+        let before = sim.player.materials;
+        assert!(sim.interact_nearest_pedestal(false));
+        assert!(!sim.interact_nearest_pedestal(false));
+        assert_eq!(sim.player.materials, before + 20);
+        let events = sim.drain_events().collect::<Vec<_>>();
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SimEvent::PedestalClaimed { kept: false, .. }))
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|&&e| e == SimEvent::Recycled(quote))
+                .count(),
+            1
+        );
+        if fragments == 1 {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, SimEvent::MiddlewareInstalled { tier: 4, .. }))
+            );
+            assert_eq!(sim.blueprint_frags, 0);
+        }
+    }
+    assert_eq!(sim.blueprint_frags, 2);
+    assert_eq!(sim.player.revives, 0);
+}

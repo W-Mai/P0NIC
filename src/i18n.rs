@@ -84,6 +84,7 @@ pub const STATS: Phrase = Phrase::new("Stats", "属性");
 pub const HP: Phrase = Phrase::new("HP", "生命");
 pub const LEVEL: Phrase = Phrase::new("Level", "等级");
 pub const XP: Phrase = Phrase::new("XP", "经验");
+pub const RECYCLED: Phrase = Phrase::new("Salvage", "拆解");
 pub const MATERIALS: Phrase = Phrase::new("Materials", "材料");
 pub const WAVE: Phrase = Phrase::new("Wave", "波次");
 pub const TIME: Phrase = Phrase::new("Time", "时间");
@@ -489,6 +490,10 @@ pub const CLEAN_ARCH_TOWER_DESC: Phrase = Phrase::new(
     "无红血损耗且技术债<30% · 免费3选1 T4底座 (+20蓝盾)",
 );
 pub const CLEAN_ARCH_CLASSIC_TITLE: Phrase = Phrase::new("Clean Boss Clear", "无伤架构奖");
+pub const CLEAN_ARCH_RECYCLED_DESC: Phrase = Phrase::new(
+    "Full inventory · T4 salvaged (+20 Shield)",
+    "道具已满 · T4神装已拆解 (+20蓝盾)",
+);
 pub const CLEAN_ARCH_CLASSIC_DESC: Phrase = Phrase::new(
     "Flawless Boss kill · Granted free T4 RuleBreaker (+20 Shield)",
     "无红血损耗击杀Boss · 获赠T4神装 (+20蓝盾)",

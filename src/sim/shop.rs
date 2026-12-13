@@ -6,7 +6,7 @@
 use mirui::types::{Fixed, Fixed64};
 
 use super::synergy::RingEntry;
-use super::{MAX_WEAPONS, Phase, Sim, SimEvent, WAVE_COUNT};
+use super::{ItemInst, MAX_WEAPONS, Phase, Sim, SimEvent, WAVE_COUNT};
 use crate::data::{
     ActiveArtifactId, EffectSpec, ItemId, ItemPool, MiddlewareId, STAT_COUNT, TransformTag, WAVES,
     WeaponId, item_transform_tag, weapon_transform_tag,
@@ -18,6 +18,15 @@ pub enum OfferKind {
     Item(ItemId, u8),
     Middleware(MiddlewareId, u8),
     ActiveArtifact(ActiveArtifactId),
+}
+
+/// What the player gets in place of an offer. The fragment count is
+/// the input to crafting, even if the same pickup completes a blueprint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Recycling {
+    pub source: OfferKind,
+    pub materials: i32,
+    pub fragments: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -275,15 +284,7 @@ impl Sim {
         if self.phase != Phase::Shop || index >= self.items.len() {
             return false;
         }
-        let it = self.items.swap_remove(index);
-        if it
-            .def
-            .def()
-            .effects
-            .contains(&crate::data::ItemEffect::Revive)
-        {
-            self.player.revives = self.player.revives.saturating_sub(1);
-        }
+        let it = self.remove_item(index);
         let (debt_cut, shield_gain) = match it.tier {
             0..=2 => (8u8, Fixed::from_int(10)),
             3 => (15u8, Fixed::from_int(18)),
@@ -332,7 +333,7 @@ impl Sim {
         let mut tag_votes = [0u8; TransformTag::COUNT];
         let mut stat_sums = [0i32; STAT_COUNT];
         for idx in chosen {
-            let it = self.items.swap_remove(idx);
+            let it = self.remove_item(idx);
             let tag = item_transform_tag(it.def) as usize;
             tag_votes[tag] = tag_votes[tag].saturating_add(1);
             let tidx = (it.tier.saturating_sub(1) as usize).min(3);
@@ -340,14 +341,6 @@ impl Sim {
                 if let EffectSpec::StatAdd(s, mods) = eff {
                     stat_sums[*s as usize] += mods[tidx];
                 }
-            }
-            if it
-                .def
-                .def()
-                .effects
-                .contains(&crate::data::ItemEffect::Revive)
-            {
-                self.player.revives = self.player.revives.saturating_sub(1);
             }
         }
         // Preserve 50% of positive additive stat totals permanently.
@@ -361,11 +354,7 @@ impl Sim {
             .max_by_key(|t| tag_votes[*t as usize])
             .unwrap_or(TransformTag::AiCode);
         let reward = self.meta_pick_rule_breaker_for_tag(dominant);
-        self.grant_item(reward, 3);
-        self.emit(SimEvent::CrateOpened {
-            item: reward,
-            tier: 3,
-        });
+        self.grant_crate(reward, 3);
         true
     }
 
@@ -515,6 +504,12 @@ impl Sim {
     /// Buy the 15-coin Clearance Blind Box: grants a random T1/T2 `CatalogMicro`
     /// item for fishing 3-piece Transformation tags, Codex discovery, or Refactor fuel!
     pub fn buy_clearance_box(&mut self) -> Option<ItemId> {
+        self.roll_clearance_box().map(|(rolled, _)| rolled.def)
+    }
+
+    /// Preserve the rolled identity for callers, and distinguish a kept
+    /// item from a paid box that immediately turned into materials.
+    pub(crate) fn roll_clearance_box(&mut self) -> Option<(ItemInst, bool)> {
         if self.phase != Phase::Shop {
             return None;
         }
@@ -529,10 +524,9 @@ impl Sim {
         } else {
             1
         };
-        self.grant_item(id, tier);
+        let kept = self.grant_crate(id, tier);
         self.feats.scores.add(super::RunStat::Purchases, 1);
-        self.emit(SimEvent::CrateOpened { item: id, tier });
-        Some(id)
+        Some((ItemInst { def: id, tier }, kept))
     }
 
     pub fn sell_weapon(&mut self, slot: usize) -> bool {
@@ -569,15 +563,7 @@ impl Sim {
         let it = self.items[index];
         let value = it.def.def().price[(it.tier.saturating_sub(1) as usize).min(3)] / 2;
         self.gain_materials(value);
-        self.items.swap_remove(index);
-        if it
-            .def
-            .def()
-            .effects
-            .contains(&crate::data::ItemEffect::Revive)
-        {
-            self.player.revives = self.player.revives.saturating_sub(1);
-        }
+        self.remove_item(index);
         self.recompute_stats();
         self.emit(SimEvent::ShopSold);
         true

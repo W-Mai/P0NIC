@@ -688,8 +688,7 @@ impl Sim {
                 // 35% chance smashing an office desk drops a free Cat* CatalogMicro item!
                 if self.rng.chance(Fixed::from_ratio(35, 100)) {
                     let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
-                    self.grant_item(id, 1);
-                    self.emit(SimEvent::CrateOpened { item: id, tier: 1 });
+                    self.grant_crate(id, 1);
                 }
             }
             PropKind::LootServerBlue => {
@@ -848,12 +847,9 @@ impl Sim {
                 return false;
             }
         }
-        let granted = if self.tainted_kind() == Some(super::tainted::TaintedKind::BlueprintPm) {
-            // Blueprint PM dismantles 3D pedestals into Blueprint fragments + materials!
-            let tier = offer_effective_tier(ped.kind);
-            let frags = if tier >= 2 { 2 } else { 1 };
-            self.gain_materials(25);
-            self.gain_blueprint_frags(frags);
+        let recycling = self.recycling_preview(ped.kind, true);
+        let granted = if let Some(receipt) = recycling {
+            self.recycle(receipt);
             true
         } else {
             match ped.kind {
@@ -901,6 +897,7 @@ impl Sim {
         }
         self.emit(SimEvent::PedestalClaimed {
             kind: ped.kind,
+            kept: recycling.is_none(),
             x: ped.x,
             y: ped.y,
             with_debt,
