@@ -607,6 +607,17 @@ pub enum Cine {
     Transform { tag: TransformTag },
 }
 
+impl Cine {
+    /// These shots replace the combat HUD. Warnings, phase punches and
+    /// story beats leave the controls live.
+    pub(crate) fn hides_hud(self) -> bool {
+        matches!(
+            self,
+            Self::BossIntro { .. } | Self::BossDeath { .. } | Self::Transform { .. }
+        )
+    }
+}
+
 /// The small results view keeps the item page separate from the shop and
 /// the larger desktop grid. Rotation must not discard the inspected group.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

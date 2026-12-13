@@ -579,9 +579,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
             Column (
                 visible: ${ matches!(game.cine(), Cine::BossDeath { .. }) },
                 position: Position::Absolute,
-                top: ${ crate::ui::safe_area::current().top + crate::ui::safe_area::current().content_height() * 22 / 100 },
-                left: ${ crate::ui::safe_area::current().left },
-                width: ${ crate::ui::safe_area::current().width() },
+                top: ${ Dimension::Percent(Fixed::from_int(22)) },
+                left: 0,
+                width: Dimension::FULL,
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
             ) [IgnoreHitTest] {
@@ -612,5 +612,58 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::app::RenderViewport;
+    use mirui::core::time::mock;
+    use mirui::ui::ComputedRect;
+
+    // Emulate the browser publishing the logical insets before layout.
+    #[system(order = Animation)]
+    fn cutout(viewport: res!(RenderViewport)) {
+        let size = viewport.0.logical_size();
+        crate::ui::safe_area::publish(size, [20, 12, 16, 60]);
+    }
+
+    #[test]
+    fn boss_receipt_is_centered_once_inside_asymmetric_safe_bounds() {
+        let _clock = mock::install();
+        mock::set_ms(0);
+        let mut app = App::headless(710, 369);
+        let game = crate::install(&mut app);
+        app.add_system(cutout::system());
+        game.update(|g| {
+            g.set_mode(crate::sim::RunMode::Classic);
+            g.start_run();
+            g.set_lang(Lang::En);
+            g.cine = Cine::BossDeath {
+                boss: EnemyId::Butcher,
+            };
+            g.cine_ms = 400;
+            g.cine_len_ms = 2600;
+            g.audit_reward = Some(AuditReward::Item(crate::data::ItemId::Disclaimer));
+        });
+        for _ in 0..6 {
+            mock::advance_ms(16);
+            app.tick();
+        }
+        let banner = app
+            .world
+            .query::<Text>()
+            .iter()
+            .find_map(|(e, t)| {
+                let rect = app.world.get::<ComputedRect>(e)?.0;
+                (rect.w > Fixed::ZERO && t.resolve(None).contains("DEBT CLEARED")).then_some(rect)
+            })
+            .expect("visible receipt title");
+        let center = (banner.x + banner.w * Fixed::HALF).to_int();
+        assert!(center.abs_diff((60 + 710 - 12) / 2) <= 2, "{banner:?}");
+        // 22% of the usable height plus the card's vertical padding.
+        let top = 20 + (369 - 20 - 16) * 22 / 100 + 8;
+        assert!(banner.y.to_int().abs_diff(top) <= 2, "{banner:?}");
     }
 }

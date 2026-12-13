@@ -135,8 +135,8 @@ fn controls(game: &Game) -> mirui::types::Rect {
     )
 }
 
-/// Apply one touch sample to `game`. Returns `true` when claimed by the virtual
-/// joystick or look-swipe control.
+/// Apply one touch sample to `game`. Returns `true` when claimed by a cinematic,
+/// the virtual joystick or the look-swipe control.
 pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
     game.set_input_mode(InputMode::Touch);
     if sample.phase == TouchPhase::Down {
@@ -171,6 +171,11 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
     let clamp_y = |y: Fixed| y.clamp(rect.y + margin, rect.y + (vh - margin).max(margin));
     match sample.phase {
         TouchPhase::Down => {
+            // Skip taps must not start a hidden stick or look swipe. Keep
+            // routing moves and releases for a thumb already on the screen.
+            if game.cine.hides_hud() {
+                return true;
+            }
             let (x, y) = (sample.x - rect.x, sample.y - rect.y);
             if x < Fixed::ZERO || x >= vw {
                 return false;
@@ -312,6 +317,41 @@ mod tests {
         game.start_run();
         game.input.viewport = [Fixed::from_int(1280), Fixed::from_int(720)];
         game
+    }
+
+    #[test]
+    fn skip_taps_do_not_steer_and_cutscenes_still_accept_releases() {
+        use crate::data::EnemyId;
+        use crate::model::Cine;
+        let mut game = test_game();
+        let down = TouchSample {
+            phase: TouchPhase::Down,
+            id: 1,
+            x: Fixed::from_int(220),
+            y: Fixed::from_int(400),
+        };
+        let boss = EnemyId::Butcher;
+        game.cine = Cine::BossIntro { boss, major: true };
+        game.cine_ms = 0;
+        game.cine_len_ms = 1000;
+        assert!(apply_sample(&mut game, down, 100));
+        assert!(game.cine_ms > 0);
+        assert!(!game.input.stick.active);
+        game.cine = Cine::PhaseBeat { boss, phase: 2 };
+        assert!(apply_sample(&mut game, down, 200));
+        assert!(game.input.stick.active);
+        game.cine = Cine::BossDeath { boss };
+        assert!(apply_sample(
+            &mut game,
+            TouchSample {
+                phase: TouchPhase::Up,
+                ..down
+            },
+            300
+        ));
+        assert!(!game.input.stick.active);
+        assert!(apply_sample(&mut game, down, 400));
+        assert!(!game.input.stick.active);
     }
 
     #[test]

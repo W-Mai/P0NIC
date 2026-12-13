@@ -262,6 +262,7 @@ pub fn virtual_joystick(game: model!(Game)) -> Entity {
                     && game.screen() == Screen::Arena
                     && game.hud().phase == Phase::Arena
                     && !game.paused()
+                    && !game.cine().hides_hud()
             }
         ) [
             VirtualJoystick { game: game.clone() },
@@ -298,6 +299,7 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                     && game.screen() == Screen::Arena
                     && game.hud().phase == Phase::Arena
                     && !game.paused()
+                    && !game.cine().hides_hud()
             }
         ) [IgnoreHitTest] {
             Row (gap: theme::GAP_SM, align: AlignItems::FlexEnd) {

@@ -1538,6 +1538,9 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         game.update(|g| {
             g.skip_cine();
             g.set_lang(Lang::En);
+            if width < 500 {
+                g.set_input_mode(InputMode::Touch);
+            }
             g.sim.add_tech_debt(100, false);
             g.sim.player.invuln = Fixed::from_int(16);
             g.sim.weapons[0].cooldown = Fixed::from_int(12);
@@ -1550,7 +1553,9 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         };
         let visible = |app: &App<_, _>, name: &str| {
             app.world.query::<Text>().iter().any(|(e, t)| {
+                // Child rectangles can survive a parent becoming hidden.
                 t.resolve(None).contains(name)
+                    && !mirui::ui::branch::is_hidden_in_tree(&app.world, e)
                     && app.world.get::<ComputedRect>(e).is_some_and(|c| {
                         let r = c.0;
                         r.w > Fixed::ZERO
@@ -1563,6 +1568,9 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
             })
         };
         frames(&mut app, 8);
+        if width < 500 {
+            assert!(visible(&app, "Dash"));
+        }
         for sec in [3, 2, 1] {
             assert_eq!(game.hud().collector_eta, Some(sec));
             assert!(
@@ -1575,10 +1583,16 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         assert_eq!(game.hud().collector_eta, None);
         assert!(!visible(&app, "Audit 1s"));
         assert!(game.read(|g| matches!(g.cine, Cine::BossIntro { .. })));
+        if width < 500 {
+            assert!(!visible(&app, "Dash"));
+        }
         game.update(|g| {
             g.skip_cine();
         });
         frames(&mut app, 35);
+        if width < 500 {
+            assert!(visible(&app, "Dash"));
+        }
         assert!(visible(
             &app,
             if width < 500 { "Audit" } else { "Seal rain" }
@@ -1605,9 +1619,15 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
             assert_eq!(g.items.entries().count(), g.sim.items.len());
         });
         assert!(visible(&app, "DEBT CLEARED"));
+        if width < 500 {
+            assert!(!visible(&app, "Dash"));
+        }
         assert!(visible(&app, "T4  ·"));
         frames(&mut app, 86);
         assert_eq!(game.audit_reward(), None);
         assert!(!visible(&app, "DEBT CLEARED"));
+        if width < 500 {
+            assert!(visible(&app, "Dash"));
+        }
     }
 }

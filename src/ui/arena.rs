@@ -20,7 +20,7 @@ use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat, TransformTag};
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{
-    Cine, ContextPrompt, Game, RingSlotKind, SURFACE_BUFF_AMERICANO, SURFACE_BUFF_COFFEE,
+    ContextPrompt, Game, RingSlotKind, SURFACE_BUFF_AMERICANO, SURFACE_BUFF_COFFEE,
     SURFACE_BUFF_CRYO, SURFACE_BUFF_STEAM, Screen, ToastEntry, ToastKind,
 };
 use crate::sim::shop::offer_transform_tag;
@@ -234,7 +234,7 @@ fn combat_hud(game: model!(Game)) -> Entity {
         ) [IgnoreHitTest] {
             // Top HUD (vitals, stats inspector, run state & minimap) anchored to top edge.
             Column (
-                visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) },
+                visible: ${ !game.cine().hides_hud() },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -250,7 +250,7 @@ fn combat_hud(game: model!(Game)) -> Entity {
             // independently to bottom edge so an expanded stats panel can never
             // push the weapon bar off-screen.
             Column (
-                visible: ${ !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) },
+                visible: ${ !game.cine().hides_hud() },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -998,19 +998,13 @@ fn boss_plate(game: model!(Game)) -> Entity {
 
 /// Whether the plate shows: a boss is alive and its entrance has played out.
 fn plate_live(game: &Game) -> bool {
-    match game.cine {
-        Cine::BossIntro { .. } | Cine::Transform { .. } => false,
-        _ => game.screen == Screen::Arena && game.hud.boss_name.is_some(),
-    }
+    !game.cine.hides_hud() && game.screen == Screen::Arena && game.hud.boss_name.is_some()
 }
 
 /// The same question, asked from a binding: a binding tracks the handle's own
 /// accessors, so it reads them rather than the state behind them.
 fn plate_visible(game: &crate::model::GameHandle) -> bool {
-    match game.cine() {
-        Cine::BossIntro { .. } | Cine::Transform { .. } => false,
-        _ => game.screen() == Screen::Arena && game.hud().boss_name.is_some(),
-    }
+    !game.cine().hides_hud() && game.screen() == Screen::Arena && game.hud().boss_name.is_some()
 }
 
 /// The boss's voxel portrait at the plate's left edge, on the card system's
@@ -2641,7 +2635,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
             column_gap: 2,
             visible: ${ game.hud().phase == Phase::Arena
                 && !game.hud().tower_active
-                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. }) }
+                && !game.cine().hides_hud() }
         ) [IgnoreHitTest] {
             View (width: @width { pick(width, 104, 268) }) {
                 ProgressBar (
@@ -3133,7 +3127,7 @@ fn transform_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.transform_banner_tag().is_some()
-                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. })
+                && !game.cine().hides_hud()
                 && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS }
         ) [IgnoreHitTest] {
             Column (
@@ -3215,7 +3209,7 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.clean_arch_banner_ms() > 0
-                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. })
+                && !game.cine().hides_hud()
                 && game.clock_ms().saturating_sub(game.clean_arch_banner_ms()) < CLEAN_ARCH_BANNER_MS
                 && !(game.transform_banner_tag().is_some()
                     && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS) }
@@ -3295,7 +3289,7 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.shop_robbed_banner_ms() > 0
-                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. })
+                && !game.cine().hides_hud()
                 && game.clock_ms().saturating_sub(game.shop_robbed_banner_ms()) < SHOP_ROB_BANNER_MS }
         ) [IgnoreHitTest] {
             Column (
@@ -3356,7 +3350,7 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
                 left: Dimension::px(12),
             } },
             visible: ${ game.tainted_unlock_ms() > 0
-                && !matches!(game.cine(), crate::model::Cine::BossIntro { .. } | crate::model::Cine::BossDeath { .. } | crate::model::Cine::Transform { .. })
+                && !game.cine().hides_hud()
                 && game.clock_ms().saturating_sub(game.tainted_unlock_ms()) < TAINTED_UNLOCK_BANNER_MS }
         ) [IgnoreHitTest] {
             Column (
@@ -3817,7 +3811,7 @@ fn loot_toast_feed(game: model!(Game)) -> Entity {
     ui! {
         Column (
             visible: ${ game.screen() == Screen::Arena && !game.paused() && !game.full_map_open()
-                && !matches!(game.cine(), Cine::BossIntro { .. } | Cine::BossDeath { .. } | Cine::Transform { .. })
+                && !game.cine().hides_hud()
                 && (game.hud().phase == Phase::Arena
                     || (game.hud().phase == Phase::Shop && game.route_picker().is_none()
                         && !is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())))) },
