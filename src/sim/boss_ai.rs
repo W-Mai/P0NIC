@@ -1158,6 +1158,42 @@ impl Sim {
         });
     }
 
+    /// Auto aim can rescue a locked slot. Manual aim, normal enemy priority
+    /// and the special targeting of Ctrl-F stay in the player's control.
+    pub(super) fn chain_target(&self, range: Fixed, focus_range: Fixed) -> Option<(Fixed, Fixed)> {
+        self.boss_arena.locked_ring_slot?;
+        let (px, py) = (self.player.x, self.player.y);
+        self.boss_arena
+            .nodes
+            .iter()
+            .filter(|n| n.active && n.kind == BossNodeKind::BillDrone)
+            .filter_map(|n| {
+                let d = dist(px, py, n.x, n.y);
+                (d <= focus_range + n.radius
+                    && (d <= range + n.radius || self.in_3d_focus_cone(n.x, n.y, 35))
+                    && self.tower.shot_path_clear(px, py, n.x, n.y))
+                .then_some((d, n.x, n.y))
+            })
+            .min_by_key(|&(d, _, _)| d)
+            .map(|(_, x, y)| (x, y))
+    }
+
+    /// Even when the player's only weapon is sealed, a committed dash can
+    /// break the drone. Run after wall collision, never at the intended end.
+    pub(super) fn dash_into_bill_drone(&mut self) {
+        let p = &self.player;
+        if let Some(n) = self.boss_arena.nodes.iter_mut().find(|n| {
+            n.active
+                && n.kind == BossNodeKind::BillDrone
+                && dist(p.x, p.y, n.x, n.y) <= p.radius + n.radius
+        }) {
+            n.active = false;
+            n.hp = Fixed::ZERO;
+            let (x, y) = (n.x, n.y);
+            self.on_boss_node_destroyed(BossNodeKind::BillDrone, x, y);
+        }
+    }
+
     /// Damage shootable Boss arena nodes (AlarmNode, StickyNote, GoldStickyNote,
     /// BugEgg, CryoCooler, BillDrone). Returns `true` if a node absorbed the hit!
     pub(crate) fn hit_boss_node(&mut self, x: Fixed, y: Fixed, r: Fixed, dmg: Fixed) -> bool {

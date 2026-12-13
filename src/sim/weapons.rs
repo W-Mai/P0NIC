@@ -105,6 +105,10 @@ impl Sim {
             let (aim, tx, ty) = if self.active.aim_mode == AimMode::Manual {
                 let (mx, my) = (self.active.manual_aim_x, self.active.manual_aim_y);
                 (Fixed::atan2(my - py, mx - px), mx, my)
+            } else if id != WeaponId::CtrlF
+                && let Some((x, y)) = self.chain_target(base_range, scan_range)
+            {
+                (Fixed::atan2(y - py, x - px), x, y)
             } else {
                 let ti = if id == WeaponId::CtrlF {
                     self.max_hp_enemy(px, py, scan_range)

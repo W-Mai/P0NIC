@@ -384,8 +384,8 @@ pub const CINE_TAG_MERGE: Phrase =
 pub const CINE_TAG_OUTAGE: Phrase =
     Phrase::new("Somebody is getting paged.", "线上报警响彻整栋写字楼。");
 pub const CINE_TAG_COLLECTOR: Phrase = Phrase::new(
-    "Break the drone to unlock your slot.",
-    "击破账单无人机，解除锁链。",
+    "Shoot or dash into the drone.",
+    "射击或冲撞账单无人机可解锁。",
 );
 pub const CINE_TAG_NASDAQ: Phrase = Phrase::new(
     "Valuation bubble critical. Bell tower breaches.",

@@ -245,6 +245,43 @@ impl TowerState {
         (c, r)
     }
 
+    /// Test the exact tiles crossed by a ground-level shot. Cross-products
+    /// avoid rounding shallow angles into the wrong tile near a corner.
+    pub(super) fn shot_path_clear(&self, x: Fixed, y: Fixed, tx: Fixed, ty: Fixed) -> bool {
+        if !self.active {
+            return true;
+        }
+        let (mut col, mut row) = Self::world_to_tile(x, y);
+        let (end_col, end_row) = Self::world_to_tile(tx, ty);
+        let tile = i64::from(Fixed::from_int(TOWER_TILE).to_bits());
+        let axis = |cell: usize, from: Fixed, to: Fixed| {
+            let origin = i64::from(from.to_bits());
+            let delta = i64::from(to.to_bits()) - origin;
+            let edge = (cell as i64 + i64::from(delta > 0)) * tile;
+            (delta.signum() as isize, (edge - origin).abs(), delta.abs())
+        };
+        let (sx, mut left_x, dx) = axis(col, x, tx);
+        let (sy, mut left_y, dy) = axis(row, y, ty);
+        loop {
+            if self.tile(col, row).blocks_shot() {
+                return false;
+            }
+            if (col, row) == (end_col, end_row) {
+                return true;
+            }
+            let cross_x = col != end_col && (row == end_row || left_x * dy <= left_y * dx);
+            let cross_y = row != end_row && (col == end_col || left_y * dx <= left_x * dy);
+            if cross_x {
+                col = col.saturating_add_signed(sx);
+                left_x += tile;
+            }
+            if cross_y {
+                row = row.saturating_add_signed(sy);
+                left_y += tile;
+            }
+        }
+    }
+
     /// Deterministically generate a tight-knit 7-zone office floor (`48x32`)
     /// from 6 curated architectural layouts × horizontal mirror (`12` distinct
     /// silhouettes) with zero empty corridors, guaranteed glass wall between

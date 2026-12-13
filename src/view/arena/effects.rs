@@ -1475,6 +1475,14 @@ fn boss_arena_airborne_fx(
             }
             BossNodeKind::BillDrone => {
                 let sz = draw_node_sprite(p, c, r * Fixed::from_ratio(11, 10), FX_NODE_BILL_DRONE);
+                if sim.boss_arena.locked_ring_slot.is_some() {
+                    route_arrow(
+                        p,
+                        Point::new(c.x, c.y - Fixed::from_int(sz / 2 + 17)),
+                        (Fixed::ZERO, Fixed::ONE),
+                        Color::rgb(255, 203, 60),
+                    );
+                }
                 draw_hp_bar(
                     p,
                     Point::new(c.x, c.y - Fixed::from_int(sz / 2)),

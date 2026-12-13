@@ -310,3 +310,116 @@ fn collector_cards_replace_the_tyrants_blades_without_changing_his_own_attacks()
         }
     }
 }
+
+fn locked_with_drone_ahead(offset: i32) -> Sim {
+    let mut sim = volley();
+    connect(&mut sim);
+    assert_eq!(sim.boss_arena.locked_ring_slot, Some(0));
+    sim.projectiles.clear();
+    let drone = sim
+        .boss_arena
+        .nodes
+        .iter_mut()
+        .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
+        .unwrap();
+    drone.x = sim.player.x + Fixed::from_int(offset);
+    drone.y = sim.player.y;
+    sim
+}
+
+#[test]
+fn a_dash_but_not_a_walk_breaks_a_drone_with_the_only_slot_locked() {
+    let mut sim = locked_with_drone_ahead(54);
+    let right = MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    };
+    let mut walking = resume(&sim);
+    for _ in 0..12 {
+        walking.update_player(FIXED_DT, right);
+    }
+    assert_eq!(walking.boss_arena.locked_ring_slot, Some(0));
+    assert!(sim.trigger_dash(right));
+    for _ in 0..12 {
+        sim.update_player(FIXED_DT, right);
+    }
+    assert_eq!(sim.boss_arena.locked_ring_slot, None);
+    assert_eq!(sim.enemies[0].posture, Fixed::from_int(35));
+    assert!(
+        !sim.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::BillDrone)
+    );
+}
+
+#[test]
+fn auto_targets_the_drone_during_a_lock_but_manual_aim_still_wins() {
+    let mut sim = locked_with_drone_ahead(120);
+    sim.enemies[0].x = sim.player.x;
+    sim.enemies[0].y = sim.player.y + Fixed::from_int(90);
+    assert!(sim.grant_weapon(WeaponId::ShortArrow, 1));
+    let mut manual = resume(&sim);
+    manual.active.aim_mode = AimMode::Manual;
+    manual.set_manual_aim(manual.player.x, manual.player.y + Fixed::from_int(200));
+    manual.update_weapons(FIXED_DT);
+    assert!(manual.weapons[1].aim > Fixed::ONE);
+    let mut normal = resume(&sim);
+    break_drone(&mut normal);
+    normal.update_weapons(FIXED_DT);
+    assert!(normal.weapons[1].aim > Fixed::ONE);
+    let drone = sim
+        .boss_arena
+        .nodes
+        .iter_mut()
+        .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
+        .unwrap();
+    drone.hp = Fixed::ONE;
+    sim.update_weapons(FIXED_DT);
+    assert!(sim.weapons[1].aim.abs() < Fixed::from_ratio(1, 100));
+    for _ in 0..30 {
+        sim.update_projectiles(FIXED_DT);
+    }
+    assert!(sim.boss_arena.locked_ring_slot.is_none());
+}
+
+#[test]
+fn drone_assist_obeys_range_focus_and_blocking_tiles_in_both_directions() {
+    let mut sim = locked_with_drone_ahead(140);
+    let base = Fixed::from_int(100);
+    let far = Fixed::from_int(130);
+    assert!(sim.chain_target(base, far).is_none());
+    sim.in_third_person = true;
+    sim.cam_yaw_rad = Fixed::ZERO;
+    assert!(sim.chain_target(base, far).is_some());
+    sim.cam_yaw_rad = Fixed::PI;
+    assert!(sim.chain_target(base, far).is_none());
+    sim.tower.active = true;
+    let f = Fixed::from_int;
+    sim.player.x = f(120);
+    sim.player.y = f(120);
+    let drone = sim
+        .boss_arena
+        .nodes
+        .iter_mut()
+        .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
+        .unwrap();
+    drone.x = f(280);
+    drone.y = f(120);
+    let reach = f(230);
+    for kind in [
+        TileKind::WallGlass,
+        TileKind::WallSolid,
+        TileKind::DoorVault,
+    ] {
+        sim.tower.set_tile(2, 1, kind);
+        assert!(sim.chain_target(reach, reach).is_none());
+        assert!(!sim.tower.shot_path_clear(f(280), f(120), f(120), f(120)));
+        // Clips the top-right corner of (2, 1) for under two units.
+        assert!(!sim.tower.shot_path_clear(f(120), f(119), f(200), f(199)));
+        assert!(!sim.tower.shot_path_clear(f(200), f(199), f(120), f(119)));
+        assert!(sim.tower.shot_path_clear(f(120), f(120), f(120), f(280)));
+    }
+    sim.tower.set_tile(2, 1, TileKind::DoorOpen);
+    assert!(sim.chain_target(reach, reach).is_some());
+}

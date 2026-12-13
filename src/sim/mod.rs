@@ -1046,7 +1046,8 @@ impl Sim {
             speed = speed * Fixed::from_ratio(17, 20);
         }
         let (old_x, old_y) = (self.player.x, self.player.y);
-        if self.dash.timer > Fixed::ZERO {
+        let dashing = self.dash.timer > Fixed::ZERO;
+        if dashing {
             self.dash.timer = (self.dash.timer - dt).max(Fixed::ZERO);
             let dash_speed = (speed * Fixed::from_ratio(31, 10)).max(Fixed::from_int(460));
             self.player.vx = self.dash.dir_x * dash_speed;
@@ -1074,6 +1075,9 @@ impl Sim {
         self.player.y = (self.player.y + self.player.vy * dt)
             .clamp(self.player.radius, bh - self.player.radius);
         self.clamp_player_to_tower(old_x, old_y);
+        if dashing && self.boss_arena.locked_ring_slot.is_some() {
+            self.dash_into_bill_drone();
+        }
         let mut regen = Fixed::from_int(self.stat(Stat::HpRegen)) / 5;
         // 摸鱼 / 躺平: standing still sips tea; overflow HP converts into blue Slack Shield!
         let slack_still = (self.has_effect(ItemEffect::SlackRegen)
