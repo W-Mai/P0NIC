@@ -274,15 +274,23 @@ impl Sim {
             Fixed::ONE + Fixed::from_ratio(55 * i32::from(self.debt.collectors_defeated), 100);
         let hp = (Fixed::from_int(1600) * wave_scale * repeat_scale)
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100));
-        let (bw, bh) = self.world_bounds();
-        let (px, py) = (self.player.x, self.player.y);
-        let sx = if px < bw * Fixed::HALF {
-            (px + Fixed::from_int(220)).min(bw - Fixed::from_int(80))
+        let radius = Fixed::from_int(56);
+        let (sx, sy) = if self.tower.active {
+            let Some(entry) = self.collector_entry(radius) else {
+                // Leave the alarm pending, just like a full enemy pool.
+                return 0;
+            };
+            entry
         } else {
-            (px - Fixed::from_int(220)).max(Fixed::from_int(80))
+            let (bw, bh) = self.world_bounds();
+            let (px, py) = (self.player.x, self.player.y);
+            let x = if px < bw * Fixed::HALF {
+                (px + Fixed::from_int(220)).min(bw - Fixed::from_int(80))
+            } else {
+                (px - Fixed::from_int(220)).max(Fixed::from_int(80))
+            };
+            (x, py.clamp(Fixed::from_int(80), bh - Fixed::from_int(80)))
         };
-        let sy = py.clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
-        let (sx, sy) = self.snap_spawn_to_tower_room(sx, sy);
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -294,7 +302,7 @@ impl Sim {
             vy: Fixed::ZERO,
             hp,
             max_hp: hp,
-            radius: Fixed::from_int(56),
+            radius,
             facing: Fixed::ZERO,
             elite: true,
             state: AiState::Spawning,
@@ -321,16 +329,15 @@ impl Sim {
         self.boss_uid = Some(uid);
         self.debt.collector_active = true;
         self.boss_arena.collector_countdown = Fixed::ZERO;
-        // Dramatic wall-breach entry: smash nearby office props & cracked walls on arrival!
-        self.hit_world_prop_opts(
-            sx,
-            sy,
-            Fixed::from_int(120),
-            Fixed::from_int(90),
-            true,
-            false,
-        );
-        self.damage_tower_wall(sx, sy, Fixed::from_int(120), Fixed::from_int(90), true);
+        // Only breach the space the collector occupies. The larger visual
+        // blast must not open the vault or trigger its security fight.
+        let impact = if self.tower.active {
+            radius
+        } else {
+            Fixed::from_int(120)
+        };
+        self.hit_world_prop_opts(sx, sy, impact, Fixed::from_int(90), true, false);
+        self.damage_tower_wall(sx, sy, impact, Fixed::from_int(90), true);
         self.emit(SimEvent::Explosion {
             x: sx,
             y: sy,

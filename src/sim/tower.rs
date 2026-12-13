@@ -1380,6 +1380,70 @@ impl Sim {
         }
     }
 
+    /// The collector is wider than one tile. A point clamped against a wall
+    /// can put it inside both the wall and the player who triggered the audit.
+    /// Test its whole footprint once on arrival, inside the locked room.
+    pub(super) fn collector_entry(&self, radius: Fixed) -> Option<(Fixed, Fixed)> {
+        let t = &self.tower;
+        let index = t.active_combat_room.unwrap_or(t.current_room);
+        let room = t.rooms.get(usize::from(index))?;
+        if !room.active || room.w < 4 || room.h < 4 {
+            return None;
+        }
+        let (left, top) = (usize::from(room.x0) + 2, usize::from(room.y0) + 2);
+        let (right, bottom) = (
+            left + usize::from(room.w) - 4,
+            top + usize::from(room.h) - 4,
+        );
+        // Candidates straddle four interior cells. Move edge candidates
+        // towards the wall so even a small secret room offers a way out.
+        let coordinate = |i: usize, first, last| {
+            let offset = i32::from(i == last) - i32::from(i == first);
+            Fixed::from_int(i as i32 * TOWER_TILE + offset * (TOWER_TILE - radius.to_int() - 2))
+        };
+        let mut best = None;
+        for row in top..=bottom {
+            let y = coordinate(row, top, bottom);
+            'candidate: for col in left..=right {
+                let x = coordinate(col, left, right);
+                let d = super::dist(x, y, self.player.x, self.player.y);
+                if d <= radius + self.player.radius {
+                    continue;
+                }
+                let mut glass = false;
+                for r in row - 1..=row {
+                    for c in col - 1..=col {
+                        match t.tile(c, r) {
+                            TileKind::WallGlass => glass = true,
+                            tile if tile.walkable() => {}
+                            _ => continue 'candidate,
+                        }
+                    }
+                }
+                let clear = !self
+                    .world_props
+                    .props
+                    .iter()
+                    .any(|p| p.active && super::dist(x, y, p.x, p.y) <= radius + p.radius);
+                // Leave two tiles of reaction space whenever possible. Prefer
+                // a real partition to break, then a wall near the usual 220u.
+                // Stable row order settles ties without consuming gameplay RNG.
+                let edge = col == left || col == right || row == top || row == bottom;
+                let score = (
+                    d.min(Fixed::from_int(2 * TOWER_TILE)),
+                    clear,
+                    glass,
+                    edge && d <= Fixed::from_int(360),
+                    -(d - Fixed::from_int(220)).abs(),
+                );
+                if best.is_none_or(|(old, _)| score > old) {
+                    best = Some((score, (x, y)));
+                }
+            }
+        }
+        best.map(|(_, position)| position)
+    }
+
     /// Find the nearest destructible loot/hazard prop or `WallCracked` tile within
     /// `max_range` in Tower mode so default Auto-Aim can naturally breach secret
     /// walls and smash office props when no enemies are alive.

@@ -9,6 +9,81 @@ fn resume(sim: &Sim) -> Sim {
 }
 
 #[test]
+fn tower_audits_leave_reaction_space_and_never_open_another_room() {
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.world_props.clear();
+    for layout in 0..tower::TOWER_LAYOUT_COUNT as u8 {
+        for mirror in [false, true] {
+            let floor = TowerState::generate_with_layout(4, 1, layout, mirror);
+            for room in &floor.rooms[..usize::from(floor.room_count)] {
+                let tile_center =
+                    |i: u8| Fixed::from_int(i32::from(i) * TOWER_TILE + TOWER_TILE / 2);
+                // Include the exact centre of small rooms and the wall
+                // nearest the old horizontal spawn, on both sides.
+                let (cx, cy) = room.center_world();
+                let left = tile_center(room.x0 + 1);
+                let right = tile_center(room.x0 + room.w - 2);
+                let top = tile_center(room.y0 + 1);
+                for (px, py) in [(cx, cy), (left, cy), (right, cy), (cx, top)] {
+                    sim.tower = floor;
+                    sim.tower.current_room = room.id;
+                    sim.enemies.clear();
+                    sim.drain_events().for_each(drop);
+                    (sim.player.x, sim.player.y) = (px, py);
+                    let uid = sim.spawn_debt_collector();
+                    let boss = sim.enemies.iter().find(|e| e.uid == uid).unwrap();
+                    let gap = dist(px, py, boss.x, boss.y);
+                    assert!(
+                        gap >= Fixed::from_int(112),
+                        "{layout}/{mirror} {room:?} {gap:?}"
+                    );
+                    for x in [boss.x - boss.radius, boss.x + boss.radius] {
+                        for y in [boss.y - boss.radius, boss.y + boss.radius] {
+                            let (c, r) = TowerState::world_to_tile(x, y);
+                            assert!(room.contains_tile(c, r) && sim.tower.tile(c, r).walkable());
+                        }
+                    }
+                    assert!(!sim.tower.vault_unlocked && !sim.tower.secret_breached);
+                    assert_eq!(sim.tower.vault_lockdown_timer, Fixed::ZERO);
+                    assert_eq!(sim.enemies.len(), 1);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn collector_waits_for_space_and_breaches_interior_glass_inside_the_locked_room() {
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    sim.world_props.clear();
+    sim.tower = TowerState::generate_with_layout(4, 0, 0, false);
+    // Deliberately keep current_room in the atrium during the door transition.
+    sim.tower.active_combat_room = Some(2);
+    sim.tower.set_room_doors_locked(2, true);
+    let room = sim.tower.rooms[2];
+    (sim.player.x, sim.player.y) = room.center_world();
+    let original = sim.tower;
+    sim.tower.tiles.fill(TileKind::WallSolid as u8);
+    sim.add_tech_debt(100, false);
+    sim.update_boss_arena(Fixed::from_int(3));
+    assert_eq!(sim.collector_eta(), Some(0));
+    assert!(!sim.live_collector());
+    sim.tower = original;
+    sim.update_boss_arena(FIXED_DT);
+    assert!(sim.live_collector());
+    let mut broke = 0;
+    for (idx, (&before, &after)) in original.tiles.iter().zip(&sim.tower.tiles).enumerate() {
+        if before != after {
+            assert_eq!(TileKind::from_u8(before), TileKind::WallGlass);
+            assert_eq!(TileKind::from_u8(after), TileKind::Floor);
+            assert!(room.contains_tile(idx % TOWER_COLS, idx / TOWER_COLS));
+            broke += 1;
+        }
+    }
+    assert!(broke > 0);
+}
+
+#[test]
 fn alarm_keeps_combat_time_through_cinematics_resume_and_a_full_room() {
     let mut sim = Sim::new(cfg(WeaponId::Missile));
     assert_eq!(sim.collector_eta(), None);
