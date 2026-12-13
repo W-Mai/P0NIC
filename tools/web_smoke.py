@@ -11,7 +11,7 @@ Build and serve the bundle first:
 
 usage: tools/web_smoke.py [--mobile] [--size WxH[@dpr]] <url> <out-prefix> [step ...]
   step = wait:<seconds> | key:<Code>:<key>:<virtualKeyCode> | click:<x>:<y>
-       | probe:<js expression> | shot:<name> | resize:WxH[@dpr] | canvas:WxH
+       | reload | probe:<js expression> | shot:<name> | resize:WxH[@dpr] | canvas:WxH
        | insets:top,right,bottom,left | tap:x:y | altenter | fullscreen:on|off
        | throttle:factor | press:x:y | move:x:y | lift
 
@@ -34,7 +34,8 @@ Exercise touch hardware, asymmetric cutouts and rotation:
 reproducing is the one a maximised Retina browser gives, 2560x1440@2.
 
 The default steps walk the title, character select, weapon select, arena and
-pause screens. Chrome runs on a throwaway profile under /tmp.
+pause screens. Each run uses its own temporary Chrome profile. Use reload
+to keep the profile within one scenario. Page problems fail the command.
 """
 import base64
 import fcntl
@@ -43,6 +44,7 @@ import os
 import select
 import subprocess
 import sys
+import tempfile
 import time
 
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
@@ -56,6 +58,11 @@ def metrics(spec: str) -> tuple[int, int, float]:
 
 
 def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="p0nic-smoke-") as profile:
+        return smoke(profile)
+
+
+def smoke(profile: str) -> int:
     args = sys.argv[1:]
     mobile = args[:1] == ["--mobile"]
     if mobile:
@@ -100,26 +107,27 @@ def main() -> int:
         os.dup2(to_child_r, 3)
         os.dup2(from_child_w, 4)
 
-    chrome = subprocess.Popen(
-        [
-            CHROME,
-            "--headless=new",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--user-data-dir=/tmp/chrome-potato",
-            "--disable-gpu",
-            f"--window-size={width},{height}",
-            "--remote-debugging-pipe",
-            "about:blank",
-        ],
-        # The dup2 in preexec_fn runs before subprocess closes the other
-        # descriptors, and 3 and 4 are not in any keep list, so closing has to
-        # stay off or Chrome would find its pipe closed.
-        close_fds=False,
-        preexec_fn=wire_fds,
-        stdout=subprocess.DEVNULL,
-        stderr=open("/tmp/chrome_smoke_err.log", "wb"),
-    )
+    with open(f"{out_prefix}_chrome.log", "wb") as log:
+        chrome = subprocess.Popen(
+            [
+                CHROME,
+                "--headless=new",
+                "--no-first-run",
+                "--no-default-browser-check",
+                f"--user-data-dir={profile}",
+                "--disable-gpu",
+                f"--window-size={width},{height}",
+                "--remote-debugging-pipe",
+                "about:blank",
+            ],
+            # The dup2 in preexec_fn runs before subprocess closes the other
+            # descriptors, and 3 and 4 are not in any keep list, so closing has to
+            # stay off or Chrome would find its pipe closed.
+            close_fds=False,
+            preexec_fn=wire_fds,
+            stdout=subprocess.DEVNULL,
+            stderr=log,
+        )
     os.close(to_child_r)
     os.close(from_child_w)
 
@@ -204,6 +212,8 @@ def main() -> int:
             {"expression": expression, "returnByValue": True},
             session,
         )
+        if "exceptionDetails" in result:
+            raise RuntimeError(f"probe {expression} failed: {result['exceptionDetails']}")
         value = result.get("result", {}).get("value")
         print(f"probe {expression} = {json.dumps(value)}")
 
@@ -320,6 +330,8 @@ def main() -> int:
                 print(f"canvas, backing dimensions and safe bounds at DPR {dpr}: {actual}")
                 if actual != expected:
                     raise RuntimeError(f"expected {expected}, got {actual}")
+            elif kind == "reload":
+                send("Page.reload", {"ignoreCache": True}, session)
             elif kind == "shot":
                 shot(rest, session)
             elif kind == "key":
@@ -340,6 +352,9 @@ def main() -> int:
             chrome.wait(timeout=10)
         except subprocess.TimeoutExpired:
             chrome.kill()
+            chrome.wait()
+        os.close(to_child_w)
+        os.close(from_child_r)
 
     problems = 0
     for event in events:
@@ -361,7 +376,7 @@ def main() -> int:
             if entry["level"] == "error":
                 problems += 1
     print(f"page problems: {problems}")
-    return 0
+    return int(problems != 0)
 
 
 if __name__ == "__main__":
