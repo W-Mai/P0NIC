@@ -400,11 +400,33 @@ mod tests {
 
     #[test]
     fn steep_foreground_surfaces_keep_the_top_colour_and_real_openings() {
+        check_foreground_sheet(
+            [20, -16, -175],
+            Fixed::from_bits(202),
+            false,
+            &[0, 27, 45, 90, 149, 230],
+        );
+    }
+
+    #[test]
+    fn foreground_sides_hide_the_layer_behind_them_without_sealing_windows() {
+        // Upright, like a character's flank. Projecting only the horizontal
+        // slices shows stripes of the rear colour at this viewing angle.
+        check_foreground_sheet(
+            [0, -16, -90],
+            Fixed::from_ratio(3, 2),
+            true,
+            &[0, -16, 18, 30],
+        );
+    }
+
+    fn check_foreground_sheet(position: [i32; 3], scale: Fixed, vertical: bool, angles: &[i32]) {
         use mirui_sprite_stack::{SparseLevel, StackSample};
         // Two solid sheets with a square opening. A crack in the upper
         // sheet exposes red or the floor. Filling the bounds hides the hole.
         const COUNT: usize = 20 * 20 - 6 * 6;
-        static SAMPLES: [StackSample; COUNT * 2] = {
+        const fn sheets(vertical: bool) -> ([StackSample; COUNT * 2], [usize; 21]) {
+            let mut offsets = [0; 21];
             let mut samples = [StackSample {
                 x: 0,
                 y: 0,
@@ -414,22 +436,30 @@ mod tests {
             let mut n = 0;
             while n < 800 {
                 let x = (n % 20) as u8;
-                let y = (n / 20 % 20) as u8;
-                if x < 7 || x > 12 || y < 7 || y > 12 {
+                let (y, z) = if vertical {
+                    (n / 20 % 2, n / 40)
+                } else {
+                    (n / 20 % 20, n / 400)
+                };
+                let row = if vertical { z } else { y };
+                if x < 7 || x > 12 || row < 7 || row > 12 {
                     samples[i] = StackSample {
                         x,
-                        y,
-                        color: (n / 400) as u8,
+                        y: y as u8,
+                        color: if vertical { y } else { z } as u8,
                     };
                     i += 1;
                 }
+                offsets[z + 1] = i;
                 n += 1;
             }
-            samples
-        };
+            (samples, offsets)
+        }
+        const FLAT: ([StackSample; COUNT * 2], [usize; 21]) = sheets(false);
+        const WALL: ([StackSample; COUNT * 2], [usize; 21]) = sheets(true);
         const TOP: [u8; 4] = [81, 216, 255, 255];
         static LEVEL: [SparseLevel<'static>; 1] =
-            [SparseLevel::new(1, &[0, COUNT, COUNT * 2], &SAMPLES).unwrap()];
+            [SparseLevel::new(1, &[0, COUNT, COUNT * 2], &FLAT.0).unwrap()];
         static STACK: PreparedSpriteStack<'static> = PreparedSpriteStack::new(
             [20, 20, 2],
             [2560, 2560, 0],
@@ -438,20 +468,30 @@ mod tests {
             &LEVEL,
         )
         .unwrap();
+        static WALL_LEVEL: [SparseLevel<'static>; 1] =
+            [SparseLevel::new(1, &WALL.1, &WALL.0).unwrap()];
+        static UPRIGHT: PreparedSpriteStack<'static> = PreparedSpriteStack::new(
+            [20, 2, 20],
+            [2560, 0, 2560],
+            256,
+            &[[255, 0, 0, 255], TOP],
+            &WALL_LEVEL,
+        )
+        .unwrap();
         let mut frame = Frame::new(180, 389).unwrap();
         let mut work = Workspace::new(180, 389).unwrap();
         let mut cam = camera::camera([Fixed::ZERO; 3]);
         cam.pitch = Fixed::from_int(22);
-        cam.scale = Fixed::from_bits(202);
+        cam.scale = scale;
         cam.focal_distance = Some(Fixed::from_int(260));
         let p = camera::projection(cam, [180, 389]);
         work.with_canvas(&mut frame, |tile| {
             tile.color.set_bounds([0, 0, 145, 389]);
-            for yaw in [0, 27, 45, 90, 149, 230] {
+            for &yaw in angles {
                 let actor = Actor::new(
-                    &STACK,
+                    if vertical { &UPRIGHT } else { &STACK },
                     Pose {
-                        position: [20, -16, -175].map(Fixed::from_int),
+                        position: position.map(Fixed::from_int),
                         yaw: Fixed::from_int(yaw),
                         pitch: Fixed::ZERO,
                         roll: Fixed::ZERO,
@@ -465,11 +505,14 @@ mod tests {
                 }
                 assert!(super::super::perspective::draw(&actor, t, &p, tile));
                 // Probe halfway between neighbouring cells as well as
-                // their centres. Only the former show the perspective gaps.
+                // their centres on the front of the second sheet.
                 for x in -16..=16 {
                     for y in -16..=16 {
+                        let (row, height) = if vertical { (3, y) } else { (y, 3) };
                         let [u, d, v] = core::array::from_fn(|k| {
-                            t.origin[k] + (t.axes[0][k] * x - t.axes[1][k] * y) / 2 + t.axes[2][k]
+                            t.origin[k]
+                                + (t.axes[0][k] * x - t.axes[1][k] * row + t.axes[2][k] * height)
+                                    / 2
                         });
                         let [sx, sy, ..] = p.project_camera(u, v, d).unwrap();
                         let i = (sy.round().to_int() * 180 + sx.round().to_int()) as usize;

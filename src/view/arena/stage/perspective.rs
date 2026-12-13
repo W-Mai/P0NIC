@@ -93,11 +93,13 @@ pub(super) fn draw(
         core::array::from_fn::<_, 3, _>(|i| t.origin[i] + (-px * right[i] + py * forward[i]));
     let den = Fixed::ONE + p.apply_perspective(d);
     let near = den - p.apply_perspective(t.depth_radius);
-    // At the bottom of a tall view the change in scale alone can move
-    // adjacent cells more than a pixel apart. Switch before the gap
-    // reaches one pixel, leaving the near-plane clipper in charge at the eye.
+    // Low on screen, perspective magnification alone can pull adjacent
+    // centres apart by half a pixel per unit of depth. Resolve whole faces
+    // there. Keep the regular sampler for head-on views and near clipping.
+    let below = p.apply_perspective(-v);
     if near >= NEAR
-        && p.apply_perspective(-v) * reference >= den * Fixed::from_ratio(3, 4)
+        && below >= den * Fixed::from_ratio(1, 5)
+        && below * reference >= den * Fixed::HALF
         && steep::draw(actor, t, p, tile)
     {
         return true;
