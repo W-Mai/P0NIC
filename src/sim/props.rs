@@ -486,6 +486,8 @@ impl Sim {
         // Apply 300% High-Voltage Coffee Shock across every chained coffee puddle!
         if shock_n > 0 {
             let shock_dmg = (base_dmg * 3).max(Fixed::from_int(24)) * elem_mult;
+            // Overlapping puddles can damage a foe twice but it is one target.
+            let mut targets = [0u64; super::MAX_ENEMIES.div_ceil(64)];
             for &pi in &shock_queue[..shock_n] {
                 let p = self.world_props.patches[pi];
                 let reach = p.radius + Fixed::from_int(40);
@@ -498,6 +500,9 @@ impl Sim {
                     {
                         self.enemies[ei].chill =
                             self.enemies[ei].chill.max(Fixed::from_ratio(3, 5));
+                        if self.enemies[ei].hp > Fixed::ZERO {
+                            targets[ei / 64] |= 1 << (ei % 64);
+                        }
                         self.apply_direct_damage(ei, shock_dmg, true, None);
                     }
                 }
@@ -508,6 +513,10 @@ impl Sim {
                     y1: p.y,
                 });
             }
+            self.feats.scores.high(
+                super::RunStat::Chain,
+                targets.iter().map(|w| w.count_ones()).sum(),
+            );
         }
 
         // Apply Cryo Ice-Shatter Burst: 6 piercing ice crystal shards!
@@ -637,6 +646,7 @@ impl Sim {
     }
 
     fn trigger_shop_robbery(&mut self, x: Fixed, y: Fixed) {
+        self.feats.visit_shop();
         self.world_props.shop_robbed = true;
         // Turn every shop pedestal in the atrium FREE!
         for ped in &mut self.world_props.pedestals {
@@ -752,7 +762,8 @@ impl Sim {
             return false;
         }
         let prop = self.world_props.props[idx];
-        self.player.materials -= 20;
+        self.feats.visit_shop();
+        self.spend_materials(20);
         self.reroll_room_pedestals(prop.room_id);
         self.emit(SimEvent::ShopRerolled);
         true
@@ -841,7 +852,7 @@ impl Sim {
             // Blueprint PM dismantles 3D pedestals into Blueprint fragments + materials!
             let tier = offer_effective_tier(ped.kind);
             let frags = if tier >= 2 { 2 } else { 1 };
-            self.player.materials += 25;
+            self.gain_materials(25);
             self.gain_blueprint_frags(frags);
             true
         } else {
@@ -868,13 +879,15 @@ impl Sim {
             return false;
         }
         if ped.price > 0 {
+            self.feats.visit_shop();
+            self.feats.scores.add(super::RunStat::Purchases, 1);
             if with_debt {
                 let tier = offer_effective_tier(ped.kind);
                 let dc = debt_cost_for_tier(tier);
                 self.add_tech_debt(dc, true);
                 self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
             } else {
-                self.player.materials -= ped.price;
+                self.spend_materials(ped.price);
             }
         }
         self.world_props.pedestals[idx].active = false;
@@ -1017,6 +1030,7 @@ impl Sim {
                                 self.damage_from(ei, burn_dmg * mult, false, None, None);
                                 self.enemies[ei].burn = Fixed::from_int(2);
                                 self.enemies[ei].burn_dps = Fixed::from_int(6) * mult;
+                                self.feats.set_poisoned(ei, false);
                             }
                             SurfaceKind::Cryo => {
                                 self.enemies[ei].chill =

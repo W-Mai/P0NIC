@@ -775,6 +775,7 @@ impl Sim {
         self.tower = TowerState::generate(floor, lap, self.config.seed);
         self.world_props.clear();
         self.enemies.clear();
+        self.feats.poisoned.fill(0);
         self.projectiles.clear();
         self.hazards.clear();
         self.pickups.clear();
@@ -1198,6 +1199,7 @@ impl Sim {
             return false;
         }
         let lap = self.tower.lap;
+        self.feats.scores.mark(super::RunStat::Shortcut);
         self.enter_tower_floor(7, lap);
         true
     }
@@ -1311,6 +1313,7 @@ impl Sim {
             self.tower.workbench_opened = true;
             self.enter_shop();
         } else {
+            self.feats.visit_shop();
             self.phase = Phase::Shop;
         }
         true
@@ -1496,7 +1499,7 @@ impl Sim {
         if self.player.materials < cost {
             return false;
         }
-        self.player.materials -= cost;
+        self.spend_materials(cost);
         self.unlock_vault_doors();
         true
     }
@@ -1689,6 +1692,7 @@ impl Sim {
                 let half_h = Fixed::from_int((i32::from(room.h) * TOWER_TILE / 2 - inset).max(20));
                 if (self.player.x - cx).abs() <= half_w && (self.player.y - cy).abs() <= half_h {
                     self.tower.rooms[ri].entered = true;
+                    self.feats.wave = Default::default();
                     self.tower.active_combat_room = Some(ri as u8);
                     self.tower.set_room_doors_locked(ri, true);
                     // Tower dual-mode per-room reset for wave-triggered meme relics.
@@ -1706,7 +1710,7 @@ impl Sim {
                 (self.tower.vault_lockdown_timer - dt).max(Fixed::ZERO);
             if self.tower.vault_lockdown_timer <= Fixed::ZERO {
                 self.add_shield(Fixed::from_int(16));
-                self.player.materials += 25;
+                self.gain_materials(25);
             }
         }
 
@@ -1742,11 +1746,12 @@ impl Sim {
                 if self.tower.rooms[ri].combat_waves_left > 0 {
                     self.spawn_tower_room_wave(ri);
                 } else {
+                    self.finish_encounter();
                     self.tower.rooms[ri].cleared = true;
                     self.tower.active_combat_room = None;
                     self.tower.set_room_doors_locked(ri, false);
                     self.gain_active_charge(1);
-                    self.player.materials += 18 + i32::from(self.tower.floor) * 6;
+                    self.gain_materials(18 + i32::from(self.tower.floor) * 6);
                     self.settle_wave_economy(true);
                     self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
@@ -1773,7 +1778,7 @@ impl Sim {
                                 false,
                                 false,
                             );
-                            self.player.materials += 30;
+                            self.gain_materials(30);
                             self.emit(SimEvent::Explosion {
                                 x: rcx,
                                 y: rcy,
@@ -1978,6 +1983,9 @@ impl Sim {
         self.spawn_prop(PropKind::ElevatorPortal, ex, ey, 6);
         // On 4F Boss clear: open Hidden Endgame Glitch Rift to 5F Nasdaq / 404 Void / B2 Prod DB!
         if self.tower.floor == 4 {
+            if self.debt_history_complete() && self.peak_debt() < 30 {
+                self.feats.scores.mark(super::RunStat::CleanTower);
+            }
             let can_nasdaq = self.debt.collectors_defeated >= 1
                 || self.config.danger >= 3
                 || self.player.materials >= 150;

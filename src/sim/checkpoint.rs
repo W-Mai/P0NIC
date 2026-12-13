@@ -2,6 +2,7 @@
 //! codec. Integers are little-endian, IDs are checked, indices have the same
 //! width on desktop and wasm, and every allocation has a domain-specific cap.
 //! Bump VERSION for incompatible field, tag, array length or content ID changes.
+use super::feats::{RunFeats, Scores, WaveTrack};
 use super::route_fork::{BountyPrize, RouteProgress};
 use super::*;
 use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, MiddlewareId};
@@ -9,7 +10,8 @@ use crate::data::{ActiveArtifactId, EnemyId, HotfixMacroId, MiddlewareId};
 const MAGIC: &[u8; 4] = b"P0NR";
 // v4 adds InterestChain, AuditStamp and the collector-exclusive item ID.
 // Their wire tags were appended, so old checkpoints keep the same layout.
-const VERSION: u16 = 4;
+// v5 appends achievement counters and the run's peak debt.
+const VERSION: u16 = 5;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -822,6 +824,40 @@ record!(WorldPropsState {
     shop_robbed,
 });
 
+record!(WaveTrack {
+    incomplete,
+    hit,
+    dealt_damage,
+    noncrit,
+    picked_up,
+    kills,
+    dodges,
+    crits,
+    healed,
+});
+record!(Scores { values });
+record!(RunFeats {
+    scores,
+    wave,
+    incomplete,
+    peak_debt,
+    hitless,
+    dodge_streak,
+    crit_streak,
+    walked,
+    still,
+    venom,
+    poisoned,
+    saw_boss,
+    defeated_boss_waves,
+    shopped,
+    rooms_since_shop,
+    upgraded,
+    changed_weapon,
+    recent_stock,
+    stock_count,
+});
+
 record!(Sim {
     config, rng, time, phase, wave, wave_time, wave_len, player, stats, weapons, items,
     enemies, projectiles, pickups, hazards, choices, offers, pending_levelups, reroll_count,
@@ -845,6 +881,7 @@ record!(Sim {
     cinematic: false,
     // v2 optional extension, decoded after the v1 record.
     daily_started_on: None,
+    feats: RunFeats::default(),
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -866,6 +903,7 @@ impl Sim {
         self.put(out);
         self.daily_started_on.put(out);
         self.route_fork.progress.put(out);
+        self.feats.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -904,6 +942,13 @@ impl Sim {
                     }
                 }
             }
+        }
+        if version >= 5 {
+            sim.feats = RunFeats::get(&mut payload)?;
+        } else {
+            sim.feats.incomplete = true;
+            sim.feats.wave.incomplete = sim.phase == Phase::Arena;
+            sim.feats.peak_debt = sim.peak_debt();
         }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
@@ -960,6 +1005,15 @@ impl Sim {
             && self.route_fork.progress.pantry_tier <= 4
             && self.route_fork.progress.debt_paid <= 25
             && self.debt.pct <= 100
+            && self.feats.peak_debt <= 100
+            && self.feats.stock_count <= 10
+            && self.feats.recent_stock < (1 << self.feats.stock_count)
+            && self.feats.walked >= Fixed64::ZERO
+            && self.feats.walked <= Fixed64::from_int(i64::from(i32::MAX))
+            && self.feats.still >= Fixed::ZERO
+            && self.feats.still <= self.time
+            && self.feats.wave.healed >= Fixed::ZERO
+            && self.feats.venom >= Fixed::ZERO
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
             && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
             && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
@@ -1152,7 +1206,10 @@ mod tests {
         classic.daily_started_on.put(&mut old);
         classic.route_fork.progress.put(&mut old);
         checksum(&old).put(&mut old);
-        assert_eq!(bytes(&Sim::load_checkpoint(&old).unwrap()), bytes(&classic));
+        let mut migrated = Sim::load_checkpoint(&old).unwrap();
+        assert!(migrated.feats.incomplete && migrated.feats.wave.incomplete);
+        migrated.feats = classic.feats;
+        assert_eq!(bytes(&migrated), bytes(&classic));
 
         let mut continued = v2(&classic);
         assert_eq!(continued.route_fork.progress.kills(), 1);
@@ -1165,6 +1222,57 @@ mod tests {
     }
 
     #[test]
+    fn v4_partial_runs_keep_evidence_without_inventing_perfect_history() {
+        let mut original = run(RunMode::Tower);
+        original.enter_tower_floor(4, 0);
+        original.debt.collectors_defeated = 1;
+        original.debt.pct = 8;
+        original.meta.record_item(ItemId::Disclaimer, 4);
+        assert_eq!(original.meta.encode()[0], 8);
+        let encode_v4 = |s: &Sim| {
+            let mut old = Vec::from(*MAGIC);
+            4_u16.put(&mut old);
+            s.put(&mut old);
+            s.daily_started_on.put(&mut old);
+            s.route_fork.progress.put(&mut old);
+            checksum(&old).put(&mut old);
+            Sim::load_checkpoint(&old).unwrap()
+        };
+        let loaded = encode_v4(&original);
+        assert!(!loaded.debt_history_complete());
+        assert_eq!(loaded.peak_debt(), 100);
+        assert_eq!(loaded.meta, original.meta);
+        original.debt.collectors_defeated = 0;
+        let mut sim = resume(&encode_v4(&original));
+        assert_eq!((sim.peak_debt(), sim.debt.pct), (8, 8));
+        let ri = sim
+            .tower
+            .rooms
+            .iter()
+            .position(|r| r.kind == RoomKind::BossHall)
+            .unwrap();
+        sim.tower.active_combat_room = Some(ri as u8);
+        sim.tower.rooms[ri].combat_waves_left = 0;
+        sim.update_tower(FIXED_DT);
+        assert!(sim.take_tower_elevator(false));
+        assert_ne!(sim.evaluate_ending(), EndingId::ZenSlacker);
+        sim.settle_meta();
+        for id in [65, 90, 107, 108, 116, 119, 120] {
+            assert!(!sim.meta.ach_done(id), "{id}");
+        }
+        let mut classic = encode_v4(&run(RunMode::Classic));
+        classic.finish_encounter();
+        assert_eq!(classic.feats.hitless, 0);
+        classic.finish_encounter();
+        assert_eq!(classic.feats.hitless, 1);
+        classic.feats.peak_debt = 101;
+        assert!(!classic.save_checkpoint(&mut Vec::new()));
+        classic.feats.peak_debt = 0;
+        classic.feats.stock_count = 11;
+        assert!(!classic.save_checkpoint(&mut Vec::new()));
+    }
+
+    #[test]
     fn old_runs_remain_loadable_and_daily_scores_stay_on_the_attempt_day() {
         let mut old = Vec::new();
         old.extend_from_slice(MAGIC);
@@ -1172,7 +1280,10 @@ mod tests {
         let classic = run(RunMode::Classic);
         classic.put(&mut old);
         checksum(&old).put(&mut old);
-        assert_eq!(bytes(&Sim::load_checkpoint(&old).unwrap()), bytes(&classic));
+        let mut migrated = Sim::load_checkpoint(&old).unwrap();
+        assert!(migrated.feats.incomplete && migrated.feats.wave.incomplete);
+        migrated.feats = classic.feats;
+        assert_eq!(bytes(&migrated), bytes(&classic));
 
         let day = 20_261_213;
         let daily = Sim::new_daily(day);

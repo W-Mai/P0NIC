@@ -361,6 +361,26 @@ impl Sim {
         }
     }
 
+    /// Use the actual marginal payout, including rounding in half-pay rooms.
+    pub(super) fn with_interest(&mut self, base: i32, half: bool) -> i32 {
+        let payout = |gross: i32| {
+            if half && gross > 0 {
+                (gross + 1) / 2
+            } else {
+                gross.max(0)
+            }
+        };
+        if !self.has_effect(ItemEffect::Interest) {
+            return payout(base);
+        }
+        let income = payout(base + (self.player.materials / 10).min(20));
+        self.feats.scores.add(
+            super::RunStat::Interest,
+            (income - payout(base)).max(0) as u32,
+        );
+        income
+    }
+
     /// Dual-mode Tower settlement for wave-triggered economy items (`Interest`,
     /// `HarvestBonus`, `Overtime`, `CyberRecon`, plus `Stat::Harvest`):
     /// `half = true` pays 50% on clearing a combat room; `half = false` pays 100% on floor elevator!
@@ -369,17 +389,13 @@ impl Sim {
         if self.has_effect(ItemEffect::HarvestBonus) {
             income += 5 + self.wave as i32;
         }
-        if self.has_effect(ItemEffect::Interest) {
-            income += (self.player.materials / 10).min(20);
-        }
+
         if self.has_effect(ItemEffect::Overtime) {
             income += 3 + self.wave as i32;
         }
-        if half && income > 0 {
-            income = (income + 1) / 2;
-        }
+        let income = self.with_interest(income, half);
         if income > 0 {
-            self.player.materials += income;
+            self.gain_materials(income);
         }
         if self.has_effect(ItemEffect::CyberRecon) {
             let base_div = if self.debt.pct == 0 { 5 } else { 10 };
@@ -453,6 +469,7 @@ impl Sim {
                         // Armor-break: ignore armor entirely.
                         let uid = self.enemies[i].uid;
                         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
+                        self.feats.landed(bonus, self.enemies[i].hp, None);
                         self.enemies[i].hp -= bonus;
                         self.enemies[i].hit_flash = Fixed::from_ratio(3, 20);
                         self.damage_dealt += bonus;

@@ -23,7 +23,7 @@ pub use enemy::{EnemyBehavior, EnemyDef, EnemyId};
 pub use item::{EffectSpec, ItemDef, ItemEffect, ItemId, RETIRED_ITEMS};
 pub use look::{Accessory, CharacterLook, EnemyLook, Hat, Palette, WeaponLook};
 pub use meta::{
-    ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef, UnlockRule, char_unlock,
+    ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, AchievementDef, RunStat, UnlockRule, char_unlock,
     item_unlock, weapon_unlock,
 };
 pub use middleware::{

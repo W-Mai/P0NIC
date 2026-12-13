@@ -92,6 +92,21 @@ impl Sim {
                 }
             }
         }
+        self.feats.upgraded = true;
+        self.finish_upgrade();
+        true
+    }
+
+    /// Decline just this roll. Pending levels still receive their own choices.
+    pub fn skip_upgrade(&mut self) -> bool {
+        if self.phase != Phase::LevelUp || self.pending_levelups == 0 {
+            return false;
+        }
+        self.finish_upgrade();
+        true
+    }
+
+    fn finish_upgrade(&mut self) {
         self.pending_levelups = self.pending_levelups.saturating_sub(1);
         if self.pending_levelups > 0 {
             self.gen_choices();
@@ -100,6 +115,5 @@ impl Sim {
         } else {
             self.enter_shop();
         }
-        true
     }
 }

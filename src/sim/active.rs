@@ -493,6 +493,9 @@ impl Sim {
                     y: py,
                     timer: Fixed::from_int(5),
                 };
+                self.feats
+                    .scores
+                    .high(super::RunStat::CritRate, self.crit_percent());
                 self.player.invuln = self.player.invuln.max(Fixed::from_ratio(6, 5));
             }
             ActiveArtifactId::RollbackShield => {
@@ -567,7 +570,7 @@ impl Sim {
                         }
                     }
                 }
-                self.player.materials += 20;
+                self.gain_materials(20);
                 if !self.tower.active && self.pickups.len() < MAX_PICKUPS {
                     self.pickups.push(Pickup {
                         x: (px + Fixed::from_int(28))
@@ -593,7 +596,7 @@ impl Sim {
                         pi += 1;
                     }
                 }
-                self.player.materials += cleared * 2;
+                self.gain_materials(cleared * 2);
                 self.add_shield(Fixed::from_int(cleared.max(6)));
                 self.emit(SimEvent::Explosion {
                     x: px,
@@ -684,6 +687,7 @@ impl Sim {
     /// Revert restores a balance, so it must not apply purchase discounts.
     fn set_tech_debt(&mut self, pct: u8) {
         let pct = pct.min(100);
+        self.feats.peak_debt = self.peak_debt().max(pct);
         let delta = i16::from(pct) - i16::from(self.debt.pct);
         let live = self.live_collector();
         self.debt.collector_active = pct == 100 || live;

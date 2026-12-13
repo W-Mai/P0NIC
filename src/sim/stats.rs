@@ -19,7 +19,8 @@ impl Stats {
 }
 
 /// Base critical chance before the CritChance stat.
-pub const BASE_CRIT: Fixed = Fixed::from_ratio(1, 20);
+pub const BASE_CRIT_PERCENT: i32 = 5;
+pub const BASE_CRIT: Fixed = Fixed::from_ratio(BASE_CRIT_PERCENT, 100);
 /// Hard cap on dodge chance.
 pub const DODGE_CAP: Fixed = Fixed::from_ratio(3, 5);
 /// Player base movement speed (world units / second).

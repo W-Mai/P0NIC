@@ -179,9 +179,15 @@ impl Sim {
     pub(crate) fn update_enemies(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
         let count = self.enemies.len();
+        let (mut alive, mut burning, mut chilled) = (0, 0, 0);
         for i in 0..count {
             if !self.enemies[i].alive {
                 continue;
+            }
+            if self.enemies[i].hp > Fixed::ZERO {
+                alive += 1;
+                burning += u32::from(self.enemies[i].burn > Fixed::ZERO);
+                chilled += u32::from(self.enemies[i].chill > Fixed::ZERO);
             }
             let is_boss =
                 self.enemies[i].kind.def().boss || self.enemies[i].boss_role != BossRole::Standard;
@@ -210,7 +216,15 @@ impl Sim {
             self.enemies[i].anim += dt * anim_rate;
             if self.enemies[i].burn > Fixed::ZERO {
                 let burn_dps = self.enemies[i].burn_dps;
-                self.enemies[i].hp -= burn_dps * dt;
+                let tick = burn_dps * dt;
+                let hp = self.enemies[i].hp;
+                if tick > Fixed::ZERO && hp > Fixed::ZERO {
+                    self.feats.wave.dealt_damage = true;
+                    if self.feats.poisoned(i) {
+                        self.feats.venom += (super::feats::VENOM_DPS * dt).min(tick).min(hp);
+                    }
+                }
+                self.enemies[i].hp -= tick;
                 self.enemies[i].burn -= dt;
             }
             if self.enemies[i].chill > Fixed::ZERO {
@@ -722,6 +736,9 @@ impl Sim {
                 self.hurt_player(dmg, ex, ey);
             }
         }
+        self.feats.scores.high(super::RunStat::Crowd, alive);
+        self.feats.scores.high(super::RunStat::Burning, burning);
+        self.feats.scores.high(super::RunStat::Chilled, chilled);
     }
 
     /// Shared windup/dash/recover cycle for chargers and the Butcher boss.
@@ -812,6 +829,7 @@ impl Sim {
                     (def.boss || role != BossRole::Standard) && role != BossRole::Phantom;
                 self.enemies[i].alive = false;
                 self.kills += 1;
+                self.track_kill(kind, is_boss_entity);
                 self.record_route_kill(uid);
                 self.emit(SimEvent::EnemyKilled {
                     uid,
@@ -843,7 +861,7 @@ impl Sim {
                 }
                 // Tech Debt >= 30%: Legacy Bug Mutant elites carry double bounty & Blue Shield!
                 if elite && !def.boss && self.debt.pct >= 30 {
-                    self.player.materials += 6;
+                    self.gain_materials(6);
                     self.add_shield(Fixed::from_int(4));
                 }
                 self.meme_on_kill(x, y);
@@ -857,7 +875,7 @@ impl Sim {
                 if (elite || def.boss)
                     && self.tainted_kind() == Some(super::tainted::TaintedKind::LeverageBroker)
                 {
-                    self.player.materials += if def.boss { 60 } else { 20 };
+                    self.gain_materials(if def.boss { 60 } else { 20 });
                     self.reduce_tech_debt(10);
                 }
                 if self.tainted_kind() == Some(super::tainted::TaintedKind::GcReaper)
@@ -865,7 +883,7 @@ impl Sim {
                     && self.kills.is_multiple_of(8)
                 {
                     self.spawn_black_hole(x, y, Fixed::from_int(32));
-                    self.player.materials += 10;
+                    self.gain_materials(10);
                 }
                 if (elite || def.boss) && self.active.macro_slot.is_none() {
                     let pick = self.rng.below(crate::data::HotfixMacroId::COUNT as u32) as usize;
@@ -876,7 +894,7 @@ impl Sim {
                 let kslot = usize::from(self.last_hit_slot).min(super::MAX_WEAPONS - 1);
                 let kspec = self.compiled_ring[kslot];
                 if kspec.flags.contains(super::synergy::AstFlags::BOUNTY_KILL) {
-                    self.player.materials += 2;
+                    self.gain_materials(2);
                     self.add_shield(Fixed::from_int(2));
                 }
                 if kspec
@@ -909,6 +927,8 @@ impl Sim {
                 let last = self.enemies.len() - 1;
                 self.spell_cd[i] = self.spell_cd[last];
                 self.spell_cd[last] = Fixed::ZERO;
+                self.feats.set_poisoned(i, self.feats.poisoned(last));
+                self.feats.set_poisoned(last, false);
                 self.enemies.swap_remove(i);
             } else {
                 i += 1;

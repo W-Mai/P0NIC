@@ -324,7 +324,7 @@ impl Sim {
             return BountyPrize::Macro;
         }
         // Never silently overwrite the player's equipped hotfix.
-        self.player.materials += 40;
+        self.gain_materials(40);
         BountyPrize::Credits
     }
 
@@ -412,7 +412,7 @@ impl Sim {
     }
 
     pub(crate) fn earn_wave_income(&mut self, amount: i32) {
-        self.player.materials += amount;
+        self.gain_materials(amount);
         if self.route_fork.progress.enabled
             && self.route_fork.active == RouteForkKind::StandardSprint
         {
@@ -437,10 +437,10 @@ impl Sim {
         }
         match self.route_fork.active {
             RouteForkKind::StandardSprint => {
-                self.player.materials += self.route_fork.progress.sprint_bonus();
+                self.gain_materials(self.route_fork.progress.sprint_bonus());
             }
             RouteForkKind::CapitalGamble => {
-                self.player.materials += 100;
+                self.gain_materials(100);
                 self.route_fork.progress.debt_paid = self.reduce_tech_debt(25);
                 self.route_fork.shop_discount_pct = 30;
             }

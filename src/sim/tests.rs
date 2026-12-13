@@ -7,6 +7,7 @@ use crate::data::{CharacterId, EnemyId, ItemId, Stat, WeaponId, WeaponKind};
 use stats::armor_multiplier;
 
 mod audit;
+mod feats;
 
 fn cfg(weapon: WeaponId) -> RunConfig {
     RunConfig {

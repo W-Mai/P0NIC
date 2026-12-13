@@ -82,6 +82,7 @@ impl Sim {
                 let (cx, cy) = (self.pickups[i].x, self.pickups[i].y);
                 match kind {
                     PickupKind::Material => {
+                        self.feats.wave.picked_up = true;
                         self.collect_material(value);
                         self.emit(SimEvent::Pickup {
                             kind,

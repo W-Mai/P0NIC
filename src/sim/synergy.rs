@@ -317,6 +317,9 @@ impl Sim {
                 }
                 self.middlewares[slot] = None;
                 tier += 1;
+                if tier == 4 {
+                    self.feats.scores.mark(super::RunStat::Merged);
+                }
                 continue;
             }
             let Some(free) = self.first_free_ring_slot() else {
@@ -342,7 +345,7 @@ impl Sim {
             return false;
         };
         let value = m.id.def().price[(m.tier.saturating_sub(1) as usize).min(3)] / 2;
-        self.player.materials += value;
+        self.gain_materials(value);
         self.compile_ring();
         self.emit(SimEvent::ShopSold);
         true

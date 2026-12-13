@@ -12,6 +12,7 @@ pub mod bot;
 pub(crate) mod checkpoint;
 pub mod enemies;
 pub mod events;
+mod feats;
 pub mod pickups;
 pub mod player;
 pub mod projectiles;
@@ -77,6 +78,7 @@ pub use tower::{
 pub use upgrades::{UpgradeChoice, UpgradeKind};
 pub use weapons::WeaponInst;
 
+use crate::data::RunStat;
 use crate::data::{CharacterId, EffectSpec, ItemEffect, ItemId, STAT_COUNT, Stat, WAVES, WeaponId};
 use stats::{
     BASE_CRIT, BASE_PICKUP, BASE_SPEED, DODGE_CAP, HURT_INVULN, PLAYER_RADIUS, armor_multiplier,
@@ -132,7 +134,7 @@ pub enum EndingId {
     DropDbEscape = 0,
     /// True Victory: cleared Wave 20 on Danger >= 3.
     HostileTakeover = 1,
-    /// Special Victory: cleared Wave 20 with Slacking/LieFlat/MentalResign, or >=90% HP & 0 revives.
+    /// Finish 4F below 30% peak debt, or meet the Classic slacker conditions.
     ZenSlacker = 2,
     /// Standard Victory: survived Wave 20 or Tower 4F.
     OvertimeLegend = 3,
@@ -319,6 +321,7 @@ pub struct Sim {
     pub daily_run: bool,
     /// UTC day of the challenge, retained across midnight and restarts.
     pub(crate) daily_started_on: Option<u32>,
+    feats: feats::RunFeats,
 }
 
 impl Sim {
@@ -460,6 +463,7 @@ impl Sim {
             blueprint_frags: 0,
             daily_run: false,
             daily_started_on: None,
+            feats: feats::RunFeats::default(),
         };
         sim.recompute_stats();
         sim.player.hp = sim.player.max_hp;
@@ -579,8 +583,8 @@ impl Sim {
             // Only a prefix ending at the most recent contact needs storage.
             self.contacts.resize(self.events.len(), None);
             self.contacts.push(Some(contact));
-            self.emit(event);
         }
+        self.emit(event);
     }
 
     pub fn stat(&self, stat: Stat) -> i32 {
@@ -609,15 +613,23 @@ impl Sim {
             {
                 return EndingId::InfiniteLap;
             }
+            if self.tower.active
+                && self.tower.floor == 4
+                && self.debt_history_complete()
+                && self.peak_debt() < 30
+            {
+                return EndingId::ZenSlacker;
+            }
             if self.config.danger >= 3 {
                 return EndingId::HostileTakeover;
             }
             let high_hp = self.player.max_hp > Fixed::ZERO
                 && self.player.hp * Fixed::from_int(10) >= self.player.max_hp * Fixed::from_int(9);
-            if has_item(ItemId::Slacking)
-                || has_item(ItemId::LieFlat)
-                || has_item(ItemId::MentalResign)
-                || (high_hp && self.revives_used == 0)
+            if !self.tower.active
+                && (has_item(ItemId::Slacking)
+                    || has_item(ItemId::LieFlat)
+                    || has_item(ItemId::MentalResign)
+                    || (high_hp && self.revives_used == 0))
             {
                 return EndingId::ZenSlacker;
             }
@@ -655,6 +667,7 @@ impl Sim {
     // ---- shared helpers -------------------------------------------------
 
     pub(crate) fn emit(&mut self, e: SimEvent) {
+        self.feats.observe(&e);
         if self.events.len() < MAX_EVENTS {
             self.events.push(e);
         }
@@ -759,6 +772,12 @@ impl Sim {
             pickup = pickup * Fixed::from_ratio(9, 5);
         }
         self.player.pickup_range = pickup;
+        self.feats
+            .scores
+            .high(RunStat::Armor, self.stat(Stat::Armor).max(0) as u32);
+        self.feats
+            .scores
+            .high(RunStat::CritRate, self.crit_percent());
         self.compile_ring();
     }
 
@@ -793,6 +812,8 @@ impl Sim {
     }
 
     fn push_weapon(&mut self, id: WeaponId, tier: u8) {
+        // A same-slot auto-merge of the starter is still a single weapon.
+        self.feats.changed_weapon |= !self.weapons.is_empty() || id != self.config.weapon;
         let slot = self
             .first_free_ring_slot()
             .unwrap_or(self.weapons.len().min(MAX_WEAPONS - 1));
@@ -822,12 +843,15 @@ impl Sim {
             {
                 self.items.swap_remove(min_i);
             } else {
-                self.player.materials += 15;
+                self.gain_materials(15);
                 return false;
             }
         }
         self.items.push(ItemInst { def, tier });
         self.meta.record_item(def, tier);
+        if tier == 4 {
+            self.feats.scores.add(RunStat::Legendary, 1);
+        }
         if def.def().effects.contains(&ItemEffect::Revive) {
             self.player.revives = self.player.revives.saturating_add(1);
         }
@@ -851,6 +875,13 @@ impl Sim {
         let before = self.player.hp;
         let next = before + amount;
         self.player.hp = next.min(self.player.max_hp);
+        if !self.tower.active || self.tower.active_combat_room.is_some() {
+            self.feats.wave.healed += (self.player.hp - before).max(Fixed::ZERO);
+            self.feats.scores.high(
+                RunStat::Healing,
+                self.feats.wave.healed.trunc_to_int() as u32,
+            );
+        }
         // BloodBanker (Tainted Healer): 100% of overheal beyond max HP converts to Blue Shield!
         if self.tainted_kind() == Some(TaintedKind::BloodBanker) && next > self.player.max_hp {
             self.add_shield(next - self.player.max_hp);
@@ -918,6 +949,7 @@ impl Sim {
             dodge = (dodge + Fixed::from_ratio(15, 100)).min(DODGE_CAP);
         }
         if dodge > Fixed::ZERO && self.rng.chance(dodge) {
+            self.feats.dodged();
             self.emit(SimEvent::PlayerDodged {
                 x: self.player.x,
                 y: self.player.y,
@@ -1075,6 +1107,14 @@ impl Sim {
         self.player.y = (self.player.y + self.player.vy * dt)
             .clamp(self.player.radius, bh - self.player.radius);
         self.clamp_player_to_tower(old_x, old_y);
+        if !self.cinematic {
+            if self.player.x == old_x && self.player.y == old_y {
+                self.feats.still += dt;
+            } else {
+                self.feats.walked +=
+                    Fixed64::from_fixed(dist(old_x, old_y, self.player.x, self.player.y));
+            }
+        }
         if dashing && self.boss_arena.locked_ring_slot.is_some() {
             self.dash_into_bill_drone();
         }
@@ -1109,6 +1149,7 @@ impl Sim {
         weapon: Option<WeaponId>,
     ) {
         let r = radius * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Explosion)) / 100);
+        self.feats.scores.add(RunStat::Explosions, 1);
         self.emit(SimEvent::Explosion { x, y, radius: r });
         // Natural bomb-free physics: explosions shatter cryo ice into 6 shards,
         // breach nearby props/cracked walls/vault gates, and ignite oil!
@@ -1177,6 +1218,7 @@ impl Sim {
         if dmg <= Fixed::ZERO {
             return;
         }
+        self.feats.landed(dmg, self.enemies[idx].hp, None);
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);
         self.damage_dealt += dmg;
@@ -1198,6 +1240,7 @@ impl Sim {
     // ---- wave flow ------------------------------------------------------
 
     fn end_wave(&mut self) {
+        self.finish_encounter();
         self.meme_on_wave_end();
         if self.wave_damage_taken == Fixed::ZERO {
             self.meta.no_dmg_waves = self.meta.no_dmg_waves.saturating_add(1);
@@ -1215,6 +1258,7 @@ impl Sim {
         self.pointer_arc_n = 0;
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
         self.enemies.clear();
+        self.feats.poisoned.fill(0);
         self.reset_boss_arena();
         self.boss_uid = None;
         let mut i = 0;
@@ -1242,13 +1286,12 @@ impl Sim {
         if self.has_effect(ItemEffect::HarvestBonus) {
             income += 5 + self.wave as i32;
         }
-        if self.has_effect(ItemEffect::Interest) {
-            income += (self.player.materials / 10).min(20);
-        }
+
         // 加班: overtime pays out extra materials.
         if self.has_effect(ItemEffect::Overtime) {
             income += 3 + self.wave as i32;
         }
+        let income = self.with_interest(income, false);
         if income > 0 {
             self.earn_wave_income(income);
         }
@@ -1265,6 +1308,7 @@ impl Sim {
     }
 
     pub(crate) fn enter_shop(&mut self) {
+        self.feats.visit_shop();
         self.phase = Phase::Shop;
         self.reroll_count = 0;
         self.gen_offers();

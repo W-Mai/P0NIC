@@ -3,7 +3,7 @@
 //! No dynamic allocation: every table is a fixed array sized by the data IDs.
 
 use crate::data::{
-    ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, CharacterId, EnemyId, ItemId, UnlockRule,
+    ACH_COUNT, ACHIEVEMENTS, AchCond, AchReward, CharacterId, EnemyId, ItemId, RunStat, UnlockRule,
     WeaponId, char_unlock, item_unlock, weapon_unlock,
 };
 use crate::sim::{Phase, Rng, Sim, SimEvent};
@@ -126,6 +126,9 @@ pub struct MetaState {
     pub graze: u32,
     pub total_damage: u32,
     pub total_taken: u32,
+    /// v9 keeps individual records. Never pool partial streaks across runs.
+    pub run_best: [u32; RunStat::COUNT],
+    pub materials_earned: u32,
     pub item_count: [u16; ItemId::COUNT],
     pub item_max_level: [u8; ItemId::COUNT],
     pub item_last_run: [u32; ItemId::COUNT],
@@ -178,6 +181,8 @@ impl Default for MetaState {
             graze: 0,
             total_damage: 0,
             total_taken: 0,
+            run_best: [0; RunStat::COUNT],
+            materials_earned: 0,
             item_count: [0; ItemId::COUNT],
             item_max_level: [0; ItemId::COUNT],
             item_last_run: [0; ItemId::COUNT],
@@ -420,7 +425,11 @@ impl MetaState {
     pub fn ach_progress(&self, a: u16) -> (u32, u32) {
         let cond = ACHIEVEMENTS[a as usize].cond;
         let cur = match cond {
-            AchCond::Kills(_) => self.enemy_kills.iter().sum::<u32>(),
+            AchCond::Kills(_) => self
+                .enemy_kills
+                .iter()
+                .copied()
+                .fold(0u32, u32::saturating_add),
             AchCond::Wave(_) => self.best_wave,
             AchCond::Time(_) => (self.playtime_ms / 1000) as u32,
             AchCond::Boss(_) => self.boss_kills,
@@ -433,7 +442,9 @@ impl MetaState {
             AchCond::Damage(_) => self.total_damage,
             AchCond::Taken(_) => self.total_taken,
             AchCond::Graze(_) => self.graze,
-            AchCond::Combo(..) => 0,
+            AchCond::Combo(..) | AchCond::WinWith(_) => 0,
+            AchCond::Materials(_) => self.materials_earned,
+            AchCond::Run(stat, _) => self.run_best[stat as usize],
         };
         let target = match cond {
             AchCond::Kills(t)
@@ -449,9 +460,18 @@ impl MetaState {
             | AchCond::Taken(t)
             | AchCond::Graze(t) => t,
             AchCond::ItemLevel(t) => t as u32,
-            AchCond::Combo(..) => 1,
+            AchCond::Combo(..) | AchCond::WinWith(_) => 1,
+            AchCond::Materials(t) | AchCond::Run(_, t) => t,
         };
-        (cur, target)
+        // Older profiles can have an unlock without its underlying score.
+        (
+            if self.ach_done(a) {
+                cur.max(target)
+            } else {
+                cur
+            },
+            target,
+        )
     }
 
     // ---- unlocks + discovery weighting ----
@@ -588,18 +608,35 @@ impl MetaState {
 
     /// Settle achievements; returns a bitmap of newly achieved ids.
     pub fn settle_achievements(&mut self, ctx: &RunCtx<'_>) -> [u64; ACH_WORDS] {
+        self.settle_loadout(ctx, ctx.items.len(), |id| {
+            ctx.items.iter().any(|&(i, _)| i == id)
+        })
+    }
+
+    fn settle_loadout(
+        &mut self,
+        ctx: &RunCtx<'_>,
+        item_count: usize,
+        owns: impl Fn(ItemId) -> bool,
+    ) -> [u64; ACH_WORDS] {
         let mut newly = [0u64; ACH_WORDS];
         for (a, def) in ACHIEVEMENTS.iter().enumerate() {
             if self.ach_done(a as u16) {
                 continue;
             }
             let met = match def.cond {
-                AchCond::Kills(t) => self.enemy_kills.iter().sum::<u32>() >= t,
+                AchCond::Kills(t) => {
+                    self.enemy_kills
+                        .iter()
+                        .copied()
+                        .fold(0u32, u32::saturating_add)
+                        >= t
+                }
                 AchCond::Wave(t) => ctx.wave >= t,
                 AchCond::Time(t) => (self.playtime_ms / 1000) as u32 >= t,
                 AchCond::Boss(t) => self.boss_kills >= t,
                 AchCond::NoDmgWave(t) => self.no_dmg_waves >= t,
-                AchCond::Items(t) => ctx.items.len() as u32 >= t,
+                AchCond::Items(t) => item_count as u32 >= t,
                 AchCond::ItemLevel(t) => ctx.max_item_level >= t,
                 AchCond::Discover(t) => self.discovered_items() >= t,
                 AchCond::Runs(t) => self.runs >= t,
@@ -607,9 +644,10 @@ impl MetaState {
                 AchCond::Damage(t) => self.total_damage >= t,
                 AchCond::Taken(t) => self.total_taken >= t,
                 AchCond::Graze(t) => self.graze >= t,
-                AchCond::Combo(x, y) => {
-                    ctx.items.iter().any(|&(i, _)| i == x) && ctx.items.iter().any(|&(i, _)| i == y)
-                }
+                AchCond::Combo(x, y) => owns(x) && owns(y),
+                AchCond::WinWith(i) => ctx.victory && owns(i),
+                AchCond::Materials(t) => self.materials_earned >= t,
+                AchCond::Run(stat, t) => self.run_best[stat as usize] >= t,
             };
             if met {
                 set_bit(&mut self.ach, a);
@@ -651,7 +689,14 @@ impl MetaState {
         let extra = self.item_count[LEGACY_ITEMS] != 0
             || self.item_max_level[LEGACY_ITEMS] != 0
             || self.item_last_run[LEGACY_ITEMS] != 0;
-        v.push(if extra { 8 } else { 7 });
+        let records = self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
+        v.push(if records {
+            9
+        } else if extra {
+            8
+        } else {
+            7
+        });
         v.extend_from_slice(&self.runs.to_le_bytes());
         v.extend_from_slice(&self.wins.to_le_bytes());
         v.extend_from_slice(&self.playtime_ms.to_le_bytes());
@@ -727,10 +772,17 @@ impl MetaState {
             v.push(e.ending);
             v.extend_from_slice(&e.score.to_le_bytes());
         }
-        if extra {
+        if extra || records {
             v.extend_from_slice(&self.item_count[LEGACY_ITEMS].to_le_bytes());
             v.push(self.item_max_level[LEGACY_ITEMS]);
             v.extend_from_slice(&self.item_last_run[LEGACY_ITEMS].to_le_bytes());
+        }
+        if records {
+            v.extend_from_slice(&self.materials_earned.to_le_bytes());
+            v.push(RunStat::COUNT as u8);
+            for score in self.run_best {
+                v.extend_from_slice(&score.to_le_bytes());
+            }
         }
         v
     }
@@ -738,7 +790,7 @@ impl MetaState {
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=8).contains(&ver) {
+        if !(1..=9).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -842,6 +894,13 @@ impl MetaState {
             m.item_count[LEGACY_ITEMS] = cur.u16()?;
             m.item_max_level[LEGACY_ITEMS] = cur.u8()?;
             m.item_last_run[LEGACY_ITEMS] = cur.u32()?;
+        }
+        if ver >= 9 {
+            m.materials_earned = cur.u32()?;
+            let count = usize::from(cur.u8()?);
+            for score in m.run_best.get_mut(..count)? {
+                *score = cur.u32()?;
+            }
         }
         Some(m)
     }
@@ -999,25 +1058,24 @@ impl Sim {
     /// Fold the run into meta, settle achievements, emit unlock events, and
     /// note what the run opened up.
     pub fn settle_meta(&mut self) {
-        let mut items = [(ItemId::LifeStone, 0u8); 64];
-        let n = self.items.len().min(64);
-        for k in 0..n {
-            items[k] = (self.items[k].def, self.items[k].tier);
-        }
         let max_item_level = self.items.iter().map(|i| i.tier).max().unwrap_or(0);
         let ctx = RunCtx {
             character: self.config.character,
-            wave: self.wave,
+            wave: if self.tower.active { 0 } else { self.wave },
             kills: self.kills,
             victory: self.phase == Phase::Victory,
             time_ms: (self.time.to_int().max(0) as u64) * 1000,
             damage: self.damage_dealt.to_int().max(0) as u32,
             taken: self.damage_taken.to_int().max(0) as u32,
-            items: &items[..n],
+            items: &[], // settle_loadout reads directly from the uncapped inventory.
             max_item_level,
             no_dmg: false,
         };
         self.meta.record_run_end(&ctx);
+        let scores = self.finish_scores();
+        for (best, score) in self.meta.run_best.iter_mut().zip(scores.values) {
+            *best = (*best).max(score);
+        }
         if self.tower.active {
             self.meta.tower_best_floor = self.meta.tower_best_floor.max(self.tower.floor);
             self.meta.tower_best_lap = self.meta.tower_best_lap.max(self.tower.lap);
@@ -1027,7 +1085,7 @@ impl Sim {
             .collectors_slain_total
             .saturating_add(u32::from(self.debt.collectors_defeated));
         if self.phase == Phase::Victory {
-            self.meta.max_debt_survived = self.meta.max_debt_survived.max(self.debt.pct);
+            self.meta.max_debt_survived = self.meta.max_debt_survived.max(self.peak_debt());
             self.meta.unlock_tainted(self.config.character);
         }
         self.meta.oom_fusions_total = self
@@ -1080,7 +1138,9 @@ impl Sim {
             let day = self.daily_started_on.unwrap_or_else(daily_day_code);
             self.meta.record_daily_result(day, score, victory);
         }
-        let newly = self.meta.settle_achievements(&ctx);
+        let newly = self.meta.settle_loadout(&ctx, self.items.len(), |id| {
+            self.items.iter().any(|item| item.def == id)
+        });
         for a in 0..ACH_COUNT {
             if newly[a / 64] & (1u64 << (a % 64)) != 0 {
                 self.emit(SimEvent::AchievementUnlocked { id: a as u16 });

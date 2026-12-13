@@ -108,6 +108,7 @@ impl Sim {
 
     fn roll_offer(&mut self) -> (OfferKind, i32) {
         let kind = self.roll_stock();
+        self.feats.roll_stock(offer_effective_tier(kind));
         (kind, self.stock_price(kind))
     }
 
@@ -176,10 +177,17 @@ impl Sim {
         if !self.apply_offer_grant(kind) {
             return false;
         }
-        self.player.materials -= price;
-        self.offers[offer].sold = true;
-        self.emit(SimEvent::ShopBought { offer });
+        self.spend_materials(price);
+        self.offer_bought(offer);
         true
+    }
+
+    fn offer_bought(&mut self, offer: usize) {
+        self.offers[offer].sold = true;
+        if self.offers.len() == 4 && self.offers.iter().all(|o| o.sold) {
+            self.feats.scores.mark(super::RunStat::SoldOut);
+        }
+        self.emit(SimEvent::ShopBought { offer });
     }
 
     /// Force Ship (`挂账强行上线`): take an offer for 0 materials by accruing Tech Debt!
@@ -198,8 +206,7 @@ impl Sim {
         let debt_cost = debt_cost_for_tier(tier);
         self.add_tech_debt(debt_cost, true);
         self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
-        self.offers[offer].sold = true;
-        self.emit(SimEvent::ShopBought { offer });
+        self.offer_bought(offer);
         true
     }
 
@@ -256,7 +263,7 @@ impl Sim {
         if self.player.materials < cost {
             return false;
         }
-        self.player.materials -= cost;
+        self.spend_materials(cost);
         self.reduce_tech_debt(20);
         self.emit(SimEvent::ShopSold);
         true
@@ -515,7 +522,7 @@ impl Sim {
         if self.player.materials < cost {
             return None;
         }
-        self.player.materials -= cost;
+        self.spend_materials(cost);
         let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
         let tier = if self.rng.chance(Fixed::from_ratio(1, 3)) {
             2
@@ -523,6 +530,7 @@ impl Sim {
             1
         };
         self.grant_item(id, tier);
+        self.feats.scores.add(super::RunStat::Purchases, 1);
         self.emit(SimEvent::CrateOpened { item: id, tier });
         Some(id)
     }
@@ -533,7 +541,8 @@ impl Sim {
         }
         let w = self.weapons[slot];
         let value = w.def.def().price[(w.tier.saturating_sub(1) as usize).min(3)] / 2;
-        self.player.materials += value;
+        self.gain_materials(value);
+        self.feats.changed_weapon = true;
         self.weapons.swap_remove(slot);
         self.compile_ring();
         self.emit(SimEvent::ShopSold);
@@ -559,7 +568,7 @@ impl Sim {
         }
         let it = self.items[index];
         let value = it.def.def().price[(it.tier.saturating_sub(1) as usize).min(3)] / 2;
-        self.player.materials += value;
+        self.gain_materials(value);
         self.items.swap_remove(index);
         if it
             .def
@@ -594,7 +603,7 @@ impl Sim {
         if free {
             self.free_reroll_used = true;
         }
-        self.player.materials -= cost;
+        self.spend_materials(cost);
         self.do_reroll();
         true
     }
@@ -611,6 +620,9 @@ impl Sim {
 
     fn do_reroll(&mut self) {
         self.reroll_count += 1;
+        self.feats
+            .scores
+            .high(super::RunStat::Rerolls, self.reroll_count);
         for i in 0..self.offers.len() {
             if self.offers[i].locked && !self.offers[i].sold {
                 continue;

@@ -101,7 +101,7 @@ impl Sim {
                 self.player.shield = self.player.max_shield;
             }
             TaintedKind::LeverageBroker => {
-                self.player.materials += 200;
+                self.player.materials += 200; // Starting capital is not earned income.
                 self.add_tech_debt(50, false);
             }
             TaintedKind::NullGlitchEntity => {
@@ -327,6 +327,9 @@ impl Sim {
                     y: oy,
                     timer: Fixed::from_int(4),
                 };
+                self.feats
+                    .scores
+                    .high(super::RunStat::CritRate, self.crit_percent());
                 self.add_shield(Fixed::from_int(4));
             }
             Some(TaintedKind::OvertimePyro) => {
@@ -447,7 +450,7 @@ impl Sim {
         if self.tainted_kind() != Some(TaintedKind::BountySniper) {
             return;
         }
-        self.player.materials += 3;
+        self.gain_materials(3);
         self.dash.cooldown = (self.dash.cooldown - Fixed::from_ratio(1, 4)).max(Fixed::ZERO);
     }
 

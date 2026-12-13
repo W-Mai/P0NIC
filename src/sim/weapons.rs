@@ -221,6 +221,11 @@ impl Sim {
         self.compute_hit_for_slot(base, kind, crit_mult, 0)
     }
 
+    pub(super) fn crit_percent(&self) -> u32 {
+        let bonus = if self.active.decoy.active { 40 } else { 0 };
+        (super::stats::BASE_CRIT_PERCENT + self.stat(Stat::CritChance) + bonus).clamp(0, 100) as u32
+    }
+
     pub(crate) fn compute_hit_for_slot(
         &mut self,
         base: Fixed,
@@ -244,6 +249,10 @@ impl Sim {
         let mut crit_chance = BASE_CRIT + Fixed::from_int(self.stat(Stat::CritChance)) / 100;
         if self.active.decoy.active {
             crit_chance += Fixed::from_ratio(4, 10);
+        }
+        // The individually truncated 5% and 95% terms sum to 255/256.
+        if self.crit_percent() == 100 {
+            crit_chance = Fixed::ONE;
         }
         let crit = self.rng.chance(crit_chance);
         if crit {
@@ -572,6 +581,7 @@ impl Sim {
             return;
         }
         let was_alive = self.enemies[idx].hp > Fixed::ZERO;
+        self.feats.landed(dmg, self.enemies[idx].hp, Some(crit));
         self.enemies[idx].hp -= dmg;
         if crit && was_alive && self.enemies[idx].hp <= Fixed::ZERO {
             self.tainted_on_crit_kill();
@@ -594,12 +604,20 @@ impl Sim {
             self.enemies[idx].x = cx;
             self.enemies[idx].y = cy;
         }
-        let burn = burn
-            + if self.has_effect(ItemEffect::BurnOnHit) {
-                Fixed::from_int(3)
-            } else {
-                Fixed::ZERO
-            };
+        // Venom Kiss and Deadly Poison share the existing three-second
+        // burning-venom effect. A fire item alone is not a poison source.
+        let burn_on_hit = self.has_effect(ItemEffect::BurnOnHit);
+        let venom = weapon == Some(WeaponId::VenomKiss)
+            || (burn_on_hit
+                && self
+                    .items
+                    .iter()
+                    .any(|it| it.def == crate::data::ItemId::DeadlyPoison));
+        let burn = if burn_on_hit || venom {
+            burn + super::feats::VENOM_DPS
+        } else {
+            burn
+        };
         let chill = chill
             + if self.has_effect(ItemEffect::ChillOnHit) {
                 Fixed::from_ratio(2, 5)
@@ -611,6 +629,7 @@ impl Sim {
         if applied_burn {
             self.enemies[idx].burn = Fixed::from_int(3);
             self.enemies[idx].burn_dps = burn;
+            self.feats.set_poisoned(idx, venom);
             self.react_surface_at(x, y, super::props::ElementStimulus::Fire, burn);
         }
         if applied_chill {
@@ -676,6 +695,9 @@ impl Sim {
             && self.rng.chance(Fixed::from_ratio(1, 25))
         {
             self.hp_hit_pending |= self.player.hp > Fixed::ZERO;
+            let loss = self.player.hp.clamp(Fixed::ZERO, Fixed::ONE);
+            self.wave_damage_taken += loss;
+            self.player.real_hp_lost_wave += loss;
             self.player.hp = (self.player.hp - Fixed::ONE).max(Fixed::ZERO);
             self.emit(SimEvent::PlayerHit {
                 amount: Fixed::ONE,
@@ -692,7 +714,7 @@ impl Sim {
         damage: Fixed,
         weapon: Option<WeaponId>,
     ) {
-        let mut hit = [0u32; 8];
+        let mut hit = [0u32; 11];
         let mut n = 1usize;
         hit[0] = self.enemies[from_idx].uid;
         let mut current = from_idx;
@@ -705,7 +727,7 @@ impl Sim {
                 if !e.alive {
                     continue;
                 }
-                if hit[..n].contains(&e.uid) {
+                if e.hp <= Fixed::ZERO || hit[..n].contains(&e.uid) {
                     continue;
                 }
                 let d = dist(cx, cy, e.x, e.y);
@@ -730,5 +752,6 @@ impl Sim {
             current = best;
             remaining -= 1;
         }
+        self.feats.scores.high(super::RunStat::Chain, n as u32);
     }
 }

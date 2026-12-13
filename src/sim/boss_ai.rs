@@ -2112,7 +2112,7 @@ impl Sim {
             });
         } else if role == BossRole::NasdaqBehemoth {
             self.tower.nasdaq_5f_defeated = true;
-            self.player.materials += 250;
+            self.gain_materials(250);
             for _ in 0..2 {
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                 self.grant_item(reward, 4);
@@ -2120,7 +2120,7 @@ impl Sim {
             self.boss_arena.defeated_mask |= 1u16 << 10;
         } else if role == BossRole::Undefined404 {
             self.tower.void_404_defeated = true;
-            self.player.materials += 404;
+            self.gain_materials(404);
             for _ in 0..2 {
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                 self.grant_item(reward, 4);
@@ -2128,7 +2128,7 @@ impl Sim {
             self.boss_arena.defeated_mask |= 1u16 << 11;
         } else if role == BossRole::LegacyMonolith {
             self.tower.prod_b2_defeated = true;
-            self.player.materials += 320;
+            self.gain_materials(320);
             let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
             self.grant_item(reward, 4);
             let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
