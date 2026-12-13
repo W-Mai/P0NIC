@@ -1160,9 +1160,22 @@ pub(super) fn rasterize_textured_floor(
     if let Some(t) = tower {
         use crate::sim::{RoomKind, TOWER_CELLS, TOWER_COLS, TOWER_ROWS, TileKind};
 
-        // Precompute per-cell room mood + 4-neighbor solid-wall AO bitmask once
-        // per frame (1.5 KB stack array, O(1) lookup per pixel).
-        let mut cell_meta = [0u8; TOWER_CELLS];
+        // Variant selection is independent of the seed, floor and camera.
+        // Index this once-baked table instead of hashing every floor pixel.
+        static VARIANTS: [u8; TOWER_CELLS] = {
+            let mut variants = [0; TOWER_CELLS];
+            let mut i = 0;
+            while i < TOWER_CELLS {
+                variants[i] =
+                    (cell_hash((i % TOWER_COLS) as i32, (i / TOWER_COLS) as i32) & 3) as u8;
+                i += 1;
+            }
+            variants
+        };
+
+        // Room tint, four AO neighbours, and whether the floor exists.
+        const NO_FLOOR: u8 = 1 << 7;
+        let mut cell_meta = [NO_FLOOR; TOWER_CELLS];
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
                 let idx = r * TOWER_COLS + c;
@@ -1311,21 +1324,17 @@ pub(super) fn rasterize_textured_floor(
                             let ix = ix_i as usize;
                             let iz = iz_i as usize;
                             let cell_idx = iz * TOWER_COLS + ix;
-                            let tk = TileKind::from_u8(t.tiles[cell_idx]);
-                            if matches!(
-                                tk,
-                                TileKind::Void | TileKind::WallSolid | TileKind::WallCracked
-                            ) {
+                            let meta = cell_meta[cell_idx];
+                            if meta & NO_FLOOR != 0 {
                                 dst.copy_from_slice(&[0, 0, 0, 0]);
                                 continue;
                             }
-                            let variant = (cell_hash(ix_i, iz_i) as usize) & 3;
+                            let variant = usize::from(VARIANTS[cell_idx]);
                             let src = filter.sample(&tiles[variant], fx, 65535 - fz);
                             let mut r = i32::from(src[0]);
                             let mut g = i32::from(src[1]);
                             let mut b = i32::from(src[2]);
 
-                            let meta = cell_meta[cell_idx];
                             match meta & 0x07 {
                                 1 => {
                                     r = (r * 238 + 82 * 18) >> 8;
@@ -1349,6 +1358,7 @@ pub(super) fn rasterize_textured_floor(
                                 }
                                 _ => {}
                             }
+                            let tk = TileKind::from_u8(t.tiles[cell_idx]);
                             if tk == TileKind::DoorOpen {
                                 r = (r * 228 + 86 * 28) >> 8;
                                 g = (g * 228 + 224 * 28) >> 8;

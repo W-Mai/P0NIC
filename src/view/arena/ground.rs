@@ -2255,7 +2255,7 @@ fn flecks(
 }
 
 /// Deterministic per-cell hash for the floor flecks (no RNG, no allocation).
-pub(super) fn cell_hash(ix: i32, iz: i32) -> u32 {
+pub(super) const fn cell_hash(ix: i32, iz: i32) -> u32 {
     let mut h = (ix as u32).wrapping_mul(0x9E37_79B9) ^ (iz as u32).wrapping_mul(0x85EB_CA6B);
     h ^= h >> 15;
     h = h.wrapping_mul(0x2C1B_3C6D);
