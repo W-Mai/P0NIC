@@ -121,7 +121,9 @@ pub(in crate::view::arena) fn draw_actors(
     let projection = camera::projection(cam, pixels);
     for actor in &game.fx.actors {
         let transform = actor.transform(cam);
-        if super::flat::draw(actor, transform, &projection, tile) {
+        if super::flat::draw(actor, transform, &projection, tile)
+            || super::perspective::draw(actor, transform, &projection, tile)
+        {
             continue;
         }
         // Up to 32 source layers, including variants scaled to 1.875x.
@@ -147,58 +149,73 @@ mod tests {
     use mirui_sprite_stack::raster::{Frame, Workspace};
 
     #[test]
-    fn orthographic_samples_match_reference_colour_and_depth() {
+    fn optimized_samples_match_reference_colour_and_depth() {
         let mut frame = Frame::new(83, 55).unwrap();
         let mut work = Workspace::new(83, 55).unwrap();
         let mut cam = camera::camera([Fixed::ZERO; 3]);
         work.with_canvas(&mut frame, |tile| {
-            for scale in [
-                Fixed::ONE,
-                Fixed::from_ratio(42, 100),
-                Fixed::from_ratio(3, 4),
-            ] {
-                cam.scale = scale;
-                let p = camera::projection(cam, [83, 55]);
-                for (k, id) in [EnemyId::Hakimi, EnemyId::Runner, EnemyId::Tank]
-                    .into_iter()
-                    .enumerate()
-                {
-                    for yaw in [0, 35, 90, 147, 216, 300] {
-                        let actor = Actor::new(
-                            enemy_stack(id, Fixed::ONE, false),
-                            Pose {
-                                position: [
-                                    Fixed::from_ratio(103 * k as i32 - 106, 3),
-                                    Fixed::HALF,
-                                    Fixed::from_int(4),
-                                ],
-                                yaw: Fixed::from_int(yaw),
-                                pitch: Fixed::ZERO,
-                                roll: Fixed::from_int(k as i32 * 3),
-                            },
-                        )
-                        .with_flash(Fixed::HALF);
-                        let t = actor.transform(cam);
-                        tile.color.bytes.fill(0);
-                        tile.depth.fill(Fixed::MAX);
-                        assert!(super::super::flat::draw(&actor, t, &p, tile));
-                        let pixels = tile.color.bytes.to_vec();
-                        let depth = tile.depth.to_vec();
-                        tile.color.bytes.fill(0);
-                        tile.depth.fill(Fixed::MAX);
-                        let mut reference =
-                            ProjectedStack::<64>::new(actor.stack, t, &p, Fixed::ONE, |_, _| {
-                                Some(Fixed::ZERO)
-                            })
+            for perspective in [false, true] {
+                cam.pitch = Fixed::from_int(if perspective { 22 } else { 55 });
+                cam.focal_distance = perspective.then_some(Fixed::from_int(260));
+                for scale in [
+                    Fixed::ONE,
+                    Fixed::from_ratio(42, 100),
+                    Fixed::from_ratio(3, 4),
+                ] {
+                    cam.scale = if perspective {
+                        scale * Fixed::from_ratio(3, 2)
+                    } else {
+                        scale
+                    };
+                    let p = camera::projection(cam, [83, 55]);
+                    for (k, id) in [EnemyId::Hakimi, EnemyId::Runner, EnemyId::Tank]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        for yaw in [0, 35, 90, 147, 216, 300] {
+                            let actor = Actor::new(
+                                enemy_stack(id, Fixed::ONE, false),
+                                Pose {
+                                    position: [
+                                        Fixed::from_ratio(103 * k as i32 - 106, 3),
+                                        Fixed::HALF,
+                                        Fixed::from_int(4),
+                                    ],
+                                    yaw: Fixed::from_int(yaw),
+                                    pitch: Fixed::ZERO,
+                                    roll: Fixed::from_int(k as i32 * 3),
+                                },
+                            )
+                            .with_flash(Fixed::HALF);
+                            let t = actor.transform(cam);
+                            tile.color.bytes.fill(0);
+                            tile.depth.fill(Fixed::MAX);
+                            if perspective {
+                                assert!(super::super::perspective::draw(&actor, t, &p, tile));
+                            } else {
+                                assert!(super::super::flat::draw(&actor, t, &p, tile));
+                            }
+                            let pixels = tile.color.bytes.to_vec();
+                            let depth = tile.depth.to_vec();
+                            tile.color.bytes.fill(0);
+                            tile.depth.fill(Fixed::MAX);
+                            let mut reference = ProjectedStack::<64>::new(
+                                actor.stack,
+                                t,
+                                &p,
+                                Fixed::ONE,
+                                |_, _| Some(Fixed::ZERO),
+                            )
                             .unwrap();
-                        reference.prepare_regions(&p);
-                        reference
-                            .view()
-                            .draw(tile, &p, |s| actor.shade(s.color as usize));
-                        assert!(
-                            pixels == tile.color.bytes && depth == tile.depth,
-                            "{id:?} yaw={yaw}, scale={scale:?}"
-                        );
+                            reference.prepare_regions(&p);
+                            reference
+                                .view()
+                                .draw(tile, &p, |s| actor.shade(s.color as usize));
+                            assert!(
+                                pixels == tile.color.bytes && depth == tile.depth,
+                                "{id:?} yaw={yaw}, scale={scale:?}"
+                            );
+                        }
                     }
                 }
             }
