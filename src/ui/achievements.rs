@@ -146,6 +146,7 @@ struct Banner {
     current: Option<(u16, u64)>,
     pending: [u16; ACH_COUNT],
     pending_len: usize,
+    settlement: bool,
 }
 
 thread_local! {
@@ -156,6 +157,7 @@ thread_local! {
             current: None,
             pending: [0; ACH_COUNT],
             pending_len: 0,
+            settlement: false,
         })
     };
     /// The settled save's bytes the banner last baselined against, so a save
@@ -171,6 +173,10 @@ pub fn enqueue_unlocked(id: u16) {
     };
     BANNER.with(|cell| {
         let mut banner = cell.borrow_mut();
+        if !banner.settlement {
+            banner.current = None;
+            banner.settlement = true;
+        }
         let word = usize::from(id) / 64;
         let bit = 1u64 << (usize::from(id) % 64);
         if word < banner.seen.len() {
@@ -227,7 +233,7 @@ fn pop_pending(banner: &mut Banner) -> Option<u16> {
 /// banner for everything it has ever earned.
 fn banner_id(game: &GameHandle) -> Option<u16> {
     let _ = game.revision();
-    let (ach, now) = game.read(|game| (game.sim.meta.ach, game.clock_ms));
+    let (ach, now, screen) = game.read(|game| (game.sim.meta.ach, game.clock_ms, game.screen));
     // Comparing the saved bytes costs nothing per frame; decoding them only
     // happens when the save actually changed.
     let rebased = BASELINE.with(|cell| {
@@ -245,6 +251,14 @@ fn banner_id(game: &GameHandle) -> Option<u16> {
     });
     BANNER.with(|cell| {
         let mut banner = cell.borrow_mut();
+        // Settlement already persisted these goals. A quick restart or
+        // return to the title must not replay them over the next screen.
+        if banner.settlement && screen != Screen::Results {
+            banner.settlement = false;
+            banner.current = None;
+            banner.pending_len = 0;
+            copy_words(&mut banner.seen, &ach);
+        }
         if rebased || !banner.primed {
             banner.primed = true;
             let saved = game.read(|game| {
@@ -306,7 +320,21 @@ pub(super) fn results_unlock(game: &GameHandle) -> Option<Phrase> {
     if game.screen() != Screen::Results {
         return None;
     }
-    banner_id(game).map(|id| i18n::phrase(ACHIEVEMENTS[usize::from(id)].name))
+    let id = banner_id(game)?;
+    if super::results::compact() {
+        // The action strip is shared with run details. Reserve two seconds
+        // between trophies for the report, even on a long streak of unlocks.
+        let now = game.read(|g| g.clock_ms);
+        let show = BANNER.with(|cell| {
+            cell.borrow()
+                .current
+                .is_some_and(|(_, until)| until.saturating_sub(now) > 2_000)
+        });
+        if !show || game.results_tab() != crate::model::ResultsTab::Report {
+            return None;
+        }
+    }
+    Some(i18n::phrase(ACHIEVEMENTS[usize::from(id)].name))
 }
 
 /// The name of the achievement the banner is showing.

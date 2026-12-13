@@ -304,3 +304,67 @@ fn abandoning_never_offers_a_phantom_revive_or_awards_a_new_ending() {
         assert!(!visible("Promoted to Customer"));
     }
 }
+
+#[test]
+fn result_awards_share_space_with_the_report_and_end_when_leaving_it() {
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::{
+        i18n::Lang,
+        input::InputMode,
+        model::Screen,
+        sim::{Phase, RunMode},
+        ui::achievements::banner_showing,
+    };
+    let _clock = mock::install();
+    for restart in [true, false] {
+        mock::set_ms(0);
+        let mut app = App::headless(320, 240);
+        let game = install(&mut app);
+        game.set_mode(RunMode::Classic);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(Lang::En);
+            g.set_input_mode(InputMode::Touch);
+            g.sim.add_tech_debt(56, false);
+            g.sim.reduce_tech_debt(56);
+            g.sim.meta.runs = 20;
+            g.sim.kills = 300;
+            g.sim.player.hp = Fixed::ZERO;
+            g.sim.phase = Phase::Defeat;
+        });
+        settle(&mut app);
+        app.render().unwrap();
+        let visible = |app: &App<_, _>, name: &str| {
+            app.world
+                .query::<Text>()
+                .iter()
+                .any(|(e, t)| !is_hidden_in_tree(&app.world, e) && t.resolve(None).contains(name))
+        };
+        assert_eq!(game.screen(), Screen::Results);
+        assert!(visible(&app, "Achievement"));
+        let first = banner_showing().unwrap();
+        mock::advance_ms(2700);
+        settle(&mut app);
+        app.render().unwrap();
+        assert!(visible(&app, "Peak 56%"));
+        mock::advance_ms(2000);
+        settle(&mut app);
+        app.render().unwrap();
+        assert!(visible(&app, "Achievement"));
+        assert_ne!(banner_showing(), Some(first));
+        if restart {
+            game.confirm();
+        } else {
+            game.back_to_title();
+        }
+        for _ in 0..4 {
+            settle(&mut app);
+            app.render().unwrap();
+            assert_ne!(game.screen(), Screen::Results);
+            assert_eq!(banner_showing(), None);
+            assert!(!visible(&app, "Achievement unlocked"));
+            mock::advance_ms(5000);
+        }
+    }
+}
