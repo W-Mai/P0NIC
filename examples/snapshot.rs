@@ -2924,9 +2924,11 @@ fn main() {
                 app.tick();
             }
         }
-        "results_rich" => {
+        "results_rich" | "results_defeat" | "results_build" | "results_records" => {
+            game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);
             game.update(|g| {
+                g.skip_cine();
                 let all = p0nic::data::ItemId::ALL;
                 let step = (all.len() / 18).max(1);
                 for slot in 0..18 {
@@ -2936,11 +2938,36 @@ fn main() {
                         tier: ((slot % 4) + 1) as u8,
                     });
                 }
+                if scene != "results_rich" {
+                    g.sim.wave = 12;
+                    g.sim.kills = 1234;
+                    g.sim.time = Fixed::from_int(612);
+                    g.sim.damage_dealt = Fixed::from_int(25154);
+                    g.sim.damage_taken = Fixed::from_int(212);
+                    g.sim.player.materials = 154;
+                    g.sim.player.level = 19;
+                    g.sim.player.hp = Fixed::ZERO;
+                    g.sim.phase = Phase::Defeat;
+                }
             });
-            game.abandon();
+            if scene == "results_rich" {
+                game.abandon();
+            }
             for _ in 0..24 {
                 mock::advance_ms(16);
                 app.tick();
+            }
+            match scene.as_str() {
+                "results_build" => {
+                    game.show_results_tab(p0nic::model::ResultsTab::Gear(2));
+                    for _ in 0..6 {
+                        mock::advance_ms(16);
+                        app.tick();
+                    }
+                    p0nic::view::menu::pin_card(6);
+                }
+                "results_records" => game.show_results_tab(p0nic::model::ResultsTab::Records),
+                _ => {}
             }
         }
         "results_5x_paged" => {

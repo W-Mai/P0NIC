@@ -1546,7 +1546,10 @@ fn reconcile_cards(
         let dt = clock_ms.saturating_sub(cards.last_ms).min(200) as i32;
         cards.last_ms = clock_ms;
         // A page turn or a closed screen drops the pin: it named another entry.
-        if mounted != cards.mounted {
+        let pinned = usize::from(cards.pinned);
+        if mounted != cards.mounted
+            || (pinned < CARD_SLOTS && cards.entries[pinned] != entries[pinned])
+        {
             cards.pinned = NO_SLOT;
         }
         cards.mounted = mounted;

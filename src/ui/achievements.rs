@@ -121,6 +121,25 @@ pub fn enqueue_unlocked(id: u16) {
     });
 }
 
+/// Reviving rolls back the provisional result. Drop only its announcements,
+/// including any still waiting behind the currently visible achievement.
+pub(crate) fn restore_unlocks(meta: &MetaState) {
+    BANNER.with(|cell| {
+        let mut banner = cell.borrow_mut();
+        copy_words(&mut banner.seen, &meta.ach);
+        banner.current = banner.current.filter(|(id, _)| meta.ach_done(*id));
+        let mut keep = 0;
+        for i in 0..banner.pending_len {
+            let id = banner.pending[i];
+            if meta.ach_done(id) {
+                banner.pending[keep] = id;
+                keep += 1;
+            }
+        }
+        banner.pending_len = keep;
+    });
+}
+
 fn pop_pending(banner: &mut Banner) -> Option<u16> {
     if banner.pending_len == 0 {
         return None;
@@ -209,6 +228,15 @@ fn copy_words(into: &mut [u64; 8], from: &[u64]) {
 /// it. Tests read this to assert the banner came up and came down.
 pub fn banner_showing() -> Option<u16> {
     BANNER.with(|cell| cell.borrow().current.map(|(id, _)| id))
+}
+
+/// Results host the same notification in their layout so it cannot overlap
+/// the ending, stats or actions on short screens.
+pub(super) fn results_unlock(game: &GameHandle) -> Option<Phrase> {
+    if game.screen() != Screen::Results {
+        return None;
+    }
+    banner_id(game).map(|id| i18n::phrase(ACHIEVEMENTS[usize::from(id)].name))
 }
 
 /// The name of the achievement the banner is showing.
@@ -371,7 +399,7 @@ fn achievement_kind(def: &AchievementDef) -> EntryKind {
 pub fn achievement_banner(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ banner_id(&game).is_some() },
+            visible: ${ game.screen() != Screen::Results && banner_id(&game).is_some() },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top + 14 },
             left: ${ crate::ui::safe_area::current().left },

@@ -713,13 +713,24 @@ impl Sim {
         actual
     }
 
-    /// Explicit Hotfix Revive (+35% Tech Debt) callable on Defeat while `debt.pct < 100`.
+    const REVIVE_DEBT: u8 = 35;
+
+    /// The debt actually incurred after the cap, mitigation and any free pass.
+    pub fn revive_cost(&self) -> u8 {
+        self.preview_tech_debt(Self::REVIVE_DEBT, false)
+    }
+
+    /// An abandoned run is also shown on the results screen, but is final.
+    pub fn can_hotfix_revive(&self) -> bool {
+        self.phase == Phase::Defeat && self.debt.pct < 100
+    }
+
     /// Resurrects the player right back into the wave with 40% HP + 100% Shield + 2s invuln!
     pub fn hotfix_revive(&mut self) -> bool {
-        if self.phase != Phase::Defeat || self.debt.pct >= 100 {
+        if !self.can_hotfix_revive() {
             return false;
         }
-        self.add_tech_debt(35, false);
+        self.add_tech_debt(Self::REVIVE_DEBT, false);
         self.player.alive = true;
         self.player.hp = (self.player.max_hp * Fixed::from_ratio(2, 5)).max(Fixed::ONE);
         self.player.shield = self.player.max_shield;

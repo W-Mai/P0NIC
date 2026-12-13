@@ -59,6 +59,10 @@ impl SafeArea {
         self.h
     }
 
+    pub(crate) fn content_width(self) -> i32 {
+        self.w
+    }
+
     pub fn height(self) -> Dimension {
         if self.top + self.bottom == 0 {
             Dimension::FULL

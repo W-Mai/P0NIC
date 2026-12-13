@@ -15,10 +15,11 @@ use mirui_sprite_stack::{Resolution, StackViewport};
 use crate::audio;
 use crate::i18n;
 use crate::input::InputMode;
-use crate::model::{Game, GameHandle, RingSlotKind, Screen, fixed};
-use crate::sim::{EndingId, UNLOCKS_SHOWN, Unlock};
+use crate::model::{Game, GameHandle, ResultsTab, RingSlotKind, Screen, fixed};
+use crate::sim::{EndingId, Phase, UNLOCKS_SHOWN, Unlock};
 use crate::theme;
 use crate::ui::live::Pulse;
+use crate::ui::safe_area;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, DIM, FIGURE, LABEL, PROMPT_BACK, PROMPT_CONFIRM, PROMPT_REROLL, TITLE, TechIcon,
@@ -30,6 +31,76 @@ use crate::view::menu::{
 };
 use crate::view::models::EntryKind;
 
+mod mobile;
+use mobile::small_results;
+
+// The desktop portrait, margins and panel need almost 960 logical pixels.
+// An inset window can fall short even if the outer canvas is large enough.
+pub(crate) fn compact() -> bool {
+    let safe = safe_area::current();
+    safe.content_width() < 960 || safe.content_height() < 680
+}
+
+pub(crate) fn last_gear_page(count: usize) -> u16 {
+    count
+        .saturating_sub(1)
+        .div_euclid(COMPACT_ITEM_CELLS)
+        .min(u16::MAX as usize) as u16
+}
+
+fn finished(game: &GameHandle) -> bool {
+    matches!(game.hud().phase, Phase::Victory | Phase::Defeat)
+}
+
+fn can_revive(game: &GameHandle) -> bool {
+    game.screen() == Screen::Results
+        && game.hud().phase == Phase::Defeat
+        && game.read(|g| g.sim.can_hotfix_revive())
+}
+
+fn revive_label(game: &GameHandle, small: bool) -> String {
+    if !can_revive(game) {
+        return String::new();
+    }
+    let add = game.read(|g| g.sim.revive_cost());
+    if add == 0 {
+        return if small {
+            Phrase::new("Revive +0% (pass)", "复活 +0% 消耗免单")
+                .get()
+                .to_string()
+        } else {
+            Phrase::new(
+                "Hotfix Revive +0% (use debt pass)",
+                "热修复复活 +0% (消耗本波免单)",
+            )
+            .get()
+            .to_string()
+        };
+    }
+    if small {
+        return match game.lang() {
+            i18n::Lang::En => format!("Revive +{add}% debt"),
+            i18n::Lang::Zh => format!("复活 +{add}% 债"),
+        };
+    }
+    format!(
+        "{} (+{add}% {})",
+        i18n::HOTFIX_REVIVE.get(),
+        i18n::TECH_DEBT.get()
+    )
+}
+
+fn outcome(game: &GameHandle) -> (Phrase, ColorToken) {
+    match game.hud().phase {
+        Phase::Victory => (i18n::VICTORY, ColorToken::Success),
+        Phase::Defeat => (i18n::DEFEAT, theme::ROUTE_TWINS),
+        _ => (
+            Phrase::new("Retired", "已放弃"),
+            ColorToken::OnSurfaceVariant,
+        ),
+    }
+}
+
 /// Card slots the results screen fills: the weapon slots, then the items.
 const WEAPON_SLOTS: usize = 6;
 const ITEM_SLOTS: usize = 18;
@@ -37,16 +108,13 @@ const ITEM_SLOTS: usize = 18;
 /// keeps the panel compact vertically so it never collides with top banners).
 const ITEM_COLUMNS: i32 = 9;
 const ITEM_ROWS: i32 = 2;
-/// Item cells the headless size shows; the rest are counted in a `+N`.
+/// Compact results page through six items at a time.
 const COMPACT_ITEM_CELLS: usize = 6;
 /// Cells per row and the cell size at each viewport width.
 const WIDE_CELL: i32 = 46;
 const WIDE_CELL_GAP: i32 = 5;
-const COMPACT_CELL: i32 = 22;
-const COMPACT_CELL_GAP: i32 = 2;
 /// The portrait's square at each width, and the desktop panel's width.
 const WIDE_PORTRAIT: i32 = 300;
-const COMPACT_PORTRAIT: i32 = 104;
 const WIDE_PANEL: i32 = 580;
 
 /// Shown in place of a name while no collected cell is focused.
@@ -149,11 +217,11 @@ fn results_content(game: model!(Game)) -> Entity {
             height: ${ crate::ui::safe_area::current().height() },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            padding: @width { pad(width, 6, 24) },
+            padding: @width { Padding::px(if compact() { 4 } else { 20 }) },
             container: true
         ) {
             Row (
-                visible: @width { !is_compact(width) },
+                visible: ${ !compact() },
                 gap: theme::GAP_XL,
                 align: AlignItems::Center
             ) {
@@ -175,25 +243,11 @@ fn results_content(game: model!(Game)) -> Entity {
                         text: ${ format_args!("{} {}", i18n::WAVE.get(), wave_reached(&game)) },
                         capacity: 32
                     )
+                    award (game.clone())
                 }
                 panel (game.clone())
             }
-            Row (
-                visible: @width { is_compact(width) },
-                width: Dimension::FULL,
-                gap: theme::GAP_SM,
-                align: AlignItems::Center
-            ) {
-                Column (align: AlignItems::Center, row_gap: 2, column_gap: 2) {
-                    portrait (game.clone(), COMPACT_PORTRAIT, false)
-                    Text (
-                        style: CAPTION,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ hero_name(&game) }
-                    )
-                }
-                panel (game.clone())
-            }
+            small_results (game.clone())
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -230,24 +284,11 @@ fn panel(game: model!(Game)) -> Entity {
                     style: TITLE,
                     font_size: theme::TEXT_HEADLINE,
                     height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                    text_color: ${
-                        if game.summary().map(|s| s.victory).unwrap_or(false) {
-                            ColorToken::Success
-                        } else {
-                            ColorToken::Error
-                        }
-                    },
-                    text: ${
-                        if game.summary().map(|s| s.victory).unwrap_or(false) {
-                            i18n::VICTORY
-                        } else {
-                            i18n::DEFEAT
-                        }
-                    }
+                    text_color: ${ outcome(&game).1 },
+                    text: ${ outcome(&game).0 }
                 )
-                // Narrative Ending Card (6-ending epilogue + collection counter).
                 Column (
-                    visible: @width { !is_compact(width) },
+                    visible: ${ finished(&game) },
                     width: Dimension::FULL,
                     padding: (Dimension::px(14), Dimension::px(8)),
                     align: AlignItems::Center,
@@ -376,7 +417,7 @@ fn panel(game: model!(Game)) -> Entity {
                 // Dedicated full-width crimson Hotfix Revive row on Defeat while debt < 100%,
                 // so the primary Restart / Back-to-Title row below never crowds or wraps.
                 View (
-                    visible: ${ !game.summary().map(|s| s.victory).unwrap_or(true) && game.hud().debt_pct < 100 },
+                    visible: ${ can_revive(&game) },
                     width: @width { pick(width, Dimension::FULL, Dimension::px(448)) },
                     height: @width { Dimension::px(pick(width, 24, 34)) },
                     padding: (Dimension::px(theme::GAP_MD), Dimension::px(0)),
@@ -403,7 +444,7 @@ fn panel(game: model!(Game)) -> Entity {
                             font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                             height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text_color: ColorToken::Error,
-                            text: ${ i18n::HOTFIX_REVIVE }
+                            text: ${ revive_label(&game, false) }, capacity: 96
                         )
                         View (visible: @width { !is_compact(width) }) {
                             prompt_cap (game.clone(), PROMPT_REROLL)
@@ -570,12 +611,7 @@ fn collected(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center
             ) {
                 walk ${ cell_range(0, WEAPON_SLOTS) } with slot by slot {
-                    View (visible: @width { !is_compact(width) }) {
-                        cell_wide (game.clone(), slot)
-                    }
-                    View (visible: @width { is_compact(width) }) {
-                        cell_compact (game.clone(), slot)
-                    }
+                    cell_wide (game.clone(), slot)
                 }
             }
             Row (
@@ -653,26 +689,6 @@ fn collected(game: model!(Game)) -> Entity {
                     cell_wide (game.clone(), slot)
                 }
             }
-            Row (
-                visible: @width { is_compact(width) },
-                width: Dimension::FULL,
-                gap: Dimension::px(COMPACT_CELL_GAP),
-                justify: JustifyContent::Center,
-                align: AlignItems::Center
-            ) {
-                walk ${ cell_range(WEAPON_SLOTS, COMPACT_ITEM_CELLS) } with slot by slot {
-                    cell_compact (game.clone(), slot)
-                }
-                // No `visible` binding here: a binding only tracks the handle's
-                // own accessors, so `game.read` would leave it at its first
-                // value. An empty caption takes no room instead.
-                Text (
-                    style: CAPTION,
-                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ overflow_text(&game) },
-                    capacity: 8
-                )
-            }
             Text (
                 visible: @width { !is_compact(width) },
                 style: LABEL,
@@ -695,14 +711,6 @@ fn collected(game: model!(Game)) -> Entity {
 fn cell_wide(game: model!(Game), slot: usize) -> Entity {
     ui! {
         cell_at (game.clone(), slot, WIDE_CELL)
-    }
-}
-
-/// The same cell at the headless size.
-#[compose]
-fn cell_compact(game: model!(Game), slot: usize) -> Entity {
-    ui! {
-        cell_at (game.clone(), slot, COMPACT_CELL)
     }
 }
 
@@ -881,7 +889,7 @@ fn results_live(game: &Game) -> bool {
 }
 
 /// The 3D model entry a results cell shows: 6-Ring weapons first (middlewares
-/// render via `TechIcon`), then the current page of collected items (`18`/page).
+/// render via `TechIcon`), then the visible group of collected items.
 fn results_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
     let slot = usize::from(slot);
     let (kind, tier) = if slot < WEAPON_SLOTS {
@@ -891,9 +899,16 @@ fn results_slot(game: &Game, slot: u8) -> Option<SlotEntryData> {
             _ => return None,
         }
     } else {
-        let pages = game.sim.items.len().div_ceil(ITEM_SLOTS).max(1);
-        let page = usize::from(game.item_page).min(pages - 1);
-        let idx = page * ITEM_SLOTS + (slot - WEAPON_SLOTS);
+        let start = if compact() {
+            let ResultsTab::Gear(page) = game.results_tab else {
+                return None;
+            };
+            usize::from(page) * COMPACT_ITEM_CELLS
+        } else {
+            let pages = game.sim.items.len().div_ceil(ITEM_SLOTS).max(1);
+            usize::from(game.item_page).min(pages - 1) * ITEM_SLOTS
+        };
+        let idx = start + (slot - WEAPON_SLOTS);
         let item = game.sim.items.get(idx)?;
         (EntryKind::Item(item.def), item.tier)
     };
@@ -961,14 +976,23 @@ fn items_label(game: &GameHandle) -> String {
     format!("{} {}", i18n::ITEM.get(), items)
 }
 
-/// How many collected items the headless size leaves out, as `+N`; empty
-/// while they all fit.
-fn overflow_text(game: &GameHandle) -> String {
-    let items = game.read(|g| g.sim.items.len());
-    if items > COMPACT_ITEM_CELLS {
-        format!("+{}", items - COMPACT_ITEM_CELLS)
-    } else {
-        String::new()
+#[compose]
+fn award(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ crate::ui::achievements::results_unlock(&game).is_some() },
+            width: Dimension::FULL, height: 24, gap: 6, padding: Padding::hv_px(6, 0),
+            justify: JustifyContent::Center, align: AlignItems::Center
+        ) [Surface { skin: Skin::Well, accent: theme::COIN }, IgnoreHitTest] {
+            Text (
+                style: CAPTION, height: 18, shrink: 0, text_color: theme::COIN,
+                text: ${ Phrase::new("Achievement", "成就达成") }
+            )
+            Text (
+                style: CAPTION, height: 18, min_width: 0, text_color: ColorToken::OnSurface,
+                text: ${ crate::ui::achievements::results_unlock(&game).unwrap_or(NOTHING) }
+            )
+        }
     }
 }
 

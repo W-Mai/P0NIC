@@ -596,6 +596,16 @@ pub enum Cine {
     Transform { tag: TransformTag },
 }
 
+/// The small results view keeps the item page separate from the shop and
+/// the larger desktop grid. Rotation must not discard the inspected group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ResultsTab {
+    #[default]
+    Report,
+    Gear(u16),
+    Records,
+}
+
 /// A user action that would replace or remove a live checkpoint.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunChange {
@@ -746,6 +756,8 @@ pub struct Game {
     /// Current page (`0..`) of owned items shown in the Shop inventory strip.
     #[observe]
     pub item_page: u8,
+    #[observe]
+    pub results_tab: ResultsTab,
     /// Remembered Tab 0 (`Market`) focus index so `Market -> Loadout -> Market` restores your exact spot.
     last_market_focus: u8,
     /// Up to 3 recent non-intrusive acquisition/fusion/clarity toasts (zero heap alloc).
@@ -1019,6 +1031,7 @@ impl Game {
             ring_swap_armed: false,
             selected_item_index: None,
             item_page: 0,
+            results_tab: ResultsTab::Report,
             toasts: [ToastEntry::default(); 3],
             reaction_toast_ms: [0; 5],
             items: ModelList::bounded(MAX_ITEMS).into(),
@@ -2099,12 +2112,14 @@ impl Game {
                 }
             }
             Screen::Results => {
-                let can_revive =
-                    !self.summary.map(|s| s.victory).unwrap_or(true) && self.hud.debt_pct < 100;
+                let can_revive = self.sim.can_hotfix_revive();
                 match action {
                     UiAction::Nav(dir) => {
                         let prev = self.focus_index;
+                        let in_row = can_revive && crate::ui::results::compact();
                         let next = match dir {
+                            NavDir::Right if in_row && prev == 0 => 2,
+                            NavDir::Left if in_row && prev == 1 => 2,
                             NavDir::Up if can_revive => 2,
                             NavDir::Down if prev == 2 => 0,
                             NavDir::Left | NavDir::Up => 0,
@@ -2137,12 +2152,22 @@ impl Game {
                         }
                         true
                     }
-                    UiAction::TabPrev => {
-                        self.step_item_page(-1, 18);
-                        true
-                    }
-                    UiAction::TabNext => {
-                        self.step_item_page(1, 18);
+                    UiAction::TabPrev | UiAction::TabNext => {
+                        let next = action == UiAction::TabNext;
+                        if crate::ui::results::compact() {
+                            use ResultsTab::*;
+                            let last = crate::ui::results::last_gear_page(self.sim.items.len());
+                            self.show_results_tab(match (self.results_tab, next) {
+                                (Report, true) => Gear(0),
+                                (Records, false) => Gear(last),
+                                (Gear(i), true) if i < last => Gear(i + 1),
+                                (Gear(i), false) if i > 0 => Gear(i - 1),
+                                (Gear(_), true) | (Report, false) => Records,
+                                _ => Report,
+                            });
+                        } else {
+                            self.step_item_page(if next { 1 } else { -1 }, 18);
+                        }
                         true
                     }
                     UiAction::Back => {
@@ -3463,6 +3488,23 @@ impl Game {
         self.refresh();
     }
 
+    pub fn show_results_tab(&mut self, tab: ResultsTab) {
+        if self.screen != Screen::Results {
+            return;
+        }
+        let tab = match tab {
+            ResultsTab::Gear(i) => {
+                ResultsTab::Gear(i.min(crate::ui::results::last_gear_page(self.sim.items.len())))
+            }
+            other => other,
+        };
+        if tab != self.results_tab {
+            self.results_tab = tab;
+            self.revision = self.revision.wrapping_add(1);
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
     /// Explicit Hotfix Revive (+35% Tech Debt) from the Defeat results screen.
     pub fn hotfix_revive(&mut self) {
         if self.screen != Screen::Results {
@@ -3471,6 +3513,7 @@ impl Game {
         if self.sim.hotfix_revive() {
             if let Some(before) = self.before_defeat.take() {
                 self.sim.meta = before.meta;
+                crate::ui::achievements::restore_unlocks(&self.sim.meta);
                 self.save.update(|s| before.undo(s));
                 self.checkpoints.flush_profile(&self.save);
                 self.sim.unlocks = Unlocks::default();
@@ -3960,6 +4003,9 @@ impl Game {
             self.clear_run_save();
             self.clear_cine();
             self.summary = Some(self.sim.summary());
+            self.results_tab = ResultsTab::Report;
+            self.item_page = 0;
+            self.unlocks = Unlocks::default();
             // Restore persisted meta so abandoned discoveries do not ghost into Codex.
             if let Some(meta) = self.save.read(|s| MetaState::decode(&s.meta_bytes)) {
                 self.sim.set_meta(meta);
@@ -4285,11 +4331,10 @@ impl Game {
         if self.screen == Screen::Arena && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
         {
             self.clear_cine();
-            self.before_defeat =
-                (self.sim.phase == Phase::Defeat && self.sim.debt.pct < 100).then(|| {
-                    self.save
-                        .read(|s| crate::save::BeforeDefeat::capture(s, self.sim.meta))
-                });
+            self.before_defeat = self.sim.can_hotfix_revive().then(|| {
+                self.save
+                    .read(|s| crate::save::BeforeDefeat::capture(s, self.sim.meta))
+            });
             self.sim.settle_meta();
             let summary = self.sim.summary();
             self.unlocks = self.sim.unlocks;
@@ -4324,6 +4369,7 @@ impl Game {
             }
             self.summary = Some(summary);
             self.item_page = 0;
+            self.results_tab = ResultsTab::Report;
             self.screen = Screen::Results;
             self.paused = false;
             self.stats_panel = false;
