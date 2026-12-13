@@ -338,6 +338,16 @@ const MAX_SHAKE: f32 = 3.0;
 /// is not a straight line.
 const SHAKE_PERIOD_MS: u32 = 50;
 
+// Match the old follow camera's initial 8/s approach, but land exactly on
+// the new floor's spawn before returning control to the normal follow band.
+const FLOOR_PAN_MS: u32 = 500;
+
+#[derive(Clone, Copy)]
+struct FloorPan {
+    from: [Fixed; 3],
+    elapsed_ms: u32,
+}
+
 /// Arena effect state plus the smoothed follow-camera centre.
 #[derive(Clone)]
 pub struct Fx {
@@ -348,6 +358,7 @@ pub struct Fx {
     shake_ms: u32,
     cam: [Fixed; 3],
     cam_ready: bool,
+    floor_pan: Option<FloorPan>,
     player: [Fixed; 3],
     pub view_rect: Rect,
     /// Visible actor uids (player sentinel + nearest on-screen enemies), shared
@@ -418,6 +429,7 @@ impl Default for Fx {
             shake_ms: 0,
             cam: [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(500)],
             cam_ready: false,
+            floor_pan: None,
             player: [Fixed::ZERO; 3],
             view_rect: Rect::new(
                 Fixed::ZERO,
@@ -628,11 +640,18 @@ impl Fx {
         }
     }
 
+    pub(crate) fn floor_panning(&self) -> bool {
+        self.floor_pan.is_some()
+    }
+
     /// Smooth the follow camera toward the player, clamped to the active world bounds.
     pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2], dt_ms: u32) {
         let dx = target[0] - self.prev_player[0];
         let dz = target[2] - self.prev_player[1];
-        let teleported = dx.abs() + dz.abs() > Fixed::from_int(160);
+        // The first sample on another floor is never a stride, even if
+        // the two layouts happen to have nearby spawn coordinates.
+        let arriving = self.floor_pan.is_some_and(|pan| pan.elapsed_ms == 0);
+        let teleported = arriving || dx.abs() + dz.abs() > Fixed::from_int(160);
         if self.cam_ready && dt_ms > 0 && dt_ms <= 200 {
             if !teleported {
                 let dt_s = Fixed::from_ratio(dt_ms as i32, 1000).max(Fixed::from_ratio(1, 240));
@@ -708,9 +727,25 @@ impl Fx {
             _ => target,
         };
         let goal = super::camera::clamp_center(target, half, bounds);
-        if !self.cam_ready || teleported {
+        if !self.cam_ready || (teleported && !arriving) {
+            self.floor_pan = None;
             self.cam = goal;
             self.cam_ready = true;
+            return;
+        }
+        if let Some(pan) = &mut self.floor_pan {
+            pan.elapsed_ms = pan.elapsed_ms.saturating_add(dt_ms).min(FLOOR_PAN_MS);
+            // Quartic ease-out in real time. Interpolate at higher precision
+            // so a long flight across the map doesn't step in 1/256 jumps.
+            let left = Fixed64::from_int(i64::from(FLOOR_PAN_MS - pan.elapsed_ms))
+                / Fixed64::from_int(i64::from(FLOOR_PAN_MS));
+            let weight = left * left * left * left;
+            self.cam = std::array::from_fn(|i| {
+                goal[i] + (Fixed64::from(pan.from[i] - goal[i]) * weight).to_fixed()
+            });
+            if pan.elapsed_ms == FLOOR_PAN_MS {
+                self.floor_pan = None;
+            }
             return;
         }
         if self.cine_focus.is_none() && self.cine_pitch_blend.is_zero() {
@@ -1482,8 +1517,11 @@ impl Fx {
             SimEvent::FloorEntered { .. } => {
                 self.impacts.clear();
                 self.numbers = [NUMBER; NUMBERS];
-                // Two floors can have nearby spawn coordinates but no shared path.
-                self.cam_ready = false;
+                // Initial entry has no previous floor to pan from.
+                self.floor_pan = self.cam_ready.then_some(FloorPan {
+                    from: self.cam,
+                    elapsed_ms: 0,
+                });
                 // Wipe transient ground scars when ascending to a new Tower floor.
                 self.decals = [DECAL; DECALS];
                 self.decal_head = 0;
@@ -2235,6 +2273,38 @@ mod tests {
             fx.tick(8);
         }
         assert_eq!(fx.decals().count(), 0);
+    }
+
+    #[test]
+    fn floor_pan_bypasses_follow_limits_but_regular_teleports_still_snap() {
+        let half = [Fixed::ZERO; 2];
+        let bounds = [Fixed::from_int(4000); 2];
+        let origin = [Fixed::from_int(3300), Fixed::ZERO, Fixed::from_int(400)];
+        let goal = [Fixed::from_int(1100), Fixed::ZERO, Fixed::from_int(1800)];
+        for (touch, dt) in [(false, 16), (true, 8), (true, 33)] {
+            let mut fx = Fx::new();
+            fx.rig.touch = touch;
+            fx.ingest(&SimEvent::FloorEntered { floor: 1, lap: 0 });
+            fx.follow(origin, half, bounds, dt);
+            assert_eq!(fx.cam, origin);
+            fx.ingest(&SimEvent::FloorEntered { floor: 2, lap: 0 });
+            let mut elapsed = 0;
+            while elapsed < FLOOR_PAN_MS {
+                let prev = fx.cam;
+                fx.follow(goal, half, bounds, dt);
+                assert!((goal[0]..=prev[0]).contains(&fx.cam[0]));
+                assert!((prev[2]..=goal[2]).contains(&fx.cam[2]));
+                if elapsed == 0 {
+                    assert!(fx.cam[0] < origin[0] && fx.cam[0] > Fixed::from_int(2600));
+                }
+                elapsed += dt;
+            }
+            assert_eq!(fx.cam, goal);
+            assert!(fx.floor_pan.is_none());
+            assert_eq!(fx.dusts().count(), 0);
+            fx.follow(origin, half, bounds, dt);
+            assert_eq!(fx.cam, origin);
+        }
     }
 
     #[test]

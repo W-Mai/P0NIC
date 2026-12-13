@@ -384,3 +384,51 @@ fn touch_camera_keeps_corners_and_third_person_clear_of_thumb_controls() {
         assert!((y - Fixed::HALF).abs() < Fixed::from_ratio(6, 100));
     }
 }
+
+#[test]
+fn g_at_a_cleared_elevator_pans_and_replays_the_floor_title() {
+    use mirui::input::event::input::PhysicalKey;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Tower);
+    game.set_run_seed(42);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        let tower = &mut g.sim.tower;
+        tower.rooms[6].cleared = true;
+        tower.boss_defeated_this_floor = true;
+        tower.elevator_ready = true;
+        g.sim.player.x = tower.elevator_x;
+        g.sim.player.y = tower.elevator_y;
+    });
+    mock::advance_ms(16);
+    app.tick();
+    mock::advance_ms(5_000);
+    app.tick();
+    let origin = game.read(|g| g.fx.camera().center);
+    game.update(|g| {
+        assert!(g.on_key(PhysicalKey::KeyG, true, false));
+        g.on_key(PhysicalKey::KeyG, false, false);
+        assert_eq!(g.sim.tower.floor, 2);
+    });
+    mock::advance_ms(16);
+    app.tick();
+    let first = game.read(|g| {
+        assert_eq!(g.phase_ms, g.clock_ms);
+        g.fx.camera().center
+    });
+    for _ in 0..32 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    game.read(|g| {
+        let dest = g.fx.camera().center;
+        assert_eq!((dest[0], dest[2]), (g.sim.player.x, g.sim.player.y));
+        assert_ne!(first, origin);
+        assert_ne!(first, dest);
+        assert!(g.clock_ms - g.phase_ms >= 500);
+    });
+}

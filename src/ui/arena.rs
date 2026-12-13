@@ -127,6 +127,25 @@ fn wave_banner_text(lang: crate::i18n::Lang, wave: u32, tower: bool, floor: u8, 
     }
 }
 
+// Reserve the space taken by vitals on the left and the speed button,
+// stats and map on the right. Use the safe width, never the render size.
+fn banner_layout(game: &crate::model::GameHandle) -> (i32, u16) {
+    let _ = game.revision();
+    let area = crate::ui::safe_area::current();
+    let width = game.read(|g| g.input.viewport[0]) - Fixed::from_int(area.left + area.right);
+    if !game.hud().tower_active {
+        return (pick(width, 46, 154), crate::ui::widgets::title_size(width));
+    }
+    match width.to_int() {
+        // Below both plates, with room for the minimap beside the title.
+        ..=459 => (82, theme::TEXT_CAPTION),
+        460..=959 => (pick(width, 56, 132), theme::TEXT_BODY),
+        // In the gap between the plates, including the longer English titles.
+        960..=1119 => (HUD_EDGE, theme::TEXT_BODY),
+        _ => (HUD_EDGE, theme::TEXT_HEADLINE),
+    }
+}
+
 /// Opening wave banner: under the HUD plates and above the fight, fading, and
 /// never intercepting input.
 #[compose]
@@ -134,37 +153,39 @@ fn wave_banner(game: model!(Game)) -> Entity {
     ui! {
         Column (
             position: Position::Absolute,
-            top: 0,
+            top: ${ banner_layout(&game).0 },
             left: 0,
             width: Dimension::FULL,
-            height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width { Padding {
-                top: Dimension::px(pick(width, 46, 154)),
-                right: Dimension::px(12),
-                bottom: Dimension::px(0),
-                left: Dimension::px(12),
-            } },
             visible: ${ game.hud().phase == Phase::Arena
                 && game.hud().boss_name.is_none()
                 && game.cine() == crate::model::Cine::None
-                && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS },
-            opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
+                && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS }
         ) [IgnoreHitTest] {
-            Text (
-                style: TITLE,
-                font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_BODY)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
-                text: ${ wave_banner_text(
-                    game.lang(),
-                    game.hud().wave,
-                    game.hud().tower_active,
-                    game.hud().tower_floor,
-                    game.hud().tower_lap,
-                ) },
-                capacity: 36
-            )
+            View (padding: Padding::hv_px(8, 3), align: AlignItems::Center) [IgnoreHitTest] {
+                View (
+                    position: Position::Absolute, top: 0, left: 0,
+                    width: Dimension::FULL, height: Dimension::FULL,
+                    visible: ${ game.hud().tower_active },
+                    bg_color: theme::PLATE,
+                    opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
+                ) [IgnoreHitTest]
+                Text (
+                    style: TITLE,
+                    opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) },
+                    font_size: ${ FontSize::pixels(banner_layout(&game).1) },
+                    height: ${ Dimension::px(line_box(banner_layout(&game).1)) },
+                    text: ${ wave_banner_text(
+                        game.lang(),
+                        game.hud().wave,
+                        game.hud().tower_active,
+                        game.hud().tower_floor,
+                        game.hud().tower_lap,
+                    ) },
+                    capacity: 36
+                )
+            }
         }
     }
 }
@@ -2816,12 +2837,20 @@ fn context_has_tertiary(prompt: ContextPrompt) -> bool {
     )
 }
 
+// Keep keyboard input responsive, but don't advertise the destination
+// workbench while the camera is still flying past other rooms.
+fn show_context(game: &crate::model::GameHandle) -> bool {
+    let _ = game.revision();
+    game.hud().phase == Phase::Arena
+        && game.hud().context_prompt != ContextPrompt::None
+        && !game.read(|g| g.fx.floor_panning())
+}
+
 /// The bottom 52 logical pixels are outside both combat gesture zones.
 /// Keep interaction targets there, below the skill buttons, on touch phones.
 fn context_docked(game: &crate::model::GameHandle) -> bool {
     game.input_mode() == InputMode::Touch
-        && game.hud().phase == Phase::Arena
-        && game.hud().context_prompt != ContextPrompt::None
+        && show_context(game)
         && is_compact(game.read(|g| g.input.viewport[0]))
 }
 
@@ -2880,9 +2909,7 @@ fn touch_context_dock(game: model!(Game)) -> Entity {
 fn context_hover_card(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            visible: ${ game.hud().phase == Phase::Arena
-                && game.hud().context_prompt != ContextPrompt::None
-                && !context_docked(&game) },
+            visible: ${ show_context(&game) && !context_docked(&game) },
             // Use the gap between the two docks for the single shop action.
             // Above both docks it hides the player on short chase screens.
             translate_y: ${ if game.hud().context_prompt == ContextPrompt::ShopBench

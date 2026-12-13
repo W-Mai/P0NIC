@@ -1056,6 +1056,9 @@ impl Game {
                             regular_n += 1;
                         }
                         match event {
+                            // Elevators and rifts keep Phase::Arena, so the
+                            // phase change hook won't restart the floor title.
+                            SimEvent::FloorEntered { .. } => self.phase_ms = now_ms,
                             SimEvent::PlayerHit { .. } => player_hit = true,
                             SimEvent::ShieldBroken { .. } => shield_broke = true,
                             SimEvent::WeaponMerged { weapon, tier } => {
