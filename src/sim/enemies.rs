@@ -848,6 +848,13 @@ impl Sim {
         let mut i = 0;
         while i < self.enemies.len() {
             if self.enemies[i].alive && self.enemies[i].hp <= Fixed::ZERO {
+                if self.boss_arena.merge_split_done && self.enemies[i].merge_branch() {
+                    // Exceptional damage (e.g. a burn tick) can cross zero
+                    // without using the damage gate. Keep both participants.
+                    self.enemies[i].hp = self.enemies[i].merge_floor();
+                    i += 1;
+                    continue;
+                }
                 let (uid, kind, x, y, elite, radius, role) = (
                     self.enemies[i].uid,
                     self.enemies[i].kind,

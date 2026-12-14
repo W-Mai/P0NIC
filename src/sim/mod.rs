@@ -590,10 +590,12 @@ impl Sim {
         if !self.tower.active {
             self.update_spawner(enemy_dt);
         }
+        // On-kill explosions can freeze a branch on the last tick of the
+        // window. Resolve the gate only after all damage for this tick.
+        self.reap_enemies();
         if self.boss_arena.merge_split_done && !self.cinematic {
             self.sync_branches(dt);
         }
-        self.reap_enemies();
         if self.focus.is_some() && self.focus_spot().is_none() {
             self.focus = None;
         }

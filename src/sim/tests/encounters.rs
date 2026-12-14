@@ -376,3 +376,39 @@ fn counter_is_owned_by_the_original_caster_and_cannot_double_fire() {
             .any(|h| matches!(h.kind, HazardKind::Intercept(_)))
     );
 }
+
+#[test]
+fn a_kill_explosion_at_the_end_of_a_tick_starts_the_branch_clock_immediately() {
+    for freeze_other in [false, true] {
+        let mut s = split();
+        s.weapons[0].cooldown = Fixed::from_int(30);
+        s.items.push(ItemInst {
+            def: ItemId::ShitMountain,
+            tier: 1,
+        });
+        s.enemies[1].hp = s.enemies[1].merge_floor() + Fixed::ONE;
+        let (x, y) = (s.enemies[1].x, s.enemies[1].y);
+        s.spawn_enemy(EnemyId::Chaser, x, y, false);
+        s.enemies[2].hp = Fixed::ZERO;
+        if freeze_other {
+            s.enemies[0].hp = s.enemies[0].merge_floor();
+            s.boss_arena.merge_rebase_timer = FIXED_DT;
+        }
+        s.step(
+            FIXED_DT,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+        assert_eq!(s.kills, 1);
+        if freeze_other {
+            assert_eq!(s.enemies.len(), 1);
+            assert_eq!(s.enemies[0].phase, 2);
+            assert!(s.enemies[0].stagger_timer > Fixed::ZERO);
+        } else {
+            assert!(s.enemies[1].merge_frozen());
+            assert_eq!(s.boss_arena.merge_rebase_timer, Fixed::from_int(5));
+        }
+    }
+}

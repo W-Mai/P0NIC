@@ -1,5 +1,5 @@
 //! Merge Hell has one shared phase boundary. A branch at the boundary is
-//! inert but stays in its slot until the next safe removal pass.
+//! inert until the end-of-tick gate retires the duplicate, without loot.
 use super::{AiState, BOSS_STAGGER_DURATION, BossRole, Enemy, Sim, SimEvent};
 use crate::data::EnemyId;
 use mirui::types::Fixed;
@@ -69,8 +69,8 @@ impl Sim {
                 .position(|e| e.alive && e.boss_role == BossRole::MergeIncoming)
             {
                 if let Some(h) = head {
-                    self.enemies[i].hp = Fixed::ZERO;
                     self.boss_uid = Some(self.enemies[h].uid);
+                    self.remove_enemy_slot(i);
                 } else {
                     self.enemies[i].boss_role = BossRole::Standard;
                     self.boss_uid = Some(self.enemies[i].uid);
@@ -110,7 +110,6 @@ impl Sim {
                 *timer = Fixed::ZERO;
                 self.boss_arena.merge_split_done = false;
                 // No second boss kill, drops, charges, or victory notification.
-                self.enemies[incoming].hp = Fixed::ZERO;
                 self.enemies[head].phase = 2;
                 self.enemies[head].phase_invuln = Fixed::ZERO;
                 self.spell_cd[head] = Fixed::ZERO;
@@ -121,6 +120,8 @@ impl Sim {
                     phase: 2,
                 });
                 self.trigger_boss_stagger(head, BOSS_STAGGER_DURATION);
+                // Removing a slot can move the head. No indexed access after this.
+                self.remove_enemy_slot(incoming);
             }
             _ if *timer <= Fixed::ZERO => *timer = Fixed::from_int(5),
             _ => {
