@@ -34,7 +34,7 @@ use crate::ui::pause::pause;
 use crate::ui::route::objective;
 use crate::ui::shop::shop;
 use crate::ui::surface::{Skin, Surface};
-use crate::ui::touch_hud::{touch_action_arc, virtual_joystick};
+use crate::ui::touch_hud::{CombatButton, touch_action_arc, virtual_joystick};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, FIGURE, LABEL, METER, METER_BAR, PROMPT_ACTIVE, PROMPT_AIM,
     PROMPT_CAMERA, PROMPT_DASH, PROMPT_MACRO, PROMPT_PAUSE, PROMPT_STATS, PromptKind, TITLE,
@@ -407,6 +407,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                     ) [
                         Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
+                        CombatButton,
                     ] on Tap { game.toggle_speed(); } {
                         Text (
                             style: LABEL,
@@ -458,6 +459,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                         ) [
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
+                            CombatButton,
                         ] on Tap { game.toggle_pause(); } {
                             Text (
                                 style: LABEL,
@@ -485,6 +487,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                         ) [
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
+                            CombatButton,
                         ] on Tap { game.toggle_stats(); } {
                             Text (
                                 style: LABEL,
@@ -1485,6 +1488,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     ) [
                         Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
                         InteractionFeedback,
+                        CombatButton,
                     ] on Tap { game.use_macro(); } {
                         Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                             View (
@@ -1531,6 +1535,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                         ) [
                             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                             InteractionFeedback,
+                            CombatButton,
                         ] on Tap { game.toggle_aim(); } {
                             Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                                 Text (
@@ -1565,6 +1570,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     ) [
                         Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
+                        CombatButton,
                     ] on Tap { game.dash(); } {
                         Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                             Text (
@@ -1593,6 +1599,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     ) [
                         Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                         InteractionFeedback,
+                        CombatButton,
                     ] on Tap { game.use_active(); } {
                         Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                             View (
@@ -1658,6 +1665,7 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                 Glint { game: game.clone(), period_ms: 2600 },
                 InteractionFeedback,
+                CombatButton,
             ] on Tap { game.toggle_camera(); } {
                 Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
                     Text (
@@ -3158,6 +3166,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
                 InteractionFeedback,
+                CombatButton,
             ] on Tap { game.interact_primary(); } {
                 Text (
                     style: LABEL,
@@ -3177,6 +3186,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Error },
                 InteractionFeedback,
+                CombatButton,
             ] on Tap { game.interact_secondary(); } {
                 Text (
                     style: LABEL,
@@ -3195,6 +3205,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Success },
                 InteractionFeedback,
+                CombatButton,
             ] on Tap { game.interact_tertiary(); } {
                 Text (
                     style: LABEL,

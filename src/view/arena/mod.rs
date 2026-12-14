@@ -14,6 +14,14 @@ mod visibility;
 
 pub use fx::Fx;
 
+pub(crate) fn occluded(
+    cam: mirui_sprite_stack::Camera,
+    tower: &crate::sim::TowerState,
+    pos: [mirui::types::Fixed; 3],
+) -> bool {
+    visibility::Sight::new(cam, tower).is_some_and(|s| s.blocked(pos))
+}
+
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 

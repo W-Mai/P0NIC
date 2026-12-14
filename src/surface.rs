@@ -422,6 +422,8 @@ impl<S: FramebufferAccess> Surface for ScaledSurface<S> {
             Some(watch) => watch.translate(event),
             None => event,
         };
+        #[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
+        crate::input::mouse::observe(&event);
         match event {
             InputEvent::PointerDown {
                 kind: mirui::surface::PointerKind::Touch,

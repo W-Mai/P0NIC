@@ -14,6 +14,7 @@ use crate::sim::{MoveInput, Phase};
 
 #[cfg(any(feature = "desktop", target_arch = "wasm32", test))]
 pub(crate) mod mouse;
+pub(crate) mod target;
 pub(crate) fn combat_input_enabled(game: &Game) -> bool {
     game.screen == Screen::Arena
         && game.hud.phase == Phase::Arena
@@ -70,6 +71,7 @@ pub enum UiAction {
     UseActive,
     UseMacro,
     ToggleAim,
+    CycleTarget,
     InteractPrimary,
     InteractSecondary,
     InteractTertiary,
@@ -106,6 +108,7 @@ impl TurnControl {
 /// Visual and mechanical state of the floating virtual joystick in touch mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TouchStickState {
+    pub(crate) tap: Option<target::Tap>,
     pub active: bool,
     pub pointer_id: Option<i32>,
     /// Floating base centre in logical viewport pixels.
@@ -128,6 +131,7 @@ pub struct TouchStickState {
 impl Default for TouchStickState {
     fn default() -> Self {
         Self {
+            tap: None,
             active: false,
             pointer_id: None,
             origin: [Fixed::ZERO; 2],
@@ -144,6 +148,7 @@ impl Default for TouchStickState {
 
 impl TouchStickState {
     pub fn clear(&mut self) {
+        self.tap = None;
         self.active = false;
         self.pointer_id = None;
         self.axis = [Fixed::ZERO; 2];
@@ -173,9 +178,9 @@ pub struct InputState {
     pub stick: TouchStickState,
     /// Last observed logical viewport size, used for touch hit-zone layout.
     pub viewport: [Fixed; 2],
-    /// Last laid-out dash, artifact, macro and minimap hit targets. These
+    /// Last laid-out combat HUD hit targets. These
     /// use full canvas coordinates, including any safe-area offset.
-    pub touch_buttons: [Rect; 4],
+    pub touch_buttons: [Rect; 20],
 }
 
 impl Default for InputState {
@@ -191,7 +196,7 @@ impl Default for InputState {
             analog_aim: [Fixed::ZERO; 2],
             stick: TouchStickState::default(),
             viewport: [Fixed::from_int(1280), Fixed::from_int(720)],
-            touch_buttons: [Rect::ZERO; 4],
+            touch_buttons: [Rect::ZERO; 20],
         }
     }
 }

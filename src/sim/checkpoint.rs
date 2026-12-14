@@ -886,6 +886,7 @@ record!(Sim {
     daily_started_on: None,
     feats: RunFeats::default(),
     clearance_draws: 0,
+    focus: None,
     next_spawn: None,
 });
 

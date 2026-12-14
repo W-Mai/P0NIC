@@ -2174,6 +2174,7 @@ impl Game {
                             self.use_macro();
                             true
                         }
+                        UiAction::CycleTarget => crate::input::target::select(self, None),
                         UiAction::ToggleAim => {
                             self.toggle_aim();
                             true

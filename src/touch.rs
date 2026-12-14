@@ -134,7 +134,7 @@ fn controls(game: &Game) -> mirui::types::Rect {
     )
 }
 
-fn over_button(game: &Game, x: Fixed, y: Fixed) -> bool {
+pub(crate) fn over_button(game: &Game, x: Fixed, y: Fixed) -> bool {
     game.input
         .touch_buttons
         .iter()
@@ -144,12 +144,14 @@ fn over_button(game: &Game, x: Fixed, y: Fixed) -> bool {
 /// Apply one touch sample to `game`. Returns `true` when claimed by a cinematic,
 /// the virtual joystick or the look-swipe control.
 pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
+    use crate::input::target::Tap;
     game.set_input_mode(InputMode::Touch);
     if sample.phase == TouchPhase::Down {
         game.skip_cine();
     }
 
     if !combat_input_enabled(game) {
+        game.input.stick.tap = None;
         if game.input.stick.active || game.input.stick.look_pointer_id.is_some() {
             game.input.stick.clear();
             game.input.stick.fade_ms = now_ms;
@@ -180,6 +182,9 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             if x < Fixed::ZERO || x >= vw || over_button(game, sample.x, sample.y) {
                 return false;
             }
+            if y >= Fixed::ZERO && y < vh {
+                game.input.stick.tap = Some(Tap::begin(sample.id, sample.x, sample.y, now_ms));
+            }
             if game.input.stick.pointer_id.is_none() && in_joystick_zone(x, y, vw, vh) {
                 let ox = clamp_x(sample.x);
                 let oy = clamp_y(sample.y);
@@ -202,6 +207,7 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             false
         }
         TouchPhase::Move => {
+            Tap::cancel_drag(&mut game.input.stick.tap, sample.id, sample.x, sample.y);
             if game.input.stick.pointer_id == Some(sample.id) {
                 let mut ox = game.input.stick.origin[0];
                 let mut oy = game.input.stick.origin[1];
@@ -247,7 +253,17 @@ pub fn apply_sample(game: &mut Game, sample: TouchSample, now_ms: u64) -> bool {
             false
         }
         TouchPhase::Up | TouchPhase::Cancel => {
-            let mut claimed = false;
+            let tap = Tap::end(
+                &mut game.input.stick.tap,
+                sample.id,
+                sample.x,
+                sample.y,
+                now_ms,
+            );
+            let mut claimed = sample.phase == TouchPhase::Up
+                && tap.is_some()
+                && !over_button(game, sample.x, sample.y)
+                && crate::input::target::select(game, tap);
             if game.input.stick.pointer_id == Some(sample.id) {
                 game.input.stick.active = false;
                 game.input.stick.pointer_id = None;
@@ -312,6 +328,97 @@ mod tests {
         game.start_run();
         game.input.viewport = [Fixed::from_int(1280), Fixed::from_int(720)];
         game
+    }
+
+    #[test]
+    fn tap_selects_on_both_cameras_without_stealing_a_stick_or_hud_press() {
+        use crate::sim::{BossNode, BossNodeKind, RunMode};
+        use mirui::types::Rect;
+        let mut app = App::headless(1280, 720);
+        let save = crate::save::install(&mut app, None);
+        let mut g = Game::new(Signal::new(Locale::ZhCn), save);
+        g.set_mode(RunMode::Classic);
+        g.start_run();
+        g.cine = crate::model::Cine::None;
+        let f = Fixed::from_int;
+        let (x, y) = (g.sim.player.x, g.sim.player.y);
+        let n = BossNode {
+            active: true,
+            kind: BossNodeKind::GoldStickyNote,
+            x: x + f(115),
+            y: y + f(128),
+            radius: f(20),
+            hp: f(1),
+            max_hp: f(1),
+            ..BossNode::default()
+        };
+        g.sim.boss_arena.nodes[0] = n;
+        g.fx.view_rect = Rect::new(f(0), f(0), f(1280), f(720));
+        g.fx.follow([x, f(0), y], [f(300), f(200)], [f(1600), f(1000)], 16);
+        for third in [false, true] {
+            g.fx.rig.restore(third, Fixed::PI / 2);
+            let p = crate::view::arena::camera::project(
+                g.fx.camera(),
+                g.fx.view_rect,
+                [n.x, n.radius, n.y],
+            )
+            .unwrap();
+            let thumb = TouchSample {
+                phase: TouchPhase::Down,
+                id: 1,
+                x: f(155),
+                y: f(400),
+            };
+            assert!(apply_sample(&mut g, thumb, 0));
+            let down = TouchSample {
+                phase: TouchPhase::Down,
+                id: 2,
+                x: p.x,
+                y: p.y,
+            };
+            let up = TouchSample {
+                phase: TouchPhase::Up,
+                ..down
+            };
+            for swipe in [true, false] {
+                apply_sample(&mut g, down, 100);
+                if swipe {
+                    apply_sample(
+                        &mut g,
+                        TouchSample {
+                            phase: TouchPhase::Move,
+                            x: p.x + f(30),
+                            ..down
+                        },
+                        130,
+                    );
+                }
+                apply_sample(&mut g, up, 175);
+                assert_eq!(
+                    g.sim.focus_spot().is_some(),
+                    !swipe,
+                    "camera={third} target={p:?}"
+                );
+                assert_eq!(g.input.stick.pointer_id, Some(1));
+            }
+            g.sim.focus = None;
+            g.input.touch_buttons[0] = Rect::new(p.x - f(10), p.y - f(10), f(20), f(20));
+            apply_sample(&mut g, down, 300);
+            apply_sample(&mut g, up, 350);
+            assert!(g.sim.focus.is_none());
+            g.input.touch_buttons[0] = Rect::ZERO;
+            apply_sample(&mut g, down, 400);
+            apply_sample(&mut g, up, 800);
+            assert!(g.sim.focus.is_none());
+            apply_sample(
+                &mut g,
+                TouchSample {
+                    phase: TouchPhase::Up,
+                    ..thumb
+                },
+                920,
+            );
+        }
     }
 
     #[test]

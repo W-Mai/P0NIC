@@ -13,6 +13,7 @@ pub(crate) mod checkpoint;
 pub mod enemies;
 pub mod events;
 mod feats;
+pub(crate) mod focus;
 pub mod pickups;
 pub mod player;
 pub mod projectiles;
@@ -229,6 +230,7 @@ pub struct Sim {
     /// step at 60 Hz, so carrying the remainder keeps the spawn rate independent
     /// of the step size.
     pub(crate) spawn_frac: Fixed64,
+    pub(crate) focus: Option<focus::Mark>,
     /// One weighted draw, held until its spawn points have accrued.
     pub(crate) next_spawn: Option<crate::data::EnemyId>,
     pub(crate) events: Vec<SimEvent>,
@@ -398,6 +400,7 @@ impl Sim {
             boss_uid: None,
             spawn_accum: Fixed::ZERO,
             spawn_frac: Fixed64::ZERO,
+            focus: None,
             next_spawn: None,
             events: Vec::with_capacity(MAX_EVENTS),
             contacts: Vec::with_capacity(MAX_EVENTS),
@@ -567,6 +570,9 @@ impl Sim {
             self.sync_branches(dt);
         }
         self.reap_enemies();
+        if self.focus.is_some() && self.focus_spot().is_none() {
+            self.focus = None;
+        }
         self.update_route_fork(dt);
         self.check_player_death();
         if self.phase == Phase::Arena
@@ -1332,6 +1338,7 @@ impl Sim {
         self.black_holes = [BlackHole::default(); MAX_BLACK_HOLES];
         self.pointer_arc_n = 0;
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
+        self.focus = None;
         self.next_spawn = None;
         self.enemies.clear();
         self.feats.poisoned.fill(0);

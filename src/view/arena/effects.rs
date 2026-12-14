@@ -6471,12 +6471,42 @@ fn ctrl_f_lock(
     sim: &crate::sim::Sim,
     fx: &crate::view::arena::Fx,
 ) {
+    if let Some(spot) = sim.focus_spot() {
+        let base = [spot.x, Fixed::ONE, spot.y];
+        if let Some(c) = project(cam, view, base)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, base, spot.radius + Fixed::from_int(10))
+                .clamp(Fixed::from_int(16), Fixed::from_int(80));
+            let ry = r * Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(35, 100));
+            pixel_floor_pad(p, c, r, ry, Color::rgb(75, 251, 225), 3);
+            for side in [-1, 1] {
+                let tip = Point::new(c.x + r * side, c.y);
+                for dy in [-6, 6] {
+                    p.line(
+                        tip,
+                        Point::new(tip.x + Fixed::from_int(side * 8), c.y + Fixed::from_int(dy)),
+                        Color::rgb(223, 255, 242),
+                        Fixed::from_int(3),
+                    );
+                }
+            }
+        }
+        return;
+    }
+    if !sim
+        .weapons
+        .iter()
+        .any(|w| w.def == crate::data::WeaponId::CtrlF)
+    {
+        return;
+    }
     let mut best: Option<(Fixed, Fixed, Fixed)> = None;
     for &uid in &fx.visible[..fx.visible_count] {
         if uid == crate::view::arena::stage::PLAYER_UID {
             continue;
         }
-        let Some(e) = sim.enemies.iter().find(|e| e.uid == uid && e.alive) else {
+        let Some(e) = sim.enemies.iter().find(|e| e.uid == uid && e.targetable()) else {
             continue;
         };
         if best.map(|(hp, _, _)| e.hp > hp).unwrap_or(true) {

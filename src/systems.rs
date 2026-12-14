@@ -35,7 +35,7 @@ pub fn step_game(
         // Use the actual last frame, including rotation, cutouts and any
         // missing action slots. Never approximate the arc by a dead corner.
         state.input.touch_buttons.fill(Rect::ZERO);
-        if state.input_mode == InputMode::Touch {
+        if crate::input::combat_input_enabled(state) {
             let mut slots = state.input.touch_buttons.iter_mut();
             for (_, rect, hidden) in buttons {
                 if hidden.is_none()

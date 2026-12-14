@@ -177,6 +177,7 @@ impl Sim {
 
     /// Toggle Auto / Manual weapon targeting.
     pub fn toggle_aim_mode(&mut self) -> AimMode {
+        self.focus = None;
         self.active.aim_mode = match self.active.aim_mode {
             AimMode::Auto => AimMode::Manual,
             AimMode::Manual => AimMode::Auto,
@@ -251,6 +252,7 @@ impl Sim {
             cd = (cd * Fixed::from_ratio(65, 100)).max(Fixed::from_ratio(4, 10));
         }
         let (ox, oy) = (self.player.x, self.player.y);
+        self.focus = None;
         self.dash.cooldown = cd;
         self.dash.cooldown_max = cd;
         self.dash.timer = DASH_DURATION;

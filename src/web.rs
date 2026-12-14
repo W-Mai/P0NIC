@@ -332,6 +332,7 @@ impl Surface for GameCanvas {
         self.inner
             .poll_event()
             .map(|event| self.mouse.translate(event))
+            .inspect(crate::input::mouse::observe)
     }
 
     fn flush(&mut self, area: PhysicalRect) -> Result<(), RenderError> {

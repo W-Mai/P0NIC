@@ -776,6 +776,7 @@ impl Sim {
         self.clearance_draws = 0;
         self.next_spawn = None;
         self.world_props.clear();
+        self.focus = None;
         self.enemies.clear();
         self.feats.poisoned.fill(0);
         self.projectiles.clear();

@@ -598,7 +598,17 @@ impl Sim {
         let mut shop_aggro = false;
         let mut hit_any = false;
         let eff_dmg = if breach { dmg * 3 } else { dmg };
-        for prop in &mut self.world_props.props {
+        let preferred = self.focus.and_then(|m| match m.target {
+            super::focus::Target::Prop(i, _, px, py)
+                if self.focus_spot().is_some()
+                    && dist(x, y, px, py) <= r + self.world_props.props[i].radius =>
+            {
+                Some(i)
+            }
+            _ => None,
+        });
+        let (before, after) = self.world_props.props.split_at_mut(preferred.unwrap_or(0));
+        for prop in after.iter_mut().chain(before) {
             if !prop.destructible() {
                 continue;
             }

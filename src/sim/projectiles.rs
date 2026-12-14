@@ -141,14 +141,22 @@ impl Sim {
                     && self.projectiles[i].ast.contains(AstFlags::HOMING)
                 {
                     let (cx, cy) = (self.projectiles[i].x, self.projectiles[i].y);
-                    let target = if self.projectiles[i].style == ProjStyle::OomSupernova {
-                        self.max_hp_enemy(cx, cy, Fixed::from_int(900))
-                    } else {
-                        self.nearest_enemy(cx, cy, Fixed::from_int(420))
-                    };
-                    if let Some(ti) = target {
-                        let desired =
-                            Fixed::atan2(self.enemies[ti].y - cy, self.enemies[ti].x - cx);
+                    let nova = self.projectiles[i].style == ProjStyle::OomSupernova;
+                    let range = Fixed::from_int(if nova { 900 } else { 420 });
+                    let target = self
+                        .focus_spot()
+                        .filter(|s| dist(cx, cy, s.x, s.y) <= range)
+                        .map(|s| (s.x, s.y))
+                        .or_else(|| {
+                            let ti = if nova {
+                                self.max_hp_enemy(cx, cy, range)
+                            } else {
+                                self.nearest_enemy(cx, cy, range)
+                            }?;
+                            Some((self.enemies[ti].x, self.enemies[ti].y))
+                        });
+                    if let Some((tx, ty)) = target {
+                        let desired = Fixed::atan2(ty - cy, tx - cx);
                         let sp = (vx * vx + vy * vy).sqrt().max(Fixed::from_int(160));
                         let turn = Fixed::from_ratio(18, 100);
                         let nx = vx * (Fixed::ONE - turn) + Fixed::cos_rad(desired) * sp * turn;

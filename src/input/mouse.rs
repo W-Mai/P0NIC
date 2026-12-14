@@ -5,7 +5,9 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
+use super::target::Tap;
 use mirui::surface::{InputEvent, PointerKind};
+use mirui::types::Fixed;
 
 use super::{InputMode, UiAction, combat_input_enabled};
 use crate::model::Game;
@@ -69,15 +71,59 @@ impl Buttons {
 // Consume once on the game thread, after the pointer and keys have settled.
 thread_local! {
     static PRESSES: Cell<(bool,bool)> = const { Cell::new((false,false)) };
+    static PRESS: Cell<Option<Tap>> = const {Cell::new(None)};
+    static CLICK: Cell<Option<[Fixed;2]>> = const {Cell::new(None)};
+}
+
+// Observe the final logical coordinates, after surface scaling and
+// conversion of secondary button edges into pointer movement.
+pub(crate) fn observe(event: &InputEvent) {
+    use PointerKind::{Mouse, Pen};
+    let now = || mirui::core::time::clock_now_ns() / 1_000_000;
+    PRESS.with(|press| {
+        let mut tap = press.get();
+        match *event {
+            InputEvent::PointerDown {
+                kind: Mouse | Pen,
+                id,
+                x,
+                y,
+            } => tap = Some(Tap::begin(i32::from(id), x, y, now())),
+            InputEvent::PointerMove {
+                kind: Mouse | Pen,
+                id,
+                x,
+                y,
+            } => Tap::cancel_drag(&mut tap, i32::from(id), x, y),
+            InputEvent::PointerUp {
+                kind: Mouse | Pen,
+                id,
+                x,
+                y,
+            } => CLICK.with(|click| click.set(Tap::end(&mut tap, i32::from(id), x, y, now()))),
+            InputEvent::PointerCancel {
+                kind: Mouse | Pen, ..
+            } => tap = None,
+            _ => return,
+        }
+        press.set(tap);
+    });
 }
 
 pub(crate) fn drain_into(game: &mut Game) {
+    let click = CLICK.with(Cell::take);
     let (aim, dash) = PRESSES.with(Cell::take);
-    if !(aim || dash) || !game.input.focused || game.input.suspended || !combat_input_enabled(game)
+    if !(aim || dash || click.is_some())
+        || !game.input.focused
+        || game.input.suspended
+        || !combat_input_enabled(game)
     {
         return;
     }
     game.set_input_mode(InputMode::Keyboard);
+    if click.is_some() && !dash && !aim {
+        super::target::select(game, click);
+    }
     if aim {
         game.dispatch_action(UiAction::ToggleAim);
     }

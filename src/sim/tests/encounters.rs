@@ -149,3 +149,67 @@ fn an_old_split_with_only_one_phase_three_branch_is_finishable() {
         assert_eq!(s.kills, 0);
     }
 }
+
+#[test]
+fn tap_beats_auto_for_melee_and_ranged_then_expires_or_cancels() {
+    use super::super::focus::Target;
+    for w in [WeaponId::ShortArrow, WeaponId::ShortClub] {
+        let mut s = Sim::new(cfg(w));
+        let f = Fixed::from_int;
+        let (x, y) = (s.player.x, s.player.y);
+        s.spawn_enemy(EnemyId::Runner, x - f(25), y, false);
+        let uid = s.spawn_enemy(EnemyId::Runner, x + f(38), y, false);
+        assert!(s.focus_on(Target::Enemy(uid)));
+        s.weapons[0].cooldown = Fixed::ZERO;
+        s.update_weapons(FIXED_DT, false);
+        assert!(s.weapons[0].aim.abs() < Fixed::HALF);
+        s.enemies.swap_remove(0);
+        assert_eq!(s.focus_spot().unwrap().x, s.enemies[0].x);
+        s.enemies.clear();
+        assert!(s.focus_spot().is_none());
+        s.boss_arena.nodes[1] = BossNode {
+            active: true,
+            kind: BossNodeKind::GoldStickyNote,
+            x,
+            y: y + f(34),
+            radius: f(15),
+            hp: f(90),
+            max_hp: f(90),
+            ..BossNode::default()
+        };
+        let mark = s.candidates().next().unwrap();
+        assert!(s.focus_on(mark));
+        assert_eq!(s.focus_in_range(f(10), f(10)), None);
+        s.weapons[0].cooldown = Fixed::ZERO;
+        s.update_weapons(FIXED_DT, false);
+        assert!(s.weapons[0].aim > Fixed::ONE);
+        if w == WeaponId::ShortClub {
+            assert!(s.boss_arena.nodes[1].hp < f(90));
+        }
+        s.time += f(3);
+        assert!(s.focus_spot().is_none());
+        assert!(s.focus_on(mark));
+        s.boss_arena.nodes[1].x += f(1);
+        assert!(s.focus_spot().is_none());
+        s.boss_arena.nodes[1].x = x;
+        assert!(s.focus_on(mark));
+        assert!(s.trigger_dash(MoveInput {
+            x: Fixed::ONE,
+            y: Fixed::ZERO
+        }));
+        assert!(s.focus_spot().is_none());
+        assert_eq!(s.active.aim_mode, AimMode::Auto);
+    }
+}
+
+#[test]
+fn cannot_focus_the_shopkeeper_or_a_waiting_branch() {
+    use super::super::focus::Target;
+    let mut s = split();
+    s.enemies[1].hp = s.enemies[1].merge_floor();
+    assert!(!s.focus_on(Target::Enemy(s.enemies[1].uid)));
+    let (x, y) = (s.player.x, s.player.y);
+    assert!(s.spawn_prop(PropKind::Shopkeeper, x, y, 0));
+    assert!(!s.focus_on(Target::Prop(0, PropKind::Shopkeeper, x, y)));
+    assert!(s.candidates().all(|t| matches!(t, Target::Enemy(_))));
+}

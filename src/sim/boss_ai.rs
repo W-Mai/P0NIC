@@ -1265,25 +1265,26 @@ impl Sim {
     /// Damage shootable Boss arena nodes (AlarmNode, StickyNote, GoldStickyNote,
     /// BugEgg, CryoCooler, BillDrone). Returns `true` if a node absorbed the hit!
     pub(crate) fn hit_boss_node(&mut self, x: Fixed, y: Fixed, r: Fixed, dmg: Fixed) -> bool {
-        let mut destroyed: Option<(BossNodeKind, Fixed, Fixed)> = None;
-        for node in &mut self.boss_arena.nodes {
-            if !node.shootable() {
-                continue;
+        let hit = |n: &BossNode| n.shootable() && dist(x, y, n.x, n.y) <= r + n.radius;
+        let preferred = self.focus.and_then(|m| match m.target {
+            super::focus::Target::Node(i, _, _, _)
+                if self.boss_arena.nodes.get(i).is_some_and(hit) && self.focus_spot().is_some() =>
+            {
+                Some(i)
             }
-            if dist(x, y, node.x, node.y) <= r + node.radius {
-                node.hp -= dmg;
-                if node.hp <= Fixed::ZERO {
-                    node.active = false;
-                    destroyed = Some((node.kind, node.x, node.y));
-                }
-                break;
-            }
+            _ => None,
+        });
+        let Some(i) = preferred.or_else(|| self.boss_arena.nodes.iter().position(hit)) else {
+            return false;
+        };
+        let node = &mut self.boss_arena.nodes[i];
+        node.hp -= dmg;
+        if node.hp <= Fixed::ZERO {
+            node.active = false;
+            let n = *node;
+            self.on_boss_node_destroyed(n.kind, n.x, n.y);
         }
-        if let Some((kind, nx, ny)) = destroyed {
-            self.on_boss_node_destroyed(kind, nx, ny);
-            return true;
-        }
-        false
+        true
     }
 
     fn on_boss_node_destroyed(&mut self, kind: BossNodeKind, nx: Fixed, ny: Fixed) {
