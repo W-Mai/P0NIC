@@ -310,6 +310,7 @@ fn frame_cost_tower_and_bosses_1x() {
                         aux: Fixed::ZERO,
                     };
                 }
+                sim.boss_arena.laser_uid = (!dark).then_some(e.uid);
                 sim.boss_arena.laser = BossLaser {
                     active: !dark,
                     origin_x: x,

@@ -1274,12 +1274,9 @@ fn boss_arena_ground_fx(
     // 3. Dark safety shadow cones behind StonePillars during Golem meltdown laser.
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
-        let is_monolith = sim.boss_uid.and_then(|uid| {
-            sim.enemies
-                .iter()
-                .find(|e| e.alive && e.uid == uid)
-                .map(|e| e.boss_role == BossRole::LegacyMonolith)
-        }) == Some(true);
+        let is_monolith = sim
+            .sweep_caster()
+            .is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
         if !is_monolith {
             for (x, y, radius) in sim.laser_cover() {
                 let vx = x - l.origin_x;
@@ -1546,10 +1543,6 @@ fn boss_arena_airborne_fx(
 
     // 1. Elevated Boss Arena Nodes (pixel-art sprites for Alarm/Sticky/Egg/Drone;
     //    real 3D voxel meshes for Pillars/ServerRack/CryoCooler live on StackStage!).
-    let live_boss_pos = sim
-        .boss_uid
-        .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
-        .map(|b| (b.x, b.y));
     for node in &sim.boss_arena.nodes {
         if !node.active {
             continue;
@@ -1609,8 +1602,16 @@ fn boss_arena_airborne_fx(
                 );
             }
             BossNodeKind::BugEgg => {
-                if let Some((bx, by)) = live_boss_pos
-                    && let Some(bp) = project(cam, view, [fixed(bx), fixed(14.0), fixed(by)])
+                if let Some(i) = sim.boss_node_owner(node.kind)
+                    && let Some(bp) = project(
+                        cam,
+                        view,
+                        [
+                            fixed(sim.enemies[i].x),
+                            fixed(14.0),
+                            fixed(sim.enemies[i].y),
+                        ],
+                    )
                 {
                     energy_tether(
                         p,
@@ -1706,9 +1707,7 @@ fn boss_arena_airborne_fx(
                 let w =
                     (r * Fixed::from_ratio(42, 100)).clamp(Fixed::from_int(5), Fixed::from_int(14));
                 // Animated emerald data-stream tether pulsing from pylon apex into LegacyMonolith core!
-                if let Some(boss) = sim
-                    .boss_uid
-                    .and_then(|uid| sim.enemies.iter().find(|e| e.alive && e.uid == uid))
+                if let Some(boss) = sim.boss_node_owner(node.kind).map(|i| &sim.enemies[i])
                     && let Some(bc) =
                         project(cam, view, [fixed(boss.x), fixed(26.0), fixed(boss.y)])
                 {
@@ -1854,12 +1853,9 @@ fn boss_arena_airborne_fx(
         let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
         let ex = l.origin_x + Fixed::cos_rad(l.angle) * len;
         let ey = l.origin_y + Fixed::sin_rad(l.angle) * len;
-        let is_monolith = sim.boss_uid.and_then(|uid| {
-            sim.enemies
-                .iter()
-                .find(|e| e.alive && e.uid == uid)
-                .map(|e| e.boss_role == BossRole::LegacyMonolith)
-        }) == Some(true);
+        let is_monolith = sim
+            .sweep_caster()
+            .is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
         if let (Some(a), Some(b)) = (
             project(
                 cam,

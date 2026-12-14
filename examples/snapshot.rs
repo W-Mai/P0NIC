@@ -1846,6 +1846,7 @@ fn main() {
                         aux: Fixed::ZERO,
                     };
                 }
+                g.sim.boss_arena.laser_uid = Some(uid);
                 g.sim.boss_arena.laser = sim::BossLaser {
                     active: true,
                     origin_x: bx,

@@ -16,7 +16,7 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v8 appends stances and link counters.
 // v9 appends the current room decision and microphone handovers.
 // v10 appends the last three actual HP losses. A drill itself is never saved.
-const VERSION: u16 = 10;
+const VERSION: u16 = 11;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -480,7 +480,7 @@ record!(BossArenaState {
     player_in_cool_zone,
     coupling_tick_cd,
     weakpoint_cd,
-});
+} reset { laser_uid: None });
 record!(BossCheckerboard {
     active,
     parity,
@@ -955,6 +955,7 @@ impl Sim {
         self.loadout.put(out);
         self.room_task.put(out);
         self.injuries.put(out);
+        self.boss_arena.laser_uid.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1030,6 +1031,11 @@ impl Sim {
         }
         if version >= 10 {
             sim.injuries = Wire::get(&mut payload)?;
+        }
+        if version >= 11 {
+            sim.boss_arena.laser_uid = Wire::get(&mut payload)?;
+        } else {
+            sim.adopt_legacy_sweep();
         }
         if !payload.is_empty() || !sim.can_resume() {
             return None;
@@ -1113,6 +1119,8 @@ impl Sim {
             && self.feats.still <= self.time
             && self.feats.wave.healed >= Fixed::ZERO
             && self.feats.venom >= Fixed::ZERO
+            && self.boss_arena.laser.active == self.boss_arena.laser_uid.is_some()
+            && (!self.boss_arena.laser.active || self.sweep_caster().is_some())
             && self.boss_arena.locked_ring_slot.is_none_or(valid_slot)
             && (Fixed::ZERO..=boss_ai::CHAIN_DURATION).contains(&self.boss_arena.locked_slot_timer)
             && (Fixed::ZERO..=boss_ai::AUDIT_DELAY).contains(&self.boss_arena.collector_countdown)
@@ -1247,6 +1255,26 @@ mod tests {
         sim.next_spawn.put(&mut old);
         checksum(&old).put(&mut old);
         old
+    }
+
+    #[test]
+    fn old_sweep_recovers_the_original_caster_and_rejects_an_invalid_new_binding() {
+        let mut s = run(RunMode::Classic);
+        let f = Fixed::from_int;
+        s.spawn_enemy(EnemyId::TheDeadline, f(200), f(400), false);
+        let uid = s.spawn_enemy(EnemyId::Golem, f(1100), f(520), false);
+        s.on_boss_phase_enter(1, 1);
+        let collector = s.spawn_debt_collector();
+        s.boss_arena.laser.origin_x = s.enemies[2].x;
+        let mut s = Sim::load_checkpoint(&v7(&s)).unwrap();
+        assert_eq!(s.boss_arena.laser_uid, Some(uid));
+        s.update_boss_arena(FIXED_DT);
+        assert_eq!(s.boss_arena.laser.origin_x, f(1100));
+        let mut s = resume(&s);
+        s.boss_arena.laser_uid = Some(collector);
+        assert!(!s.can_resume());
+        s.boss_arena.laser_uid = None;
+        assert!(!s.can_resume());
     }
 
     #[test]

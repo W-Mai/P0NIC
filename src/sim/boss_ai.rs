@@ -85,6 +85,32 @@ pub struct BossNode {
     pub aux: Fixed,
 }
 
+impl BossNodeKind {
+    // Co-boss routes always select distinct standard bosses. Special roles
+    // may share a hull (notably Tyrant and the collector), never an ability.
+    fn belongs_to(self, kind: EnemyId, role: BossRole) -> bool {
+        use BossNodeKind::*;
+        match role {
+            BossRole::Standard => match kind {
+                EnemyId::TheDeadline => matches!(self, ApprovalZone | AlarmNode),
+                EnemyId::Butcher => self == SupportPillar,
+                EnemyId::ScopeCreep => matches!(self, StickyNote | GoldStickyNote),
+                EnemyId::Brood => self == BugEgg,
+                EnemyId::TheBurnout => matches!(self, CryoCooler | CoolZone),
+                EnemyId::Golem => self == StonePillar,
+                EnemyId::ProdOutage => self == ServerRack,
+                EnemyId::Tyrant => matches!(self, ApprovalZone | PayRaisePack),
+                _ => false,
+            },
+            BossRole::DebtCollector => self == BillDrone,
+            BossRole::LegacyMonolith => self == DbShard,
+            BossRole::NasdaqBehemoth => self == PayRaisePack,
+            BossRole::Undefined404 => self == ApprovalZone,
+            BossRole::MergeIncoming | BossRole::Phantom => false,
+        }
+    }
+}
+
 impl BossNode {
     pub const fn shootable(self) -> bool {
         self.active
@@ -130,6 +156,9 @@ pub struct BossCheckerboard {
 pub struct BossArenaState {
     pub nodes: [BossNode; MAX_BOSS_NODES],
     pub laser: BossLaser,
+    /// Independent of the current HUD boss. Both Golem and Deadline can
+    /// cast in the same encounter, including while the collector is alive.
+    pub laser_uid: Option<u32>,
     pub board: BossCheckerboard,
     pub gimmick_timer: Fixed,
     /// ProdOutage arena blackout active (flashlight radius 260 around hero).
@@ -166,6 +195,7 @@ impl Default for BossArenaState {
         Self {
             nodes: [BossNode::default(); MAX_BOSS_NODES],
             laser: BossLaser::default(),
+            laser_uid: None,
             board: BossCheckerboard::default(),
             gimmick_timer: Fixed::from_int(2),
             blackout: false,
@@ -190,6 +220,7 @@ impl BossArenaState {
     pub fn clear_arena(&mut self) {
         self.nodes = [BossNode::default(); MAX_BOSS_NODES];
         self.laser = BossLaser::default();
+        self.laser_uid = None;
         self.board = BossCheckerboard::default();
         self.gimmick_timer = Fixed::from_int(2);
         self.blackout = false;
@@ -206,7 +237,43 @@ impl BossArenaState {
     }
 }
 
+impl Enemy {
+    fn can_sweep(&self) -> bool {
+        self.alive
+            && self.hp > Fixed::ZERO
+            && (self.boss_role == BossRole::LegacyMonolith
+                || (self.boss_role == BossRole::Standard
+                    && matches!(self.kind, EnemyId::Golem | EnemyId::TheDeadline)))
+    }
+}
+
 impl Sim {
+    pub(crate) fn boss_node_owner(&self, node: BossNodeKind) -> Option<usize> {
+        self.enemies
+            .iter()
+            .position(|e| e.alive && e.hp > Fixed::ZERO && node.belongs_to(e.kind, e.boss_role))
+    }
+
+    pub(crate) fn sweep_caster(&self) -> Option<&Enemy> {
+        let uid = self.boss_arena.laser_uid?;
+        self.enemies.iter().find(|e| e.uid == uid && e.can_sweep())
+    }
+
+    // Pre-v11 saves followed the HUD boss, so even the stored origin may
+    // have moved. The old sweeps had distinct speeds in Double Trouble.
+    pub(super) fn adopt_legacy_sweep(&mut self) {
+        if self.boss_arena.laser.active {
+            let golem = self.boss_arena.laser.angular_vel == Fixed::from_ratio(11, 10);
+            self.boss_arena.laser_uid = self
+                .enemies
+                .iter()
+                .filter(|e| e.can_sweep())
+                .min_by_key(|e| (e.kind == EnemyId::Golem) != golem)
+                .map(|e| e.uid);
+            self.boss_arena.laser.active = self.boss_arena.laser_uid.is_some();
+        }
+    }
+
     /// Gear-aware boss HP factor clamped strictly in `[0.90, 1.45]` so high-tier
     /// loadouts still feel meaningfully stronger without deleting bosses in 2s.
     pub(crate) fn boss_gear_factor(&self) -> Fixed {
@@ -737,7 +804,10 @@ impl Sim {
         self.enemies[idx].dps_window = Fixed::ZERO;
         self.enemies[idx].state = AiState::Recover;
         self.enemies[idx].state_time = Fixed::ZERO;
-        self.boss_arena.laser.active = false;
+        if self.boss_arena.laser_uid == Some(self.enemies[idx].uid) {
+            self.boss_arena.laser.active = false;
+            self.boss_arena.laser_uid = None;
+        }
         let (uid, x, y) = (
             self.enemies[idx].uid,
             self.enemies[idx].x,
@@ -972,7 +1042,7 @@ impl Sim {
                 if existing < 3 {
                     self.spawn_golem_boulders(bx, by);
                 }
-                self.start_golem_laser(bx, by);
+                self.start_golem_laser(idx);
             }
             (EnemyId::ProdOutage, 1) => {
                 // Ensure 3 burning Server Racks exist for Emergency Rollback!
@@ -1161,7 +1231,12 @@ impl Sim {
         }
     }
 
-    fn start_golem_laser(&mut self, bx: Fixed, by: Fixed) {
+    fn start_golem_laser(&mut self, idx: usize) {
+        if self.boss_arena.laser.active {
+            return;
+        }
+        let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
+        self.boss_arena.laser_uid = Some(self.enemies[idx].uid);
         let aim = Fixed::atan2(self.player.y - by, self.player.x - bx) - Fixed::from_ratio(4, 5);
         self.boss_arena.laser = BossLaser {
             active: true,
@@ -1342,21 +1417,7 @@ impl Sim {
             radius: Fixed::from_int(75),
         });
         // A collector may have taken over the boss bar since placement.
-        let owner = match kind {
-            BossNodeKind::GoldStickyNote => Some(EnemyId::ScopeCreep),
-            BossNodeKind::BugEgg => Some(EnemyId::Brood),
-            BossNodeKind::CryoCooler => Some(EnemyId::TheBurnout),
-            BossNodeKind::AlarmNode => Some(EnemyId::TheDeadline),
-            _ => None,
-        };
-        let boss_idx = self.enemies.iter().position(|e| {
-            e.alive
-                && e.hp > Fixed::ZERO
-                && match owner {
-                    Some(id) => e.kind == id && e.boss_role == BossRole::Standard,
-                    None => self.boss_uid == Some(e.uid),
-                }
-        });
+        let boss_idx = self.boss_node_owner(kind);
         match kind {
             BossNodeKind::AlarmNode => {
                 // Smashing all 3 Alarm Nodes triggers instant BSOD Stagger!
@@ -1410,12 +1471,7 @@ impl Sim {
             BossNodeKind::BillDrone => {
                 // Unlock Collector's chained ring slot & +35 posture!
                 self.break_chain();
-                if let Some(bi) = self
-                    .enemies
-                    .iter()
-                    .position(|e| e.alive && e.boss_role == BossRole::DebtCollector)
-                    .or(boss_idx)
-                {
+                if let Some(bi) = boss_idx {
                     self.add_boss_posture(bi, Fixed::from_int(35));
                 }
             }
@@ -1499,6 +1555,8 @@ impl Sim {
 
         // 3. Per-boss timers: phase_invuln, stagger_timer, sliding DPS window decay.
         let mut live_boss_idx: Option<usize> = None;
+        let mut brood = None;
+        let mut burnout = None;
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
@@ -1511,6 +1569,13 @@ impl Sim {
             }
             if self.boss_uid == Some(self.enemies[i].uid) || live_boss_idx.is_none() {
                 live_boss_idx = Some(i);
+            }
+            if self.enemies[i].boss_role == BossRole::Standard {
+                match self.enemies[i].kind {
+                    EnemyId::Brood => brood = Some(i),
+                    EnemyId::TheBurnout => burnout = Some(i),
+                    _ => {}
+                }
             }
             if self.enemies[i].phase_invuln > Fixed::ZERO {
                 self.enemies[i].phase_invuln = (self.enemies[i].phase_invuln - dt).max(Fixed::ZERO);
@@ -1712,6 +1777,7 @@ impl Sim {
                 if !self.boss_arena.laser.active {
                     let aim = Fixed::atan2(self.player.y - by, self.player.x - bx)
                         - Fixed::from_ratio(3, 5);
+                    self.boss_arena.laser_uid = Some(self.enemies[bi].uid);
                     self.boss_arena.laser = BossLaser {
                         active: true,
                         origin_x: bx,
@@ -1759,6 +1825,7 @@ impl Sim {
                         if !self.boss_arena.laser.active {
                             let aim = Fixed::atan2(self.player.y - by, self.player.x - bx)
                                 - Fixed::from_ratio(3, 5);
+                            self.boss_arena.laser_uid = Some(self.enemies[bi].uid);
                             self.boss_arena.laser = BossLaser {
                                 active: true,
                                 origin_x: bx,
@@ -1878,7 +1945,7 @@ impl Sim {
                         if pillars < 3 {
                             self.spawn_golem_boulders(bx, by);
                         } else if phase >= 1 && !self.boss_arena.laser.active {
-                            self.start_golem_laser(bx, by);
+                            self.start_golem_laser(bi);
                         }
                     }
                     EnemyId::ProdOutage => {
@@ -1935,7 +2002,6 @@ impl Sim {
         // 5. Update active BossNodes (BugEgg hatches, Burnout CoolZones, ProdOutage ServerRack rollback, PayRaisePack).
         let (px, py) = (self.player.x, self.player.y);
         let mut in_cool_zone = false;
-        let mut repaired_all_racks = false;
         let mut repaired_rack_idx = false;
         for ni in 0..MAX_BOSS_NODES {
             if !self.boss_arena.nodes[ni].active {
@@ -1957,7 +2023,10 @@ impl Sim {
                     }
                 }
                 BossNodeKind::CoolZone => {
-                    if phase >= 1 {
+                    if let Some(i) = burnout
+                        && self.enemies[i].phase >= 1
+                    {
+                        let (bx, by) = (self.enemies[i].x, self.enemies[i].y);
                         // Orbit Boss at 140u in P2+!
                         let (bw, bh) = self.world_bounds();
                         self.boss_arena.nodes[ni].aux += Fixed::from_ratio(9, 10) * dt;
@@ -2031,7 +2100,7 @@ impl Sim {
                 _ => {}
             }
         }
-        if repaired_rack_idx {
+        if repaired_rack_idx && let Some(bi) = self.boss_node_owner(BossNodeKind::ServerRack) {
             let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
             self.apply_direct_damage(bi, chunk, true, None);
             let unfixed = self
@@ -2041,18 +2110,19 @@ impl Sim {
                 .filter(|n| n.active && n.kind == BossNodeKind::ServerRack && n.aux < Fixed::ONE)
                 .count();
             if unfixed == 0 {
-                repaired_all_racks = true;
+                self.boss_arena.blackout = false;
+                self.trigger_boss_stagger(bi, Fixed::from_int(4));
             }
-        }
-        if repaired_all_racks {
-            self.boss_arena.blackout = false;
-            self.trigger_boss_stagger(bi, Fixed::from_int(4));
         }
 
         // 6. TheBurnout heat buildup / cooling & Brood violet coupling laser collision.
         self.boss_arena.player_in_cool_zone = in_cool_zone;
         self.boss_arena.coupling_tick_cd = (self.boss_arena.coupling_tick_cd - dt).max(Fixed::ZERO);
-        if kind == EnemyId::Brood && !staggered && self.boss_arena.coupling_tick_cd <= Fixed::ZERO {
+        if let Some(i) = brood
+            && self.enemies[i].stagger_timer <= Fixed::ZERO
+            && self.boss_arena.coupling_tick_cd <= Fixed::ZERO
+        {
+            let (bx, by) = (self.enemies[i].x, self.enemies[i].y);
             for ni in 0..MAX_BOSS_NODES {
                 let n = self.boss_arena.nodes[ni];
                 if !n.active || n.kind != BossNodeKind::BugEgg {
@@ -2085,7 +2155,7 @@ impl Sim {
                 }
             }
         }
-        if kind == EnemyId::TheBurnout && role == BossRole::Standard {
+        if burnout.is_some() {
             if in_cool_zone {
                 self.boss_arena.heat_pct =
                     (self.boss_arena.heat_pct - Fixed::from_int(35) * dt).max(Fixed::ZERO);
@@ -2101,6 +2171,15 @@ impl Sim {
 
         // 7. Golem / Deadline / Monolith rotating laser (occluded by StonePillars & shielded by ApprovalZone!).
         if self.boss_arena.laser.active {
+            let Some(caster) = self.sweep_caster() else {
+                self.boss_arena.laser.active = false;
+                self.boss_arena.laser_uid = None;
+                return;
+            };
+            let (bx, by) = (caster.x, caster.y);
+            let shatter = caster.boss_role == BossRole::Standard
+                && caster.kind == EnemyId::Golem
+                && caster.phase >= 2;
             self.boss_arena.laser.origin_x = bx;
             self.boss_arena.laser.origin_y = by;
             if self.boss_arena.laser.charge_timer > Fixed::ZERO {
@@ -2113,8 +2192,9 @@ impl Sim {
                     (self.boss_arena.laser.tick_cd - dt).max(Fixed::ZERO);
                 if self.boss_arena.laser.active_timer <= Fixed::ZERO {
                     self.boss_arena.laser.active = false;
+                    self.boss_arena.laser_uid = None;
                     // Golem P3 Boulder Shatter loop: shatter old StonePillars into Blue Shield + Coins!
-                    if kind == EnemyId::Golem && phase >= 2 {
+                    if shatter {
                         for ni in 0..MAX_BOSS_NODES {
                             if self.boss_arena.nodes[ni].active
                                 && self.boss_arena.nodes[ni].kind == BossNodeKind::StonePillar
@@ -2187,24 +2267,53 @@ impl Sim {
         if matches!(role, BossRole::MergeIncoming | BossRole::Phantom) {
             return;
         }
-        // Disperse any Tyrant P3 boss phantoms when the primary boss falls
-        // (zero HP while leaving `alive = true` so `reap_enemies` swap-removes cleanly).
-        for e in &mut self.enemies {
-            if e.boss_role == BossRole::Phantom {
-                e.hp = Fixed::ZERO;
+        if role == BossRole::Standard && kind == EnemyId::Tyrant {
+            for e in &mut self.enemies {
+                if e.boss_role == BossRole::Phantom {
+                    e.hp = Fixed::ZERO;
+                }
             }
         }
-        // Killing a second boss must not remove a surviving collector's
-        // bill drone or its lock while the collector is still attacking.
-        if !self.live_collector() && self.merge_pair().is_none() {
-            self.reset_boss_arena();
-        }
-        if role == BossRole::DebtCollector {
+        // Retire only this caster's mechanics. No destruction payouts here.
+        if self.enemies.iter().any(|e| {
+            e.alive
+                && e.hp > Fixed::ZERO
+                && e.boss_role != BossRole::Phantom
+                && (e.kind.def().boss || e.boss_role != BossRole::Standard)
+        }) {
             for n in &mut self.boss_arena.nodes {
-                if n.kind == BossNodeKind::BillDrone {
+                if n.kind.belongs_to(kind, role) {
                     n.active = false;
                 }
             }
+            if self.boss_arena.laser.active && self.sweep_caster().is_none() {
+                self.boss_arena.laser.active = false;
+                self.boss_arena.laser_uid = None;
+            }
+            if role == BossRole::Standard {
+                let a = &mut self.boss_arena;
+                match kind {
+                    EnemyId::TheBurnout => {
+                        a.heat_pct = Fixed::ZERO;
+                        a.player_in_cool_zone = false;
+                    }
+                    EnemyId::Brood => {
+                        a.armor_shred = Fixed::ZERO;
+                        a.coupling_tick_cd = Fixed::ZERO;
+                    }
+                    EnemyId::MergeHell => {
+                        a.merge_split_done = false;
+                        a.merge_rebase_timer = Fixed::ZERO;
+                    }
+                    EnemyId::Tyrant => a.board = BossCheckerboard::default(),
+                    EnemyId::ProdOutage => a.blackout = false,
+                    _ => {}
+                }
+            }
+        } else {
+            self.reset_boss_arena();
+        }
+        if role == BossRole::DebtCollector {
             self.hazards.retain(|h| h.sky != Some(SkyKind::AuditStamp));
             self.break_chain();
             self.reduce_tech_debt(100);

@@ -213,6 +213,7 @@ impl Sim {
         s.black_holes.fill(Default::default());
         s.boss_uid = None;
         s.boss_arena.laser.active = false;
+        s.boss_arena.laser_uid = None;
         s.boss_arena.board.active = false;
         s.boss_arena.locked_ring_slot = None;
         for n in &mut s.boss_arena.nodes {

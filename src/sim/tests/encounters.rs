@@ -456,3 +456,105 @@ fn bot_uses_visible_cover_and_sidesteps_only_live_incoming_crossings() {
     s.enemies[0].dash_x = Fixed::ONE;
     assert_ne!(bot_move(&s).y, Fixed::ZERO);
 }
+
+#[test]
+fn co_boss_deaths_retire_only_their_own_mechanics_in_any_order() {
+    let f = Fixed::from_int;
+    for first in [EnemyId::Butcher, EnemyId::ScopeCreep] {
+        let mut s = boss_room(EnemyId::ScopeCreep);
+        s.spawn_enemy(EnemyId::Butcher, f(900), f(600), false);
+        s.enemies[1].phase = 1;
+        s.on_boss_phase_enter(1, 1);
+        let collector = s.spawn_debt_collector();
+        s.enemies
+            .iter_mut()
+            .find(|e| e.uid == collector)
+            .unwrap()
+            .hp = Fixed::ZERO;
+        s.reap_enemies();
+        assert!(s.following_stamp().is_some());
+        let supports = |s: &Sim| {
+            s.boss_arena
+                .nodes
+                .iter()
+                .filter(|n| n.active && n.kind == BossNodeKind::SupportPillar)
+                .count()
+        };
+        assert_eq!(supports(&s), 4);
+        s.enemies.iter_mut().find(|e| e.kind == first).unwrap().hp = Fixed::ZERO;
+        s.reap_enemies();
+        assert_eq!(s.following_stamp().is_some(), first == EnemyId::Butcher);
+        assert_eq!(
+            supports(&s),
+            if first == EnemyId::ScopeCreep { 4 } else { 0 }
+        );
+        s.enemies[0].hp = Fixed::ZERO;
+        s.reap_enemies();
+        assert!(!s.boss_arena.nodes.iter().any(|n| n.active));
+    }
+}
+
+#[test]
+fn a_sweep_follows_its_caster_through_hud_handoffs_reload_and_other_boss_staggers() {
+    let f = Fixed::from_int;
+    let mut s = boss_room(EnemyId::TheDeadline);
+    s.spawn_enemy(EnemyId::Golem, f(975), f(735), false);
+    s.enemies[1].phase = 1;
+    s.on_boss_phase_enter(1, 1);
+    s.spawn_debt_collector();
+    let mut save = Vec::new();
+    assert!(s.save_checkpoint(&mut save));
+    let mut s = Sim::load_checkpoint(&save).unwrap();
+    s.enemies[1].x += f(18);
+    s.update_boss_arena(FIXED_DT);
+    assert_eq!(s.boss_arena.laser.origin_x, s.enemies[1].x);
+    s.trigger_boss_stagger(0, Fixed::ONE);
+    assert!(s.boss_arena.laser.active);
+    s.enemies[1].hp = Fixed::ZERO;
+    s.reap_enemies();
+    assert!(!s.boss_arena.laser.active);
+    assert!(
+        s.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::AlarmNode)
+    );
+    assert!(
+        !s.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::StonePillar)
+    );
+}
+
+#[test]
+fn a_collectors_bar_never_redirects_db_shard_damage_or_dismisses_tyrants_phantoms() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::ShortArrow));
+    s.spawn_legacy_monolith(f(200), f(700));
+    s.spawn_debt_collector();
+    let shard = s
+        .boss_arena
+        .nodes
+        .iter_mut()
+        .find(|n| n.active && n.kind == BossNodeKind::DbShard)
+        .unwrap();
+    shard.active = false;
+    let (x, y) = (shard.x, shard.y);
+    s.on_boss_node_destroyed(BossNodeKind::DbShard, x, y);
+    assert!(s.enemies[0].hp < s.enemies[0].max_hp);
+    assert_eq!(s.enemies[1].hp, s.enemies[1].max_hp);
+    let mut s = boss_room(EnemyId::Tyrant);
+    s.boss_arena.defeated_mask = (1 << 1) | (1 << 6);
+    s.on_boss_phase_enter(0, 2);
+    let uid = s.spawn_debt_collector();
+    s.enemies.iter_mut().find(|e| e.uid == uid).unwrap().hp = Fixed::ZERO;
+    s.reap_enemies();
+    assert_eq!(
+        s.enemies
+            .iter()
+            .filter(|e| e.alive && e.hp > Fixed::ZERO && e.boss_role == BossRole::Phantom)
+            .count(),
+        2
+    );
+}
