@@ -220,6 +220,8 @@ fn level(cue: CueId) -> f64 {
     dba(&first_pass(cue))
 }
 
+const ONE_SHOTS: usize = 65;
+
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
     synth_bank().cues().iter().filter(|cue| {
         !cue.score.looping && (cue.id.get() <= 99 || cue.id.get() >= 244) && cue.id.get() < 256
@@ -257,8 +259,10 @@ fn the_legacy_bank_is_the_original_eighteen() {
 #[test]
 fn the_full_bank_holds_playable_monophonic_scores() {
     let bank = synth_bank();
-    // The 1,298 existing cues plus eight combat lines at 21 gain settings.
-    assert_eq!(bank.cues().len(), 1298 + 8 * 21);
+    // 101 music layers. All one-shots and the looping achievement phrase
+    // include both the original score and one variant per gain step.
+    let levels = usize::from(sfx::VOLUME_STEPS) + 1;
+    assert_eq!(bank.cues().len(), 101 + (ONE_SHOTS + 1) * levels);
     let mut ids: Vec<u16> = bank.cues().iter().map(|cue| cue.id.get()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -356,7 +360,7 @@ fn effects_keep_headroom_and_layer_their_timbres() {
             cue.id
         );
     }
-    assert_eq!(count, 64);
+    assert_eq!(count, ONE_SHOTS);
 }
 
 #[test]
@@ -2160,7 +2164,7 @@ fn every_effect_has_a_quieter_copy_at_each_volume_step() {
             0
         );
     }
-    assert_eq!(checked, 64 * 20);
+    assert_eq!(checked, ONE_SHOTS * usize::from(sfx::VOLUME_STEPS));
     // The achievement phrase, which loops, has its copies too.
     for step in 1..=sfx::VOLUME_STEPS {
         assert!(

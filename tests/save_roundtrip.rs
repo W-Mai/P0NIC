@@ -534,6 +534,16 @@ fn revive_undoes_only_the_provisional_defeat_and_never_duplicates_history() {
         });
         mock::advance_ms(33);
         app.tick();
+        assert!(game.aftermath().holding());
+        assert_eq!(save.runs(), 1);
+        assert!(!game.can_resume());
+        // Even a host close on the lethal frame must preserve exactly
+        // one record. Revealing the report cannot settle it again.
+        game.save_progress();
+        for _ in 0..55 {
+            mock::advance_ms(33);
+            app.tick();
+        }
         assert_eq!(game.screen(), Screen::Results);
         assert_eq!(save.runs(), 1);
         assert!(!game.can_resume());
@@ -567,6 +577,16 @@ fn revive_undoes_only_the_provisional_defeat_and_never_duplicates_history() {
         mock::advance_ms(33);
         app.tick();
         let save = game.read(|g| g.save.clone());
+        assert!(game.aftermath().holding());
+        assert_eq!(save.runs(), 1);
+        assert!(!game.can_resume());
+        // Even a host close on the lethal frame must preserve exactly
+        // one record. Revealing the report cannot settle it again.
+        game.save_progress();
+        for _ in 0..55 {
+            mock::advance_ms(33);
+            app.tick();
+        }
         assert_eq!(game.screen(), Screen::Results);
         assert_eq!(save.runs(), 1);
         assert_eq!(save.total_kills(), 17);

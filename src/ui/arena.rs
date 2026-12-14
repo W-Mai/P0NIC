@@ -282,6 +282,7 @@ pub fn arena(game: model!(Game)) -> Entity {
 fn combat_hud(game: model!(Game)) -> Entity {
     ui! {
         View (
+            visible: ${ !game.aftermath().holding() },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top },
             left: ${ crate::ui::safe_area::current().left },
@@ -3996,7 +3997,7 @@ fn show_toast(game: &crate::model::GameHandle, slot: usize) -> bool {
 fn loot_toast_feed(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.screen() == Screen::Arena && !game.paused() && !game.full_map_open()
+            visible: ${ game.screen() == Screen::Arena && !game.aftermath().holding() && !game.paused() && !game.full_map_open()
                 && !game.cine().hides_hud()
                 && (game.hud().phase == Phase::Arena
                     || (game.hud().phase == Phase::Shop && game.route_picker().is_none()

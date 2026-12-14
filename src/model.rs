@@ -2,6 +2,8 @@
 //! goes through a `#[model] impl Game` method so snapshot comparison publishes
 //! changes. The simulation is a non-observed field driven only inside `tick`.
 
+mod aftermath;
+pub use aftermath::{Aftermath, Outcome};
 mod planner;
 mod practice;
 use mirui::core::i18n::Locale;
@@ -679,6 +681,8 @@ pub struct Game {
     pub screen_ms: u64,
     #[observe]
     pub phase_ms: u64,
+    #[observe]
+    pub aftermath: Aftermath,
     /// When the shop was last rerolled: its offers deal in again from here.
     #[observe]
     pub reroll_ms: u64,
@@ -874,6 +878,7 @@ impl Game {
         self.retry_result = None;
         self.origin = None;
         self.pending_run_change = None;
+        self.aftermath = Aftermath::default();
         self.clear_cine();
         self.boss_warned_wave = 0;
         self.stats_panel = false;
@@ -1043,6 +1048,7 @@ impl Game {
             logo_kick_ms: 0,
             screen_ms: 0,
             phase_ms: 0,
+            aftermath: Aftermath::default(),
             reroll_ms: 0,
             last_screen: None,
             last_phase: None,
@@ -1143,13 +1149,19 @@ impl Game {
     /// to 1/30 s. The simulation only steps while fighting in the arena.
     pub fn tick(&mut self, now_ms: u64) {
         let menu_tick = now_ms / MENU_TICK_MS != self.last_ms / MENU_TICK_MS;
-        let elapsed_ms = now_ms.saturating_sub(self.last_ms).min(MAX_STEP_MS) as u32;
+        let frame_ms = now_ms.saturating_sub(self.last_ms);
+        let elapsed_ms = frame_ms.min(MAX_STEP_MS) as u32;
         self.last_step_ms = elapsed_ms.max(1);
         let delta = Fixed64::from_int(elapsed_ms as i64) / Fixed64::from_int(1000) + self.dt_frac;
         let dt = delta.to_fixed();
         self.dt_frac = delta - Fixed64::from_fixed(dt);
         self.last_ms = now_ms;
         self.clock_ms = now_ms;
+        // Keep the edit on wall time even below 30 FPS, but never skip a
+        // whole beat when the host wakes up after a suspension.
+        if self.tick_aftermath(frame_ms.min(100) as u32) {
+            return;
+        }
         if self.practice.is_some() {
             self.practice_tick(dt, elapsed_ms);
             return;
@@ -1270,6 +1282,8 @@ impl Game {
             self.sim.cinematic = self.blocks_sim_cine();
             self.sync_cine_camera();
 
+            let fighting = self.sim.phase == Phase::Arena;
+            let locked_room = self.sim.tower.active_combat_room;
             let mut hp_damaged = false;
             let mut trig_intro: Option<EnemyId> = None;
             let mut trig_phase: Option<(EnemyId, u8)> = None;
@@ -1326,6 +1340,8 @@ impl Game {
                                 | SimEvent::EnemyKilled { boss: true, .. }
                                 | SimEvent::PlayerHit { .. }
                                 | SimEvent::ShieldBroken { .. }
+                                | SimEvent::PlayerDied
+                                | SimEvent::WaveCleared { .. }
                         );
                         if !suppress_plain
                             && !self.combat_audio.collect(&event, contact)
@@ -1517,7 +1533,10 @@ impl Game {
             }
             // Trigger at most one highest-priority beat per tick so audio cues
             // never duplicate or stomp each other.
-            if let Some((x, y, payout)) = audit {
+            if self.sim.phase == Phase::Defeat {
+                // The lethal hit wins even on a simultaneous boss kill.
+                self.clear_cine();
+            } else if let Some((x, y, payout)) = audit {
                 // The collector uses the Tyrant hull. Keep the encounter role
                 // from the event, since the live HP bar may now name a twin.
                 self.audit_reward = Some(payout);
@@ -1574,6 +1593,12 @@ impl Game {
                     self.cues
                         .push_front(crate::audio::player_hurt_cue(hero, !hp_damaged));
                 }
+            }
+            if fighting
+                && (self.sim.phase != Phase::Arena
+                    || (locked_room.is_some() && self.sim.tower.active_combat_room.is_none()))
+            {
+                self.begin_aftermath();
             }
             // Re-sync immediately so the newly started cinematic takes effect
             // on the very same frame (zero 1-frame camera/sim lag).
@@ -1748,6 +1773,12 @@ impl Game {
     /// Unified semantic action dispatcher shared by keyboard, gamepad and touch.
     #[model(local)]
     pub fn dispatch_action(&mut self, action: UiAction) -> bool {
+        if self.aftermath.holding() {
+            if matches!(action, UiAction::Confirm | UiAction::PrimaryConfirm) {
+                self.skip_aftermath();
+            }
+            return true;
+        }
         if self.practice.is_none() && self.plan_action(action) {
             return true;
         }
@@ -2697,6 +2728,18 @@ impl Game {
 
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
+        if self.aftermath.holding() {
+            if pressed
+                && !repeat
+                && matches!(
+                    key,
+                    PhysicalKey::Space | PhysicalKey::Enter | PhysicalKey::NumpadEnter
+                )
+            {
+                self.skip_aftermath();
+            }
+            return true;
+        }
         if self.screen == Screen::Results
             && (self.review_open || (self.has_review() && key == PhysicalKey::KeyT))
         {
@@ -3029,7 +3072,7 @@ impl Game {
     }
 
     pub fn choose_upgrade(&mut self, index: usize) {
-        if self.sim.choose_upgrade(index) {
+        if !self.aftermath.holding() && self.sim.choose_upgrade(index) {
             self.refresh();
         }
     }
@@ -3038,6 +3081,7 @@ impl Game {
         if self.screen == Screen::Arena
             && !self.paused
             && !self.stats_panel
+            && !self.aftermath.holding()
             && self.sim.skip_upgrade()
         {
             self.cues.push(crate::audio::UI_MOVE);
@@ -3046,13 +3090,13 @@ impl Game {
     }
 
     pub fn buy(&mut self, offer: usize) {
-        if self.sim.buy(offer) {
+        if !self.aftermath.holding() && self.sim.buy(offer) {
             self.finish_purchase();
         }
     }
 
     pub fn buy_with_debt(&mut self, offer: usize) {
-        if self.sim.buy_with_debt(offer) {
+        if !self.aftermath.holding() && self.sim.buy_with_debt(offer) {
             self.cues.push(crate::audio::SHOP_BUY);
             self.finish_purchase();
         }
@@ -3673,9 +3717,7 @@ impl Game {
             ContextPrompt::ShopBenchRobbed | ContextPrompt::None => false,
         };
         if ok {
-            self.cues.push(crate::audio::SHOP_BUY);
-            self.check_run_end();
-            self.refresh();
+            self.finish_interaction();
         }
     }
 
@@ -3705,9 +3747,7 @@ impl Game {
             _ => false,
         };
         if ok {
-            self.cues.push(crate::audio::SHOP_BUY);
-            self.check_run_end();
-            self.refresh();
+            self.finish_interaction();
         }
     }
 
@@ -3726,10 +3766,18 @@ impl Game {
             _ => false,
         };
         if ok {
-            self.cues.push(crate::audio::SHOP_BUY);
-            self.check_run_end();
-            self.refresh();
+            self.finish_interaction();
         }
+    }
+
+    fn finish_interaction(&mut self) {
+        if matches!(self.sim.phase, Phase::Victory | Phase::Defeat) {
+            self.begin_aftermath();
+            self.check_run_end();
+        } else {
+            self.cues.push(crate::audio::SHOP_BUY);
+        }
+        self.refresh();
     }
 
     pub fn dash(&mut self) {
@@ -3806,6 +3854,7 @@ impl Game {
                 self.unlocks = Unlocks::default();
             }
             self.summary = None;
+            self.aftermath = Aftermath::default();
             self.screen = Screen::Arena;
             self.paused = false;
             self.input.clear();
@@ -3852,6 +3901,9 @@ impl Game {
     }
 
     pub fn toggle_pause(&mut self) {
+        if self.aftermath.holding() {
+            return;
+        }
         if self.practice.is_some() {
             self.finish_practice();
             return;
@@ -4539,6 +4591,7 @@ impl Game {
             }
         }
         self.before_defeat = None;
+        self.aftermath = Aftermath::default();
         self.clear_cine();
         self.screen = Screen::Title;
         self.paused = false;
@@ -4581,6 +4634,10 @@ impl Game {
     }
 
     pub fn confirm(&mut self) {
+        if self.aftermath.holding() {
+            self.skip_aftermath();
+            return;
+        }
         match self.screen {
             Screen::Splash => self.skip_splash(),
             Screen::Title => self.screen = Screen::CharSelect,
@@ -4647,9 +4704,13 @@ impl Game {
         if self.practice.is_some() {
             return;
         }
-        if self.screen == Screen::Arena && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
+        if self.screen == Screen::Arena
+            && self.summary.is_none()
+            && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
         {
-            self.clear_cine();
+            if !self.aftermath.holding() {
+                self.clear_cine();
+            }
             self.before_defeat = self.sim.can_hotfix_revive().then(|| {
                 self.save
                     .read(|s| crate::save::BeforeDefeat::capture(s, self.sim.meta))
@@ -4666,7 +4727,9 @@ impl Game {
                     unlocked_any = true;
                 }
             }
-            if unlocked_any {
+            if self.aftermath.holding() {
+                self.aftermath.achievement = unlocked_any;
+            } else if unlocked_any {
                 self.cues.push_front(crate::audio::achievement_cue());
             }
             let meta_bytes = self.sim.meta.encode();
@@ -4696,7 +4759,9 @@ impl Game {
             self.results_tab = ResultsTab::Report;
             self.retry_result = None;
             self.review_open = false;
-            self.screen = Screen::Results;
+            if !self.aftermath.holding() {
+                self.screen = Screen::Results;
+            }
             self.paused = false;
             self.stats_panel = false;
             crate::ui::settings::settings_ui().update(|s| s.open = false);
@@ -4932,7 +4997,12 @@ impl Game {
             materials: player.materials,
             wave: self.sim.wave,
             time_left_tenths: (self.sim.wave_time_left() * 10).round().to_int(),
-            phase: self.sim.phase,
+            // HUD, menus and the music director follow the visible scene.
+            phase: if self.aftermath.holding() {
+                Phase::Arena
+            } else {
+                self.sim.phase
+            },
             branch_hp: self
                 .sim
                 .merge_pair()

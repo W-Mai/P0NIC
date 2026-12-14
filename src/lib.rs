@@ -87,6 +87,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     app.with_widget(ui::surface::paint_backdrop::view());
     app.with_widget(ui::live::paint_pulse::view());
     app.with_widget(ui::live::paint_glint::view());
+    app.with_widget(ui::aftermath::paint_curtain::view());
     app.with_widget(ui::splash::paint_splash_stage::view());
     app.with_widget(ui::title::paint_title_scrim::view());
     app.with_widget(ui::title::paint_panic_mark::view());

@@ -184,13 +184,20 @@ fn full_flow_title_to_restart() {
     assert_eq!(game.hud().phase, Phase::Arena);
     assert_eq!(game.hud().wave, wave + 1);
 
-    // Force a defeat through the public sim fields; the next tick resolves it.
+    // The score settles immediately. Input still belongs to the last shot.
     // HP goes well below zero so regeneration cannot rescue the player.
     game.update(|g| {
         g.sim.player.hp = Fixed::from_int(-1000);
         g.sim.player.revives = 0;
     });
     tick(&mut app);
+    assert_eq!(game.screen(), Screen::Arena);
+    assert_eq!(game.aftermath().outcome, p0nic::model::Outcome::Defeat);
+    press(&mut app, PhysicalKey::Enter);
+    assert!(game.aftermath().holding());
+    run_until(&mut app, &game, "defeat", 60, |g| {
+        g.screen() == Screen::Results
+    });
     assert_eq!(game.screen(), Screen::Results);
     assert_eq!(game.hud().phase, Phase::Defeat);
     assert!(!game.summary().expect("summary on results").victory);

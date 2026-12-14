@@ -18,6 +18,7 @@ pub(crate) mod target;
 pub(crate) fn combat_input_enabled(game: &Game) -> bool {
     game.screen == Screen::Arena
         && game.hud.phase == Phase::Arena
+        && !game.aftermath.holding()
         && !game.paused
         && !game.full_map_open
         && !crate::ui::settings::settings_ui().get().open

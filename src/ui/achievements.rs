@@ -232,6 +232,9 @@ fn pop_pending(banner: &mut Banner) -> Option<u16> {
 /// look only records what is already done, so a loaded save does not fire a
 /// banner for everything it has ever earned.
 fn banner_id(game: &GameHandle) -> Option<u16> {
+    if game.aftermath().holding() {
+        return None;
+    }
     let _ = game.revision();
     let (ach, now, screen) = game.read(|game| (game.sim.meta.ach, game.clock_ms, game.screen));
     // Comparing the saved bytes costs nothing per frame; decoding them only

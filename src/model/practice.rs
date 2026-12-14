@@ -114,6 +114,7 @@ impl Game {
         }));
         self.dt_frac = Fixed64::ZERO;
         self.review_open = false;
+        self.aftermath = Aftermath::default();
         self.practice = Some(kind);
         self.practice_seconds = seconds;
         self.input.clear();
@@ -269,11 +270,10 @@ impl Game {
         if (self.practice_seconds == 0 && self.practice != Some(Exercise::Overtime))
             || self.sim.phase != Phase::Arena
         {
-            self.finish_practice();
-        } else {
-            self.sync_hud();
-            self.sync_menus();
+            self.begin_aftermath();
         }
+        self.sync_hud();
+        self.sync_menus();
     }
 }
 
@@ -304,6 +304,10 @@ mod tests {
                     crate::sim::ProjStyle::Bullet,
                 );
                 g.tick(17);
+                assert!(g.aftermath.holding());
+                for _ in 0..50 {
+                    g.tick(g.clock_ms + 33);
+                }
                 assert!(g.screen == Screen::Results && g.has_review());
                 let summary = g.summary;
                 let price = g.sim.revive_cost();
@@ -317,7 +321,7 @@ mod tests {
                 if exit {
                     g.dispatch_action(UiAction::Back);
                 } else {
-                    for _ in 0..190 {
+                    for _ in 0..300 {
                         g.tick(g.clock_ms + 17);
                         if g.practice.is_none() {
                             break;
@@ -388,6 +392,12 @@ mod tests {
                     _ => {
                         g.sim.wave_time = g.sim.wave_len;
                         g.tick(32);
+                    }
+                }
+                if outcome != 0 {
+                    assert!(g.aftermath.holding());
+                    for _ in 0..50 {
+                        g.tick(g.clock_ms + 33);
                     }
                 }
                 assert!(g.review_open && g.practice.is_none());

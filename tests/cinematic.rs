@@ -249,3 +249,321 @@ fn transform_cinematic_respects_setting_toggle_and_shop_queue() {
         "queued shop transformation must launch Cine::Transform on Arena entry"
     );
 }
+
+fn last_room(game: &GameHandle, boss: bool, levels: u32) {
+    use p0nic::sim::{FIXED_DT, MoveInput, RoomKind, RunMode};
+    game.set_mode(RunMode::Tower);
+    game.set_run_seed(123);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        let kind = if boss {
+            RoomKind::BossHall
+        } else {
+            RoomKind::CombatCubicles
+        };
+        let room = g
+            .sim
+            .tower
+            .rooms
+            .iter()
+            .find(|r| r.active && r.kind == kind)
+            .copied()
+            .unwrap();
+        (g.sim.player.x, g.sim.player.y) = room.center_world();
+        g.sim.step(
+            FIXED_DT,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+        assert_eq!(g.sim.tower.active_combat_room, Some(room.id));
+        g.sim.tower.rooms[usize::from(room.id)].combat_waves_left = 0;
+        g.sim.pending_levelups = levels;
+        drop(g.sim.drain_events());
+        if boss {
+            g.sim.enemies[0].hp = Fixed::ZERO;
+        } else {
+            g.sim.enemies.clear();
+        }
+    });
+}
+
+#[test]
+fn the_last_hit_stays_visible_until_a_fresh_upgrade_input() {
+    use mirui::surface::framebuf::FramebufSurface;
+    use p0nic::input::UiAction;
+    use p0nic::model::Outcome;
+    use p0nic::sim::Phase;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let lit = Rc::new(Cell::new(0usize));
+    let sink = lit.clone();
+    let mut app = App::new(FramebufSurface::with_scale(
+        640,
+        360,
+        Fixed::ONE,
+        move |buf: &[u8], _area: PhysicalRect| {
+            // Read only the lower middle. Neither the title nor the HUD can
+            // turn an accidentally opaque full-screen curtain into a pass.
+            let center = &buf[160 * 640 * 4..260 * 640 * 4];
+            sink.set(center.chunks_exact(4).filter(|px| px[2] > 35).count());
+        },
+    ));
+    let game = install(&mut app);
+    last_room(&game, false, 2);
+    mock::advance_ms(16);
+    app.tick();
+    let (settled, paid) = game.read(|g| (g.sim.time, g.sim.player.materials));
+    assert_eq!(game.aftermath().outcome, Outcome::Room);
+    assert_eq!(game.hud().phase, Phase::Arena);
+    assert!(game.aftermath().holding());
+    game.update(|g| {
+        assert_eq!(g.sim.phase, Phase::LevelUp);
+        g.on_key(PhysicalKey::Digit1, true, false);
+        g.dispatch_action(UiAction::Confirm);
+        g.skip_upgrade();
+        assert_eq!(g.sim.pending_levelups, 2);
+    });
+    for _ in 0..25 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    app.render().unwrap();
+    assert!(
+        lit.get() > 8_000,
+        "world was lost under the room title: {}",
+        lit.get()
+    );
+    let elapsed = game.aftermath().elapsed_ms;
+    game.set_visible(false);
+    mock::advance_ms(1_000);
+    app.tick();
+    assert_eq!(game.aftermath().elapsed_ms, elapsed);
+    game.set_visible(true);
+    game.update(|g| {
+        g.on_key(PhysicalKey::Enter, true, true);
+        assert_eq!(g.sim.pending_levelups, 2);
+    });
+    for _ in 0..10 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    assert!(game.aftermath().holding(), "repeat skipped the held scene");
+    game.update(|g| {
+        g.dispatch_action(UiAction::Confirm);
+    });
+    for _ in 0..6 {
+        mock::advance_ms(16);
+        app.tick();
+    }
+    game.update(|g| {
+        assert_eq!(g.sim.time, settled);
+        assert_eq!(g.sim.player.materials, paid);
+        assert_eq!(g.hud.phase, Phase::LevelUp);
+        assert!(
+            g.clock_ms - g.phase_ms < 100,
+            "the card animation aged behind the shot"
+        );
+        assert_eq!(g.sim.pending_levelups, 2);
+        g.choose_upgrade(0);
+        assert_eq!(g.sim.pending_levelups, 1);
+        assert!(!g.aftermath.holding());
+        g.choose_upgrade(0);
+        assert_eq!(g.hud.phase, Phase::Arena);
+    });
+}
+
+#[test]
+fn unlocked_doors_do_not_interrupt_movement_or_the_boss_camera() {
+    let _clock = mock::install();
+    for boss in [false, true] {
+        mock::set_ms(0);
+        let mut app = App::headless(640, 360);
+        let game = install(&mut app);
+        last_room(&game, boss, if boss { 1 } else { 0 });
+        game.tick(16);
+        let first = game.read(|g| g.sim.time);
+        game.tick(32);
+        if boss {
+            assert!(matches!(game.cine(), Cine::BossDeath { .. }));
+            assert!(game.aftermath().boss && game.aftermath().holding());
+            for i in 3..150 {
+                game.tick(i * 16);
+            }
+            assert_eq!(game.hud().phase, p0nic::sim::Phase::Arena);
+            assert!(matches!(game.cine(), Cine::BossDeath { .. }));
+            for i in 150..168 {
+                game.tick(i * 16);
+            }
+            assert_eq!(game.hud().phase, p0nic::sim::Phase::LevelUp);
+            assert_eq!(game.cine(), Cine::None);
+            assert!(!game.aftermath().holding());
+        } else {
+            assert_eq!(game.aftermath().outcome, p0nic::model::Outcome::Room);
+            assert!(!game.aftermath().holding());
+            assert!(game.read(|g| g.sim.time > first));
+        }
+    }
+}
+
+#[test]
+fn automatic_shop_and_terminal_shots_run_on_presentation_time() {
+    use p0nic::audio::{CLEAR, PLAYER_DEATH, VICTORY, scaled_sfx};
+    use p0nic::model::Outcome;
+    use p0nic::sim::{Phase, RunMode};
+    let _clock = mock::install();
+    for step in [8u64, 16, 50] {
+        for (phase, outcome) in [
+            (Phase::Shop, Outcome::Wave),
+            (Phase::Victory, Outcome::Victory),
+            (Phase::Defeat, Outcome::Defeat),
+        ] {
+            mock::set_ms(0);
+            let mut app = App::headless(400, 225);
+            let game = install(&mut app);
+            game.set_mode(RunMode::Classic);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                if phase == Phase::Defeat {
+                    g.sim.player.hp = Fixed::from_int(-1);
+                    g.sim.player.revives = 0;
+                } else {
+                    if phase == Phase::Victory {
+                        g.sim.wave = p0nic::data::WAVE_COUNT;
+                    }
+                    g.sim.wave_time = g.sim.wave_len;
+                }
+            });
+            game.tick(step);
+            assert_eq!(game.aftermath().outcome, outcome);
+            let cut = u64::from(game.aftermath().cut_ms);
+            let (sound, beat) = match phase {
+                Phase::Shop => (CLEAR, 160),
+                Phase::Victory => (VICTORY, 160),
+                Phase::Defeat => (PLAYER_DEATH, 480),
+                _ => unreachable!(),
+            };
+            let heard = || {
+                let mut hit = false;
+                game.update(|g| hit = g.take_cues().contains(&Some(scaled_sfx(sound))));
+                hit
+            };
+            assert!(!heard(), "don't bury the resolution in the last impact");
+            let mut elapsed = 0;
+            while elapsed < cut {
+                assert_eq!(game.screen(), Screen::Arena);
+                assert!(game.aftermath().holding());
+                assert_eq!(game.hud().phase, Phase::Arena);
+                elapsed += step;
+                game.tick(step + elapsed);
+                assert_eq!(heard(), elapsed >= beat && elapsed - step < beat);
+            }
+            assert!(!game.aftermath().holding());
+            assert_eq!(game.hud().phase, phase);
+            if phase == Phase::Shop {
+                assert_eq!(game.screen(), Screen::Arena);
+                assert_eq!(game.focus_index(), 5);
+            } else {
+                assert_eq!(game.screen(), Screen::Results);
+                assert_eq!(game.read(|g| g.save.runs()), 1);
+                assert_eq!(game.summary().unwrap().victory, phase == Phase::Victory);
+            }
+        }
+    }
+}
+
+#[test]
+fn tapping_the_outgoing_scene_cannot_buy_a_choice() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::surface::framebuf::FramebufSurface;
+    use p0nic::input::InputMode;
+    use p0nic::sim::Phase;
+
+    let _clock = mock::install();
+    for (width, height) in [(780, 360), (390, 780)] {
+        mock::set_ms(0);
+        let mut app = App::new(FramebufSurface::with_scale(
+            width,
+            height,
+            Fixed::ONE,
+            |_: &[u8], _: PhysicalRect| {},
+        ));
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        game.set_input_mode(InputMode::Touch);
+        last_room(&game, false, 2);
+        let mut frame = |event: Option<InputEvent>| {
+            if let Some(event) = event {
+                app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+            }
+            mock::advance_ms(25);
+            app.tick();
+            app.render().unwrap();
+        };
+        for _ in 0..14 {
+            frame(None);
+        }
+        let x = Fixed::from_int(i32::from(width)) / 4;
+        let y = Fixed::from_int(i32::from(height)) / 2;
+        let kind = PointerKind::Touch;
+        let down = || InputEvent::PointerDown { kind, id: 0, x, y };
+        let up = || InputEvent::PointerUp { kind, id: 0, x, y };
+        assert!(game.aftermath().holding());
+        frame(Some(down()));
+        frame(Some(up()));
+        frame(Some(down()));
+        for _ in 0..6 {
+            frame(None);
+        }
+        assert_eq!(
+            game.hud().phase,
+            Phase::LevelUp,
+            "tap did not skip the shot"
+        );
+        frame(Some(up()));
+        frame(None);
+        assert_eq!(game.read(|g| g.sim.pending_levelups), 2);
+    }
+}
+
+#[test]
+fn the_final_elevator_uses_the_victory_shot_only_on_the_way_out() {
+    use p0nic::model::Outcome;
+    use p0nic::sim::{Phase, RunMode};
+    let _clock = mock::install();
+    for floor in [1, 4] {
+        mock::set_ms(0);
+        let mut app = App::headless(640, 360);
+        let game = install(&mut app);
+        game.set_mode(RunMode::Tower);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.sim.enter_tower_floor(floor, 0);
+            g.sim.tower.elevator_ready = true;
+            g.sim.player.x = g.sim.tower.elevator_x;
+            g.sim.player.y = g.sim.tower.elevator_y;
+        });
+        game.tick(16);
+        game.interact_primary();
+        if floor == 1 {
+            assert_eq!(game.read(|g| g.sim.tower.floor), 2);
+            assert_eq!(game.aftermath().outcome, Outcome::None);
+        } else {
+            assert_eq!(game.read(|g| g.sim.phase), Phase::Victory);
+            assert_eq!(game.aftermath().outcome, Outcome::Victory);
+            assert_eq!(game.screen(), Screen::Arena);
+            for k in 2..100 {
+                game.tick(k * 16);
+            }
+            assert_eq!(game.screen(), Screen::Results);
+            assert_eq!(game.read(|g| g.save.victories()), 1);
+        }
+    }
+}

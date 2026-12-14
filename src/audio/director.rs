@@ -260,13 +260,16 @@ pub(super) fn follow_at(game: &GameHandle, audio: &AudioHandle, now_ms: u64) {
 
         // A boss death beat: the music falls silent on its next bar line and
         // comes back when the beat is over.
-        let dying = director.death_until != 0 && now_ms < director.death_until;
+        let shot = game.aftermath();
+        let fallen =
+            shot.holding() && shot.outcome == crate::model::Outcome::Defeat && !shot.falling();
+        let dying = fallen || director.death_until != 0 && now_ms < director.death_until;
         if director.death_until != 0 && !dying {
             director.death_until = 0;
         }
         if dying
             && director.set.kind != SetKind::None
-            && at_bar_line(now_ms, director.set_start, director.set)
+            && (fallen || at_bar_line(now_ms, director.set_start, director.set))
         {
             switch(audio, &mut director, Set::NONE, now_ms);
         }

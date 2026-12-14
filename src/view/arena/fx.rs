@@ -984,6 +984,28 @@ impl Fx {
         self.add_shake(2.0);
     }
 
+    pub(crate) fn clear_pulse(&mut self, x: Fixed, y: Fixed) {
+        let green = Color::rgba(113, 245, 206, 175);
+        self.ring(x, y, Fixed::from_int(87), green, Fixed::from_ratio(3, 5));
+        self.burst(x, y, green, 8, Fixed::from_int(84));
+    }
+
+    pub(crate) fn hero_fell(&mut self, x: Fixed, y: Fixed) {
+        let red = Color::rgb(246, 102, 95);
+        let gold = Color::rgb(255, 209, 120);
+        for i in 0..16 {
+            self.bit(
+                x,
+                y,
+                if i % 3 == 0 { gold } else { red },
+                0,
+                Fixed::from_int(48 + i * 6),
+            );
+        }
+        self.ring(x, y, Fixed::from_int(60), red, Fixed::from_ratio(1, 2));
+        self.burst(x, y, gold, 12, Fixed::from_int(130));
+    }
+
     fn burst(&mut self, x: Fixed, y: Fixed, color: Color, count: usize, speed: Fixed) {
         for _ in 0..count {
             self.spark(x, y, color, speed);

@@ -178,7 +178,7 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
 /// During `Cine::Transform { tag }`, all previously worn sets stay mounted from
 /// frame 0 while ONLY `tag`'s new modules fly in across Stages 1..3!
 fn wanted_parts(game: &Game) -> u32 {
-    if !game.sim.player.alive {
+    if !game.sim.player.alive && !game.aftermath.falling() {
         return 0;
     }
     let look = hero_look(game);
@@ -283,7 +283,7 @@ fn segment_progress(ms: u32, start: u32, end: u32) -> Fixed {
 pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut out = [0u32; CAP];
     let mut count = 0;
-    if game.sim.player.alive {
+    if game.sim.player.alive || game.aftermath.falling() {
         out[0] = if ground_shadows_hero(game) {
             PLAYER_UID
         } else {
@@ -467,7 +467,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     }
     // The hero's parts are members too, and every member has a uid in the list
     // the ground and the effects read.
-    if game.sim.player.alive {
+    if game.sim.player.alive || game.aftermath.falling() {
         let wanted = wanted_parts(game);
         for slot in 0..PART_SLOTS {
             if wanted & (1 << slot) != 0 && count < CAP {
@@ -815,6 +815,19 @@ impl HeroFrame {
             facing = -Fixed::PI * Fixed::HALF + sway;
         }
         let mut motion = hero_motion(look.gait, player.walk_cycle, pop, flash);
+        if game.aftermath.falling() {
+            // Keep the full loadout together through the impact, then let the
+            // silhouette fold in before the last pixels leave the ground.
+            let ms = game.aftermath.elapsed_ms;
+            let fall = segment_progress(ms, 85, crate::model::Aftermath::FALL_MS);
+            let fold = fall * fall;
+            let recoil = Fixed::sin_rad(fall * Fixed::PI);
+            look.scale = look.scale * (Fixed::ONE - fold * Fixed::HALF);
+            motion.roll += fold * 28;
+            motion.bob = motion.bob * (Fixed::ONE - fall) + recoil * 5;
+            motion.hover = motion.bob;
+            flash = (Fixed::ONE - segment_progress(ms, 25, 180)).max(fold);
+        }
         if let Some(ms) = transform_ms {
             // Subtle heroic levitation during the assembly showcase + recoil bounce on snap.
             let lift_in = ease_out_cubic(segment_progress(ms, 0, 420));

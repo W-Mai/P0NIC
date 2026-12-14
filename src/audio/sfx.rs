@@ -12,7 +12,7 @@ use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
 use super::score::{MS, note};
 use super::{
     ACHIEVEMENT, BOSS_DEATH, BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD,
-    BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT,
+    BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CLEAR, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT,
     ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HURT_ALLROUNDER, HURT_ASSASSIN,
     HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER,
     HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
@@ -33,6 +33,16 @@ static UI_CONFIRM_NOTES: [NoteEvent; 3] = [
     note(0, 50, 72, 30, Waveform::Sine),
     note(50, 110, 79, 32, Waveform::Sine),
     note(160, 70, 91, 14, Waveform::Triangle),
+];
+
+/// Answer the opening G with a soft resolution to C. Let the echo die
+/// before the first card arrives, even on the faster combat setting.
+static CLEAR_NOTES: [NoteEvent; 5] = [
+    note(0, 62, 67, 39, Waveform::Triangle),
+    note(62, 86, 76, 37, Waveform::Sine),
+    note(148, 164, 72, 36, Waveform::Triangle),
+    note(312, 68, 84, 14, Waveform::Sine),
+    note(380, 62, 72, 8, Waveform::Sine),
 ];
 
 /// Wave start: a horn call, three rising steps into a held note.
@@ -624,6 +634,7 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(WEAKPOINT, Score::new(MS, 122, false, &WEAKPOINT_NOTES)),
     AudioCue::new(STAGGER, Score::new(MS, 278, false, &STAGGER_NOTES)),
     AudioCue::new(STAMP, Score::new(MS, 150, false, &STAMP_NOTES)),
+    AudioCue::new(CLEAR, Score::new(MS, 442, false, &CLEAR_NOTES)),
     AudioCue::new(MELEE_HIT, Score::new(MS, 120, false, &MELEE_HIT_NOTES)),
     AudioCue::new(RANGED_SHOT, Score::new(MS, 124, false, &RANGED_SHOT_NOTES)),
     AudioCue::new(ENEMY_DEATH, Score::new(MS, 260, false, &ENEMY_DEATH_NOTES)),
@@ -867,6 +878,7 @@ variant_bank! {
     weakpoint: WEAKPOINT, WEAKPOINT_NOTES;
     stagger: STAGGER, STAGGER_NOTES;
     stamp: STAMP, STAMP_NOTES;
+    clear: CLEAR, CLEAR_NOTES;
     melee_hit: MELEE_HIT, MELEE_HIT_NOTES;
     ranged_shot: RANGED_SHOT, RANGED_SHOT_NOTES;
     enemy_death: ENEMY_DEATH, ENEMY_DEATH_NOTES;

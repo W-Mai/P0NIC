@@ -1764,7 +1764,8 @@ fn passing_a_level_consumes_one_roll_and_keeps_the_grid_inside_the_screen() {
             g.sim.wave_time = g.sim.wave_len;
             g.sim.pending_levelups = 4;
         });
-        for _ in 0..18 {
+        // Countdown ends, the wave resolves, then the four cards deal in.
+        for _ in 0..46 {
             mock::advance_ms(32);
             app.tick();
         }

@@ -124,6 +124,7 @@ pub const JUST_DODGE: CueId = CueId::new(250);
 pub const WEAKPOINT: CueId = CueId::new(251);
 pub const STAGGER: CueId = CueId::new(252);
 pub const STAMP: CueId = CueId::new(253);
+pub const CLEAR: CueId = CueId::new(254);
 
 /// What a camera beat asks the music to do.
 // `Warn` is for the warning beat `Cine` does not have yet.
@@ -363,7 +364,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=253) {
+    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=254) {
         return cue;
     }
     match sfx_step() {

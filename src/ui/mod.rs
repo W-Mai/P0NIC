@@ -3,6 +3,7 @@
 //! shop and pause overlays. Font size and text colour inherit from the root.
 
 pub mod achievements;
+pub(crate) mod aftermath;
 pub mod arena;
 pub mod char_select;
 pub mod cine;
@@ -30,6 +31,7 @@ use mirui::prelude::*;
 
 use crate::model::Game;
 use crate::ui::achievements::{achievement_banner, achievements};
+use crate::ui::aftermath::aftermath;
 use crate::ui::arena::arena;
 use crate::ui::char_select::char_select;
 use crate::ui::cine::cine;
@@ -67,6 +69,7 @@ pub fn root(game: model!(Game)) -> Entity {
             settings (game.clone())
             achievement_banner (game.clone())
             prompt (game.clone())
+            aftermath (game.clone())
         }
     }
 }
