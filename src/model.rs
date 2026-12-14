@@ -682,6 +682,10 @@ pub struct Game {
     pub screen_ms: u64,
     #[observe]
     pub phase_ms: u64,
+    /// Only a wave or floor entrance starts a title. Menus share the arena
+    /// phase clock, so using that clock here would reannounce the same floor.
+    #[observe]
+    pub entry_title_ms: Option<u64>,
     #[observe]
     pub aftermath: Aftermath,
     /// When the shop was last rerolled: its offers deal in again from here.
@@ -880,6 +884,7 @@ impl Game {
         self.origin = None;
         self.pending_run_change = None;
         self.aftermath = Aftermath::default();
+        self.entry_title_ms = None;
         self.clear_cine();
         self.boss_warned_wave = 0;
         self.stats_panel = false;
@@ -1049,6 +1054,7 @@ impl Game {
             logo_kick_ms: 0,
             screen_ms: 0,
             phase_ms: 0,
+            entry_title_ms: None,
             aftermath: Aftermath::default(),
             reroll_ms: 0,
             last_screen: None,
@@ -1353,9 +1359,13 @@ impl Game {
                             regular_n += 1;
                         }
                         match event {
-                            // Elevators and rifts keep Phase::Arena, so the
-                            // phase change hook won't restart the floor title.
-                            SimEvent::FloorEntered { .. } => self.phase_ms = now_ms,
+                            SimEvent::FloorEntered { .. } => {
+                                // The elevator changes the arena without going
+                                // through a menu. Preserve its phase clock too.
+                                self.phase_ms = now_ms;
+                                self.entry_title_ms = Some(now_ms);
+                            }
+                            SimEvent::WaveStarted { .. } => self.entry_title_ms = Some(now_ms),
                             SimEvent::PlayerHit { .. } => player_hit = true,
                             SimEvent::ShieldBroken { .. } => shield_broke = true,
                             SimEvent::WeaponMerged { weapon, tier } => {
@@ -1515,6 +1525,9 @@ impl Game {
             // Drain any residual events emitted outside `Phase::Arena` (e.g. menu/bot actions).
             for (event, contact) in self.sim.drain_with_contacts() {
                 self.fx.ingest_contact(&event, contact);
+                if matches!(event, SimEvent::WaveStarted { .. }) {
+                    self.entry_title_ms = Some(now_ms);
+                }
                 if let SimEvent::Recycled(receipt) = event
                     && pending_toast_n < pending_toasts.len()
                 {
@@ -4814,6 +4827,9 @@ impl Game {
     }
 
     fn sync_hud(&mut self) {
+        if self.sim.phase != Phase::Arena || self.sim.tower.active_combat_room.is_some() {
+            self.entry_title_ms = None;
+        }
         let prev_xforms = self.hud.transformations;
         let now_xforms = self.sim.transformations;
         let newly = now_xforms & !prev_xforms;

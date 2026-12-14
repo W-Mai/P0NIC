@@ -407,7 +407,48 @@ fn the_last_hit_stays_visible_until_a_fresh_upgrade_input() {
         assert!(!g.aftermath.holding());
         g.choose_upgrade(0);
         assert_eq!(g.hud.phase, Phase::Arena);
+        assert_eq!(
+            g.entry_title_ms, None,
+            "choosing a card did not change floors"
+        );
     });
+}
+
+#[test]
+fn entrance_titles_follow_real_wave_and_floor_changes_only() {
+    use p0nic::sim::{Phase, RunMode};
+    let _clock = mock::install();
+    for mode in [RunMode::Tower, RunMode::Classic] {
+        mock::set_ms(0);
+        let mut app = App::headless(640, 360);
+        let game = install(&mut app);
+        game.set_mode(mode);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+        });
+        game.tick(16);
+        assert_eq!(game.entry_title_ms(), Some(16));
+        game.update(|g| {
+            if mode == RunMode::Tower {
+                assert!(g.sim.open_tower_workbench());
+            } else {
+                g.sim.wave_time = g.sim.wave_len;
+            }
+        });
+        for i in 2..=64 {
+            game.tick(16 * i);
+        }
+        assert_eq!(game.hud().phase, Phase::Shop);
+        assert_eq!(game.entry_title_ms(), None);
+        game.next_wave();
+        game.tick(1_040);
+        assert_eq!(game.hud().phase, Phase::Arena);
+        assert_eq!(
+            game.entry_title_ms(),
+            (mode == RunMode::Classic).then_some(1_040)
+        );
+    }
 }
 
 #[test]

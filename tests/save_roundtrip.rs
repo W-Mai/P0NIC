@@ -429,6 +429,7 @@ fn interrupted_first_run_restores_in_place_and_paused_without_a_final_tick() {
         });
         assert_eq!(game.screen(), Screen::Arena);
         assert!(game.paused());
+        assert_eq!(game.entry_title_ms(), None);
         game.read(|g| {
             assert_eq!(g.sim.config.seed, 112233);
             assert_eq!((g.sim.tower.floor, g.sim.tower.lap), (6, 1));

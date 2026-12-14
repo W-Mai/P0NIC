@@ -466,6 +466,7 @@ fn g_at_a_cleared_elevator_pans_and_replays_the_floor_title() {
     app.tick();
     let first = game.read(|g| {
         assert_eq!(g.phase_ms, g.clock_ms);
+        assert_eq!(g.entry_title_ms, Some(g.clock_ms));
         g.fx.camera().center
     });
     for _ in 0..32 {
@@ -478,6 +479,7 @@ fn g_at_a_cleared_elevator_pans_and_replays_the_floor_title() {
         assert_ne!(first, origin);
         assert_ne!(first, dest);
         assert!(g.clock_ms - g.phase_ms >= 500);
+        assert!(g.clock_ms - g.entry_title_ms.unwrap() >= 500);
     });
 }
 

@@ -204,6 +204,11 @@ fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
     layout
 }
 
+fn entry_age(game: &crate::model::GameHandle) -> u64 {
+    game.entry_title_ms()
+        .map_or(u64::MAX, |start| game.clock_ms().saturating_sub(start))
+}
+
 /// Opening wave banner: under the HUD plates and above the fight, fading, and
 /// never intercepting input.
 #[compose]
@@ -219,7 +224,7 @@ fn wave_banner(game: model!(Game)) -> Entity {
             visible: ${ game.hud().phase == Phase::Arena
                 && game.hud().boss_name.is_none() && game.hud().room_cue.is_none() && game.practice().is_none()
                 && game.cine() == crate::model::Cine::None
-                && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS
+                && entry_age(&game) < BANNER_MS
                 && banner_has_room(&game) }
         ) [IgnoreHitTest] {
             View (padding: Padding::hv_px(8, 3), align: AlignItems::Center) [IgnoreHitTest] {
@@ -228,11 +233,11 @@ fn wave_banner(game: model!(Game)) -> Entity {
                     width: Dimension::FULL, height: Dimension::FULL,
                     visible: ${ game.hud().tower_active },
                     bg_color: theme::PLATE,
-                    opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) }
+                    opacity: ${ banner_alpha(entry_age(&game)) }
                 ) [IgnoreHitTest]
                 Text (
                     style: TITLE,
-                    opacity: ${ banner_alpha(game.clock_ms().saturating_sub(game.phase_ms())) },
+                    opacity: ${ banner_alpha(entry_age(&game)) },
                     font_size: ${ FontSize::pixels(banner_layout(&game).size) },
                     height: ${ Dimension::px(banner_layout(&game).text_height()) },
                     text: ${ wave_banner_text(
