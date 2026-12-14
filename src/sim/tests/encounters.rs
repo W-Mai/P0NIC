@@ -412,3 +412,47 @@ fn a_kill_explosion_at_the_end_of_a_tick_starts_the_branch_clock_immediately() {
         }
     }
 }
+
+#[test]
+fn bot_uses_visible_cover_and_sidesteps_only_live_incoming_crossings() {
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    let f = Fixed::from_int;
+    let (x, y) = (s.player.x, s.player.y);
+    s.player.invuln = Fixed::ZERO;
+    let still = bot_move(&s);
+    assert_eq!((still.x, still.y), (Fixed::ZERO, Fixed::ZERO));
+    s.spawn_enemy_shot(x - f(50), y, Fixed::ZERO, f(260), f(2), ProjStyle::BossOrb);
+    assert_ne!(bot_move(&s).y, Fixed::ZERO);
+    s.projectiles[0].delay = Fixed::ONE;
+    assert_eq!(bot_move(&s), still);
+    s.projectiles[0].delay = Fixed::ZERO;
+    s.projectiles[0].vx = -f(260);
+    assert_eq!(bot_move(&s), still);
+    s.projectiles.clear();
+    s.boss_arena.laser = BossLaser {
+        active: true,
+        origin_x: x - f(320),
+        origin_y: y + f(70),
+        length: f(900),
+        angle: Fixed::ZERO,
+        ..Default::default()
+    };
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::StonePillar,
+        x: x - f(110),
+        y: y + f(70),
+        radius: f(34),
+        ..Default::default()
+    });
+    assert!(bot_move(&s).y > Fixed::ZERO);
+    s.player.y = y + f(70);
+    assert_eq!(bot_move(&s), still);
+
+    s.boss_arena.laser.active = false;
+    s.player.y = y;
+    s.spawn_enemy(EnemyId::Butcher, x - f(145), y, false);
+    s.enemies[0].state = AiState::Windup;
+    s.enemies[0].dash_x = Fixed::ONE;
+    assert_ne!(bot_move(&s).y, Fixed::ZERO);
+}

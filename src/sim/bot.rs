@@ -43,6 +43,22 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             ) * 2;
             ax += Fixed64::from_fixed(dx) / d64 * w * threat;
             ay += Fixed64::from_fixed(dy) / d64 * w * threat;
+            // Chargers commit to a visible straight line before moving.
+            // Fleeing along it gets the bot pinned against a wall.
+            if matches!(e.state, super::AiState::Windup | super::AiState::Dash)
+                && matches!(
+                    e.kind.def().behavior,
+                    crate::data::EnemyBehavior::Charger | crate::data::EnemyBehavior::BossButcher
+                )
+                && dx * e.dash_x + dy * e.dash_y > Fixed::ZERO
+            {
+                let side = dy * e.dash_x - dx * e.dash_y;
+                if side.abs() < e.radius + sim.player.radius + Fixed::from_int(12) {
+                    let push = if side >= Fixed::ZERO { threat } else { -threat };
+                    ax -= Fixed64::from_fixed(e.dash_y) * push;
+                    ay += Fixed64::from_fixed(e.dash_x) * push;
+                }
+            }
         }
     }
     // Step cleanly out of telegraphing damaging hazards (Laugh, BossRing, Slam).
@@ -74,6 +90,35 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
                 }
             }
         }
+        // Head for the nearest reachable point in a pillar's shadow.
+        // Project onto its centre line, so a bot already in cover stays
+        // put instead of stepping back into a sweep hidden by the pillar.
+        if best_zone.is_none() {
+            let l = sim.boss_arena.laser;
+            let (ox, oy, w, h) = sim.boss_arena_rect();
+            let margin = sim.player.radius;
+            for (x, y, r) in sim.laser_cover() {
+                let d = dist(x, y, l.origin_x, l.origin_y);
+                let near = r + margin + Fixed::from_int(8);
+                if d <= Fixed::from_int(16) || d + near >= l.length {
+                    continue;
+                }
+                let (ux, uy) = ((x - l.origin_x) / d, (y - l.origin_y) / d);
+                let offset = ((px - x) * ux + (py - y) * uy).clamp(near, l.length - d);
+                let (cx, cy) = (x + ux * offset, y + uy * offset);
+                let walk = dist(px, py, cx, cy);
+                if walk < reach
+                    && cx >= ox + margin
+                    && cx <= ox + w - margin
+                    && cy >= oy + margin
+                    && cy <= oy + h - margin
+                    && best_zone.is_none_or(|(bd, _, _)| walk < bd)
+                    && sim.tower.shot_path_clear(px, py, cx, cy)
+                {
+                    best_zone = Some((walk, cx, cy));
+                }
+            }
+        }
         if let Some((zd, zx, zy)) = best_zone {
             sought_safe_zone = true;
             if zd > Fixed::from_int(20) {
@@ -89,7 +134,9 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             let rx = px - l.origin_x;
             let ry = py - l.origin_y;
             let proj = rx * ux + ry * uy;
-            if proj > Fixed::ZERO && proj < l.length {
+            if proj > Fixed::ZERO
+                && proj <= sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length)
+            {
                 let signed_perp = rx * (-uy) + ry * ux;
                 let ad = signed_perp.abs();
                 if ad < Fixed::from_int(120) {
@@ -149,7 +196,9 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             have = true;
         }
     }
-    if have && best_d > Fixed::from_int(15) {
+    // A coin or the weak drift toward centre should not pull a bot
+    // out of cover. Immediate threats can still force a dodge.
+    if !sought_safe_zone && have && best_d > Fixed::from_int(15) {
         let d64 = Fixed64::from_fixed(best_d.max(Fixed::ONE));
         ax += (Fixed64::from_fixed(bx) - px64) / d64 * Fixed64::from_int(12);
         ay += (Fixed64::from_fixed(by) - py64) / d64 * Fixed64::from_int(12);
@@ -193,24 +242,78 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
     if py > max_y - margin {
         ay -= (py64 - (Fixed64::from_fixed(max_y) - m)) / m * push;
     }
-    if nearest > reach {
+    if !sought_safe_zone && nearest > reach {
         let cx = (min_x + max_x) * Fixed::HALF;
         let cy = (min_y + max_y) * Fixed::HALF;
         ax += (Fixed64::from_fixed(cx) - px64) / Fixed64::from_int(500);
         ay += (Fixed64::from_fixed(cy) - py64) / Fixed64::from_int(500);
     }
     let len = (ax.mul_wide(ax) + ay.mul_wide(ay)).sqrt();
-    if len.is_zero() {
-        return MoveInput {
-            x: Fixed::ZERO,
-            y: Fixed::ZERO,
-        };
-    }
     let len = len.max(Fixed64::from_fixed(Fixed::from_ratio(1, 256)));
-    MoveInput {
+    let wanted = MoveInput {
         x: (ax / len).to_fixed(),
         y: (ay / len).to_fixed(),
+    };
+    dodge_path(sim, wanted)
+}
+
+// Keep the desired route unless it crosses a visible projectile. Try a
+// small turn in either direction before a full sidestep. Predict only the
+// next quarter second using current headings, including the bot's own.
+fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
+    let hero = &sim.player;
+    if hero.invuln > Fixed::ZERO || sim.projectiles.is_empty() {
+        return wanted;
     }
+    let speed = (super::BASE_SPEED * (Fixed::ONE + Fixed::from_int(sim.stat(Stat::Speed)) / 100))
+        .max(Fixed::from_int(20));
+    let clear = |m: MoveInput| {
+        let (vx, vy) = (m.x * speed, m.y * speed);
+        for shot in &sim.projectiles {
+            if shot.from_player || shot.delay > Fixed::ZERO || shot.life <= Fixed::ZERO {
+                continue;
+            }
+            let (x, y) = (hero.x - shot.x, hero.y - shot.y);
+            if x.abs() > Fixed::from_int(260) || y.abs() > Fixed::from_int(260) {
+                continue;
+            }
+            let (rx, ry) = (shot.vx - vx, shot.vy - vy);
+            let span = dist(Fixed::ZERO, Fixed::ZERO, rx, ry);
+            if span < Fixed::ONE {
+                continue;
+            }
+            let (ux, uy) = (rx / span, ry / span);
+            let along = x * ux + y * uy;
+            if along > Fixed::ZERO
+                && along < span * shot.life.min(Fixed::from_ratio(1, 4))
+                && (ux * y - uy * x).abs() < hero.radius + shot.radius + Fixed::from_int(3)
+            {
+                return false;
+            }
+        }
+        true
+    };
+    if clear(wanted) {
+        return wanted;
+    }
+    let (x, y) = if wanted.x.is_zero() && wanted.y.is_zero() {
+        (Fixed::ONE, Fixed::ZERO)
+    } else {
+        (wanted.x, wanted.y)
+    };
+    let k = Fixed::from_ratio(181, 256);
+    for (x, y) in [
+        ((x - y) * k, (x + y) * k),
+        ((x + y) * k, (y - x) * k),
+        (-y, x),
+        (y, -x),
+    ] {
+        let turn = MoveInput { x, y };
+        if clear(turn) {
+            return turn;
+        }
+    }
+    wanted
 }
 
 fn upgrade_score(kind: UpgradeKind, tier: u8) -> i32 {
