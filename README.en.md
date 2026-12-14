@@ -101,7 +101,8 @@ cargo install p0nic
 | `W A S D` / Arrows / Left Stick | Move |
 | `Shift` / Right-click / `RT` / `B` | **Panic Dash** (graze shots for slow-mo Just Dodge). Rift actions and closing panels take priority on `B` |
 | `Space` / `LB` | Trigger **Active Artifact** |
-| `Q` / `R` / `RB` | Fire single-use **Hotfix Macro** |
+| `R` / `RB` | Use a single-use **Hotfix Macro**. In top-down view, `Q` also works |
+| `Q` / `E` | Turn the third-person camera left or right |
 | `V` / `Y` | Flip **Top-Down** / **3D View** |
 | `F` / Middle-click / `R3` | Toggle **Auto-Aim** / **Manual Aim**. Aim with the mouse or right stick. A standing dash follows the crosshair |
 | `T` | Toggle **`1x` / `2x` Combat Speed** |
