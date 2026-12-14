@@ -204,6 +204,7 @@ pub enum Autoplay {
 pub enum ContextPrompt {
     #[default]
     None,
+    TrialWave,
     Pedestal {
         kind: OfferKind,
         price: i32,
@@ -396,6 +397,8 @@ pub struct HudView {
     /// Standing elemental surface buffs bitmask (`SURFACE_BUFF_*`).
     pub surface_buffs: u8,
     pub context_prompt: ContextPrompt,
+    pub room_cue: Option<crate::sim::RoomCue>,
+    pub room_signal: u8,
     pub level: u32,
     pub xp: i32,
     pub xp_next: i32,
@@ -465,6 +468,8 @@ impl Default for HudView {
             route: None,
             surface_buffs: 0,
             context_prompt: ContextPrompt::None,
+            room_cue: None,
+            room_signal: 0,
             level: 0,
             xp: 0,
             xp_next: 0,
@@ -3590,6 +3595,7 @@ impl Game {
         }
         let ok = match self.hud.context_prompt {
             ContextPrompt::Pedestal { .. } => self.sim.interact_nearest_pedestal(false),
+            ContextPrompt::TrialWave => self.sim.continue_trial(),
             ContextPrompt::VaultGate { .. } => self.sim.open_vault_pay(),
             ContextPrompt::Elevator { .. } => self.sim.take_tower_elevator(false),
             ContextPrompt::GlitchRift {
@@ -4760,8 +4766,10 @@ impl Game {
         } else {
             100
         };
-        let context_prompt = if self.sim.phase == Phase::Arena {
-            if let Some(pi) = self.sim.nearest_pedestal() {
+        let context_prompt = if self.sim.phase == Phase::Arena && self.practice.is_none() {
+            if self.sim.can_continue_trial() {
+                ContextPrompt::TrialWave
+            } else if let Some(pi) = self.sim.nearest_pedestal() {
                 let ped = self.sim.world_props.pedestals[pi];
                 let tier = crate::sim::shop::offer_effective_tier(ped.kind);
                 let debt_cost = self
@@ -4866,6 +4874,8 @@ impl Game {
                 | (u8::from(self.sim.world_props.player_steam_dodge) * SURFACE_BUFF_STEAM)
                 | (u8::from(self.sim.world_props.player_iced_americano) * SURFACE_BUFF_AMERICANO),
             context_prompt,
+            room_cue: self.sim.room_cue(),
+            room_signal: self.sim.room_signal(),
             level: player.level,
             xp: player.xp,
             xp_next: player.xp_next,

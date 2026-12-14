@@ -14,6 +14,7 @@ use crate::sim::{Hazard, HazardKind, PickupKind, ProjStyle};
 use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models;
+mod rooms;
 
 /// Ground-plane effects painted at the end of [`ArenaGround`] strictly BELOW
 /// the 3D `StackViewport` so floor pads, boss zones, pickups (XP gems, heals,
@@ -22,6 +23,7 @@ use crate::view::models;
 pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
     hazards_ground(p, cam, view, &game.sim);
     world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
+    rooms::wiring(p, cam, view, game);
     boss_arena_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     spells(p, cam, view, &game.sim, &game.fx);
     if !game.fx.rig.third_person {
@@ -154,6 +156,7 @@ pub fn paint_readouts(
     let cam = game.fx.camera();
     let mut p = ArenaPainter::new(paint);
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
+    rooms::label(&mut p, cam, view, game);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
     route_bearings(&mut p, cam, view, game);
     if let Some(mark) = intercept(&game.sim) {
@@ -6613,7 +6616,8 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
     use crate::sim::RouteForkKind::*;
     let sim = &game.sim;
     let r = &sim.route_fork;
-    if !r.progress.enabled || sim.phase != crate::sim::Phase::Arena || sim.cinematic {
+    let speech = sim.room_task.beat == crate::sim::RoomBeat::Speech;
+    if (!r.progress.enabled && !speech) || sim.phase != crate::sim::Phase::Arena || sim.cinematic {
         return;
     }
     let (px, py) = (sim.player.x, sim.player.y);
@@ -6636,6 +6640,16 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
             route_arrow(p, pos, (dx, dy), color);
         }
     };
+    if speech {
+        if let Some(e) = sim
+            .enemies
+            .iter()
+            .find(|e| e.alive && e.uid == sim.room_task.speaker)
+        {
+            indicate(e.x, e.y, rooms::GOLD);
+        }
+        return;
+    }
     match r.active {
         EliteBounty if r.bounty_timer > Fixed::ZERO && !r.bounty_done => {
             for e in &sim.enemies {
@@ -6696,7 +6710,9 @@ fn health_bars(
                 crate::sim::RouteForkKind::DoubleTrouble => r.double_uids.contains(&uid),
                 _ => false,
             };
-        if enemy.hp >= enemy.max_hp && !marked {
+        let mic =
+            sim.room_task.beat == crate::sim::RoomBeat::Speech && uid == sim.room_task.speaker;
+        if enemy.hp >= enemy.max_hp && !marked && !mic {
             continue;
         }
         let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
@@ -6742,7 +6758,13 @@ fn health_bars(
             .max(view.x.to_int() + 2)
             .min(view.x.to_int() + view.w.to_int() - w_i - 2))
             & !1;
-        if marked {
+        if mic {
+            rooms::mic(
+                p,
+                Point::new(top.x, Fixed::from_int(y_i - 14)),
+                sim.room_task.clock,
+            );
+        } else if marked {
             route_arrow(
                 p,
                 Point::new(top.x, Fixed::from_int(y_i - 12)),

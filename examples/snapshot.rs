@@ -479,6 +479,74 @@ fn main() {
                 app.tick();
             }
         }
+        "meeting" | "circuit" | "server" | "trial_break" | "server_3d" => {
+            use sim::RoomKind::*;
+            game.set_mode(sim::RunMode::Tower);
+            game.set_run_seed(123);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
+                let kind = match scene.as_str() {
+                    "meeting" => CombatMeeting,
+                    "circuit" => CombatPantry,
+                    "trial_break" => EliteTrial,
+                    _ => ServerRack,
+                };
+                g.sim.enter_tower_floor(
+                    if matches!(kind, EliteTrial | ServerRack) {
+                        3
+                    } else {
+                        1
+                    },
+                    0,
+                );
+                let r = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .find(|r| r.active && r.kind == kind)
+                    .copied()
+                    .unwrap();
+                let (cx, cy) = r.center_world();
+                // Two tiles sideways can be a glass divider on upper floors.
+                (g.sim.player.x, g.sim.player.y) = (cx, cy);
+                g.sim.step(
+                    FIXED_DT,
+                    MoveInput {
+                        x: Fixed::ZERO,
+                        y: Fixed::ZERO,
+                    },
+                );
+                assert_eq!(g.sim.tower.active_combat_room, Some(r.id));
+                let beat = match kind {
+                    CombatMeeting => sim::RoomBeat::Speech,
+                    CombatPantry => sim::RoomBeat::Circuit,
+                    ServerRack => sim::RoomBeat::Powered,
+                    _ => sim::RoomBeat::Trial,
+                };
+                assert_eq!(g.sim.room_task.beat, beat);
+                g.sim.player.x = cx + Fixed::from_int(82);
+                if scene == "trial_break" {
+                    g.sim.enemies.clear();
+                }
+                if scene == "circuit" {
+                    g.sim.enemies[0].x = cx;
+                    g.sim.enemies[0].y = cy;
+                }
+                if scene == "server_3d" {
+                    g.toggle_camera();
+                    g.fx.rig.turn(Fixed::from_int(20));
+                    for _ in 0..50 {
+                        g.fx.rig.step(16);
+                    }
+                }
+                g.phase_ms = 0;
+            });
+        }
         "tower1f" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

@@ -16,7 +16,9 @@ pub mod enemies;
 pub mod events;
 mod feats;
 mod loadout;
+pub mod rooms;
 pub use loadout::{Loadout, Stance, Tally, Transfer};
+pub use rooms::{RoomBeat, RoomCue, RoomTask};
 pub(crate) mod focus;
 pub mod pickups;
 pub mod player;
@@ -287,6 +289,7 @@ pub struct Sim {
     pub ring_closed_loop: bool,
     pub ring_link_count: u8,
     pub loadout: Loadout,
+    pub room_task: RoomTask,
     pub(crate) ring_triggered_mask: u8,
     pub ring_pulse: [Fixed; MAX_WEAPONS],
     pub(crate) ring_hot_cache: [Fixed; MAX_WEAPONS],
@@ -447,6 +450,7 @@ impl Sim {
             ring_closed_loop: false,
             ring_link_count: 0,
             loadout: Loadout::default(),
+            room_task: RoomTask::default(),
             ring_triggered_mask: 0,
             ring_pulse: [Fixed::ZERO; MAX_WEAPONS],
             ring_hot_cache: [Fixed::ZERO; MAX_WEAPONS],

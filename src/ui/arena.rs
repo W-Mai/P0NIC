@@ -217,7 +217,7 @@ fn wave_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             visible: ${ game.hud().phase == Phase::Arena
-                && game.hud().boss_name.is_none()
+                && game.hud().boss_name.is_none() && game.hud().room_cue.is_none()
                 && game.cine() == crate::model::Cine::None
                 && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS
                 && banner_has_room(&game) }
@@ -381,6 +381,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                     vitals (game.clone())
                 }
                 objective (game.clone())
+                room_brief (game.clone())
                 surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
@@ -2804,9 +2805,13 @@ fn offer_name(kind: OfferKind) -> Phrase {
     }
 }
 
+mod rooms;
+use rooms::brief as room_brief;
+
 fn context_title(prompt: ContextPrompt) -> Phrase {
     match prompt {
         ContextPrompt::Pedestal { kind, .. } => offer_name(kind),
+        ContextPrompt::TrialWave => Phrase::new("Elite overtime", "精英加班"),
         ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_TITLE,
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_TITLE,
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_TITLE,
@@ -2826,6 +2831,10 @@ fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
             crate::sim::OfferKind::Middleware(m, _) => i18n::phrase(m.def().desc),
             crate::sim::OfferKind::ActiveArtifact(a) => i18n::phrase(a.def().desc),
         }),
+        ContextPrompt::TrialWave => Some(Phrase::new(
+            "Walk out to bank this round",
+            "离开房间，保留本轮收益",
+        )),
         ContextPrompt::VaultGate { .. } => Some(i18n::CTX_VAULT_BLAST),
         ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
         ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
@@ -2936,6 +2945,7 @@ fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
         ContextPrompt::VendingShredder { cost, .. } => {
             format!("{} ({cost})", i18n::CTX_SHREDDER_USE.get())
         }
+        ContextPrompt::TrialWave => Phrase::new("Next wave [G]", "下一拨 [G]").get().to_string(),
         ContextPrompt::ShopBench => i18n::CTX_BENCH_OPEN.get().to_string(),
         ContextPrompt::ShopBenchRobbed | ContextPrompt::None => String::new(),
     };
@@ -2953,7 +2963,8 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
             can_void_404: true, ..
         } => i18n::CTX_RIFT_VOID.get().to_string(),
         ContextPrompt::GlitchRift { .. } => i18n::CTX_RIFT_B2.get().to_string(),
-        ContextPrompt::BlackMarketRift
+        ContextPrompt::TrialWave
+        | ContextPrompt::BlackMarketRift
         | ContextPrompt::VendingShredder { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::ShopBenchRobbed
@@ -2972,7 +2983,8 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
             can_void_404,
             can_prod_b2,
         } => (can_nasdaq && can_void_404) || (can_nasdaq && !can_void_404 && can_prod_b2),
-        ContextPrompt::BlackMarketRift
+        ContextPrompt::TrialWave
+        | ContextPrompt::BlackMarketRift
         | ContextPrompt::VendingShredder { .. }
         | ContextPrompt::ShopBench
         | ContextPrompt::ShopBenchRobbed

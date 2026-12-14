@@ -11,6 +11,7 @@ mod balance;
 mod builds;
 mod encounters;
 mod feats;
+mod rooms;
 
 fn cfg(weapon: WeaponId) -> RunConfig {
     RunConfig {

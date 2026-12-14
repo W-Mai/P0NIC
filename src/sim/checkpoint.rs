@@ -13,8 +13,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v5 appends achievement counters and the run's peak debt.
 // v6 appends the other faces of the Architect's rotating pedestals.
 // v7 adds the Intercept tag, clearance box price and pending spawn draw.
-// v8 appends encounter state after the unmodified v7 payload.
-const VERSION: u16 = 8;
+// v8 appends stances and link counters.
+// v9 appends the current room decision and microphone handovers.
+const VERSION: u16 = 9;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -871,6 +872,15 @@ record!(Tally {
     crit,
 });
 record!(Loadout { stance, tally });
+tags!(RoomBeat { Idle=0, Speech=1, Interrupted=2, Called=3, Circuit=4, Shorted=5, Spent=6, Powered=7, Overload=8, Salvage=9, Trial=10, Break=11, Left=12, Paid=13, });
+record!(RoomTask {
+    room,
+    beat,
+    clock,
+    speaker,
+    passes,
+    first_uid
+});
 
 record!(Sim {
     config, rng, time, phase, wave, wave_time, wave_len, player, stats, weapons, items,
@@ -898,6 +908,7 @@ record!(Sim {
     feats: RunFeats::default(),
     clearance_draws: 0,
     loadout: Loadout::default(),
+    room_task: RoomTask::default(),
     focus: None,
     next_spawn: None,
 });
@@ -928,6 +939,7 @@ impl Sim {
         self.clearance_draws.put(out);
         self.next_spawn.put(out);
         self.loadout.put(out);
+        self.room_task.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -998,10 +1010,16 @@ impl Sim {
                 return None;
             }
         }
+        if version >= 9 {
+            sim.room_task = RoomTask::get(&mut payload)?;
+        }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
 
     fn can_resume(&self) -> bool {
+        if !self.valid_room_task() {
+            return false;
+        }
         let t = &self.tower;
         let ok_room = |n| n < t.room_count;
         if self.mode == RunMode::Tower {

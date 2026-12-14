@@ -862,6 +862,7 @@ impl Sim {
                 self.kills += 1;
                 self.track_kill(kind, is_boss_entity);
                 self.record_route_kill(uid);
+                self.room_kill(uid);
                 self.emit(SimEvent::EnemyKilled {
                     uid,
                     kind,
@@ -966,7 +967,7 @@ impl Sim {
         }
     }
 
-    fn remove_enemy_slot(&mut self, i: usize) {
+    pub(super) fn remove_enemy_slot(&mut self, i: usize) {
         let last = self.enemies.len() - 1;
         self.spell_cd[i] = self.spell_cd[last];
         self.spell_cd[last] = Fixed::ZERO;

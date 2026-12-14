@@ -607,12 +607,17 @@ impl Sim {
             }
             _ => None,
         });
-        let (before, after) = self.world_props.props.split_at_mut(preferred.unwrap_or(0));
-        for prop in after.iter_mut().chain(before) {
+        let first = preferred.unwrap_or_default();
+        for i in (first..MAX_PROPS).chain(0..first) {
+            let prop = &self.world_props.props[i];
             if !prop.destructible() {
                 continue;
             }
             if dist(x, y, prop.x, prop.y) <= r + prop.radius {
+                if self.spare_switch(prop) {
+                    continue;
+                }
+                let prop = &mut self.world_props.props[i];
                 if prop.kind == PropKind::Shopkeeper {
                     // Shopkeeper ignores indirect AoE / auto-aim and ducks during
                     // Atrium combat, plus has a 0.45s per-hit i-frame so a single
@@ -694,6 +699,9 @@ impl Sim {
     }
 
     fn on_prop_destroyed(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) {
+        if self.lost_switch(kind, x, y, room_id) {
+            return;
+        }
         match kind {
             PropKind::CubicleDesk => {
                 self.earn_wave_income(4);

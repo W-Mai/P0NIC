@@ -773,6 +773,7 @@ impl Sim {
     /// Initialize or advance to Tower of Crunch floor `floor` (and Victory Lap `lap`).
     pub fn enter_tower_floor(&mut self, floor: u8, lap: u8) {
         self.tower = TowerState::generate(floor, lap, self.config.seed);
+        self.room_task = super::RoomTask::default();
         self.clearance_draws = 0;
         self.next_spawn = None;
         self.world_props.clear();
@@ -1462,6 +1463,7 @@ impl Sim {
         let mut best_d = max_range;
         for prop in &self.world_props.props {
             if !prop.destructible()
+                || self.is_switch(prop)
                 || matches!(prop.kind, PropKind::Shopkeeper | PropKind::StonePillar)
             {
                 continue;
@@ -1670,11 +1672,8 @@ impl Sim {
         }
     }
 
-    /// Per-frame Tower of Crunch controller: room entry lockouts, compact 2-wave
-    /// room encounters, 10s Vault Security Lockdown, Boss Hall spawn, Angel
-    /// Pantry clean-floor bonus, and Elevator next-floor / Victory Lap!
-    // Rehearse inside the next unvisited room, using its real geometry.
-    // If the floor is already clear, replay an ordinary room on the copy.
+    /// Rehearse in the next unvisited room. On a cleared floor replay an
+    /// ordinary room without changing the original door or rewards.
     pub(crate) fn prepare_training_floor(&mut self) {
         let rooms = &self.tower.rooms[..usize::from(self.tower.room_count)];
         let open = |r: &&RoomDef| {
@@ -1712,6 +1711,7 @@ impl Sim {
             return;
         }
 
+        let decision = self.advance_room_task(dt);
         // 1. Track which room the player is inside and trigger uncleared room encounters.
         if let Some(ri) = self.tower.room_at(self.player.x, self.player.y) {
             self.tower.current_room = ri as u8;
@@ -1737,7 +1737,9 @@ impl Sim {
                     self.wave_time = Fixed::ZERO;
                     self.undo_used = false;
                     self.meme_on_wave_start();
+                    let first_uid = self.next_uid;
                     self.spawn_tower_room_wave(ri);
+                    self.start_room_task(ri, first_uid);
                 }
             }
         }
@@ -1752,6 +1754,9 @@ impl Sim {
             }
         }
 
+        if decision {
+            return;
+        }
         // 3. Progress active combat room waves -> unlock doors & reward loot!
         if let Some(ri_u8) = self.tower.active_combat_room {
             let ri = usize::from(ri_u8);
@@ -1776,7 +1781,12 @@ impl Sim {
             }
             // Kinetic wave reinforcement on 2F+: trigger the next wave smoothly as
             // soon as <= 2 foes remain so late-floor rooms keep flowing without dead air!
-            let reinforce_now = self.tower.rooms[ri].combat_waves_left > 0
+            let hold_wave = matches!(
+                self.room_task.beat,
+                super::RoomBeat::Speech | super::RoomBeat::Trial
+            );
+            let reinforce_now = !hold_wave
+                && self.tower.rooms[ri].combat_waves_left > 0
                 && (self.enemies.is_empty() || (self.tower.floor >= 2 && self.enemies.len() <= 2));
             if reinforce_now {
                 self.spawn_tower_room_wave(ri);
@@ -1784,6 +1794,7 @@ impl Sim {
                 if self.tower.rooms[ri].combat_waves_left > 0 {
                     self.spawn_tower_room_wave(ri);
                 } else {
+                    self.claim_room_bonus(ri);
                     self.finish_encounter();
                     self.tower.rooms[ri].cleared = true;
                     self.tower.active_combat_room = None;
@@ -1867,7 +1878,7 @@ impl Sim {
         }
     }
 
-    fn spawn_tower_room_wave(&mut self, ri: usize) {
+    pub(super) fn spawn_tower_room_wave(&mut self, ri: usize) {
         let room = self.tower.rooms[ri];
         if self.tower.rooms[ri].combat_waves_left > 0 {
             self.tower.rooms[ri].combat_waves_left -= 1;
