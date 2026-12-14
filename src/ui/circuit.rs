@@ -171,7 +171,9 @@ pub(super) fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
     game.read(|g| match g.ring_slots[sel].kind {
         RingSlotKind::Weapon(_) => {
             let (mods, n) = g.sim.weapon_slot_modifiers(sel);
+            let f = g.sim.transfer(sel);
             mods[..n].iter().flatten().any(|&(ms, _)| ms == slot)
+                || (f.active() && usize::from(f.to) == slot)
         }
         RingSlotKind::Middleware(_) => {
             let targets = g.sim.ring_slot_targets(sel);
@@ -181,6 +183,30 @@ pub(super) fn slot_linked_to_selected(game: &GameHandle, slot: usize) -> bool {
     })
 }
 
+fn signal_readout(g: &Game, slot: usize, lang: Lang) -> Option<String> {
+    let flow = g.sim.transfer(slot);
+    let t = g.sim.last_transfer(slot).unwrap_or_default();
+    let (tag, n) = if flow.heat {
+        ("热", t.heat)
+    } else if flow.shock {
+        ("电", t.shock)
+    } else if flow.crit {
+        ("暴", t.crit)
+    } else {
+        return None;
+    };
+    let label = if lang == Lang::Zh {
+        tag
+    } else {
+        match tag {
+            "热" => "Heat",
+            "电" => "Arc",
+            _ => "Crit",
+        }
+    };
+    Some(format!("{}>{} x{}", label, flow.to + 1, n))
+}
+
 /// At-a-glance bottom telemetry line inside each wide hardware module card.
 pub(super) fn slot_telemetry_line(game: &GameHandle, slot: usize) -> (String, ColorToken) {
     let _ = game.revision();
@@ -188,6 +214,9 @@ pub(super) fn slot_telemetry_line(game: &GameHandle, slot: usize) -> (String, Co
     let s = game.ring_slots()[slot];
     match s.kind {
         RingSlotKind::Weapon(id) => {
+            if let Some(line) = game.read(|g| signal_readout(g, slot, lang)) {
+                return (line, theme::METER_SHIELD);
+            }
             let buff_n = game.read(|g| g.sim.weapon_slot_modifiers(slot).1);
             if buff_n > 0 {
                 let txt = match lang {
@@ -366,7 +395,7 @@ pub fn ring_slot_signal_flow(game: &GameHandle, s: usize) -> (String, ColorToken
     let Some(slot) = game.ring_slots().get(s).copied() else {
         return (String::new(), ColorToken::OnSurfaceVariant);
     };
-    game.read(|g| match slot.kind {
+    let (mut info, mut accent) = game.read(|g| match slot.kind {
         RingSlotKind::Weapon(_) => {
             let (mods, n) = g.sim.weapon_slot_modifiers(s);
             if n == 0 {
@@ -426,7 +455,39 @@ pub fn ring_slot_signal_flow(game: &GameHandle, s: usize) -> (String, ColorToken
             i18n::SHOP_RING_EMPTY_DETAIL.get().to_string(),
             ColorToken::OnSurfaceVariant,
         ),
-    })
+    });
+    if matches!(slot.kind, RingSlotKind::Weapon(_)) {
+        let zh = game.lang() == Lang::Zh;
+        let (f, counts) = game.read(|g| {
+            (
+                g.sim.transfer(s),
+                g.sim.last_transfer(s).unwrap_or_default(),
+            )
+        });
+        if f.active() {
+            let mut nums = Vec::new();
+            for (on, label, n) in [
+                (f.heat, if zh { "传热" } else { "Heat" }, counts.heat),
+                (f.shock, if zh { "导电" } else { "Arc" }, counts.shock),
+                (f.crit, if zh { "暴击加速" } else { "Crit CD" }, counts.crit),
+            ] {
+                if on {
+                    nums.push(format!("{label} x{n}"))
+                }
+            }
+            let to = usize::from(f.to);
+            let dest = ring_slot_phrase(game.ring_slots()[to]).get();
+            let last = if zh { "上场" } else { "Last" };
+            let rest = if info == i18n::RING_NO_BUFFS.get() {
+                String::new()
+            } else {
+                format!("  ·  {info}")
+            };
+            info = format!("→ #{} {dest}   {last} {}{rest}", to + 1, nums.join("  "));
+            accent = theme::METER_SHIELD;
+        }
+    }
+    (info, accent)
 }
 
 fn selected_can_sell(game: &GameHandle) -> bool {
@@ -632,8 +693,18 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         }
                     }
                 }
+                Row (visible: ${studio && game.hud().phase == crate::sim::Phase::Shop},shrink:0,gap:5,align:AlignItems::Center) {
+                    View (visible:${game.undo_order().is_some()},height:Dimension::px(24),padding:Padding::hv_px(6,0),justify:JustifyContent::Center)
+                    [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback] on Tap {game.update(Game::undo_swap);} {
+                        Text (style:CAPTION,text:${Phrase::new("Undo Z","撤销 Z")})
+                    }
+                    View (height:Dimension::px(24),padding:Padding::hv_px(8,0),justify:JustifyContent::Center)
+                    [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback] on Tap {game.update(|g|g.plan_open(None));} {
+                        Text (style:CAPTION,text_color:theme::METER_SHIELD,text:${if game.input_mode()==InputMode::Gamepad{Phrase::new("Preview L3","试排 L3")}else{Phrase::new("Preview B","试排 B")}})
+                    }
+                }
                 Text (
-                    visible: @width { !is_compact(width) },
+                    visible: ${ !studio && !crate::ui::shop::compact() },
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${

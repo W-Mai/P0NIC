@@ -343,6 +343,60 @@ fn main() {
                 });
             }
         }
+        "plan" | "plan_swap" | "plan_trial" | "plan_done" => {
+            use p0nic::data::WeaponId::*;
+            game.set_mode(sim::RunMode::Classic);
+            game.set_run_seed(23);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
+                g.sim.phase = Phase::Shop;
+                g.sim.wave = 10;
+                g.sim.weapons.clear();
+                g.sim.offers = vec![
+                    sim::Offer {
+                        kind: sim::OfferKind::Weapon(Missile, 1),
+                        price: 0,
+                        locked: false,
+                        sold: false
+                    };
+                    4
+                ];
+                for w in [Missile, FireStrike, HeavyClub, IceShard, Sweep, Swing] {
+                    g.sim.offers[0].kind = sim::OfferKind::Weapon(w, 1);
+                    g.sim.offers[0].sold = false;
+                    assert!(g.sim.buy(0));
+                }
+                g.sim.offers[0] = sim::Offer {
+                    kind: sim::OfferKind::Weapon(MultiArrow, 2),
+                    price: 58,
+                    locked: false,
+                    sold: false,
+                };
+                g.sim.player.materials = 342;
+                g.toggle_lock(0);
+                if scene == "plan_swap" {
+                    g.plan_open(None);
+                    g.plan_slot(2);
+                    g.plan_slot(3);
+                } else {
+                    g.smart_buy(0);
+                    g.plan_slot(2);
+                    if scene == "plan_trial" || scene == "plan_done" {
+                        g.test_plan();
+                        for _ in 0..180 {
+                            g.tick(g.clock_ms + 17);
+                        }
+                        if scene == "plan_done" {
+                            g.finish_practice();
+                        }
+                    }
+                }
+            });
+        }
         "shop" => {
             game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);

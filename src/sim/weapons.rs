@@ -333,16 +333,7 @@ impl Sim {
         let mut any_crit = false;
         let mut crit_xy = (px, py);
         let mut crit_dmg = Fixed::ZERO;
-        let shock_mult = if self.ring_shock_ready[rslot] > Fixed::ZERO && spec.shock_affinity {
-            self.ring_shock_ready[rslot] = Fixed::ZERO;
-            Fixed::from_int(3)
-        } else {
-            Fixed::ONE
-        };
-        let thermal_bonus = self.ring_thermal_ready[rslot] > Fixed::ZERO && spec.thermal_affinity;
-        if thermal_bonus {
-            self.ring_thermal_ready[rslot] = Fixed::ZERO;
-        }
+        let (shock_mult, thermal_bonus) = self.spend_charges(rslot);
         // Melee sweeps also damage shootable Boss Arena Nodes, destructible 3D props, and cracked walls!
         let sweep_x = px + cos * (range * Fixed::HALF);
         let sweep_y = py + sin * (range * Fixed::HALF);
@@ -485,16 +476,7 @@ impl Sim {
         let life = (def.range + Fixed::from_int(self.stat(Stat::Range)) + Fixed::from_int(40))
             / speed
             * spec.life_mult;
-        let shock_mult = if self.ring_shock_ready[rslot] > Fixed::ZERO && spec.shock_affinity {
-            self.ring_shock_ready[rslot] = Fixed::ZERO;
-            Fixed::from_int(3)
-        } else {
-            Fixed::ONE
-        };
-        let thermal_bonus = self.ring_thermal_ready[rslot] > Fixed::ZERO && spec.thermal_affinity;
-        if thermal_bonus {
-            self.ring_thermal_ready[rslot] = Fixed::ZERO;
-        }
+        let (shock_mult, thermal_bonus) = self.spend_charges(rslot);
         let mut ast = spec.flags;
         if self.active.root_mode_timer > Fixed::ZERO {
             ast.insert(AstFlags::BREACH_FORCE);
@@ -533,6 +515,8 @@ impl Sim {
             }
             let orbit_timer = if ast.contains(AstFlags::ORBITAL_LOCK) {
                 Fixed::from_int(2)
+            } else if self.loadout.stance == super::Stance::Orbit {
+                Fixed::from_ratio(3, 4)
             } else {
                 Fixed::ZERO
             };

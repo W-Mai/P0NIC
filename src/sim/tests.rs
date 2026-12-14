@@ -8,6 +8,7 @@ use stats::armor_multiplier;
 
 mod audit;
 mod balance;
+mod builds;
 mod encounters;
 mod feats;
 

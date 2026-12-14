@@ -2,6 +2,8 @@
 //! goes through a `#[model] impl Game` method so snapshot comparison publishes
 //! changes. The simulation is a non-observed field driven only inside `tick`.
 
+mod planner;
+mod practice;
 use mirui::core::i18n::Locale;
 use mirui::core::model::ModelHandle;
 use mirui::core::reactive::Signal;
@@ -10,6 +12,8 @@ use mirui::input::event::input::PhysicalKey;
 use mirui::prelude::*;
 use mirui::types::Fixed64;
 use mirui_sprite_stack::StackStage;
+pub use planner::{Plan, Undo};
+pub use practice::Exercise;
 use std::rc::Rc;
 
 use crate::audio::CueId;
@@ -771,6 +775,16 @@ pub struct Game {
     /// True when the player explicitly armed 2-tap direct target swap on the 6-Ring.
     #[observe]
     pub ring_swap_armed: bool,
+    #[observe]
+    pub plan: Option<Plan>,
+    #[observe]
+    pub undo_order: Option<Undo>,
+    #[observe]
+    pub practice: Option<Exercise>,
+    #[observe]
+    pub practice_seconds: i32,
+    pub(crate) proposal: Option<Box<Sim>>,
+    origin: Option<Box<practice::Origin>>,
     /// A mouse placement preview. Never part of a saved run.
     #[observe]
     pub ring_drag: Option<crate::ui::circuit::RingDrag>,
@@ -840,6 +854,10 @@ impl Game {
     }
 
     fn enter_run(&mut self, restored: bool) {
+        self.plan_cancel();
+        self.undo_order = None;
+        self.practice = None;
+        self.origin = None;
         self.pending_run_change = None;
         self.clear_cine();
         self.boss_warned_wave = 0;
@@ -921,6 +939,9 @@ impl Game {
     }
 
     fn autosave_run(&mut self, force: bool) {
+        if self.practice.is_some() {
+            return;
+        }
         if self.screen != Screen::Arena
             || !matches!(self.sim.phase, Phase::Arena | Phase::Shop | Phase::LevelUp)
         {
@@ -1056,6 +1077,12 @@ impl Game {
             ring_slots: [RingSlotView::default(); 6],
             selected_ring_slot: None,
             ring_swap_armed: false,
+            plan: None,
+            undo_order: None,
+            practice: None,
+            practice_seconds: 0,
+            proposal: None,
+            origin: None,
             ring_drag: None,
             selected_item_index: None,
             item_page: 0,
@@ -1105,6 +1132,10 @@ impl Game {
         self.dt_frac = delta - Fixed64::from_fixed(dt);
         self.last_ms = now_ms;
         self.clock_ms = now_ms;
+        if self.practice.is_some() {
+            self.practice_tick(dt, elapsed_ms);
+            return;
+        }
         let screen_changed = self.last_screen != Some(self.screen);
         if screen_changed {
             self.last_screen = Some(self.screen);
@@ -1699,6 +1730,13 @@ impl Game {
     /// Unified semantic action dispatcher shared by keyboard, gamepad and touch.
     #[model(local)]
     pub fn dispatch_action(&mut self, action: UiAction) -> bool {
+        if self.practice.is_none() && self.plan_action(action) {
+            return true;
+        }
+        if self.practice.is_some() && matches!(action, UiAction::Back | UiAction::Pause) {
+            self.finish_practice();
+            return true;
+        }
         if self.ring_drag.take().is_some() && action == UiAction::Back {
             return true;
         }
@@ -2269,6 +2307,10 @@ impl Game {
     /// - `Tab` / Gamepad `View` toggles tabs from anywhere; `RB`/`E` on Tab 0 enters Loadout; `B` on Tab 1 returns to Market.
     #[model(local)]
     fn dispatch_shop_action(&mut self, action: UiAction) -> bool {
+        if action == UiAction::CycleTarget && self.route_picker.is_none() {
+            self.plan_open(None);
+            return true;
+        }
         use crate::ui::circuit::RING_FOCUS_BASE;
         use crate::ui::shop::{
             ITEMS_GRID_COLS, ITEMS_PER_PAGE_WIDE, SHOP_FOCUS_BOX, SHOP_FOCUS_DEBT,
@@ -2627,6 +2669,9 @@ impl Game {
 
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
+        if self.planner_key(key, pressed, repeat) {
+            return true;
+        }
         let in_combat = self.screen == Screen::Arena
             && self.sim.phase == Phase::Arena
             && !self.paused
@@ -2986,7 +3031,9 @@ impl Game {
         if o.sold {
             return;
         }
-        if self.sim.player.materials >= o.price {
+        if matches!(o.kind, OfferKind::Weapon(..) | OfferKind::Middleware(..)) {
+            self.plan_open(Some(offer));
+        } else if self.sim.player.materials >= o.price {
             self.buy(offer);
         } else if self.sim.debt.pct < 100 {
             self.buy_with_debt(offer);
@@ -3183,7 +3230,10 @@ impl Game {
             let prev_occupied = self.sim.ring_entry(prev) != RingEntry::Empty;
             if prev != slot && (self.ring_swap_armed || (prev_occupied && target_empty)) {
                 self.ring_swap_armed = false;
-                if self.sim.swap_ring_slots(prev, slot) {
+                if self.review_swap(prev, slot) {
+                    return;
+                }
+                if self.quick_swap(prev, slot) {
                     self.selected_ring_slot = Some(slot as u8);
                     self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot as u8;
                     self.cues.push(crate::audio::UI_MOVE);
@@ -3286,7 +3336,10 @@ impl Game {
         }
         let next = ((cur as i8 + delta).rem_euclid(6)) as usize;
         self.ring_swap_armed = false;
-        if self.sim.swap_ring_slots(cur, next) {
+        if self.review_swap(cur, next) {
+            return;
+        }
+        if self.quick_swap(cur, next) {
             self.selected_ring_slot = Some(next as u8);
             self.cues.push(crate::audio::UI_MOVE);
             self.refresh();
@@ -3473,6 +3526,9 @@ impl Game {
     }
 
     pub fn toggle_full_map(&mut self) {
+        if self.practice.is_some() {
+            return;
+        }
         if self.screen == Screen::Arena && self.sim.tower.active {
             self.full_map_open = !self.full_map_open;
             if self.full_map_open {
@@ -3485,6 +3541,9 @@ impl Game {
     /// Keep the shop phase (and its autosave) until a card actually starts
     /// combat. Scripted encounters and the tower skip the chooser entirely.
     pub fn request_next_wave(&mut self) {
+        if self.plan.is_some() || self.practice.is_some() {
+            return;
+        }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Shop {
             return;
         }
@@ -3523,6 +3582,9 @@ impl Game {
     /// Primary 3D context interaction (`[G]` / button): Pick or Buy pedestal,
     /// Pay Vault Laser Gate, or Ascend / Clock Out at Floor Elevator.
     pub fn interact_primary(&mut self) {
+        if self.practice.is_some() {
+            return;
+        }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
             return;
         }
@@ -3566,6 +3628,9 @@ impl Game {
     /// Secondary 3D context interaction (`[H]` / button): Force Ship pedestal
     /// on Tech Debt, Hardcode Bypass Vault Gate (+15% Debt), or Victory Lap!
     pub fn interact_secondary(&mut self) {
+        if self.practice.is_some() {
+            return;
+        }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
             return;
         }
@@ -3594,6 +3659,9 @@ impl Game {
 
     /// Tertiary 3D context interaction (`[B]` / button): descend into B2 Core Prod Database!
     pub fn interact_tertiary(&mut self) {
+        if self.practice.is_some() {
+            return;
+        }
         if self.screen != Screen::Arena || self.paused || self.sim.phase != Phase::Arena {
             return;
         }
@@ -3730,6 +3798,14 @@ impl Game {
     }
 
     pub fn toggle_pause(&mut self) {
+        if self.practice.is_some() {
+            self.finish_practice();
+            return;
+        }
+        if self.plan.is_some() {
+            self.plan_cancel();
+            return;
+        }
         if self.screen == Screen::Arena {
             self.ring_drag = None;
             self.ring_swap_armed = false;
@@ -3748,6 +3824,9 @@ impl Game {
 
     /// Toggle `1x / 2x` physics-safe combat speed mode.
     pub fn toggle_speed(&mut self) {
+        if self.practice.is_some() {
+            return;
+        }
         self.fast_speed = !self.fast_speed;
         self.cues.push(crate::audio::UI_MOVE);
     }
@@ -4391,6 +4470,11 @@ impl Game {
     }
 
     pub fn back_to_title(&mut self) {
+        if self.practice.is_some() {
+            self.finish_practice();
+            return;
+        }
+        self.plan_cancel();
         if self.screen == Screen::Arena {
             self.save_progress();
             if self.checkpoint_failed {
@@ -4506,6 +4590,9 @@ impl Game {
     }
 
     fn check_run_end(&mut self) {
+        if self.practice.is_some() {
+            return;
+        }
         if self.screen == Screen::Arena && matches!(self.sim.phase, Phase::Victory | Phase::Defeat)
         {
             self.clear_cine();
@@ -4608,7 +4695,7 @@ impl Game {
         let prev_xforms = self.hud.transformations;
         let now_xforms = self.sim.transformations;
         let newly = now_xforms & !prev_xforms;
-        if newly != 0 {
+        if newly != 0 && self.practice.is_none() {
             let cine_enabled = self.save.read(|s| s.transform_cine);
             let mut started_now = false;
             for tag in TransformTag::ALL {
@@ -4817,6 +4904,9 @@ impl Game {
     }
 
     fn sync_menus(&mut self) {
+        if self.practice.is_none() {
+            self.validate_order()
+        }
         let mut choices = [ChoiceView::default(); 4];
         for (slot, choice) in self.sim.choices.iter().take(4).enumerate() {
             choices[slot] = ChoiceView {
@@ -4859,7 +4949,6 @@ impl Game {
         let mut ring_slots = [RingSlotView::default(); 6];
         let mut seen_weapons = 0u8;
         for (slot, dst) in ring_slots.iter_mut().enumerate() {
-            let compiled = self.sim.compiled_ring[slot];
             let pulsed = self.sim.ring_pulse[slot] > Fixed::ZERO;
             let locked = self.sim.boss_arena.locked_ring_slot == Some(slot as u8);
             *dst = match self.sim.ring_entry(slot) {
@@ -4885,7 +4974,7 @@ impl Game {
                         kind: RingSlotKind::Weapon(w.def),
                         tier: w.tier,
                         cooldown_pct: cd_pct,
-                        linked_next: compiled.linked_next,
+                        linked_next: self.sim.transfer(slot).active(),
                         pulsed,
                         locked,
                     }
@@ -4894,7 +4983,7 @@ impl Game {
                     kind: RingSlotKind::Middleware(m.id),
                     tier: m.tier,
                     cooldown_pct: 0,
-                    linked_next: compiled.linked_next,
+                    linked_next: self.sim.transfer(slot).active(),
                     pulsed,
                     locked,
                 },

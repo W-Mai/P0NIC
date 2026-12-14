@@ -1673,6 +1673,40 @@ impl Sim {
     /// Per-frame Tower of Crunch controller: room entry lockouts, compact 2-wave
     /// room encounters, 10s Vault Security Lockdown, Boss Hall spawn, Angel
     /// Pantry clean-floor bonus, and Elevator next-floor / Victory Lap!
+    // Rehearse inside the next unvisited room, using its real geometry.
+    // If the floor is already clear, replay an ordinary room on the copy.
+    pub(crate) fn prepare_training_floor(&mut self) {
+        let rooms = &self.tower.rooms[..usize::from(self.tower.room_count)];
+        let open = |r: &&RoomDef| {
+            r.active
+                && matches!(
+                    r.kind,
+                    RoomKind::CombatPantry
+                        | RoomKind::CombatCubicles
+                        | RoomKind::CombatMeeting
+                        | RoomKind::ServerRack
+                        | RoomKind::EliteTrial
+                )
+        };
+        if let Some(r) = rooms
+            .iter()
+            .filter(open)
+            .find(|r| !r.entered && !r.cleared)
+            .or_else(|| rooms.iter().find(open))
+            .copied()
+        {
+            let ri = usize::from(r.id);
+            let (x, y) = r.center_world();
+            self.player.x = x;
+            self.player.y = y;
+            self.tower.active_combat_room = None;
+            self.tower.rooms[ri].entered = false;
+            self.tower.rooms[ri].cleared = false;
+            self.tower.rooms[ri].combat_waves_left = r.combat_waves_left.max(1);
+            self.update_tower(Fixed::ZERO);
+        }
+    }
+
     pub(crate) fn update_tower(&mut self, dt: Fixed) {
         if !self.tower.active {
             return;
@@ -1696,6 +1730,7 @@ impl Sim {
                 if (self.player.x - cx).abs() <= half_w && (self.player.y - cy).abs() <= half_h {
                     self.tower.rooms[ri].entered = true;
                     self.feats.wave = Default::default();
+                    self.begin_encounter();
                     self.tower.active_combat_room = Some(ri as u8);
                     self.tower.set_room_doors_locked(ri, true);
                     // Tower dual-mode per-room reset for wave-triggered meme relics.

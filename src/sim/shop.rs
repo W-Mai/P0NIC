@@ -646,6 +646,7 @@ impl Sim {
         if self.wave >= WAVE_COUNT {
             return false;
         }
+        self.begin_encounter();
         self.wave += 1;
         self.clearance_draws = 0;
         self.wave_time = Fixed::ZERO;

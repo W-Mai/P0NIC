@@ -331,6 +331,14 @@ pub(super) fn mobile_studio(game: model!(Game)) -> Entity {
 fn board_header(game: model!(Game)) -> Entity {
     ui! {
         Row (height: Dimension::px(26), width: Dimension::FULL, gap: 4, shrink: 0, align: AlignItems::Stretch) {
+            View (width:Dimension::px(46),justify:JustifyContent::Center,align:AlignItems::Center)
+            [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback] on Tap {game.update(|g|g.plan_open(None));} {
+                Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,text:${Phrase::new("Try","试排")})
+            }
+            View (width:Dimension::px(40),visible:${game.undo_order().is_some()},justify:JustifyContent::Center,align:AlignItems::Center)
+            [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback] on Tap {game.update(Game::undo_swap);} {
+                Text (style:OFFER_ACTION,text_color:theme::COIN,text:${Phrase::new("Undo","撤销")})
+            }
             View (grow: 1, min_width: 0, justify: JustifyContent::Center, align: AlignItems::Center,
                 border_width: 1, border_color: ${ if item(&game).is_none(){theme::METER_SHIELD}else{theme::EDGE_SOFT} }
             ) [Surface {skin: Skin::Quiet, accent: theme::METER_SHIELD}, InteractionFeedback]

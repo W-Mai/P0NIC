@@ -14,6 +14,8 @@
 //!   Next Wave / Resume Floor.
 
 mod mobile;
+mod planner;
+use planner::planner;
 mod routes;
 use mobile::mobile_studio;
 use routes::route_picker;
@@ -235,6 +237,7 @@ pub fn sync_shop_hover(
     let live = game.screen() == Screen::Arena
         && game.hud().phase == Phase::Shop
         && game.route_picker().is_none()
+        && game.plan().is_none()
         && !game.paused()
         && !crate::ui::settings::settings_ui().get().open
         && !crate::ui::codex::meta_ui().get().open;
@@ -492,6 +495,7 @@ fn shop_live(game: &Game) -> bool {
     game.screen == Screen::Arena
         && game.hud.phase == Phase::Shop
         && game.route_picker.is_none()
+        && game.plan.is_none()
         && shop_tab() == 0
 }
 
@@ -1164,6 +1168,7 @@ pub fn shop(game: model!(Game)) -> Entity {
         ) [HitTarget] {
             shop_content (game.clone())
             route_picker (game.clone())
+            planner (game.clone())
         }
     }
 }
@@ -1172,7 +1177,7 @@ pub fn shop(game: model!(Game)) -> Entity {
 fn shop_content(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.route_picker().is_none() },
+            visible: ${ game.route_picker().is_none() && game.plan().is_none() },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top },
             left: ${ crate::ui::safe_area::current().left },
@@ -3174,6 +3179,8 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             let o = game.offers()[index];
                             if o.sold {
                                 i18n::SOLD.get().to_string()
+                            } else if matches!(o.kind,OfferKind::Weapon(..)|OfferKind::Middleware(..)) {
+                                format!("{} {}",Phrase::new("Try","试装").get(),o.price)
                             } else if game.hud().materials < o.price && game.hud().debt_pct < 100 {
                                 let dc = offer_mitigated_debt_cost(&game, o);
                                 format!("{}+{}%", i18n::FORCE_SHIP.get(), dc)

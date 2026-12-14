@@ -259,7 +259,7 @@ impl GamepadDriver {
                 actions.push(UiAction::PageNext);
             }
         }
-        if in_combat && pressed & btn::L3 != 0 {
+        if pressed & btn::L3 != 0 {
             actions.push(UiAction::CycleTarget);
         }
         if pressed & btn::R3 != 0 {

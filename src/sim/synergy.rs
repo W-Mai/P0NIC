@@ -558,6 +558,9 @@ impl Sim {
             _ => {}
         }
         self.compiled_ring = compiled;
+        if !self.supports_stance(self.loadout.stance) {
+            self.loadout.stance = super::Stance::Direct
+        }
 
         // 4. Recompute 5 Transformation set tag counts across ALL weapons + middlewares + 808 items.
         let mut counts = [0u8; TransformTag::COUNT];
@@ -632,8 +635,12 @@ impl Sim {
                     Fixed::from_ratio(65, 100)
                 };
                 if let RingEntry::Weapon(wi) = self.ring_entry(next_slot) {
-                    self.weapons[wi].cooldown =
-                        (self.weapons[wi].cooldown * cut_pct).max(Fixed::ZERO);
+                    let old = self.weapons[wi].cooldown;
+                    self.weapons[wi].cooldown = (old * cut_pct).max(Fixed::ZERO);
+                    if self.weapons[wi].cooldown < old {
+                        let tally = self.tally_transfer(from_slot, next_slot);
+                        tally.crit = tally.crit.saturating_add(1);
+                    }
                 }
                 self.ring_pulse[from_slot] = Fixed::from_ratio(35, 100);
             }

@@ -43,6 +43,7 @@ impl RingCell {
     fn active(self, game: &Game) -> bool {
         game.screen == Screen::Arena
             && game.pending_run_change.is_none()
+            && game.plan.is_none()
             && game.input.focused
             && !game.input.suspended
             && !crate::ui::settings::settings_ui().get().open

@@ -15,6 +15,8 @@ pub use counter::CounterHint;
 pub mod enemies;
 pub mod events;
 mod feats;
+mod loadout;
+pub use loadout::{Loadout, Stance, Tally, Transfer};
 pub(crate) mod focus;
 pub mod pickups;
 pub mod player;
@@ -201,6 +203,7 @@ pub struct RunSummary {
 // Observed model fields require `Eq`; every member is an integer-backed `Fixed`.
 impl Eq for RunSummary {}
 
+#[derive(Clone)]
 pub struct Sim {
     pub config: RunConfig,
     pub rng: Rng,
@@ -283,6 +286,7 @@ pub struct Sim {
     pub compiled_ring: [CompiledSlot; MAX_WEAPONS],
     pub ring_closed_loop: bool,
     pub ring_link_count: u8,
+    pub loadout: Loadout,
     pub(crate) ring_triggered_mask: u8,
     pub ring_pulse: [Fixed; MAX_WEAPONS],
     pub(crate) ring_hot_cache: [Fixed; MAX_WEAPONS],
@@ -442,6 +446,7 @@ impl Sim {
             compiled_ring: [CompiledSlot::default(); MAX_WEAPONS],
             ring_closed_loop: false,
             ring_link_count: 0,
+            loadout: Loadout::default(),
             ring_triggered_mask: 0,
             ring_pulse: [Fixed::ZERO; MAX_WEAPONS],
             ring_hot_cache: [Fixed::ZERO; MAX_WEAPONS],
@@ -553,6 +558,7 @@ impl Sim {
             dt
         };
         self.update_player(dt, input);
+        self.flashover();
         self.update_world_props(dt);
         self.update_tower(dt);
         self.update_tainted(dt);

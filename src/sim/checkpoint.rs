@@ -13,7 +13,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v5 appends achievement counters and the run's peak debt.
 // v6 appends the other faces of the Architect's rotating pedestals.
 // v7 adds the Intercept tag, clearance box price and pending spawn draw.
-const VERSION: u16 = 7;
+// v8 appends encounter state after the unmodified v7 payload.
+const VERSION: u16 = 8;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -861,6 +862,16 @@ record!(RunFeats {
     stock_count,
 });
 
+tags!(Stance { Direct=0, Orbit=1, Flashover=2, });
+record!(Tally {
+    from,
+    to,
+    heat,
+    shock,
+    crit,
+});
+record!(Loadout { stance, tally });
+
 record!(Sim {
     config, rng, time, phase, wave, wave_time, wave_len, player, stats, weapons, items,
     enemies, projectiles, pickups, hazards, choices, offers, pending_levelups, reroll_count,
@@ -886,6 +897,7 @@ record!(Sim {
     daily_started_on: None,
     feats: RunFeats::default(),
     clearance_draws: 0,
+    loadout: Loadout::default(),
     focus: None,
     next_spawn: None,
 });
@@ -915,6 +927,7 @@ impl Sim {
         }
         self.clearance_draws.put(out);
         self.next_spawn.put(out);
+        self.loadout.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -978,6 +991,12 @@ impl Sim {
         if version >= 7 {
             sim.clearance_draws = u8::get(&mut payload)?;
             sim.next_spawn = Option::get(&mut payload)?;
+        }
+        if version >= 8 {
+            sim.loadout = Loadout::get(&mut payload)?;
+            if sim.daily_run && sim.loadout.stance != Stance::Direct {
+                return None;
+            }
         }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
@@ -1172,6 +1191,27 @@ mod tests {
         assert_eq!(tower.clearance_box_cost(), 15);
     }
 
+    #[test]
+    fn v7_keeps_the_shop_rng_and_starts_with_no_historical_triggers() {
+        let mut sim = run(RunMode::Classic);
+        sim.phase = Phase::Shop;
+        sim.gen_offers();
+        sim.clearance_draws = 1;
+        let mut old = Vec::from(*MAGIC);
+        7_u16.put(&mut old);
+        sim.put(&mut old);
+        sim.daily_started_on.put(&mut old);
+        sim.route_fork.progress.put(&mut old);
+        sim.feats.put(&mut old);
+        for ped in &sim.world_props.pedestals {
+            ped.alternate.put(&mut old);
+        }
+        sim.clearance_draws.put(&mut old);
+        sim.next_spawn.put(&mut old);
+        checksum(&old).put(&mut old);
+        let restored = Sim::load_checkpoint(&old).unwrap();
+        assert_eq!(bytes(&sim), bytes(&restored));
+    }
     #[test]
     fn v6_keeps_the_current_xp_bar_then_switches_to_the_new_curve() {
         let mut sim = run(RunMode::Classic);

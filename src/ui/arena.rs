@@ -465,7 +465,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: ${ i18n::PAUSE }
+                                text: ${ if game.practice().is_some(){Phrase::new("Exit", "返回")}else{i18n::PAUSE} }
                             )
                             View (visible: @width { !is_compact(width) }) {
                                 prompt_cap (game.clone(), PROMPT_PAUSE)
@@ -723,7 +723,9 @@ fn run_state(game: model!(Game)) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
+                        if game.practice().is_some() {
+                            Phrase::new("Try","试打")
+                        } else if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
                             i18n::LOCKDOWN_BADGE
                         } else {
                             i18n::TIME
@@ -742,7 +744,9 @@ fn run_state(game: model!(Game)) -> Entity {
                         }
                     },
                     text: ${
-                        if game.hud().tower_active {
+                        if game.practice().is_some() {
+                            format!("{}s",game.practice_seconds())
+                        } else if game.hud().tower_active {
                             if game.hud().tower_lockdown_secs > 0 {
                                 format!("{}s", game.hud().tower_lockdown_secs)
                             } else {
