@@ -1043,6 +1043,21 @@ impl Sim {
         if version < 8 && sim.phase == Phase::Arena {
             sim.adopt_legacy_encounter();
         }
+        // The old ring counted elemental signals even with no compatible
+        // receiver. Refresh stale links without losing charges or shot flags.
+        let links = (0..MAX_WEAPONS)
+            .filter(|&slot| sim.transfer(slot).active())
+            .count();
+        if usize::from(sim.ring_link_count) != links
+            || sim.ring_closed_loop != (links >= 4)
+            || sim
+                .compiled_ring
+                .iter()
+                .enumerate()
+                .any(|(i, spec)| spec.linked_next != sim.transfer(i).active())
+        {
+            sim.compile_ring();
+        }
         Some(sim)
     }
 

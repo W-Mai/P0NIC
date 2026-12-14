@@ -949,7 +949,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                 width: Dimension::FULL, style: METER_BAR, height: Dimension::px(theme::METER_H_THIN),
                 track_color: theme::TRACK,
                 fill_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
-                value: ${ if game.hud().boss_staggered { 1.0 } else { ratio(game.hud().boss_posture_pct,100) } }
+                value: ${ ratio(game.hud().boss_posture_pct,100) }
             )
         }
     }
@@ -1035,7 +1035,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             boss_segment (game.clone(), slot)
                         }
                     }
-                    // Golden BSOD Stagger Posture bar (flashes cyan during 3.5s BSOD Stagger).
+                    // Gold builds toward a break. Cyan drains until the boss recovers.
                     Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                         Text (
                             style: CAPTION,
@@ -1061,14 +1061,8 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             style: METER_BAR,
                             height: Dimension::px(theme::METER_H_THIN),
                             track_color: theme::TRACK,
-                            fill_color: theme::COIN,
-                            value: ${
-                                if game.hud().boss_staggered {
-                                    1.0
-                                } else {
-                                    ratio(game.hud().boss_posture_pct, 100)
-                                }
-                            }
+                            fill_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
+                            value: ${ ratio(game.hud().boss_posture_pct, 100) }
                         )
                     }
                 }

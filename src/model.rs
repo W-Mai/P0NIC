@@ -417,6 +417,7 @@ pub struct HudView {
     /// Authoritative 1-based boss phase (`1..=3`) when a boss is alive, `0` otherwise.
     pub boss_phase: u8,
     /// Golden BSOD Stagger posture bar (`0..=100`).
+    /// Builds towards a break, then counts down the remaining damage window.
     pub boss_posture_pct: i32,
     /// True while the live boss is frozen in BSOD Stagger (`1.6x` vulnerability).
     pub boss_staggered: bool,
@@ -5011,15 +5012,26 @@ impl Game {
             rebase_secs: self.sim.boss_arena.merge_rebase_timer.ceil().to_int(),
             boss_hp_pct: boss
                 .map(|b| {
-                    (b.hp / b.max_hp.max(Fixed::from_ratio(1, 256)) * 100)
+                    let fraction =
+                        b.hp.clamp(Fixed::ZERO, b.max_hp) / b.max_hp.max(Fixed::from_ratio(1, 256));
+                    (fraction * 100)
                         .round()
                         .to_int()
+                        .max(i32::from(b.hp > Fixed::ZERO))
                 })
                 .unwrap_or(0),
             boss_name: boss.map(|b| b.kind),
             boss_phase: boss.map(|b| b.phase.saturating_add(1)).unwrap_or(0),
             boss_posture_pct: boss
-                .map(|b| b.posture.round().to_int().clamp(0, 100))
+                .map(|b| {
+                    if b.stagger_timer > Fixed::ZERO {
+                        // Extra time from arena objectives holds at full.
+                        let span = crate::sim::BOSS_STAGGER_DURATION;
+                        (b.stagger_timer.min(span) * 100 / span).ceil().to_int()
+                    } else {
+                        b.posture.round().to_int().clamp(0, 100)
+                    }
+                })
                 .unwrap_or(0),
             boss_staggered: boss.is_some_and(|b| b.stagger_timer > Fixed::ZERO),
             boss_is_collector: boss

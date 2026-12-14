@@ -64,6 +64,7 @@ fn incoming_and_head_share_a_resumable_five_second_gate_in_either_order() {
 fn rebase_only_restores_the_waiting_side_and_burn_cannot_skip_sync() {
     let mut s = split();
     let initial = s.enemies[0].hp;
+    s.enemies[1].hp = s.enemies[1].merge_floor() + Fixed::ONE;
     s.enemies[1].burn = Fixed::ONE;
     s.enemies[1].burn_dps = Fixed::from_int(200_000);
     s.update_enemies(FIXED_DT);

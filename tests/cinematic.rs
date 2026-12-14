@@ -45,7 +45,7 @@ fn tick<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>, game: &GameHandl
 }
 
 #[test]
-fn intro_slows_time_and_shields_the_player() {
+fn intro_slows_time_and_protects_both_sides() {
     let _clock = mock::install();
     mock::set_ms(0);
     let mut app = App::headless(400, 225);
@@ -77,11 +77,42 @@ fn intro_slows_time_and_shields_the_player() {
     assert!(matches!(game.cine(), Cine::BossIntro { major: true, .. }));
     assert!(boss_indicator().is_some());
     let hp = game.hud().hp;
+    game.update(|g| {
+        let boss = g.sim.enemies[0];
+        assert!(boss.kind.def().boss);
+        g.sim.player.x = boss.x + Fixed::from_int(80);
+        g.sim.player.y = boss.y;
+        g.sim.weapons[0].cooldown = Fixed::ZERO;
+        g.sim.projectiles.clear();
+    });
+    let boss_hp = game.read(|g| g.sim.enemies[0].hp);
     for _ in 0..20 {
         tick(&mut app, &game);
     }
     assert!(game.time_scale() < Fixed::ONE);
     assert_eq!(game.hud().hp, hp, "player took damage during the beat");
+    assert_eq!(game.read(|g| g.sim.enemies[0].hp), boss_hp);
+    assert_eq!(game.read(|g| g.sim.weapons[0].cooldown), Fixed::ZERO);
+    press(&mut app, PhysicalKey::Space);
+    for _ in 0..100 {
+        tick(&mut app, &game);
+        if game.cine() == Cine::None {
+            break;
+        }
+    }
+    assert_eq!(game.cine(), Cine::None);
+    game.update(|g| {
+        g.sim
+            .trigger_boss_stagger(0, p0nic::sim::BOSS_STAGGER_DURATION)
+    });
+    tick(&mut app, &game);
+    let full = game.hud().boss_posture_pct;
+    assert!(game.hud().boss_staggered && full > 95);
+    for _ in 0..15 {
+        tick(&mut app, &game);
+    }
+    assert!(game.hud().boss_posture_pct < full);
+    assert!(game.read(|g| g.sim.weapons[0].cooldown > Fixed::ZERO));
 }
 
 #[test]
@@ -311,7 +342,8 @@ fn the_last_hit_stays_visible_until_a_fresh_upgrade_input() {
             // Read only the lower middle. Neither the title nor the HUD can
             // turn an accidentally opaque full-screen curtain into a pass.
             let center = &buf[160 * 640 * 4..260 * 640 * 4];
-            sink.set(center.chunks_exact(4).filter(|px| px[2] > 35).count());
+            let (pixels, _) = center.as_chunks::<4>();
+            sink.set(pixels.iter().filter(|px| px[2] > 35).count());
         },
     ));
     let game = install(&mut app);

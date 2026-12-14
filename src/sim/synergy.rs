@@ -22,7 +22,7 @@ pub const OOM_ABSORB_COUNT: usize = 48;
 pub const MAX_BLACK_HOLES: usize = 8;
 pub const MAX_POINTER_ARCS: usize = 16;
 
-/// 16-bit Attack Synergy AST modifier flags compiled onto every slot's shots.
+/// Attack modifiers carried from the firing slot to each impact.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct AstFlags(pub u32);
 
@@ -44,6 +44,9 @@ impl AstFlags {
     pub const CRIT_OVERCLOCK: Self = Self(1 << 13);
     pub const SHIELD_REFLECT: Self = Self(1 << 14);
     pub const MULTITHREAD: Self = Self(1 << 15);
+    /// Per shot, set only when a previously stored charge is spent. Bit 16
+    /// is reserved for the synthetic event-loop flag on the HUD.
+    pub(super) const RELAY: Self = Self(1 << 17);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
@@ -488,54 +491,15 @@ impl Sim {
         }
 
         // 2. Apply every installed Middleware plugin to its neighbor weapon(s).
-        let mut linked_nodes = 0u8;
         for s in 0..MAX_WEAPONS {
             let Some(m) = self.middlewares[s] else {
                 continue;
             };
-            let mut applied_any = false;
             for t in self.ring_slot_targets(s).into_iter().flatten() {
-                applied_any = true;
                 apply_middleware_to_slot(&mut compiled[t], m);
-                compiled[t].linked_next = true;
-            }
-            if applied_any {
-                compiled[s].linked_next = true;
-                linked_nodes = linked_nodes.saturating_add(1);
             }
         }
 
-        // 3. Evaluate weapon-to-weapon clockwise signal adjacency for Closed-Loop resonance.
-        let mut active_links = linked_nodes;
-        for s in 0..MAX_WEAPONS {
-            if !matches!(self.ring_entry(s), RingEntry::Weapon(_)) {
-                continue;
-            }
-            let Some(next) = self.next_weapon_slot(s) else {
-                continue;
-            };
-            if next == s {
-                continue;
-            }
-            let src = compiled[s];
-            let dst = compiled[next];
-            let pairs = src.signal_out != SignalKind::None
-                || src.flags.contains(AstFlags::COFFEE_SPLASH) && dst.shock_affinity
-                || src.flags.contains(AstFlags::OIL_IGNITE) && dst.thermal_affinity
-                || src.flags.contains(AstFlags::CRIT_OVERCLOCK);
-            if pairs {
-                compiled[s].linked_next = true;
-                active_links = active_links.saturating_add(1);
-            }
-        }
-
-        self.ring_link_count = active_links;
-        self.ring_closed_loop = active_links >= 4 && self.ring_used() >= 4;
-        if self.ring_closed_loop {
-            for slot in &mut compiled {
-                slot.cd_mult = slot.cd_mult * Fixed::from_ratio(85, 100);
-            }
-        }
         // Tainted Hero ring overrides: NullGlitchEntity mutates random glitch AST flags; BerserkMonk gains BREACH_FORCE!
         match self.tainted_kind() {
             Some(super::tainted::TaintedKind::NullGlitchEntity) => {
@@ -557,7 +521,22 @@ impl Sim {
             }
             _ => {}
         }
+        // 3. Count a source only once, using the same directional rules as
+        // the shop and the actual consuming weapons. Emitting ice or fire into
+        // an incompatible neighbor is not a second link.
         self.compiled_ring = compiled;
+        self.ring_link_count = 0;
+        for s in 0..MAX_WEAPONS {
+            let linked = self.transfer(s).active();
+            self.compiled_ring[s].linked_next = linked;
+            self.ring_link_count += u8::from(linked);
+        }
+        self.ring_closed_loop = self.ring_link_count >= 4;
+        if self.ring_closed_loop {
+            for slot in &mut self.compiled_ring {
+                slot.cd_mult = slot.cd_mult * Fixed::from_ratio(85, 100);
+            }
+        }
         if !self.supports_stance(self.loadout.stance) {
             self.loadout.stance = super::Stance::Direct
         }

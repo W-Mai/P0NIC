@@ -324,8 +324,8 @@ impl Sim {
                                 chill,
                                 chain,
                                 explosion,
-                                x,
-                                y,
+                                [x, y],
+                                ast.contains(AstFlags::RELAY),
                             );
                             if crit {
                                 self.on_player_crit(rslot, x, y, damage);

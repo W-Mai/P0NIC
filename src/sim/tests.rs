@@ -126,8 +126,8 @@ fn damage_enemy_respects_armor() {
         Fixed::ZERO,
         0,
         Fixed::ZERO,
-        Fixed::ZERO,
-        Fixed::ZERO,
+        [Fixed::ZERO, Fixed::ZERO],
+        false,
     );
     let lost = before - sim.enemies[0].hp;
     // 15/19 truncates in Q24.8, so allow a couple of steps of rounding.
@@ -168,8 +168,8 @@ fn lifesteal_heals_on_hit() {
         Fixed::ZERO,
         0,
         Fixed::ZERO,
-        Fixed::ZERO,
-        Fixed::ZERO,
+        [Fixed::ZERO, Fixed::ZERO],
+        false,
     );
     assert_eq!(sim.player.hp, before + Fixed::ONE);
 }
@@ -922,7 +922,7 @@ fn boss_phase_gate_blocks_single_frame_one_shot_and_emits_phase() {
 }
 
 #[test]
-fn boss_bsod_stagger_lifts_dampener_and_applies_160_pct_vuln() {
+fn boss_bsod_stagger_opens_a_larger_budget_and_applies_160_pct_vuln() {
     let mut sim = Sim::new(cfg(WeaponId::ShortClub));
     let uid = sim.spawn_enemy(
         EnemyId::Golem,
@@ -938,10 +938,10 @@ fn boss_bsod_stagger_lifts_dampener_and_applies_160_pct_vuln() {
         sim.drain_events()
             .any(|e| matches!(e, SimEvent::BossStaggered { uid: u, .. } if u == uid))
     );
-    // Staggered boss takes 1.6x damage without soft DPS dampener.
+    // A strike within the open budget gets the full 1.6x bonus.
     let before = sim.enemies[idx].hp;
     let raw = Fixed::from_int(100);
-    let dealt = sim.apply_boss_damage_rules(idx, raw, false);
+    let dealt = sim.apply_boss_damage_rules(idx, raw, super::boss_ai::BossHit::Direct);
     assert_eq!(dealt, Fixed::from_int(160));
     assert_eq!(sim.enemies[idx].hp, before);
 }
@@ -1991,7 +1991,8 @@ fn hidden_floor_b2_rift_and_legacy_monolith_shards_fight() {
     assert_eq!(shard_count, 3, "LegacyMonolith must deploy 3 DB Shards");
 
     // While DB Shards are active, Legacy Schema Armor reduces direct damage by 35%.
-    let dmg_armored = sim.apply_boss_damage_rules(bi, Fixed::from_int(100), false);
+    let dmg_armored =
+        sim.apply_boss_damage_rules(bi, Fixed::from_int(100), super::boss_ai::BossHit::Direct);
     assert_eq!(
         dmg_armored,
         Fixed::from_int(65),
@@ -2698,8 +2699,8 @@ fn dimensional_3d_cone_coffee_chain_shredder_and_classic_route_forks() {
         Fixed::ZERO,
         0,
         Fixed::ZERO,
-        s3d.player.x,
-        s3d.player.y,
+        [s3d.player.x, s3d.player.y],
+        false,
     );
     let evs: Vec<_> = s3d.drain_events().collect();
     assert!(
@@ -3264,8 +3265,8 @@ fn all_18_tainted_heroes_have_distinct_bespoke_kits() {
         Fixed::ZERO,
         0,
         Fixed::ZERO,
-        bs.player.x,
-        bs.player.y,
+        [bs.player.x, bs.player.y],
+        false,
     );
     assert_eq!(bs.player.materials, m0 + 3);
 
@@ -3427,8 +3428,8 @@ fn impact_metadata_survives_kills_and_stays_aligned_across_drains() {
         f(0),
         0,
         f(0),
-        f(20),
-        f(80),
+        [f(20), f(80)],
+        false,
     );
     sim.enemies.clear();
     sim.emit(SimEvent::ShopSold);

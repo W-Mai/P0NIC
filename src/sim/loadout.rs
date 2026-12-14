@@ -1,5 +1,5 @@
-//! Directional effects live alongside, but do not change, the four-link
-//! resonance rule. A charge counts when spent, never when refreshed.
+//! Four usable directional links activate resonance. The combat tally
+//! counts a charge when spent, never when refreshed.
 use super::{AstFlags, MAX_WEAPONS, OfferKind, Phase, RingEntry, Sim, SimEvent, dist};
 use crate::data::{WeaponId, WeaponKind};
 use mirui::types::Fixed;

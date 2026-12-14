@@ -52,11 +52,11 @@ pub struct Enemy {
     pub boss_role: BossRole,
     /// Golden BSOD Stagger posture buildup (`0..=100`).
     pub posture: Fixed,
-    /// Remaining BSOD Stagger freeze duration (`> 0` lifts DPS dampener & applies 1.6x vuln).
+    /// Remaining BSOD vulnerability and freeze.
     pub stagger_timer: Fixed,
     /// Number of times this boss has already been staggered (scales next threshold +15%).
     pub stagger_count: u8,
-    /// Sliding 1s absorbed damage window for the 18%/s Soft Anti-One-Shot DPS Dampener.
+    /// Spent damage budget, replenished continuously while fighting.
     pub dps_window: Fixed,
     /// Brief 0.75s phase-gate invulnerability window on crossing 66% / 33%.
     pub phase_invuln: Fixed,
@@ -86,7 +86,22 @@ impl Sim {
             Fixed::ONE
         };
         let hp = if def.boss {
+            // A late Classic encounter draws a different loadout from the
+            // same boss guarding the very first tower floor.
+            let classic = if self.tower.active {
+                Fixed::ONE
+            } else {
+                match kind {
+                    EnemyId::TheDeadline => Fixed::from_ratio(3, 2),
+                    EnemyId::ScopeCreep | EnemyId::MergeHell => Fixed::from_ratio(7, 5),
+                    EnemyId::TheBurnout | EnemyId::ProdOutage | EnemyId::Tyrant => {
+                        Fixed::from_ratio(6, 5)
+                    }
+                    _ => Fixed::ONE,
+                }
+            };
             def.hp
+                * classic
                 * lap_hp
                 * (Fixed::ONE + danger * Fixed::from_ratio(22, 100))
                 * self.boss_gear_factor()
@@ -236,7 +251,8 @@ impl Sim {
             self.enemies[i].anim += dt * anim_rate;
             if self.enemies[i].burn > Fixed::ZERO {
                 let burn_dps = self.enemies[i].burn_dps;
-                let tick = burn_dps * dt;
+                let tick =
+                    self.apply_boss_damage_rules(i, burn_dps * dt, super::boss_ai::BossHit::Direct);
                 let hp = self.enemies[i].hp;
                 if tick > Fixed::ZERO && hp > Fixed::ZERO {
                     self.feats.wave.dealt_damage = true;
@@ -822,10 +838,10 @@ impl Sim {
         if self.enemies[i].hp <= Fixed::ZERO || self.enemies[i].boss_role == BossRole::Phantom {
             return;
         }
-        let frac = self.enemies[i].hp / self.enemies[i].max_hp.max(Fixed::ONE);
-        let p = if frac > Fixed::from_ratio(33, 50) {
+        let e = &self.enemies[i];
+        let p = if e.hp > e.max_hp * Fixed::from_ratio(66, 100) {
             0
-        } else if frac > Fixed::from_ratio(33, 100) {
+        } else if e.hp > e.max_hp * Fixed::from_ratio(33, 100) {
             1
         } else {
             2

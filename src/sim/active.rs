@@ -466,10 +466,10 @@ impl Sim {
                     if !self.enemies[i].alive {
                         continue;
                     }
-                    if self.enemies[i].kind.def().boss {
+                    if self.enemies[i].guarded_boss() {
                         let dmg = (self.enemies[i].max_hp * Fixed::from_ratio(12, 100))
                             .max(Fixed::from_int(60));
-                        self.apply_direct_damage(i, dmg, true, None);
+                        self.counter_damage(i, dmg);
                     } else {
                         self.enemies[i].hp = Fixed::ZERO;
                     }
@@ -536,7 +536,7 @@ impl Sim {
                     if !e.alive {
                         continue;
                     }
-                    if e.kind.def().boss {
+                    if e.guarded_boss() {
                         boss_idx = Some(i);
                     } else if e.hp > best_hp {
                         best_hp = e.hp;
@@ -554,7 +554,7 @@ impl Sim {
                 } else if let Some(bi) = boss_idx {
                     let dmg = (self.enemies[bi].max_hp * Fixed::from_ratio(12, 100))
                         .max(Fixed::from_int(80));
-                    self.apply_direct_damage(bi, dmg, true, None);
+                    self.counter_damage(bi, dmg);
                     self.add_boss_posture(bi, Fixed::from_int(35));
                     self.enemies[bi].chill = Fixed::from_ratio(3, 2);
                 }

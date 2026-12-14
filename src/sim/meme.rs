@@ -248,11 +248,9 @@ impl Sim {
                 if !self.enemies[i].alive {
                     continue;
                 }
-                if self.enemies[i].kind.def().boss
-                    || self.enemies[i].boss_role != super::boss_ai::BossRole::Standard
-                {
+                if self.enemies[i].guarded_boss() {
                     let chunk = self.enemies[i].max_hp * Fixed::from_ratio(1, 4);
-                    self.apply_direct_damage(i, chunk, true, None);
+                    self.counter_damage(i, chunk);
                     self.add_boss_posture(i, Fixed::from_int(40));
                 } else {
                     self.enemies[i].hp = Fixed::ZERO;
@@ -277,9 +275,9 @@ impl Sim {
         {
             self.cardcheck_done = true;
             let idx = self.rng.below(self.enemies.len() as u32) as usize;
-            let def = self.enemies[idx].kind.def();
-            if def.boss || self.enemies[idx].elite {
-                self.enemies[idx].hp = self.enemies[idx].hp * Fixed::from_ratio(4, 5);
+            if self.enemies[idx].guarded_boss() || self.enemies[idx].elite {
+                let chunk = self.enemies[idx].hp / 5;
+                self.counter_damage(idx, chunk);
                 if self.vuln_n < self.vulnerable_uids.len() {
                     self.vulnerable_uids[self.vuln_n] = self.enemies[idx].uid;
                     self.vuln_n += 1;
@@ -464,7 +462,12 @@ impl Sim {
                     }
                     let d = dist(self.enemies[i].x, self.enemies[i].y, tx, ty);
                     if d <= r + self.enemies[i].radius {
-                        // Armor-break: ignore armor entirely.
+                        // Ignore armor, but respect phase and branch boundaries.
+                        let bonus =
+                            self.apply_boss_damage_rules(i, bonus, super::boss_ai::BossHit::Direct);
+                        if bonus <= Fixed::ZERO {
+                            continue;
+                        }
                         let uid = self.enemies[i].uid;
                         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
                         self.feats.landed(bonus, self.enemies[i].hp, None);

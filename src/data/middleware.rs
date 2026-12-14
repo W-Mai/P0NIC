@@ -257,8 +257,8 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         id: MiddlewareId::EspressoPump,
         name: ("Espresso Pump", "咖啡因注入泵"),
         desc: (
-            "Next weapon splashes wet coffee; lightning hits deal 300% chain shock.",
-            "下游命中铺设潮湿咖啡，接雷系触发 300% 连锁感电。",
+            "Next weapon splashes coffee. Follow with lightning for 3x damage and faster boss breaks.",
+            "下游泼洒咖啡，再接雷系打出 3 倍感电伤害，加速首领过载。",
         ),
         short: ("Wet Coffee", "潮湿感电"),
         rarity: 2,
@@ -335,8 +335,8 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         id: MiddlewareId::FlameBarrel,
         name: ("Thermal Igniter", "过热助燃插槽"),
         desc: (
-            "Next weapon deals +25% damage, burns foes, and ignites oil into explosions.",
-            "下游伤害 +25% 并附带过热燃烧，可引爆油面触发连锁爆炸。",
+            "Next weapon gains +25% damage and ignites oil. Follow with blast or blunt hits to break bosses faster.",
+            "下游伤害 +25% 并点燃油面，再接爆炸或钝击加速首领过载。",
         ),
         short: ("Burn +25%", "过热引爆"),
         rarity: 2,

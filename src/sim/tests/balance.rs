@@ -264,3 +264,135 @@ fn tower_spells_land_in_the_locked_hall_in_every_layout() {
         }
     }
 }
+
+fn pressure_target() -> Sim {
+    let mut s = Sim::new(cfg(WeaponId::ShortArrow));
+    s.wave = 10;
+    let (x, y) = (s.player.x + Fixed::from_int(100), s.player.y);
+    push_enemy(&mut s, EnemyId::Golem, x, y, Fixed::from_int(1000));
+    s.boss_uid = Some(s.enemies[0].uid);
+    s
+}
+
+#[test]
+fn burst_capacity_is_per_boss_recovers_and_cannot_be_reset_by_a_volley() {
+    use boss_ai::BossHit;
+    let mut s = pressure_target();
+    let mut volley = s.clone();
+    let mut charged = s.clone();
+    let hit = Fixed::from_int(500);
+    let plain = s.apply_boss_damage_rules(0, hit, BossHit::Direct);
+    let mut many = Fixed::ZERO;
+    for _ in 0..10 {
+        many += volley.apply_boss_damage_rules(0, hit / 10, BossHit::Direct);
+    }
+    assert!((many - plain).abs() < Fixed::ONE);
+    assert!(plain < Fixed::from_int(100));
+    let passed = charged.apply_boss_damage_rules(
+        0,
+        hit,
+        BossHit::Weapon {
+            weakpoint: false,
+            relay: true,
+        },
+    );
+    assert!(passed > plain + Fixed::from_int(40));
+    assert!(charged.enemies[0].posture > s.enemies[0].posture);
+    assert_eq!(s.enemies[0].dps_window, charged.enemies[0].dps_window);
+    let over = s.apply_boss_damage_rules(0, hit / 10, BossHit::Direct);
+    assert!(over > Fixed::ZERO && over < hit / 50);
+    let (x, y) = (s.enemies[0].x, s.enemies[0].y);
+    push_enemy(&mut s, EnemyId::Butcher, x, y, Fixed::from_int(1000));
+    assert_eq!(
+        s.apply_boss_damage_rules(1, hit / 10, BossHit::Direct),
+        hit / 10
+    );
+    s.update_boss_arena(Fixed::ONE);
+    assert_eq!(
+        s.apply_boss_damage_rules(0, hit / 10, BossHit::Direct),
+        hit / 10
+    );
+    let before = s.enemies[0].hp;
+    s.counter_damage(0, hit / 5);
+    assert_eq!(s.enemies[0].hp, before - hit / 5);
+    s.counter_damage(0, hit);
+    assert_eq!(s.enemies[0].phase, 1);
+    let gate = s.enemies[0].hp;
+    s.counter_damage(0, hit);
+    assert_eq!(s.enemies[0].hp, gate);
+}
+
+#[test]
+fn boss_cameras_protect_both_sides_without_spending_breaks_or_charges() {
+    let mut s = pressure_target();
+    s.enemies[0].burn = Fixed::from_int(4);
+    s.enemies[0].burn_dps = Fixed::from_int(2000);
+    s.enemies[0].dps_window = Fixed::from_int(50);
+    s.weapons[0].cooldown = Fixed::ZERO;
+    s.ring_hot_cache[0] = Fixed::ONE;
+    s.cinematic = true;
+    let hp = s.enemies[0].hp;
+    for _ in 0..60 {
+        s.step(
+            FIXED_DT,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+    }
+    assert_eq!(s.enemies[0].hp, hp);
+    assert_eq!(s.enemies[0].dps_window, Fixed::from_int(50));
+    assert_eq!(s.weapons[0].cooldown, Fixed::ZERO);
+    assert_eq!(s.ring_hot_cache[0], Fixed::ONE);
+    s.trigger_boss_stagger(0, BOSS_STAGGER_DURATION);
+    s.update_boss_arena(Fixed::ONE);
+    assert_eq!(s.enemies[0].stagger_timer, BOSS_STAGGER_DURATION);
+    s.cinematic = false;
+    s.step(
+        FIXED_DT,
+        MoveInput {
+            x: Fixed::ZERO,
+            y: Fixed::ZERO,
+        },
+    );
+    assert!(s.weapons[0].cooldown > Fixed::ZERO);
+    assert!(s.enemies[0].stagger_timer < BOSS_STAGGER_DURATION);
+}
+
+#[test]
+fn repeated_status_hits_and_damage_over_time_share_the_phase_boundary() {
+    let mut s = pressure_target();
+    s.enemies[0].burn_dps = Fixed::from_int(200_000);
+    s.enemies[0].burn = Fixed::from_int(3);
+    let gate = s.enemies[0].max_hp * Fixed::from_ratio(66, 100);
+    s.update_enemies(FIXED_DT);
+    assert!(s.enemies[0].hp > gate);
+    for _ in 0..10 {
+        s.update_enemies(FIXED_DT);
+    }
+    assert_eq!(s.enemies[0].hp, gate);
+    let breaks = s
+        .drain_events()
+        .filter(|e| matches!(e, SimEvent::BossPhase { .. }))
+        .count();
+    assert_eq!(breaks, 1);
+    let mut s = pressure_target();
+    for _ in 0..80 {
+        s.damage_enemy(
+            0,
+            Fixed::ONE,
+            false,
+            None,
+            Fixed::ZERO,
+            Fixed::ONE,
+            Fixed::ZERO,
+            0,
+            Fixed::ZERO,
+            [s.player.x, s.player.y],
+            false,
+        );
+    }
+    assert_eq!(s.enemies[0].stagger_count, 0);
+    assert!(s.enemies[0].posture > Fixed::ZERO);
+}

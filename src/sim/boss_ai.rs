@@ -14,7 +14,28 @@ use crate::data::{EnemyId, ItemPool, MiddlewareId, SkyKind};
 pub const MAX_BOSS_NODES: usize = 12;
 pub const BOSS_STAGGER_DURATION: Fixed = Fixed::from_ratio(7, 2); // 3.5s
 pub const BOSS_PHASE_INVULN: Fixed = Fixed::from_ratio(3, 4); // 0.75s
-pub const BOSS_DPS_CAP_PCT: i32 = 18; // 18% max HP per second before 35% soft dampener
+/// Full-strength damage available over a second of sustained fire.
+pub const BOSS_DPS_CAP_PCT: i32 = 5;
+const OPEN_DPS_PCT: i32 = 12;
+
+#[derive(Clone, Copy)]
+pub(super) enum BossHit {
+    Direct,
+    Weapon {
+        weakpoint: bool,
+        relay: bool,
+    },
+    /// A scripted share of HP, e.g. bringing a server rack back online.
+    Objective,
+}
+
+// Don't multiply a large HP pool by 100 in Q24.8 or round small percentages
+// down to whole percentage points before applying them.
+fn scaled(value: Fixed, numerator: i32, denominator: i32) -> Fixed {
+    let bits = i64::from(value.to_bits()) * i64::from(numerator) / i64::from(denominator);
+    Fixed::from_bits(bits.min(i64::from(i32::MAX)) as i32)
+}
+
 pub(super) const AUDIT_DELAY: Fixed = Fixed::from_int(3);
 pub const CHAIN_DURATION: Fixed = Fixed::from_int(3);
 
@@ -238,6 +259,16 @@ impl BossArenaState {
 }
 
 impl Enemy {
+    pub(super) fn guarded_boss(&self) -> bool {
+        self.boss_role != BossRole::Phantom
+            && (self.kind.def().boss || self.boss_role != BossRole::Standard)
+    }
+
+    fn damage_percent(&self, damage: Fixed) -> Fixed {
+        let hp = self.max_hp.max(Fixed::ONE);
+        scaled(damage.min(hp), Fixed::from_int(100).to_bits(), hp.to_bits())
+    }
+
     fn can_sweep(&self) -> bool {
         self.alive
             && self.hp > Fixed::ZERO
@@ -652,69 +683,104 @@ impl Sim {
         }
     }
 
-    /// Filter incoming damage to a boss through Phase Gate (66%/33%), Soft DPS
-    /// Dampener (18%/s -> 35% overflow), and BSOD Stagger (1.6x vuln + dampener lifted).
-    /// Returns the final damage actually deducted from HP.
-    pub(crate) fn apply_boss_damage_rules(
-        &mut self,
-        idx: usize,
-        raw_dmg: Fixed,
-        weakpoint_3d: bool,
-    ) -> Fixed {
-        if idx >= self.enemies.len() || !self.enemies[idx].alive || raw_dmg <= Fixed::ZERO {
-            return Fixed::ZERO;
-        }
-        let is_boss = (self.enemies[idx].kind.def().boss
-            || self.enemies[idx].boss_role != BossRole::Standard)
-            && self.enemies[idx].boss_role != BossRole::Phantom;
-        if !is_boss {
-            return raw_dmg;
-        }
-        // 1. Phase transition brief invuln shield (0.75s).
-        if self.enemies[idx].phase_invuln > Fixed::ZERO || self.enemies[idx].merge_frozen() {
-            return Fixed::ZERO;
-        }
-        let max_hp = self.enemies[idx].max_hp.max(Fixed::ONE);
-        let staggered = self.enemies[idx].stagger_timer > Fixed::ZERO;
-
-        // 2. BSOD Stagger 1.6x vulnerability OR Soft DPS Dampener (18% max_hp/s -> 35%).
-        let mut eff = if staggered {
-            raw_dmg * 8 / 5
+    // Starter builds should get a useful break with only one or two weapons.
+    fn opening_boss(&self) -> bool {
+        if self.tower.active {
+            self.tower.floor == 1 && self.tower.lap == 0
         } else {
-            let cap = max_hp * BOSS_DPS_CAP_PCT / 100;
-            let room = (cap - self.enemies[idx].dps_window).max(Fixed::ZERO);
-            let damped = if raw_dmg <= room {
-                raw_dmg
-            } else {
-                room + (raw_dmg - room) * Fixed::from_ratio(35, 100)
-            };
-            self.enemies[idx].dps_window += damped;
-            damped
-        };
+            self.wave <= 5
+        }
+    }
 
-        // 3. ScopeCreep extra armor from active sticky notes & LegacyMonolith DB Shard armor.
-        if self.enemies[idx].kind == EnemyId::ScopeCreep {
-            let note_count = self
+    fn pressure_rate(&self, idx: usize) -> Fixed {
+        let e = &self.enemies[idx];
+        let pct = if e.stagger_timer > Fixed::ZERO {
+            OPEN_DPS_PCT
+        } else if self.opening_boss() && e.boss_role == BossRole::Standard {
+            10
+        } else {
+            BOSS_DPS_CAP_PCT
+        };
+        scaled(e.max_hp, pct, 100)
+    }
+
+    /// One and a half seconds of burst capacity. A volley and one heavy hit
+    /// share the same budget. Overflow still hurts, especially on a shot that
+    /// consumed a thermal or electrical charge, but never creates extra debt.
+    fn guarded_damage(&mut self, idx: usize, damage: Fixed, relay: bool) -> Fixed {
+        let cap = self.pressure_rate(idx) * 3 / 2;
+        let e = &mut self.enemies[idx];
+        let staggered = e.stagger_timer > Fixed::ZERO;
+        let incoming = if staggered {
+            scaled(damage, 8, 5)
+        } else {
+            damage
+        };
+        let room = (cap - e.dps_window).max(Fixed::ZERO);
+        let full = room.min(incoming);
+        e.dps_window = e.dps_window.min(cap) + full;
+        let pierce = match (staggered, relay) {
+            (false, false) => 4,
+            (false, true) => 18,
+            (true, false) => 8,
+            (true, true) => 25,
+        };
+        let dealt = full + scaled(incoming - full, pierce, 100);
+        if e.kind == EnemyId::ScopeCreep {
+            let notes = self
                 .boss_arena
                 .nodes
                 .iter()
                 .filter(|n| n.active && n.kind == BossNodeKind::StickyNote)
                 .count() as i32;
-            if note_count > 0 {
-                let extra_mit = Fixed::from_int(100) / Fixed::from_int(100 + note_count * 12);
-                eff = eff * extra_mit;
-            }
+            return scaled(dealt, 100, 100 + notes * 12);
         }
-        if self.enemies[idx].boss_role == BossRole::LegacyMonolith && !staggered {
-            let shard_alive = self
+        if e.boss_role == BossRole::LegacyMonolith
+            && !staggered
+            && self
                 .boss_arena
                 .nodes
                 .iter()
-                .any(|n| n.active && n.kind == BossNodeKind::DbShard);
-            if shard_alive {
-                eff = eff * 65 / 100;
-            }
+                .any(|n| n.active && n.kind == BossNodeKind::DbShard)
+        {
+            return scaled(dealt, 65, 100);
         }
+        dealt
+    }
+
+    /// All damage respects phase and branch boundaries. Only scripted HP
+    /// chunks bypass the sustained damage budget and armor.
+    pub(super) fn apply_boss_damage_rules(
+        &mut self,
+        idx: usize,
+        raw_dmg: Fixed,
+        hit: BossHit,
+    ) -> Fixed {
+        if idx >= self.enemies.len() || !self.enemies[idx].alive || raw_dmg <= Fixed::ZERO {
+            return Fixed::ZERO;
+        }
+        if !self.enemies[idx].guarded_boss() {
+            return raw_dmg;
+        }
+        // Neither side can score a hit while the camera has control.
+        if self.cinematic
+            || self.enemies[idx].phase_invuln > Fixed::ZERO
+            || self.enemies[idx].merge_frozen()
+        {
+            return Fixed::ZERO;
+        }
+        let max_hp = self.enemies[idx].max_hp.max(Fixed::ONE);
+        let staggered = self.enemies[idx].stagger_timer > Fixed::ZERO;
+
+        let (weakpoint, relay) = match hit {
+            BossHit::Weapon { weakpoint, relay } => (weakpoint, relay),
+            BossHit::Direct | BossHit::Objective => (false, false),
+        };
+        let mut eff = if matches!(hit, BossHit::Objective) {
+            raw_dmg
+        } else {
+            self.guarded_damage(idx, raw_dmg, relay)
+        };
 
         // Both branches stop at the P2 boundary, including on an overkill hit.
         let e = &self.enemies[idx];
@@ -722,7 +788,7 @@ impl Sim {
             eff = eff.min((e.hp - e.merge_floor()).max(Fixed::ZERO));
         }
 
-        // 5. Phase Gate (66% -> phase 1, 33% -> phase 2): a single burst NEVER skips a phase!
+        // Clamp overkill to the next threshold so its attack pattern still plays.
         let cur_phase = self.enemies[idx].phase;
         let gate_hp = match cur_phase {
             0 => Some(max_hp * Fixed::from_ratio(66, 100)),
@@ -738,7 +804,13 @@ impl Sim {
             let next_phase = cur_phase + 1;
             self.enemies[idx].phase = next_phase;
             self.enemies[idx].phase_invuln = BOSS_PHASE_INVULN;
-            self.enemies[idx].dps_window = Fixed::ZERO;
+            // Keep a little more of the first break for a starter loadout.
+            let carry = if self.opening_boss() {
+                Fixed::from_int(2)
+            } else {
+                BOSS_PHASE_INVULN
+            };
+            self.enemies[idx].stagger_timer = self.enemies[idx].stagger_timer.min(carry);
             self.boss_arena.pending_clear_bullets = true;
             let kind = self.enemies[idx].kind;
             self.emit(SimEvent::BossPhase {
@@ -748,16 +820,20 @@ impl Sim {
             self.on_boss_phase_enter(idx, next_phase);
         }
 
-        // 6. Build golden BSOD Stagger posture bar (3x rate when hitting 3D weakpoint!).
+        // Aimed hits and actual transfers open a punish window sooner.
         if !staggered && eff > Fixed::ZERO {
-            let hp_pct = eff * 100 / max_hp;
-            let base_gain = hp_pct * Fixed::from_ratio(3, 5);
-            let gain = if weakpoint_3d && self.boss_arena.weakpoint_cd <= Fixed::ZERO {
-                self.boss_arena.weakpoint_cd = Fixed::from_ratio(2, 5);
+            let hp_pct = self.enemies[idx].damage_percent(eff);
+            let base_gain = if relay {
+                hp_pct * 5
+            } else {
+                hp_pct * Fixed::from_ratio(3, 5)
+            };
+            let gain = if weakpoint && self.boss_arena.weakpoint_cd <= Fixed::ZERO {
+                self.boss_arena.weakpoint_cd = Fixed::from_ratio(7, 10);
                 let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
                 self.emit(SimEvent::WeakpointHit { x: bx, y: by });
-                (base_gain * 3).max(Fixed::from_int(14))
-            } else if weakpoint_3d {
+                (base_gain * 3).max(Fixed::from_int(10))
+            } else if weakpoint {
                 base_gain * Fixed::from_ratio(3, 2)
             } else {
                 base_gain
@@ -765,6 +841,17 @@ impl Sim {
             self.add_boss_posture(idx, gain);
         }
         eff
+    }
+
+    pub(super) fn status_posture(&mut self, idx: usize, fresh: bool, damage: Fixed) {
+        let first = self.opening_boss();
+        let gain = if fresh {
+            Fixed::from_int(if first { 10 } else { 7 })
+        } else {
+            let pct = self.enemies[idx].damage_percent(damage);
+            if first { pct * 2 } else { pct / 2 }
+        };
+        self.add_boss_posture(idx, gain);
     }
 
     /// Add posture buildup to boss `idx` (handles repeat-stagger resistance and 100% BSOD trigger).
@@ -793,7 +880,7 @@ impl Sim {
         }
     }
 
-    /// Trigger golden BSOD Stagger (`3.5s` freeze, cancels lasers/charges, lifts DPS dampener, 1.6x vuln).
+    /// A break interrupts attacks and refreshes the burst window at 1.6x damage.
     pub fn trigger_boss_stagger(&mut self, idx: usize, duration: Fixed) {
         if idx >= self.enemies.len() || !self.enemies[idx].alive {
             return;
@@ -1450,7 +1537,7 @@ impl Sim {
                 }
                 if let Some(bi) = boss_idx {
                     let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
-                    self.apply_direct_damage(bi, chunk, true, None);
+                    self.counter_damage(bi, chunk);
                     self.add_boss_posture(bi, Fixed::from_int(45));
                 }
             }
@@ -1486,7 +1573,7 @@ impl Sim {
                     .count();
                 if let Some(bi) = boss_idx {
                     let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(6, 100);
-                    self.apply_direct_damage(bi, chunk, true, None);
+                    self.counter_damage(bi, chunk);
                     if remaining == 0 {
                         self.trigger_boss_stagger(bi, Fixed::from_int(4));
                     } else {
@@ -1561,10 +1648,7 @@ impl Sim {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
             }
-            let is_boss = (self.enemies[i].kind.def().boss
-                || self.enemies[i].boss_role != BossRole::Standard)
-                && self.enemies[i].boss_role != BossRole::Phantom;
-            if !is_boss {
+            if !self.enemies[i].guarded_boss() {
                 continue;
             }
             if self.boss_uid == Some(self.enemies[i].uid) || live_boss_idx.is_none() {
@@ -1577,15 +1661,19 @@ impl Sim {
                     _ => {}
                 }
             }
-            if self.enemies[i].phase_invuln > Fixed::ZERO {
-                self.enemies[i].phase_invuln = (self.enemies[i].phase_invuln - dt).max(Fixed::ZERO);
-            }
-            if self.enemies[i].stagger_timer > Fixed::ZERO {
-                self.enemies[i].stagger_timer =
-                    (self.enemies[i].stagger_timer - dt).max(Fixed::ZERO);
-            }
-            let decay = self.enemies[i].max_hp * BOSS_DPS_CAP_PCT / 100 * dt;
+            // The phase shield overlaps the camera move. Beyond that shield,
+            // watching a shot must neither spend a break nor refill the budget.
+            let shield = self.enemies[i].phase_invuln;
+            let active = if self.cinematic { dt.min(shield) } else { dt };
+            self.enemies[i].phase_invuln = (shield - dt).max(Fixed::ZERO);
+            self.enemies[i].stagger_timer =
+                (self.enemies[i].stagger_timer - active).max(Fixed::ZERO);
+            let decay = self.pressure_rate(i) * active;
             self.enemies[i].dps_window = (self.enemies[i].dps_window - decay).max(Fixed::ZERO);
+
+            if self.cinematic {
+                continue;
+            }
 
             // Butcher P2 counterplay: if Butcher dashes into a SupportPillar -> shatter & BSOD Stagger!
             if self.enemies[i].kind == EnemyId::Butcher && self.enemies[i].state == AiState::Dash {
@@ -2102,7 +2190,7 @@ impl Sim {
         }
         if repaired_rack_idx && let Some(bi) = self.boss_node_owner(BossNodeKind::ServerRack) {
             let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(1, 10);
-            self.apply_direct_damage(bi, chunk, true, None);
+            self.counter_damage(bi, chunk);
             let unfixed = self
                 .boss_arena
                 .nodes

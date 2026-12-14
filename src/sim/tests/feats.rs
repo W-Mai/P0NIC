@@ -47,8 +47,8 @@ fn hit(sim: &mut Sim, i: usize, damage: i32, crit: bool, weapon: WeaponId) {
         Fixed::ZERO,
         0,
         Fixed::ZERO,
-        sim.player.x,
-        sim.player.y,
+        [sim.player.x, sim.player.y],
+        false,
     );
 }
 

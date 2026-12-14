@@ -405,8 +405,8 @@ impl Sim {
                 chill,
                 def.chain,
                 explosion,
-                px,
-                py,
+                [px, py],
+                thermal_bonus || shock_mult > Fixed::ONE,
             );
             if berserk {
                 self.tainted_melee_bowling(i, px, py, dmg);
@@ -478,6 +478,9 @@ impl Sim {
             * spec.life_mult;
         let (shock_mult, thermal_bonus) = self.spend_charges(rslot);
         let mut ast = spec.flags;
+        if thermal_bonus || shock_mult > Fixed::ONE {
+            ast.insert(AstFlags::RELAY);
+        }
         if self.active.root_mode_timer > Fixed::ZERO {
             ast.insert(AstFlags::BREACH_FORCE);
         }
@@ -573,8 +576,8 @@ impl Sim {
         chill: Fixed,
         chain: u8,
         explosion: Fixed,
-        from_x: Fixed,
-        from_y: Fixed,
+        [from_x, from_y]: [Fixed; 2],
+        relay: bool,
     ) {
         if idx >= self.enemies.len() || !self.enemies[idx].alive || amount <= Fixed::ZERO {
             return;
@@ -602,7 +605,14 @@ impl Sim {
                 && self.compiled_ring[usize::from(self.last_hit_slot)]
                     .flags
                     .contains(AstFlags::HOT_RELOAD_RAY));
-        let dmg = self.apply_boss_damage_rules(idx, dmg, weakpoint_3d);
+        let dmg = self.apply_boss_damage_rules(
+            idx,
+            dmg,
+            super::boss_ai::BossHit::Weapon {
+                weakpoint: weakpoint_3d,
+                relay,
+            },
+        );
         if dmg <= Fixed::ZERO {
             return;
         }
@@ -652,6 +662,9 @@ impl Sim {
             };
         let applied_burn = burn > Fixed::ZERO;
         let applied_chill = chill > Fixed::ZERO;
+        // Refreshing the same status every pellet must not lock a boss in BSOD.
+        let fresh_status = (applied_burn && self.enemies[idx].burn <= Fixed::ZERO)
+            || (applied_chill && self.enemies[idx].chill <= Fixed::ZERO);
         if applied_burn {
             self.enemies[idx].burn = Fixed::from_int(3);
             self.enemies[idx].burn_dps = burn;
@@ -662,11 +675,8 @@ impl Sim {
             self.enemies[idx].chill = Fixed::from_int(2);
             self.react_surface_at(x, y, super::props::ElementStimulus::Cryo, chill);
         }
-        if (applied_burn || applied_chill)
-            && (self.enemies[idx].kind.def().boss
-                || self.enemies[idx].boss_role != super::boss_ai::BossRole::Standard)
-        {
-            self.add_boss_posture(idx, Fixed::from_int(3));
+        if (applied_burn || applied_chill) && self.enemies[idx].guarded_boss() {
+            self.status_posture(idx, fresh_status, dmg);
         }
         if applied_burn || applied_chill {
             self.emit(SimEvent::StatusApplied {

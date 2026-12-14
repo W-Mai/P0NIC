@@ -579,9 +579,12 @@ impl Sim {
         self.update_tower(dt);
         self.update_tainted(dt);
         self.update_active(dt);
-        self.update_synergy(dt);
-        self.meme_tick(dt);
-        self.update_weapons(dt, prefer_center);
+        // Don't spend a charged shot while a camera beat protects both sides.
+        if !self.cinematic || self.boss_uid.is_none() {
+            self.update_synergy(dt);
+            self.meme_tick(dt);
+            self.update_weapons(dt, prefer_center);
+        }
         self.update_projectiles(dt);
         self.update_enemies(enemy_dt);
         self.update_boss_arena(enemy_dt);
@@ -1318,20 +1321,42 @@ impl Sim {
             armor = (armor - self.boss_arena.armor_shred).max(Fixed::ZERO);
         }
         let dmg = amount * armor_multiplier(armor);
-        let (x, y, uid) = (
-            self.enemies[idx].x,
-            self.enemies[idx].y,
-            self.enemies[idx].uid,
-        );
+        let uid = self.enemies[idx].uid;
         let dmg = if self.is_vulnerable(uid) {
             dmg * Fixed::from_ratio(5, 4)
         } else {
             dmg
         };
-        let dmg = self.apply_boss_damage_rules(idx, dmg, false);
+        let dmg = self.apply_boss_damage_rules(idx, dmg, boss_ai::BossHit::Direct);
         if dmg <= Fixed::ZERO {
             return;
         }
+        self.record_damage(idx, dmg, crit, weapon, source);
+    }
+
+    /// Objective rewards and one-use effects take a scripted share of HP.
+    /// They obey the same phase and branch boundaries as other attacks.
+    fn counter_damage(&mut self, idx: usize, amount: Fixed) {
+        let hit = boss_ai::BossHit::Objective;
+        let dmg = self.apply_boss_damage_rules(idx, amount, hit);
+        if dmg > Fixed::ZERO {
+            self.record_damage(idx, dmg, true, None, Some([self.player.x, self.player.y]));
+        }
+    }
+
+    fn record_damage(
+        &mut self,
+        idx: usize,
+        dmg: Fixed,
+        crit: bool,
+        weapon: Option<WeaponId>,
+        source: Option<[Fixed; 2]>,
+    ) {
+        let (x, y, uid) = (
+            self.enemies[idx].x,
+            self.enemies[idx].y,
+            self.enemies[idx].uid,
+        );
         self.feats.landed(dmg, self.enemies[idx].hp, None);
         self.enemies[idx].hp -= dmg;
         self.enemies[idx].hit_flash = Fixed::from_ratio(3, 20);

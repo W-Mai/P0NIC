@@ -467,8 +467,16 @@ pub fn ring_slot_signal_flow(game: &GameHandle, s: usize) -> (String, ColorToken
         if f.active() {
             let mut nums = Vec::new();
             for (on, label, n) in [
-                (f.heat, if zh { "传热" } else { "Heat" }, counts.heat),
-                (f.shock, if zh { "导电" } else { "Arc" }, counts.shock),
+                (
+                    f.heat,
+                    if zh { "传热破防" } else { "Heat break" },
+                    counts.heat,
+                ),
+                (
+                    f.shock,
+                    if zh { "导电破防" } else { "Arc break" },
+                    counts.shock,
+                ),
                 (f.crit, if zh { "暴击加速" } else { "Crit CD" }, counts.crit),
             ] {
                 if on {
