@@ -1,0 +1,266 @@
+//! Growth, wave composition and counterplay under real simulation timing.
+
+use super::*;
+use crate::data::{MoveKind, TransformTag};
+
+#[test]
+fn early_levels_and_elite_rewards_survive_late_game_scaling() {
+    assert_eq!(
+        (1..=7).map(xp_for_level).collect::<Vec<_>>(),
+        [6, 11, 16, 21, 26, 31, 36]
+    );
+    assert!(xp_for_level(20) > xp_for_level(10) * 3);
+    assert_eq!(xp_for_level(u32::MAX), i32::MAX);
+
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    let early = sim.crate_chance(false);
+    sim.wave = 7;
+    assert_eq!(sim.crate_chance(false), early);
+    sim.wave = 20;
+    let late = sim.crate_chance(false);
+    assert!(late > Fixed::ZERO && late < early);
+    assert_eq!(sim.crate_chance(true), early);
+    sim.grant_item(ItemId::CrateLuck, 1);
+    assert!(sim.crate_chance(false) > late);
+    let lucky = sim.crate_chance(true);
+    sim.enter_tower_floor(1, 0);
+    assert_eq!(sim.crate_chance(false), lucky);
+    sim.enter_tower_floor(4, 0);
+    assert!(sim.crate_chance(false) < lucky);
+    assert_eq!(sim.crate_chance(true), lucky);
+}
+
+#[test]
+fn saving_materials_has_a_payoff_and_a_ceiling() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.transformations |= TransformTag::CapitalDebt.bit();
+    let mut hit = |wallet| {
+        sim.player.materials = wallet;
+        sim.compute_hit(Fixed::from_int(100), WeaponKind::Ranged, Fixed::ONE)
+            .0
+    };
+    assert!(hit(50) > hit(49));
+    assert!(hit(250) > hit(249));
+    assert_eq!(hit(250), hit(5000));
+
+    sim.grant_item(ItemId::CyberRecon, 1);
+    sim.debt.pct = 10;
+    sim.settle_recon(false);
+    assert_eq!(sim.perm_damage, 10);
+    sim.debt.pct = 0;
+    sim.settle_recon(false);
+    assert_eq!(sim.perm_damage, 30);
+    sim.settle_recon(true);
+    assert_eq!(sim.perm_damage, 40);
+    assert_eq!(sim.player.materials, 5000);
+}
+
+#[test]
+fn selling_a_clearance_draw_cannot_buy_the_next_one() {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.enter_shop();
+    sim.player.materials = 15;
+    sim.buy_clearance_box().unwrap();
+    assert!(sim.sell_item(0));
+    assert!(sim.buy_clearance_box().is_none());
+    assert_eq!(sim.clearance_box_cost(), 30);
+    sim.player.materials = 100;
+    assert!(sim.reroll());
+    assert_eq!(sim.clearance_box_cost(), 30);
+    sim.buy_clearance_box().unwrap();
+    assert_eq!(sim.clearance_box_cost(), 45);
+    assert!(sim.next_wave());
+    assert_eq!(sim.clearance_box_cost(), 15);
+}
+
+#[test]
+fn an_unaffordable_draw_waits_instead_of_rerolling_every_frame() {
+    fn lineup(hz: i32) -> Vec<(EnemyId, bool)> {
+        let mut sim = Sim::new(cfg(WeaponId::Missile));
+        sim.wave = 16;
+        sim.wave_len = sim.wave_def().duration;
+        // Isolate the spawner. Do not let the low-crowd boost or combat RNG
+        // change the budget or the draws between samples.
+        for _ in 0..12 {
+            sim.spawn_enemy(EnemyId::Chaser, Fixed::ONE, Fixed::ONE, false);
+        }
+        let mut result = Vec::new();
+        for frame in 0..30 * hz {
+            let dt = Fixed::from_ratio(frame + 1, hz) - Fixed::from_ratio(frame, hz);
+            sim.update_spawner(dt);
+            for h in sim.hazards.drain(..) {
+                if let HazardKind::Spawn(kind, elite) = h.kind {
+                    result.push((kind, elite));
+                }
+            }
+        }
+        result
+    }
+    let expected = lineup(30);
+    assert!(expected.iter().any(|(kind, _)| *kind == EnemyId::Tank));
+    assert_eq!(lineup(60), expected);
+    assert_eq!(lineup(120), expected);
+}
+
+fn before_intercept(radius: i32) -> Sim {
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.weapons.clear();
+    let (x, y) = (sim.player.x, sim.player.y);
+    sim.spawn_enemy(EnemyId::Butcher, x, y, false);
+    sim.player.x += Fixed::from_int(radius);
+    sim.enemies[0].state = AiState::Chase;
+    sim.enemies[0].attack_cd = Fixed::from_int(3);
+    sim.spell_cd[0] = Fixed::from_int(2) + FIXED_DT;
+    sim
+}
+
+#[test]
+fn a_locked_warning_catches_the_circle_but_leaves_time_to_turn_away() {
+    for radius in [90, 205, 300] {
+        for sign in [Fixed::ONE, -Fixed::ONE] {
+            for turn in [false, true] {
+                let mut sim = before_intercept(radius);
+                sim.step(
+                    FIXED_DT,
+                    MoveInput {
+                        x: Fixed::ZERO,
+                        y: sign,
+                    },
+                );
+                let mark = sim.hazards[0];
+                assert_eq!(mark.sky, Some(SkyKind::Cleaver));
+                assert_eq!(mark.total, Fixed::from_ratio(3, 4));
+                assert!(mark.damage > Fixed::ZERO);
+                for frame in 1..=48 {
+                    let boss = sim.enemies[0];
+                    let dx = sim.player.x - boss.x;
+                    let dy = sim.player.y - boss.y;
+                    let d = dist(sim.player.x, sim.player.y, boss.x, boss.y);
+                    let correction =
+                        ((Fixed::from_int(radius) - d) / 27).clamp(-Fixed::ONE, Fixed::ONE);
+                    let direction = if turn && frame >= 16 { -sign } else { sign };
+                    let input = MoveInput {
+                        x: dx / d * correction - dy / d * direction,
+                        y: dy / d * correction + dx / d * direction,
+                    };
+                    sim.step(FIXED_DT, input);
+                    if frame < 47 {
+                        assert_eq!((sim.hazards[0].x, sim.hazards[0].y), (mark.x, mark.y));
+                        assert_eq!(sim.damage_taken, Fixed::ZERO);
+                    }
+                }
+                assert!(sim.hazards.iter().all(|h| h.sky.is_none()));
+                assert_eq!(
+                    sim.damage_taken > Fixed::ZERO,
+                    !turn,
+                    "r={radius}, sign={sign}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn only_the_active_boss_can_intercept_a_running_player() {
+    let mut sim = before_intercept(205);
+    sim.player.vx = stats::BASE_SPEED;
+    sim.boss_intercept(0);
+    assert!(sim.hazards.is_empty(), "moving radially");
+    sim.player.vx = Fixed::ZERO;
+    sim.player.vy = stats::BASE_SPEED;
+    sim.dash.timer = Fixed::HALF;
+    sim.boss_intercept(0);
+    assert!(sim.hazards.is_empty(), "mid-dash");
+    sim.dash.timer = Fixed::ZERO;
+    sim.cinematic = true;
+    sim.update_enemies(FIXED_DT);
+    sim.cinematic = false;
+    sim.enemies[0].stagger_timer = Fixed::ONE;
+    sim.update_enemies(FIXED_DT);
+    assert!(sim.hazards.is_empty());
+    sim.enemies[0].stagger_timer = Fixed::ZERO;
+    let boss = sim.enemies[0];
+    sim.spawn_enemy(boss.kind, boss.x, boss.y, false);
+    sim.spell_cd[1] = sim.spell_cd[0];
+    sim.update_enemies(FIXED_DT);
+    sim.update_enemies(FIXED_DT);
+    assert_eq!(sim.hazards.len(), 1);
+    let mark = sim.hazards[0];
+    assert_eq!(mark.kind, HazardKind::Intercept(boss.uid));
+    let mut bytes = Vec::new();
+    assert!(sim.save_checkpoint(&mut bytes));
+    let mut sim = Sim::load_checkpoint(&bytes).unwrap();
+    assert_eq!(sim.hazards, [mark]);
+    sim.enemies[0].hp = Fixed::ZERO;
+    sim.reap_enemies();
+    assert!(sim.boss_uid.is_some());
+    assert!(sim.hazards.is_empty());
+}
+
+#[test]
+fn an_interception_respects_approval_zones_and_just_dodge() {
+    for dash in [false, true] {
+        let mut sim = before_intercept(205);
+        sim.player.vy = stats::BASE_SPEED;
+        sim.boss_intercept(0);
+        let mark = sim.hazards[0];
+        sim.player.x = mark.x;
+        sim.player.y = mark.y;
+        if dash {
+            assert!(sim.trigger_dash(MoveInput {
+                x: Fixed::ONE,
+                y: Fixed::ZERO
+            }));
+        } else {
+            sim.boss_arena.nodes[0] = BossNode {
+                active: true,
+                kind: BossNodeKind::ApprovalZone,
+                x: mark.x,
+                y: mark.y,
+                radius: Fixed::from_int(50),
+                ..Default::default()
+            };
+        }
+        sim.update_hazards(mark.delay);
+        assert!(sim.hazards.is_empty());
+        assert_eq!(sim.damage_taken, Fixed::ZERO);
+        assert_eq!(sim.dash.just_triggered, dash);
+    }
+}
+
+#[test]
+fn tower_spells_land_in_the_locked_hall_in_every_layout() {
+    for layout in 0..tower::TOWER_LAYOUT_COUNT {
+        for mirror in [true, false] {
+            let mut sim = Sim::new_with_options(cfg(WeaponId::Missile), RunMode::Tower, false);
+            sim.tower = TowerState::generate_with_layout(4, 0, layout as u8, mirror);
+            sim.tower.active_combat_room = Some(6);
+            sim.tower.current_room = 0;
+            let (x, y) = sim.tower.rooms[6].center_world();
+            let (_, _, w, h) = sim.boss_arena_rect();
+            sim.player.x = x + w / 2 - sim.player.radius;
+            sim.player.y = y + h / 2 - sim.player.radius;
+            for kind in WAVES.iter().filter_map(|wave| wave.boss) {
+                sim.enemies.clear();
+                sim.spawn_enemy(kind, x, y, false);
+                for phase in 0..3 {
+                    sim.enemies[0].phase = phase;
+                    sim.spell_cd[0] = Fixed::ZERO;
+                    sim.hazards.clear();
+                    sim.boss_spell(0);
+                    for h in &sim.hazards {
+                        let (col, row) = TowerState::world_to_tile(h.x, h.y);
+                        assert_eq!(sim.tower.room_at(h.x, h.y), Some(6));
+                        assert!(sim.tower.tile(col, row).walkable());
+                        assert!(h.total > Fixed::ZERO);
+                    }
+                    let card = crate::data::boss_card(kind, phase).unwrap();
+                    if matches!(card.mv, MoveKind::CodeRain | MoveKind::SweepLine(_)) {
+                        assert!(sim.hazards.iter().any(|h| h.x < x - w / 4));
+                        assert!(sim.hazards.iter().any(|h| h.x > x + w / 4));
+                    }
+                }
+            }
+        }
+    }
+}

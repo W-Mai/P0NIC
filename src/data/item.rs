@@ -2070,7 +2070,10 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
     ItemDef {
         id: ItemId::CrateLuck,
         name: ("Crate Luck", "幸运箱"),
-        desc: ("Better crate tiers.", "提升宝箱的品级。"),
+        desc: (
+            "Enemies drop crates more often.",
+            "提高敌人掉落宝箱的概率。",
+        ),
         mods: &[],
         effects: &[EffectSpec::CrateLuck],
         price: [20, 33, 54, 88],
@@ -2717,8 +2720,8 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         id: ItemId::CyberRecon,
         name: ("Cyber Ledger", "赛博对账"),
         desc: (
-            "Wave end: 10% of unspent materials becomes permanent damage.",
-            "每波结束未花材料的 10% 变永久伤害。",
+            "Keep +1% damage per 10 materials at payout (max +10%). Double at zero debt, half for rooms.",
+            "结算每 10 材料永久增伤 1%（最多 10%），零债翻倍，清房减半。",
         ),
         mods: &[],
         effects: &[EffectSpec::CyberRecon],

@@ -88,8 +88,8 @@ pub static TRANSFORMS: [TransformDef; TransformTag::COUNT] = [
         name: ("Capital Reaper", "资本收割者"),
         short: ("Cap", "资本"),
         desc: (
-            "+8% damage per 50 materials; Tech Debt gain reduced by 25%.",
-            "每 50 材料全伤 +8%，技术债涨幅永久减免 25%。",
+            "+8% damage per 50 materials (max +40%). Gain 25% less Tech Debt.",
+            "每 50 材料全伤 +8%（最多 +40%），技术债涨幅减免 25%。",
         ),
     },
 ];

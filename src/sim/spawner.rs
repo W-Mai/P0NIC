@@ -42,12 +42,13 @@ impl Sim {
             }
             self.boss_pending = false;
         }
-        // Controlled late-game density pacing (Waves 1–5 untouched for clean onboarding):
-        // - W6..=9: +15%, W10..=14: +35%, W15..=20: +65%
-        // - Danger scaling: +10% per Danger level
-        // - Climax surge: +30% in the final 35% of the wave
-        // - Anti-drought floor (W8+): gently refills if a monster build wipes the screen bare
-        let wave_mult = if self.wave >= 15 {
+        // While the scheduled boss is up, keep the base budget, danger and
+        // final surge, but give its attacks space instead of refilling every
+        // gap the player opens. Restore crowd pressure when it falls.
+        let in_boss_fight = wdef.boss.is_some() && self.boss_uid.is_some();
+        let wave_mult = if in_boss_fight {
+            Fixed::ONE
+        } else if self.wave >= 15 {
             Fixed::from_ratio(165, 100)
         } else if self.wave >= 10 {
             Fixed::from_ratio(135, 100)
@@ -71,7 +72,8 @@ impl Sim {
             .filter(|h| matches!(h.kind, HazardKind::Spawn(..)))
             .count();
         let floor_target = (4 + (self.wave / 3) as usize).min(12);
-        let drought_mult = if self.wave >= 8
+        let drought_mult = if !in_boss_fight
+            && self.wave >= 8
             && self.enemies.len() + pending < floor_target
             && self.wave_len - self.wave_time >= Fixed::from_int(4)
         {
@@ -87,16 +89,23 @@ impl Sim {
         // Keep active Classic crowd readable & blazing fast well below MAX_ENEMIES.
         let classic_cap = if self.wave >= 10 { 96 } else { MAX_ENEMIES };
         loop {
-            if self.enemies.len() + pending >= classic_cap.min(MAX_ENEMIES) {
+            if self.enemies.len() + pending >= classic_cap || self.hazards.len() >= MAX_HAZARDS {
                 break;
             }
-            let Some(&picked) = self.rng.weighted(wdef.pool) else {
+            // Re-rolling every frame spends a tank's budget on the first
+            // cheap enemy we can afford. The bias gets worse at higher Hz.
+            let Some(picked) = self
+                .next_spawn
+                .or_else(|| self.rng.weighted(wdef.pool).copied())
+            else {
                 break;
             };
             let cost = spawn_cost(picked);
             if self.spawn_accum < cost {
+                self.next_spawn = Some(picked);
                 break;
             }
+            self.next_spawn = None;
             self.spawn_accum -= cost;
             // Guarantee a meme guest on waves 1-3 by re-skinning the first
             // basic enemy as its meme counterpart. Each guest is stat- and
@@ -152,6 +161,7 @@ impl Sim {
                 && !elite
                 && squad_fodder
                 && self.enemies.len() + pending + 2 <= classic_cap
+                && self.hazards.len() + 2 <= MAX_HAZARDS
                 && self.rng.chance(Fixed::from_ratio(45, 100))
             {
                 let wing_cost = cost * Fixed::from_ratio(3, 4);
@@ -237,9 +247,10 @@ impl Sim {
                 }
                 _ => {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
-                    let shielded_by_approval =
-                        matches!(h.kind, HazardKind::BossRing | HazardKind::Slam)
-                            && self.player_in_approval_zone();
+                    let shielded_by_approval = matches!(
+                        h.kind,
+                        HazardKind::BossRing | HazardKind::Slam | HazardKind::Intercept(_)
+                    ) && self.player_in_approval_zone();
                     if !self.cinematic
                         && !shielded_by_approval
                         && d <= h.radius + self.player.radius

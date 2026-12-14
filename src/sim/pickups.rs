@@ -34,6 +34,8 @@ pub enum HazardKind {
     BossRing,
     /// MilkFrog's belly-laugh shockwave: damage plus a knockback shove.
     Laugh,
+    /// A stationary strike ahead of a circling player, owned by a boss uid.
+    Intercept(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

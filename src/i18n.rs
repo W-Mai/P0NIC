@@ -318,8 +318,8 @@ pub const GEAR_OLDSELF: Phrase = Phrase::new(
     "老己：升级时记得抱抱自己回口血。",
 );
 pub const GEAR_CYBER: Phrase = Phrase::new(
-    "Cyber Ledger: unspent coins reconcile into damage.",
-    "赛博对账：没花的钱对账成永久伤害。",
+    "Cyber Ledger counts up to 100 saved coins per payout.",
+    "赛博对账每次结算最多计入 100 枚摸鱼币。",
 );
 
 /// Character select: the marker on a card the player has not unlocked, and
@@ -676,8 +676,8 @@ pub const XFORM_MECH_DESC: Phrase = Phrase::new(
 );
 pub const XFORM_REAPER_NAME: Phrase = Phrase::new("Capital Reaper", "资本收割者");
 pub const XFORM_REAPER_DESC: Phrase = Phrase::new(
-    "+8% Damage per 50 coins + -25% Debt accrual",
-    "每50摸鱼币+8%伤害 + 挂账技术债涨幅-25%",
+    "+8% DMG per 50 coins (max +40%) · Debt gain -25%",
+    "每50币增伤8%（上限40%）· 技术债涨幅-25%",
 );
 pub const COMBO_SECTION: Phrase = Phrase::new("Set Combos", "套装组合");
 pub const COMBO_HINT: Phrase = Phrase::new(
@@ -984,10 +984,10 @@ pub const RECORDS_HISTORY_EMPTY: Phrase = Phrase::new(
 // Refactored Zero-Jump Shop: Workbench cards, Fixed Inspector, and contextual hotkeys.
 pub const SHOP_WORKBENCH_LABEL: Phrase = Phrase::new("Workbench", "工坊服务");
 pub const WB_BOX_TITLE: Phrase = Phrase::new("Clearance Box", "清仓盲盒");
-pub const WB_BOX_SUB: Phrase = Phrase::new("Draw 1 random item for sets", "随机抽 1 件道具凑套装");
+pub const WB_BOX_SUB: Phrase = Phrase::new("Random item, +15 per draw", "随机道具，每抽涨价 15");
 pub const WB_BOX_DETAIL: Phrase = Phrase::new(
-    "Spend coins for a random T1/T2 item — quick way to chase 3-piece transformations or 3->1 Synth fuel.",
-    "消耗材料随机抽取 1 件基础道具，快速凑齐 3 件套变身或为 3合1 合成补充低阶材料。",
+    "Draw a T1/T2 item for sets or synthesis. Each draw raises the price by 15 until the next wave or floor.",
+    "随机抽取 1 件 T1/T2 道具凑套装或合成。每抽涨价 15 材料，下一波或下一层重置。",
 );
 pub const WB_DEBT_TITLE: Phrase = Phrase::new("Refactor Debt", "债务重构");
 pub const WB_DEBT_SUB: Phrase = Phrase::new("Clear -20% Tech Debt", "花材料清除 -20% 技术债");

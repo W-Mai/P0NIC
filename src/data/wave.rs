@@ -1,5 +1,5 @@
 //! Wave schedule: 20 waves, escalating duration, budget, and multipliers.
-//! Bosses appear on waves 5 / 10 / 15 / 20.
+//! Major bosses appear on waves 5 / 10 / 15 / 20, with five other encounters.
 
 use mirui::types::Fixed;
 
@@ -18,52 +18,54 @@ pub struct WaveDef {
 
 static P1: &[(EnemyId, u16)] = &[(EnemyId::Chaser, 10)];
 static P2: &[(EnemyId, u16)] = &[(EnemyId::Chaser, 8), (EnemyId::Runner, 4)];
+// Introduce one specialist at a time among light packs. Each draw is a
+// commitment, including the slow, expensive brutes from wave 5 on.
 static P3: &[(EnemyId, u16)] = &[
-    (EnemyId::Chaser, 7),
-    (EnemyId::Runner, 4),
-    (EnemyId::Swarm, 3),
+    (EnemyId::Chaser, 4),
+    (EnemyId::Runner, 5),
+    (EnemyId::Swarm, 9),
 ];
 static P4: &[(EnemyId, u16)] = &[
-    (EnemyId::Chaser, 6),
-    (EnemyId::Runner, 4),
-    (EnemyId::Swarm, 3),
-    (EnemyId::Shooter, 2),
+    (EnemyId::Chaser, 4),
+    (EnemyId::Runner, 6),
+    (EnemyId::Swarm, 10),
+    (EnemyId::Shooter, 1),
 ];
+// The first boss teaches the cleaver sweep. Leave the ranged lane to him
+// for one wave. Recombine shooters and tanks on 6, then add chargers on 7
+// and exploding packs on 8.
 static P5: &[(EnemyId, u16)] = &[
-    (EnemyId::Chaser, 6),
-    (EnemyId::Runner, 3),
-    (EnemyId::Swarm, 3),
-    (EnemyId::Shooter, 2),
-    (EnemyId::Tank, 2),
+    (EnemyId::Chaser, 4),
+    (EnemyId::Runner, 5),
+    (EnemyId::Swarm, 9),
+    (EnemyId::Tank, 1),
 ];
 static P6: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 5),
-    (EnemyId::Runner, 3),
-    (EnemyId::Swarm, 3),
-    (EnemyId::Shooter, 2),
-    (EnemyId::Tank, 2),
-    (EnemyId::Charger, 2),
+    (EnemyId::Runner, 5),
+    (EnemyId::Swarm, 8),
+    (EnemyId::Shooter, 1),
+    (EnemyId::Tank, 1),
 ];
 static P7: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 5),
-    (EnemyId::Runner, 3),
-    (EnemyId::Swarm, 2),
-    (EnemyId::Shooter, 2),
-    (EnemyId::Tank, 2),
-    (EnemyId::Charger, 2),
-    (EnemyId::Exploder, 2),
-    (EnemyId::Malou, 1),
+    (EnemyId::Runner, 5),
+    (EnemyId::Swarm, 6),
+    (EnemyId::Shooter, 1),
+    (EnemyId::Tank, 1),
+    (EnemyId::Charger, 1),
+    (EnemyId::Malou, 2),
 ];
 static P8: &[(EnemyId, u16)] = &[
     (EnemyId::Chaser, 4),
-    (EnemyId::Runner, 3),
-    (EnemyId::Swarm, 2),
-    (EnemyId::Shooter, 2),
-    (EnemyId::Tank, 2),
-    (EnemyId::Charger, 2),
+    (EnemyId::Runner, 4),
+    (EnemyId::Swarm, 4),
+    (EnemyId::Shooter, 1),
+    (EnemyId::Tank, 1),
+    (EnemyId::Charger, 1),
     (EnemyId::Exploder, 2),
     (EnemyId::Splitter, 2),
-    (EnemyId::Hakimi, 1),
+    (EnemyId::Hakimi, 2),
     (EnemyId::MilkFrog, 1),
 ];
 static P9: &[(EnemyId, u16)] = &[

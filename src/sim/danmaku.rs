@@ -8,7 +8,7 @@ use mirui::types::Fixed;
 
 use super::pickups::{Hazard, HazardKind};
 use super::{MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim};
-use crate::data::{MoveKind, SkyKind, WeaponId};
+use crate::data::{EnemyId, MoveKind, SkyKind, WeaponId};
 
 pub const DANMAKU_CAP: usize = 64;
 
@@ -392,6 +392,64 @@ impl Sim {
         let _ = card.pattern; // legacy generator retained on the card, not cast
     }
 
+    /// Read lateral motion once. Integrating a turning velocity over the
+    /// warning gives a chord, so both tight and wide circles are vulnerable.
+    /// The marker never follows the player after this point.
+    pub(super) fn boss_intercept(&mut self, i: usize) {
+        let boss = &self.enemies[i];
+        let (px, py) = (self.player.x, self.player.y);
+        let (vx, vy) = (self.player.vx, self.player.vy);
+        let r = super::dist(px, py, boss.x, boss.y).max(Fixed::from_int(64));
+        let lateral = (px - boss.x) / r * vy - (py - boss.y) / r * vx;
+        if lateral.abs() < Fixed::from_int(90)
+            || self.dash.timer > Fixed::ZERO
+            || self
+                .hazards
+                .iter()
+                .any(|h| matches!(h.kind, HazardKind::Intercept(_)))
+        {
+            return;
+        }
+        let sky = if boss.boss_role == super::boss_ai::BossRole::DebtCollector {
+            SkyKind::AuditStamp
+        } else {
+            match boss.kind {
+                EnemyId::Butcher => SkyKind::Cleaver,
+                EnemyId::Brood => SkyKind::Egg,
+                EnemyId::Golem => SkyKind::Boulder,
+                EnemyId::Tyrant => SkyKind::Sword,
+                EnemyId::TheDeadline => SkyKind::Calendar,
+                EnemyId::ScopeCreep => SkyKind::StickyNote,
+                EnemyId::TheBurnout => SkyKind::Ember,
+                EnemyId::MergeHell => SkyKind::CodeBlock,
+                EnemyId::ProdOutage => SkyKind::Pager,
+                _ => return,
+            }
+        };
+        let delay = Fixed::from_ratio(3, 4);
+        let turn = (lateral * delay / r).clamp(-Fixed::PI, Fixed::PI);
+        let half = turn / 2;
+        let (sin, cos) = (Fixed::sin_rad(half), Fixed::cos_rad(half));
+        // sin(a) / a tends to 1 on a nearly straight path.
+        let travel = if half.abs() < Fixed::from_ratio(1, 10) {
+            delay
+        } else {
+            delay * (sin / half)
+        };
+        let x = px + (vx * cos - vy * sin) * travel;
+        let y = py + (vy * cos + vx * sin) * travel;
+        self.push_hazard(
+            x,
+            y,
+            Fixed::from_int(56),
+            delay,
+            self.enemy_damage(boss) * 3 / 4,
+            HazardKind::Intercept(boss.uid),
+            Some(sky),
+            false,
+        );
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn push_hazard(
         &mut self,
@@ -407,10 +465,10 @@ impl Sim {
         if self.hazards.len() >= MAX_HAZARDS {
             return;
         }
-        let (bw, bh) = self.world_bounds();
+        let (x, y) = self.boss_target(x, y);
         self.hazards.push(Hazard {
-            x: x.clamp(Fixed::ZERO, bw),
-            y: y.clamp(Fixed::ZERO, bh),
+            x,
+            y,
             radius,
             delay,
             total: delay,
@@ -455,6 +513,7 @@ impl Sim {
                 );
             }
             MoveKind::CodeRain => {
+                let (x0, y0, w, h) = self.boss_arena_rect();
                 for row in 0..3i32 {
                     let gap = row % 6;
                     for col in 0..6i32 {
@@ -462,8 +521,8 @@ impl Sim {
                             continue;
                         }
                         self.push_hazard(
-                            f(100 + col * 220),
-                            f(150 + row * 260),
+                            x0 + w * (2 * col + 1) / 12,
+                            y0 + h * (2 * row + 1) / 6,
                             f(32),
                             f(5) / 10 + f(row) * 35 / 100,
                             dmg / 3,
@@ -519,7 +578,7 @@ impl Sim {
                         ex + Fixed::cos_rad(a) * r,
                         ey + Fixed::sin_rad(a) * r,
                         f(34),
-                        f(j) * 12 / 100,
+                        Fixed::HALF + f(j) * 12 / 100,
                         dmg / 3,
                         HazardKind::Slam,
                         Some(k),
@@ -571,12 +630,13 @@ impl Sim {
                 }
             }
             MoveKind::SweepLine(k) => {
+                let (x0, _, w, _) = self.boss_arena_rect();
                 for j in 0..8i32 {
                     self.push_hazard(
-                        f(100 + j * 180),
+                        x0 + w * (2 * j + 1) / 16,
                         py,
                         f(36),
-                        f(j) * 10 / 100,
+                        Fixed::HALF + f(j) * 10 / 100,
                         dmg / 2,
                         HazardKind::Slam,
                         Some(k),

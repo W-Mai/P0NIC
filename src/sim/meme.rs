@@ -353,11 +353,13 @@ impl Sim {
         }
     }
 
-    pub(crate) fn meme_on_wave_end(&mut self) {
+    pub(super) fn settle_recon(&mut self, half: bool) {
         if self.has_effect(ItemEffect::CyberRecon) {
-            // 2.0 synergy: zero-debt clean architecture doubles CyberRecon permanent damage!
-            let div = if self.debt.pct == 0 { 5 } else { 10 };
-            self.perm_damage = (self.perm_damage + self.player.materials / div).min(200);
+            // Only the first 100 saved materials earn permanent damage per
+            // settlement. Clean architecture doubles it, rooms pay half.
+            let rate = if self.debt.pct == 0 { 5 } else { 10 };
+            let gain = self.player.materials.min(100) / rate;
+            self.perm_damage = (self.perm_damage + if half { gain / 2 } else { gain }).min(200);
         }
     }
 
@@ -397,11 +399,7 @@ impl Sim {
         if income > 0 {
             self.gain_materials(income);
         }
-        if self.has_effect(ItemEffect::CyberRecon) {
-            let base_div = if self.debt.pct == 0 { 5 } else { 10 };
-            let div = if half { base_div * 2 } else { base_div };
-            self.perm_damage = (self.perm_damage + self.player.materials / div).min(200);
-        }
+        self.settle_recon(half);
     }
 
     pub(crate) fn meme_on_wave_start(&mut self) {

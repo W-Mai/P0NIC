@@ -217,6 +217,8 @@ pub struct Sim {
     pub offers: Vec<Offer>,
     pub pending_levelups: u32,
     pub reroll_count: u32,
+    /// Paid clearance boxes since the start of this wave or tower floor.
+    pub(crate) clearance_draws: u8,
     pub kills: u32,
     pub damage_dealt: Fixed,
     pub damage_taken: Fixed,
@@ -226,6 +228,8 @@ pub struct Sim {
     /// step at 60 Hz, so carrying the remainder keeps the spawn rate independent
     /// of the step size.
     pub(crate) spawn_frac: Fixed64,
+    /// One weighted draw, held until its spawn points have accrued.
+    pub(crate) next_spawn: Option<crate::data::EnemyId>,
     pub(crate) events: Vec<SimEvent>,
     contacts: Vec<Option<Contact>>,
     // Keep red damage audible even if the bounded event list fills, the
@@ -386,12 +390,14 @@ impl Sim {
             offers: Vec::with_capacity(4),
             pending_levelups: 0,
             reroll_count: 0,
+            clearance_draws: 0,
             kills: 0,
             damage_dealt: Fixed::ZERO,
             damage_taken: Fixed::ZERO,
             boss_uid: None,
             spawn_accum: Fixed::ZERO,
             spawn_frac: Fixed64::ZERO,
+            next_spawn: None,
             events: Vec::with_capacity(MAX_EVENTS),
             contacts: Vec::with_capacity(MAX_EVENTS),
             hp_hit_pending: false,
@@ -1306,7 +1312,7 @@ impl Sim {
 
     fn end_wave(&mut self) {
         self.finish_encounter();
-        self.meme_on_wave_end();
+        self.settle_recon(false);
         if self.wave_damage_taken == Fixed::ZERO {
             self.meta.no_dmg_waves = self.meta.no_dmg_waves.saturating_add(1);
             // Clean-wave bonus: +1 active charge and 50% blue Slack Shield refill!
@@ -1322,6 +1328,7 @@ impl Sim {
         self.black_holes = [BlackHole::default(); MAX_BLACK_HOLES];
         self.pointer_arc_n = 0;
         // Clear the field: enemies and enemy projectiles despawn, hazards drop.
+        self.next_spawn = None;
         self.enemies.clear();
         self.feats.poisoned.fill(0);
         self.reset_boss_arena();
@@ -1383,9 +1390,12 @@ impl Sim {
     }
 }
 
-/// XP required to advance from the given level.
+/// Leave the first few upgrades alone. After level 7, account for the
+/// increasingly dense waves whose uncollected materials also award XP.
 pub fn xp_for_level(level: u32) -> i32 {
-    6 + (level.saturating_sub(1) as i32) * 5
+    let level = u64::from(level.max(1));
+    let extra = level.saturating_sub(6);
+    (6 + (level - 1) * 5 + extra * extra / 2).min(i32::MAX as u64) as i32
 }
 
 /// Overflow-safe Euclidean distance across the full `3840x2560` Tower map.

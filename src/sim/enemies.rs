@@ -203,7 +203,25 @@ impl Sim {
                 // so a boss can never cast or wind up on frame 1 or during return glide.
                 self.enemies[i].attack_cd = self.enemies[i].attack_cd.max(Fixed::from_ratio(1, 4));
             } else {
-                self.spell_cd[i] = (self.spell_cd[i] - dt).max(Fixed::ZERO);
+                let before = self.spell_cd[i];
+                self.spell_cd[i] = (before - dt).max(Fixed::ZERO);
+                // One counter between spell cards. Use the saved cooldown so
+                // a pause, room transition or resumed run cannot double-fire.
+                if is_boss && self.boss_uid == Some(self.enemies[i].uid) {
+                    // Chargers finish their second dash around 3.5 s. Let
+                    // them recover before they take aim from the new centre.
+                    let intercept = match self.enemies[i].kind.def().behavior {
+                        EnemyBehavior::BossButcher => Fixed::from_int(2),
+                        _ => Fixed::from_int(3),
+                    };
+                    if before > intercept
+                        && self.spell_cd[i] <= intercept
+                        && self.enemies[i].hp > Fixed::ZERO
+                        && self.enemies[i].phase_invuln <= Fixed::ZERO
+                    {
+                        self.boss_intercept(i);
+                    }
+                }
                 self.enemies[i].attack_cd -= dt;
             }
             self.enemies[i].state_time += dt;
@@ -852,6 +870,10 @@ impl Sim {
                         .map(|e| e.uid);
                 }
                 if is_boss_entity {
+                    // A collector can take over the HP bar mid-warning.
+                    // Cancel only the defeated caster's committed strike.
+                    self.hazards
+                        .retain(|h| h.kind != HazardKind::Intercept(uid));
                     self.on_boss_killed(kind, role, x, y);
                 }
                 if !(self.has_effect(crate::data::ItemEffect::MemLeak)
@@ -988,6 +1010,24 @@ impl Sim {
         });
     }
 
+    /// A crate grants a permanent passive. Compensate for the growing number
+    /// of rolls per encounter, especially in Classic's endless reinforcements.
+    pub(super) fn crate_chance(&self, elite: bool) -> Fixed {
+        let density = if elite {
+            0 // Keep the original reward for hunting elites.
+        } else if self.tower.active {
+            i32::from(self.tower.floor.saturating_sub(1))
+        } else {
+            self.wave.saturating_sub(7).min(13) as i32
+        };
+        let denominator = 100 + density * 45;
+        let mut chance = Fixed::from_ratio(3, denominator);
+        if self.has_effect(crate::data::ItemEffect::CrateLuck) {
+            chance += Fixed::from_ratio(5, denominator);
+        }
+        chance
+    }
+
     fn drop_loot(&mut self, kind: EnemyId, x: Fixed, y: Fixed, elite: bool) {
         let def = kind.def();
         let total = def.drop as i32 * if elite { 2 } else { 1 };
@@ -999,13 +1039,7 @@ impl Sim {
         if self.rng.chance(Fixed::from_ratio(2, 25)) {
             self.spawn_pickup(super::PickupKind::Health, x, y, 5);
         }
-        let crate_chance = Fixed::from_ratio(3, 100)
-            + if self.has_effect(crate::data::ItemEffect::CrateLuck) {
-                Fixed::from_ratio(1, 20)
-            } else {
-                Fixed::ZERO
-            };
-        if def.boss || self.rng.chance(crate_chance) {
+        if def.boss || self.rng.chance(self.crate_chance(elite)) {
             self.spawn_pickup(super::PickupKind::Crate, x, y, 0);
         }
     }

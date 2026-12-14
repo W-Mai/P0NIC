@@ -496,12 +496,13 @@ impl Sim {
         None
     }
 
-    /// Coin price of the 15-coin `CatalogMicro` Clearance Blind Box (respects Capital Gamble discount).
+    /// The first box gets the shop discount. Subsequent draws add a fixed
+    /// premium so selling or recycling the result cannot finance a loop.
     pub fn clearance_box_cost(&self) -> i32 {
-        self.apply_shop_discount(15)
+        self.apply_shop_discount(15) + 15 * i32::from(self.clearance_draws)
     }
 
-    /// Buy the 15-coin Clearance Blind Box: grants a random T1/T2 `CatalogMicro`
+    /// Buy a Clearance Blind Box: grants a random T1/T2 `CatalogMicro`
     /// item for fishing 3-piece Transformation tags, Codex discovery, or Refactor fuel!
     pub fn buy_clearance_box(&mut self) -> Option<ItemId> {
         self.roll_clearance_box().map(|(rolled, _)| rolled.def)
@@ -518,6 +519,7 @@ impl Sim {
             return None;
         }
         self.spend_materials(cost);
+        self.clearance_draws = self.clearance_draws.saturating_add(1);
         let id = self.meta_pick_item_pool(ItemPool::CatalogMicro);
         let tier = if self.rng.chance(Fixed::from_ratio(1, 3)) {
             2
@@ -645,6 +647,7 @@ impl Sim {
             return false;
         }
         self.wave += 1;
+        self.clearance_draws = 0;
         self.wave_time = Fixed::ZERO;
         self.wave_len = WAVES[(self.wave - 1) as usize].duration;
         self.spawn_accum = Fixed::ZERO;

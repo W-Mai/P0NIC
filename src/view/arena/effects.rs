@@ -10,7 +10,7 @@ use mirui::text::{FlowPoint, GlyphId, PositionedGlyph};
 use mirui_sprite_stack::Camera;
 
 use crate::model::{Game, fixed};
-use crate::sim::{HazardKind, PickupKind, ProjStyle};
+use crate::sim::{Hazard, HazardKind, PickupKind, ProjStyle};
 use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models;
@@ -42,6 +42,11 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     // against the smoke and fire, with just the smaller sparks in front.
     deaths_airborne(p, cam, view, &game.fx);
     rings_airborne(p, cam, view, &game.fx);
+    // Keep the committed strike above loot and blasts, below the actors.
+    // It cannot lose its place in the 24 normal spawn / hazard slots.
+    if let Some(mark) = intercept(&game.sim) {
+        intercept_ring(p, cam, view, mark);
+    }
 }
 
 pub(super) fn paint_airborne(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
@@ -110,6 +115,9 @@ pub fn paint_readouts(
     p.sight = super::visibility::Sight::new(cam, &game.sim.tower);
     health_bars(&mut p, cam, view, &game.sim, &game.fx);
     route_bearings(&mut p, cam, view, game);
+    if let Some(mark) = intercept(&game.sim) {
+        intercept_bearing(&mut p, cam, view, &game.sim.player, mark);
+    }
     if game.damage_numbers() {
         let font = fonts.resolve(FontToken::Default.cache_key());
         numbers(&mut p, cam, view, game, &font);
@@ -2821,6 +2829,92 @@ fn synergy_airborne_fx(
     }
 }
 
+fn intercept(sim: &crate::sim::Sim) -> Option<&Hazard> {
+    sim.hazards
+        .iter()
+        .find(|h| matches!(h.kind, HazardKind::Intercept(_)))
+}
+
+/// Project the actual footprint, including the near edge when the target
+/// crosses behind the camera. The bright arc counts down to impact.
+fn intercept_ring(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, h: &Hazard) {
+    let f = Fixed::from_int;
+    let point = |step: i32| {
+        let a = f(step * 360) / 32;
+        [
+            h.x + h.radius * Fixed::sin_deg(a),
+            Fixed::ZERO,
+            h.y + h.radius * Fixed::cos_deg(a),
+        ]
+    };
+    let left = (h.delay.clamp(Fixed::ZERO, h.total.max(Fixed::ZERO))
+        / h.total.max(Fixed::from_bits(1))
+        * 32)
+        .to_int();
+    let mut previous = point(0);
+    for i in 1..=32 {
+        let next = point(i);
+        if let Some((a, b)) = super::camera::project_segment(cam, view, previous, next) {
+            let color = if i <= left {
+                Color::rgb(255, 228, 138)
+            } else {
+                Color::rgb(255, 73, 58)
+            };
+            p.line(a, b, Color::rgb(76, 19, 41), f(6));
+            p.line(a, b, color, f(3));
+        }
+        previous = next;
+    }
+}
+
+/// A forward-facing camera can put the entire warning behind the player.
+/// Anchor a danger symbol on that side of the hero, away from the controls.
+fn intercept_bearing(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    player: &crate::sim::Player,
+    h: &Hazard,
+) {
+    let f = Fixed::from_int;
+    let target = [h.x, Fixed::ZERO, h.y];
+    let area = crate::ui::safe_area::current();
+    if let Some(at) = project(cam, view, target)
+        && at.x >= view.x + f(area.left + 24)
+        && at.x < view.x + view.w - f(area.right + 24)
+        && at.y >= view.y + f(area.top + 24)
+        && at.y < view.y + view.h - f(area.bottom + 24)
+        && !p.occluded(target)
+    {
+        return;
+    }
+    let Some(hero) = project(cam, view, [player.x, f(12), player.y]) else {
+        return;
+    };
+    let Some((dx, dy)) = route_bearing(cam, h.x - player.x, h.y - player.y) else {
+        return;
+    };
+    let reach = (view.h / 6).clamp(f(36), f(78));
+    let x0 = view.x + f(area.left + 16);
+    let y0 = view.y + f(area.top + 16);
+    let x1 = view.x + view.w - f(area.right + 16);
+    let y1 = view.y + view.h - f(area.bottom + 16);
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    let at = Point::new(
+        (hero.x + dx * reach).clamp(x0, x1),
+        (hero.y + dy * reach).clamp(y0, y1),
+    );
+    let point = |x, y| Point::new(at.x + f(x), at.y + f(y));
+    for (r, ink) in [(14, Color::rgb(65, 16, 34)), (11, Color::rgb(232, 48, 54))] {
+        p.quad([point(0, -r), point(r, 0), point(0, r), point(-r, 0)], ink);
+    }
+    let hot = Color::rgb(255, 247, 191);
+    p.line(point(0, -6), point(0, 1), hot, f(3));
+    p.disc(point(0, 5), f(2), hot);
+}
+
 /// Ground-plane hazard telegraphs (painted strictly below 3D actors).
 fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
     let mut drawn = 0;
@@ -2828,7 +2922,7 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
         if drawn >= 24 {
             break;
         }
-        if hazard.palm {
+        if hazard.palm || matches!(hazard.kind, HazardKind::Intercept(_)) {
             continue;
         }
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
@@ -2891,7 +2985,7 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
                     }
                 }
                 HazardKind::Explosion => Color::rgba(255, 160, 70, 170),
-                HazardKind::Slam => Color::rgba(200, 160, 90, 155),
+                HazardKind::Slam | HazardKind::Intercept(_) => Color::rgba(200, 160, 90, 155),
                 HazardKind::Spore => Color::rgba(150, 220, 120, 145),
                 HazardKind::BossRing => Color::rgba(220, 120, 240, 175),
                 HazardKind::Laugh => Color::rgba(255, 214, 110, 170),
@@ -2919,8 +3013,9 @@ fn hazards_airborne(
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     let mut drawn = 0;
     for hazard in &sim.hazards {
-        if drawn >= 24 {
-            break;
+        let intercept = matches!(hazard.kind, HazardKind::Intercept(_));
+        if drawn >= 24 && !intercept {
+            continue;
         }
         if hazard.sky.is_none() && !hazard.palm {
             continue;
@@ -2953,7 +3048,12 @@ fn hazards_airborne(
             if !p.occluded(pos)
                 && let Some(obj) = project(cam, view, pos)
             {
-                let size = r * Fixed::from_ratio(8, 10);
+                // A nearby payload should never obscure the entire landing zone.
+                let size = if intercept {
+                    (r / 2).min(Fixed::from_int(44))
+                } else {
+                    r * Fixed::from_ratio(8, 10)
+                };
                 let spin = fixed(hazard.x + hazard.y) + hazard.delay * 3;
                 sky_shape(p, obj, size, kind, spin, clock_ms);
             }

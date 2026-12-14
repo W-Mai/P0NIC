@@ -12,7 +12,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // Their wire tags were appended, so old checkpoints keep the same layout.
 // v5 appends achievement counters and the run's peak debt.
 // v6 appends the other faces of the Architect's rotating pedestals.
-const VERSION: u16 = 6;
+// v7 adds the Intercept tag, clearance box price and pending spawn draw.
+const VERSION: u16 = 7;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -295,6 +296,7 @@ tags!(HazardKind {
     Spore = 3,
     BossRing = 4,
     Laugh = 5,
+    Intercept(uid) = 6,
 });
 
 tags!(OfferKind {
@@ -883,6 +885,8 @@ record!(Sim {
     // v2 optional extension, decoded after the v1 record.
     daily_started_on: None,
     feats: RunFeats::default(),
+    clearance_draws: 0,
+    next_spawn: None,
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -908,6 +912,8 @@ impl Sim {
         for ped in &self.world_props.pedestals {
             ped.alternate.put(out);
         }
+        self.clearance_draws.put(out);
+        self.next_spawn.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -968,6 +974,10 @@ impl Sim {
                 }
             }
         }
+        if version >= 7 {
+            sim.clearance_draws = u8::get(&mut payload)?;
+            sim.next_spawn = Option::get(&mut payload)?;
+        }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
 
@@ -1011,6 +1021,9 @@ impl Sim {
         let (w, h) = self.world_bounds();
         self.config.danger <= 5
             && (1..=28).contains(&self.wave)
+            && self.next_spawn.is_none_or(|kind| {
+                !t.active && self.wave_def().pool.iter().any(|&(id, _)| id == kind)
+            })
             && self.player.alive
             && self.player.hp > Fixed::ZERO
             && self.player.max_hp > Fixed::ZERO
@@ -1125,6 +1138,63 @@ mod tests {
     }
 
     #[test]
+    fn pending_spawns_and_box_prices_survive_continue_without_rerolling() {
+        let mut sim = run(RunMode::Classic);
+        sim.wave = 16;
+        sim.next_spawn = Some(EnemyId::Tank);
+        let mut sim = resume(&sim);
+        for _ in 0..3 {
+            sim.update_spawner(FIXED_DT);
+            assert_eq!(sim.next_spawn, Some(EnemyId::Tank));
+        }
+        sim.spawn_accum = spawner::spawn_cost(EnemyId::Tank);
+        sim.update_spawner(FIXED_DT);
+        assert!(matches!(
+            sim.hazards[0].kind,
+            HazardKind::Spawn(EnemyId::Tank, _)
+        ));
+        sim.end_wave();
+        assert_eq!(sim.next_spawn, None);
+        sim.next_spawn = Some(EnemyId::Butcher);
+        assert!(!sim.save_checkpoint(&mut Vec::new()));
+
+        let mut tower = run(RunMode::Tower);
+        tower.player.materials = 100;
+        assert!(tower.open_tower_workbench());
+        tower.buy_clearance_box().unwrap();
+        assert!(tower.next_wave());
+        let mut tower = resume(&tower);
+        assert!(tower.open_tower_workbench());
+        assert_eq!(tower.clearance_box_cost(), 30);
+        assert!(tower.next_wave());
+        tower.enter_tower_floor(2, 0);
+        assert_eq!(tower.clearance_box_cost(), 15);
+    }
+
+    #[test]
+    fn v6_keeps_the_current_xp_bar_then_switches_to_the_new_curve() {
+        let mut sim = run(RunMode::Classic);
+        sim.player.level = 20;
+        sim.player.xp_next = 101;
+        sim.player.xp = 100;
+        let mut old = Vec::from(*MAGIC);
+        6_u16.put(&mut old);
+        sim.put(&mut old);
+        sim.daily_started_on.put(&mut old);
+        sim.route_fork.progress.put(&mut old);
+        sim.feats.put(&mut old);
+        for ped in &sim.world_props.pedestals {
+            ped.alternate.put(&mut old);
+        }
+        checksum(&old).put(&mut old);
+        let mut restored = Sim::load_checkpoint(&old).unwrap();
+        assert_eq!(bytes(&restored), bytes(&sim));
+        restored.gain_xp(1);
+        assert_eq!(restored.player.level, 21);
+        assert_eq!(restored.player.xp_next, xp_for_level(21));
+    }
+
+    #[test]
     fn continue_is_deterministic_across_combat_shop_choices_and_hidden_floors() {
         let movement = MoveInput {
             x: Fixed::HALF,
@@ -1141,10 +1211,14 @@ mod tests {
         }
         assert!(!game.enemies.is_empty() || !game.hazards.is_empty());
         let mut other = resume(&game);
+        // Replay identical steering from the control run, rather than
+        // walking into a corner and trying to save a game after defeat.
         for _ in 0..360 {
-            game.step(FIXED_DT, movement);
-            other.step(FIXED_DT, movement);
+            let input = bot_move(&game);
+            game.step(FIXED_DT, input);
+            other.step(FIXED_DT, input);
         }
+        assert_eq!(game.phase, Phase::Arena);
         assert_eq!(bytes(&game), bytes(&other));
 
         game.phase = Phase::Shop;

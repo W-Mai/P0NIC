@@ -226,8 +226,13 @@ impl Sim {
     /// in Classic mode, or the BossHall room interior in Tower mode.
     pub fn boss_arena_rect(&self) -> (Fixed, Fixed, Fixed, Fixed) {
         if self.tower.active {
-            let cur = usize::from(self.tower.current_room)
-                .min(usize::from(self.tower.room_count).saturating_sub(1));
+            // The door can lock one tick before the navigation room changes.
+            let cur = usize::from(
+                self.tower
+                    .active_combat_room
+                    .unwrap_or(self.tower.current_room),
+            )
+            .min(usize::from(self.tower.room_count).saturating_sub(1));
             let room = if self.tower.rooms[cur].active {
                 self.tower.rooms[cur]
             } else {
@@ -243,6 +248,16 @@ impl Sim {
             }
         }
         (Fixed::ZERO, Fixed::ZERO, ARENA_W, ARENA_H)
+    }
+
+    /// A warning must land on the playable side of a locked door. Use the
+    /// same inset as summons so a spawn cannot slide off its warning.
+    pub(super) fn boss_target(&self, x: Fixed, y: Fixed) -> (Fixed, Fixed) {
+        if self.tower.active {
+            self.snap_spawn_to_tower_room(x, y)
+        } else {
+            (x.clamp(Fixed::ZERO, ARENA_W), y.clamp(Fixed::ZERO, ARENA_H))
+        }
     }
 
     pub(crate) fn live_collector(&self) -> bool {
@@ -2200,6 +2215,7 @@ impl Sim {
     }
 
     fn stamp_hazard(&mut self, x: Fixed, y: Fixed, dmg: Fixed, sky: SkyKind) {
+        let (x, y) = self.boss_target(x, y);
         self.add_hazard(Hazard {
             x,
             y,

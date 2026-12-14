@@ -282,9 +282,9 @@ impl Sim {
         let kind_pct = Fixed::from_int(self.stat(kind_stat)) / 100;
         let mut dmg = base * (Fixed::ONE + dmg_pct) * (Fixed::ONE + kind_pct);
         dmg = dmg * self.meme_damage_mult();
-        // Capital Reaper transformation: +8% all damage per 50 materials held.
+        // Capital Reaper rewards a reserve, without making every late shop a DPS loss.
         if self.has_transformation(TransformTag::CapitalDebt) && self.player.materials >= 50 {
-            let stacks = (self.player.materials / 50).min(25);
+            let stacks = (self.player.materials / 50).min(5);
             dmg = dmg * (Fixed::ONE + Fixed::from_int(stacks * 8) / 100);
         }
         let mut crit_chance = BASE_CRIT + Fixed::from_int(self.stat(Stat::CritChance)) / 100;

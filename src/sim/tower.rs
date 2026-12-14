@@ -773,6 +773,8 @@ impl Sim {
     /// Initialize or advance to Tower of Crunch floor `floor` (and Victory Lap `lap`).
     pub fn enter_tower_floor(&mut self, floor: u8, lap: u8) {
         self.tower = TowerState::generate(floor, lap, self.config.seed);
+        self.clearance_draws = 0;
+        self.next_spawn = None;
         self.world_props.clear();
         self.enemies.clear();
         self.feats.poisoned.fill(0);
