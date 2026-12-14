@@ -1033,6 +1033,40 @@ fn boss_arena_ground_fx(
     // 2. Ground-plane BossNode zones, tactical pads & PayRaisePack pixel drop.
     let bob_px = Fixed::from_int((((clock_ms / 80) % 4) as i32 - 2).abs());
     let zone_spin = ((clock_ms / 24) % 360) as i32;
+    let mut footing = |x, y, radius| {
+        let pos = [fixed(x), Fixed::ONE, fixed(y)];
+        if let Some(c) = project(cam, view, pos)
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, pos, fixed(radius));
+            p.ellipse(c, r, r * pad_squash, Color::rgba(16, 18, 34, 182));
+            for (i, j) in [(-3, 0), (-1, 2), (2, -2), (3, 1)] {
+                let b = Point::new(c.x + r * i / 4, c.y + r * j / 4 * pad_squash);
+                p.ellipse(
+                    b,
+                    r / 4,
+                    r / 5 * pad_squash,
+                    Color::rgba(135, 144, 171, 175),
+                );
+            }
+        }
+    };
+    if sim.tower.active {
+        for a in &sim.world_props.props {
+            if !a.active
+                && a.kind == crate::sim::PropKind::StonePillar
+                && a.hp <= Fixed::ZERO
+                && a.room_id == sim.tower.current_room
+            {
+                footing(a.x, a.y, a.radius);
+            }
+        }
+    }
+    for n in &sim.boss_arena.nodes {
+        if !n.active && n.kind == BossNodeKind::SupportPillar {
+            footing(n.x, n.y, n.radius);
+        }
+    }
     for node in &sim.boss_arena.nodes {
         if !node.active {
             continue;
@@ -1121,9 +1155,33 @@ fn boss_arena_ground_fx(
                     c,
                     pr,
                     pr * pad_squash,
-                    Color::rgba(164, 186, 224, 155),
+                    if node.kind == BossNodeKind::SupportPillar {
+                        Color::rgba(255, 194, 50, 245)
+                    } else {
+                        Color::rgba(101, 212, 255, 220)
+                    },
                     2,
                 );
+                if node.kind == BossNodeKind::SupportPillar {
+                    // Alternating floor chevrons lead the charge into the column.
+                    for k in 0..8 {
+                        let a = Fixed::from_int(45 * k);
+                        let (dx, dy) = (Fixed::cos_deg(a), Fixed::sin_deg(a) * pad_squash);
+                        let outer = pr * 3 / 2;
+                        let b = Point::new(c.x + dx * outer, c.y + dy * outer);
+                        let z = Point::new(c.x + dx * pr, c.y + dy * pr);
+                        p.line(
+                            b,
+                            z,
+                            if k % 2 == 0 {
+                                Color::rgba(255, 206, 66, 245)
+                            } else {
+                                Color::rgba(55, 35, 39, 235)
+                            },
+                            Fixed::from_int(5),
+                        );
+                    }
+                }
             }
             BossNodeKind::CryoCooler => {
                 let pr = r * Fixed::from_ratio(12, 10);
@@ -1178,14 +1236,11 @@ fn boss_arena_ground_fx(
                 .find(|e| e.alive && e.uid == uid)
                 .map(|e| e.boss_role == BossRole::LegacyMonolith)
         }) == Some(true);
-        if l.charge_timer <= Fixed::ZERO && !is_monolith {
-            for node in &sim.boss_arena.nodes {
-                if !node.active || node.kind != BossNodeKind::StonePillar {
-                    continue;
-                }
-                let vx = node.x - l.origin_x;
-                let vy = node.y - l.origin_y;
-                let d = (vx * vx + vy * vy).sqrt();
+        if !is_monolith {
+            for (x, y, radius) in sim.laser_cover() {
+                let vx = x - l.origin_x;
+                let vy = y - l.origin_y;
+                let d = crate::sim::dist(x, y, l.origin_x, l.origin_y);
                 if d <= Fixed::from_int(16) || d > l.length {
                     continue;
                 }
@@ -1193,30 +1248,30 @@ fn boss_arena_ground_fx(
                 let uy = vy / d;
                 let px_n = -uy;
                 let py_n = ux;
-                let near_w = node.radius;
+                let near_w = radius;
                 let far_dist = (l.length - d)
                     .min(Fixed::from_int(380))
                     .max(Fixed::from_int(90));
-                let far_w = node.radius * (d + far_dist) / d.max(Fixed::ONE);
+                let far_w = radius * (d + far_dist) / d.max(Fixed::ONE);
                 let n0 = [
-                    fixed(node.x + px_n * near_w),
+                    fixed(x + px_n * near_w),
                     fixed(2.0),
-                    fixed(node.y + py_n * near_w),
+                    fixed(y + py_n * near_w),
                 ];
                 let n1 = [
-                    fixed(node.x - px_n * near_w),
+                    fixed(x - px_n * near_w),
                     fixed(2.0),
-                    fixed(node.y - py_n * near_w),
+                    fixed(y - py_n * near_w),
                 ];
                 let f1 = [
-                    fixed(node.x + ux * far_dist - px_n * far_w),
+                    fixed(x + ux * far_dist - px_n * far_w),
                     fixed(2.0),
-                    fixed(node.y + uy * far_dist - py_n * far_w),
+                    fixed(y + uy * far_dist - py_n * far_w),
                 ];
                 let f0 = [
-                    fixed(node.x + ux * far_dist + px_n * far_w),
+                    fixed(x + ux * far_dist + px_n * far_w),
                     fixed(2.0),
-                    fixed(node.y + uy * far_dist + py_n * far_w),
+                    fixed(y + uy * far_dist + py_n * far_w),
                 ];
                 if let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
                     project(cam, view, n0),
@@ -1350,7 +1405,28 @@ fn boss_arena_ground_fx(
                     Fixed::from_int(2),
                 );
             }
+            BossRole::Standard if e.merge_branch() => {
+                let rr = r * Fixed::from_ratio(6, 5);
+                p.ellipse(c, rr, rr * pad_squash, Color::rgba(255, 83, 84, 38));
+                p.soft_ring_ellipse(
+                    c,
+                    rr,
+                    rr * pad_squash,
+                    Color::rgba(255, 92, 89, 230),
+                    Fixed::from_int(3),
+                );
+            }
             BossRole::Standard => {}
+        }
+        if e.merge_frozen() {
+            let edge = r * Fixed::from_ratio(3, 2);
+            p.pixel_ring_ellipse(
+                c,
+                edge,
+                edge * pad_squash,
+                Color::rgba(196, 252, 255, 240),
+                Fixed::from_int(4),
+            );
         }
         if e.stagger_timer > Fixed::ZERO {
             let sr = r * Fixed::from_ratio(7, 5);

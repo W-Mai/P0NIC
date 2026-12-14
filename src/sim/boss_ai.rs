@@ -604,7 +604,7 @@ impl Sim {
             return raw_dmg;
         }
         // 1. Phase transition brief invuln shield (0.75s).
-        if self.enemies[idx].phase_invuln > Fixed::ZERO {
+        if self.enemies[idx].phase_invuln > Fixed::ZERO || self.enemies[idx].merge_frozen() {
             return Fixed::ZERO;
         }
         let max_hp = self.enemies[idx].max_hp.max(Fixed::ONE);
@@ -649,18 +649,10 @@ impl Sim {
             }
         }
 
-        // 4. MergeHell P2 twin sync-kill guard: while the other twin is still > 1 HP,
-        // dropping a twin to 0 clamps it to 1 HP and starts the 5s git rebase countdown!
-        if self.enemies[idx].kind == EnemyId::MergeHell && self.enemies[idx].phase == 1 {
-            let other_alive_above_one = self.enemies.iter().enumerate().any(|(j, e)| {
-                j != idx && e.alive && e.kind == EnemyId::MergeHell && e.hp > Fixed::ONE
-            });
-            if other_alive_above_one && self.enemies[idx].hp - eff <= Fixed::ONE {
-                eff = (self.enemies[idx].hp - Fixed::ONE).max(Fixed::ZERO);
-                if self.boss_arena.merge_rebase_timer <= Fixed::ZERO {
-                    self.boss_arena.merge_rebase_timer = Fixed::from_int(5);
-                }
-            }
+        // Both branches stop at the P2 boundary, including on an overkill hit.
+        let e = &self.enemies[idx];
+        if e.merge_branch() && self.boss_arena.merge_split_done {
+            eff = eff.min((e.hp - e.merge_floor()).max(Fixed::ZERO));
         }
 
         // 5. Phase Gate (66% -> phase 1, 33% -> phase 2): a single burst NEVER skips a phase!
@@ -671,6 +663,7 @@ impl Sim {
             _ => None,
         };
         if let Some(gate) = gate_hp
+            && !(self.enemies[idx].merge_branch() && self.boss_arena.merge_split_done)
             && self.enemies[idx].hp > gate
             && self.enemies[idx].hp - eff <= gate
         {
@@ -765,10 +758,61 @@ impl Sim {
         self.boss_arena.pending_clear_bullets = false;
     }
 
-    fn spawn_boss_node(&mut self, node: BossNode) {
-        if let Some(slot) = self.boss_arena.nodes.iter_mut().find(|n| !n.active) {
-            *slot = node;
+    fn spawn_boss_node(&mut self, mut node: BossNode) {
+        let Some(slot) = self.boss_arena.nodes.iter_mut().find(|n| !n.active) else {
+            return;
+        };
+        if self.tower.active
+            && matches!(
+                node.kind,
+                BossNodeKind::StonePillar | BossNodeKind::SupportPillar
+            )
+        {
+            // Transfer the existing column to the encounter at its actual centre.
+            // Never leave a second, destructible collider under a solid support.
+            let room = self
+                .tower
+                .active_combat_room
+                .unwrap_or(self.tower.current_room);
+            if let Some(prop) = self.world_props.props.iter_mut().find(|p| {
+                p.room_id == room
+                    && (p.active || p.hp <= Fixed::ZERO)
+                    && p.kind == super::PropKind::StonePillar
+                    && dist(p.x, p.y, node.x, node.y) < p.radius + node.radius
+            }) {
+                if prop.active {
+                    prop.active = false;
+                    node.x = prop.x;
+                    node.y = prop.y;
+                } else {
+                    // Leave the broken footing readable. The four hall sockets
+                    // have an empty reserve bay on the inside of each column.
+                    let (cx, _) = self.tower.rooms[room as usize].center_world();
+                    node.x = prop.x + Fixed::from_int(if prop.x < cx { 96 } else { -96 });
+                    node.y = prop.y;
+                }
+            }
         }
+        *slot = node;
+    }
+
+    /// The telegraph and the damage ray must agree on all cover in the room.
+    pub fn laser_cover(&self) -> impl Iterator<Item = (Fixed, Fixed, Fixed)> + '_ {
+        let room = self
+            .tower
+            .active_combat_room
+            .unwrap_or(self.tower.current_room);
+        let props = self.world_props.props.iter().filter(move |p| {
+            p.active
+                && p.kind == super::PropKind::StonePillar
+                && (!self.tower.active || p.room_id == room)
+        });
+        self.boss_arena
+            .nodes
+            .iter()
+            .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+            .map(|n| (n.x, n.y, n.radius))
+            .chain(props.map(|p| (p.x, p.y, p.radius)))
     }
 
     /// Called when a boss enters Phase 1 (`66%`) or Phase 2 (`33%`) to set up
@@ -865,8 +909,10 @@ impl Sim {
             }
             (EnemyId::MergeHell, 1) if !self.boss_arena.merge_split_done => {
                 // Split into HEAD (red) + incoming (blue) twin!
-                self.boss_arena.merge_split_done = true;
-                self.spawn_merge_incoming_twin(bx, by);
+                if self.enemies.len() < MAX_ENEMIES {
+                    self.boss_arena.merge_split_done = true;
+                    self.spawn_merge_incoming_twin(bx, by);
+                }
             }
             (EnemyId::Golem, 1) => {
                 // Ensure 3 Stone Pillars exist and charge the 360° Core Meltdown laser!
@@ -1339,18 +1385,15 @@ impl Sim {
     ) -> Fixed {
         let (dx, dy) = (Fixed::cos_rad(angle), Fixed::sin_rad(angle));
         let mut best = max_len;
-        for node in &self.boss_arena.nodes {
-            if !node.active || node.kind != BossNodeKind::StonePillar {
-                continue;
-            }
-            let rx = node.x - ox;
-            let ry = node.y - oy;
+        for (x, y, radius) in self.laser_cover() {
+            let rx = x - ox;
+            let ry = y - oy;
             let proj = rx * dx + ry * dy;
             if proj <= Fixed::ZERO || proj >= best {
                 continue;
             }
             let perp = (rx * dy - ry * dx).abs();
-            if perp <= node.radius + Fixed::from_int(6) {
+            if perp <= radius + Fixed::from_int(6) {
                 best = proj.max(Fixed::from_int(24));
             }
         }
@@ -1455,7 +1498,8 @@ impl Sim {
         let role = self.enemies[bi].boss_role;
         let phase = self.enemies[bi].phase;
         let (bx, by) = (self.enemies[bi].x, self.enemies[bi].y);
-        let staggered = self.enemies[bi].stagger_timer > Fixed::ZERO;
+        let staggered =
+            self.enemies[bi].stagger_timer > Fixed::ZERO || self.enemies[bi].merge_frozen();
 
         self.boss_arena.gimmick_timer -= dt;
         if !staggered && self.boss_arena.gimmick_timer <= Fixed::ZERO {
@@ -2045,46 +2089,6 @@ impl Sim {
                 self.boss_arena.board.fire_flash = Fixed::from_ratio(3, 10);
             }
         }
-
-        // 9. MergeHell P2 5-second `git rebase` sync-kill resolution!
-        if self.boss_arena.merge_rebase_timer > Fixed::ZERO {
-            let mut down_idx = None;
-            let mut other_alive = false;
-            for (j, e) in self.enemies.iter().enumerate() {
-                if !e.alive || e.kind != EnemyId::MergeHell {
-                    continue;
-                }
-                if e.hp <= Fixed::ONE {
-                    down_idx = Some(j);
-                } else {
-                    other_alive = true;
-                }
-            }
-            if !other_alive {
-                // Both twins dropped within 5s -> Merge Resolved!
-                self.boss_arena.merge_rebase_timer = Fixed::ZERO;
-                for j in 0..self.enemies.len() {
-                    if self.enemies[j].alive && self.enemies[j].boss_role == BossRole::MergeIncoming
-                    {
-                        self.enemies[j].hp = Fixed::ZERO;
-                    }
-                }
-                if let Some(primary) = self.enemies.iter().position(|e| {
-                    e.alive && e.kind == EnemyId::MergeHell && e.boss_role == BossRole::Standard
-                }) {
-                    self.enemies[primary].phase = 2;
-                    self.trigger_boss_stagger(primary, BOSS_STAGGER_DURATION);
-                }
-            } else {
-                self.boss_arena.merge_rebase_timer -= dt;
-                if self.boss_arena.merge_rebase_timer <= Fixed::ZERO
-                    && let Some(di) = down_idx
-                {
-                    // Failed to sync-kill in 5s: fallen branch rebases back to 40% HP!
-                    self.enemies[di].hp = self.enemies[di].max_hp * Fixed::from_ratio(2, 5);
-                }
-            }
-        }
     }
 
     /// Called when a boss dies in `reap_enemies`: clears arena gimmicks, and if
@@ -2103,10 +2107,15 @@ impl Sim {
         }
         // Killing a second boss must not remove a surviving collector's
         // bill drone or its lock while the collector is still attacking.
-        if !self.live_collector() {
+        if !self.live_collector() && self.merge_pair().is_none() {
             self.reset_boss_arena();
         }
         if role == BossRole::DebtCollector {
+            for n in &mut self.boss_arena.nodes {
+                if n.kind == BossNodeKind::BillDrone {
+                    n.active = false;
+                }
+            }
             self.hazards.retain(|h| h.sky != Some(SkyKind::AuditStamp));
             self.break_chain();
             self.reduce_tech_debt(100);

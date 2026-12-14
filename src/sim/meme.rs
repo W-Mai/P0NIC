@@ -102,7 +102,7 @@ impl Sim {
         let mut best = None;
         let mut best_hp = Fixed::ZERO;
         for (i, e) in self.enemies.iter().enumerate() {
-            if !e.alive || e.state == super::AiState::Burrowed {
+            if !e.targetable() {
                 continue;
             }
             if dist(px, py, e.x, e.y) > range + e.radius {

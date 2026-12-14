@@ -876,7 +876,8 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface, text: ${
                         let width = boss_strip_width(&game);
-                        if game.hud().boss_is_collector && width < 212 {
+                        if game.hud().branch_hp.is_some() && width <154 { active_card_name(&game) }
+                        else if game.hud().boss_is_collector && width < 212 {
                             if game.hud().lock_pct > 0 && width < 154 { HIT_DRONE }
                             else { Phrase::new("Audit", "审计官") }
                         } else { boss_title(&game) }
@@ -898,11 +899,11 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     visible: ${ boss_strip_width(&game) >= 112 || !game.hud().boss_is_collector },
                     style: CAPTION, shrink: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{}/{}", active_segment(&game)+1, boss_segments(&game)) }, capacity: 8
+                    text: ${ format_args!("{}", phase_badge(&game)) }, capacity: 8
                 )
             }
             Row (width: Dimension::FULL, gap: 2) {
-                walk ${ 0..boss_segments(&game) } with slot by slot {
+                walk ${ 0..meter_segments(&game) } with slot by slot {
                     boss_segment (game.clone(),slot)
                 }
             }
@@ -1016,12 +1017,12 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             style: CAPTION,
                             shrink: 0,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ format_args!("{}/{}", active_segment(&game) + 1, boss_segments(&game)) },
+                            text: ${ format_args!("{}", phase_badge(&game)) },
                             capacity: 8
                         )
                     }
                     Row (width: Dimension::FULL, gap: 2, align: AlignItems::Center) {
-                        walk ${ 0..boss_segments(&game) } with slot by slot {
+                        walk ${ 0..meter_segments(&game) } with slot by slot {
                             boss_segment (game.clone(), slot)
                         }
                     }
@@ -1242,7 +1243,7 @@ fn boss_segment(game: model!(Game), slot: usize) -> Entity {
             grow: 1,
             width: Dimension::Auto,
             track_color: theme::TRACK,
-            fill_color: theme::METER_BOSS,
+            fill_color: ${ if slot==1 && game.hud().branch_hp.is_some(){theme::METER_SHIELD}else{theme::METER_BOSS} },
             value: ${ segment_fill(&game, slot) }
         )
     }
@@ -1301,6 +1302,31 @@ fn boss_segments(game: &crate::model::GameHandle) -> usize {
     boss_kind(game).map_or(1, |kind| boss_cards(kind).1.max(1))
 }
 
+struct PhaseBadge(usize, usize, i32);
+impl core::fmt::Display for PhaseBadge {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        if self.2 > 0 {
+            write!(f, "{}s", self.2)
+        } else {
+            write!(f, "{}/{}", self.0, self.1)
+        }
+    }
+}
+fn phase_badge(game: &crate::model::GameHandle) -> PhaseBadge {
+    PhaseBadge(
+        active_segment(game) + 1,
+        boss_segments(game),
+        game.hud().rebase_secs,
+    )
+}
+fn meter_segments(game: &crate::model::GameHandle) -> usize {
+    if game.hud().branch_hp.is_some() {
+        2
+    } else {
+        boss_segments(game)
+    }
+}
+
 /// The health band segment `slot` covers, as percentages: `(top, bottom)`.
 fn segment_band(kind: Option<EnemyId>, slot: usize) -> (u8, u8) {
     let Some(kind) = kind else {
@@ -1323,6 +1349,9 @@ fn segment_band(kind: Option<EnemyId>, slot: usize) -> (u8, u8) {
 /// `0..33%`, rightmost slot = opening-phase band `66..100%`) so the bar drains
 /// smoothly right-to-left without leaving a dark gap in the middle.
 fn segment_fill(game: &crate::model::GameHandle, slot: usize) -> f32 {
+    if let Some(hp) = game.hud().branch_hp {
+        return ratio(hp.get(slot).copied().unwrap_or_default(), 100);
+    }
     let count = boss_segments(game);
     let card_slot = count.saturating_sub(1).saturating_sub(slot);
     let (top, bottom) = segment_band(boss_kind(game), card_slot);
@@ -1357,6 +1386,15 @@ const HIT_DRONE: Phrase = Phrase::new("Hit drone", "击破无人机");
 /// cards.
 fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
     let hud = game.hud();
+    if let Some(hp) = hud.branch_hp {
+        return if hp[0] == 0 {
+            Phrase::new("Hit blue", "打蓝色")
+        } else if hp[1] == 0 {
+            Phrase::new("Hit red", "打红色")
+        } else {
+            Phrase::new("Sync 5s", "五秒同步")
+        };
+    }
     if hud.boss_is_collector {
         return if hud.lock_pct > 0 {
             HIT_DRONE

@@ -3,7 +3,6 @@
 use mirui::types::Fixed;
 
 use super::active::AimMode;
-use super::enemies::AiState;
 use super::projectiles::{ProjStyle, Projectile};
 use super::stats::{BASE_CRIT, armor_multiplier};
 use super::synergy::{AstFlags, SignalKind};
@@ -208,7 +207,7 @@ impl Sim {
         let focus = deg_to_rad(Fixed::from_int(18));
         let reach = deg_to_rad(Fixed::from_int(35));
         for (i, e) in self.enemies.iter().enumerate() {
-            if !e.alive || e.state == AiState::Burrowed {
+            if !e.targetable() {
                 continue;
             }
             let d = dist(px, py, e.x, e.y);
@@ -240,7 +239,7 @@ impl Sim {
         let mut best = None;
         let mut best_d = Fixed::MAX;
         for (i, e) in self.enemies.iter().enumerate() {
-            if !e.alive || e.state == AiState::Burrowed {
+            if !e.targetable() {
                 continue;
             }
             let d = dist(px, py, e.x, e.y);
@@ -358,7 +357,7 @@ impl Sim {
         );
         self.damage_tower_wall(sweep_x, sweep_y, range * Fixed::HALF, base, breach);
         for i in 0..self.enemies.len() {
-            if !self.enemies[i].alive || self.enemies[i].state == AiState::Burrowed {
+            if !self.enemies[i].targetable() {
                 continue;
             }
             let (ex, ey, er) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
@@ -717,7 +716,7 @@ impl Sim {
             let mut best = usize::MAX;
             let mut best_d = Fixed::from_int(140);
             for (j, e) in self.enemies.iter().enumerate() {
-                if j == idx || !e.alive {
+                if j == idx || !e.targetable() {
                     continue;
                 }
                 let d = dist(x, y, e.x, e.y);
@@ -765,7 +764,7 @@ impl Sim {
             let mut best = usize::MAX;
             let mut best_d = Fixed::from_int(160);
             for (j, e) in self.enemies.iter().enumerate() {
-                if !e.alive {
+                if !e.targetable() {
                     continue;
                 }
                 if e.hp <= Fixed::ZERO || hit[..n].contains(&e.uid) {

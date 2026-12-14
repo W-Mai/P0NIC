@@ -400,6 +400,8 @@ pub struct HudView {
     pub time_left_tenths: i32,
     pub phase: Phase,
     pub boss_hp_pct: i32,
+    pub branch_hp: Option<[i32; 2]>,
+    pub rebase_secs: i32,
     pub boss_name: Option<EnemyId>,
     /// Authoritative 1-based boss phase (`1..=3`) when a boss is alive, `0` otherwise.
     pub boss_phase: u8,
@@ -466,6 +468,8 @@ impl Default for HudView {
             time_left_tenths: 0,
             phase: Phase::Arena,
             boss_hp_pct: 0,
+            branch_hp: None,
+            rebase_secs: 0,
             boss_name: None,
             boss_phase: 0,
             boss_posture_pct: 0,
@@ -4779,6 +4783,11 @@ impl Game {
             wave: self.sim.wave,
             time_left_tenths: (self.sim.wave_time_left() * 10).round().to_int(),
             phase: self.sim.phase,
+            branch_hp: self
+                .sim
+                .merge_pair()
+                .map(|pair| pair.map(|i| self.sim.enemies[i].branch_percent())),
+            rebase_secs: self.sim.boss_arena.merge_rebase_timer.ceil().to_int(),
             boss_hp_pct: boss
                 .map(|b| {
                     (b.hp / b.max_hp.max(Fixed::from_ratio(1, 256)) * 100)

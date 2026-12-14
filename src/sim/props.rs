@@ -4,7 +4,6 @@
 
 use mirui::types::Fixed;
 
-use super::enemies::AiState;
 use super::events::ElementReactionKind;
 use super::projectiles::{ProjStyle, Projectile};
 use super::shop::{OfferKind, debt_cost_for_tier, offer_effective_tier};
@@ -495,7 +494,7 @@ impl Sim {
                 let p = self.world_props.patches[pi];
                 let reach = p.radius + Fixed::from_int(40);
                 for ei in 0..self.enemies.len() {
-                    if !self.enemies[ei].alive || self.enemies[ei].state == AiState::Burrowed {
+                    if !self.enemies[ei].targetable() {
                         continue;
                     }
                     if dist(p.x, p.y, self.enemies[ei].x, self.enemies[ei].y)
@@ -974,6 +973,33 @@ impl Sim {
                 }
             }
         }
+        // Props promoted into boss cover keep a single, solid footprint.
+        if self.boss_uid.is_some() {
+            for i in 0..self.boss_arena.nodes.len() {
+                let n = self.boss_arena.nodes[i];
+                if !n.active
+                    || !matches!(
+                        n.kind,
+                        super::BossNodeKind::SupportPillar | super::BossNodeKind::StonePillar
+                    )
+                {
+                    continue;
+                }
+                let (x, y) = (self.player.x, self.player.y);
+                let d = dist(x, y, n.x, n.y);
+                let edge = pr + n.radius;
+                if d < edge {
+                    let (dx, dy) = if d > Fixed::ZERO {
+                        ((x - n.x) / d, (y - n.y) / d)
+                    } else {
+                        (Fixed::ONE, Fixed::ZERO)
+                    };
+                    self.player.x = n.x + dx * edge;
+                    self.player.y = n.y + dy * edge;
+                    self.clamp_player_to_tower(x, y);
+                }
+            }
+        }
         for &(ex, ey, room_id) in &to_explode[..exp_n] {
             self.on_prop_destroyed(PropKind::ExplosiveBattery, ex, ey, room_id);
         }
@@ -1017,7 +1043,7 @@ impl Sim {
             if self.world_props.patches[pi].tick_cd <= Fixed::ZERO {
                 self.world_props.patches[pi].tick_cd = Fixed::from_ratio(2, 5);
                 for ei in 0..self.enemies.len() {
-                    if !self.enemies[ei].alive || self.enemies[ei].state == AiState::Burrowed {
+                    if !self.enemies[ei].targetable() {
                         continue;
                     }
                     if dist(patch.x, patch.y, self.enemies[ei].x, self.enemies[ei].y)

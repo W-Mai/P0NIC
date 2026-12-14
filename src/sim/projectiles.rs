@@ -2,7 +2,6 @@
 
 use mirui::types::Fixed;
 
-use super::enemies::AiState;
 use super::props::{ElementStimulus, SurfaceKind};
 use super::synergy::{AstFlags, SignalKind};
 use super::tower::TowerState;
@@ -297,7 +296,7 @@ impl Sim {
                 }
                 if !removed {
                     for j in 0..self.enemies.len() {
-                        if !self.enemies[j].alive || self.enemies[j].state == AiState::Burrowed {
+                        if !self.enemies[j].targetable() {
                             continue;
                         }
                         let uid = self.enemies[j].uid;

@@ -7,7 +7,6 @@
 
 use mirui::types::Fixed;
 
-use super::enemies::AiState;
 use super::pickups::{Pickup, PickupKind};
 use super::projectiles::{ProjStyle, Projectile};
 use super::synergy::AstFlags;
@@ -830,7 +829,7 @@ impl Sim {
             } else {
                 let (dx, dy) = (self.active.decoy.x, self.active.decoy.y);
                 for e in &mut self.enemies {
-                    if !e.alive || e.state == AiState::Burrowed {
+                    if !e.targetable() {
                         continue;
                     }
                     let d = dist(dx, dy, e.x, e.y);

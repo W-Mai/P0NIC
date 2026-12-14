@@ -30,6 +30,7 @@ pub mod weapons;
 
 pub mod danmaku;
 mod meme;
+mod merge;
 pub mod meta;
 
 #[cfg(test)]
@@ -561,6 +562,9 @@ impl Sim {
         self.update_pickups(dt);
         if !self.tower.active {
             self.update_spawner(enemy_dt);
+        }
+        if self.boss_arena.merge_split_done && !self.cinematic {
+            self.sync_branches(dt);
         }
         self.reap_enemies();
         self.update_route_fork(dt);

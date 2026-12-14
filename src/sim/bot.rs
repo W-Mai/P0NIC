@@ -3,7 +3,6 @@
 use mirui::types::{Fixed, Fixed64};
 
 use super::boss_ai::BossNodeKind;
-use super::enemies::AiState;
 use super::upgrades::UpgradeKind;
 use super::{ARENA_H, ARENA_W, MoveInput, OfferKind, Phase, Sim, dist};
 use crate::data::{ItemId, Stat};
@@ -22,7 +21,7 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
     let mut ay = Fixed64::ZERO;
     let mut nearest = Fixed::MAX;
     for e in &sim.enemies {
-        if !e.alive || e.state == AiState::Burrowed {
+        if !e.targetable() {
             continue;
         }
         let dx = px - e.x;

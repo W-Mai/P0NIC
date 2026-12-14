@@ -192,7 +192,9 @@ impl Sim {
             let is_boss =
                 self.enemies[i].kind.def().boss || self.enemies[i].boss_role != BossRole::Standard;
             // Frozen completely during BSOD Stagger!
-            if is_boss && self.enemies[i].stagger_timer > Fixed::ZERO {
+            if is_boss
+                && (self.enemies[i].stagger_timer > Fixed::ZERO || self.enemies[i].merge_frozen())
+            {
                 self.enemies[i].vx = Fixed::ZERO;
                 self.enemies[i].vy = Fixed::ZERO;
                 self.enemies[i].hit_flash = (self.enemies[i].hit_flash - dt).max(Fixed::ZERO);
@@ -244,6 +246,9 @@ impl Sim {
                 }
                 self.enemies[i].hp -= tick;
                 self.enemies[i].burn -= dt;
+                if self.enemies[i].merge_frozen() && self.boss_arena.merge_split_done {
+                    continue;
+                }
             }
             if self.enemies[i].chill > Fixed::ZERO {
                 self.enemies[i].chill -= dt;
@@ -410,6 +415,7 @@ impl Sim {
                             let uid = self.enemies[i].uid;
                             for j in 0..self.enemies.len() {
                                 if self.enemies[j].alive
+                                    && !self.enemies[j].merge_frozen()
                                     && self.enemies[j].uid != uid
                                     && dist(ex, ey, self.enemies[j].x, self.enemies[j].y)
                                         < Fixed::from_int(150)
@@ -818,6 +824,9 @@ impl Sim {
         } else {
             2
         };
+        if self.enemies[i].merge_branch() && self.boss_arena.merge_split_done {
+            return;
+        }
         if p > self.enemies[i].phase {
             self.enemies[i].phase = p;
             // Phase switch: fade out the old barrage so the new card reads clean.
@@ -842,6 +851,10 @@ impl Sim {
                     self.enemies[i].radius,
                     self.enemies[i].boss_role,
                 );
+                if role == BossRole::MergeIncoming {
+                    self.remove_enemy_slot(i);
+                    continue;
+                }
                 let def = kind.def();
                 let is_boss_entity =
                     (def.boss || role != BossRole::Standard) && role != BossRole::Phantom;
@@ -946,16 +959,20 @@ impl Sim {
                         self.spawn_splitter_child(sx, sy);
                     }
                 }
-                let last = self.enemies.len() - 1;
-                self.spell_cd[i] = self.spell_cd[last];
-                self.spell_cd[last] = Fixed::ZERO;
-                self.feats.set_poisoned(i, self.feats.poisoned(last));
-                self.feats.set_poisoned(last, false);
-                self.enemies.swap_remove(i);
+                self.remove_enemy_slot(i);
             } else {
                 i += 1;
             }
         }
+    }
+
+    fn remove_enemy_slot(&mut self, i: usize) {
+        let last = self.enemies.len() - 1;
+        self.spell_cd[i] = self.spell_cd[last];
+        self.spell_cd[last] = Fixed::ZERO;
+        self.feats.set_poisoned(i, self.feats.poisoned(last));
+        self.feats.set_poisoned(last, false);
+        self.enemies.swap_remove(i);
     }
 
     fn spawn_splitter_child(&mut self, x: Fixed, y: Fixed) {
