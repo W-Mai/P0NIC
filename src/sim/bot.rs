@@ -262,13 +262,21 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
 // next quarter second using current headings, including the bot's own.
 fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
     let hero = &sim.player;
-    if hero.invuln > Fixed::ZERO || sim.projectiles.is_empty() {
+    let tight = sim.tower.active_combat_room.is_some();
+    let check_shots = hero.invuln <= Fixed::ZERO && !sim.projectiles.is_empty();
+    if !tight && !check_shots {
         return wanted;
     }
     let speed = (super::BASE_SPEED * (Fixed::ONE + Fixed::from_int(sim.stat(Stat::Speed)) / 100))
         .max(Fixed::from_int(20));
     let clear = |m: MoveInput| {
         let (vx, vy) = (m.x * speed, m.y * speed);
+        if tight && !walkable_turn(sim, vx, vy) {
+            return false;
+        }
+        if !check_shots {
+            return true;
+        }
         for shot in &sim.projectiles {
             if shot.from_player || shot.delay > Fixed::ZERO || shot.life <= Fixed::ZERO {
                 continue;
@@ -313,7 +321,58 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
             return turn;
         }
     }
+    if tight {
+        for (x, y) in [
+            ((-x - y) * k, (x - y) * k),
+            ((y - x) * k, (-y - x) * k),
+            (-x, -y),
+        ] {
+            let turn = MoveInput { x, y };
+            if clear(turn) {
+                return turn;
+            }
+        }
+    }
     wanted
+}
+
+// A sidestep into a desk or a closed door turns into standing still.
+// Check the landing and midpoint, but allow a player already pressed
+// against an obstacle to move away from it.
+fn walkable_turn(sim: &Sim, vx: Fixed, vy: Fixed) -> bool {
+    let p = &sim.player;
+    for step in [8, 4] {
+        let (x, y) = (p.x + vx / step, p.y + vy / step);
+        let (col, row) = super::TowerState::world_to_tile(x, y);
+        if !sim.tower.tile(col, row).walkable() {
+            return false;
+        }
+        let blocked = |cx: Fixed, cy: Fixed, r: Fixed| {
+            let edge = p.radius + r;
+            if (x - cx).abs() > edge || (y - cy).abs() > edge {
+                return false;
+            }
+            let d = dist(x, y, cx, cy);
+            d < edge && d < dist(p.x, p.y, cx, cy)
+        };
+        if sim
+            .world_props
+            .props
+            .iter()
+            .any(|v| v.blocks_actor() && blocked(v.x, v.y, v.radius))
+            || sim.boss_arena.nodes.iter().any(|n| {
+                n.active
+                    && matches!(
+                        n.kind,
+                        BossNodeKind::StonePillar | BossNodeKind::SupportPillar
+                    )
+                    && blocked(n.x, n.y, n.radius)
+            })
+        {
+            return false;
+        }
+    }
+    true
 }
 
 fn upgrade_score(kind: UpgradeKind, tier: u8) -> i32 {
