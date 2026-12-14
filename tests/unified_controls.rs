@@ -213,6 +213,65 @@ fn compact_shop_keeps_debt_labels_in_four_distinct_cards() {
 }
 
 #[test]
+fn shop_applies_a_whole_frame_of_shifts_and_buys_in_order() {
+    use PhysicalKey::*;
+    use p0nic::data::MiddlewareId::*;
+    use p0nic::ui::circuit::RING_FOCUS_BASE;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(710, 363);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.phase = Phase::Shop;
+        g.sim.player.materials = 120;
+        g.sim.offers.clear();
+        for id in [RecurseProxy, MemoryLeak, PointerBus, HotReloadBeam] {
+            assert!(g.sim.grant_middleware(id, 1));
+            g.sim.offers.push(Offer {
+                kind: OfferKind::Middleware(id, 1),
+                price: 30,
+                locked: false,
+                sold: false,
+            });
+        }
+        assert!(g.sim.grant_middleware(EventLoop, 1));
+        assert_eq!(g.sim.ring_used(), 6);
+    });
+    mock::advance_ms(33);
+    app.tick();
+    let first = game.ring_slots()[0].kind;
+    // Backlogged input must not wait for a render or a modal transition.
+    let keys = [KeyQ, KeyQ, KeyQ, KeyE, Digit1, Digit2, Digit3, Digit4];
+    game.switch_shop_tab(1);
+    game.tap_ring_slot(0);
+    app.add_resource(SimulatedInput::new(
+        keys.into_iter()
+            .flat_map(|key| {
+                [
+                    SimCommand::at(0, key_event(key, true)),
+                    SimCommand::at(0, key_event(key, false)),
+                ]
+            })
+            .collect(),
+    ));
+    mock::advance_ms(33);
+    app.tick();
+    assert!(game.plan().is_none());
+    assert_eq!(game.hud().materials, 0);
+    assert!(game.offers().iter().all(|o| o.sold));
+    assert_eq!(game.ring_slots()[4].kind, first);
+    assert_eq!(game.selected_ring_slot(), Some(4));
+    assert_eq!(game.focus_index(), RING_FOCUS_BASE + 4);
+    press(&mut app, KeyE);
+    assert_eq!(game.ring_slots()[5].kind, first);
+}
+
+#[test]
 fn shop_supports_r_reroll_and_directional_focus() {
     let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
     let _clock = mock::install();

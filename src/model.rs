@@ -12,6 +12,7 @@ use mirui::input::event::input::PhysicalKey;
 use mirui::prelude::*;
 use mirui::types::Fixed64;
 use mirui_sprite_stack::StackStage;
+pub(crate) use planner::Trade;
 pub use planner::{Plan, Undo};
 pub use practice::{Exercise, RetryResult, Shift};
 use std::rc::Rc;
@@ -2339,7 +2340,7 @@ impl Game {
     #[model(local)]
     fn dispatch_shop_action(&mut self, action: UiAction) -> bool {
         if action == UiAction::CycleTarget && self.route_picker.is_none() {
-            self.plan_open(None);
+            self.preview_focused();
             return true;
         }
         use crate::ui::circuit::RING_FOCUS_BASE;
@@ -2632,10 +2633,8 @@ impl Game {
             }
             UiAction::TabPrev => {
                 if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                    crate::ui::shop::clear_shop_hover();
                     self.move_ring_slot(-1);
-                    if let Some(s) = self.selected_ring_slot {
-                        self.focus_index = RING_FOCUS_BASE + s;
-                    }
                 } else if tab == 1
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
                         .contains(&self.focus_index)
@@ -2648,10 +2647,8 @@ impl Game {
             }
             UiAction::TabNext => {
                 if tab == 1 && (RING_FOCUS_BASE..RING_FOCUS_BASE + 6).contains(&self.focus_index) {
+                    crate::ui::shop::clear_shop_hover();
                     self.move_ring_slot(1);
-                    if let Some(s) = self.selected_ring_slot {
-                        self.focus_index = RING_FOCUS_BASE + s;
-                    }
                 } else if tab == 1
                     && (SHOP_FOCUS_ITEM_BASE..SHOP_FOCUS_ITEM_BASE + per_page as u8)
                         .contains(&self.focus_index)
@@ -3050,39 +3047,58 @@ impl Game {
 
     pub fn buy(&mut self, offer: usize) {
         if self.sim.buy(offer) {
-            self.selected_ring_slot = None;
-            self.ring_swap_armed = false;
-            self.selected_item_index = None;
-            self.refresh();
+            self.finish_purchase();
         }
     }
 
     pub fn buy_with_debt(&mut self, offer: usize) {
         if self.sim.buy_with_debt(offer) {
-            self.selected_ring_slot = None;
-            self.ring_swap_armed = false;
-            self.selected_item_index = None;
             self.cues.push(crate::audio::SHOP_BUY);
-            self.refresh();
+            self.finish_purchase();
         }
     }
 
-    /// Unified Buy / Force Ship used by mouse, keyboard and gamepad: pays with
-    /// materials when affordable, or falls back to Tech Debt Force Ship while
-    /// below 100% debt.
+    fn finish_purchase(&mut self) {
+        self.ring_swap_armed = false;
+        self.ring_drag = None;
+        // A number-key purchase is also possible while arranging the ring.
+        // Keep Q/E attached to the focused socket on that tab.
+        if crate::ui::shop::shop_tab() == 0 {
+            self.selected_ring_slot = None;
+            self.selected_item_index = None;
+        }
+        self.refresh();
+    }
+
+    /// Buy immediately. Only a full ring with no matching merge needs a
+    /// destination. The labelled shop action can also authorize Force Ship.
     pub fn smart_buy(&mut self, offer: usize) {
-        let Some(o) = self.offers.get(offer).copied() else {
-            return;
-        };
-        if o.sold {
+        self.purchase_offer(offer, true);
+    }
+
+    fn purchase_offer(&mut self, offer: usize, allow_debt: bool) {
+        if self.plan.is_some()
+            || self.route_picker.is_some()
+            || self.paused
+            || self.practice.is_some()
+            || self.screen != Screen::Arena
+            || self.sim.phase != Phase::Shop
+        {
             return;
         }
-        if matches!(o.kind, OfferKind::Weapon(..) | OfferKind::Middleware(..)) {
-            self.plan_open(Some(offer));
+        let Some(&o) = self.sim.offers.get(offer).filter(|o| !o.sold) else {
+            return;
+        };
+        if self.sim.needs_trade_in(o.kind) {
+            self.choose_trade_in(offer);
         } else if self.sim.player.materials >= o.price {
             self.buy(offer);
-        } else if self.sim.debt.pct < 100 {
+        } else if allow_debt && self.sim.debt.pct < 100 {
             self.buy_with_debt(offer);
+        } else if crate::ui::shop::shop_tab() == 0 {
+            // A fast sequence of number keys must never borrow silently.
+            crate::ui::shop::clear_shop_hover();
+            self.focus_index = offer as u8;
         }
     }
 
@@ -3276,9 +3292,6 @@ impl Game {
             let prev_occupied = self.sim.ring_entry(prev) != RingEntry::Empty;
             if prev != slot && (self.ring_swap_armed || (prev_occupied && target_empty)) {
                 self.ring_swap_armed = false;
-                if self.review_swap(prev, slot) {
-                    return;
-                }
                 if self.quick_swap(prev, slot) {
                     self.selected_ring_slot = Some(slot as u8);
                     self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + slot as u8;
@@ -3303,12 +3316,8 @@ impl Game {
         self.selected_item_index = None;
         self.selected_ring_slot = Some(slot as u8);
         self.move_ring_slot(delta);
-        if let Some(next) = self.selected_ring_slot {
-            let focus = crate::ui::circuit::RING_FOCUS_BASE + next;
-            self.focus_index = focus;
-            if crate::ui::shop::shop_hover().get().is_some() {
-                crate::ui::shop::set_shop_hover(Some(focus));
-            }
+        if crate::ui::shop::shop_hover().get().is_some() {
+            crate::ui::shop::set_shop_hover(Some(self.focus_index));
         }
     }
 
@@ -3382,11 +3391,9 @@ impl Game {
         }
         let next = ((cur as i8 + delta).rem_euclid(6)) as usize;
         self.ring_swap_armed = false;
-        if self.review_swap(cur, next) {
-            return;
-        }
         if self.quick_swap(cur, next) {
             self.selected_ring_slot = Some(next as u8);
+            self.focus_index = crate::ui::circuit::RING_FOCUS_BASE + next as u8;
             self.cues.push(crate::audio::UI_MOVE);
             self.refresh();
         }
@@ -5141,9 +5148,7 @@ impl Game {
                 match self.sim.phase {
                     Phase::LevelUp => self.choose_upgrade(index),
                     Phase::Shop if self.route_picker.is_some() => self.start_route(index),
-                    // Number keys must open the same exchange preview as
-                    // tapping an equipment offer or pressing confirm.
-                    Phase::Shop => self.smart_buy(index),
+                    Phase::Shop => self.purchase_offer(index, false),
                     _ => {}
                 }
                 false

@@ -1,6 +1,7 @@
 //! Shop preview uses the actual alternative simulation. List changes to
 //! source/recipient pairs separately from the closed-loop cooldown bonus.
 use super::*;
+use crate::model::Trade;
 use crate::sim::{RingEntry, Sim, Stance};
 use crate::ui::circuit::{ring_slot_phrase, slot_telemetry_line};
 
@@ -25,8 +26,17 @@ fn narrow() -> bool {
 fn surface_width() -> i32 {
     (area().content_width() - 12).clamp(1, 780)
 }
-fn surface_height() -> i32 {
-    (area().content_height() - 12).clamp(1, 468)
+fn picking(g: &GameHandle) -> bool {
+    g.plan().is_some_and(|p| p.trade.is_some())
+}
+
+fn surface_height(g: &GameHandle) -> i32 {
+    let limit = if picking(g) {
+        if short() { 200 } else { 269 }
+    } else {
+        468
+    };
+    (area().content_height() - 12).clamp(1, limit)
 }
 fn card_h() -> i32 {
     if area().content_height() < 300 {
@@ -54,7 +64,12 @@ fn title(g: &GameHandle) -> String {
             |o| {
                 format!(
                     "{}  {}  T{}  ·  {}",
-                    Phrase::new("Preview", "试装").get(),
+                    if picking(g) {
+                        Phrase::new("Trade for", "换入")
+                    } else {
+                        Phrase::new("Preview", "试装")
+                    }
+                    .get(),
                     offer_phrase(o).get(),
                     offer_tier(o),
                     o.price
@@ -67,6 +82,47 @@ fn balance(g: &GameHandle) -> String {
     let Some(p) = g.plan() else {
         return String::new();
     };
+    if let Some(quote) = p.trade {
+        let message = match quote {
+            Trade::Cash(cost) => format!(
+                "{}  {} → {}",
+                i18n::MATERIALS.get(),
+                g.hud().materials,
+                g.hud().materials.saturating_sub(cost)
+            ),
+            Trade::Borrow(debt) => format!(
+                "{}  {}% → {}%",
+                Phrase::new("Debt", "技术债").get(),
+                g.hud().debt_pct,
+                g.hud().debt_pct + debt
+            ),
+            Trade::LastWeapon => Phrase::new("Keep one weapon", "请保留一件武器")
+                .get()
+                .into(),
+            Trade::Short => Phrase::new("Cannot afford", "材料或额度不足").get().into(),
+            Trade::Choose => {
+                return match g.input_mode() {
+                    InputMode::Keyboard => Phrase::new(
+                        "1-6 or Q/E to select · Enter to trade",
+                        "1-6 或 Q/E 选格，回车换购",
+                    ),
+                    InputMode::Gamepad => {
+                        Phrase::new("D-pad to select · A to trade", "方向键选格，A 换购")
+                    }
+                    InputMode::Touch => {
+                        Phrase::new("Tap a slot to sell & buy", "点选要卖掉的装备，直接换购")
+                    }
+                }
+                .get()
+                .into();
+            }
+        };
+        return format!(
+            "{} #{}   ·   {message}",
+            Phrase::new("Sell", "卖出").get(),
+            p.slot + 1
+        );
+    }
     let zh = zh(g);
     g.read(|game| {
         let s = &game.sim;
@@ -318,7 +374,9 @@ fn color(g: &GameHandle, i: usize) -> ColorToken {
     let Some(p) = g.plan() else {
         return theme::EDGE_SOFT;
     };
-    if p.from == Some(i as u8) {
+    if p.trade == Some(Trade::Choose) {
+        theme::EDGE_SOFT
+    } else if p.from == Some(i as u8) {
         theme::COIN
     } else if usize::from(p.slot) == i && (p.replace || p.from.is_some()) {
         theme::METER_SHIELD
@@ -329,6 +387,10 @@ fn color(g: &GameHandle, i: usize) -> ColorToken {
 
 fn socket_label(g: &GameHandle, i: usize) -> String {
     let p = g.plan().unwrap_or_default();
+    if p.trade.is_some() {
+        let s = g.ring_slots()[i];
+        return format!("{}  {} T{}", i + 1, ring_slot_phrase(s).get(), s.tier);
+    }
     let mark = if p.from == Some(i as u8) {
         "> "
     } else if usize::from(p.slot) == i && (p.replace || p.from.is_some()) {
@@ -343,17 +405,47 @@ fn socket_label(g: &GameHandle, i: usize) -> String {
     )
 }
 
+fn socket_info(g: &GameHandle, slot: usize) -> (String, ColorToken) {
+    if !picking(g) {
+        return slot_telemetry_line(g, slot);
+    }
+    match g.read(|s| s.trade_quote(slot)) {
+        Some(Trade::LastWeapon) => (
+            Phrase::new("Last weapon", "最后的武器").get().into(),
+            ColorToken::OnSurfaceVariant,
+        ),
+        Some(Trade::Borrow(debt)) => (
+            format!("{} +{debt}%", Phrase::new("Debt", "挂账").get()),
+            ColorToken::Error,
+        ),
+        Some(Trade::Cash(cost)) if cost < 0 => (
+            format!("{} +{}", Phrase::new("Gain", "返还").get(), -cost),
+            ColorToken::Success,
+        ),
+        Some(Trade::Cash(cost)) => (
+            format!("{} {cost}", Phrase::new("Pay", "实付").get()),
+            theme::COIN,
+        ),
+        _ => (
+            Phrase::new("Short", "不足").get().into(),
+            ColorToken::OnSurfaceVariant,
+        ),
+    }
+}
+
 #[compose]
 fn socket(game: model!(Game), i: usize) -> Entity {
     ui! {
         Column (grow:1,min_width:0, height:Dimension::FULL, padding:Padding::hv_px(4,0),gap:2,
             border_width:2,border_color:${color(&game,i)},justify:JustifyContent::Center,align:AlignItems::Stretch)
         [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD}, InteractionFeedback]
-        on Tap {game.update(|g|g.plan_slot(i));} {
+        on Tap {game.update(|g| {
+            if g.plan.is_some_and(|p|p.trade.is_some()) {g.trade_in_at(i)} else {g.plan_slot(i)}
+        });} {
             Text (style:OFFER_ACTION,text_color:${if color(&game,i)==theme::EDGE_SOFT{ColorToken::OnSurface}else{color(&game,i)}},
                  text:${socket_label(&game,i)},capacity:120)
-            Text (style:OFFER_ACTION,text_color:${slot_telemetry_line(&game,i).1},
-                 text:${slot_telemetry_line(&game,i).0},capacity:96)
+            Text (style:OFFER_ACTION,text_color:${socket_info(&game,i).1},
+                 text:${socket_info(&game,i).0},capacity:96)
         }
     }
 }
@@ -362,16 +454,19 @@ fn action(g: &GameHandle, i: usize) -> Phrase {
     match i {
         0 => Phrase::new("Cancel", "取消"),
         1 => Phrase::new("Undo", "撤销"),
+        2 if picking(g) => Phrase::new("Preview", "试装"),
         2 if g.hud().tower_active => Phrase::new("Try room", "试打房间"),
         2 => Phrase::new("Try 12s", "试打 12 秒"),
-        _ if g.read(|s| {
-            s.proposal
-                .as_ref()
-                .is_some_and(|p| p.debt.borrowed_count > s.sim.debt.borrowed_count)
-        }) =>
+        _ if matches!(g.plan().and_then(|p| p.trade), Some(Trade::Borrow(_)))
+            || g.read(|s| {
+                s.proposal
+                    .as_ref()
+                    .is_some_and(|p| p.debt.borrowed_count > s.sim.debt.borrowed_count)
+            }) =>
         {
             Phrase::new("Take debt", "确认挂账")
         }
+        _ if picking(g) => Phrase::new("Trade", "确认换购"),
         _ if g.plan().is_some_and(|p| p.offer.is_some()) => Phrase::new("Buy", "确认购买"),
         _ => Phrase::new("Apply", "确认编排"),
     }
@@ -381,11 +476,11 @@ fn action(g: &GameHandle, i: usize) -> Phrase {
 fn control(game: model!(Game), i: usize) -> Entity {
     ui! {
         View (grow:1,min_width:0, height:Dimension::FULL,
-            visible:${match i {1=>game.undo_order().is_some()&&game.plan().is_some_and(|p|p.offer.is_none()),2=>!game.hud().daily_run,_=>true}},
+            visible:${match i {1=>game.undo_order().is_some()&&game.plan().is_some_and(|p|p.offer.is_none()),2=>picking(&game)||!game.hud().daily_run,_=>true}},
             justify:JustifyContent::Center,align:AlignItems::Center)
         [Surface {skin:if i==3 {Skin::Card} else {Skin::Quiet}, accent:if i==3 {theme::COIN}else{theme::METER_SHIELD}}, InteractionFeedback]
-        on Tap {game.update(|g|match i{0=>g.plan_cancel(),1=>g.undo_swap(),2=>g.test_plan(),_=>g.plan_accept()});} {
-            Text (style:OFFER_ACTION,text_color:${if i>=2 && !game.plan().is_some_and(|p|p.ready){ColorToken::OnSurfaceVariant}else if i==3{theme::COIN}else{ColorToken::OnSurface}},
+        on Tap {game.update(|g|match i{0=>g.plan_cancel(),1=>g.undo_swap(),2 if g.plan.is_some_and(|p|p.trade.is_some())=>g.expand_trade_in(),2=>g.test_plan(),_=>g.plan_accept()});} {
+            Text (style:OFFER_ACTION,text_color:${if i==2 && picking(&game){theme::METER_SHIELD}else if i>=2 && !game.plan().is_some_and(|p|p.ready){ColorToken::OnSurfaceVariant}else if i==3{theme::COIN}else{ColorToken::OnSurface}},
                 text:${action(&game,i)})
         }
     }
@@ -397,15 +492,15 @@ pub(super) fn planner(game: model!(Game)) -> Entity {
         View (visible:${game.plan().is_some() && game.practice().is_none()},
             position:Position::Absolute,top:${area().top},left:${area().left},width:${area().width()},height:${area().height()},
             justify:JustifyContent::Center,align:AlignItems::Center,container:true) [HitTarget] {
-            Column (width:${Dimension::px(surface_width())},height:${Dimension::px(surface_height())},
+            Column (width:${Dimension::px(surface_width())},height:${Dimension::px(surface_height(&game))},
                 row_gap:${if short(){3}else{7}},padding:@width{Padding::px(if width<Fixed::from_int(680){6}else{10})},align:AlignItems::Stretch)
             [Surface{skin:Skin::Plate,accent:theme::METER_SHIELD}] {
                 Row (width:Dimension::FULL,shrink:0,gap:4,align:AlignItems::Center) {
                     Text (style:CAPTION_START,grow:1,min_width:0,text_color:theme::COIN,text:${title(&game)},capacity:120)
-                    Text (style:OFFER_ACTION,visible:${!narrow()},text_color:theme::METER_SHIELD,text:${bonus(&game)},capacity:96)
+                    Text (style:OFFER_ACTION,visible:${!narrow() && !picking(&game)},text_color:theme::METER_SHIELD,text:${bonus(&game)},capacity:96)
                 }
                 Text (style:CAPTION_START,shrink:0,text:${balance(&game)},capacity:160)
-                Text (style:CAPTION_START,visible:${narrow()},text_color:theme::METER_SHIELD,text:${bonus(&game)},capacity:96)
+                Text (style:CAPTION_START,visible:${narrow() && !picking(&game)},text_color:theme::METER_SHIELD,text:${bonus(&game)},capacity:96)
                 walk ${0..2usize} with row by row {
                     Row (width:Dimension::FULL,height:${Dimension::px(card_h())},gap:4,shrink:0,align:AlignItems::Stretch) {
                         socket(game.clone(),row*3)
@@ -413,7 +508,12 @@ pub(super) fn planner(game: model!(Game)) -> Entity {
                         socket(game.clone(),row*3+2)
                     }
                 }
-                Scroll (width:Dimension::FULL,grow:1,min_height:0,clip_children:true) {
+                View (visible:${picking(&game)},grow:1,min_height:0,justify:JustifyContent::Center) {
+                    Text (style:CAPTION_START,text_color:theme::COIN, text:${
+                        if game.input_mode()==InputMode::Touch {Phrase::new("Net cost includes sale. Confirm debt separately.", "实付已扣除卖价，挂账需另行确认。")} else {Phrase::new("Click a slot to trade. Confirm debt separately.", "点击格子直接换购，挂账需另行确认。")}
+                    })
+                }
+                Scroll (visible:${!picking(&game)},width:Dimension::FULL,grow:1,min_height:0,clip_children:true) {
                     Column (width:Dimension::FULL,height:Dimension::Content,gap:4,shrink:0,align:AlignItems::Stretch) {
                         Text (style:BODY,text_color:ColorToken::Success,text:${change(&game,true)},capacity:2048)
                         Text (style:BODY,text_color:ColorToken::Error,text:${change(&game,false)},capacity:2048)
@@ -423,7 +523,7 @@ pub(super) fn planner(game: model!(Game)) -> Entity {
                     }
                 }
                 Row (width:Dimension::FULL,height:${Dimension::px(if narrow(){44}else{button_h()})},shrink:0,
-                     padding:Padding::hv_px(8,0),align:AlignItems::Center,gap:8,visible:${!game.hud().daily_run})
+                     padding:Padding::hv_px(8,0),align:AlignItems::Center,gap:8,visible:${!picking(&game)&&!game.hud().daily_run})
                 [Surface{skin:Skin::Well,accent:theme::METER_SHIELD},InteractionFeedback]
                 on Tap {game.update(Game::plan_stance);} {
                     Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,shrink:0,text:${stance(&game)})

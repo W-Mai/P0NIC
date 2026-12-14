@@ -607,6 +607,17 @@ fn offer_meta_badge(game: &GameHandle, index: usize) -> (String, ColorToken) {
     }
 }
 
+fn can_preview(game: &GameHandle, index: usize) -> bool {
+    let o = game.offers()[index];
+    !o.sold && matches!(o.kind, OfferKind::Weapon(..) | OfferKind::Middleware(..))
+}
+
+fn needs_trade_in(game: &GameHandle, index: usize) -> bool {
+    let _ = game.ring_slots();
+    let kind = game.offers()[index].kind;
+    game.read(|g| g.sim.needs_trade_in(kind))
+}
+
 fn offer_mitigated_debt_cost(game: &GameHandle, offer: OfferView) -> u8 {
     let _ = game.revision();
     let raw = debt_cost_for_tier(offer_effective_tier(offer.kind));
@@ -2934,8 +2945,7 @@ fn offer_card(game: model!(Game), index: usize, small: bool) -> Entity {
             CardSlot { slot: index as u8, live: shop_live },
             CardEntry { slot: index as u8, resolve: offer_slot },
         ] {
-            // Only the background varies by tier, lock and sold state.
-            // Keep one title, price and pair of hit targets per offer.
+            // Keep buy and lock in the same positions for every offer.
             View (
                 visible: ${ game.offers()[index].sold },
                 position: Position::Absolute,
@@ -3003,6 +3013,16 @@ fn offer_card(game: model!(Game), index: usize, small: bool) -> Entity {
                 IgnoreHitTest,
             ]
             offer_body (game.clone(), index)
+            // Use the unused space under the desktop model for an opt-in trial.
+            View (
+                visible: ${ !compact() && can_preview(&game, index) },
+                position: Position::Absolute, left: SLOT_LEFT_WIDE, top: CARD_H_WIDE - ACTION_H_WIDE - 10,
+                width: Dimension::px(SLOT_WIDE), height: Dimension::px(ACTION_H_WIDE),
+                align: AlignItems::Center, justify: JustifyContent::Center
+            ) [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback]
+            on Tap {game.update(|g|g.plan_open(Some(index)));} {
+                Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,text:${ Phrase::new("Try", "试装") })
+            }
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -3169,7 +3189,7 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ${
                             let o = game.offers()[index];
-                            if !o.sold && game.hud().materials < o.price && game.hud().debt_pct < 100 {
+                            if !o.sold && game.hud().materials < o.price && !needs_trade_in(&game, index) {
                                 ColorToken::Error
                             } else {
                                 ColorToken::OnSurface
@@ -3179,9 +3199,11 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             let o = game.offers()[index];
                             if o.sold {
                                 i18n::SOLD.get().to_string()
-                            } else if matches!(o.kind,OfferKind::Weapon(..)|OfferKind::Middleware(..)) {
-                                format!("{} {}",Phrase::new("Try","试装").get(),o.price)
-                            } else if game.hud().materials < o.price && game.hud().debt_pct < 100 {
+                            } else if needs_trade_in(&game, index) {
+                                Phrase::new("Trade", "换购").get().to_string()
+                            } else if game.hud().materials < o.price && game.hud().debt_pct >= 100 {
+                                Phrase::new("Short", "不足").get().to_string()
+                            } else if game.hud().materials < o.price {
                                 let dc = offer_mitigated_debt_cost(&game, o);
                                 format!("{}+{}%", i18n::FORCE_SHIP.get(), dc)
                             } else if let Some(receipt) = recycled_offer(&game, o) {
@@ -3192,6 +3214,15 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         },
                         capacity: 32
                     )
+                }
+                View (
+                    visible: ${ compact() && can_preview(&game, index) },
+                    width: ${ Dimension::px(if mobile::narrow(){36} else {48}) },
+                    height: ${ Dimension::px(mobile::metrics().action) }, shrink: 0,
+                    align: AlignItems::Center, justify: JustifyContent::Center
+                ) [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback]
+                on Tap {game.update(|g|g.plan_open(Some(index)));} {
+                    Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,text:${ Phrase::new("Try", "试装") })
                 }
                 View (
                     grow: 1,

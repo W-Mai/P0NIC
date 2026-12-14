@@ -1045,12 +1045,12 @@ pub const SHOP_SET_IDLE_HINT: Phrase = Phrase::new(
 pub const SHOP_BUILD_OK_LINK: Phrase = Phrase::new("Tune 6-Ring ->", "整理 6环 ->");
 pub const FREE_PRICE: Phrase = Phrase::new("FREE", "免费");
 pub const SHOP_HINT_OFFER_KB: Phrase = Phrase::new(
-    "Arrows Browse · 1-4/Space Buy · L Lock · R Reroll · Tab Loadout",
-    "方向键浏览 · 1-4/Space 买 · L 锁 · R 刷 · Tab 构型",
+    "1-4/Space Buy · B Try · L Lock · R Reroll · Tab Loadout",
+    "1-4/Space 买 · B 试装 · L 锁 · R 刷 · Tab 构型",
 );
 pub const SHOP_HINT_OFFER_PAD: Phrase = Phrase::new(
-    "D-Pad Browse · A Buy · Y Lock · X Reroll · RB Loadout",
-    "方向键浏览 · A 买/挂账 · Y 锁 · X 刷 · RB 构型",
+    "A Buy · L3 Try · Y Lock · X Reroll · RB Loadout",
+    "A 买/挂账 · L3 试装 · Y 锁 · X 刷 · RB 构型",
 );
 pub const SHOP_HINT_RING_KB: Phrase = Phrase::new(
     "←/→ Slot · Q/E Shift · Space Swap · R Cast · L Sell · Tab Market",

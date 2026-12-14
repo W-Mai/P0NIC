@@ -436,6 +436,13 @@ impl Sim {
         }
     }
 
+    /// A same-tier merge makes its own space, even on a full ring.
+    pub(crate) fn needs_trade_in(&self, kind: OfferKind) -> bool {
+        matches!(kind, OfferKind::Weapon(..) | OfferKind::Middleware(..))
+            && self.ring_used() >= MAX_WEAPONS
+            && self.offer_auto_merge_tier(kind).is_none()
+    }
+
     /// If acquiring `kind` will deterministically auto-merge with an owned
     /// same-id, same-tier Weapon or Middleware, returns the resulting merged tier (`2..=4`).
     pub fn offer_auto_merge_tier(&self, kind: OfferKind) -> Option<u8> {
