@@ -507,6 +507,14 @@
         window.visualViewport.addEventListener("scroll", fit);
       }
       canvas.addEventListener("pointerdown", () => canvas.focus());
+      // Tab switches in-game panels. Let the canvas receive the key without
+      // moving focus to browser chrome. Shift+Tab still leaves the game.
+      canvas.addEventListener("keydown", (event) => {
+        if (event.code === "Tab" && !event.isComposing &&
+            !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+          event.preventDefault();
+        }
+      });
 
       async function fetchWasmWithProgress(url, cacheMode) {
         const resp = await fetch(url, { cache: cacheMode });
