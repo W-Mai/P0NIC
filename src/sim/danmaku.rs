@@ -401,7 +401,8 @@ impl Sim {
         let (vx, vy) = (self.player.vx, self.player.vy);
         let r = super::dist(px, py, boss.x, boss.y).max(Fixed::from_int(64));
         let lateral = (px - boss.x) / r * vy - (py - boss.y) / r * vx;
-        if lateral.abs() < Fixed::from_int(90)
+        if (boss.kind == EnemyId::ScopeCreep && self.urgent_note().is_some())
+            || lateral.abs() < Fixed::from_int(90)
             || self.dash.timer > Fixed::ZERO
             || self
                 .hazards
@@ -426,7 +427,7 @@ impl Sim {
                 _ => return,
             }
         };
-        let delay = Fixed::from_ratio(3, 4);
+        let delay = super::counter::IMPACT;
         let turn = (lateral * delay / r).clamp(-Fixed::PI, Fixed::PI);
         let half = turn / 2;
         let (sin, cos) = (Fixed::sin_rad(half), Fixed::cos_rad(half));
@@ -441,7 +442,7 @@ impl Sim {
         self.push_hazard(
             x,
             y,
-            Fixed::from_int(56),
+            super::counter::RADIUS,
             delay,
             self.enemy_damage(boss) * 3 / 4,
             HazardKind::Intercept(boss.uid),

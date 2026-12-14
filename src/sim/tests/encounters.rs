@@ -213,3 +213,166 @@ fn cannot_focus_the_shopkeeper_or_a_waiting_branch() {
     assert!(!s.focus_on(Target::Prop(0, PropKind::Shopkeeper, x, y)));
     assert!(s.candidates().all(|t| matches!(t, Target::Enemy(_))));
 }
+
+fn boss_room(id: EnemyId) -> Sim {
+    let mut s = Sim::new(cfg(WeaponId::ShortArrow));
+    s.spawn_enemy(id, Fixed::from_int(600), Fixed::from_int(450), false);
+    s.enemies[0].phase = 1;
+    s.on_boss_phase_enter(0, 1);
+    s
+}
+
+#[test]
+fn gold_follows_locks_once_and_the_player_can_bait_or_miss_it_after_reload() {
+    let f = Fixed::from_int;
+    let mut s = boss_room(EnemyId::ScopeCreep);
+    s.boss_arena.gimmick_timer = f(8);
+    s.spawn_boss_node(BossNode {
+        kind: BossNodeKind::StickyNote,
+        active: true,
+        x: f(225),
+        y: f(100),
+        hp: f(30),
+        max_hp: f(30),
+        ..BossNode::default()
+    });
+    assert_eq!(s.counter_hint(), Some(CounterHint::Lead));
+    s.cinematic = true;
+    s.update_boss_arena(f(3));
+    assert_eq!(s.following_stamp().unwrap().1.timer, counter::FOLLOW);
+    s.cinematic = false;
+    s.update_boss_arena(f(1));
+    let mut bytes = Vec::new();
+    assert!(s.save_checkpoint(&mut bytes));
+    for hit in [false, true] {
+        let mut s = Sim::load_checkpoint(&bytes).unwrap();
+        let n = *s.following_stamp().unwrap().1;
+        s.player.x = n.x + if hit { f(10) } else { f(120) };
+        s.player.y = n.y;
+        s.player.vy = f(200);
+        s.boss_intercept(0);
+        assert!(s.hazards.is_empty());
+        s.update_boss_arena(counter::FOLLOW - f(1));
+        assert_eq!(
+            s.drain_events()
+                .filter(|e| matches!(e, SimEvent::StampLocked))
+                .count(),
+            1
+        );
+        assert_eq!(s.hazards.len(), 1);
+        assert_eq!(s.counter_hint(), Some(CounterHint::Dodge));
+        let aim = s.hazards[0];
+        assert_eq!(aim.x, s.player.x);
+        s.player.x = f(1300);
+        s.update_hazards(Fixed::HALF);
+        assert_eq!(s.hazards[0].x, aim.x);
+        let hp = s.enemies[0].hp;
+        s.update_hazards(Fixed::HALF);
+        assert_eq!(s.damage_taken, f(0));
+        assert_eq!(s.enemies[0].hp < hp, hit);
+        assert_eq!(
+            s.boss_arena
+                .nodes
+                .iter()
+                .any(|n| n.active && n.kind == BossNodeKind::StickyNote),
+            !hit
+        );
+        assert!(s.following_stamp().is_none());
+        s.update_boss_arena(f(3));
+        assert!(s.hazards.is_empty());
+        assert_eq!(
+            s.drain_events().any(|e| matches!(e, SimEvent::Countered)),
+            hit
+        );
+    }
+}
+
+#[test]
+fn strike_hits_eggs_cooler_and_the_approval_zone_without_hitting_the_protected_player() {
+    let f = Fixed::from_int;
+    for (id, kind) in [
+        (EnemyId::Brood, BossNodeKind::BugEgg),
+        (EnemyId::TheBurnout, BossNodeKind::CryoCooler),
+        (EnemyId::Tyrant, BossNodeKind::ApprovalZone),
+    ] {
+        let mut s = boss_room(id);
+        if id == EnemyId::Brood {
+            s.spawn_boss_node(BossNode {
+                kind,
+                active: true,
+                x: f(580),
+                y: f(300),
+                hp: f(60),
+                max_hp: f(60),
+                timer: f(4),
+                ..BossNode::default()
+            });
+        }
+        let n = *s
+            .boss_arena
+            .nodes
+            .iter()
+            .find(|n| n.active && n.kind == kind)
+            .unwrap();
+        if id == EnemyId::Tyrant {
+            s.player.x = n.x;
+            s.player.y = n.y;
+        }
+        let h = Hazard {
+            x: n.x,
+            y: n.y,
+            radius: f(56),
+            delay: Fixed::HALF,
+            total: Fixed::HALF,
+            damage: f(10),
+            kind: HazardKind::Intercept(s.enemies[0].uid),
+            sky: None,
+            palm: false,
+        };
+        s.hazards.push(h);
+        s.update_hazards(Fixed::HALF);
+        assert_eq!(s.damage_taken, f(0));
+        assert!(
+            !s.boss_arena
+                .nodes
+                .iter()
+                .any(|v| v.active && v.kind == kind)
+        );
+        if id == EnemyId::TheBurnout {
+            assert!(s.enemies[0].stagger_timer > f(0));
+            assert!(
+                s.world_props
+                    .patches
+                    .iter()
+                    .any(|p| p.active && p.kind == SurfaceKind::SteamMist)
+            );
+        } else {
+            assert!(s.enemies[0].posture > f(0));
+        }
+    }
+}
+
+#[test]
+fn counter_is_owned_by_the_original_caster_and_cannot_double_fire() {
+    let mut s = boss_room(EnemyId::ScopeCreep);
+    s.spawn_debt_collector();
+    let (x, y) = (s.enemies[0].x, s.enemies[0].y);
+    assert_ne!(s.boss_uid, Some(s.enemies[0].uid));
+    let n = *s.following_stamp().unwrap().1;
+    s.player.x = n.x;
+    s.player.y = n.y;
+    s.guide_stamp(counter::FOLLOW);
+    s.player.x = x - Fixed::from_int(100);
+    s.player.y = y;
+    let hp = s.enemies[1].hp;
+    s.update_hazards(counter::IMPACT);
+    assert_eq!(s.enemies[1].hp, hp);
+    assert!(s.enemies[0].hp < s.enemies[0].max_hp);
+    assert!(s.enemies[0].posture > Fixed::ZERO);
+    s.guide_stamp(counter::FOLLOW);
+    assert!(
+        !s.hazards
+            .iter()
+            .any(|h| matches!(h.kind, HazardKind::Intercept(_)))
+    );
+}

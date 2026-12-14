@@ -212,6 +212,10 @@ impl Sim {
     pub(crate) fn update_hazards(&mut self, dt: Fixed) {
         let mut i = 0;
         while i < self.hazards.len() {
+            if self.cinematic && matches!(self.hazards[i].kind, HazardKind::Intercept(_)) {
+                i += 1;
+                continue;
+            }
             self.hazards[i].delay -= dt;
             if self.hazards[i].delay > Fixed::ZERO {
                 i += 1;
@@ -278,6 +282,9 @@ impl Sim {
                 }
             }
             self.hazards.swap_remove(i);
+            if let HazardKind::Intercept(uid) = h.kind {
+                self.counter_strike(uid, h);
+            }
         }
     }
 }

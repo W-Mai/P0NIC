@@ -123,6 +123,7 @@ pub const CONTACT_CRYSTAL: CueId = CueId::new(249);
 pub const JUST_DODGE: CueId = CueId::new(250);
 pub const WEAKPOINT: CueId = CueId::new(251);
 pub const STAGGER: CueId = CueId::new(252);
+pub const STAMP: CueId = CueId::new(253);
 
 /// What a camera beat asks the music to do.
 // `Warn` is for the warning beat `Cine` does not have yet.
@@ -314,6 +315,8 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
         SimEvent::BlackHoleBurst { .. } => CRIT,
         SimEvent::BossStaggered { .. } => STAGGER,
+        SimEvent::StampLocked => STAMP,
+        SimEvent::Countered => WEAKPOINT,
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
         SimEvent::CollectorDefeated { .. } => VICTORY,
         SimEvent::PropDestroyed { .. } => MELEE_HIT,
@@ -360,7 +363,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=252) {
+    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=253) {
         return cue;
     }
     match sfx_step() {

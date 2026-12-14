@@ -758,7 +758,7 @@ impl Sim {
         self.boss_arena.pending_clear_bullets = false;
     }
 
-    fn spawn_boss_node(&mut self, mut node: BossNode) {
+    pub(super) fn spawn_boss_node(&mut self, mut node: BossNode) {
         let Some(slot) = self.boss_arena.nodes.iter_mut().find(|n| !n.active) else {
             return;
         };
@@ -877,8 +877,27 @@ impl Sim {
             }
             (EnemyId::ScopeCreep, 1) => {
                 // Drop a glowing Golden P0 Urgent Sticky Note!
-                let gx = (bx + Fixed::from_int(160)).clamp(rx0 + pad, rx0 + rw - pad);
-                let gy = (by + Fixed::from_int(80)).clamp(ry0 + pad, ry0 + rh - pad);
+                // Keep the marked desk within a short run of the player,
+                // even when ranged attacks open P2 from the far wall.
+                let (px, py) = (self.player.x, self.player.y);
+                let (dx, dy) = (
+                    bx + Fixed::from_int(160) - px,
+                    by + Fixed::from_int(80) - py,
+                );
+                let scale =
+                    Fixed::from_int(240) / dist(px, py, px + dx, py + dy).max(Fixed::from_int(240));
+                let gx = (px + dx * scale).clamp(rx0 + pad, rx0 + rw - pad);
+                let gy = (py + dy * scale).clamp(ry0 + pad, ry0 + rh - pad);
+                // A long P1 can fill every node with ordinary notes.
+                if self.boss_arena.nodes.iter().all(|n| n.active)
+                    && let Some(n) = self
+                        .boss_arena
+                        .nodes
+                        .iter_mut()
+                        .find(|n| n.kind == BossNodeKind::StickyNote)
+                {
+                    n.active = false;
+                }
                 self.spawn_boss_node(BossNode {
                     active: true,
                     kind: BossNodeKind::GoldStickyNote,
@@ -887,7 +906,7 @@ impl Sim {
                     radius: Fixed::from_int(24),
                     hp: Fixed::from_int(55),
                     max_hp: Fixed::from_int(55),
-                    timer: Fixed::ZERO,
+                    timer: super::counter::FOLLOW,
                     aux: Fixed::ZERO,
                 });
             }
@@ -941,6 +960,7 @@ impl Sim {
                 self.boss_arena.blackout = true;
             }
             (EnemyId::Tyrant, 1) => {
+                self.open_approval();
                 // Activate 4x3 KPI Judgment Checkerboard!
                 self.boss_arena.board = BossCheckerboard {
                     active: true,
@@ -1287,15 +1307,28 @@ impl Sim {
         true
     }
 
-    fn on_boss_node_destroyed(&mut self, kind: BossNodeKind, nx: Fixed, ny: Fixed) {
+    pub(super) fn on_boss_node_destroyed(&mut self, kind: BossNodeKind, nx: Fixed, ny: Fixed) {
         self.emit(SimEvent::Explosion {
             x: nx,
             y: ny,
             radius: Fixed::from_int(75),
         });
-        let boss_idx = self
-            .boss_uid
-            .and_then(|uid| self.enemies.iter().position(|e| e.alive && e.uid == uid));
+        // A collector may have taken over the boss bar since placement.
+        let owner = match kind {
+            BossNodeKind::GoldStickyNote => Some(EnemyId::ScopeCreep),
+            BossNodeKind::BugEgg => Some(EnemyId::Brood),
+            BossNodeKind::CryoCooler => Some(EnemyId::TheBurnout),
+            BossNodeKind::AlarmNode => Some(EnemyId::TheDeadline),
+            _ => None,
+        };
+        let boss_idx = self.enemies.iter().position(|e| {
+            e.alive
+                && e.hp > Fixed::ZERO
+                && match owner {
+                    Some(id) => e.kind == id && e.boss_role == BossRole::Standard,
+                    None => self.boss_uid == Some(e.uid),
+                }
+        });
         match kind {
             BossNodeKind::AlarmNode => {
                 // Smashing all 3 Alarm Nodes triggers instant BSOD Stagger!
@@ -1315,9 +1348,15 @@ impl Sim {
             }
             BossNodeKind::GoldStickyNote => {
                 // Chain-detonate ALL active sticky notes, chunk Boss 10% HP, +45 posture!
-                for node in &mut self.boss_arena.nodes {
+                for j in 0..MAX_BOSS_NODES {
+                    let node = self.boss_arena.nodes[j];
                     if node.active && node.kind == BossNodeKind::StickyNote {
-                        node.active = false;
+                        self.boss_arena.nodes[j].active = false;
+                        self.emit(SimEvent::Explosion {
+                            x: node.x,
+                            y: node.y,
+                            radius: Fixed::from_int(40),
+                        });
                     }
                 }
                 if let Some(bi) = boss_idx {
@@ -1493,6 +1532,8 @@ impl Sim {
         if self.cinematic {
             return;
         }
+
+        self.guide_stamp(dt);
 
         // 4. Periodic signature gimmick spawning per live boss.
         let kind = self.enemies[bi].kind;
@@ -1825,6 +1866,17 @@ impl Sim {
                             self.spawn_server_racks();
                         }
                     }
+                    EnemyId::Tyrant if phase == 1 => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(6);
+                        if !self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .any(|n| n.active && n.kind == BossNodeKind::ApprovalZone)
+                        {
+                            self.open_approval();
+                        }
+                    }
                     EnemyId::Tyrant if phase >= 2 => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(8);
                         let ax = (rcx
@@ -2082,7 +2134,9 @@ impl Sim {
                 let (rx0, ry0, rw, rh) = self.boss_arena_rect();
                 let col = (((px - rx0) * 4 / rw.max(Fixed::ONE)).to_int()).clamp(0, 3) as u8;
                 let row = (((py - ry0) * 3 / rh.max(Fixed::ONE)).to_int()).clamp(0, 2) as u8;
-                if (col + row) % 2 == self.boss_arena.board.parity {
+                if (col + row) % 2 == self.boss_arena.board.parity
+                    && !self.player_in_approval_zone()
+                {
                     self.hurt_player(Fixed::from_int(16), px, py);
                 }
                 self.boss_arena.board.parity ^= 1;

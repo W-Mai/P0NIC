@@ -1405,6 +1405,21 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
             i18n::phrase(crate::data::audit_card(hud.boss_phase.saturating_sub(1)).name)
         };
     }
+    if let Some(hint) = hud.counter {
+        use crate::sim::CounterHint::*;
+        return match hint {
+            Lead => Phrase::new("Bait gold", "引向金单"),
+            Dodge => Phrase::new("Dodge!", "快闪开"),
+            Pillar => Phrase::new("Bait dash", "诱撞黄柱"),
+            Egg => Phrase::new("Pop eggs", "引爆虫卵"),
+            Steam => Phrase::new("Cooler", "打冷饮机"),
+            Shelter => Phrase::new("Green pad", "进绿圈"),
+            Cover => Phrase::new("Take cover", "躲柱后"),
+            Alarm => Phrase::new("Hit clocks", "打闹钟"),
+            Repair => Phrase::new("Fix racks", "靠近机柜"),
+            Shard => Phrase::new("Hit shards", "打碎晶柱"),
+        };
+    }
     let Some(kind) = boss_kind(game) else {
         return Phrase::new("", "");
     };

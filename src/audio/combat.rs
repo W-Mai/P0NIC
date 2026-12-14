@@ -14,6 +14,7 @@ pub(crate) struct CombatAudio {
     dodge: bool,
     weak: bool,
     stagger: bool,
+    stamp: bool,
     next_contact: u64,
     next_crit: u64,
     next_weak: u64,
@@ -34,7 +35,8 @@ impl CombatAudio {
                 }
             }
             SimEvent::BossStaggered { .. } => self.stagger = true,
-            SimEvent::WeakpointHit { .. } => self.weak = true,
+            SimEvent::StampLocked => self.stamp = true,
+            SimEvent::WeakpointHit { .. } | SimEvent::Countered => self.weak = true,
             SimEvent::JustDodge { .. } => self.dodge = true,
             SimEvent::FloorEntered { .. } => {
                 *self = Self::default();
@@ -69,6 +71,9 @@ impl CombatAudio {
         } else if self.crit && now >= self.next_crit {
             self.next_crit = now.saturating_add(100);
             cues.push_front(scaled(CRIT));
+        }
+        if core::mem::take(&mut self.stamp) {
+            cues.push_front(scaled(super::STAMP));
         }
         self.dodge = false;
         self.stagger = false;

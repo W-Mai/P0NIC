@@ -46,6 +46,47 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     // It cannot lose its place in the 24 normal spawn / hazard slots.
     if let Some(mark) = intercept(&game.sim) {
         intercept_ring(p, cam, view, mark);
+    } else if let Some((caster, note)) = game.sim.following_stamp() {
+        let f = Fixed::from_int;
+        let (x, y) = (game.sim.player.x, game.sim.player.y);
+        let r = crate::sim::counter::RADIUS;
+        let coupled = crate::sim::dist(x, y, note.x, note.y) <= r + note.radius;
+        let ink = if coupled {
+            Color::rgb(116, 255, 188)
+        } else {
+            Color::rgb(255, 196, 63)
+        };
+        let from = [caster.x, f(12), caster.y];
+        let to = [x, Fixed::ONE, y];
+        if let Some((a, b)) = super::camera::project_segment(cam, view, from, to) {
+            p.line(a, b, Color::rgba(53, 19, 45, 170), f(6));
+            p.line(a, b, ink, f(2));
+        }
+        // The footprint tracks the player. Broken arcs close clockwise
+        // until the audible lock, when the stationary red ring takes over.
+        let arc = |k: i32| {
+            let a = f(k * 15);
+            [
+                x + r * Fixed::sin_deg(a),
+                Fixed::ONE,
+                y + r * Fixed::cos_deg(a),
+            ]
+        };
+        let gaps = (note.timer * 24 / crate::sim::counter::FOLLOW).to_int();
+        for k in 0..24 {
+            if (k % 2 == 0 || k < 24 - gaps)
+                && let Some((a, b)) = super::camera::project_segment(cam, view, arc(k), arc(k + 1))
+            {
+                p.line(a, b, ink, f(3));
+            }
+        }
+        if coupled
+            && let Some(c) = project(cam, view, [note.x, f(2), note.y])
+            && on_screen(view, c)
+        {
+            let r = radius_px(cam, view, [note.x, f(2), note.y], note.radius + f(7));
+            pixel_floor_pad(p, c, r, r * Fixed::sin_deg(cam.pitch), ink, 3);
+        }
     }
 }
 

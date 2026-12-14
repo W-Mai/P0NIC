@@ -402,6 +402,7 @@ pub struct HudView {
     pub boss_hp_pct: i32,
     pub branch_hp: Option<[i32; 2]>,
     pub rebase_secs: i32,
+    pub counter: Option<crate::sim::CounterHint>,
     pub boss_name: Option<EnemyId>,
     /// Authoritative 1-based boss phase (`1..=3`) when a boss is alive, `0` otherwise.
     pub boss_phase: u8,
@@ -470,6 +471,7 @@ impl Default for HudView {
             boss_hp_pct: 0,
             branch_hp: None,
             rebase_secs: 0,
+            counter: None,
             boss_name: None,
             boss_phase: 0,
             boss_posture_pct: 0,
@@ -4788,6 +4790,7 @@ impl Game {
                 .sim
                 .merge_pair()
                 .map(|pair| pair.map(|i| self.sim.enemies[i].branch_percent())),
+            counter: self.sim.counter_hint(),
             rebase_secs: self.sim.boss_arena.merge_rebase_timer.ceil().to_int(),
             boss_hp_pct: boss
                 .map(|b| {

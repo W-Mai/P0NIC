@@ -238,6 +238,10 @@ pub enum SimEvent {
         y: Fixed,
         count: u8,
     },
+    /// The moving stamp is now a committed, stationary strike.
+    StampLocked,
+    /// An incoming strike resolved against a room mechanism.
+    Countered,
     /// Boss golden posture bar hit 100% -> 3.5s BSOD Stagger (1.6x vuln, dampener lifted).
     BossStaggered {
         uid: u32,
