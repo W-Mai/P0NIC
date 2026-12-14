@@ -439,8 +439,9 @@ impl Sim {
                         let (bw, bh) = self.world_bounds();
                         let dd = d.max(Fixed::ONE);
                         let push = def.knockback * Fixed::from_ratio(3, 50);
-                        self.enemies[i].x = (ex + (ex - px) / dd * push).clamp(Fixed::ZERO, bw);
-                        self.enemies[i].y = (ey + (ey - py) / dd * push).clamp(Fixed::ZERO, bh);
+                        let nx = (ex + (ex - px) / dd * push).clamp(Fixed::ZERO, bw);
+                        let ny = (ey + (ey - py) / dd * push).clamp(Fixed::ZERO, bh);
+                        self.move_enemy_to(i, nx, ny);
                         self.enemies[i].chill = def.chill.max(self.enemies[i].chill);
                         self.apply_direct_damage(i, base, false, Some(id));
                     }

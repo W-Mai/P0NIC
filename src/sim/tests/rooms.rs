@@ -25,6 +25,49 @@ fn room(s: &Sim) -> RoomDef {
     s.tower.rooms[usize::from(s.room_task.room)]
 }
 
+#[test]
+fn burrowers_emerge_inside_the_locked_room_on_the_same_tick() {
+    let mut s = enter(RoomKind::CombatCubicles, 5);
+    let room = room(&s);
+    s.enemies.clear();
+    let (cx, cy) = room.center_world();
+    s.spawn_enemy(EnemyId::Burrower, cx, cy, false);
+    // Stand near the corner so a 70-unit leap can land on either wall.
+    s.player.x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE + 18);
+    s.player.y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 18);
+    for _ in 0..32 {
+        s.enemies[0].state = AiState::Burrowed;
+        s.enemies[0].state_time = Fixed::from_ratio(3, 2);
+        s.update_enemies(FIXED_DT);
+        let e = s.enemies[0];
+        assert_eq!(e.state, AiState::Emerge);
+        let (col, row) = TowerState::world_to_tile(e.x, e.y);
+        assert!(s.tower.tile(col, row).walkable());
+        assert_eq!(s.tower.room_at(e.x, e.y), Some(usize::from(room.id)));
+    }
+}
+
+#[test]
+fn decoy_pull_and_shout_knockback_cannot_cross_a_laser_door() {
+    let mut s = enter(RoomKind::CombatCubicles, 1);
+    let room = room(&s);
+    let (_, y) = room.center_world();
+    let x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE);
+    let (col, row) = TowerState::world_to_tile(x, y);
+    s.tower.set_tile(col - 1, row, TileKind::DoorLaser);
+    s.enemies.clear();
+    push_enemy(&mut s, EnemyId::Burrower, x, y, Fixed::from_int(100));
+    s.active.decoy.active = true;
+    s.active.decoy.timer = Fixed::ONE;
+    s.active.decoy.x = x - Fixed::from_int(60);
+    s.active.decoy.y = y;
+    s.update_active(FIXED_DT);
+    assert_eq!(s.enemies[0].x, x);
+    assert!(s.meme_fire_special(WeaponId::TuiTuiTui, 1, x + Fixed::from_int(40), y, x, y));
+    assert!(s.enemies[0].hp < Fixed::from_int(100));
+    assert_eq!(s.enemies[0].x, x);
+}
+
 fn aim_and_break(s: &mut Sim, kind: PropKind) {
     let (i, p) = s
         .world_props

@@ -191,6 +191,15 @@ impl Sim {
             }
     }
 
+    /// Apply movement while the previous position is still a valid fallback.
+    /// The room's next tick is too late for contacts, drawing and checkpoints.
+    pub(super) fn move_enemy_to(&mut self, i: usize, x: Fixed, y: Fixed) {
+        let e = &self.enemies[i];
+        let pos = self.clamp_pos_to_tower_walkable(e.x, e.y, x, y);
+        let e = &mut self.enemies[i];
+        (e.x, e.y) = pos;
+    }
+
     pub(crate) fn update_enemies(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
         let count = self.enemies.len();
@@ -453,12 +462,15 @@ impl Sim {
                                 if self.enemies[i].state_time >= Fixed::from_ratio(3, 2) {
                                     let (bw, bh) = self.world_bounds();
                                     let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
-                                    self.enemies[i].x = (px
-                                        + Fixed::cos_rad(ang) * Fixed::from_int(70))
-                                    .clamp(er, bw - er);
-                                    self.enemies[i].y = (py
-                                        + Fixed::sin_rad(ang) * Fixed::from_int(70))
-                                    .clamp(er, bh - er);
+                                    // Emerging is a new placement. A jump over
+                                    // a closed door must stay in this room.
+                                    let x = (px + Fixed::cos_rad(ang) * Fixed::from_int(70))
+                                        .clamp(er, bw - er);
+                                    let y = (py + Fixed::sin_rad(ang) * Fixed::from_int(70))
+                                        .clamp(er, bh - er);
+                                    let pos = self.snap_spawn_to_tower_room(x, y);
+                                    let e = &mut self.enemies[i];
+                                    (e.x, e.y) = pos;
                                     self.enemies[i].state = AiState::Emerge;
                                     self.enemies[i].state_time = Fixed::ZERO;
                                     vx = Fixed::ZERO;
@@ -752,24 +764,7 @@ impl Sim {
             self.enemies[i].vy = vy;
             let nx = (old_ex + vx * dt).clamp(er, bw - er);
             let ny = (old_ey + vy * dt).clamp(er, bh - er);
-            if self.tower.active {
-                let (tc, tr) = super::tower::TowerState::world_to_tile(nx, ny);
-                if self.tower.tile(tc, tr).walkable() {
-                    self.enemies[i].x = nx;
-                    self.enemies[i].y = ny;
-                } else {
-                    let (cx, ry) = super::tower::TowerState::world_to_tile(nx, old_ey);
-                    let (ox, cy) = super::tower::TowerState::world_to_tile(old_ex, ny);
-                    if self.tower.tile(cx, ry).walkable() {
-                        self.enemies[i].x = nx;
-                    } else if self.tower.tile(ox, cy).walkable() {
-                        self.enemies[i].y = ny;
-                    }
-                }
-            } else {
-                self.enemies[i].x = nx;
-                self.enemies[i].y = ny;
-            }
+            self.move_enemy_to(i, nx, ny);
             self.enemies[i].facing = Fixed::atan2(diry, dirx);
             if contact && d < er + self.player.radius {
                 let dmg = self.enemy_damage(&self.enemies[i]);

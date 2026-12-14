@@ -824,9 +824,7 @@ impl Sim {
                     let pull = Fixed::from_int(150) * dt;
                     let nx = ex + (bx - ex) / d * pull;
                     let ny = ey + (by - ey) / d * pull;
-                    let (cx, cy) = self.clamp_pos_to_tower_walkable(ex, ey, nx, ny);
-                    self.enemies[ei].x = cx;
-                    self.enemies[ei].y = cy;
+                    self.move_enemy_to(ei, nx, ny);
                 }
             }
             // Swallow enemy bullets within radius.

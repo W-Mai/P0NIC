@@ -636,9 +636,7 @@ impl Sim {
                 knockback * (Fixed::ONE - kb_resist).max(Fixed::ZERO) * Fixed::from_ratio(3, 50);
             let nx = (x + (x - from_x) / d * push).clamp(Fixed::ZERO, bw);
             let ny = (y + (y - from_y) / d * push).clamp(Fixed::ZERO, bh);
-            let (cx, cy) = self.clamp_pos_to_tower_walkable(x, y, nx, ny);
-            self.enemies[idx].x = cx;
-            self.enemies[idx].y = cy;
+            self.move_enemy_to(idx, nx, ny);
         }
         // Venom Kiss and Deadly Poison share the existing three-second
         // burning-venom effect. A fire item alone is not a poison source.

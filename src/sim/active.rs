@@ -830,15 +830,17 @@ impl Sim {
                 self.active.decoy.active = false;
             } else {
                 let (dx, dy) = (self.active.decoy.x, self.active.decoy.y);
-                for e in &mut self.enemies {
+                for i in 0..self.enemies.len() {
+                    let e = &self.enemies[i];
                     if !e.targetable() {
                         continue;
                     }
                     let d = dist(dx, dy, e.x, e.y);
                     if d > Fixed::from_int(18) && d < Fixed::from_int(360) {
                         let lure = Fixed::from_int(75) * dt;
-                        e.x += (dx - e.x) / d * lure;
-                        e.y += (dy - e.y) / d * lure;
+                        let nx = e.x + (dx - e.x) / d * lure;
+                        let ny = e.y + (dy - e.y) / d * lure;
+                        self.move_enemy_to(i, nx, ny);
                     }
                 }
             }
