@@ -558,3 +558,42 @@ fn a_collectors_bar_never_redirects_db_shard_damage_or_dismisses_tyrants_phantom
         2
     );
 }
+
+#[test]
+fn bot_commits_to_reachable_approval_and_leaves_a_crowded_classic_corner() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    let (x, y) = (s.player.x, s.player.y);
+    push_enemy(&mut s, EnemyId::TheDeadline, x - f(205), y, f(950));
+    s.boss_arena.laser_uid = Some(s.enemies[0].uid);
+    s.boss_arena.laser = BossLaser {
+        active: true,
+        origin_x: x - f(205),
+        origin_y: y,
+        length: f(860),
+        width: f(20),
+        charge_timer: f(1),
+        ..Default::default()
+    };
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::ApprovalZone,
+        x: x - f(105),
+        y,
+        radius: f(74),
+        timer: f(5),
+        ..Default::default()
+    });
+    assert!(bot_move(&s).x < Fixed::ZERO);
+    let mut s = Sim::new(cfg(WeaponId::ShortArrow));
+    let edge = s.player.radius;
+    s.player.x = ARENA_W - edge;
+    s.player.y = edge;
+    let (x, y) = (s.player.x, s.player.y);
+    for _ in 0..3 {
+        push_enemy(&mut s, EnemyId::Brood, x - f(85), y + f(60), f(550));
+    }
+    let step = bot_move(&s);
+    assert!(step.x <= Fixed::ZERO && step.y >= Fixed::ZERO);
+    assert!(step.x.abs() + step.y > Fixed::HALF);
+}

@@ -90,6 +90,7 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
                 }
             }
         }
+        let approval = best_zone.is_some();
         // Head for the nearest reachable point in a pillar's shadow.
         // Project onto its centre line, so a bot already in cover stays
         // put instead of stepping back into a sweep hidden by the pillar.
@@ -123,6 +124,13 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             sought_safe_zone = true;
             if zd > Fixed::from_int(20) {
                 let d64 = Fixed64::from_fixed(zd.max(Fixed::ONE));
+                // Once a green circle is in reach, commit to crossing its
+                // edge. Otherwise repulsion from the caster can cancel the
+                // pull just outside the safe zone for the entire sweep.
+                if approval && zd < reach && nearest > Fixed::from_int(120) {
+                    ax = Fixed64::ZERO;
+                    ay = Fixed64::ZERO;
+                }
                 let pull = Fixed64::from_int(52);
                 ax += (Fixed64::from_fixed(zx) - px64) / d64 * pull;
                 ay += (Fixed64::from_fixed(zy) - py64) / d64 * pull;
@@ -262,13 +270,18 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
 // next quarter second using current headings, including the bot's own.
 fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
     let hero = &sim.player;
-    let tight = sim.tower.active_combat_room.is_some();
+    let speed = (super::BASE_SPEED * (Fixed::ONE + Fixed::from_int(sim.stat(Stat::Speed)) / 100))
+        .max(Fixed::from_int(20));
+    // In classic a swarm can overwhelm wall repulsion and push both
+    // components of the desired direction straight into a corner.
+    let gap = hero.radius + speed / 4;
+    let edge = !sim.tower.active
+        && (hero.x < gap || hero.x > ARENA_W - gap || hero.y < gap || hero.y > ARENA_H - gap);
+    let tight = sim.tower.active_combat_room.is_some() || edge;
     let check_shots = hero.invuln <= Fixed::ZERO && !sim.projectiles.is_empty();
     if !tight && !check_shots {
         return wanted;
     }
-    let speed = (super::BASE_SPEED * (Fixed::ONE + Fixed::from_int(sim.stat(Stat::Speed)) / 100))
-        .max(Fixed::from_int(20));
     let clear = |m: MoveInput| {
         let (vx, vy) = (m.x * speed, m.y * speed);
         if tight && !walkable_turn(sim, vx, vy) {
@@ -341,6 +354,13 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
 // against an obstacle to move away from it.
 fn walkable_turn(sim: &Sim, vx: Fixed, vy: Fixed) -> bool {
     let p = &sim.player;
+    if !sim.tower.active {
+        let (x, y) = (p.x + vx / 4, p.y + vy / 4);
+        return x >= p.radius
+            && x <= ARENA_W - p.radius
+            && y >= p.radius
+            && y <= ARENA_H - p.radius;
+    }
     for step in [8, 4] {
         let (x, y) = (p.x + vx / step, p.y + vy / step);
         let (col, row) = super::TowerState::world_to_tile(x, y);
