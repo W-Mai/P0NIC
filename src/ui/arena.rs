@@ -217,7 +217,7 @@ fn wave_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             visible: ${ game.hud().phase == Phase::Arena
-                && game.hud().boss_name.is_none() && game.hud().room_cue.is_none()
+                && game.hud().boss_name.is_none() && game.hud().room_cue.is_none() && game.practice().is_none()
                 && game.cine() == crate::model::Cine::None
                 && game.clock_ms().saturating_sub(game.phase_ms()) < BANNER_MS
                 && banner_has_room(&game) }
@@ -724,7 +724,7 @@ fn run_state(game: model!(Game)) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        if game.practice().is_some() {
+                        if game.practice()==Some(crate::model::Exercise::Overtime) {Phrase::new("OT","加班")} else if game.practice().is_some() {
                             Phrase::new("Try","试打")
                         } else if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
                             i18n::LOCKDOWN_BADGE
@@ -779,7 +779,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ if crate::ui::safe_area::current().content_width() < 560 {
+                    text: ${ if game.practice().is_some() && is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())) {i18n::KILLS}
+                    else if crate::ui::safe_area::current().content_width() < 560 {
                         Phrase::new("Mats", "材料")
                     } else { i18n::MATERIALS } }
                 )
@@ -788,7 +789,9 @@ fn run_state(game: model!(Game)) -> Entity {
                     font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                     height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text_color: theme::COIN,
-                    text: ${ format_args!("{}", game.hud().materials) },
+                    text: ${ format_args!("{}",if game.practice().is_some() && is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
+                        i64::from(game.hud().kills)
+                    }else{i64::from(game.hud().materials)}) },
                     capacity: 12
                 )
             }
@@ -2539,6 +2542,7 @@ struct Feedback {
     ready: bool,
     last_damage: i32,
     last_kills: u32,
+    exercise: Option<crate::model::Exercise>,
     /// Direction the last hit came from, in degrees, and when it landed.
     hit_deg: i32,
     hit_ms: Option<u64>,
@@ -2566,7 +2570,7 @@ fn sync_feedback(game: &crate::model::GameHandle) {
         }
         (
             g.sim.damage_taken.to_int(),
-            g.sim.kills,
+            g.battle_kills(),
             nearest.map(|(_, dx, dy)| (dx, dy)),
             if g.fx.rig.third_person {
                 g.fx.rig.yaw().to_int()
@@ -2580,11 +2584,16 @@ fn sync_feedback(game: &crate::model::GameHandle) {
         let mut state = cell.borrow_mut();
         // A new run starts its counters again, so a chain or a marker from the
         // previous one must not survive into it.
-        if !state.ready || damage < state.last_damage || kills < state.last_kills {
+        if !state.ready
+            || state.exercise != game.practice()
+            || damage < state.last_damage
+            || kills < state.last_kills
+        {
             *state = Feedback {
                 ready: true,
                 last_damage: damage,
                 last_kills: kills,
+                exercise: game.practice(),
                 ..Feedback::default()
             };
             return;

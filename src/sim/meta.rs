@@ -25,6 +25,9 @@ pub const HIST_FLAG_TOWER: u8 = 1 << 0;
 pub const HIST_FLAG_TAINTED: u8 = 1 << 1;
 pub const HIST_FLAG_DAILY: u8 = 1 << 2;
 pub const HIST_FLAG_VICTORY: u8 = 1 << 3;
+pub const HIST_FLAG_CLOCK_OUT: u8 = 1 << 4;
+pub const HIST_FLAG_SURVIVED: u8 = 1 << 5;
+pub const OT_CAP: usize = 5;
 
 /// Compact zero-heap record of one finished run (newest lives at index 0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -165,6 +168,8 @@ pub struct MetaState {
     pub daily_best_day: u32,
     pub daily_best_score: u32,
     pub daily_cleared_day: u32,
+    /// Only banked optional shifts, sorted by kills. Outside normal run scores.
+    pub overtime: [u32; OT_CAP],
     pub history_len: u8,
     pub history: [RunHistoryEntry; HISTORY_CAP],
 }
@@ -213,6 +218,7 @@ impl Default for MetaState {
             daily_best_day: 0,
             daily_best_score: 0,
             daily_cleared_day: 0,
+            overtime: [0; OT_CAP],
             history_len: 0,
             history: [RunHistoryEntry::default(); HISTORY_CAP],
         }
@@ -683,14 +689,26 @@ impl MetaState {
         h
     }
 
+    pub(crate) fn bank_overtime(&mut self, kills: u32) -> bool {
+        let Some(i) = self.overtime.iter().position(|&n| n < kills) else {
+            return false;
+        };
+        self.overtime[i..].rotate_right(1);
+        self.overtime[i] = kills;
+        true
+    }
+
     // ---- compact versioned codec ----
     pub fn encode(&self) -> Vec<u8> {
         let mut v = Vec::new();
         let extra = self.item_count[LEGACY_ITEMS] != 0
             || self.item_max_level[LEGACY_ITEMS] != 0
             || self.item_last_run[LEGACY_ITEMS] != 0;
-        let records = self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if records {
+        let shifts = self.overtime[0] > 0;
+        let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
+        v.push(if shifts {
+            10
+        } else if records {
             9
         } else if extra {
             8
@@ -784,13 +802,18 @@ impl MetaState {
                 v.extend_from_slice(&score.to_le_bytes());
             }
         }
+        if shifts {
+            for n in self.overtime {
+                v.extend_from_slice(&n.to_le_bytes());
+            }
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=9).contains(&ver) {
+        if !(1..=10).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -900,6 +923,14 @@ impl MetaState {
             let count = usize::from(cur.u8()?);
             for score in m.run_best.get_mut(..count)? {
                 *score = cur.u32()?;
+            }
+        }
+        if ver >= 10 {
+            for n in &mut m.overtime {
+                *n = cur.u32()?;
+            }
+            if !m.overtime.windows(2).all(|w| w[0] >= w[1]) {
+                return None;
             }
         }
         Some(m)
@@ -1117,6 +1148,13 @@ impl Sim {
         }
         if victory {
             mode_flags |= HIST_FLAG_VICTORY;
+            if !self.daily_run && !self.tower.active && self.wave == super::WAVE_COUNT {
+                mode_flags |= if self.clocked_out {
+                    HIST_FLAG_CLOCK_OUT
+                } else {
+                    HIST_FLAG_SURVIVED
+                };
+            }
         }
         let reached = if self.tower.active {
             u16::from(self.tower.floor)

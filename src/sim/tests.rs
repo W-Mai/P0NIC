@@ -9,6 +9,7 @@ use stats::armor_multiplier;
 mod audit;
 mod balance;
 mod builds;
+mod clockout;
 mod encounters;
 mod feats;
 mod rooms;

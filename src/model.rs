@@ -13,7 +13,7 @@ use mirui::prelude::*;
 use mirui::types::Fixed64;
 use mirui_sprite_stack::StackStage;
 pub use planner::{Plan, Undo};
-pub use practice::Exercise;
+pub use practice::{Exercise, Shift};
 use std::rc::Rc;
 
 use crate::audio::CueId;
@@ -788,6 +788,10 @@ pub struct Game {
     pub practice: Option<Exercise>,
     #[observe]
     pub practice_seconds: i32,
+    #[observe]
+    pub review_open: bool,
+    #[observe]
+    pub shift: Option<Shift>,
     pub(crate) proposal: Option<Box<Sim>>,
     origin: Option<Box<practice::Origin>>,
     /// A mouse placement preview. Never part of a saved run.
@@ -862,6 +866,8 @@ impl Game {
         self.plan_cancel();
         self.undo_order = None;
         self.practice = None;
+        self.review_open = false;
+        self.shift = None;
         self.origin = None;
         self.pending_run_change = None;
         self.clear_cine();
@@ -1086,6 +1092,8 @@ impl Game {
             undo_order: None,
             practice: None,
             practice_seconds: 0,
+            review_open: false,
+            shift: None,
             proposal: None,
             origin: None,
             ring_drag: None,
@@ -2237,6 +2245,20 @@ impl Game {
                 }
             }
             Screen::Results => {
+                if self.review_open {
+                    match action {
+                        UiAction::Back | UiAction::Pause => self.close_review(),
+                        UiAction::PrimaryConfirm | UiAction::Confirm | UiAction::Secondary => {
+                            self.start_exercise()
+                        }
+                        _ => {}
+                    }
+                    return true;
+                }
+                if action == UiAction::Secondary && self.has_review() {
+                    self.open_review();
+                    return true;
+                }
                 let can_revive = self.sim.can_hotfix_revive();
                 match action {
                     UiAction::Nav(dir) => {
@@ -2674,6 +2696,21 @@ impl Game {
 
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
+        if self.screen == Screen::Results
+            && (self.review_open || (self.has_review() && key == PhysicalKey::KeyT))
+        {
+            if pressed && !repeat {
+                match key {
+                    PhysicalKey::Escape => self.close_review(),
+                    PhysicalKey::KeyT => {
+                        self.dispatch_action(UiAction::Secondary);
+                    }
+                    PhysicalKey::Enter | PhysicalKey::Space => self.start_exercise(),
+                    _ => {}
+                }
+            }
+            return true;
+        }
         if self.planner_key(key, pressed, repeat) {
             return true;
         }
@@ -3745,7 +3782,7 @@ impl Game {
 
     /// Explicit Hotfix Revive, charged at the cost shown on the defeat screen.
     pub fn hotfix_revive(&mut self) {
-        if self.screen != Screen::Results {
+        if self.screen != Screen::Results || self.review_open {
             return;
         }
         if self.sim.hotfix_revive() {
@@ -4646,6 +4683,7 @@ impl Game {
             self.summary = Some(summary);
             self.item_page = 0;
             self.results_tab = ResultsTab::Report;
+            self.review_open = false;
             self.screen = Screen::Results;
             self.paused = false;
             self.stats_panel = false;
@@ -4908,7 +4946,7 @@ impl Game {
                 .map(|b| b.boss_role)
                 .unwrap_or(crate::sim::BossRole::Standard),
             enemy_count: self.sim.enemies.len() as u32,
-            kills: self.sim.kills,
+            kills: self.battle_kills(),
             daily_run: self.sim.daily_run,
         };
     }

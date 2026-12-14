@@ -901,6 +901,7 @@ record!(Sim {
     events: Vec::with_capacity(MAX_EVENTS),
     contacts: Vec::with_capacity(MAX_EVENTS),
     hp_hit_pending: false,
+    clocked_out: false,
     unlocks: Unlocks::default(),
     cinematic: false,
     // v2 optional extension, decoded after the v1 record.

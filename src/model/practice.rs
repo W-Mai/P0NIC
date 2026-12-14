@@ -7,6 +7,15 @@ use crate::view::arena::camera::CameraRig;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exercise {
     Loadout,
+    Overtime,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shift {
+    pub kills: u32,
+    pub survived: bool,
+    pub posted: bool,
+    pub saved: bool,
 }
 
 pub(super) struct Origin {
@@ -22,9 +31,44 @@ pub(super) struct Origin {
     start_kills: u32,
     start_damage: Fixed,
     until: Fixed,
+    dt_frac: Fixed64,
 }
 
 impl Game {
+    pub(crate) fn battle_kills(&self) -> u32 {
+        self.sim
+            .kills
+            .saturating_sub(self.origin.as_ref().map_or(0, |o| o.start_kills))
+    }
+
+    pub fn has_review(&self) -> bool {
+        self.screen == Screen::Results
+            && !self.sim.daily_run
+            && self.sim.clocked_out
+            && self.sim.phase == Phase::Victory
+    }
+    pub fn open_review(&mut self) {
+        if self.has_review() {
+            self.review_open = true;
+            self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+    pub fn close_review(&mut self) {
+        self.review_open = false;
+    }
+    pub fn start_exercise(&mut self) {
+        if !self.review_open || !self.has_review() {
+            return;
+        }
+        if self.shift.is_some() {
+            self.close_review();
+            return;
+        }
+        if let Some(next) = self.sim.overtime() {
+            self.begin_practice(next, Exercise::Overtime, Sim::OVERTIME_SECS);
+        }
+    }
+
     pub(super) fn begin_practice(&mut self, mut trial: Sim, kind: Exercise, seconds: i32) {
         if self.practice.is_some() {
             return;
@@ -48,7 +92,10 @@ impl Game {
             start_kills,
             start_damage,
             until,
+            dt_frac: self.dt_frac,
         }));
+        self.dt_frac = Fixed64::ZERO;
+        self.review_open = false;
         self.practice = Some(kind);
         self.practice_seconds = seconds;
         self.input.clear();
@@ -90,7 +137,29 @@ impl Game {
                     .sum(),
             });
         }
+        let overtime = self.practice == Some(Exercise::Overtime);
+        let kills = self.sim.kills.saturating_sub(origin.start_kills);
+        let survived = self.sim.phase == Phase::Victory;
         self.sim = origin.sim;
+        self.dt_frac = origin.dt_frac;
+        if overtime {
+            // Only the leaderboard changes. Do not settle, increment totals,
+            // append another run, or copy the shift's inventory into the save.
+            let posted = survived && self.sim.meta.bank_overtime(kills);
+            let mut saved = true;
+            if posted {
+                let bytes = self.sim.meta.encode();
+                self.save.update(|s| s.meta_bytes = bytes);
+                saved = self.checkpoints.flush_profile(&self.save);
+            }
+            self.shift = Some(Shift {
+                kills,
+                survived,
+                posted,
+                saved,
+            });
+            self.review_open = true;
+        }
         self.practice = None;
         self.practice_seconds = 0;
         self.screen = origin.screen;
@@ -164,11 +233,84 @@ impl Game {
         self.combat_audio.flush(self.clock_ms, &mut self.cues);
         let until = self.origin.as_ref().map_or(Fixed::ZERO, |o| o.until);
         self.practice_seconds = (until - self.sim.time).ceil().to_int().max(0);
-        if self.practice_seconds == 0 || self.sim.phase != Phase::Arena {
+        // Overtime settles on wave_time so long runs cannot lose a frame
+        // from subtracting two large timestamps at the end of a shift.
+        if (self.practice_seconds == 0 && self.practice != Some(Exercise::Overtime))
+            || self.sim.phase != Phase::Arena
+        {
             self.finish_practice();
         } else {
             self.sync_hud();
             self.sync_menus();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::core::time::mock;
+    use mirui::prelude::App;
+    #[test]
+    fn voluntary_shift_never_resettles_or_rolls_back_a_win() {
+        let _time = mock::install();
+        mock::set_ms(0);
+        for outcome in 0..3 {
+            let mut app = App::headless(710, 363);
+            let game = crate::install(&mut app);
+            game.set_mode(RunMode::Classic);
+            game.start_run();
+            game.update(|g| {
+                g.clear_cine();
+                g.sim.wave = crate::sim::WAVE_COUNT;
+                g.sim.phase = Phase::Victory;
+                g.sim.clocked_out = true;
+                g.sim.kills = 90;
+                g.check_run_end();
+                let original = g.summary;
+                let profile = g.save.read(|s| s.meta_bytes.clone());
+                let before = g.sim.meta;
+                assert!(g.dispatch_action(UiAction::Secondary));
+                assert!(g.review_open);
+                assert!(g.dispatch_action(UiAction::Confirm));
+                assert_eq!(g.practice, Some(Exercise::Overtime));
+                assert_eq!(g.hud.kills, 0);
+                g.sim.kills += 53;
+                assert_eq!(g.battle_kills(), 53);
+                g.sim.pending_levelups = 7;
+                g.sim.player.materials = 999;
+                g.save_progress();
+                assert_eq!(profile, g.save.read(|s| s.meta_bytes.clone()));
+                match outcome {
+                    0 => {
+                        g.toggle_pause();
+                    }
+                    1 => {
+                        g.sim.player.hp = Fixed::ZERO;
+                        g.tick(32);
+                    }
+                    _ => {
+                        g.sim.wave_time = g.sim.wave_len;
+                        g.tick(32);
+                    }
+                }
+                assert!(g.review_open && g.practice.is_none());
+                assert_eq!(g.screen, Screen::Results);
+                assert_eq!(g.summary, original);
+                assert_eq!(g.sim.phase, Phase::Victory);
+                assert_ne!(g.sim.player.materials, 999);
+                assert_eq!(g.shift.unwrap().survived, outcome == 2);
+                let mut expected = before;
+                if outcome == 2 {
+                    assert!(expected.bank_overtime(53));
+                }
+                assert_eq!(expected.encode(), g.save.read(|s| s.meta_bytes.clone()));
+                g.start_exercise();
+                assert!(!g.review_open && g.practice.is_none());
+                g.open_review();
+                g.start_exercise();
+                assert!(!g.review_open && g.practice.is_none());
+            });
         }
     }
 }

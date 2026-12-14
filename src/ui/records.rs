@@ -780,13 +780,12 @@ fn history_run_card(game: model!(Game), idx: usize) -> Entity {
                     }
                 },
                 text: ${
-                    if history_entry_at(&game, idx)
-                        .is_some_and(|e| (e.mode_flags & HIST_FLAG_VICTORY) != 0)
-                    {
-                        i18n::VICTORY
-                    } else {
-                        i18n::DEFEAT
-                    }
+                    let flags=history_entry_at(&game,idx).map_or(0,|e|e.mode_flags);
+                    if flags & crate::sim::meta::HIST_FLAG_CLOCK_OUT!=0 {
+                        Phrase::new("Clocked","打卡")
+                    }else if flags & crate::sim::meta::HIST_FLAG_SURVIVED!=0 {
+                        Phrase::new("Survived","生存")
+                    }else if flags & HIST_FLAG_VICTORY != 0 {i18n::VICTORY}else{i18n::DEFEAT}
                 },
                 shrink: 0
             )

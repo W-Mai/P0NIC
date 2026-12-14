@@ -863,6 +863,17 @@ impl Sim {
                 self.track_kill(kind, is_boss_entity);
                 self.record_route_kill(uid);
                 self.room_kill(uid);
+                // Only the real final boss clocks out. The debt collector
+                // shares its hull and the summoned phantoms share its arena.
+                if kind == EnemyId::Tyrant
+                    && role == BossRole::Standard
+                    && self.wave == super::WAVE_COUNT
+                    && !self.daily_run
+                    && !self.tower.active
+                    && self.wave_time < self.wave_len
+                {
+                    self.clocked_out = true;
+                }
                 self.emit(SimEvent::EnemyKilled {
                     uid,
                     kind,

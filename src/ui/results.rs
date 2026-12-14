@@ -32,7 +32,9 @@ use crate::view::menu::{
 use crate::view::models::EntryKind;
 
 mod mobile;
+mod review;
 use mobile::small_results;
+use review::{receipt, review as exercise_page};
 
 // The desktop portrait, margins and panel need almost 960 logical pixels.
 // An inset window can fall short even if the outer canvas is large enough.
@@ -92,6 +94,12 @@ fn revive_label(game: &GameHandle, small: bool) -> String {
 
 fn outcome(game: &GameHandle) -> (Phrase, ColorToken) {
     match game.hud().phase {
+        Phase::Victory if game.summary().is_some_and(|s| s.clocked_out) => {
+            (Phrase::new("Clocked out", "打卡通关"), ColorToken::Success)
+        }
+        Phase::Victory if !game.hud().tower_active && !game.hud().daily_run => {
+            (Phrase::new("Survived", "生存通关"), ColorToken::Success)
+        }
         Phase::Victory => (i18n::VICTORY, ColorToken::Success),
         Phase::Defeat => (i18n::DEFEAT, theme::ROUTE_TWINS),
         _ => (
@@ -305,6 +313,7 @@ pub fn results(game: model!(Game)) -> Entity {
             container: true
         ) {
             results_content (game.clone())
+            exercise_page(game.clone())
         }
     }
 }
@@ -312,7 +321,7 @@ pub fn results(game: model!(Game)) -> Entity {
 #[compose]
 fn results_content(game: model!(Game)) -> Entity {
     ui! {
-        Column (
+        Column (visible:${!game.review_open()},
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top },
             left: ${ crate::ui::safe_area::current().left },
@@ -383,13 +392,7 @@ fn panel(game: model!(Game)) -> Entity {
         ) [
             Surface { skin: Skin::Panel, accent: ColorToken::Primary },
         ] {
-                Text (
-                    style: TITLE,
-                    font_size: theme::TEXT_HEADLINE,
-                    height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                    text_color: ${ outcome(&game).1 },
-                    text: ${ outcome(&game).0 }
-                )
+                receipt(game.clone(),false)
                 Column (
                     visible: ${ finished(&game) },
                     width: Dimension::FULL,
@@ -955,7 +958,7 @@ fn cell_range(first: usize, count: usize) -> core::ops::Range<usize> {
 
 /// Whether the results screen's cells are up.
 fn results_live(game: &Game) -> bool {
-    game.screen == Screen::Results
+    game.screen == Screen::Results && !game.review_open
 }
 
 /// The 3D model entry a results cell shows: 6-Ring weapons first (middlewares

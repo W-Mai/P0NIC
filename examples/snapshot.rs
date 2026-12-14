@@ -3143,6 +3143,39 @@ fn main() {
                 app.tick();
             }
         }
+        "clockout" | "overtime" | "overtime_live" | "overtime_score" => {
+            game.set_mode(sim::RunMode::Classic);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
+                g.sim.wave = 20;
+                g.sim.wave_len = Fixed::from_int(60);
+                g.sim.wave_time = Fixed::from_int(23);
+                g.sim.kills = 431;
+                g.sim.clocked_out = true;
+                g.sim.meta.overtime = [88, 65, 56, 38, 0];
+                g.sim.phase = Phase::Victory;
+            });
+            mock::advance_ms(16);
+            app.tick();
+            game.update(|g| {
+                assert_eq!(g.screen, p0nic::model::Screen::Results);
+                if scene != "clockout" {
+                    g.open_review();
+                }
+                if scene == "overtime_live" || scene == "overtime_score" {
+                    g.start_exercise();
+                }
+                if scene == "overtime_score" {
+                    g.sim.kills += 95;
+                    g.sim.phase = Phase::Victory;
+                    g.finish_practice();
+                }
+            });
+        }
         "results_zen" | "results_repaid" => {
             game.set_mode(sim::RunMode::Tower);
             enter_arena(&game);

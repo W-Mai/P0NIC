@@ -195,6 +195,7 @@ pub struct RunSummary {
     pub level: u32,
     pub time: Fixed,
     pub victory: bool,
+    pub clocked_out: bool,
     pub character: CharacterId,
     pub danger: u8,
     pub ending: EndingId,
@@ -232,6 +233,8 @@ pub struct Sim {
     pub damage_dealt: Fixed,
     pub damage_taken: Fixed,
     pub boss_uid: Option<u32>,
+    /// Terminal outcome only. The incoming bout starts with no timecard.
+    pub clocked_out: bool,
     pub spawn_accum: Fixed,
     /// Sub-step remainder of the spawn budget. `budget * dt` is below one Q24.8
     /// step at 60 Hz, so carrying the remainder keeps the spawn rate independent
@@ -407,6 +410,7 @@ impl Sim {
             damage_dealt: Fixed::ZERO,
             damage_taken: Fixed::ZERO,
             boss_uid: None,
+            clocked_out: false,
             spawn_accum: Fixed::ZERO,
             spawn_frac: Fixed64::ZERO,
             focus: None,
@@ -590,7 +594,7 @@ impl Sim {
         if self.phase == Phase::Arena
             && !self.cinematic
             && !self.tower.active
-            && self.wave_time >= self.wave_len
+            && (self.clocked_out || self.wave_time >= self.wave_len)
         {
             self.end_wave();
         }
@@ -689,6 +693,7 @@ impl Sim {
             level: self.player.level,
             time: self.time,
             victory: self.phase == Phase::Victory,
+            clocked_out: self.clocked_out && self.phase == Phase::Victory,
             character: self.config.character,
             danger: self.config.danger,
             ending,
@@ -1332,6 +1337,35 @@ impl Sim {
 
     // ---- wave flow ------------------------------------------------------
 
+    pub const OVERTIME_SECS: i32 = 30;
+
+    /// Start a fixed-length score attack on a fork of an already banked
+    /// victory. It inherits the actual build and HP, with no second Tyrant.
+    pub(crate) fn overtime(&self) -> Option<Self> {
+        if self.phase != Phase::Victory
+            || self.tower.active
+            || self.daily_run
+            || self.wave != WAVE_COUNT
+            || !self.clocked_out
+        {
+            return None;
+        }
+        let mut s = self.fork_run();
+        s.drain_events().for_each(drop);
+        s.phase = Phase::Arena;
+        s.clocked_out = false;
+        s.boss_pending = false;
+        s.wave_time = Fixed::ZERO;
+        s.wave_len = Fixed::from_int(Self::OVERTIME_SECS);
+        s.spawn_accum = Fixed::ZERO;
+        s.spawn_frac = Fixed64::ZERO;
+        s.pending_levelups = 0;
+        s.projectiles.clear();
+        s.pickups.clear();
+        s.begin_encounter();
+        Some(s)
+    }
+
     fn end_wave(&mut self) {
         self.finish_encounter();
         self.settle_recon(false);
@@ -1393,6 +1427,7 @@ impl Sim {
         self.apply_active_route_fork_reward();
         self.emit(SimEvent::WaveCleared { wave: self.wave });
         if self.wave >= WAVE_COUNT {
+            self.projectiles.clear();
             self.phase = Phase::Victory;
         } else if self.pending_levelups > 0 {
             self.phase = Phase::LevelUp;

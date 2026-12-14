@@ -150,11 +150,7 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
                 gap: 4, align: AlignItems::Stretch, shrink: 0,
                 height: ${ if short() { 26 } else { 36 } }
             ) {
-                Text (
-                    style: LABEL, font_size: ${ if safe_area::current().content_width() < 420 { 16 } else { 20 } },
-                    width: ${ if safe_area::current().content_width() < 420 { 72 } else { 110 } },
-                    text_color: ${ outcome(&game).1 }, text: ${ outcome(&game).0 }
-                )
+                receipt(game.clone(),true)
                 walk ${ 0..3usize } with i by i {
                     section (game.clone(), i)
                 }
