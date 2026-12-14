@@ -779,3 +779,66 @@ fn tower_roof_clips_the_hero_progressively() {
         "partial={partial}, clear={clear}"
     );
 }
+
+#[test]
+fn boss_headers_do_not_hide_health_or_speed_controls_in_mid_size_windows() {
+    use mirui::ui::{Parent, branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::{i18n::Lang, input::InputMode, ui::surface::Surface as GameSurface};
+    let _clock = mock::install();
+    let mut overlaps = Vec::new();
+    for (w, h) in [
+        (560, 540),
+        (700, 720),
+        (880, 600),
+        (944, 720),
+        (960, 540),
+        (1000, 720),
+        (1090, 710),
+        (1152, 800),
+        (1160, 700),
+        (1280, 720),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        enter_arena(&game);
+        game.update(|g| {
+            g.skip_cine();
+            g.set_input_mode(InputMode::Keyboard);
+            g.sim.spawn_debt_collector();
+            drop(g.sim.drain_events());
+        });
+        for lang in [Lang::Zh, Lang::En] {
+            game.update(|g| g.set_lang(lang));
+            tick(&mut app, 4);
+            let world = &app.world;
+            let plate = |names: &[&str]| {
+                let mut e = world
+                    .query::<Text>()
+                    .iter()
+                    .find(|(e, t)| {
+                        !is_hidden_in_tree(world, *e) && names.contains(&t.resolve(None).as_ref())
+                    })
+                    .map(|(e, _)| e)
+                    .unwrap_or_else(|| panic!("{w}x{h}: {names:?} not visible"));
+                while world.get::<GameSurface>(e).is_none() {
+                    e = world.get::<Parent>(e).unwrap().0;
+                }
+                world.get::<ComputedRect>(e).unwrap().0
+            };
+            let health = plate(&["HP", "生命"]);
+            let speed = plate(&["1x"]);
+            let boss = plate(&["Debt Collector", "终极审计官", "Audit", "审计官"]);
+            let gap = (health.x + health.w, boss.x, boss.x + boss.w, speed.x);
+            if boss.w < Fixed::from_int(150)
+                || boss.h < Fixed::from_int(30)
+                || boss.intersect(&health).is_some()
+                || boss.intersect(&speed).is_some()
+                || speed.x + speed.w > Fixed::from(w)
+            {
+                overlaps.push((w, h, lang, gap));
+            }
+        }
+    }
+    assert!(overlaps.is_empty(), "{overlaps:?}");
+}

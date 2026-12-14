@@ -296,9 +296,9 @@ fn combat_hud(game: model!(Game)) -> Entity {
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
-                padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
-                row_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
-                column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
+                padding: @width { Padding::px(header_pick(width, 6, HUD_EDGE)) },
+                row_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_SM) },
+                column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_SM) },
                 container: true
             ) [IgnoreHitTest] {
                 hud_top (game.clone())
@@ -323,7 +323,6 @@ fn combat_hud(game: model!(Game)) -> Entity {
                 hud_bottom (game.clone())
             }
             boss_strip (game.clone())
-            boss_meter (game.clone())
             boss_arrow (game.clone())
             virtual_joystick (game.clone())
             touch_action_arc (game.clone())
@@ -337,8 +336,18 @@ fn combat_hud(game: model!(Game)) -> Entity {
     }
 }
 
-/// Top edge: two plates, vitals on the left and run state on the right, so
-/// the middle of the edge stays free for the boss meter.
+// The combat header has three independent groups. Narrow desktop windows
+// can be tall enough for the full menus before they fit all three plates.
+fn compact_header(width: Fixed) -> bool {
+    is_compact(width) || width < Fixed::from_int(940)
+}
+
+fn header_pick<T: Copy>(width: Fixed, small: T, large: T) -> T {
+    if compact_header(width) { small } else { large }
+}
+
+/// The boss gets the remaining width between vitals and the actual run
+/// state, including the current language, counters and keyboard hints.
 #[compose]
 fn hud_top(game: model!(Game)) -> Entity {
     ui! {
@@ -353,16 +362,16 @@ fn hud_top(game: model!(Game)) -> Entity {
                 align: AlignItems::FlexStart
             ) [IgnoreHitTest] {
                 View (
-                    width: @width { Dimension::px(pick(width, 124, 304)) },
+                    width: @width { Dimension::px(header_pick(width, 124, 304)) },
                     padding: @width {
                         Padding {
-                            top: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                            right: Dimension::px(pick(width, 6, theme::GAP_MD)),
-                            bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                            left: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                            top: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
+                            right: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
+                            bottom: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
+                            left: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
                         }
                     },
-                    column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
+                    column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_LG) },
                     align: AlignItems::Center
                 ) [
                     Surface { skin: Skin::Plate, accent: ColorToken::Primary },
@@ -385,18 +394,26 @@ fn hud_top(game: model!(Game)) -> Entity {
                 surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
+            Column (
+                visible: ${ plate_visible(&game) && boss_strip_width(&game)==0 },
+                grow: 1, min_width: 0,
+                padding: (Dimension::px(theme::GAP_SM),Dimension::px(0)),
+                align: AlignItems::Center, container: true
+            ) [IgnoreHitTest] {
+                boss_plate (game.clone())
+            }
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
                 Row (gap: theme::GAP_XS, align: AlignItems::FlexStart) {
                     tower_minimap (game.clone(), true)
                     // Quick 1x / 2x combat speed toggle pill (`[T]` hotkey or click).
                     View (
-                        height: @width { pick(width, 22, 28) },
+                        height: @width { header_pick(width, 22, 28) },
                         padding: @width {
                             Padding {
                                 top: Dimension::px(0),
-                                right: Dimension::px(pick(width, 6, 8)),
+                                right: Dimension::px(header_pick(width, 6, 8)),
                                 bottom: Dimension::px(0),
-                                left: Dimension::px(pick(width, 6, 8)),
+                                left: Dimension::px(header_pick(width, 6, 8)),
                             }
                         },
                         border_width: 1,
@@ -417,7 +434,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                             text_color: ${ if game.fast_speed() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                             text: ${ if game.fast_speed() { i18n::SPEED_2X } else { i18n::SPEED_1X } }
                         )
-                        View (visible: @width { !is_compact(width) }) {
+                        View (visible: @width { !compact_header(width) }) {
                             Text (
                                 visible: ${ game.input_mode() == InputMode::Keyboard },
                                 style: CAPTION,
@@ -430,13 +447,13 @@ fn hud_top(game: model!(Game)) -> Entity {
                     View (
                         padding: @width {
                             Padding {
-                                top: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                                right: Dimension::px(pick(width, 6, theme::GAP_MD)),
-                                bottom: Dimension::px(pick(width, 4, theme::GAP_SM)),
-                                left: Dimension::px(pick(width, 6, theme::GAP_MD)),
+                                top: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
+                                right: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
+                                bottom: Dimension::px(header_pick(width, 4, theme::GAP_SM)),
+                                left: Dimension::px(header_pick(width, 6, theme::GAP_MD)),
                             }
                         },
-                        column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_LG) },
+                        column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_LG) },
                         align: AlignItems::Center
                     ) [
                         Surface { skin: Skin::Plate, accent: ColorToken::Primary },
@@ -445,13 +462,13 @@ fn hud_top(game: model!(Game)) -> Entity {
                     }
                     Column (gap: theme::GAP_XS, align: AlignItems::Stretch) {
                         View (
-                            height: @width { pick(width, 22, 28) },
+                            height: @width { header_pick(width, 22, 28) },
                             padding: @width {
                                 Padding {
                                     top: Dimension::px(0),
-                                    right: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                    right: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
                                     bottom: Dimension::px(0),
-                                    left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                    left: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
                                 }
                             },
                             gap: theme::GAP_XS,
@@ -468,18 +485,18 @@ fn hud_top(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ if game.practice().is_some(){Phrase::new("Exit", "返回")}else{i18n::PAUSE} }
                             )
-                            View (visible: @width { !is_compact(width) }) {
+                            View (visible: @width { !compact_header(width) }) {
                                 prompt_cap (game.clone(), PROMPT_PAUSE)
                             }
                         }
                         View (
-                            height: @width { pick(width, 22, 28) },
+                            height: @width { header_pick(width, 22, 28) },
                             padding: @width {
                                 Padding {
                                     top: Dimension::px(0),
-                                    right: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                    right: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
                                     bottom: Dimension::px(0),
-                                    left: Dimension::px(pick(width, 6, theme::GAP_SM)),
+                                    left: Dimension::px(header_pick(width, 6, theme::GAP_SM)),
                                 }
                             },
                             gap: theme::GAP_XS,
@@ -496,7 +513,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ i18n::STATS }
                             )
-                            View (visible: @width { !is_compact(width) }) {
+                            View (visible: @width { !compact_header(width) }) {
                                 prompt_cap (game.clone(), PROMPT_STATS)
                             }
                         }
@@ -513,13 +530,13 @@ fn hud_top(game: model!(Game)) -> Entity {
 #[compose]
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
-        Column (style: METER, width: @width { pick(width, 108, 280) }) [IgnoreHitTest] {
+        Column (style: METER, width: @width { header_pick(width, 108, 280) }) [IgnoreHitTest] {
             Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
-                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
+                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                     text: ${ i18n::HP }
                 )
                 Text (
@@ -543,15 +560,15 @@ fn vitals(game: model!(Game)) -> Entity {
                 Text (
                     style: LABEL,
                     shrink: 0,
-                    font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
+                    font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                     text: ${ format_args!("{}/{}", game.hud().hp, game.hud().max_hp) },
                     capacity: 24
                 )
             }
             ProgressBar (
                 style: METER_BAR,
-                height: @width { Dimension::px(pick(width, theme::METER_H, theme::METER_H + 4)) },
+                height: @width { Dimension::px(header_pick(width, theme::METER_H, theme::METER_H + 4)) },
                 track_color: theme::TRACK,
                 fill_color: theme::METER_HP,
                 value: ${ ratio(game.hud().hp, game.hud().max_hp) }
@@ -559,7 +576,7 @@ fn vitals(game: model!(Game)) -> Entity {
             // Blue Slack Shield meter (absorbs damage before real HP; label hidden on compact mobile to stay <= 50px).
             View (
                 width: Dimension::FULL,
-                visible: @width { !is_compact(width) }
+                visible: @width { !compact_header(width) }
             ) [IgnoreHitTest] {
                 Row (
                     width: Dimension::FULL,
@@ -597,7 +614,7 @@ fn vitals(game: model!(Game)) -> Entity {
             View (
                 width: Dimension::FULL,
                 visible: ${ game.hud().collector_eta.is_some()
-                    || !is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())) }
+                    || !compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) }
             ) [IgnoreHitTest] {
                 Row (
                     width: Dimension::FULL,
@@ -641,7 +658,7 @@ fn vitals(game: model!(Game)) -> Entity {
             // Active 3-piece Transformation pills (desktop only; mobile views them via Stats panel).
             View (
                 width: Dimension::FULL,
-                visible: @width { !is_compact(width) }
+                visible: @width { !compact_header(width) }
             ) [IgnoreHitTest] {
                 Row (
                     visible: ${ game.hud().transformations != 0 },
@@ -678,7 +695,7 @@ fn vitals(game: model!(Game)) -> Entity {
                     text: ${ format_args!("{} {}/4", i18n::BLUEPRINT_FRAGS.get(), game.hud().blueprint_frags) },
                     capacity: 16
                 )
-                View (visible: @width { !is_compact(width) }) {
+                View (visible: @width { !compact_header(width) }) {
                     Text (
                         style: LABEL,
                         shrink: 0,
@@ -691,7 +708,7 @@ fn vitals(game: model!(Game)) -> Entity {
             }
             ProgressBar (
                 style: METER_BAR,
-                height: @width { Dimension::px(pick(width, theme::METER_H_THIN, theme::METER_H_THIN + 2)) },
+                height: @width { Dimension::px(header_pick(width, theme::METER_H_THIN, theme::METER_H_THIN + 2)) },
                 track_color: theme::TRACK,
                 fill_color: theme::METER_XP,
                 value: ${ ratio(game.hud().xp, game.hud().xp_next) }
@@ -704,7 +721,7 @@ fn vitals(game: model!(Game)) -> Entity {
 #[compose]
 fn run_state(game: model!(Game)) -> Entity {
     ui! {
-        Row (column_gap: @width { pick(width, 6, theme::GAP_SM) }, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (column_gap: @width { header_pick(width, 6, theme::GAP_SM) }, align: AlignItems::Center) [IgnoreHitTest] {
             Column (gap: 0, align: AlignItems::Center) {
                 Text (
                     style: CAPTION,
@@ -713,8 +730,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text: ${ format_args!("{}", game.hud().wave) },
                     capacity: 8
                 )
@@ -735,8 +752,8 @@ fn run_state(game: model!(Game)) -> Entity {
                 )
                 Text (
                     style: FIGURE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text_color: ${
                         if game.hud().tower_lockdown_secs > 0 {
                             ColorToken::Error
@@ -788,17 +805,17 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ if game.practice().is_some() && is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())) {i18n::KILLS}
+                    text: ${ if game.practice().is_some() && compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {i18n::KILLS}
                     else if crate::ui::safe_area::current().content_width() < 560 {
                         Phrase::new("Mats", "材料")
                     } else { i18n::MATERIALS } }
                 )
                 Text (
                     style: FIGURE,
-                    font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
+                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                     text_color: theme::COIN,
-                    text: ${ format_args!("{}",if game.practice().is_some() && is_compact(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
+                    text: ${ format_args!("{}",if game.practice().is_some() && compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
                         i64::from(game.hud().kills)
                     }else{i64::from(game.hud().materials)}) },
                     capacity: 12
@@ -807,7 +824,7 @@ fn run_state(game: model!(Game)) -> Entity {
             Column (
                 gap: 0,
                 align: AlignItems::Center,
-                visible: @width { !is_compact(width) }
+                visible: @width { !compact_header(width) }
             ) {
                 Text (
                     style: CAPTION,
@@ -824,7 +841,7 @@ fn run_state(game: model!(Game)) -> Entity {
             Column (
                 gap: 0,
                 align: AlignItems::Center,
-                visible: @width { !is_compact(width) }
+                visible: @width { !compact_header(width) }
             ) {
                 Text (
                     style: CAPTION,
@@ -861,7 +878,7 @@ fn boss_below_timer() -> bool {
 fn boss_strip_width(game: &crate::model::GameHandle) -> i32 {
     let area = crate::ui::safe_area::current();
     let w = area.content_width();
-    if !is_compact(Fixed::from_int(w)) {
+    if !compact_header(Fixed::from_int(w)) {
         return 0;
     }
     if boss_below_timer() {
@@ -938,29 +955,6 @@ fn boss_strip(game: model!(Game)) -> Entity {
 }
 
 /// Boss meter, centred flush under the top edge while a boss is alive.
-#[compose]
-fn boss_meter(game: model!(Game)) -> Entity {
-    ui! {
-        Column (
-            position: Position::Absolute,
-            top: 0,
-            left: 0,
-            width: Dimension::FULL,
-            height: Dimension::FULL,
-            padding: @width { Padding::px(pick(width, 6, HUD_EDGE)) },
-            align: AlignItems::Center,
-            visible: ${ game.hud().boss_name.is_some() && boss_strip_width(&game) == 0 }
-        ) [IgnoreHitTest] {
-            View (
-                visible: @width { is_compact(width) },
-                height: Dimension::px(82),
-                shrink: 0
-            )
-            boss_plate (game.clone())
-        }
-    }
-}
-
 /// The boss plate itself: the boss's portrait at the left, its name and
 /// current spell card on the top line, and under them a health bar cut into one
 /// segment per spell card, so the fight reads as phases instead of one draining
@@ -972,22 +966,16 @@ fn boss_plate(game: model!(Game)) -> Entity {
             visible: ${ plate_visible(&game) },
             shrink: 0,
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-            width: @width {
-                if width >= Fixed::from_int(1160) {
-                    Dimension::px(500)
-                } else if width >= Fixed::from_int(880) {
-                    Dimension::px(360)
-                } else {
-                    Dimension::px(220)
-                }
-            }
+            width: Dimension::FULL, max_width: 500
         ) [
             Surface { skin: Skin::Plate, accent: ColorToken::Primary },
             Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 900 },
             IgnoreHitTest,
         ] {
             Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
-                boss_portrait (game.clone())
+                View (visible: @width { width >= Fixed::from_int(320) },shrink:0) {
+                    boss_portrait (game.clone())
+                }
                 Column (
                     grow: 1,
                     min_width: 0,
@@ -998,7 +986,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         Text (
                             style: CAPTION_START,
                             shrink: 0,
-                            visible: @width { !is_compact(width) },
+                            visible: @width { width >= Fixed::from_int(400) },
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ i18n::BOSS }
                         )
@@ -1028,7 +1016,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             text: ${ active_card_name(&game) },
                             capacity: 32
                         )
-                        Row (gap: 4, shrink: 0, align: AlignItems::Center) {
+                        Row (visible: @width { width >= Fixed::from_int(360) }, gap: 4, shrink: 0, align: AlignItems::Center) {
                             walk ${ 0..boss_segments(&game) } with slot by slot {
                                 phase_diamond (game.clone(), slot)
                             }
