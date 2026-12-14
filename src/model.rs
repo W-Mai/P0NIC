@@ -5141,7 +5141,9 @@ impl Game {
                 match self.sim.phase {
                     Phase::LevelUp => self.choose_upgrade(index),
                     Phase::Shop if self.route_picker.is_some() => self.start_route(index),
-                    Phase::Shop => self.buy(index),
+                    // Number keys must open the same exchange preview as
+                    // tapping an equipment offer or pressing confirm.
+                    Phase::Shop => self.smart_buy(index),
                     _ => {}
                 }
                 false

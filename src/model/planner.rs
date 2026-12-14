@@ -401,8 +401,11 @@ mod tests {
                 g.refresh();
                 let original = snapshot(&g.sim);
                 let meta = g.save.read(|s| s.meta_bytes.clone());
-                g.smart_buy(0);
+                assert!(g.on_key(PhysicalKey::Digit1, true, false));
                 assert!(g.plan.unwrap().replace);
+                assert_eq!(snapshot(&g.sim), original);
+                assert!(g.on_key(PhysicalKey::Numpad2, true, false));
+                assert_eq!(g.plan.unwrap().offer, Some(0));
                 g.plan_slot(2);
                 let purchase = snapshot(g.proposal.as_ref().unwrap());
                 for fail in [false, true] {
