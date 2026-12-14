@@ -1031,7 +1031,13 @@ impl Sim {
         if version >= 10 {
             sim.injuries = Wire::get(&mut payload)?;
         }
-        (payload.is_empty() && sim.can_resume()).then_some(sim)
+        if !payload.is_empty() || !sim.can_resume() {
+            return None;
+        }
+        if version < 8 && sim.phase == Phase::Arena {
+            sim.adopt_legacy_encounter();
+        }
+        Some(sim)
     }
 
     fn can_resume(&self) -> bool {
@@ -1227,12 +1233,7 @@ mod tests {
         assert_eq!(tower.clearance_box_cost(), 15);
     }
 
-    #[test]
-    fn v7_keeps_the_shop_rng_and_starts_with_no_historical_triggers() {
-        let mut sim = run(RunMode::Classic);
-        sim.phase = Phase::Shop;
-        sim.gen_offers();
-        sim.clearance_draws = 1;
+    fn v7(sim: &Sim) -> Vec<u8> {
         let mut old = Vec::from(*MAGIC);
         7_u16.put(&mut old);
         sim.put(&mut old);
@@ -1245,6 +1246,62 @@ mod tests {
         sim.clearance_draws.put(&mut old);
         sim.next_spawn.put(&mut old);
         checksum(&old).put(&mut old);
+        old
+    }
+
+    #[test]
+    fn v7_in_progress_columns_and_urgent_notes_convert_once_without_replaying_the_phase() {
+        let mut tower = run(RunMode::Tower);
+        tower.tower.current_room = 6;
+        let p = *tower
+            .world_props
+            .props
+            .iter()
+            .find(|p| p.active && p.room_id == 6 && p.kind == PropKind::StonePillar)
+            .unwrap();
+        tower.boss_arena.nodes[0] = BossNode {
+            active: true,
+            kind: BossNodeKind::SupportPillar,
+            x: p.x + Fixed::from_int(20),
+            y: p.y,
+            radius: Fixed::from_int(30),
+            hp: Fixed::from_int(18),
+            max_hp: Fixed::from_int(99),
+            ..BossNode::default()
+        };
+        let s = Sim::load_checkpoint(&v7(&tower)).unwrap();
+        let n = s.boss_arena.nodes[0];
+        assert_eq!((n.x, n.y, n.hp), (p.x, p.y, Fixed::from_int(18)));
+        assert!(!s.world_props.props.iter().any(|prop| prop.active
+            && prop.kind == PropKind::StonePillar
+            && prop.x == p.x
+            && prop.y == p.y));
+        let _ = resume(&s);
+        let mut classic = run(RunMode::Classic);
+        classic.spawn_enemy(
+            EnemyId::ScopeCreep,
+            Fixed::from_int(670),
+            Fixed::from_int(500),
+            false,
+        );
+        classic.on_boss_phase_enter(0, 1);
+        let i = classic.urgent_note().unwrap();
+        classic.boss_arena.nodes[i].timer = Fixed::ZERO;
+        let mut s = Sim::load_checkpoint(&v7(&classic)).unwrap();
+        assert_eq!(s.following_stamp().unwrap().1.timer, counter::FOLLOW);
+        assert_eq!(s.enemies, classic.enemies);
+        assert_eq!(s.time, classic.time);
+        s.boss_arena.nodes[i].timer = Fixed::ZERO;
+        assert!(resume(&s).following_stamp().is_none());
+    }
+
+    #[test]
+    fn v7_keeps_the_shop_rng_and_starts_with_no_historical_triggers() {
+        let mut sim = run(RunMode::Classic);
+        sim.phase = Phase::Shop;
+        sim.gen_offers();
+        sim.clearance_draws = 1;
+        let old = v7(&sim);
         let restored = Sim::load_checkpoint(&old).unwrap();
         assert_eq!(bytes(&sim), bytes(&restored));
     }

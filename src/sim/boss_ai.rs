@@ -758,10 +758,38 @@ impl Sim {
         self.boss_arena.pending_clear_bullets = false;
     }
 
-    pub(super) fn spawn_boss_node(&mut self, mut node: BossNode) {
-        let Some(slot) = self.boss_arena.nodes.iter_mut().find(|n| !n.active) else {
-            return;
-        };
+    pub(super) fn spawn_boss_node(&mut self, node: BossNode) {
+        if let Some(i) = self.boss_arena.nodes.iter().position(|n| !n.active) {
+            self.boss_arena.nodes[i] = self.claim_column(node);
+        }
+    }
+
+    /// Saves through v7 can already be past the phase entry that sets
+    /// up a counter. Adopt just the live nodes, without spawning anything
+    /// or replaying phase rewards, damage, or the RNG draw.
+    pub(super) fn adopt_legacy_encounter(&mut self) {
+        for i in 0..MAX_BOSS_NODES {
+            let mut node = self.boss_arena.nodes[i];
+            if !node.active {
+                continue;
+            }
+            if node.kind == BossNodeKind::GoldStickyNote && node.timer.is_zero() {
+                node.timer = super::counter::FOLLOW;
+            }
+            self.boss_arena.nodes[i] = self.claim_column(node);
+        }
+        // The original twin could be defeated before its counterpart.
+        // Let the normal end-of-tick gate retire or promote the survivor.
+        if self
+            .enemies
+            .iter()
+            .any(|e| e.alive && (e.boss_role == BossRole::MergeIncoming || e.merge_branch()))
+        {
+            self.boss_arena.merge_split_done = true;
+        }
+    }
+
+    fn claim_column(&mut self, mut node: BossNode) -> BossNode {
         if self.tower.active
             && matches!(
                 node.kind,
@@ -793,7 +821,7 @@ impl Sim {
                 }
             }
         }
-        *slot = node;
+        node
     }
 
     /// The telegraph and the damage ray must agree on all cover in the room.
