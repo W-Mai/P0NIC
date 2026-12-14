@@ -8,6 +8,13 @@ use crate::view::arena::camera::CameraRig;
 pub enum Exercise {
     Loadout,
     Overtime,
+    Retry,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryResult {
+    Avoided,
+    Hit,
+    Exited,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,9 +50,10 @@ impl Game {
 
     pub fn has_review(&self) -> bool {
         self.screen == Screen::Results
-            && !self.sim.daily_run
-            && self.sim.clocked_out
-            && self.sim.phase == Phase::Victory
+            && (self.sim.final_hit().is_some()
+                || (!self.sim.daily_run
+                    && self.sim.clocked_out
+                    && self.sim.phase == Phase::Victory))
     }
     pub fn open_review(&mut self) {
         if self.has_review() {
@@ -58,6 +66,16 @@ impl Game {
     }
     pub fn start_exercise(&mut self) {
         if !self.review_open || !self.has_review() {
+            return;
+        }
+        if self.sim.phase == Phase::Defeat {
+            if self.retry_result.is_none()
+                && let Some(next) = self.sim.rehearse()
+            {
+                self.begin_practice(next, Exercise::Retry, 3);
+            } else {
+                self.close_review();
+            }
             return;
         }
         if self.shift.is_some() {
@@ -140,6 +158,14 @@ impl Game {
         let overtime = self.practice == Some(Exercise::Overtime);
         let kills = self.sim.kills.saturating_sub(origin.start_kills);
         let survived = self.sim.phase == Phase::Victory;
+        if self.practice == Some(Exercise::Retry) {
+            self.retry_result = Some(match self.sim.drill.and_then(|d| d.avoided) {
+                Some(true) => RetryResult::Avoided,
+                Some(false) => RetryResult::Hit,
+                None => RetryResult::Exited,
+            });
+            self.review_open = true;
+        }
         self.sim = origin.sim;
         self.dt_frac = origin.dt_frac;
         if overtime {
@@ -207,9 +233,14 @@ impl Game {
             self.update_manual_aim()
         }
         self.sync_camera();
-        self.sim
-            .step_with_focus(dt, self.player_move(), self.input_mode == InputMode::Touch);
-        let lost_hp = self.sim.hp_hit_pending;
+        let movement = self.player_move();
+        if self.practice == Some(Exercise::Retry) {
+            self.sim.rehearse_tick(dt, movement);
+        } else {
+            self.sim
+                .step_with_focus(dt, movement, self.input_mode == InputMode::Touch);
+        }
+        let lost_hp = self.sim.hp_hit_pending || self.practice == Some(Exercise::Retry);
         let hero = self.sim.config.character;
         for (event, contact) in self.sim.drain_with_contacts() {
             self.fx.ingest_contact(&event, contact);
@@ -251,6 +282,71 @@ mod tests {
     use super::*;
     use mirui::core::time::mock;
     use mirui::prelude::App;
+    #[test]
+    fn retry_is_once_only_and_preserves_the_original_revive_and_profile() {
+        let _time = mock::install();
+        mock::set_ms(0);
+        for exit in [true, false] {
+            let mut app = App::headless(710, 363);
+            let game = crate::install(&mut app);
+            game.set_mode(RunMode::Classic);
+            game.start_run();
+            game.update(|g| {
+                g.clear_cine();
+                g.sim.player.hp = Fixed::ONE;
+                g.sim.player.invuln = Fixed::ZERO;
+                g.sim.spawn_enemy_shot(
+                    g.sim.player.x,
+                    g.sim.player.y,
+                    Fixed::ZERO,
+                    Fixed::from_int(180),
+                    Fixed::from_int(8),
+                    crate::sim::ProjStyle::Bullet,
+                );
+                g.tick(17);
+                assert!(g.screen == Screen::Results && g.has_review());
+                let summary = g.summary;
+                let price = g.sim.revive_cost();
+                let original = g.save.read(|s| s.meta_bytes.clone());
+                let fatal = g.sim.final_hit().unwrap();
+                assert!(g.on_key(PhysicalKey::KeyT, true, false));
+                assert!(g.review_open);
+                g.start_exercise();
+                assert_eq!(g.practice, Some(Exercise::Retry));
+                g.save_progress();
+                if exit {
+                    g.dispatch_action(UiAction::Back);
+                } else {
+                    for _ in 0..190 {
+                        g.tick(g.clock_ms + 17);
+                        if g.practice.is_none() {
+                            break;
+                        }
+                    }
+                }
+                assert_eq!(
+                    g.retry_result,
+                    Some(if exit {
+                        RetryResult::Exited
+                    } else {
+                        RetryResult::Hit
+                    })
+                );
+                assert_eq!(g.screen, Screen::Results);
+                assert_eq!(g.summary, summary);
+                assert_eq!(g.sim.final_hit().unwrap(), fatal);
+                assert_eq!(g.sim.revive_cost(), price);
+                assert_eq!(original, g.save.read(|s| s.meta_bytes.clone()));
+                g.start_exercise();
+                assert!(!g.review_open && g.practice.is_none());
+                g.hotfix_revive();
+                assert_eq!(g.screen, Screen::Arena);
+                assert!(g.sim.player.alive && g.sim.debt.pct > 0 && !g.has_review());
+                assert_eq!(g.sim.meta.runs, 0);
+            });
+        }
+    }
+
     #[test]
     fn voluntary_shift_never_resettles_or_rolls_back_a_win() {
         let _time = mock::install();

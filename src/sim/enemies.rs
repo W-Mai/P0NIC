@@ -757,7 +757,13 @@ impl Sim {
             self.enemies[i].facing = Fixed::atan2(diry, dirx);
             if contact && d < er + self.player.radius {
                 let dmg = self.enemy_damage(&self.enemies[i]);
-                self.hurt_player(dmg, ex, ey);
+                // Contact distance was tested before the movement step.
+                let e = Enemy {
+                    x: ex,
+                    y: ey,
+                    ..self.enemies[i]
+                };
+                self.hurt_from(super::Threat::Body(e), dmg, ex, ey);
             }
         }
         self.feats.scores.high(super::RunStat::Crowd, alive);

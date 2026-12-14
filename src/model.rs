@@ -13,7 +13,7 @@ use mirui::prelude::*;
 use mirui::types::Fixed64;
 use mirui_sprite_stack::StackStage;
 pub use planner::{Plan, Undo};
-pub use practice::{Exercise, Shift};
+pub use practice::{Exercise, RetryResult, Shift};
 use std::rc::Rc;
 
 use crate::audio::CueId;
@@ -792,6 +792,8 @@ pub struct Game {
     pub review_open: bool,
     #[observe]
     pub shift: Option<Shift>,
+    #[observe]
+    pub retry_result: Option<RetryResult>,
     pub(crate) proposal: Option<Box<Sim>>,
     origin: Option<Box<practice::Origin>>,
     /// A mouse placement preview. Never part of a saved run.
@@ -868,6 +870,7 @@ impl Game {
         self.practice = None;
         self.review_open = false;
         self.shift = None;
+        self.retry_result = None;
         self.origin = None;
         self.pending_run_change = None;
         self.clear_cine();
@@ -1094,6 +1097,7 @@ impl Game {
             practice_seconds: 0,
             review_open: false,
             shift: None,
+            retry_result: None,
             proposal: None,
             origin: None,
             ring_drag: None,
@@ -4683,6 +4687,7 @@ impl Game {
             self.summary = Some(summary);
             self.item_page = 0;
             self.results_tab = ResultsTab::Report;
+            self.retry_result = None;
             self.review_open = false;
             self.screen = Screen::Results;
             self.paused = false;

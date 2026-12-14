@@ -724,7 +724,7 @@ fn run_state(game: model!(Game)) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        if game.practice()==Some(crate::model::Exercise::Overtime) {Phrase::new("OT","加班")} else if game.practice().is_some() {
+                        if game.practice()==Some(crate::model::Exercise::Retry){Phrase::new("Dodge","重练")}else if game.practice()==Some(crate::model::Exercise::Overtime) {Phrase::new("OT","加班")} else if game.practice().is_some() {
                             Phrase::new("Try","试打")
                         } else if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
                             i18n::LOCKDOWN_BADGE
@@ -745,7 +745,16 @@ fn run_state(game: model!(Game)) -> Entity {
                         }
                     },
                     text: ${
-                        if game.practice().is_some() {
+                        if game.practice()==Some(crate::model::Exercise::Retry){
+                            let _=game.revision();
+                            game.read(|g|{let d=g.sim.drill.unwrap_or(crate::sim::Rehearsal{remaining:Fixed::ZERO,lead:Fixed::ZERO,avoided:None});
+                                match d.avoided{
+                                    Some(true)=>Phrase::new("OK","躲开").get().into(),
+                                    Some(false)=>Phrase::new("Hit","命中").get().into(),
+                                    None=>{let t=(d.remaining*10).ceil().to_int();format!("{}.{}",t/10,t%10)}
+                                }
+                            })
+                        }else if game.practice().is_some() {
                             format!("{}s",game.practice_seconds())
                         } else if game.hud().tower_active {
                             if game.hud().tower_lockdown_secs > 0 {
@@ -2559,19 +2568,10 @@ thread_local! {
 /// frame, so every overlay may call it from its own binding.
 fn sync_feedback(game: &crate::model::GameHandle) {
     let (damage, kills, source, yaw_deg) = game.read(|g| {
-        let player = &g.sim.player;
-        let mut nearest: Option<(Fixed, Fixed, Fixed)> = None;
-        for enemy in g.sim.enemies.iter().filter(|enemy| enemy.alive) {
-            let (dx, dy) = (enemy.x - player.x, enemy.y - player.y);
-            let distance = dx * dx + dy * dy;
-            if nearest.is_none_or(|(best, _, _)| distance < best) {
-                nearest = Some((distance, dx, dy));
-            }
-        }
         (
             g.sim.damage_taken.to_int(),
             g.battle_kills(),
-            nearest.map(|(_, dx, dy)| (dx, dy)),
+            g.sim.incoming,
             if g.fx.rig.third_person {
                 g.fx.rig.yaw().to_int()
             } else {
@@ -2600,7 +2600,7 @@ fn sync_feedback(game: &crate::model::GameHandle) {
         }
         if damage > state.last_damage {
             state.last_damage = damage;
-            state.hit_ms = Some(now);
+            state.hit_ms = source.map(|_| now);
             if let Some((dx, dy)) = source {
                 let world_deg = (Fixed::atan2(dy, dx) * Fixed::from_int(180) / Fixed::PI).to_int();
                 state.hit_deg = world_deg + yaw_deg;

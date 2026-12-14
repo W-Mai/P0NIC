@@ -12,6 +12,7 @@ mod builds;
 mod clockout;
 mod encounters;
 mod feats;
+mod incidents;
 mod rooms;
 
 fn cfg(weapon: WeaponId) -> RunConfig {

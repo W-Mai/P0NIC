@@ -720,7 +720,8 @@ impl Sim {
             && self.has_effect(ItemEffect::LegacyBug)
             && self.rng.chance(Fixed::from_ratio(1, 25))
         {
-            self.hp_hit_pending |= self.player.hp > Fixed::ZERO;
+            self.incoming = None;
+            self.record_injury(super::Threat::Backfire, Fixed::ONE);
             let loss = self.player.hp.clamp(Fixed::ZERO, Fixed::ONE);
             self.wave_damage_taken += loss;
             self.player.real_hp_lost_wave += loss;

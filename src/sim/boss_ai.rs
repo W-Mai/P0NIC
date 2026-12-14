@@ -2047,7 +2047,12 @@ impl Sim {
                     && perp <= self.player.radius + Fixed::from_int(8)
                 {
                     self.boss_arena.coupling_tick_cd = Fixed::from_ratio(1, 2);
-                    self.hurt_player(Fixed::from_int(12), px, py);
+                    self.hurt_from(
+                        super::Threat::Link(bx, by, n.x, n.y),
+                        Fixed::from_int(12),
+                        px,
+                        py,
+                    );
                     break;
                 }
             }
@@ -2061,7 +2066,7 @@ impl Sim {
                     (self.boss_arena.heat_pct + Fixed::from_int(10) * dt).min(Fixed::from_int(100));
                 if self.boss_arena.heat_pct >= Fixed::from_int(100) {
                     self.boss_arena.heat_pct = Fixed::from_int(75);
-                    self.hurt_player(Fixed::from_int(5), px, py);
+                    self.hurt_from(super::Threat::Heat, Fixed::from_int(5), px, py);
                 }
             }
         }
@@ -2119,7 +2124,12 @@ impl Sim {
                         && perp <= self.boss_arena.laser.width + self.player.radius
                     {
                         self.boss_arena.laser.tick_cd = Fixed::from_ratio(1, 3);
-                        self.hurt_player(Fixed::from_int(18), px, py);
+                        self.hurt_from(
+                            super::Threat::Sweep(self.boss_arena.laser),
+                            Fixed::from_int(18),
+                            px,
+                            py,
+                        );
                     }
                 }
             }
@@ -2131,13 +2141,9 @@ impl Sim {
                 (self.boss_arena.board.fire_flash - dt).max(Fixed::ZERO);
             self.boss_arena.board.warn_timer -= dt;
             if self.boss_arena.board.warn_timer <= Fixed::ZERO {
-                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
-                let col = (((px - rx0) * 4 / rw.max(Fixed::ONE)).to_int()).clamp(0, 3) as u8;
-                let row = (((py - ry0) * 3 / rh.max(Fixed::ONE)).to_int()).clamp(0, 2) as u8;
-                if (col + row) % 2 == self.boss_arena.board.parity
-                    && !self.player_in_approval_zone()
-                {
-                    self.hurt_player(Fixed::from_int(16), px, py);
+                let parity = self.boss_arena.board.parity;
+                if self.in_judgement(parity) {
+                    self.hurt_from(super::Threat::Grid(parity), Fixed::from_int(16), px, py);
                 }
                 self.boss_arena.board.parity ^= 1;
                 self.boss_arena.board.warn_timer = Fixed::from_ratio(11, 10);

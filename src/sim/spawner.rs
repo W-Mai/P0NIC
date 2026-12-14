@@ -229,7 +229,7 @@ impl Sim {
                 HazardKind::Laugh => {
                     let d = dist(self.player.x, self.player.y, h.x, h.y);
                     if !self.cinematic && d <= h.radius + self.player.radius {
-                        self.hurt_player(h.damage, h.x, h.y);
+                        self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
                         // The laugh shockwave shoves the player away from the frog.
                         let (bw, bh) = self.world_bounds();
                         let (old_x, old_y) = (self.player.x, self.player.y);
@@ -259,7 +259,7 @@ impl Sim {
                         && !shielded_by_approval
                         && d <= h.radius + self.player.radius
                     {
-                        self.hurt_player(h.damage, h.x, h.y);
+                        self.hurt_from(super::Threat::Area(h), h.damage, h.x, h.y);
                         if h.palm {
                             let (bw, bh) = self.world_bounds();
                             let (old_x, old_y) = (self.player.x, self.player.y);

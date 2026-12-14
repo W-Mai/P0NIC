@@ -15,7 +15,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v7 adds the Intercept tag, clearance box price and pending spawn draw.
 // v8 appends stances and link counters.
 // v9 appends the current room decision and microphone handovers.
-const VERSION: u16 = 9;
+// v10 appends the last three actual HP losses. A drill itself is never saved.
+const VERSION: u16 = 10;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -872,6 +873,17 @@ record!(Tally {
     crit,
 });
 record!(Loadout { stance, tally });
+tags!(Threat {Body(e)=0,Shot(p)=1,Area(h)=2,Link(x,y,u,v)=3,Heat=4,Sweep(l)=5,Grid(parity)=6,Backfire=7,});
+record!(Injury {
+    threat,
+    time,
+    px,
+    py,
+    loss,
+    hp,
+    dash_cd,
+    stage
+});
 tags!(RoomBeat { Idle=0, Speech=1, Interrupted=2, Called=3, Circuit=4, Shorted=5, Spent=6, Powered=7, Overload=8, Salvage=9, Trial=10, Break=11, Left=12, Paid=13, });
 record!(RoomTask {
     room,
@@ -910,6 +922,7 @@ record!(Sim {
     clearance_draws: 0,
     loadout: Loadout::default(),
     room_task: RoomTask::default(),
+    injuries:[None;3],drill:None,incoming:None,
     focus: None,
     next_spawn: None,
 });
@@ -941,6 +954,7 @@ impl Sim {
         self.next_spawn.put(out);
         self.loadout.put(out);
         self.room_task.put(out);
+        self.injuries.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1014,11 +1028,14 @@ impl Sim {
         if version >= 9 {
             sim.room_task = RoomTask::get(&mut payload)?;
         }
+        if version >= 10 {
+            sim.injuries = Wire::get(&mut payload)?;
+        }
         (payload.is_empty() && sim.can_resume()).then_some(sim)
     }
 
     fn can_resume(&self) -> bool {
-        if !self.valid_room_task() {
+        if self.drill.is_some() || !self.valid_injuries() || !self.valid_room_task() {
             return false;
         }
         let t = &self.tower;

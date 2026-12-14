@@ -15,6 +15,8 @@ pub use counter::CounterHint;
 pub mod enemies;
 pub mod events;
 mod feats;
+mod incident;
+pub use incident::{Injury, Rehearsal, Threat};
 mod loadout;
 pub mod rooms;
 pub use loadout::{Loadout, Stance, Tally, Transfer};
@@ -293,6 +295,9 @@ pub struct Sim {
     pub ring_link_count: u8,
     pub loadout: Loadout,
     pub room_task: RoomTask,
+    pub injuries: [Option<Injury>; 3],
+    pub drill: Option<Rehearsal>,
+    pub(crate) incoming: Option<(Fixed, Fixed)>,
     pub(crate) ring_triggered_mask: u8,
     pub ring_pulse: [Fixed; MAX_WEAPONS],
     pub(crate) ring_hot_cache: [Fixed; MAX_WEAPONS],
@@ -455,6 +460,9 @@ impl Sim {
             ring_link_count: 0,
             loadout: Loadout::default(),
             room_task: RoomTask::default(),
+            injuries: [None; 3],
+            drill: None,
+            incoming: None,
             ring_triggered_mask: 0,
             ring_pulse: [Fixed::ZERO; MAX_WEAPONS],
             ring_hot_cache: [Fixed::ZERO; MAX_WEAPONS],
@@ -1015,9 +1023,14 @@ impl Sim {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn hurt_player(&mut self, amount: Fixed, x: Fixed, y: Fixed) -> bool {
+        self.hurt_from(Threat::Backfire, amount, x, y)
+    }
+
     /// Apply a hit to the player: Panic Dash Just Dodge, dodge, UndoCtrlZ, blue Slack Shield, armor, invuln, thorns.
     /// Returns true only when damage connects, including a hit absorbed by a shield.
-    pub(crate) fn hurt_player(&mut self, amount: Fixed, x: Fixed, y: Fixed) -> bool {
+    fn hurt_from(&mut self, threat: Threat, amount: Fixed, x: Fixed, y: Fixed) -> bool {
         if self.cinematic {
             return false;
         }
@@ -1118,8 +1131,9 @@ impl Sim {
                 }
             }
         }
+        self.incoming = threat.source(self.player.x, self.player.y);
         if hp_loss > Fixed::ZERO {
-            self.hp_hit_pending = true;
+            self.record_injury(threat, hp_loss);
             self.player.hp -= hp_loss;
             self.player.real_hp_lost_wave += hp_loss;
         }

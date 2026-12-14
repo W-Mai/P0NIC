@@ -392,7 +392,9 @@ impl Sim {
                         self.try_just_dodge(x, y);
                         removed = chain;
                     } else {
-                        if self.hurt_player(damage, x, y) && chain {
+                        if self.hurt_from(super::Threat::Shot(self.projectiles[i]), damage, x, y)
+                            && chain
+                        {
                             self.interest_chain_hit();
                         }
                         removed = true;

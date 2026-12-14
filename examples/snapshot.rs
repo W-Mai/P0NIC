@@ -3143,6 +3143,68 @@ fn main() {
                 app.tick();
             }
         }
+        "last_hits" | "retry" | "retry_result" | "retry_entry" => {
+            game.set_mode(sim::RunMode::Classic);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
+                let f = Fixed::from_int;
+                let s = &mut g.sim;
+                s.wave = 8;
+                s.wave_len = f(45);
+                s.player.hp = f(16);
+                for (i, kind) in [
+                    sim::HazardKind::Slam,
+                    sim::HazardKind::Spore,
+                    sim::HazardKind::Intercept(777),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    s.player.invuln = Fixed::ZERO;
+                    s.time += f(4);
+                    s.hazards.push(sim::Hazard {
+                        x: s.player.x + f(22),
+                        y: s.player.y + f(10),
+                        radius: f(76),
+                        delay: FIXED_DT,
+                        total: Fixed::ONE,
+                        damage: if i == 2 { f(40) } else { f(4) },
+                        kind,
+                        sky: None,
+                        palm: false,
+                    });
+                    s.step(
+                        FIXED_DT,
+                        MoveInput {
+                            x: Fixed::ZERO,
+                            y: Fixed::ZERO,
+                        },
+                    );
+                }
+                assert_eq!(s.phase, Phase::Defeat);
+            });
+            mock::advance_ms(16);
+            app.tick();
+            game.update(|g| {
+                assert!(g.has_review());
+                if scene != "retry_entry" {
+                    g.open_review();
+                }
+                if scene.starts_with("retry") && scene != "retry_entry" {
+                    g.start_exercise();
+                    assert!(g.sim.drill.is_some());
+                }
+                if scene == "retry_result" {
+                    for _ in 0..190 {
+                        g.tick(g.clock_ms + 17);
+                    }
+                }
+            });
+        }
         "clockout" | "overtime" | "overtime_live" | "overtime_score" => {
             game.set_mode(sim::RunMode::Classic);
             game.start_run();
