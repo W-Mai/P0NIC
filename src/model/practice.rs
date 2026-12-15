@@ -238,8 +238,7 @@ impl Game {
         if self.practice == Some(Exercise::Retry) {
             self.sim.rehearse_tick(dt, movement);
         } else {
-            self.sim
-                .step_with_focus(dt, movement, self.input_mode == InputMode::Touch);
+            self.sim.step_with_focus(dt, movement, self.aim_input());
         }
         let lost_hp = self.sim.hp_hit_pending || self.practice == Some(Exercise::Retry);
         let hero = self.sim.config.character;

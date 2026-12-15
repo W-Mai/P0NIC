@@ -122,6 +122,15 @@ pub struct MoveInput {
     pub y: Fixed,
 }
 
+/// Live input for one step, independent from movement and saved target locks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum AimInput {
+    Free,
+    Touch,
+    /// A camera-relative key or D-pad direction rotated into world space.
+    Direction(MoveInput),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RunConfig {
     pub character: CharacterId,
@@ -545,11 +554,10 @@ impl Sim {
     }
 
     pub fn step(&mut self, dt: Fixed, input: MoveInput) {
-        self.step_with_focus(dt, input, false);
+        self.step_with_focus(dt, input, AimInput::Free);
     }
 
-    /// Centre preference is live player input, never part of a checkpoint.
-    pub(crate) fn step_with_focus(&mut self, dt: Fixed, input: MoveInput, prefer_center: bool) {
+    pub(crate) fn step_with_focus(&mut self, dt: Fixed, input: MoveInput, aim: AimInput) {
         if dt <= Fixed::ZERO {
             return;
         }
@@ -583,9 +591,9 @@ impl Sim {
         if !self.cinematic || self.boss_uid.is_none() {
             self.update_synergy(dt);
             self.meme_tick(dt);
-            self.update_weapons(dt, prefer_center);
+            self.update_weapons(dt, aim);
         }
-        self.update_projectiles(dt);
+        self.update_projectiles(dt, aim);
         self.update_enemies(enemy_dt);
         self.update_boss_arena(enemy_dt);
         self.update_hazards(enemy_dt);

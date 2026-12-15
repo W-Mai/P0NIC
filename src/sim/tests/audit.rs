@@ -208,7 +208,7 @@ fn connect(sim: &mut Sim) {
     let p = &mut sim.projectiles[0];
     p.x = sim.player.x;
     p.y = sim.player.y;
-    sim.update_projectiles(FIXED_DT);
+    sim.update_projectiles(FIXED_DT, AimInput::Free);
 }
 
 #[test]
@@ -437,11 +437,11 @@ fn auto_targets_the_drone_during_a_lock_but_manual_aim_still_wins() {
     let mut manual = resume(&sim);
     manual.active.aim_mode = AimMode::Manual;
     manual.set_manual_aim(manual.player.x, manual.player.y + Fixed::from_int(200));
-    manual.update_weapons(FIXED_DT, false);
+    manual.update_weapons(FIXED_DT, AimInput::Free);
     assert!(manual.weapons[1].aim > Fixed::ONE);
     let mut normal = resume(&sim);
     break_drone(&mut normal);
-    normal.update_weapons(FIXED_DT, false);
+    normal.update_weapons(FIXED_DT, AimInput::Free);
     assert!(normal.weapons[1].aim > Fixed::ONE);
     let drone = sim
         .boss_arena
@@ -450,10 +450,10 @@ fn auto_targets_the_drone_during_a_lock_but_manual_aim_still_wins() {
         .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
         .unwrap();
     drone.hp = Fixed::ONE;
-    sim.update_weapons(FIXED_DT, false);
+    sim.update_weapons(FIXED_DT, AimInput::Free);
     assert!(sim.weapons[1].aim.abs() < Fixed::from_ratio(1, 100));
     for _ in 0..30 {
-        sim.update_projectiles(FIXED_DT);
+        sim.update_projectiles(FIXED_DT, AimInput::Free);
     }
     assert!(sim.boss_arena.locked_ring_slot.is_none());
 }

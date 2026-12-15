@@ -162,7 +162,7 @@ fn tap_beats_auto_for_melee_and_ranged_then_expires_or_cancels() {
         let uid = s.spawn_enemy(EnemyId::Runner, x + f(38), y, false);
         assert!(s.focus_on(Target::Enemy(uid)));
         s.weapons[0].cooldown = Fixed::ZERO;
-        s.update_weapons(FIXED_DT, false);
+        s.update_weapons(FIXED_DT, AimInput::Free);
         assert!(s.weapons[0].aim.abs() < Fixed::HALF);
         s.enemies.swap_remove(0);
         assert_eq!(s.focus_spot().unwrap().x, s.enemies[0].x);
@@ -182,7 +182,7 @@ fn tap_beats_auto_for_melee_and_ranged_then_expires_or_cancels() {
         assert!(s.focus_on(mark));
         assert_eq!(s.focus_in_range(f(10), f(10)), None);
         s.weapons[0].cooldown = Fixed::ZERO;
-        s.update_weapons(FIXED_DT, false);
+        s.update_weapons(FIXED_DT, AimInput::Free);
         assert!(s.weapons[0].aim > Fixed::ONE);
         if w == WeaponId::ShortClub {
             assert!(s.boss_arena.nodes[1].hp < f(90));

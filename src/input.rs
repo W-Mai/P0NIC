@@ -34,13 +34,45 @@ pub enum InputMode {
     Touch,
 }
 
-/// Cardinal menu-navigation direction shared by keyboard, D-pad and stick.
+/// Screen-relative cardinal direction shared by aim and menu navigation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavDir {
     Up,
     Down,
     Left,
     Right,
+}
+
+/// Keep the most recent *press* at the front. Rolling from right to up
+/// fires straight up, and releasing up restores right without a new press.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AimKeys([Option<NavDir>; 4]);
+
+impl AimKeys {
+    pub(crate) fn set(&mut self, dir: NavDir, down: bool) {
+        if let Some(i) = self.0.iter().position(|&key| key == Some(dir)) {
+            if !down {
+                self.0[i..].rotate_left(1);
+                self.0[3] = None;
+            }
+        } else if down {
+            self.0.rotate_right(1);
+            self.0[0] = Some(dir);
+        }
+    }
+
+    fn axis(self) -> Option<MoveInput> {
+        let (x, y) = match self.0[0]? {
+            NavDir::Up => (0, 1),
+            NavDir::Down => (0, -1),
+            NavDir::Left => (-1, 0),
+            NavDir::Right => (1, 0),
+        };
+        Some(MoveInput {
+            x: Fixed::from_int(x),
+            y: Fixed::from_int(y),
+        })
+    }
 }
 
 /// High-level semantic UI and combat actions shared by keyboard, gamepad and
@@ -164,6 +196,8 @@ impl TouchStickState {
 #[derive(Clone, Copy, Debug)]
 pub struct InputState {
     pub held: u8,
+    pub(crate) arrows: AimKeys,
+    pub(crate) dpad: AimKeys,
     pub focused: bool,
     pub suspended: bool,
     /// Pointer position in logical pixels, and whether it is over the surface.
@@ -188,6 +222,8 @@ impl Default for InputState {
     fn default() -> Self {
         Self {
             held: 0,
+            arrows: AimKeys::default(),
+            dpad: AimKeys::default(),
             focused: true,
             suspended: false,
             pointer: [Fixed::ZERO; 2],
@@ -250,6 +286,8 @@ impl InputState {
 
     pub fn clear(&mut self) {
         self.held = 0;
+        self.arrows = AimKeys::default();
+        self.dpad = AimKeys::default();
         self.analog_move = [Fixed::ZERO; 2];
         self.analog_turn = Fixed::ZERO;
         self.analog_aim = [Fixed::ZERO; 2];
@@ -271,6 +309,14 @@ impl InputState {
 
     pub fn set_analog_aim(&mut self, x: Fixed, y: Fixed) {
         self.analog_aim = [x, y];
+    }
+
+    pub(crate) fn aim_axis(&self, mode: InputMode) -> Option<MoveInput> {
+        match mode {
+            InputMode::Touch => None,
+            InputMode::Keyboard => self.arrows.axis().or_else(|| self.dpad.axis()),
+            InputMode::Gamepad => self.dpad.axis().or_else(|| self.arrows.axis()),
+        }
     }
 
     pub fn move_input(&self) -> MoveInput {
@@ -347,10 +393,10 @@ pub fn visibility(event: event!(HostVisibilityChanged), game: model!(Game)) {
 /// Map a physical key to a movement control, if it is one.
 pub fn move_control(key: PhysicalKey) -> Option<MoveControl> {
     match key {
-        PhysicalKey::ArrowUp | PhysicalKey::KeyW => Some(MoveControl::Up),
-        PhysicalKey::ArrowDown | PhysicalKey::KeyS => Some(MoveControl::Down),
-        PhysicalKey::ArrowLeft | PhysicalKey::KeyA => Some(MoveControl::Left),
-        PhysicalKey::ArrowRight | PhysicalKey::KeyD => Some(MoveControl::Right),
+        PhysicalKey::KeyW => Some(MoveControl::Up),
+        PhysicalKey::KeyS => Some(MoveControl::Down),
+        PhysicalKey::KeyA => Some(MoveControl::Left),
+        PhysicalKey::KeyD => Some(MoveControl::Right),
         _ => None,
     }
 }

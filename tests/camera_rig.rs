@@ -606,6 +606,67 @@ fn a_stationary_cursor_stays_on_target_during_camera_follow() {
 }
 
 #[test]
+fn arrows_fire_on_screen_axes_while_wasd_walks_independently() {
+    use mirui::input::event::input::PhysicalKey::*;
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(640, 360);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.select_weapon(WeaponId::Missile);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.toggle_aim();
+        g.input
+            .set_pointer(Fixed::from_int(123), Fixed::from_int(80), true);
+        let mut time = 0;
+        for third in [false, true] {
+            if third {
+                g.fx.rig.toggle(Fixed::ZERO);
+                settle(&mut g.fx.rig);
+            }
+            for (key, dx, dy) in [
+                (ArrowRight, 1, 0),
+                (ArrowUp, 0, 1),
+                (ArrowLeft, -1, 0),
+                (ArrowDown, 0, -1),
+            ] {
+                assert!(g.on_key(key, true, false));
+                let movement = g.input.move_input();
+                assert!(movement.x.is_zero() && movement.y.is_zero());
+                assert!(g.on_key(KeyD, true, false));
+                assert_eq!(g.input.move_input().x, Fixed::ONE);
+                g.sim.projectiles.clear();
+                g.sim.weapons[0].cooldown = Fixed::ZERO;
+                time += 32;
+                g.tick(time);
+                let shot = g.sim.projectiles.iter().find(|p| p.from_player).unwrap();
+                let (x, y) = if third { (dy, -dx) } else { (dx, dy) };
+                assert!(shot.vx * x + shot.vy * y > Fixed::from_int(100));
+                assert!((shot.vx * y - shot.vy * x).abs() < Fixed::ONE);
+                g.on_key(KeyD, false, false);
+                g.on_key(key, false, false);
+            }
+        }
+        // Rolling between keys takes the newest press, not OS key repeat.
+        g.on_key(ArrowUp, true, false);
+        g.on_key(ArrowLeft, true, false);
+        g.on_key(ArrowUp, true, true);
+        g.tick(time + 16);
+        assert!(g.sim.active.manual_aim_y > g.sim.player.y + Fixed::from_int(100));
+        g.on_key(ArrowLeft, false, false);
+        g.tick(time + 32);
+        assert!(g.sim.active.manual_aim_x > g.sim.player.x + Fixed::from_int(100));
+        g.set_focus(false);
+        g.set_focus(true);
+        g.input.set_analog_aim(Fixed::ONE, Fixed::ZERO);
+        g.tick(time + 48);
+        assert!(g.sim.active.manual_aim_y < g.sim.player.y - Fixed::from_int(100));
+    });
+}
+
+#[test]
 fn manual_right_stick_follows_camera_without_turning_it_or_snapping_to_the_mouse() {
     let _clock = mock::install();
     mock::set_ms(0);

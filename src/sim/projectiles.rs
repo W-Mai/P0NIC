@@ -5,7 +5,7 @@ use mirui::types::Fixed;
 use super::props::{ElementStimulus, SurfaceKind};
 use super::synergy::{AstFlags, SignalKind};
 use super::tower::TowerState;
-use super::{Sim, SimEvent, dist};
+use super::{AimInput, AimMode, Sim, SimEvent, dist};
 use crate::data::WeaponId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -100,7 +100,8 @@ pub struct Projectile {
 }
 
 impl Sim {
-    pub(crate) fn update_projectiles(&mut self, dt: Fixed) {
+    pub(crate) fn update_projectiles(&mut self, dt: Fixed, input: AimInput) {
+        let mut guided = None;
         let (px, py) = (self.player.x, self.player.y);
         let mut i = 0;
         while i < self.projectiles.len() {
@@ -143,10 +144,28 @@ impl Sim {
                     let (cx, cy) = (self.projectiles[i].x, self.projectiles[i].y);
                     let nova = self.projectiles[i].style == ProjStyle::OomSupernova;
                     let range = Fixed::from_int(if nova { 900 } else { 420 });
-                    let target = self
-                        .focus_spot()
-                        .filter(|s| dist(cx, cy, s.x, s.y) <= range)
-                        .map(|s| (s.x, s.y))
+                    // A homing upgrade must not immediately turn a directed
+                    // volley back toward the previous mark. Acquire once per
+                    // step, keeping the original seek radius of each shot.
+                    let lane = if !nova
+                        && self.active.aim_mode == AimMode::Auto
+                        && let AimInput::Direction(dir) = input
+                    {
+                        *guided.get_or_insert_with(|| {
+                            self.directional_targets(dir, range, range, false)
+                                .0
+                                .map(|j| (self.enemies[j].x, self.enemies[j].y))
+                        })
+                    } else {
+                        None
+                    };
+                    let target = lane
+                        .filter(|&(x, y)| dist(cx, cy, x, y) <= range)
+                        .or_else(|| {
+                            self.focus_spot()
+                                .filter(|s| dist(cx, cy, s.x, s.y) <= range)
+                                .map(|s| (s.x, s.y))
+                        })
                         .or_else(|| {
                             let ti = if nova {
                                 self.max_hp_enemy(cx, cy, range)

@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use mirui::types::Fixed;
 
-use crate::input::{InputMode, NavDir, UiAction};
+use crate::input::{AimKeys, InputMode, NavDir, UiAction};
 use crate::model::{Game, Screen};
 
 /// Radial inner deadzone for analog sticks (fraction of full throw).
@@ -57,6 +57,16 @@ impl GamepadSnapshot {
     pub fn any_input(&self) -> bool {
         self.buttons != 0 || stick_active(self.lx, self.ly) || stick_active(self.rx, self.ry)
     }
+
+    fn sync_dpad(&self, keys: &mut AimKeys, in_combat: bool) {
+        if !in_combat || !self.connected {
+            *keys = AimKeys::default();
+            return;
+        }
+        for (button, dir) in DPAD {
+            keys.set(dir, self.buttons & button != 0);
+        }
+    }
 }
 
 /// Stateful edge-detector and menu auto-repeat driver. Pure Rust so unit tests
@@ -96,18 +106,18 @@ pub fn deadzone_axis(v: f32) -> Fixed {
     Fixed::from_f32(scaled.copysign(v))
 }
 
+const DPAD: [(u16, NavDir); 4] = [
+    (btn::DPAD_UP, NavDir::Up),
+    (btn::DPAD_DOWN, NavDir::Down),
+    (btn::DPAD_LEFT, NavDir::Left),
+    (btn::DPAD_RIGHT, NavDir::Right),
+];
+
 fn stick_nav_dir(snap: &GamepadSnapshot) -> Option<NavDir> {
-    if snap.buttons & btn::DPAD_UP != 0 {
-        return Some(NavDir::Up);
-    }
-    if snap.buttons & btn::DPAD_DOWN != 0 {
-        return Some(NavDir::Down);
-    }
-    if snap.buttons & btn::DPAD_LEFT != 0 {
-        return Some(NavDir::Left);
-    }
-    if snap.buttons & btn::DPAD_RIGHT != 0 {
-        return Some(NavDir::Right);
+    for (button, dir) in DPAD {
+        if snap.buttons & button != 0 {
+            return Some(dir);
+        }
     }
     if snap.lx.abs() >= snap.ly.abs() {
         if snap.lx <= -NAV_THRESHOLD {
@@ -175,18 +185,7 @@ impl GamepadDriver {
 
         // Analog movement & camera turn.
         let move_axis = if in_combat {
-            let mut axis = radial_stick(snap.lx, snap.ly);
-            // Also allow D-pad movement in combat for arcade-pad players.
-            if axis[0].is_zero() && axis[1].is_zero() {
-                let dx = i32::from(snap.buttons & btn::DPAD_RIGHT != 0)
-                    - i32::from(snap.buttons & btn::DPAD_LEFT != 0);
-                let dy = i32::from(snap.buttons & btn::DPAD_UP != 0)
-                    - i32::from(snap.buttons & btn::DPAD_DOWN != 0);
-                if dx != 0 || dy != 0 {
-                    axis = [Fixed::from_int(dx), Fixed::from_int(dy)];
-                }
-            }
-            axis
+            radial_stick(snap.lx, snap.ly)
         } else {
             [Fixed::ZERO; 2]
         };
@@ -302,6 +301,7 @@ pub fn poll_into(game: &mut Game, now_ms: u64) {
     }
     let snap = platform_poll();
     let in_combat = crate::input::combat_input_enabled(game);
+    snap.sync_dpad(&mut game.input.dpad, in_combat);
 
     DRIVER.with(|cell| {
         let mut driver = cell.borrow_mut();
@@ -664,6 +664,32 @@ mod tests {
         let [x, y] = radial_stick(0.0, -1.0);
         assert_eq!(x, Fixed::ZERO);
         assert!(y > Fixed::from_f32(0.95), "stick up maps to +y in sim");
+    }
+
+    #[test]
+    fn dpad_aim_is_independent_of_walk_menu_and_disconnect() {
+        let mut driver = GamepadDriver::default();
+        let mut input = crate::input::InputState::default();
+        let mut snap = GamepadSnapshot {
+            connected: true,
+            buttons: btn::DPAD_LEFT,
+            ..Default::default()
+        };
+        let (axis, _, active, actions) = driver.apply(snap, 0, true);
+        assert!(active && actions.iter().next().is_none());
+        assert_eq!(axis, [Fixed::ZERO; 2]);
+        snap.sync_dpad(&mut input.dpad, true);
+        assert_eq!(input.aim_axis(InputMode::Gamepad).unwrap().x, -Fixed::ONE);
+        snap.ly = -1.0;
+        snap.buttons |= btn::DPAD_DOWN;
+        assert_eq!(driver.apply(snap, 16, true).0, [Fixed::ZERO, Fixed::ONE]);
+        snap.sync_dpad(&mut input.dpad, true);
+        assert_eq!(input.aim_axis(InputMode::Gamepad).unwrap().y, -Fixed::ONE);
+        snap.sync_dpad(&mut input.dpad, false);
+        assert!(input.aim_axis(InputMode::Gamepad).is_none());
+        snap.sync_dpad(&mut input.dpad, true);
+        GamepadSnapshot::default().sync_dpad(&mut input.dpad, true);
+        assert!(input.aim_axis(InputMode::Gamepad).is_none());
     }
 
     #[test]

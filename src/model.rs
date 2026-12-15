@@ -28,8 +28,8 @@ use crate::i18n::Lang;
 use crate::input::{self, InputMode, InputState, NavDir, UiAction};
 use crate::save::SaveHandle;
 use crate::sim::{
-    AimMode, ElementReactionKind, MetaState, OfferKind, Phase, RingEntry, RouteForkKind, RunConfig,
-    RunMode, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
+    AimInput, AimMode, ElementReactionKind, MetaState, OfferKind, Phase, RingEntry, RouteForkKind,
+    RunConfig, RunMode, RunSummary, Sim, SimEvent, Unlocks, UpgradeKind,
 };
 use crate::view::Fx;
 use crate::view::arena::camera::Threat;
@@ -1333,11 +1333,8 @@ impl Game {
                     if sub > 0 && (self.sim.phase != Phase::Arena || self.blocks_sim_cine()) {
                         break;
                     }
-                    self.sim.step_with_focus(
-                        step_dt,
-                        move_input,
-                        self.input_mode == InputMode::Touch && self.autoplay == Autoplay::Off,
-                    );
+                    self.sim
+                        .step_with_focus(step_dt, move_input, self.aim_input());
                     hp_damaged |= self.sim.hp_hit_pending;
                     for (event, contact) in self.sim.drain_with_contacts() {
                         self.fx.ingest_contact(&event, contact);
@@ -1512,7 +1509,9 @@ impl Game {
             }
             // Left alone, the camera turns toward wherever the fight is.
             if !self.has_camera_cine() {
-                if self.sim.active.aim_mode == AimMode::Auto {
+                if self.sim.active.aim_mode == AimMode::Auto
+                    && !matches!(self.aim_input(), AimInput::Direction(_))
+                {
                     let threat = self.threat();
                     self.fx.rig.drift(elapsed_ms, threat);
                 }
@@ -1663,13 +1662,39 @@ impl Game {
     }
 
     #[model(local)]
+    pub(crate) fn held_aim(&self) -> Option<crate::sim::MoveInput> {
+        if self.autoplay == Autoplay::Off {
+            self.input.aim_axis(self.input_mode)
+        } else {
+            None
+        }
+    }
+
+    fn aim_input(&self) -> AimInput {
+        if let Some(axis) = self.held_aim() {
+            return AimInput::Direction(Self::camera_relative(axis, self.fx.rig.yaw()));
+        }
+        if self.input_mode == InputMode::Touch && self.autoplay == Autoplay::Off {
+            return AimInput::Touch;
+        }
+        AimInput::Free
+    }
+
+    #[model(local)]
     pub(crate) fn update_manual_aim(&mut self) {
         use crate::view::arena::camera;
         let player = [self.sim.player.x, self.sim.player.y];
         let (bw, bh) = self.sim.world_bounds();
         let [x, y] = self.input.analog_aim;
-        let target = if !x.is_zero() || !y.is_zero() {
-            let dir = Self::camera_relative(crate::sim::MoveInput { x, y }, self.fx.rig.yaw());
+        let direction = match self.aim_input() {
+            AimInput::Direction(dir) => Some(dir),
+            _ if !x.is_zero() || !y.is_zero() => Some(Self::camera_relative(
+                crate::sim::MoveInput { x, y },
+                self.fx.rig.yaw(),
+            )),
+            _ => None,
+        };
+        let target = if let Some(dir) = direction {
             let ray = [dir.x, dir.y].map(|v| f64::from(v.to_f32()) * 220.0);
             Some(camera::clip_aim(player, ray, [bw, bh]))
         } else if self.input.pointer_present && self.input_mode == InputMode::Keyboard {
@@ -2742,6 +2767,10 @@ impl Game {
 
     #[model(local)]
     pub fn on_key(&mut self, key: PhysicalKey, pressed: bool, repeat: bool) -> bool {
+        // An overlay can open between the press and release of an aim key.
+        if !pressed && let Some(dir) = input::arrow_nav_dir(key) {
+            self.input.arrows.set(dir, false);
+        }
         if self.aftermath.holding() {
             if pressed
                 && !repeat
@@ -2779,6 +2808,12 @@ impl Game {
             && !crate::ui::settings::settings_ui().get().open
             && !crate::ui::codex::meta_ui().get().open;
 
+        if in_combat && let Some(dir) = input::arrow_nav_dir(key) {
+            if pressed && !repeat {
+                self.input.arrows.set(dir, true);
+            }
+            return true;
+        }
         // Movement & camera turn keys only latch while fighting (or releasing
         // an already-held key so keys never stick across screen transitions).
         if let Some(control) = input::move_control(key) {

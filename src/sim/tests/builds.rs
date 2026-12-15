@@ -190,7 +190,7 @@ fn the_consumed_signal_belongs_to_the_shot_not_to_the_whole_loadout() {
     for w in &mut s.weapons {
         w.cooldown = Fixed::ZERO;
     }
-    s.update_weapons(FIXED_DT, false);
+    s.update_weapons(FIXED_DT, AimInput::Free);
     assert_eq!(s.last_transfer(0).unwrap().shock, 1);
     assert_eq!(s.last_transfer(3).unwrap().heat, 1);
     let mut bytes = vec![];
@@ -210,7 +210,7 @@ fn the_consumed_signal_belongs_to_the_shot_not_to_the_whole_loadout() {
     for w in &mut s.weapons {
         w.cooldown = Fixed::ZERO;
     }
-    s.update_weapons(FIXED_DT, false);
+    s.update_weapons(FIXED_DT, AimInput::Free);
     assert!(!s.projectiles.is_empty());
     assert!(
         !s.projectiles

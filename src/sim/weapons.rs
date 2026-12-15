@@ -6,7 +6,9 @@ use super::active::AimMode;
 use super::projectiles::{ProjStyle, Projectile};
 use super::stats::{BASE_CRIT, armor_multiplier};
 use super::synergy::{AstFlags, SignalKind};
-use super::{MAX_PROJECTILES, MAX_WEAPONS, Sim, SimEvent, angle_diff, deg_to_rad, dist};
+use super::{
+    AimInput, MAX_PROJECTILES, MAX_WEAPONS, MoveInput, Sim, SimEvent, angle_diff, deg_to_rad, dist,
+};
 use crate::data::{ItemEffect, Stat, TransformTag, WeaponId, WeaponKind};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,7 +61,7 @@ impl Sim {
         angle_diff(aim, self.cam_yaw_rad).abs() <= deg_to_rad(Fixed::from_int(half_deg))
     }
 
-    pub(crate) fn update_weapons(&mut self, dt: Fixed, prefer_center: bool) {
+    pub(crate) fn update_weapons(&mut self, dt: Fixed, input: AimInput) {
         let (px, py) = (self.player.x, self.player.y);
         let mut as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
             .max(Fixed::from_ratio(1, 5))
@@ -103,50 +105,18 @@ impl Sim {
             };
             let (aim, tx, ty) = if self.active.aim_mode == AimMode::Manual {
                 let (mx, my) = (self.active.manual_aim_x, self.active.manual_aim_y);
-                (Fixed::atan2(my - py, mx - px), mx, my)
-            } else if let Some((x, y)) = self.focus_in_range(base_range, scan_range) {
-                (Fixed::atan2(y - py, x - px), x, y)
-            } else if id != WeaponId::CtrlF
-                && let Some((x, y)) = self.chain_target(base_range, scan_range)
-            {
+                // Movement and fast-forward substeps can displace the player
+                // after the crosshair was projected. Keep key shots on axis.
+                let angle = match input {
+                    AimInput::Direction(v) => Fixed::atan2(v.y, v.x),
+                    _ => Fixed::atan2(my - py, mx - px),
+                };
+                (angle, mx, my)
+            } else if let Some((x, y)) = self.auto_target(id, base_range, scan_range, input) {
                 (Fixed::atan2(y - py, x - px), x, y)
             } else {
-                let ti = if id == WeaponId::CtrlF {
-                    self.max_hp_enemy(px, py, scan_range)
-                } else if prefer_center && self.in_third_person && def.kind == WeaponKind::Ranged {
-                    self.center_target(base_range, scan_range)
-                } else {
-                    self.nearest_enemy(px, py, scan_range)
-                };
-                if let Some(ti) = ti {
-                    let (ex, ey) = (self.enemies[ti].x, self.enemies[ti].y);
-                    // Only grant extended 3D range to targets inside the ±35 deg frontal cone!
-                    if dist(px, py, ex, ey) > base_range + self.enemies[ti].radius
-                        && !self.in_3d_focus_cone(ex, ey, 35)
-                    {
-                        let fallback = if id == WeaponId::CtrlF {
-                            self.max_hp_enemy(px, py, base_range)
-                        } else {
-                            self.nearest_enemy(px, py, base_range)
-                        };
-                        if let Some(fi) = fallback {
-                            let (fx, fy) = (self.enemies[fi].x, self.enemies[fi].y);
-                            (Fixed::atan2(fy - py, fx - px), fx, fy)
-                        } else {
-                            self.weapons[slot].cooldown = Fixed::ZERO;
-                            continue;
-                        }
-                    } else {
-                        (Fixed::atan2(ey - py, ex - px), ex, ey)
-                    }
-                } else if let Some((tx, ty)) =
-                    self.nearest_tower_auto_target(base_range.min(Fixed::from_int(180)))
-                {
-                    (Fixed::atan2(ty - py, tx - px), tx, ty)
-                } else {
-                    self.weapons[slot].cooldown = Fixed::ZERO;
-                    continue;
-                }
+                self.weapons[slot].cooldown = Fixed::ZERO;
+                continue;
             };
             let range = if self.in_3d_focus_cone(tx, ty, 35) {
                 scan_range
@@ -196,6 +166,104 @@ impl Sim {
                 self.fire_projectiles(id, tier, rslot, aim, px, py);
             }
         }
+    }
+
+    fn auto_target(
+        &self,
+        id: WeaponId,
+        base: Fixed,
+        extended: Fixed,
+        input: AimInput,
+    ) -> Option<(Fixed, Fixed)> {
+        let (px, py) = (self.player.x, self.player.y);
+        // A held direction temporarily overrides an old mark. Releasing
+        // the key restores normal focus without mutating the saved mark.
+        let (preferred, fallback) = match input {
+            AimInput::Direction(dir) => {
+                self.directional_targets(dir, base, extended, id == WeaponId::CtrlF)
+            }
+            _ => (None, None),
+        };
+        if let Some(i) = preferred {
+            return Some((self.enemies[i].x, self.enemies[i].y));
+        }
+        if let Some(point) = self.focus_in_range(base, extended) {
+            return Some(point);
+        }
+        if id != WeaponId::CtrlF
+            && let Some(point) = self.chain_target(base, extended)
+        {
+            return Some(point);
+        }
+        let target = if matches!(input, AimInput::Direction(_)) {
+            fallback
+        } else {
+            let normal = |reach| {
+                if id == WeaponId::CtrlF {
+                    self.max_hp_enemy(px, py, reach)
+                } else {
+                    self.nearest_enemy(px, py, reach)
+                }
+            };
+            if input == AimInput::Touch
+                && self.in_third_person
+                && id.def().kind == WeaponKind::Ranged
+                && id != WeaponId::CtrlF
+            {
+                self.center_target(base, extended)
+            } else {
+                normal(extended).and_then(|i| {
+                    let e = &self.enemies[i];
+                    if dist(px, py, e.x, e.y) > base + e.radius
+                        && !self.in_3d_focus_cone(e.x, e.y, 35)
+                    {
+                        normal(base)
+                    } else {
+                        Some(i)
+                    }
+                })
+            }
+        };
+        target
+            .map(|i| (self.enemies[i].x, self.enemies[i].y))
+            .or_else(|| self.nearest_tower_auto_target(base.min(Fixed::from_int(180))))
+    }
+
+    /// One scan per ready weapon. Split at ±45° around the chosen world
+    /// direction, retaining a clear fallback when that quadrant is empty.
+    pub(super) fn directional_targets(
+        &self,
+        dir: MoveInput,
+        base: Fixed,
+        extended: Fixed,
+        highest_hp: bool,
+    ) -> (Option<usize>, Option<usize>) {
+        let (px, py) = (self.player.x, self.player.y);
+        let mut best = [None; 2];
+        let mut scores = [(Fixed::MAX, Fixed::MAX); 2];
+        for (i, e) in self.enemies.iter().enumerate() {
+            if !e.targetable() {
+                continue;
+            }
+            let (dx, dy) = (e.x - px, e.y - py);
+            let forward = dx * dir.x + dy * dir.y;
+            let side = (dx * dir.y - dy * dir.x).abs();
+            let in_lane = forward > Fixed::ZERO && side <= forward;
+            let bucket = usize::from(in_lane);
+            let d = dist(px, py, e.x, e.y);
+            if d > extended + e.radius
+                || (d > base + e.radius && !self.in_3d_focus_cone(e.x, e.y, 35))
+            {
+                continue;
+            }
+            let cost = if in_lane { d + side } else { d };
+            let score = (if highest_hp { -e.hp } else { Fixed::ZERO }, cost);
+            if score < scores[bucket] && self.tower.shot_path_clear(px, py, e.x, e.y) {
+                scores[bucket] = score;
+                best[bucket] = Some(i);
+            }
+        }
+        (best[1], best[0])
     }
 
     /// Touch has no second stick. Let a deliberate turn pick a visible lane,

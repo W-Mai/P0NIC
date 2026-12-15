@@ -31,7 +31,9 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     }
     synergy_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     statuses_ground(p, cam, view, &game.sim, &game.fx, game.clock_ms);
-    ctrl_f_lock(p, cam, view, &game.sim, &game.fx);
+    if game.held_aim().is_none() {
+        ctrl_f_lock(p, cam, view, &game.sim, &game.fx);
+    }
     pickups(p, cam, view, &game.sim, game.clock_ms);
     spawns(p, cam, view, &game.fx);
     deaths(p, cam, view, &game.fx);
@@ -166,11 +168,61 @@ pub fn paint_readouts(
         let font = fonts.resolve(FontToken::Default.cache_key());
         numbers(&mut p, cam, view, game, &font);
     }
-    if game.sim.active.aim_mode == crate::sim::AimMode::Manual
-        && game.sim.phase == crate::sim::Phase::Arena
-        && game.sim.player.alive
-    {
-        manual_sight(&mut p, cam, view, &game.sim);
+    if game.sim.phase == crate::sim::Phase::Arena && game.sim.player.alive {
+        if game.sim.active.aim_mode == crate::sim::AimMode::Manual {
+            manual_sight(&mut p, cam, view, &game.sim);
+        } else if let Some(dir) = game.held_aim() {
+            priority_sight(&mut p, cam, view, &game.sim.player, dir);
+        }
+    }
+}
+
+fn sight_bounds(view: Rect) -> [f32; 4] {
+    let area = crate::ui::safe_area::current();
+    [
+        view.x.to_f32() + area.left as f32 + 18.0,
+        view.y.to_f32() + area.top as f32 + 18.0,
+        (view.x + view.w).to_f32() - area.right as f32 - 18.0,
+        (view.y + view.h).to_f32() - area.bottom as f32 - 18.0,
+    ]
+}
+
+/// Two short chevrons show the requested sector even when the nearest
+/// available target is elsewhere. This is a preference, not a target lock.
+fn priority_sight(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    hero: &crate::sim::Player,
+    dir: crate::sim::MoveInput,
+) {
+    let f = Fixed::from_int;
+    let [x, y, depth] = to_camera(cam, [hero.x, f(14), hero.y]);
+    let Some((center, scale)) = project_camera_space(cam, view, x, y, depth) else {
+        return;
+    };
+    let reach = (scale * 32 + f(18)).clamp(f(42), f(112));
+    let (dx, dy) = (dir.x, -dir.y);
+    let Some((_, _, x, y)) = super::paint::clip_segment(
+        center.x.to_f32(),
+        center.y.to_f32(),
+        (center.x + dx * reach).to_f32(),
+        (center.y + dy * reach).to_f32(),
+        sight_bounds(view),
+    ) else {
+        return;
+    };
+    let tip = Point::new(Fixed::from_f32(x), Fixed::from_f32(y));
+    let at = |back, side| Point::new(tip.x - dx * back - dy * side, tip.y - dy * back + dx * side);
+    for (back, color) in [
+        (10, Color::rgb(238, 154, 54)),
+        (0, Color::rgb(255, 241, 138)),
+    ] {
+        for (width, ink) in [(6, Color::rgba(38, 19, 43, 212)), (3, color)] {
+            for side in [-8, 8] {
+                p.line(at(back, 0), at(back + 8, side), ink, f(width));
+            }
+        }
     }
 }
 
@@ -186,19 +238,12 @@ fn manual_sight(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &cra
     let Some((pc, aim)) = super::camera::project_segment(cam, view, pos, target) else {
         return;
     };
-    let area = crate::ui::safe_area::current();
-    let bounds = [
-        view.x.to_f32() + area.left as f32 + 18.0,
-        view.y.to_f32() + area.top as f32 + 18.0,
-        (view.x + view.w).to_f32() - area.right as f32 - 18.0,
-        (view.y + view.h).to_f32() - area.bottom as f32 - 18.0,
-    ];
     let Some((_, _, x, y)) = super::paint::clip_segment(
         pc.x.to_f32(),
         pc.y.to_f32(),
         aim.x.to_f32(),
         aim.y.to_f32(),
-        bounds,
+        sight_bounds(view),
     ) else {
         return;
     };

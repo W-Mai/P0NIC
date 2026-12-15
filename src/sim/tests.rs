@@ -254,7 +254,7 @@ fn weapon_cadence_respects_cooldown() {
         Fixed::from_int(10000),
     );
     // First attack happens immediately (cooldown starts 0).
-    sim.update_weapons(FIXED_DT, false);
+    sim.update_weapons(FIXED_DT, AimInput::Free);
     let cd = sim.weapons[0].cooldown;
     assert!(cd > Fixed::ZERO, "cooldown should reset after attack");
     let expected = WeaponId::ShortClub.def().cooldown[0];
@@ -314,7 +314,7 @@ fn pierce_hits_multiple() {
     });
     // Advance until the projectile passes both enemies.
     for _ in 0..20 {
-        sim.update_projectiles(FIXED_DT);
+        sim.update_projectiles(FIXED_DT, AimInput::Free);
     }
     assert!(sim.enemies[0].hp < Fixed::from_int(10000));
     assert!(sim.enemies[1].hp < Fixed::from_int(10000));
@@ -3927,6 +3927,52 @@ fn blueprint_recycling_quotes_do_not_depend_on_the_remaining_fragments() {
 }
 
 #[test]
+fn held_aim_prefers_a_clear_sector_then_resumes_normal_priority() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.player.x = f(120);
+    s.player.y = f(120);
+    let east = AimInput::Direction(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    });
+    let fire = |s: &mut Sim, input| {
+        s.weapons[0].cooldown = Fixed::ZERO;
+        s.projectiles.clear();
+        s.update_weapons(FIXED_DT, input);
+        (s.projectiles[0].vx, s.projectiles[0].vy)
+    };
+    s.update_weapons(FIXED_DT, east);
+    assert!(
+        s.projectiles.is_empty(),
+        "empty sector must not waste a shot"
+    );
+    push_enemy(&mut s, EnemyId::Tank, f(120), f(162), f(200));
+    push_enemy(&mut s, EnemyId::Runner, f(268), f(130), f(20));
+    assert!(s.focus_on(focus::Target::Enemy(s.enemies[0].uid)));
+    assert!(fire(&mut s, east).0 > f(100));
+    s.projectiles[0].ast.insert(AstFlags::HOMING);
+    s.update_projectiles(FIXED_DT, east);
+    assert!(s.projectiles[0].vy.abs() < s.projectiles[0].vx / 10);
+    assert!(fire(&mut s, AimInput::Free).1 > f(100));
+    s.focus = None;
+    s.tower.active = true;
+    s.tower.set_tile(2, 1, TileKind::WallSolid);
+    assert!(fire(&mut s, east).1 > f(100));
+    s.tower.set_tile(2, 1, TileKind::DoorOpen);
+    assert!(fire(&mut s, east).0 > f(100));
+    s.tower.active = false;
+    s.in_third_person = true;
+    s.enemies[1].x = s.player.x + WeaponId::Missile.def().range + f(52);
+    s.cam_yaw_rad = Fixed::PI * Fixed::HALF;
+    assert!(fire(&mut s, east).1 > f(100), "no extra reach sideways");
+    s.cam_yaw_rad = Fixed::ZERO;
+    assert!(fire(&mut s, east).0 > f(100));
+    s.enemies[1].alive = false;
+    assert!(fire(&mut s, east).1 > f(100));
+}
+
+#[test]
 fn touch_focus_respects_contact_range_walls_and_explicit_aim() {
     let f = Fixed::from_int;
     let mut sim = Sim::new(cfg(WeaponId::Missile));
@@ -3939,7 +3985,14 @@ fn touch_focus_respects_contact_range_walls_and_explicit_aim() {
     push_enemy(&mut sim, EnemyId::Golem, f(297), f(161), f(200));
     let fire = |s: &mut Sim, assist| {
         s.weapons[0].cooldown = Fixed::ZERO;
-        s.update_weapons(FIXED_DT, assist);
+        s.update_weapons(
+            FIXED_DT,
+            if assist {
+                AimInput::Touch
+            } else {
+                AimInput::Free
+            },
+        );
         assert!(s.weapons[0].cooldown.is_positive());
         s.weapons[0].aim
     };
