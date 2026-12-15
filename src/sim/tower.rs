@@ -790,7 +790,9 @@ impl Sim {
                             ItemId::ThermalScope,
                             ItemId::FloorPlan,
                         ];
-                        let first = (self.config.seed as usize % tools.len()
+                        // Reduce before narrowing so 32-bit WebAssembly and
+                        // native runs offer the same item for a 64-bit seed.
+                        let first = ((self.config.seed % tools.len() as u64) as usize
                             + usize::from(floor / 2)
                             + usize::from(self.tower.lap))
                             % tools.len();

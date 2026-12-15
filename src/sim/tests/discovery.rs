@@ -77,6 +77,27 @@ fn standing_in_the_door_does_not_disclose_the_next_room_or_start_combat() {
 }
 
 #[test]
+fn survey_stock_uses_the_full_seed_and_skips_owned_tools() {
+    let mut config = cfg(WeaponId::Missile);
+    config.seed = 1_u64 << 32;
+    let mut s = Sim::new_with_mode(config, RunMode::Tower);
+    let stock = |s: &Sim| {
+        s.world_props.pedestals.iter().find_map(|p| match p.kind {
+            OfferKind::Item(id, _) if p.active && p.room_id == 0 && p.price > 0 => Some(id),
+            _ => None,
+        })
+    };
+    assert_eq!(stock(&s), Some(ItemId::ThermalScope));
+    s.enter_tower_floor(3, 0);
+    assert_eq!(stock(&s), Some(ItemId::FloorPlan));
+    s.grant_item(ItemId::VaultScanner, 1);
+    s.enter_tower_floor(5, 0);
+    assert_eq!(stock(&s), Some(ItemId::ThermalScope));
+    s.enter_tower_floor(1, 1);
+    assert_eq!(stock(&s), Some(ItemId::FloorPlan));
+}
+
+#[test]
 fn instruments_point_to_real_doors_and_never_map_the_other_side() {
     let mut s = fresh();
     assert_eq!(s.door_signals().vault, None);
