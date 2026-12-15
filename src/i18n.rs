@@ -575,6 +575,15 @@ pub const ACTIVE_LABEL: Phrase = Phrase::new("Active", "主动");
 pub const MACRO_LABEL: Phrase = Phrase::new("Macro", "宏");
 pub const AIM_AUTO: Phrase = Phrase::new("Auto", "自动");
 pub const AIM_MANUAL: Phrase = Phrase::new("Aim", "手瞄");
+pub const AIM_TOGGLE: Phrase = Phrase::new("Toggle aim", "切换瞄准");
+pub const AIM_KEYS: Phrase = Phrase::new(
+    "WASD move  ·  Hold arrows to steer auto aim or fire straight in manual",
+    "WASD 移动  ·  按住方向键，自动模式优先选敌，手动模式直射",
+);
+pub const AIM_PAD: Phrase = Phrase::new(
+    "LS move  ·  Hold D-pad to steer auto aim or fire straight in manual",
+    "左摇杆移动  ·  按住十字键，自动模式优先选敌，手动模式直射",
+);
 pub const HOTFIX_REVIVE: Phrase = Phrase::new("Hotfix Revive", "热修复复活");
 pub const MIDDLEWARE_TAG: Phrase = Phrase::new("PLUG", "插件");
 pub const EMPTY_SLOT: Phrase = Phrase::new("Empty", "空槽");

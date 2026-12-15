@@ -17,8 +17,8 @@ use crate::ui::live::{Glint, Pulse};
 use crate::ui::settings::settings_ui;
 use crate::ui::surface::{Skin, Surface};
 use crate::ui::widgets::{
-    DIM, LABEL, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap, is_compact, line_box, pad,
-    pick, prompt_cap, prompt_cap_on_primary, title_size,
+    DIM, LABEL, PROMPT_AIM, PROMPT_BACK, PROMPT_CONFIRM, TITLE, control_height, gap, is_compact,
+    line_box, pad, pick, prompt_cap, prompt_cap_on_primary, title_size,
 };
 
 /// Width of the language switch's segments, and the gap between them.
@@ -327,6 +327,21 @@ fn pause_content(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center,
                         visible: ${ game.input_mode() != InputMode::Touch }
                     ) [IgnoreHitTest] {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ if game.input_mode() == InputMode::Gamepad { i18n::AIM_PAD } else { i18n::AIM_KEYS } }
+                        )
+                        prompt_cap (game.clone(), PROMPT_AIM)
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            text_color: ColorToken::OnSurfaceVariant,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::AIM_TOGGLE }
+                        )
                         prompt_cap (game.clone(), PROMPT_BACK)
                         Text (
                             style: LABEL,
