@@ -3709,6 +3709,76 @@ fn main() {
                 game.toggle_full_map();
             }
         }
+        "sky_drops" | "sky_drops_3d" => {
+            use p0nic::sim::{Hazard, HazardKind, SkyKind};
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            if scene == "sky_drops_3d" {
+                game.toggle_camera();
+            }
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                let f = Fixed::from_int;
+                s.player.x = f(760);
+                s.player.y = f(470);
+                s.player.invuln = f(5);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                let items: [(i32, i32, Option<SkyKind>, bool, i32); 12] = [
+                    // Prominent Butcher's Cleavers (left & right tilt) near centre-left.
+                    (-185, 95, Some(SkyKind::Cleaver), false, 48),
+                    (-90, 75, Some(SkyKind::Cleaver), false, 44),
+                    // Top row of falling boss hazards.
+                    (15, 95, Some(SkyKind::Sword), false, 44),
+                    (115, 95, Some(SkyKind::Egg), false, 44),
+                    (215, 95, Some(SkyKind::Boulder), false, 46),
+                    // Mid/bottom row of corporate & elemental falling hazards (clear of hero).
+                    (-210, -70, Some(SkyKind::Calendar), false, 44),
+                    (-115, -70, Some(SkyKind::StickyNote), false, 44),
+                    (-15, -70, Some(SkyKind::Ember), false, 44),
+                    (95, -70, Some(SkyKind::CodeBlock), false, 44),
+                    (205, -70, Some(SkyKind::Pager), false, 44),
+                    (-265, 25, Some(SkyKind::AuditStamp), false, 44),
+                    // Giant clapping palms on the bottom-right.
+                    (185, -165, None, true, 78),
+                ];
+                for (i, (ox, oy, sky, palm, rad)) in items.into_iter().enumerate() {
+                    let delay = if palm {
+                        Fixed::from_ratio(45, 100)
+                    } else if i % 2 == 0 {
+                        Fixed::from_ratio(38, 100)
+                    } else {
+                        Fixed::from_ratio(28, 100)
+                    };
+                    s.hazards.push(Hazard {
+                        x: s.player.x + f(ox),
+                        y: s.player.y + f(oy),
+                        radius: f(rad),
+                        delay,
+                        total: Fixed::ONE,
+                        damage: f(1),
+                        kind: HazardKind::Slam,
+                        sky,
+                        palm,
+                    });
+                }
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "tower_floor4_map" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
