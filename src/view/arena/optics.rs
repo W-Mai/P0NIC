@@ -12,7 +12,10 @@ use mirui::prelude::*;
 use mirui_sprite_stack::Camera;
 
 use crate::model::{Game, fixed};
-use crate::sim::{AiState, BossNodeKind, BossRole, PickupKind, ProjStyle, PropKind, SurfaceKind};
+use crate::sim::{
+    AiState, BossNodeKind, BossRole, FieldEvent, HazardKind, PickupKind, ProjStyle, PropKind,
+    SurfaceKind,
+};
 use crate::view::arena::camera::{placement, project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 
@@ -309,10 +312,20 @@ impl OpticsField {
                     });
                 }
             } else if kind == 5 && t > Fixed::from_ratio(20, 100) {
-                // Cinematic / transformation resonance shockwave distortion!
+                // Cinematic / transformation resonance shockwave distortion + theme light flash!
                 let progress = (Fixed::ONE - t).clamp(Fixed::ZERO, Fixed::ONE);
                 let wave_r = radius * (Fixed::ONE + progress * Fixed::from_ratio(6, 10));
                 if let Some((cx, cy, rx, ry)) = to_buf(pos.x, Fixed::ZERO, pos.y, wave_r) {
+                    out.push_light(PointLight {
+                        cx,
+                        cy,
+                        rx: (rx * 12 / 10).max(24),
+                        ry: (ry * 12 / 10).max(18),
+                        r: (i16::from(color.r) * 58 / 100),
+                        g: (i16::from(color.g) * 58 / 100),
+                        b: (i16::from(color.b) * 58 / 100),
+                        intensity: ((t * Fixed::from_int(215)).to_int()).clamp(30, 225) as i16,
+                    });
                     out.push_shock(ShockWarp {
                         cx,
                         cy,
@@ -323,6 +336,114 @@ impl OpticsField {
                         tint: [color.r, color.g, color.b],
                     });
                 }
+            } else if matches!(kind, 2 | 3) && t > Fixed::from_ratio(25, 100) {
+                // 退退退 / 破鼎 shockwave refraction + warm impact light!
+                let progress = (Fixed::ONE - t).clamp(Fixed::ZERO, Fixed::ONE);
+                let wave_r = radius * (Fixed::ONE + progress * Fixed::from_ratio(35, 100));
+                if let Some((cx, cy, rx, ry)) = to_buf(pos.x, Fixed::ZERO, pos.y, wave_r) {
+                    out.push_light(PointLight {
+                        cx,
+                        cy,
+                        rx,
+                        ry,
+                        r: (i16::from(color.r) * 52 / 100),
+                        g: (i16::from(color.g) * 52 / 100),
+                        b: (i16::from(color.b) * 44 / 100),
+                        intensity: ((t * Fixed::from_int(195)).to_int()).clamp(25, 200) as i16,
+                    });
+                    out.push_shock(ShockWarp {
+                        cx,
+                        cy,
+                        rx,
+                        ry,
+                        band: (rx / 6).clamp(3, 8),
+                        strength: (((3 * warp_scale) / 100).max(1)) as i16,
+                        tint: [color.r, color.g, color.b],
+                    });
+                }
+            } else if kind == 0 && radius >= fixed(55.0) && t > Fixed::from_ratio(30, 100) {
+                let progress = (Fixed::ONE - t).clamp(Fixed::ZERO, Fixed::ONE);
+                let wave_r = radius * (Fixed::ONE + progress * Fixed::from_ratio(35, 100));
+                if let Some((cx, cy, rx, ry)) = to_buf(pos.x, Fixed::ZERO, pos.y, wave_r) {
+                    out.push_light(PointLight {
+                        cx,
+                        cy,
+                        rx,
+                        ry,
+                        r: (i16::from(color.r) * 48 / 100),
+                        g: (i16::from(color.g) * 48 / 100),
+                        b: (i16::from(color.b) * 48 / 100),
+                        intensity: ((t * Fixed::from_int(180)).to_int()).clamp(25, 185) as i16,
+                    });
+                }
+            }
+        }
+
+        // 2b. Active Boss Rotating Laser (Golem / Deadline / LegacyMonolith):
+        //     blazing muzzle, midpoint, and impact-point dynamic lighting + impact heat haze!
+        if sim.boss_arena.laser.active {
+            let l = sim.boss_arena.laser;
+            let len = sim.laser_occluded_length(l.origin_x, l.origin_y, l.angle, l.length);
+            let is_monolith = sim
+                .sweep_caster()
+                .is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
+            let (lr, lg, lb) = if is_monolith {
+                (28i16, 138i16, 86i16)
+            } else {
+                (146i16, 68i16, 24i16)
+            };
+            let charging = l.charge_timer > Fixed::ZERO;
+            let inten = if charging { 155 } else { 235 };
+            let (cs, sn) = (Fixed::cos_rad(l.angle), Fixed::sin_rad(l.angle));
+            for (frac_n, rad_w) in [(0, 120), (50, 110), (100, 135)] {
+                let d = len * Fixed::from_ratio(frac_n, 100);
+                let wx = l.origin_x + cs * d;
+                let wy = l.origin_y + sn * d;
+                if let Some((cx, cy, rx, ry)) =
+                    to_buf(fixed(wx), Fixed::ZERO, fixed(wy), Fixed::from_int(rad_w))
+                {
+                    out.push_light(PointLight {
+                        cx,
+                        cy,
+                        rx,
+                        ry,
+                        r: lr,
+                        g: lg,
+                        b: lb,
+                        intensity: inten,
+                    });
+                    if !charging && frac_n == 100 {
+                        out.push_heat(HeatZone {
+                            cx,
+                            cy: cy - ry / 3,
+                            rx: (rx * 65 / 100).max(12),
+                            ry: (ry * 75 / 100).max(14),
+                            amp: ((3 * warp_scale) / 100).max(1) as i16,
+                            phase: ((clock / 11) as i32) + cx * 3,
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2c. Tyrant / Nasdaq KPI Checkerboard detonation flash light + heat shimmer!
+        if sim.boss_arena.board.active && sim.boss_arena.board.fire_flash > Fixed::ZERO {
+            let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
+            let mx = rx0 + rw * Fixed::HALF;
+            let my = ry0 + rh * Fixed::HALF;
+            if let Some((cx, cy, rx, ry)) =
+                to_buf(fixed(mx), Fixed::ZERO, fixed(my), Fixed::from_int(260))
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 128,
+                    g: 46,
+                    b: 18,
+                    intensity: 195,
+                });
             }
         }
 
@@ -489,6 +610,78 @@ impl OpticsField {
                     g: 108,
                     b: 66,
                     intensity: 195,
+                });
+            } else if e.boss_role == BossRole::DebtCollector
+                && let Some((cx, cy, rx, ry)) = to_buf(
+                    fixed(e.x),
+                    Fixed::ZERO,
+                    fixed(e.y),
+                    fixed(e.radius) * Fixed::from_ratio(23, 10),
+                )
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 126,
+                    g: 28,
+                    b: 42,
+                    intensity: 195,
+                });
+            } else if e.boss_role == BossRole::NasdaqBehemoth
+                && let Some((cx, cy, rx, ry)) = to_buf(
+                    fixed(e.x),
+                    Fixed::ZERO,
+                    fixed(e.y),
+                    fixed(e.radius) * Fixed::from_ratio(24, 10),
+                )
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 128,
+                    g: 96,
+                    b: 22,
+                    intensity: 195,
+                });
+            } else if e.boss_role == BossRole::Phantom
+                && let Some((cx, cy, rx, ry)) = to_buf(
+                    fixed(e.x),
+                    Fixed::ZERO,
+                    fixed(e.y),
+                    fixed(e.radius) * Fixed::from_ratio(20, 10),
+                )
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 72,
+                    g: 24,
+                    b: 128,
+                    intensity: 175,
+                });
+            } else if e.boss_role == BossRole::MergeIncoming
+                && let Some((cx, cy, rx, ry)) = to_buf(
+                    fixed(e.x),
+                    Fixed::ZERO,
+                    fixed(e.y),
+                    fixed(e.radius) * Fixed::from_ratio(20, 10),
+                )
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 26,
+                    g: 88,
+                    b: 138,
+                    intensity: 175,
                 });
             }
             if e.stagger_timer > Fixed::ZERO {
@@ -745,6 +938,25 @@ impl OpticsField {
                         spin: spin_tick * 2,
                     });
                 }
+            } else if prop.kind == PropKind::ExplosiveBattery
+                && prop.timer > Fixed::ZERO
+                && let Some((cx, cy, rx, ry)) = to_buf(
+                    fixed(prop.x),
+                    Fixed::ZERO,
+                    fixed(prop.y),
+                    Fixed::from_int(145),
+                )
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 136,
+                    g: 48,
+                    b: 18,
+                    intensity: (185 + (flicker * 30) / 127).clamp(150, 225) as i16,
+                });
             } else if prop.kind == PropKind::ElevatorPortal
                 && let Some((cx, cy, rx, ry)) = to_buf(
                     fixed(prop.x),
@@ -766,7 +978,36 @@ impl OpticsField {
             }
         }
 
-        // Boss spell-card rings & OOM Supernova projectiles cast optical ripples!
+        // FieldEvent hazards (`Relay`, `Carrier`, `Echo`) cast distinct floor illumination!
+        for h in &sim.hazards {
+            let HazardKind::Field(ev) = h.kind else {
+                continue;
+            };
+            if !sim.tower.live_at(h.x, h.y) {
+                continue;
+            }
+            let (r, g, b, rad) = match ev {
+                FieldEvent::Relay(_) => (24, 128, 104, h.radius * Fixed::from_ratio(16, 10)),
+                FieldEvent::Carrier(_) => (92, 32, 136, h.radius * Fixed::from_ratio(16, 10)),
+                FieldEvent::Echo => (134, 52, 26, h.radius * Fixed::from_ratio(16, 10)),
+                FieldEvent::Row(_, _) | FieldEvent::Column(_, _) => continue,
+            };
+            if let Some((cx, cy, rx, ry)) = to_buf(fixed(h.x), Fixed::ZERO, fixed(h.y), fixed(rad))
+            {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r,
+                    g,
+                    b,
+                    intensity: 175,
+                });
+            }
+        }
+
+        // Boss spell-card rings & OOM Supernova projectiles cast optical ripples + floor glow!
         for (kind, phase, t) in fx.spells() {
             if t > Fixed::from_ratio(15, 100)
                 && let Some(boss) = sim.enemies.iter().find(|e| e.alive && e.kind == kind)
@@ -776,6 +1017,16 @@ impl OpticsField {
                 if let Some((cx, cy, rx, ry)) =
                     to_buf(fixed(boss.x), Fixed::ZERO, fixed(boss.y), wr)
                 {
+                    out.push_light(PointLight {
+                        cx,
+                        cy,
+                        rx: (rx * 12 / 10).max(24),
+                        ry: (ry * 12 / 10).max(18),
+                        r: 96,
+                        g: 36,
+                        b: 138,
+                        intensity: ((t * Fixed::from_int(195)).to_int()).clamp(30, 200) as i16,
+                    });
                     out.push_shock(ShockWarp {
                         cx,
                         cy,
@@ -801,6 +1052,16 @@ impl OpticsField {
                     fixed(proj.radius) * Fixed::from_int(3),
                 )
             {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 122,
+                    g: 84,
+                    b: 138,
+                    intensity: 195,
+                });
                 out.push_lens(GravityWarp {
                     cx,
                     cy,
@@ -810,6 +1071,24 @@ impl OpticsField {
                     horizon_q8: 52,
                     rim: [255, 206, 82],
                     spin: spin_tick * 2,
+                });
+            }
+        }
+
+        // Up to 2 live chain-lightning arcs flash bright cyan floor illumination!
+        for (a, b, life) in fx.chains().take(2) {
+            let mx = (a.x + b.x) * Fixed::HALF;
+            let my = (a.y + b.y) * Fixed::HALF;
+            if let Some((cx, cy, rx, ry)) = to_buf(mx, Fixed::ZERO, my, Fixed::from_int(96)) {
+                out.push_light(PointLight {
+                    cx,
+                    cy,
+                    rx,
+                    ry,
+                    r: 36,
+                    g: 118,
+                    b: 148,
+                    intensity: ((life * Fixed::from_int(900)).to_int()).clamp(40, 195) as i16,
                 });
             }
         }

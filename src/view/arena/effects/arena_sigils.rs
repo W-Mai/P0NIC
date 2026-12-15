@@ -1213,3 +1213,260 @@ pub(super) fn paint_following_stamp(
         );
     }
 }
+
+/// World-locked 8-petal dark-outlined golden pixel Zen Capybara Lotus Mandala (`SlackHeal`).
+pub(super) fn paint_zen_lotus(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    px: Fixed,
+    py: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(px.to_f32());
+    let cz = f64::from(py.to_f32());
+    let r_w = 70.0;
+    let r_t = r_w * TEX_PER_WORLD;
+    let inv_r_t = 1.0 / r_t;
+    let spin = (clock_ms as f64) * 0.0018;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 8.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.12 {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        let ang = sz.atan2(sx);
+
+        // 8-petal scalloped lotus contour (`0.76..1.00`)!
+        let lobe = (4.0 * (ang - spin)).cos().abs();
+        let petal_r = 0.72 + 0.28 * lobe;
+        if rn > petal_r {
+            let d = (rn - petal_r) / 0.14;
+            return if d < 1.0 && (((1.0 - d) * 9.0) as i32) > bayer {
+                [38, 20, 12, 128]
+            } else {
+                [0, 0, 0, 0]
+            };
+        }
+        let edge = petal_r - rn;
+        if edge < 0.045 {
+            return [38, 18, 12, 232];
+        }
+        if edge < 0.115 {
+            return if lobe > 0.72 {
+                [255, 250, 198, 244]
+            } else {
+                [255, 212, 78, 236]
+            };
+        }
+        // Inner counter-rotating 8-petal golden ring (`0.42..0.60`).
+        let inner_lobe = (4.0 * (ang + spin * 1.3 + core::f64::consts::FRAC_PI_8))
+            .cos()
+            .abs();
+        let inner_r = 0.42 + 0.16 * inner_lobe;
+        let id = (rn - inner_r).abs();
+        if id < 0.04 {
+            return [255, 242, 168, 224];
+        }
+        if id < 0.065 {
+            return [54, 28, 14, 192];
+        }
+        let cut = ((1.0 - rn * 0.65) * 9.0) as i32;
+        if cut > bayer {
+            [255, 194, 58, 78]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}
+
+/// World-locked player feet auras (`RollbackShield`, `Resign`, `RootMode`, `Tainted`, `Debt >= 100`).
+pub(super) fn paint_player_auras(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    clock_ms: u64,
+) {
+    let px = sim.player.x;
+    let py = sim.player.y;
+    if sim.active.rollback_shield_timer > Fixed::ZERO {
+        paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            px,
+            py,
+            Fixed::from_int(92),
+            [102, 234, 255],
+            [52, 162, 238],
+            [12, 26, 44],
+            None,
+            false,
+            clock_ms,
+        );
+    }
+    if sim.has_transformation(crate::data::TransformTag::SlackHeal)
+        && sim.player.vx == Fixed::ZERO
+        && sim.player.vy == Fixed::ZERO
+    {
+        paint_zen_lotus(p, cam, view, sim, px, py, clock_ms);
+    }
+    if sim.resign_active() {
+        paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            px,
+            py,
+            Fixed::from_int(32),
+            [142, 236, 255],
+            [92, 172, 248],
+            [14, 24, 46],
+            None,
+            true,
+            clock_ms,
+        );
+    }
+    if sim.active.root_mode_timer > Fixed::ZERO {
+        paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            px,
+            py,
+            Fixed::from_int(44),
+            [255, 96, 136],
+            [212, 42, 86],
+            [32, 10, 22],
+            None,
+            false,
+            clock_ms,
+        );
+    }
+    if sim.tainted {
+        let cx = f64::from(px.to_f32());
+        let cz = f64::from(py.to_f32());
+        let r_w = 26.0;
+        let inv_r_t = 1.0 / (r_w * TEX_PER_WORLD);
+        let spin = (clock_ms as f64) * 0.0028;
+        shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 5.0, 2.0, |wx, wz| {
+            let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+            let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+            let sx = f64::from(tx) + 0.5;
+            let sz = f64::from(tz) + 0.5;
+            let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+            if !(0.76..=1.10).contains(&rn) {
+                return [0, 0, 0, 0];
+            }
+            let ang = sz.atan2(sx);
+            let seg = (((ang - spin) * 3.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.72;
+            if !seg {
+                return [0, 0, 0, 0];
+            }
+            if rn > 1.02 || rn < 0.84 {
+                return [24, 8, 38, 224];
+            }
+            [236, 74, 212, 228]
+        });
+    }
+    if sim.debt.pct >= 100 {
+        let cx = f64::from(px.to_f32());
+        let cz = f64::from(py.to_f32());
+        let r_w = 34.0;
+        let inv_r_t = 1.0 / (r_w * TEX_PER_WORLD);
+        let tick = (clock_ms / 44) as i32;
+        shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 6.0, 2.0, |wx, wz| {
+            let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+            let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+            let jitter = if ((tz + tick) & 3) == 0 {
+                if ((tz + tick) & 4) == 0 { 2.0 } else { -2.0 }
+            } else {
+                0.0
+            };
+            let sx = f64::from(tx) + 0.5 + jitter;
+            let sz = f64::from(tz) + 0.5;
+            let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+            if !(0.80..=1.08).contains(&rn) {
+                return [0, 0, 0, 0];
+            }
+            if rn > 1.02 || rn < 0.86 {
+                return [28, 8, 22, 218];
+            }
+            if ((tx + tz + tick) & 2) == 0 {
+                [255, 58, 102, 232]
+            } else {
+                [226, 62, 255, 222]
+            }
+        });
+    }
+}
+
+/// World-locked Bayer-dithered pixel shockwave band for `rings_ground` (`kind == 5`
+/// cinematics/transformations & large `kind == 0` waves).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_shock_band(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    world_r: Fixed,
+    color: Color,
+    t_f: Fixed,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = f64::from(world_r.to_f32()).max(14.0);
+    let r_t = (r_w * TEX_PER_WORLD).max(8.0);
+    let inv_r_t = 1.0 / r_t;
+    let tf = f64::from(t_f.to_f32()).clamp(0.0, 1.0);
+    let band_in = (1.0 - (10.0 / r_t).clamp(0.14, 0.34)).max(0.45);
+    let rgb = [color.r, color.g, color.b];
+    let dark = [
+        (u16::from(color.r) * 18 / 100) as u8,
+        (u16::from(color.g) * 14 / 100) as u8,
+        (u16::from(color.b) * 24 / 100).max(16) as u8,
+    ];
+    let hot = [
+        color.r.saturating_add(72),
+        color.g.saturating_add(72),
+        color.b.saturating_add(72),
+    ];
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 6.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+        if rn > 1.05 || rn < band_in {
+            return [0, 0, 0, 0];
+        }
+        let bayer = bayer_at(tx, tz);
+        if rn > 0.99 {
+            return [dark[0], dark[1], dark[2], (220.0 * tf) as u8];
+        }
+        if rn > 0.91 {
+            return [hot[0], hot[1], hot[2], (248.0 * tf) as u8];
+        }
+        let trail = ((rn - band_in) / (0.91 - band_in).max(0.05)).clamp(0.0, 1.0);
+        let cut = (trail * 15.0) as i32;
+        if cut > bayer {
+            [rgb[0], rgb[1], rgb[2], (212.0 * tf) as u8]
+        } else {
+            [0, 0, 0, 0]
+        }
+    });
+}

@@ -109,26 +109,42 @@ pub(super) fn wiring(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game
     let f = Fixed::from_int;
     let r = s.tower.rooms[usize::from(task.room)];
     let (cx, cy) = r.center_world();
-    let mut line = |a: (Fixed, Fixed), b: (Fixed, Fixed), ink: Color| {
+    let mut conduit = |a: (Fixed, Fixed), b: (Fixed, Fixed), ink: Color| {
         if let Some((from, to)) = super::super::camera::project_segment(
             cam,
             view,
             [a.0, Fixed::ONE, a.1],
             [b.0, Fixed::ONE, b.1],
         ) {
-            p.line(from, to, Color::rgba(14, 20, 48, 176), f(6));
+            // Recessed industrial cable channel: dark iron gutter -> colored trace -> bright core.
+            p.line(from, to, Color::rgba(14, 16, 30, 224), f(8));
+            p.line(from, to, Color::rgba(28, 34, 58, 215), f(4));
             p.line(from, to, ink, f(2));
+            for end in [from, to] {
+                let ex = (end.x.to_int() & !1) - 4;
+                let ey = (end.y.to_int() & !1) - 4;
+                p.fill(
+                    Rect::new(f(ex), f(ey), f(8), f(8)),
+                    Color::rgba(16, 18, 34, 232),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(f(ex + 2), f(ey + 2), f(4), f(4)),
+                    ink,
+                    Fixed::ZERO,
+                );
+            }
         }
     };
     if task.beat == Powered {
         let h = f((i32::from(r.h) - 2) * TOWER_TILE / 2);
         for off in [-LANE, LANE] {
-            line(
+            conduit(
                 (cx + off, cy - h),
                 (cx + off, cy + h),
-                Color::rgba(91, 210, 248, 148),
+                Color::rgba(91, 218, 252, 205),
             );
-            line((cx + off, cy - f(65)), (cx, cy - f(65)), GOLD);
+            conduit((cx + off, cy - f(65)), (cx, cy - f(65)), GOLD);
         }
         return;
     }
@@ -146,12 +162,12 @@ pub(super) fn wiring(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game
         if let Some((x, y, _)) = s.coffee_target() {
             start = (x, y);
         }
-        line((prop.x, prop.y), start, wire);
+        conduit((prop.x, prop.y), start, wire);
     }
     if let Some(end) = s.nearest_door(r) {
         let turn = (end.0, start.1);
-        line(start, turn, wire);
-        line(turn, end, wire);
+        conduit(start, turn, wire);
+        conduit(turn, end, wire);
         let phase = Fixed::from_ratio(((game.clock_ms / 12) % 80) as i32, 80);
         let (a, b, t) = if phase < Fixed::HALF {
             (start, turn, phase * 2)
@@ -162,7 +178,18 @@ pub(super) fn wiring(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game
         if let Some(q) = project(cam, view, at)
             && on_screen(view, q)
         {
-            p.disc(q, f(3), Color::rgb(231, 255, 254));
+            let qx = q.x.to_int() & !1;
+            let qy = q.y.to_int() & !1;
+            p.fill(
+                Rect::new(f(qx - 4), f(qy - 4), f(8), f(8)),
+                Color::rgba(14, 24, 42, 232),
+                Fixed::ZERO,
+            );
+            p.fill(
+                Rect::new(f(qx - 2), f(qy - 2), f(4), f(4)),
+                Color::rgb(232, 255, 254),
+                Fixed::ZERO,
+            );
         }
     }
 }
