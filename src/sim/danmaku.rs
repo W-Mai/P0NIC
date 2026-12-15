@@ -375,20 +375,43 @@ impl Sim {
         let kind = self.enemies[i].kind;
         let role = self.enemies[i].boss_role;
         let phase = self.enemies[i].phase;
-        let (card, base_cd) = if role == super::boss_ai::BossRole::DebtCollector {
-            (
-                crate::data::audit_card(phase),
-                6 - i32::from(self.debt.collectors_defeated.min(2)),
-            )
-        } else if let Some(card) = crate::data::boss_card(kind, phase) {
-            (card, 6)
-        } else {
+        let Some(card) = super::boss_ai::encounter_card(role, kind, phase) else {
             return;
+        };
+        let base_cd = if role == super::boss_ai::BossRole::DebtCollector {
+            6 - i32::from(self.debt.collectors_defeated.min(2))
+        } else {
+            6
         };
         self.spell_cd[i] = Fixed::from_int(base_cd);
         let (ex, ey) = (self.enemies[i].x, self.enemies[i].y);
         let dmg = self.enemy_damage(&self.enemies[i]);
         self.cast_move(card.mv, ex, ey, dmg);
+        // MergeHell P3 ("Force Push" / "强推主干"): radial pushback shockwave + knockback!
+        if role == super::boss_ai::BossRole::Standard && kind == EnemyId::MergeHell && phase >= 2 {
+            self.emit(super::SimEvent::Explosion {
+                x: ex,
+                y: ey,
+                radius: Fixed::from_int(180),
+            });
+            let (px, py) = (self.player.x, self.player.y);
+            let d = super::dist(ex, ey, px, py);
+            if d > Fixed::from_int(8) && d < Fixed::from_int(240) {
+                let ux = (px - ex) / d;
+                let uy = (py - ey) / d;
+                let push = Fixed::from_int(96);
+                let (bw, bh) = self.world_bounds();
+                let pr = self.player.radius;
+                let tx = (px + ux * push).clamp(pr, bw - pr);
+                let ty = (py + uy * push).clamp(pr, bh - pr);
+                if self.tower.shot_path_clear(px, py, tx, ty)
+                    && self.tower.fits(tx, ty, pr, self.mobility())
+                {
+                    self.player.x = tx;
+                    self.player.y = ty;
+                }
+            }
+        }
         // Repeat Debt Collectors unlock an extra high-tier spell move per prior defeat!
         if role == super::boss_ai::BossRole::DebtCollector && self.debt.collectors_defeated >= 1 {
             let extra = match (self.rng.below(4) + u32::from(self.debt.collectors_defeated)) % 4 {
@@ -399,7 +422,6 @@ impl Sim {
             };
             self.cast_move(extra, ex, ey, dmg);
         }
-        let _ = card.pattern; // legacy generator retained on the card, not cast
     }
 
     /// Read lateral motion once. Integrating a turning velocity over the
@@ -421,10 +443,13 @@ impl Sim {
         {
             return;
         }
-        let sky = if boss.boss_role == super::boss_ai::BossRole::DebtCollector {
-            SkyKind::AuditStamp
-        } else {
-            match boss.kind {
+        let sky = match boss.boss_role {
+            super::boss_ai::BossRole::DebtCollector | super::boss_ai::BossRole::NasdaqBehemoth => {
+                SkyKind::AuditStamp
+            }
+            super::boss_ai::BossRole::LegacyMonolith => SkyKind::Boulder,
+            super::boss_ai::BossRole::Undefined404 => SkyKind::CodeBlock,
+            _ => match boss.kind {
                 EnemyId::Butcher => SkyKind::Cleaver,
                 EnemyId::Brood => SkyKind::Egg,
                 EnemyId::Golem => SkyKind::Boulder,
@@ -435,7 +460,7 @@ impl Sim {
                 EnemyId::MergeHell => SkyKind::CodeBlock,
                 EnemyId::ProdOutage => SkyKind::Pager,
                 _ => return,
-            }
+            },
         };
         let delay = super::counter::IMPACT;
         let turn = (lateral * delay / r).clamp(-Fixed::PI, Fixed::PI);
@@ -649,6 +674,95 @@ impl Sim {
                         f(36),
                         Fixed::HALF + f(j) * 10 / 100,
                         dmg / 2,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                }
+            }
+            MoveKind::CrossSlash(k) => {
+                // Two perpendicular arms (`+` or `×`) intersecting at the player's position.
+                let base = if self.rng.below(2) == 0 {
+                    Fixed::ZERO
+                } else {
+                    Fixed::PI / 4
+                };
+                let (c0, s0) = (Fixed::cos_rad(base), Fixed::sin_rad(base));
+                let (c1, s1) = (-s0, c0);
+                for s in -3..=3i32 {
+                    let dist_s = f(s * 68);
+                    let delay = Fixed::from_ratio(11, 20) + f(s.abs()) * 8 / 100;
+                    self.push_hazard(
+                        px + c0 * dist_s,
+                        py + s0 * dist_s,
+                        f(36),
+                        delay,
+                        dmg / 2,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                    if s != 0 {
+                        self.push_hazard(
+                            px + c1 * dist_s,
+                            py + s1 * dist_s,
+                            f(36),
+                            delay,
+                            dmg / 2,
+                            HazardKind::Slam,
+                            Some(k),
+                            false,
+                        );
+                    }
+                }
+            }
+            MoveKind::BoxTrap(k) => {
+                // Four-sided rectangular perimeter trap closing around the player.
+                let hw = f(155);
+                let hh = f(125);
+                for col in 0..4i32 {
+                    let ox = -hw + hw * 2 * col / 3;
+                    let d = Fixed::from_ratio(3, 5) + f(col) * 6 / 100;
+                    self.push_hazard(
+                        px + ox,
+                        py - hh,
+                        f(34),
+                        d,
+                        dmg * 2 / 5,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                    self.push_hazard(
+                        px + ox,
+                        py + hh,
+                        f(34),
+                        d,
+                        dmg * 2 / 5,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                }
+                for row in [-1i32, 1i32] {
+                    let oy = f(row * 42);
+                    let d = Fixed::from_ratio(17, 25) + f(i32::from(row > 0)) * 8 / 100;
+                    self.push_hazard(
+                        px - hw,
+                        py + oy,
+                        f(34),
+                        d,
+                        dmg * 2 / 5,
+                        HazardKind::Slam,
+                        Some(k),
+                        false,
+                    );
+                    self.push_hazard(
+                        px + hw,
+                        py + oy,
+                        f(34),
+                        d,
+                        dmg * 2 / 5,
                         HazardKind::Slam,
                         Some(k),
                         false,

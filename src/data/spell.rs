@@ -1,7 +1,7 @@
 //! Boss spell cards: each boss has 3 cards triggered by HP-fraction thresholds
 //! (100% / 66% / 33%). `boss` is `EnemyId as u16` for the four main bosses, or a
-//! roster id (300+) for the five mid bosses. `pattern` selects a supplementary
-//! danmaku generator; `mv` is the card's main large-area move (see `sim::danmaku`).
+//! roster id (300+) for the five mid bosses. `mv` is the card's main large-area
+//! move (see `sim::danmaku`).
 
 use super::{EnemyId, Text};
 use mirui::types::Fixed;
@@ -43,13 +43,15 @@ pub enum MoveKind {
     MultiRing,
     /// A horizontal line of themed impacts sweeping across the arena.
     SweepLine(SkyKind),
+    /// Two perpendicular intersecting lines (`+` / `×`) of themed impacts.
+    CrossSlash(SkyKind),
+    /// Four-sided rectangular perimeter trap closing around the player.
+    BoxTrap(SkyKind),
 }
 
 pub struct SpellCard {
     pub boss: u16,
     pub name: Text,
-    /// Supplementary danmaku generator pattern id.
-    pub pattern: u8,
     /// Activates when HP fraction drops to/below this value.
     pub threshold: Fixed,
     /// The card's main large-area move.
@@ -57,11 +59,10 @@ pub struct SpellCard {
 }
 
 macro_rules! card {
-    ($boss:expr, $en:expr, $zh:expr, $pat:expr, $th:expr, $mv:expr) => {
+    ($boss:expr, $en:expr, $zh:expr, $th:expr, $mv:expr) => {
         SpellCard {
             boss: $boss,
             name: ($en, $zh),
-            pattern: $pat,
             threshold: Fixed::from_ratio($th, 100),
             mv: $mv,
         }
@@ -70,12 +71,11 @@ macro_rules! card {
 
 pub const SPELL_CARD_COUNT: usize = 27;
 pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
-    // Butcher (14) — Redline Charge + 3D Support Pillars + Cross Cleaver
+    // Butcher (14) — Redline Cleave + 3-Hit Pillar Rampage + Cross Cleaver
     card!(
         14,
-        "Redline Charge",
-        "红毯锁链冲锋",
-        2,
+        "Redline Cleave",
+        "红毯斩击线",
         100,
         MoveKind::SweepLine(SkyKind::Cleaver)
     ),
@@ -83,7 +83,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         14,
         "Pillar Rampage",
         "三连撞柱狂冲",
-        3,
         66,
         MoveKind::ExpandRings
     ),
@@ -91,34 +90,24 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         14,
         "Cross Cleaver",
         "血案十字斩",
-        1,
         33,
-        MoveKind::LaserSweep(SkyKind::Cleaver)
+        MoveKind::CrossSlash(SkyKind::Cleaver)
     ),
     // Brood (15) — Egg Matrix + Violet Coupling Beams + Swarm Tide
     card!(
         15,
         "Egg Matrix",
         "虫卵矩阵",
-        5,
         100,
         MoveKind::SkyFall(SkyKind::Egg)
     ),
-    card!(
-        15,
-        "Coupling Beam",
-        "耦合死锁线",
-        6,
-        66,
-        MoveKind::ExpandRings
-    ),
-    card!(15, "Swarm Tide", "屎山虫潮", 9, 33, MoveKind::SpawnRing),
+    card!(15, "Coupling Beam", "耦合死锁线", 66, MoveKind::ExpandRings),
+    card!(15, "Swarm Tide", "屎山虫潮", 33, MoveKind::SpawnRing),
     // Golem (16) — Boulder Cover + 360 Core Laser + Shatter Quake
     card!(
         16,
         "Gravity Boulders",
         "重力巨石阵",
-        2,
         100,
         MoveKind::SkyFall(SkyKind::Boulder)
     ),
@@ -126,25 +115,22 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         16,
         "Core Meltdown",
         "核心360死光",
-        8,
         66,
         MoveKind::LaserSweep(SkyKind::Boulder)
     ),
-    card!(16, "Shatter Quake", "碎石震爆", 3, 33, MoveKind::MultiRing),
-    // Tyrant (17) — Algorithm Spiral + KPI Checkerboard + Layoff Verdict
+    card!(16, "Shatter Quake", "碎石震爆", 33, MoveKind::MultiRing),
+    // Tyrant (17) — Algorithm Box + KPI Checkerboard + Layoff Verdict
     card!(
         17,
         "Algorithm Box",
         "算法黑盒考场",
-        7,
         100,
-        MoveKind::SkyFall(SkyKind::Sword)
+        MoveKind::BoxTrap(SkyKind::Sword)
     ),
     card!(
         17,
         "KPI Checkerboard",
         "KPI审判棋盘",
-        3,
         66,
         MoveKind::MultiRing
     ),
@@ -152,7 +138,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         17,
         "Final Verdict",
         "裁员终审",
-        11,
         33,
         MoveKind::LaserSweep(SkyKind::Sword)
     ),
@@ -162,7 +147,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         300,
         "Gantt Sweep",
         "排期红线扫场",
-        2,
         100,
         MoveKind::SweepLine(SkyKind::Calendar)
     ),
@@ -170,17 +154,15 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         300,
         "Midnight Clock",
         "午夜钟摆节点",
-        8,
         66,
         MoveKind::LaserSweep(SkyKind::Calendar)
     ),
-    card!(300, "All-Nighter", "全员通宵", 3, 33, MoveKind::MultiRing),
+    card!(300, "All-Nighter", "全员通宵", 33, MoveKind::MultiRing),
     // ScopeCreep (301) — Sticky Wall + Gold P0 Note + Scope Blackhole
     card!(
         301,
         "Sticky Siege",
         "便签围城",
-        5,
         100,
         MoveKind::SkyFall(SkyKind::StickyNote)
     ),
@@ -188,32 +170,22 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         301,
         "Gold P0 Urgent",
         "金色P0急件",
-        6,
         66,
         MoveKind::ExpandRings
     ),
-    card!(
-        301,
-        "Scope Bloat",
-        "需求膨胀潮",
-        10,
-        33,
-        MoveKind::MultiRing
-    ),
+    card!(301, "Scope Bloat", "需求膨胀潮", 33, MoveKind::MultiRing),
     // TheBurnout (302) — Overheat + Orbiting Cool Zones + Thermal Runaway
     card!(
         302,
         "Thermal Overload",
         "全场红温过载",
-        2,
         100,
-        MoveKind::ExpandRings
+        MoveKind::SkyFall(SkyKind::Ember)
     ),
     card!(
         302,
         "Iced Americano",
         "贴身冰美式",
-        3,
         66,
         MoveKind::SkyFall(SkyKind::Ember)
     ),
@@ -221,17 +193,15 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         302,
         "Thermal Runaway",
         "热失控爆炎",
-        8,
         33,
         MoveKind::LaserSweep(SkyKind::Ember)
     ),
     // MergeHell (303) — Code Rain + Dual Branch Split + Force Push
-    card!(303, "Code Rain", "冲突代码雨", 3, 100, MoveKind::CodeRain),
+    card!(303, "Code Rain", "冲突代码雨", 100, MoveKind::CodeRain),
     card!(
         303,
         "Merge Conflict",
         "双分支死斗",
-        1,
         66,
         MoveKind::MergeConflict
     ),
@@ -239,7 +209,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         303,
         "Force Push",
         "强推主干",
-        8,
         33,
         MoveKind::LaserSweep(SkyKind::CodeBlock)
     ),
@@ -248,7 +217,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         304,
         "Site Blackout",
         "全站停电宕机",
-        2,
         100,
         MoveKind::SkyFall(SkyKind::Pager)
     ),
@@ -256,7 +224,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         304,
         "Server Rollback",
         "着火机柜回滚",
-        3,
         66,
         MoveKind::ExpandRings
     ),
@@ -264,7 +231,6 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         304,
         "Cascade Meltdown",
         "雪崩级联故障",
-        10,
         33,
         MoveKind::MultiRing
     ),
@@ -276,9 +242,8 @@ pub(crate) fn audit_card(phase: u8) -> &'static SpellCard {
     static CARDS: [SpellCard; 3] = [
         card!(
             EnemyId::Tyrant as u16,
-            "Seal rain",
+            "Seal Rain",
             "审计章雨",
-            7,
             100,
             MoveKind::SkyFall(SkyKind::AuditStamp)
         ),
@@ -286,7 +251,6 @@ pub(crate) fn audit_card(phase: u8) -> &'static SpellCard {
             EnemyId::Tyrant as u16,
             "Interest",
             "复利震荡",
-            3,
             66,
             MoveKind::MultiRing
         ),
@@ -294,9 +258,92 @@ pub(crate) fn audit_card(phase: u8) -> &'static SpellCard {
             EnemyId::Tyrant as u16,
             "Seizure",
             "强制清算",
-            11,
             33,
             MoveKind::LaserSweep(SkyKind::AuditStamp)
+        ),
+    ];
+    &CARDS[usize::from(phase.min(2))]
+}
+
+/// 5F Nasdaq Bell Tower hidden boss (`Valuation Behemoth`) spell cards.
+pub(crate) fn nasdaq_card(phase: u8) -> &'static SpellCard {
+    static CARDS: [SpellCard; 3] = [
+        card!(
+            EnemyId::Tyrant as u16,
+            "Valuation Grid",
+            "估值审判盘",
+            100,
+            MoveKind::SkyFall(SkyKind::AuditStamp)
+        ),
+        card!(
+            EnemyId::Tyrant as u16,
+            "Margin Call",
+            "杠杆爆仓潮",
+            66,
+            MoveKind::MultiRing
+        ),
+        card!(
+            EnemyId::Tyrant as u16,
+            "Bell Liquidation",
+            "敲钟终极清算",
+            33,
+            MoveKind::LaserSweep(SkyKind::AuditStamp)
+        ),
+    ];
+    &CARDS[usize::from(phase.min(2))]
+}
+
+/// B2 Core Prod Database hidden boss (`Legacy Monolith`) spell cards.
+pub(crate) fn monolith_card(phase: u8) -> &'static SpellCard {
+    static CARDS: [SpellCard; 3] = [
+        card!(
+            EnemyId::Golem as u16,
+            "Schema Lock",
+            "祖传表锁死",
+            100,
+            MoveKind::SkyFall(SkyKind::Boulder)
+        ),
+        card!(
+            EnemyId::Golem as u16,
+            "Data Flood",
+            "核心数据死光",
+            66,
+            MoveKind::LaserSweep(SkyKind::Boulder)
+        ),
+        card!(
+            EnemyId::Golem as u16,
+            "Core Collapse",
+            "主库级联崩溃",
+            33,
+            MoveKind::MultiRing
+        ),
+    ];
+    &CARDS[usize::from(phase.min(2))]
+}
+
+/// 6F 404 Secret Floor hidden boss (`404 Undefined Behavior`) spell cards.
+pub(crate) fn void404_card(phase: u8) -> &'static SpellCard {
+    static CARDS: [SpellCard; 3] = [
+        card!(
+            EnemyId::ProdOutage as u16,
+            "Memory Shift",
+            "越界形态变换",
+            100,
+            MoveKind::CodeRain
+        ),
+        card!(
+            EnemyId::ProdOutage as u16,
+            "Null Cascade",
+            "空指针雪崩",
+            66,
+            MoveKind::CrossSlash(SkyKind::CodeBlock)
+        ),
+        card!(
+            EnemyId::ProdOutage as u16,
+            "Segfault Void",
+            "段错误虚空",
+            33,
+            MoveKind::MergeConflict
         ),
     ];
     &CARDS[usize::from(phase.min(2))]

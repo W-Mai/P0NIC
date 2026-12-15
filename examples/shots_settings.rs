@@ -411,6 +411,8 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         stagger_count: 0,
                         dps_window: Fixed::ZERO,
                         phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
                     });
                 }
             });
@@ -525,6 +527,8 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
             });
             let styles = [
@@ -676,6 +680,8 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                         stagger_count: 0,
                         dps_window: Fixed::ZERO,
                         phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
                     });
                 }
                 let skies = [
@@ -965,6 +971,8 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
                 state.sim.boss_uid = Some(900_001);
             });
@@ -1023,6 +1031,8 @@ fn drive<B: Surface, F: RendererFactory<B>>(
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
                 state.sim.boss_uid = Some(900_002);
             });
@@ -1161,6 +1171,8 @@ fn stage_meme_arsenal(game: &GameHandle) -> [(Fixed, Fixed); 9] {
                 stagger_count: 0,
                 dps_window: Fixed::ZERO,
                 phase_invuln: Fixed::ZERO,
+                charge_combo: 0,
+                charge_total: 0,
             });
         }
     });

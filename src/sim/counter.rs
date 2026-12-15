@@ -15,6 +15,7 @@ pub(crate) const RADIUS: Fixed = Fixed::from_int(56);
 pub enum CounterHint {
     Lead,
     Dodge,
+    Drone,
     Pillar,
     Egg,
     Steam,
@@ -23,6 +24,7 @@ pub enum CounterHint {
     Alarm,
     Repair,
     Shard,
+    PayRaise,
 }
 
 impl Sim {
@@ -153,37 +155,72 @@ impl Sim {
     }
 
     pub(crate) fn counter_hint(&self) -> Option<CounterHint> {
-        if self.boss_uid.is_none() && !self.boss_arena.merge_split_done {
-            return None;
-        }
-        let live = |kind| {
-            self.boss_arena
+        let boss = self
+            .boss_uid
+            .and_then(|uid| {
+                self.enemies
+                    .iter()
+                    .find(|e| e.alive && e.hp > Fixed::ZERO && e.uid == uid)
+            })
+            .or_else(|| {
+                self.boss_arena
+                    .merge_split_done
+                    .then(|| {
+                        self.enemies
+                            .iter()
+                            .find(|e| e.alive && e.hp > Fixed::ZERO && e.kind == EnemyId::MergeHell)
+                    })
+                    .flatten()
+            })?;
+        let (bkind, brole, buid) = (boss.kind, boss.boss_role, boss.uid);
+        let owned = |kind: Node| kind.belongs_to(bkind, brole);
+        let live = |kind: Node| {
+            owned(kind)
+                && self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .any(|n| n.active && n.kind == kind)
+        };
+        let live_unfixed_rack = owned(Node::ServerRack)
+            && self
+                .boss_arena
                 .nodes
                 .iter()
-                .any(|n| n.active && n.kind == kind)
-        };
+                .any(|n| n.active && n.kind == Node::ServerRack && n.aux < Fixed::ONE);
+        let boss_sweeping = self.boss_arena.laser.active
+            && self.boss_arena.laser_uid == Some(buid)
+            && self.laser_cover().next().is_some();
+
         if self.hazards.iter().any(|h| {
-            matches!(h.kind, HazardKind::Intercept(_)) && h.sky == Some(SkyKind::StickyNote)
+            matches!(h.kind, HazardKind::Intercept(uid) if uid == buid)
+                && h.sky == Some(SkyKind::StickyNote)
         }) {
             Some(CounterHint::Dodge)
-        } else if self.following_stamp().is_some() {
+        } else if owned(Node::GoldStickyNote) && self.following_stamp().is_some() {
             Some(CounterHint::Lead)
+        } else if live(Node::BillDrone)
+            && (self.boss_arena.locked_ring_slot.is_some() || brole == BossRole::DebtCollector)
+        {
+            Some(CounterHint::Drone)
         } else if live(Node::SupportPillar) {
             Some(CounterHint::Pillar)
+        } else if live(Node::DbShard) {
+            Some(CounterHint::Shard)
+        } else if live(Node::AlarmNode) {
+            Some(CounterHint::Alarm)
+        } else if live_unfixed_rack {
+            Some(CounterHint::Repair)
         } else if live(Node::BugEgg) {
             Some(CounterHint::Egg)
         } else if live(Node::CryoCooler) {
             Some(CounterHint::Steam)
+        } else if boss_sweeping {
+            Some(CounterHint::Cover)
         } else if live(Node::ApprovalZone) {
             Some(CounterHint::Shelter)
-        } else if self.boss_arena.laser.active && self.laser_cover().next().is_some() {
-            Some(CounterHint::Cover)
-        } else if live(Node::AlarmNode) {
-            Some(CounterHint::Alarm)
-        } else if live(Node::ServerRack) {
-            Some(CounterHint::Repair)
-        } else if live(Node::DbShard) {
-            Some(CounterHint::Shard)
+        } else if live(Node::PayRaisePack) {
+            Some(CounterHint::PayRaise)
         } else {
             None
         }

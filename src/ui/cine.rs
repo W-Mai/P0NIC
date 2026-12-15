@@ -224,25 +224,20 @@ fn skip_hint(mode: InputMode) -> Phrase {
 
 fn card_name_of(cine: Cine, role: BossRole, lang: Lang) -> &'static str {
     let phase_idx = match cine {
-        // `Cine::PhaseBeat` stores 1-based phase (`2` or `3`); `boss_card` is 0-based.
+        // `Cine::PhaseBeat` stores 1-based phase (`2` or `3`); `encounter_card` is 0-based.
         Cine::PhaseBeat { phase, .. } => phase.saturating_sub(1),
         _ => 0,
     };
-    if role == BossRole::DebtCollector {
-        return i18n::phrase(crate::data::audit_card(phase_idx).name).pick(locale_of(lang));
-    }
-    match boss_of(cine) {
-        Some(b) => match crate::data::boss_card(b, phase_idx) {
-            Some(c) => {
-                let (en, zh) = c.name;
-                if locale_of(lang) == Locale::ZhCn {
-                    zh
-                } else {
-                    en
-                }
+    let kind = boss_of(cine).unwrap_or(EnemyId::Tyrant);
+    match crate::sim::encounter_card(role, kind, phase_idx) {
+        Some(c) => {
+            let (en, zh) = c.name;
+            if locale_of(lang) == Locale::ZhCn {
+                zh
+            } else {
+                en
             }
-            None => "",
-        },
+        }
         None => "",
     }
 }

@@ -100,6 +100,8 @@ fn foe(uid: u32, kind: EnemyId, x: Fixed, y: Fixed) -> Enemy {
         stagger_count: 0,
         dps_window: Fixed::ZERO,
         phase_invuln: Fixed::ZERO,
+        charge_combo: 0,
+        charge_total: 0,
     }
 }
 
@@ -322,6 +324,8 @@ fn frame_cost_tower_and_bosses_1x() {
                     length: Fixed::from_int(860),
                     width: Fixed::from_int(22),
                     tick_cd: Fixed::from_int(5),
+                    oscillate: false,
+                    half_time: Fixed::ZERO,
                 };
             });
         }

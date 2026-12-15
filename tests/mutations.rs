@@ -364,6 +364,8 @@ fn a_full_arena_with_the_hero_parts_stays_inside_the_stage() {
                 stagger_count: 0,
                 dps_window: Fixed::ZERO,
                 phase_invuln: Fixed::ZERO,
+                charge_combo: 0,
+                charge_total: 0,
             });
         }
     });

@@ -20,7 +20,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v11 appends the owner of the active sweep. v12 adds interior terrain,
 // flight gear IDs and the remaining time and charge of the current crossing.
 // v13 keeps the entrance pulse and secret hint apart from visited rooms.
-const VERSION: u16 = 13;
+// v14 appends pendulum laser state, ScopeCreep gold-note respawn timer,
+// and chained boss rush combo counters.
+const VERSION: u16 = 14;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -495,7 +497,7 @@ record!(BossArenaState {
     player_in_cool_zone,
     coupling_tick_cd,
     weakpoint_cd,
-} reset { laser_uid: None });
+} reset { laser_uid: None, gold_note_cd: Fixed::ZERO });
 record!(BossCheckerboard {
     active,
     parity,
@@ -513,6 +515,9 @@ record!(BossLaser {
     length,
     width,
     tick_cd,
+} reset {
+    oscillate: false,
+    half_time: Fixed::ZERO,
 });
 record!(BossNode {
     active,
@@ -594,6 +599,9 @@ record!(Enemy {
     stagger_count,
     dps_window,
     phase_invuln,
+} reset {
+    charge_combo: 0,
+    charge_total: 0,
 });
 record!(Hazard {
     x,
@@ -981,6 +989,13 @@ impl Sim {
         self.traversal.remaining.put(out);
         self.traversal.spent.put(out);
         self.tower.survey.put(out);
+        self.boss_arena.laser.oscillate.put(out);
+        self.boss_arena.laser.half_time.put(out);
+        self.boss_arena.gold_note_cd.put(out);
+        for e in &self.enemies {
+            e.charge_combo.put(out);
+            e.charge_total.put(out);
+        }
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1068,6 +1083,15 @@ impl Sim {
         }
         if version >= 13 {
             sim.tower.survey = Survey::get(&mut payload)?;
+        }
+        if version >= 14 {
+            sim.boss_arena.laser.oscillate = bool::get(&mut payload)?;
+            sim.boss_arena.laser.half_time = Fixed::get(&mut payload)?;
+            sim.boss_arena.gold_note_cd = Fixed::get(&mut payload)?;
+            for e in &mut sim.enemies {
+                e.charge_combo = u8::get(&mut payload)?;
+                e.charge_total = u8::get(&mut payload)?;
+            }
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1296,6 +1320,13 @@ mod tests {
         // v11 ends after the sweep owner and its checksum.
         let mut suffix = Vec::new();
         s.tower.survey.put(&mut suffix);
+        s.boss_arena.laser.oscillate.put(&mut suffix);
+        s.boss_arena.laser.half_time.put(&mut suffix);
+        s.boss_arena.gold_note_cd.put(&mut suffix);
+        for e in &s.enemies {
+            e.charge_combo.put(&mut suffix);
+            e.charge_total.put(&mut suffix);
+        }
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);

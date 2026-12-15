@@ -1491,6 +1491,8 @@ fn main() {
                         stagger_count: 0,
                         dps_window: Fixed::ZERO,
                         phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
                     });
                 }
                 // Stage 4 staggered elemental explosions so we inspect multiple animation frames simultaneously!
@@ -1751,6 +1753,8 @@ fn main() {
                     stagger_count: 1,
                     dps_window: Fixed::from_int(3),
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
                 // Two DbShard emerald pylons streaming live energy tethers into LegacyMonolith!
                 g.sim.boss_arena.nodes[0] = p0nic::sim::BossNode {
@@ -1970,6 +1974,8 @@ fn main() {
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
                 g.sim.boss_uid = Some(uid);
                 g.sim.boss_arena.blackout = true;
@@ -2062,6 +2068,8 @@ fn main() {
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
                 g.sim.boss_uid = Some(uid);
                 let pillars = [
@@ -2094,6 +2102,8 @@ fn main() {
                     length: Fixed::from_int(860),
                     width: Fixed::from_int(22),
                     tick_cd: Fixed::from_int(5),
+                    oscillate: false,
+                    half_time: Fixed::ZERO,
                 };
                 g.sim.player.x = bx - Fixed::from_int(235);
                 g.sim.player.y = by + Fixed::from_int(92);
@@ -2245,6 +2255,8 @@ fn main() {
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 });
                 g.sim.boss_uid = Some(uid);
                 g.skip_cine();
@@ -3768,6 +3780,8 @@ fn main() {
                     stagger_count: 0,
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
                 };
                 // Left: Butcher winding up a long crimson hazard bull-rush corridor.
                 let mut charger = make_boss(

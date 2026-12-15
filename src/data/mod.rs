@@ -35,9 +35,9 @@ pub use roster::{
     ROSTER_BOSS_COUNT, ROSTER_BOSSES, ROSTER_CHAR_COUNT, ROSTER_CHARS, ROSTER_MOB_COUNT,
     ROSTER_MOBS, RosterCharDef, RosterEnemyDef,
 };
-pub(crate) use spell::audit_card;
 pub use spell::{MoveKind, SkyKind, boss_card};
 pub use spell::{SPELL_CARD_COUNT, SPELL_CARDS, SpellCard};
+pub(crate) use spell::{audit_card, monolith_card, nasdaq_card, void404_card};
 pub use wave::{WAVES, WaveDef};
 pub use weapon::{WeaponDef, WeaponId, WeaponKind, WeaponTag};
 

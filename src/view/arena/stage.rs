@@ -556,10 +556,12 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     let flashing = pulse.is_some_and(|p| p.bright())
         || telegraph_flash
         || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
-    // Undefined404 real 3D model morphing: alternates between the 404 hypercube
-    // and the morphed defeated boss's actual 3D voxel model every 6s shift!
+    // Undefined404 real 3D model morphing: opens as the 404 hypercube, flashes
+    // back to the hypercube briefly during each morph glitch, and otherwise
+    // manifests the morphed defeated boss's real 3D voxel model!
     let stack = if role == crate::sim::BossRole::Undefined404
-        && game.sim.boss_arena.undefined_shift_idx % 2 == 1
+        && game.sim.boss_arena.undefined_shift_idx > 0
+        && e.hit_flash <= Fixed::from_ratio(14, 100)
     {
         enemy_stack(e.kind, scale, flashing)
     } else {

@@ -63,6 +63,8 @@ fn push_enemy(sim: &mut Sim, kind: EnemyId, x: Fixed, y: Fixed, hp: Fixed) {
         stagger_count: 0,
         dps_window: Fixed::ZERO,
         phase_invuln: Fixed::ZERO,
+        charge_combo: 0,
+        charge_total: 0,
     });
 }
 
@@ -2600,7 +2602,8 @@ fn boss_counterplay_deadline_safe_zone_brood_beams_burnout_tyrant_phantoms_and_4
         "Standing in green ApprovalZone must grant immunity to BossRing/Slam hazards"
     );
 
-    // 2. Brood purple coupling laser deals damage when player stands between Brood and BugEgg!
+    // 2. Brood purple coupling laser is dormant in P1 ("Egg Matrix") and deals
+    //    damage in P2+ ("Coupling Beam") when player stands between Brood and BugEgg!
     let mut br = Sim::new(cfg(WeaponId::ShortClub));
     br.weapons.clear();
     br.player.shield = Fixed::ZERO;
@@ -2626,9 +2629,16 @@ fn boss_counterplay_deadline_safe_zone_brood_beams_burnout_tyrant_phantoms_and_4
     br.player.y = Fixed::from_int(500);
     let br_hp0 = br.player.hp;
     br.step(FIXED_DT, idle);
+    assert_eq!(
+        br.player.hp, br_hp0,
+        "Brood P1 Egg Matrix must NOT fire violet coupling beams yet"
+    );
+    let bi = br.enemies.iter().position(|e| e.uid == buid).unwrap();
+    br.enemies[bi].phase = 1;
+    br.step(FIXED_DT, idle);
     assert!(
         br.player.hp < br_hp0,
-        "Crossing Brood's violet coupling laser to a BugEgg must deal damage"
+        "Crossing Brood's P2+ violet coupling laser to a BugEgg must deal damage"
     );
 
     // 3. TheBurnout high heat slows hero by -15% outside CoolZone!

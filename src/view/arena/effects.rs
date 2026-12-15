@@ -1317,29 +1317,25 @@ fn boss_arena_ground_fx(
         }
     }
 
-    // 3. Near-plane-clipped Bayer-dithered safety shadow cones behind StonePillars.
+    // 3. Near-plane-clipped Bayer-dithered safety shadow cones behind StonePillars
+    //    (shared by Golem, TheDeadline, and LegacyMonolith whenever cover occludes the ray).
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
-        let is_monolith = sim
-            .sweep_caster()
-            .is_some_and(|e| e.boss_role == BossRole::LegacyMonolith);
-        if !is_monolith {
-            for (x, y, radius) in sim.laser_cover() {
-                let vx = x - l.origin_x;
-                let vy = y - l.origin_y;
-                let d = crate::sim::dist(x, y, l.origin_x, l.origin_y);
-                if d <= Fixed::from_int(16) || d > l.length {
-                    continue;
-                }
-                let ux = vx / d;
-                let uy = vy / d;
-                let far_dist = (l.length - d)
-                    .min(Fixed::from_int(380))
-                    .max(Fixed::from_int(90));
-                arena_sigils::paint_laser_shadow_cone(
-                    p, cam, view, sim, x, y, radius, ux, uy, far_dist, d, clock_ms,
-                );
+        for (x, y, radius) in sim.laser_cover() {
+            let vx = x - l.origin_x;
+            let vy = y - l.origin_y;
+            let d = crate::sim::dist(x, y, l.origin_x, l.origin_y);
+            if d <= Fixed::from_int(16) || d > l.length {
+                continue;
             }
+            let ux = vx / d;
+            let uy = vy / d;
+            let far_dist = (l.length - d)
+                .min(Fixed::from_int(380))
+                .max(Fixed::from_int(90));
+            arena_sigils::paint_laser_shadow_cone(
+                p, cam, view, sim, x, y, radius, ux, uy, far_dist, d, clock_ms,
+            );
         }
     }
 
@@ -1478,6 +1474,8 @@ fn boss_arena_airborne_fx(
             }
             BossNodeKind::BugEgg => {
                 if let Some(i) = sim.boss_node_owner(node.kind)
+                    && sim.enemies[i].phase >= 1
+                    && sim.enemies[i].stagger_timer <= Fixed::ZERO
                     && let Some(bp) = project(
                         cam,
                         view,

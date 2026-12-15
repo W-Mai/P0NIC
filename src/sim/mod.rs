@@ -63,7 +63,8 @@ pub use active::{
 };
 pub use boss_ai::{
     BOSS_DPS_CAP_PCT, BOSS_PHASE_INVULN, BOSS_STAGGER_DURATION, BossArenaState, BossCheckerboard,
-    BossLaser, BossNode, BossNodeKind, BossRole, MAX_BOSS_NODES,
+    BossLaser, BossNode, BossNodeKind, BossRole, MAX_BOSS_NODES, encounter_card,
+    encounter_card_count,
 };
 pub use bot::{bot_menu, bot_move};
 pub use danmaku::{DANMAKU_CAP, DanmakuBuf, FireCmd};

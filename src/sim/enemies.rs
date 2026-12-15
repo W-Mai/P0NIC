@@ -11,6 +11,8 @@ use crate::data::{ClockPattern, EnemyBehavior, EnemyId};
 pub(crate) const ELITE_SCALE: Fixed = Fixed::from_ratio(13, 10);
 /// Telegraph windup before a boss bull-rush charge launches.
 pub(crate) const BOSS_CHARGE_WINDUP: Fixed = Fixed::from_ratio(11, 20);
+/// Snappier re-aim telegraph between chained rushes in a multi-hit combo.
+pub(crate) const BOSS_CHARGE_CHAIN_WINDUP: Fixed = Fixed::from_ratio(9, 25);
 /// Active high-velocity travel window for a boss bull-rush charge.
 pub(crate) const BOSS_CHARGE_DURATION: Fixed = Fixed::from_ratio(31, 50);
 /// Brief recovery pause after a boss bull-rush charge ends.
@@ -74,9 +76,35 @@ pub struct Enemy {
     pub dps_window: Fixed,
     /// Brief 0.75s phase-gate invulnerability window on crossing 66% / 33%.
     pub phase_invuln: Fixed,
+    /// Remaining charges in the current chained boss rush combo (`3..=1` for Butcher P2+).
+    pub charge_combo: u8,
+    /// Total charges in the current chained boss rush combo (`3` for Butcher P2+, `1` normal).
+    pub charge_total: u8,
 }
 
 impl Enemy {
+    /// Active `(step, total)` for a multi-hit chained charge combo (e.g. Butcher P2 1/3..3/3).
+    pub fn charge_step(&self) -> Option<(u8, u8)> {
+        (self.charge_total > 1
+            && self.charge_combo > 0
+            && matches!(self.state, AiState::Windup | AiState::Dash))
+        .then(|| {
+            let done = self.charge_total.saturating_sub(self.charge_combo);
+            (
+                done.saturating_add(1).min(self.charge_total),
+                self.charge_total,
+            )
+        })
+    }
+
+    /// Telegraph windup duration for the active charge (snappier on chained follow-up dashes).
+    pub(crate) fn charge_windup(&self) -> Fixed {
+        if self.charge_total > 1 && self.charge_combo < self.charge_total {
+            BOSS_CHARGE_CHAIN_WINDUP
+        } else {
+            BOSS_CHARGE_WINDUP
+        }
+    }
     /// The public tell is also the only advance information the bot gets.
     pub(crate) fn clock_warning(&self) -> Option<ClockPattern> {
         let EnemyBehavior::Clock(pattern) = self.kind.def().behavior else {
@@ -185,6 +213,8 @@ impl Sim {
             stagger_count: 0,
             dps_window: Fixed::ZERO,
             phase_invuln: Fixed::ZERO,
+            charge_combo: 0,
+            charge_total: 0,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;
@@ -979,8 +1009,8 @@ impl Sim {
             let nx = (old_ex + vx * dt).clamp(er, bw - er);
             let ny = (old_ey + vy * dt).clamp(er, bh - er);
             self.move_enemy_to(i, nx, ny);
-            // If a rushing boss slams flat into a solid wall/pillar, transition
-            // cleanly into Recover instead of grinding against geometry.
+            // If a rushing boss slams flat into a solid wall/pillar, continue
+            // the chained combo (re-aiming at the player) or transition cleanly into Recover.
             if is_boss
                 && self.enemies[i].state == AiState::Dash
                 && self.enemies[i].state_time > Fixed::from_ratio(1, 10)
@@ -988,9 +1018,23 @@ impl Sim {
                 let intended = dist(Fixed::ZERO, Fixed::ZERO, vx * dt, vy * dt);
                 let moved = dist(old_ex, old_ey, self.enemies[i].x, self.enemies[i].y);
                 if intended > Fixed::from_int(2) && moved * 4 < intended {
-                    self.enemies[i].state = AiState::Recover;
-                    self.enemies[i].state_time = Fixed::ZERO;
-                    self.enemies[i].attack_cd = Fixed::from_int(2);
+                    if self.enemies[i].charge_combo > 1 {
+                        self.enemies[i].charge_combo -= 1;
+                        self.enemies[i].state = AiState::Windup;
+                        self.enemies[i].state_time = Fixed::ZERO;
+                        let rd = dist(self.enemies[i].x, self.enemies[i].y, px, py)
+                            .max(Fixed::from_ratio(1, 16));
+                        self.enemies[i].dash_x = (px - self.enemies[i].x) / rd;
+                        self.enemies[i].dash_y = (py - self.enemies[i].y) / rd;
+                        self.enemies[i].vx = Fixed::ZERO;
+                        self.enemies[i].vy = Fixed::ZERO;
+                    } else {
+                        self.enemies[i].charge_combo = 0;
+                        self.enemies[i].charge_total = 0;
+                        self.enemies[i].state = AiState::Recover;
+                        self.enemies[i].state_time = Fixed::ZERO;
+                        self.enemies[i].attack_cd = Fixed::from_int(2);
+                    }
                 }
             }
             if !clock {
@@ -1109,7 +1153,8 @@ impl Sim {
             AiState::Windup => {
                 self.enemies[i].vx = Fixed::ZERO;
                 self.enemies[i].vy = Fixed::ZERO;
-                if self.enemies[i].state_time >= BOSS_CHARGE_WINDUP {
+                let windup = self.enemies[i].charge_windup();
+                if self.enemies[i].state_time >= windup {
                     let (bx, by, dx, dy) = (
                         self.enemies[i].x,
                         self.enemies[i].y,
@@ -1133,26 +1178,38 @@ impl Sim {
                 if self.enemies[i].state_time >= BOSS_CHARGE_DURATION {
                     let (bx, by, phase) =
                         (self.enemies[i].x, self.enemies[i].y, self.enemies[i].phase);
-                    self.enemies[i].state = AiState::Recover;
-                    self.enemies[i].state_time = Fixed::ZERO;
-                    self.enemies[i].attack_cd = (Fixed::from_ratio(13, 5)
-                        - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(3, 10))
-                    .max(Fixed::from_int(2));
-                    if post_slam
-                        && dist(bx, by, self.player.x, self.player.y) < Fixed::from_int(220)
-                    {
-                        let dmg = self.enemy_damage(&self.enemies[i]);
-                        self.add_hazard(Hazard {
-                            x: bx,
-                            y: by,
-                            radius: Fixed::from_int(125),
-                            delay: Fixed::from_ratio(11, 20),
-                            total: Fixed::from_ratio(11, 20),
-                            damage: dmg,
-                            kind: HazardKind::Slam,
-                            sky: None,
-                            palm: false,
-                        });
+                    if self.enemies[i].charge_combo > 1 {
+                        self.enemies[i].charge_combo -= 1;
+                        self.enemies[i].state = AiState::Windup;
+                        self.enemies[i].state_time = Fixed::ZERO;
+                        self.enemies[i].dash_x = dirx;
+                        self.enemies[i].dash_y = diry;
+                        self.enemies[i].vx = Fixed::ZERO;
+                        self.enemies[i].vy = Fixed::ZERO;
+                    } else {
+                        self.enemies[i].charge_combo = 0;
+                        self.enemies[i].charge_total = 0;
+                        self.enemies[i].state = AiState::Recover;
+                        self.enemies[i].state_time = Fixed::ZERO;
+                        self.enemies[i].attack_cd = (Fixed::from_ratio(13, 5)
+                            - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(3, 10))
+                        .max(Fixed::from_int(2));
+                        if post_slam
+                            && dist(bx, by, self.player.x, self.player.y) < Fixed::from_int(220)
+                        {
+                            let dmg = self.enemy_damage(&self.enemies[i]);
+                            self.add_hazard(Hazard {
+                                x: bx,
+                                y: by,
+                                radius: Fixed::from_int(125),
+                                delay: Fixed::from_ratio(11, 20),
+                                total: Fixed::from_ratio(11, 20),
+                                damage: dmg,
+                                kind: HazardKind::Slam,
+                                sky: None,
+                                palm: false,
+                            });
+                        }
                     }
                 }
             }
@@ -1173,6 +1230,16 @@ impl Sim {
                     && d < Fixed::from_int(520)
                     && self.enemies[i].attack_cd <= Fixed::ZERO
                 {
+                    let combo = if self.enemies[i].kind == EnemyId::Butcher
+                        && self.enemies[i].boss_role == BossRole::Standard
+                        && self.enemies[i].phase >= 1
+                    {
+                        3
+                    } else {
+                        1
+                    };
+                    self.enemies[i].charge_total = combo;
+                    self.enemies[i].charge_combo = combo;
                     self.enemies[i].state = AiState::Windup;
                     self.enemies[i].state_time = Fixed::ZERO;
                     self.enemies[i].dash_x = dirx;
@@ -1572,6 +1639,8 @@ impl Sim {
             stagger_count: 0,
             dps_window: Fixed::ZERO,
             phase_invuln: Fixed::ZERO,
+            charge_combo: 0,
+            charge_total: 0,
         });
         let idx = self.enemies.len() - 1;
         self.spell_cd[idx] = Fixed::ZERO;

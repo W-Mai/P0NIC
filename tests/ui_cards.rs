@@ -57,6 +57,8 @@ fn stage_boss(game: &p0nic::model::GameHandle) {
             stagger_count: 0,
             dps_window: Fixed::ZERO,
             phase_invuln: Fixed::ZERO,
+            charge_combo: 0,
+            charge_total: 0,
         });
         state.sim.boss_uid = Some(900_002);
     });

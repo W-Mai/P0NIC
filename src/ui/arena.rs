@@ -1477,6 +1477,7 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
         return match hint {
             Lead => Phrase::new("Bait gold", "引向金单"),
             Dodge => Phrase::new("Dodge!", "快闪开"),
+            Drone => HIT_DRONE,
             Pillar => Phrase::new("Bait dash", "诱撞黄柱"),
             Egg => Phrase::new("Pop eggs", "引爆虫卵"),
             Steam => Phrase::new("Cooler", "打冷饮机"),
@@ -1485,13 +1486,14 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
             Alarm => Phrase::new("Hit clocks", "打闹钟"),
             Repair => Phrase::new("Fix racks", "靠近机柜"),
             Shard => Phrase::new("Hit shards", "打碎晶柱"),
+            PayRaise => Phrase::new("Grab raise", "吃加薪包"),
         };
     }
     let Some(kind) = boss_kind(game) else {
         return Phrase::new("", "");
     };
-    let (cards, _) = boss_cards(kind);
-    cards[active_segment(game)].map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
+    crate::sim::encounter_card(hud.boss_role, kind, hud.boss_phase.saturating_sub(1))
+        .map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
 }
 
 /// Bottom strip: the 6-slot Execution Ring (weapons + middlewares) on the left,

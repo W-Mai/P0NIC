@@ -62,7 +62,7 @@ fn paint_charge_windup_ground(
     if reach_fx < Fixed::from_int(24) {
         return;
     }
-    let prog = (e.state_time / crate::sim::enemies::BOSS_CHARGE_WINDUP)
+    let prog = (e.state_time / e.charge_windup())
         .clamp(Fixed::ZERO, Fixed::ONE)
         .to_f32() as f64;
     let ux = f64::from(e.dash_x.to_f32());
