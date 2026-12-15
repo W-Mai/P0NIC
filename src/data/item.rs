@@ -2697,8 +2697,8 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         id: ItemId::MentalResign,
         name: ("Quiet Quitting", "精神离职"),
         desc: (
-            "Hover. Still for 1.5s grants 3s invulnerability but disables attacks.",
-            "低空悬浮。静止 1.5 秒后 3 秒无敌但不能攻击。",
+            "Hover. Still 1.5s: 3s invuln, no attacks (move cancels, 10s CD).",
+            "低空悬浮。静止 1.5 秒进入 3 秒无敌停火（移动取消，10 秒冷却）。",
         ),
         mods: &[],
         effects: &[EffectSpec::MentalResign],

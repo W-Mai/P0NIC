@@ -1449,6 +1449,8 @@ impl Sim {
         }
         self.wave_damage_taken = Fixed::ZERO;
         self.player.real_hp_lost_wave = Fixed::ZERO;
+        self.idle_time = Fixed::ZERO;
+        self.resign_timer = Fixed::ZERO;
         self.debt.clean_reward_claimed = false;
         self.debt.buck_pass_used = false;
         // Clear black holes and boss arena gimmicks between waves.

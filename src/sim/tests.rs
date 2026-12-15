@@ -4076,3 +4076,169 @@ fn touch_focus_respects_contact_range_walls_and_explicit_aim() {
     sim.set_manual_aim(f(120), f(30));
     assert!(fire(&mut sim, true) < -Fixed::ONE, "manual direction wins");
 }
+
+#[test]
+fn mental_resign_triggers_once_enters_cooldown_and_never_softlocks_standing_still() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.wave_len = f(60);
+    sim.grant_item(ItemId::MentalResign, 1);
+    sim.player.max_hp = f(500);
+    sim.player.hp = f(500);
+    sim.player.invuln = Fixed::ZERO;
+    let (px, py) = (sim.player.x, sim.player.y);
+    push_enemy(&mut sim, EnemyId::Chaser, px + f(90), py, f(9999));
+
+    let dt = Fixed::from_ratio(1, 20);
+    // First 1.4s standing still: weapons fire normally before Quiet Quitting triggers.
+    let mut early_shots = 0u32;
+    for _ in 0..28 {
+        sim.step(
+            dt,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+        for (ev, _) in sim.drain_with_contacts() {
+            if matches!(ev, SimEvent::ShotFired { .. }) {
+                early_shots += 1;
+            }
+        }
+    }
+    assert!(early_shots > 0, "weapons should fire before 1.5s stillness");
+    assert!(!sim.resign_active());
+
+    // Cross 1.5s stillness: Quiet Quitting triggers once for 3s.
+    for _ in 0..4 {
+        sim.step(
+            dt,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+    }
+    assert!(sim.resign_active(), "Quiet Quitting should trigger at 1.5s");
+    assert!(sim.player.invuln > Fixed::ZERO);
+    assert!(!sim.meme_can_attack());
+    sim.drain_events().for_each(drop);
+
+    // Wait out the full 3s phase-out while continuing to stand still.
+    for _ in 0..64 {
+        sim.step(
+            dt,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+    }
+    assert!(
+        !sim.resign_active(),
+        "Quiet Quitting must end after 3s instead of looping forever"
+    );
+    assert!(
+        sim.resign_cooldown() > Fixed::ZERO,
+        "Quiet Quitting must enter cooldown after expiring"
+    );
+    assert!(sim.meme_can_attack());
+
+    // Keep standing still for 14 more seconds (well past the 10s cooldown):
+    // weapons must keep firing and enemies must keep damaging the player without re-locking!
+    sim.drain_events().for_each(drop);
+    let hp_before = sim.player.hp;
+    let mut post_shots = 0u32;
+    let mut post_hits = 0u32;
+    for _ in 0..280 {
+        sim.step(
+            dt,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+        assert!(
+            !sim.resign_active(),
+            "continuous stillness must not re-trigger Quiet Quitting loop"
+        );
+        for (ev, _) in sim.drain_with_contacts() {
+            match ev {
+                SimEvent::ShotFired { .. } => post_shots += 1,
+                SimEvent::PlayerHit { .. } => post_hits += 1,
+                _ => {}
+            }
+        }
+    }
+    assert!(
+        post_shots > 10,
+        "weapons must keep firing after Quiet Quitting: {post_shots}"
+    );
+    assert!(
+        post_hits > 0 && sim.player.hp < hp_before,
+        "enemies must keep attacking after Quiet Quitting: hits={post_hits}"
+    );
+}
+
+#[test]
+fn mental_resign_cancels_immediately_on_movement_and_preserves_zen_idle() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.player.invuln = Fixed::ZERO;
+    sim.wave_len = f(60);
+    sim.grant_item(ItemId::MentalResign, 1);
+    sim.transformations |= crate::data::TransformTag::SlackHeal.bit();
+    let (px, py) = (sim.player.x, sim.player.y);
+    push_enemy(&mut sim, EnemyId::Tank, px + f(140), py, f(9999));
+
+    let dt = Fixed::from_ratio(1, 20);
+    for _ in 0..32 {
+        sim.step(
+            dt,
+            MoveInput {
+                x: Fixed::ZERO,
+                y: Fixed::ZERO,
+            },
+        );
+    }
+    assert!(sim.resign_active());
+    assert!(
+        sim.idle_time >= Fixed::from_ratio(3, 2),
+        "MentalResign must not reset idle_time needed by Zen Capybara"
+    );
+    sim.weapons[0].cooldown = Fixed::ZERO;
+    sim.drain_events().for_each(drop);
+
+    // Moving cancels Quiet Quitting on the very same tick and immediately resumes firing.
+    sim.step(
+        dt,
+        MoveInput {
+            x: Fixed::ONE,
+            y: Fixed::ZERO,
+        },
+    );
+    assert!(
+        !sim.resign_active(),
+        "movement must immediately cancel Quiet Quitting"
+    );
+    assert_eq!(
+        sim.player.invuln,
+        Fixed::ZERO,
+        "cancelled Quiet Quitting must not leave stale invuln"
+    );
+    assert!(sim.resign_cooldown() > Fixed::from_int(9));
+    let fired = sim
+        .drain_events()
+        .any(|ev| matches!(ev, SimEvent::ShotFired { .. }));
+    assert!(
+        fired,
+        "weapon should fire immediately on the tick movement cancels Quiet Quitting"
+    );
+
+    // Cooldown survives checkpoint roundtrip intact.
+    let mut buf = Vec::new();
+    assert!(sim.save_checkpoint(&mut buf));
+    let loaded =
+        Sim::load_checkpoint(&buf).expect("checkpoint with negative resign_timer cooldown");
+    assert_eq!(loaded.resign_cooldown(), sim.resign_cooldown());
+}

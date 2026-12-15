@@ -7,7 +7,29 @@ use mirui::types::Fixed;
 use super::{Sim, SimEvent, dist};
 use crate::data::{ItemEffect, STAT_COUNT, WeaponId};
 
+/// Standing still for this long triggers Quiet Quitting (`MentalResign`).
+pub(crate) const RESIGN_IDLE: Fixed = Fixed::from_ratio(3, 2);
+/// Active phase-out duration for Quiet Quitting (invulnerable, cannot attack).
+pub(crate) const RESIGN_DURATION: Fixed = Fixed::from_int(3);
+/// Cooldown after Quiet Quitting ends or is cancelled by movement.
+pub(crate) const RESIGN_COOLDOWN: Fixed = Fixed::from_int(10);
+
 impl Sim {
+    /// True while Quiet Quitting (`MentalResign`) is actively phasing the hero out.
+    pub fn resign_active(&self) -> bool {
+        self.resign_timer > Fixed::ZERO
+    }
+
+    /// Remaining active Quiet Quitting seconds (`0` when inactive or cooling down).
+    pub fn resign_left(&self) -> Fixed {
+        self.resign_timer.max(Fixed::ZERO)
+    }
+
+    /// Remaining Quiet Quitting cooldown seconds (`0` when ready or active).
+    pub fn resign_cooldown(&self) -> Fixed {
+        (-self.resign_timer).max(Fixed::ZERO)
+    }
+
     /// Global damage multiplier contributed by meme items (1.0 = none).
     pub(crate) fn meme_damage_mult(&self) -> Fixed {
         let mut pct = self.perm_damage.min(200);
@@ -121,20 +143,44 @@ impl Sim {
         self.hotfix_cd = (self.hotfix_cd - dt).max(Fixed::ZERO);
         self.grace_timer = (self.grace_timer - dt).max(Fixed::ZERO);
         self.player_stun = (self.player_stun - dt).max(Fixed::ZERO);
-        self.resign_timer = (self.resign_timer - dt).max(Fixed::ZERO);
         self.streak_time += dt;
-        if self.player.vx == Fixed::ZERO && self.player.vy == Fixed::ZERO {
-            self.idle_time += dt;
-        } else {
+        let moving = self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO;
+        let prev_idle = self.idle_time;
+        if moving {
             self.idle_time = Fixed::ZERO;
+            if self.resign_timer > Fixed::ZERO {
+                // Moving immediately cancels Quiet Quitting so weapons fire on this tick
+                // and monsters resume engaging cleanly instead of locking in a stalemate.
+                let leftover = self.resign_timer;
+                let floor = if self.dash.timer > Fixed::ZERO {
+                    super::active::DASH_INVULN
+                } else {
+                    Fixed::ZERO
+                };
+                if self.player.invuln <= leftover {
+                    self.player.invuln = floor;
+                }
+                self.resign_timer = -RESIGN_COOLDOWN;
+            }
+        } else {
+            self.idle_time += dt;
+        }
+        if self.resign_timer > Fixed::ZERO {
+            self.resign_timer -= dt;
+            if self.resign_timer <= Fixed::ZERO {
+                self.resign_timer = -RESIGN_COOLDOWN;
+            }
+        } else if self.resign_timer < Fixed::ZERO {
+            self.resign_timer = (self.resign_timer + dt).min(Fixed::ZERO);
         }
         if self.has_effect(ItemEffect::MentalResign)
-            && self.idle_time >= Fixed::from_ratio(3, 2)
-            && self.resign_timer <= Fixed::ZERO
+            && !moving
+            && prev_idle < RESIGN_IDLE
+            && self.idle_time >= RESIGN_IDLE
+            && self.resign_timer == Fixed::ZERO
         {
-            self.resign_timer = Fixed::from_int(3);
-            self.player.invuln = self.player.invuln.max(Fixed::from_int(3));
-            self.idle_time = Fixed::ZERO;
+            self.resign_timer = RESIGN_DURATION;
+            self.player.invuln = self.player.invuln.max(RESIGN_DURATION);
         }
         let (px, py) = (self.player.x, self.player.y);
         if self.has_effect(ItemEffect::P0Incident) {
@@ -403,6 +449,8 @@ impl Sim {
     pub(crate) fn meme_on_wave_start(&mut self) {
         self.traversal.spent = false;
         self.traversal.remaining = Fixed::ZERO;
+        self.idle_time = Fixed::ZERO;
+        self.resign_timer = Fixed::ZERO;
         self.dropdb_done = false;
         self.breakpoint_mask = 0;
         self.cardcheck_done = false;

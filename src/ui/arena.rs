@@ -618,6 +618,29 @@ fn vitals(game: model!(Game)) -> Entity {
                     capacity: 8
                 )
             }
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                visible: ${ game.hud().resign_tenths > 0 }
+            ) [IgnoreHitTest] {
+                Text (
+                    style: CAPTION_START,
+                    grow: 1,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Tertiary,
+                    text: ${ i18n::RESIGN_PHASE_PILL }
+                )
+                Text (
+                    style: CAPTION,
+                    shrink: 0,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Tertiary,
+                    text: ${ format_args!("{}.{}s", game.hud().resign_tenths / 10, game.hud().resign_tenths % 10) },
+                    capacity: 8
+                )
+            }
             // Blue Slack Shield meter (absorbs damage before real HP; label hidden on compact mobile to stay <= 50px).
             View (
                 width: Dimension::FULL,

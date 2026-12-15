@@ -483,6 +483,7 @@ pub const SHIELD: Phrase = Phrase::new("Shield", "蓝盾");
 pub const TECH_DEBT: Phrase = Phrase::new("Debt", "技术债");
 pub const RING_SLOT_LOCKED: Phrase = Phrase::new("LOCK", "锁定");
 pub const CLEAN_ARCH_PILL: Phrase = Phrase::new("CLEAN", "无伤");
+pub const RESIGN_PHASE_PILL: Phrase = Phrase::new("QUIET QUIT (NO ATK)", "精神离职 · 无敌停火");
 pub const CLEAN_ARCH_BADGE: Phrase = Phrase::new("CLEAN ARCHITECTURE", "无伤低债 · 架构奖励");
 pub const CLEAN_ARCH_TOWER_TITLE: Phrase = Phrase::new("Angel Pantry Unlocked", "天使茶水间已开启");
 pub const CLEAN_ARCH_TOWER_DESC: Phrase = Phrase::new(

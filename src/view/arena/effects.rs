@@ -2545,6 +2545,39 @@ fn synergy_ground_fx(
                 );
             }
         }
+        if sim.resign_active() {
+            // Quiet Quitting phase-out halo: clear visual tell for temporary invuln + weapons offline.
+            let r = radius_px(cam, view, pbase, Fixed::from_int(30));
+            let ry = r * pad_squash;
+            p.ellipse(pc, r, ry, Color::rgba(104, 212, 255, 34));
+            p.soft_ring_ellipse(
+                pc,
+                r,
+                ry,
+                Color::rgba(136, 228, 255, 220),
+                Fixed::from_int(2),
+            );
+            let spin = ((clock_ms / 14) % 360) as i32;
+            for k in 0..6i32 {
+                let a = Fixed::from_int((spin + k * 60) % 360);
+                let nx = ((pc.x + Fixed::cos_deg(a) * r).to_int() & !1) - 2;
+                let ny = ((pc.y + Fixed::sin_deg(a) * ry).to_int() & !1) - 2;
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(nx),
+                        Fixed::from_int(ny),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    if (k & 1) == 0 {
+                        Color::rgba(204, 246, 255, 235)
+                    } else {
+                        Color::rgba(156, 178, 255, 210)
+                    },
+                    Fixed::ZERO,
+                );
+            }
+        }
         if sim.active.root_mode_timer > Fixed::ZERO {
             let r = radius_px(cam, view, pbase, Fixed::from_int(42));
             p.soft_ring_ellipse(

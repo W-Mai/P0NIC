@@ -375,6 +375,7 @@ pub struct HudView {
     pub mobility: crate::sim::Mobility,
     pub flight_charge: Option<bool>,
     pub flight_tenths: u8,
+    pub resign_tenths: u8,
     pub tainted: bool,
     pub blueprint_pm: bool,
     pub blueprint_frags: u8,
@@ -452,6 +453,7 @@ impl Default for HudView {
             mobility: crate::sim::Mobility::Ground,
             flight_charge: None,
             flight_tenths: 0,
+            resign_tenths: 0,
             tainted: false,
             blueprint_pm: false,
             blueprint_frags: 0,
@@ -5034,6 +5036,7 @@ impl Game {
             mobility: self.sim.mobility(),
             flight_charge: self.sim.flight_equipped().then(|| self.sim.flight_ready()),
             flight_tenths: (self.sim.flight_left() * 10).ceil().to_int() as u8,
+            resign_tenths: (self.sim.resign_left() * 10).ceil().to_int().clamp(0, 255) as u8,
             clean_arch_ready: self.sim.debt.pct < 30
                 && self.sim.player.real_hp_lost_wave == Fixed::ZERO
                 && !self.sim.debt.clean_reward_claimed,
