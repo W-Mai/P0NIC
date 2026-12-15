@@ -270,9 +270,9 @@ pub fn paint_ground(
         false
     };
 
-    spots(&mut p, cam, view, game.clock_ms);
-    weather(&mut p, view, game.clock_ms);
     if !game.sim.tower.active {
+        spots(&mut p, cam, view, game.clock_ms);
+        weather(&mut p, view, game.clock_ms);
         decor(&mut p, cam, view);
     }
 
@@ -2837,7 +2837,12 @@ fn decals(
             2 => FX_DECAL_BOLT,
             _ => FX_DECAL_SCORCH,
         };
-        with_pixel_fx(idx, |tex| p.blit(dst, tex));
+        let opa = if fade < Fixed::from_ratio(35, 100) {
+            ((fade * Fixed::from_ratio(25500, 35)).to_int() / 100).clamp(0, 255) as u8
+        } else {
+            255
+        };
+        with_pixel_fx(idx, |tex| p.blit_alpha(dst, tex, opa));
 
         // Fresh scorch craters smolder with cooling orange-red glowing ember pixels!
         if kind == 0 && fade > Fixed::from_ratio(45, 100) {
@@ -2995,27 +3000,34 @@ fn decals(
             }
         }
 
-        // First ~0.6 s: chunky 4x4 pixel smoke puffs rising straight up along world +Y.
+        // First ~0.6 s: alpha-faded pixel smoke puffs rising straight up along world +Y.
         if life > Fixed::from_ratio(9, 10) {
+            use crate::materials::{FX_POOF_FRAMES, PoofPalette, with_poof_fx};
             let w = (life - Fixed::from_ratio(9, 10)) * 10;
             let rise_w = (Fixed::ONE - w) * world_r * Fixed::from_ratio(85, 100);
-            let pa = (w * 96).to_int().clamp(0, 255) as u8;
-            for k in 0..3u32 {
+            let pa = (w * 128).to_int().clamp(0, 255) as u8;
+            let base_f = (((Fixed::ONE - w) * Fixed::from_int(FX_POOF_FRAMES as i32))
+                .to_int()
+                .clamp(0, (FX_POOF_FRAMES - 1) as i32)) as usize;
+            for k in 0..2u32 {
                 let ox = Fixed::from_int(((seed >> (k * 4)) % 21) as i32 - 10) / 100 * world_r;
                 let oz = Fixed::from_int(((seed >> (k * 5 + 3)) % 21) as i32 - 10) / 100 * world_r;
-                let wy = rise_w + Fixed::from_int(k as i32) * world_r * Fixed::from_ratio(18, 100);
+                let wy = rise_w + Fixed::from_int(k as i32) * world_r * Fixed::from_ratio(22, 100);
                 if let Some(pt) = project(cam, view, [base[0] + ox, wy, base[2] + oz]) {
-                    let sz = ((4 + k as i32 * 2) & !1).max(4);
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int((pt.x.to_int() & !1) - sz / 2),
-                            Fixed::from_int((pt.y.to_int() & !1) - sz / 2),
-                            Fixed::from_int(sz),
-                            Fixed::from_int(sz),
-                        ),
-                        Color::rgba(148, 146, 164, pa),
-                        Fixed::ZERO,
-                    );
+                    let sz = ((14 + k as i32 * 4) & !1).max(12);
+                    let fi = (base_f + k as usize * 2) % FX_POOF_FRAMES;
+                    with_poof_fx(PoofPalette::Warm, fi, |tex| {
+                        p.blit_alpha(
+                            Rect::new(
+                                Fixed::from_int((pt.x.to_int() & !1) - sz / 2),
+                                Fixed::from_int((pt.y.to_int() & !1) - sz / 2),
+                                Fixed::from_int(sz),
+                                Fixed::from_int(sz),
+                            ),
+                            tex,
+                            pa,
+                        );
+                    });
                 }
             }
         }
@@ -3237,55 +3249,151 @@ fn spots(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, clock: u64) {
     }
 }
 
-/// Theme weather: embers rise, snow falls, spores drift, ash settles, boss rain.
+/// Theme weather: 60 Hz 2px-voxel-snapped embers, snow crystals, spores, ash, or stepped rain.
 pub(super) fn weather(p: &mut ArenaPainter<'_, '_>, view: Rect, clock: u64) {
     let t = theme();
-    let span = (view.h.to_int() + 40) as u64;
-    for i in 0..20i32 {
+    let span = (view.h.to_int().max(64) + 40) as u64;
+    for i in 0..22i32 {
         let seed = (i as u64).wrapping_mul(7919).wrapping_add(104_729);
-        let speed = 8 + seed % 19;
-        let rise = ((clock / 1000).wrapping_mul(speed).wrapping_add(seed % 977) % span) as i32;
+        let speed = if t.weather == 4 {
+            165 + seed % 85
+        } else {
+            18 + seed % 26
+        };
+        // Smooth 60 Hz motion (multiply before dividing by 1000 — fixes 1 FPS stair-stepping!).
+        let rise = (clock.wrapping_mul(speed) / 1000).wrapping_add(seed % 977) % span;
+        let rise_i = (rise as i32) & !1;
         let sway = Fixed::sin_rad(
             Fixed::PI * 2 * Fixed::from_ratio((clock % 5000) as i32, 5000)
                 + Fixed::from_int(i * 17),
-        ) * Fixed::from_int(12);
-        let x = view.x + view.w * Fixed::from_ratio(((seed >> 8) % 1000) as i32, 1000) + sway;
-        let (y, color, size) = match t.weather {
-            1 => (
-                view.y + Fixed::from_int(rise),
-                Color::rgba(230, 240, 250, 90),
-                Fixed::from_int(2),
-            ),
-            2 => (
-                view.y + view.h - Fixed::from_int(rise) * Fixed::from_ratio(1, 2),
-                Color::rgba(160, 220, 120, 70),
-                Fixed::from_int(3),
-            ),
-            3 => (
-                view.y + Fixed::from_int(rise),
-                Color::rgba(120, 110, 100, 80),
-                Fixed::from_int(2),
-            ),
-            4 => (
-                view.y + Fixed::from_int(rise),
-                Color::rgba(200, 180, 220, 60),
-                Fixed::from_int(1),
-            ),
-            _ => (
-                view.y + view.h - Fixed::from_int(rise),
-                Color::rgba(255, 170, 90, 100),
-                Fixed::from_int(2),
-            ),
+        ) * Fixed::from_int(if t.weather == 4 { 4 } else { 12 });
+        let raw_x = view.x + view.w * Fixed::from_ratio(((seed >> 8) % 1000) as i32, 1000) + sway;
+        let sx = raw_x.to_int() & !1;
+        let raw_y = match t.weather {
+            2 => view.y + view.h - Fixed::from_int(rise_i / 2),
+            1 | 3 | 4 => view.y + Fixed::from_int(rise_i),
+            _ => view.y + view.h - Fixed::from_int(rise_i),
         };
-        if t.weather == 4 {
-            p.line(
-                Point::new(x, y),
-                Point::new(x - Fixed::from_int(3), y + Fixed::from_int(9)),
-                color,
-                Fixed::ONE,
-            );
-        } else {
-            p.fill(Rect::new(x, y, size, size), color, Fixed::ZERO);
+        let sy = raw_y.to_int() & !1;
+        match t.weather {
+            1 => {
+                // 2px crisp snow mote with dim cold halo pixel.
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(232, 244, 255, 118),
+                    Fixed::ZERO,
+                );
+                if (i & 3) == 0 {
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx + 2),
+                            Fixed::from_int(sy + 2),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(176, 212, 246, 62),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            2 => {
+                // Softly glowing pixel spore (2px bright core + 2px dim rim).
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(6),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(104, 186, 86, 52),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(196, 250, 148, 112),
+                    Fixed::ZERO,
+                );
+            }
+            3 => {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(136, 128, 120, 96),
+                    Fixed::ZERO,
+                );
+            }
+            4 => {
+                // Stepped 2px-wide pixel boss raindrop streak + occasional 4×2 splash pip!
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(176, 162, 224, 58),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx - 2),
+                        Fixed::from_int(sy + 4),
+                        Fixed::from_int(2),
+                        Fixed::from_int(6),
+                    ),
+                    Color::rgba(218, 206, 248, 86),
+                    Fixed::ZERO,
+                );
+                if (rise + seed).is_multiple_of(37) {
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - 4),
+                            Fixed::from_int(sy + 10),
+                            Fixed::from_int(6),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(210, 226, 255, 76),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            _ => {
+                // Two-tone rising pixel ember (warm bright head + crimson-orange tail).
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(255, 218, 118, 132),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(sx),
+                        Fixed::from_int(sy + 2),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(232, 92, 46, 74),
+                    Fixed::ZERO,
+                );
+            }
         }
     }
 }

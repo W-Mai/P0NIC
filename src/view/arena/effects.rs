@@ -14,6 +14,7 @@ use crate::sim::{Hazard, HazardKind, PickupKind, ProjStyle};
 use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models;
+mod arena_sigils;
 mod field;
 mod floor_shader;
 mod mobility;
@@ -29,7 +30,7 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     rooms::wiring(p, cam, view, game);
     boss_arena_ground_fx(p, cam, view, &game.sim, game.clock_ms);
-    spells(p, cam, view, &game.sim, &game.fx);
+    arena_sigils::paint_spell_mandala(p, cam, view, &game.sim, &game.fx, game.clock_ms);
     if !game.fx.rig.third_person {
         blueprint_graze_ring(p, cam, view, &game.sim);
     }
@@ -50,53 +51,14 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     // against the smoke and fire, with just the smaller sparks in front.
     deaths_airborne(p, cam, view, &game.fx);
     rings_airborne(p, cam, view, &game.fx);
-    clock_warnings(p, cam, view, &game.sim);
+    arena_sigils::paint_clock_warnings(p, cam, view, &game.sim, game.clock_ms);
     field::paint(p, cam, view, &game.sim, game.clock_ms);
     // Keep the committed strike above loot and blasts, below the actors.
     // It cannot lose its place in the 24 normal spawn / hazard slots.
     if let Some(mark) = intercept(&game.sim) {
-        intercept_ring(p, cam, view, mark);
+        arena_sigils::paint_intercept_ring(p, cam, view, &game.sim, mark, game.clock_ms);
     } else if let Some((caster, note)) = game.sim.following_stamp() {
-        let f = Fixed::from_int;
-        let (x, y) = (game.sim.player.x, game.sim.player.y);
-        let r = crate::sim::counter::RADIUS;
-        let coupled = crate::sim::dist(x, y, note.x, note.y) <= r + note.radius;
-        let ink = if coupled {
-            Color::rgb(116, 255, 188)
-        } else {
-            Color::rgb(255, 196, 63)
-        };
-        let from = [caster.x, f(12), caster.y];
-        let to = [x, Fixed::ONE, y];
-        if let Some((a, b)) = super::camera::project_segment(cam, view, from, to) {
-            p.line(a, b, Color::rgba(53, 19, 45, 170), f(6));
-            p.line(a, b, ink, f(2));
-        }
-        // The footprint tracks the player. Broken arcs close clockwise
-        // until the audible lock, when the stationary red ring takes over.
-        let arc = |k: i32| {
-            let a = f(k * 15);
-            [
-                x + r * Fixed::sin_deg(a),
-                Fixed::ONE,
-                y + r * Fixed::cos_deg(a),
-            ]
-        };
-        let gaps = (note.timer * 24 / crate::sim::counter::FOLLOW).to_int();
-        for k in 0..24 {
-            if (k % 2 == 0 || k < 24 - gaps)
-                && let Some((a, b)) = super::camera::project_segment(cam, view, arc(k), arc(k + 1))
-            {
-                p.line(a, b, ink, f(3));
-            }
-        }
-        if coupled
-            && let Some(c) = project(cam, view, [note.x, f(2), note.y])
-            && on_screen(view, c)
-        {
-            let r = radius_px(cam, view, [note.x, f(2), note.y], note.radius + f(7));
-            pixel_floor_pad(p, c, r, r * Fixed::sin_deg(cam.pitch), ink, 3);
-        }
+        arena_sigils::paint_following_stamp(p, cam, view, &game.sim, caster, note, game.clock_ms);
     }
 }
 
@@ -1008,33 +970,24 @@ fn boss_arena_ground_fx(
         && sim.route_fork.active == RouteForkKind::PantryIncident
         && !sim.route_fork.pantry_done
     {
-        let base = [
-            fixed(crate::sim::ARENA_W * Fixed::HALF),
-            fixed(2.0),
-            fixed(crate::sim::ARENA_H * Fixed::HALF),
-        ];
-        if let Some(c) = project(cam, view, base)
-            && on_screen(view, c)
-        {
-            let r = radius_px(cam, view, base, crate::sim::route_fork::CAPTURE_RADIUS);
-            let prog = (sim.route_fork.pantry_progress / crate::sim::route_fork::CAPTURE_TIME)
-                .clamp(Fixed::ZERO, Fixed::ONE);
-            p.soft_ring_ellipse(
-                c,
-                r,
-                r * pad_squash,
-                Color::rgba(82, 236, 212, 210),
-                Fixed::from_int(3),
-            );
-            if prog > Fixed::ZERO {
-                p.ellipse(
-                    c,
-                    r * prog,
-                    r * prog * pad_squash,
-                    Color::rgba(82, 236, 212, 68),
-                );
-            }
-        }
+        let prog = (sim.route_fork.pantry_progress / crate::sim::route_fork::CAPTURE_TIME)
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64;
+        arena_sigils::paint_zone_pad(
+            p,
+            cam,
+            view,
+            sim,
+            crate::sim::ARENA_W * Fixed::HALF,
+            crate::sim::ARENA_H * Fixed::HALF,
+            crate::sim::route_fork::CAPTURE_RADIUS,
+            [92, 246, 218],
+            [36, 184, 162],
+            [12, 34, 34],
+            Some(prog),
+            false,
+            clock_ms,
+        );
     }
 
     // 1. Tyrant P2 / NasdaqBehemoth 4x3 KPI Judgment Checkerboard (single world-locked
@@ -1154,25 +1107,6 @@ fn boss_arena_ground_fx(
 
     // 2. Ground-plane BossNode zones, tactical pads & PayRaisePack pixel drop.
     let bob_px = Fixed::from_int((((clock_ms / 80) % 4) as i32 - 2).abs());
-    let zone_spin = ((clock_ms / 24) % 360) as i32;
-    let mut footing = |x, y, radius| {
-        let pos = [fixed(x), Fixed::ONE, fixed(y)];
-        if let Some(c) = project(cam, view, pos)
-            && on_screen(view, c)
-        {
-            let r = radius_px(cam, view, pos, fixed(radius));
-            p.ellipse(c, r, r * pad_squash, Color::rgba(16, 18, 34, 182));
-            for (i, j) in [(-3, 0), (-1, 2), (2, -2), (3, 1)] {
-                let b = Point::new(c.x + r * i / 4, c.y + r * j / 4 * pad_squash);
-                p.ellipse(
-                    b,
-                    r / 4,
-                    r / 5 * pad_squash,
-                    Color::rgba(135, 144, 171, 175),
-                );
-            }
-        }
-    };
     if sim.tower.active {
         for a in &sim.world_props.props {
             if !a.active
@@ -1180,13 +1114,15 @@ fn boss_arena_ground_fx(
                 && a.hp <= Fixed::ZERO
                 && a.room_id == sim.tower.current_room
             {
-                footing(a.x, a.y, a.radius);
+                arena_sigils::paint_pillar_rubble(
+                    p, cam, view, sim, a.x, a.y, a.radius, pad_squash,
+                );
             }
         }
     }
     for n in &sim.boss_arena.nodes {
         if !n.active && n.kind == BossNodeKind::SupportPillar {
-            footing(n.x, n.y, n.radius);
+            arena_sigils::paint_pillar_rubble(p, cam, view, sim, n.x, n.y, n.radius, pad_squash);
         }
     }
     for node in &sim.boss_arena.nodes {
@@ -1203,54 +1139,38 @@ fn boss_arena_ground_fx(
         let r = radius_px(cam, view, base, fixed(node.radius));
         match node.kind {
             BossNodeKind::ApprovalZone => {
-                p.ellipse(c, r, r * pad_squash, Color::rgba(82, 224, 138, 42));
-                p.soft_ring_ellipse(
-                    c,
-                    r,
-                    r * pad_squash,
-                    Color::rgba(104, 240, 152, 200),
-                    Fixed::from_int(3),
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius,
+                    [104, 246, 156],
+                    [54, 198, 118],
+                    [12, 32, 22],
+                    None,
+                    false,
+                    clock_ms,
                 );
-                for k in 0..4i32 {
-                    let a = Fixed::from_int((zone_spin + k * 90) % 360);
-                    let px = ((c.x + Fixed::cos_deg(a) * r).to_int() & !1) - 2;
-                    let py = ((c.y + Fixed::sin_deg(a) * r * pad_squash).to_int() & !1) - 2;
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(px),
-                            Fixed::from_int(py),
-                            Fixed::from_int(4),
-                            Fixed::from_int(4),
-                        ),
-                        Color::rgba(196, 255, 218, 225),
-                        Fixed::ZERO,
-                    );
-                }
             }
             BossNodeKind::CoolZone => {
-                p.ellipse(c, r, r * pad_squash, Color::rgba(78, 214, 255, 42));
-                p.soft_ring_ellipse(
-                    c,
-                    r,
-                    r * pad_squash,
-                    Color::rgba(120, 234, 255, 215),
-                    Fixed::from_int(3),
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius,
+                    [118, 238, 255],
+                    [58, 178, 232],
+                    [12, 26, 40],
+                    None,
+                    true,
+                    clock_ms,
                 );
-                for k in 0..4i32 {
-                    let a = Fixed::from_int((360 - zone_spin + k * 90) % 360);
-                    let px = ((c.x + Fixed::cos_deg(a) * r).to_int() & !1) - 2;
-                    let py = ((c.y + Fixed::sin_deg(a) * r * pad_squash).to_int() & !1) - 2;
-                    p.fill(
-                        Rect::new(
-                            Fixed::from_int(px),
-                            Fixed::from_int(py),
-                            Fixed::from_int(4),
-                            Fixed::from_int(4),
-                        ),
-                        Color::rgba(218, 250, 255, 230),
-                        Fixed::ZERO,
-                    );
-                }
             }
             BossNodeKind::PayRaisePack => {
                 let pr = r * Fixed::from_ratio(115, 100) + bob_px;
@@ -1270,40 +1190,28 @@ fn boss_arena_ground_fx(
                     );
                 });
             }
-            BossNodeKind::SupportPillar | BossNodeKind::StonePillar => {
+            BossNodeKind::SupportPillar => {
+                arena_sigils::paint_support_pillar_lure(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius,
+                    clock_ms,
+                );
+            }
+            BossNodeKind::StonePillar => {
                 let pr = r * Fixed::from_ratio(11, 10);
                 pixel_floor_pad(
                     p,
                     c,
                     pr,
                     pr * pad_squash,
-                    if node.kind == BossNodeKind::SupportPillar {
-                        Color::rgba(255, 194, 50, 245)
-                    } else {
-                        Color::rgba(101, 212, 255, 220)
-                    },
+                    Color::rgba(101, 212, 255, 220),
                     2,
                 );
-                if node.kind == BossNodeKind::SupportPillar {
-                    // Alternating floor chevrons lead the charge into the column.
-                    for k in 0..8 {
-                        let a = Fixed::from_int(45 * k);
-                        let (dx, dy) = (Fixed::cos_deg(a), Fixed::sin_deg(a) * pad_squash);
-                        let outer = pr * 3 / 2;
-                        let b = Point::new(c.x + dx * outer, c.y + dy * outer);
-                        let z = Point::new(c.x + dx * pr, c.y + dy * pr);
-                        p.line(
-                            b,
-                            z,
-                            if k % 2 == 0 {
-                                Color::rgba(255, 206, 66, 245)
-                            } else {
-                                Color::rgba(55, 35, 39, 235)
-                            },
-                            Fixed::from_int(5),
-                        );
-                    }
-                }
             }
             BossNodeKind::CryoCooler => {
                 let pr = r * Fixed::from_ratio(12, 10);
@@ -1311,45 +1219,48 @@ fn boss_arena_ground_fx(
             }
             BossNodeKind::ServerRack if !sim.boss_arena.blackout => {
                 let repaired = node.aux >= Fixed::ONE;
-                let pr = r * Fixed::from_ratio(115, 100);
-                pixel_floor_pad(
-                    p,
-                    c,
-                    pr,
-                    pr * pad_squash,
-                    if repaired {
-                        Color::rgba(92, 232, 146, 215)
-                    } else {
-                        Color::rgba(255, 136, 62, 220)
-                    },
-                    2,
-                );
-                if !repaired {
-                    let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
-                    let prog =
-                        (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
-                    p.soft_ring_ellipse(
-                        c,
-                        ring_r,
-                        ring_r * pad_squash,
-                        Color::rgba(255, 196, 86, 165),
-                        Fixed::from_int(2),
+                let prog = (node.timer / Fixed::from_ratio(3, 2))
+                    .clamp(Fixed::ZERO, Fixed::ONE)
+                    .to_f32() as f64;
+                if repaired {
+                    arena_sigils::paint_zone_pad(
+                        p,
+                        cam,
+                        view,
+                        sim,
+                        node.x,
+                        node.y,
+                        node.radius * Fixed::from_ratio(13, 10),
+                        [96, 242, 152],
+                        [46, 178, 112],
+                        [10, 28, 20],
+                        Some(1.0),
+                        false,
+                        clock_ms,
                     );
-                    if prog > Fixed::ZERO {
-                        p.ellipse(
-                            c,
-                            ring_r * prog,
-                            ring_r * prog * pad_squash,
-                            Color::rgba(98, 232, 152, 55),
-                        );
-                    }
+                } else {
+                    arena_sigils::paint_zone_pad(
+                        p,
+                        cam,
+                        view,
+                        sim,
+                        node.x,
+                        node.y,
+                        Fixed::from_int(84),
+                        [255, 204, 84],
+                        [238, 108, 46],
+                        [30, 12, 16],
+                        Some(prog),
+                        false,
+                        clock_ms,
+                    );
                 }
             }
             _ => {}
         }
     }
 
-    // 3. Dark safety shadow cones behind StonePillars during Golem meltdown laser.
+    // 3. Near-plane-clipped Bayer-dithered safety shadow cones behind StonePillars.
     if sim.boss_arena.laser.active {
         let l = sim.boss_arena.laser;
         let is_monolith = sim
@@ -1365,49 +1276,17 @@ fn boss_arena_ground_fx(
                 }
                 let ux = vx / d;
                 let uy = vy / d;
-                let px_n = -uy;
-                let py_n = ux;
-                let near_w = radius;
                 let far_dist = (l.length - d)
                     .min(Fixed::from_int(380))
                     .max(Fixed::from_int(90));
-                let far_w = radius * (d + far_dist) / d.max(Fixed::ONE);
-                let n0 = [
-                    fixed(x + px_n * near_w),
-                    fixed(2.0),
-                    fixed(y + py_n * near_w),
-                ];
-                let n1 = [
-                    fixed(x - px_n * near_w),
-                    fixed(2.0),
-                    fixed(y - py_n * near_w),
-                ];
-                let f1 = [
-                    fixed(x + ux * far_dist - px_n * far_w),
-                    fixed(2.0),
-                    fixed(y + uy * far_dist - py_n * far_w),
-                ];
-                let f0 = [
-                    fixed(x + ux * far_dist + px_n * far_w),
-                    fixed(2.0),
-                    fixed(y + uy * far_dist + py_n * far_w),
-                ];
-                if let (Some(q0), Some(q1), Some(q2), Some(q3)) = (
-                    project(cam, view, n0),
-                    project(cam, view, n1),
-                    project(cam, view, f1),
-                    project(cam, view, f0),
-                ) {
-                    p.quad([q0, q1, q2, q3], Color::rgba(8, 10, 20, 148));
-                    p.line(q0, q3, Color::rgba(104, 214, 255, 110), Fixed::ONE);
-                    p.line(q1, q2, Color::rgba(104, 214, 255, 110), Fixed::ONE);
-                }
+                arena_sigils::paint_laser_shadow_cone(
+                    p, cam, view, sim, x, y, radius, ux, uy, far_dist, d, clock_ms,
+                );
             }
         }
     }
 
-    // 4. Perspective-squashed Boss role floor auras & BSOD Stagger floor halo
-    //    (strictly BELOW the 3D Boss voxel model so rings hug the floor!).
+    // 4. World-locked thematic Boss role floor sigils & BSOD Stagger floor halo.
     for e in &sim.enemies {
         if !sim.tower.live_at(e.x, e.y) {
             continue;
@@ -1415,153 +1294,7 @@ fn boss_arena_ground_fx(
         if !e.alive || (!e.kind.def().boss && e.boss_role == BossRole::Standard) {
             continue;
         }
-        let base = [fixed(e.x), fixed(2.0), fixed(e.y)];
-        let Some(c) = project(cam, view, base) else {
-            continue;
-        };
-        if !on_screen(view, c) {
-            continue;
-        }
-        let r = radius_px(cam, view, base, fixed(e.radius));
-        match e.boss_role {
-            BossRole::DebtCollector => {
-                let rr = r * Fixed::from_ratio(5, 4);
-                p.ellipse(c, rr, rr * pad_squash, Color::rgba(248, 38, 78, 36));
-                p.soft_ring_ellipse(
-                    c,
-                    rr,
-                    rr * pad_squash,
-                    Color::rgba(248, 52, 92, 230),
-                    Fixed::from_int(3),
-                );
-                if e.anim < Fixed::from_ratio(14, 10) {
-                    let burst_r = r * (Fixed::ONE + e.anim * Fixed::from_ratio(16, 10));
-                    let ba = ((Fixed::from_ratio(14, 10) - e.anim) * 170)
-                        .to_int()
-                        .clamp(0, 240) as u8;
-                    p.pixel_ring_ellipse(
-                        c,
-                        burst_r,
-                        burst_r * pad_squash,
-                        Color::rgba(255, 72, 108, ba),
-                        Fixed::from_int(4),
-                    );
-                }
-            }
-            BossRole::MergeIncoming => {
-                let rr = r * Fixed::from_ratio(6, 5);
-                p.ellipse(c, rr, rr * pad_squash, Color::rgba(58, 178, 255, 32));
-                p.soft_ring_ellipse(
-                    c,
-                    rr,
-                    rr * pad_squash,
-                    Color::rgba(78, 196, 255, 225),
-                    Fixed::from_int(3),
-                );
-            }
-            BossRole::NasdaqBehemoth => {
-                let r1 = r * Fixed::from_ratio(13, 10);
-                let r2 = r * Fixed::from_ratio(15, 10);
-                p.ellipse(c, r1, r1 * pad_squash, Color::rgba(255, 196, 48, 32));
-                p.soft_ring_ellipse(
-                    c,
-                    r1,
-                    r1 * pad_squash,
-                    Color::rgba(255, 206, 62, 240),
-                    Fixed::from_int(4),
-                );
-                p.soft_ring_ellipse(
-                    c,
-                    r2,
-                    r2 * pad_squash,
-                    Color::rgba(244, 68, 72, 185),
-                    Fixed::from_int(2),
-                );
-            }
-            BossRole::Undefined404 => {
-                let jx = Fixed::from_int((((e.anim * 18).to_int() % 11) - 5) & !1);
-                let rr = r * Fixed::from_ratio(13, 10);
-                p.soft_ring_ellipse(
-                    Point::new(c.x - jx, c.y),
-                    rr,
-                    rr * pad_squash,
-                    Color::rgba(248, 58, 168, 230),
-                    Fixed::from_int(3),
-                );
-                p.soft_ring_ellipse(
-                    Point::new(c.x + jx, c.y),
-                    rr,
-                    rr * pad_squash,
-                    Color::rgba(64, 244, 255, 230),
-                    Fixed::from_int(3),
-                );
-            }
-            BossRole::Phantom => {
-                let r_in = r * Fixed::from_ratio(9, 10);
-                let r_out = r * Fixed::from_ratio(12, 10);
-                p.ellipse(c, r_in, r_in * pad_squash, Color::rgba(164, 72, 255, 58));
-                p.soft_ring_ellipse(
-                    c,
-                    r_out,
-                    r_out * pad_squash,
-                    Color::rgba(196, 108, 255, 225),
-                    Fixed::from_int(3),
-                );
-            }
-            BossRole::LegacyMonolith => {
-                let r1 = r * Fixed::from_ratio(13, 10);
-                let r2 = r * Fixed::from_ratio(15, 10);
-                p.ellipse(c, r1, r1 * pad_squash, Color::rgba(24, 182, 114, 42));
-                p.soft_ring_ellipse(
-                    c,
-                    r1,
-                    r1 * pad_squash,
-                    Color::rgba(46, 244, 152, 230),
-                    Fixed::from_int(3),
-                );
-                p.soft_ring_ellipse(
-                    c,
-                    r2,
-                    r2 * pad_squash,
-                    Color::rgba(196, 134, 58, 170),
-                    Fixed::from_int(2),
-                );
-            }
-            BossRole::Standard if e.merge_branch() => {
-                let rr = r * Fixed::from_ratio(6, 5);
-                p.ellipse(c, rr, rr * pad_squash, Color::rgba(255, 83, 84, 38));
-                p.soft_ring_ellipse(
-                    c,
-                    rr,
-                    rr * pad_squash,
-                    Color::rgba(255, 92, 89, 230),
-                    Fixed::from_int(3),
-                );
-            }
-            BossRole::Standard => {}
-        }
-        if e.merge_frozen() {
-            let edge = r * Fixed::from_ratio(3, 2);
-            p.pixel_ring_ellipse(
-                c,
-                edge,
-                edge * pad_squash,
-                Color::rgba(196, 252, 255, 240),
-                Fixed::from_int(4),
-            );
-        }
-        if e.stagger_timer > Fixed::ZERO {
-            let sr = r * Fixed::from_ratio(7, 5);
-            let inner = r * Fixed::from_ratio(115, 100);
-            p.ellipse(c, inner, inner * pad_squash, Color::rgba(42, 132, 255, 58));
-            p.soft_ring_ellipse(
-                c,
-                sr,
-                sr * pad_squash,
-                Color::rgba(72, 168, 255, 240),
-                Fixed::from_int(4),
-            );
-        }
+        arena_sigils::paint_boss_role_sigils(p, cam, view, sim, e, clock_ms);
     }
 
     // 5. Hand-crafted pixel-art Boss Charge crimson hazard runway, active Dash
@@ -1950,13 +1683,67 @@ fn boss_arena_airborne_fx(
             project(cam, view, [fixed(ex), fixed(16.0), fixed(ey)]),
         ) {
             if l.charge_timer > Fixed::ZERO {
-                let col = if is_monolith {
-                    Color::rgba(62, 244, 158, 155)
+                let (dark_col, col, core_col, cyan_spark) = if is_monolith {
+                    (
+                        Color::rgba(10, 30, 22, 210),
+                        Color::rgba(58, 246, 162, 228),
+                        Color::rgba(228, 255, 244, 242),
+                        true,
+                    )
                 } else {
-                    Color::rgba(255, 110, 96, 135)
+                    (
+                        Color::rgba(32, 10, 18, 210),
+                        Color::rgba(255, 118, 72, 226),
+                        Color::rgba(255, 244, 194, 242),
+                        false,
+                    )
                 };
-                p.line(a, b, col, Fixed::from_int(3));
-                p.line(a, b, Color::rgba(255, 255, 255, 120), Fixed::ONE);
+                p.line(a, b, dark_col, Fixed::from_int(8));
+                p.line(a, b, col, Fixed::from_int(4));
+                p.line(a, b, core_col, Fixed::from_int(2));
+                // Marching targeting ticks + crackling pixel flare at charging muzzle!
+                let phase = ((clock_ms / 40) % 10) as i32;
+                for k in 0..4i32 {
+                    let frac = Fixed::from_ratio(((k * 25 + phase * 3) % 92) + 4, 100);
+                    let px = (a.x + (b.x - a.x) * frac).to_int() & !1;
+                    let py = (a.y + (b.y - a.y) * frac).to_int() & !1;
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px - 4),
+                            Fixed::from_int(py - 4),
+                            Fixed::from_int(8),
+                            Fixed::from_int(8),
+                        ),
+                        dark_col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(px - 2),
+                            Fixed::from_int(py - 2),
+                            Fixed::from_int(4),
+                            Fixed::from_int(4),
+                        ),
+                        core_col,
+                        Fixed::ZERO,
+                    );
+                }
+                let flare_f = ((clock_ms / 34) as usize) % crate::materials::FX_IMPACT_FRAMES;
+                let sz = 24i32;
+                let sx = (a.x.to_int() & !1) - sz / 2;
+                let sy = (a.y.to_int() & !1) - sz / 2;
+                crate::materials::with_impact_fx(cyan_spark, flare_f, |tex| {
+                    p.blit_alpha(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(sz),
+                            Fixed::from_int(sz),
+                        ),
+                        tex,
+                        220,
+                    );
+                });
             } else {
                 let (outer_col, mid_col, core_col, cyan_spark) = if is_monolith {
                     (
@@ -2233,140 +2020,8 @@ fn boss_arena_airborne_fx(
     // 4b. Airborne Boss Charge embers / sonic plow & Blink glitch dissolve / vertical tear.
     mobility::paint_airborne(p, cam, view, sim, clock_ms);
 
-    // 5. ProdOutage Blackout dark frame around the player's flashlight circle (O(1) 4-rect frame!).
-    if sim.boss_arena.blackout
-        && let Some(pc) = project(
-            cam,
-            view,
-            [fixed(sim.player.x), fixed(6.0), fixed(sim.player.y)],
-        )
-    {
-        let rad = radius_px(
-            cam,
-            view,
-            [fixed(sim.player.x), fixed(6.0), fixed(sim.player.y)],
-            Fixed::from_int(260),
-        )
-        .clamp(Fixed::from_int(90), Fixed::from_int(320));
-        let dark = Color::rgba(6, 6, 14, 196);
-        let top_h = (pc.y - rad - view.y).max(Fixed::ZERO);
-        let bot_y = (pc.y + rad).min(view.y + view.h);
-        let bot_h = (view.y + view.h - bot_y).max(Fixed::ZERO);
-        let left_w = (pc.x - rad - view.x).max(Fixed::ZERO);
-        let right_x = (pc.x + rad).min(view.x + view.w);
-        let right_w = (view.x + view.w - right_x).max(Fixed::ZERO);
-        let mid_y = view.y + top_h;
-        let mid_h = (bot_y - mid_y).max(Fixed::ZERO);
-        if top_h > Fixed::ZERO {
-            p.fill(Rect::new(view.x, view.y, view.w, top_h), dark, Fixed::ZERO);
-        }
-        if bot_h > Fixed::ZERO {
-            p.fill(Rect::new(view.x, bot_y, view.w, bot_h), dark, Fixed::ZERO);
-        }
-        if left_w > Fixed::ZERO && mid_h > Fixed::ZERO {
-            p.fill(Rect::new(view.x, mid_y, left_w, mid_h), dark, Fixed::ZERO);
-        }
-        if right_w > Fixed::ZERO && mid_h > Fixed::ZERO {
-            p.fill(Rect::new(right_x, mid_y, right_w, mid_h), dark, Fixed::ZERO);
-        }
-        p.soft_ring(pc, rad, Color::rgba(255, 224, 152, 96), Fixed::from_int(3));
-
-        // Beacon-pass: render burning & repaired ServerRacks ABOVE the blackout overlay
-        // with warm firelight glow halos so players always spot them in the dark!
-        for node in &sim.boss_arena.nodes {
-            if !node.active || node.kind != BossNodeKind::ServerRack {
-                continue;
-            }
-            let base = [fixed(node.x), fixed(6.0), fixed(node.y)];
-            let Some(sc) = project(cam, view, base) else {
-                continue;
-            };
-            if !on_screen(view, sc) {
-                continue;
-            }
-            let sr = radius_px(cam, view, base, fixed(node.radius));
-            let repaired = node.aux >= Fixed::ONE;
-            let ring_r = radius_px(cam, view, base, Fixed::from_int(84));
-            if repaired {
-                p.ellipse(
-                    sc,
-                    ring_r * Fixed::from_ratio(4, 5),
-                    ring_r * Fixed::from_ratio(4, 5) * pad_squash,
-                    Color::rgba(68, 224, 138, 42),
-                );
-                p.fill(
-                    Rect::new(
-                        sc.x - sr * Fixed::from_ratio(4, 5),
-                        sc.y - sr,
-                        sr * Fixed::from_ratio(8, 5),
-                        sr * 2,
-                    ),
-                    Color::rgba(92, 238, 148, 245),
-                    Fixed::ZERO,
-                );
-            } else {
-                p.ellipse(
-                    sc,
-                    ring_r,
-                    ring_r * pad_squash,
-                    Color::rgba(255, 118, 42, 48),
-                );
-                p.ellipse(
-                    sc,
-                    ring_r * Fixed::HALF,
-                    ring_r * Fixed::HALF * pad_squash,
-                    Color::rgba(255, 186, 78, 58),
-                );
-                p.fill(
-                    Rect::new(
-                        sc.x - sr * Fixed::from_ratio(4, 5),
-                        sc.y - sr,
-                        sr * Fixed::from_ratio(8, 5),
-                        sr * 2,
-                    ),
-                    Color::rgba(255, 112, 48, 248),
-                    Fixed::ZERO,
-                );
-                let prog = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
-                p.soft_ring_ellipse(
-                    sc,
-                    ring_r,
-                    ring_r * pad_squash,
-                    Color::rgba(255, 206, 88, 220),
-                    Fixed::from_int(3),
-                );
-                if prog > Fixed::ZERO {
-                    p.ellipse(
-                        sc,
-                        ring_r * prog,
-                        ring_r * prog * pad_squash,
-                        Color::rgba(98, 236, 152, 92),
-                    );
-                }
-                // Roaring silky 12-frame pixel flames licking off the burning server rack!
-                let f_base = (clock_ms / 36) as usize;
-                for (fi, dx) in [(-6i32, 0usize), (6, 5)].iter().enumerate() {
-                    let fx = (sc.x.to_int() & !1) + dx.0;
-                    let fy = (sc.y.to_int() & !1) - sr.to_int().max(10);
-                    let f_idx = (f_base + dx.1 + fi) % crate::materials::FX_FLAME_FRAMES;
-                    crate::materials::with_pixel_fx(
-                        crate::materials::FX_FLAME_BASE + f_idx,
-                        |tex| {
-                            p.blit(
-                                Rect::new(
-                                    Fixed::from_int(fx - 10),
-                                    Fixed::from_int(fy - 22),
-                                    Fixed::from_int(20),
-                                    Fixed::from_int(26),
-                                ),
-                                tex,
-                            );
-                        },
-                    );
-                }
-            }
-        }
-    }
+    // 5. Bayer 4×4 radial ProdOutage Blackout + ServerRack beacons.
+    arena_sigils::paint_blackout_overlay(p, cam, view, sim, clock_ms);
 }
 
 /// 2D Blueprint Mode passive: subtle graze-perception ring around the player's
@@ -3069,89 +2724,10 @@ fn synergy_airborne_fx(
     }
 }
 
-/// Fixed dashes leave the floor readable. They fill from the emitter out
-/// as the beat approaches. Include off-camera emitters whose lanes enter
-/// the view, but clip at the first wall just like the live shot.
-fn clock_warnings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
-    use crate::data::ClockPattern;
-    let f = Fixed::from_int;
-    for e in &sim.enemies {
-        if !sim.tower.live_at(e.x, e.y) {
-            continue;
-        }
-        let Some(pattern) = e.clock_warning() else {
-            continue;
-        };
-        let progress = Fixed::ONE - e.attack_cd / ClockPattern::WARNING;
-        let alpha = (181 + (progress * 72).to_int()) as u8;
-        // Keep the line legible across a bright tile, a lit pool or a
-        // dark passage without covering the gaps between dashes.
-        let shade = Color::rgba(44, 12, 40, alpha - 44);
-        let ink = match pattern {
-            ClockPattern::Cross => Color::rgba(255, 165, 59, alpha),
-            ClockPattern::Skew => Color::rgba(255, 96, 159, alpha),
-        };
-        let hot = Color::rgba(255, 238, 186, alpha);
-        for dir in pattern.directions() {
-            let reach = sim.clock_reach(e, dir, pattern);
-            let [dx, dy] = dir;
-            let point = |d| [e.x + dx * d, Fixed::ONE, e.y + dy * d];
-            let mut d = e.radius + f(3);
-            while d < reach {
-                let end = (d + f(14) + progress * 13).min(reach);
-                let tip = point(end);
-                if !p.occluded(point((d + end) / 2))
-                    && let Some((a, b)) = super::camera::project_segment(cam, view, point(d), tip)
-                {
-                    p.line(a, b, shade, f(4));
-                    p.line(a, b, ink, f(2));
-                    if d < f(40) || (d - progress * reach).abs() < f(24) {
-                        p.disc(b, f(3), ink);
-                        p.disc(b, f(1), hot);
-                    }
-                }
-                d += f(40);
-            }
-        }
-    }
-}
-
 fn intercept(sim: &crate::sim::Sim) -> Option<&Hazard> {
     sim.hazards
         .iter()
         .find(|h| matches!(h.kind, HazardKind::Intercept(_)))
-}
-
-/// Project the actual footprint, including the near edge when the target
-/// crosses behind the camera. The bright arc counts down to impact.
-fn intercept_ring(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, h: &Hazard) {
-    let f = Fixed::from_int;
-    let point = |step: i32| {
-        let a = f(step * 360) / 32;
-        [
-            h.x + h.radius * Fixed::sin_deg(a),
-            Fixed::ZERO,
-            h.y + h.radius * Fixed::cos_deg(a),
-        ]
-    };
-    let left = (h.delay.clamp(Fixed::ZERO, h.total.max(Fixed::ZERO))
-        / h.total.max(Fixed::from_bits(1))
-        * 32)
-        .to_int();
-    let mut previous = point(0);
-    for i in 1..=32 {
-        let next = point(i);
-        if let Some((a, b)) = super::camera::project_segment(cam, view, previous, next) {
-            let color = if i <= left {
-                Color::rgb(255, 228, 138)
-            } else {
-                Color::rgb(255, 73, 58)
-            };
-            p.line(a, b, Color::rgb(76, 19, 41), f(6));
-            p.line(a, b, color, f(3));
-        }
-        previous = next;
-    }
 }
 
 /// A forward-facing camera can put the entire warning behind the player.
@@ -6201,99 +5777,6 @@ fn statuses(
                     );
                 }
             }
-        }
-    }
-}
-
-/// Boss spell-card circle: perspective-squashed concentric bands, radial ticks,
-/// a rotating hexagram and radial light bars strictly BELOW the 3D Boss; fades
-/// out with the phase announcement.
-fn spells(
-    p: &mut ArenaPainter<'_, '_>,
-    cam: Camera,
-    view: Rect,
-    sim: &crate::sim::Sim,
-    fx: &crate::view::arena::Fx,
-) {
-    let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
-    for (kind, phase, t) in fx.spells() {
-        let Some(boss) = sim.enemies.iter().find(|e| e.alive && e.kind == kind) else {
-            continue;
-        };
-        let base = [fixed(boss.x), Fixed::ZERO, fixed(boss.y)];
-        let Some(center) = project(cam, view, base) else {
-            continue;
-        };
-        if !on_screen(view, center) {
-            continue;
-        }
-        let r = radius_px(cam, view, base, fixed(60 + i32::from(phase) * 10));
-        let ry = r * squash;
-        let alpha = (t * 200).to_int().clamp(0, 255) as u8;
-        let color = Color::rgba(220, 120, 240, alpha);
-        let rot = (Fixed::ONE - t) * 6 + Fixed::from_int(i32::from(phase));
-        let rot_deg = rot * Fixed::from_int(180) / Fixed::PI;
-        for f in [100i32, 72, 45] {
-            p.soft_ring_ellipse(
-                center,
-                r * Fixed::from_int(f) / 100,
-                ry * Fixed::from_int(f) / 100,
-                color,
-                Fixed::from_int(3) * t + Fixed::ONE,
-            );
-        }
-        for i in 0..12i32 {
-            let a = rot_deg * Fixed::from_ratio(5, 10) + Fixed::from_int(i * 30);
-            let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
-            p.line(
-                Point::new(
-                    center.x + cs * r * Fixed::from_ratio(9, 10),
-                    center.y + sn * ry * Fixed::from_ratio(9, 10),
-                ),
-                Point::new(center.x + cs * r, center.y + sn * ry),
-                color,
-                Fixed::from_int(2),
-            );
-        }
-        let mut prev = Point::new(
-            center.x + Fixed::cos_rad(rot) * r * Fixed::from_ratio(6, 10),
-            center.y + Fixed::sin_rad(rot) * ry * Fixed::from_ratio(6, 10),
-        );
-        for i in 1..=6i32 {
-            let a = rot + Fixed::from_int(i) * Fixed::PI / 3;
-            let pt = Point::new(
-                center.x + Fixed::cos_rad(a) * r * Fixed::from_ratio(6, 10),
-                center.y + Fixed::sin_rad(a) * ry * Fixed::from_ratio(6, 10),
-            );
-            p.line(
-                prev,
-                pt,
-                Color {
-                    a: alpha,
-                    ..Color::rgb(255, 200, 255)
-                },
-                Fixed::from_int(2),
-            );
-            prev = pt;
-        }
-        for i in 0..8i32 {
-            let a = rot_deg * Fixed::from_ratio(3, 10) + Fixed::from_int(i * 45);
-            let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
-            p.line(
-                Point::new(
-                    center.x + cs * r * Fixed::from_ratio(2, 10),
-                    center.y + sn * ry * Fixed::from_ratio(2, 10),
-                ),
-                Point::new(
-                    center.x + cs * r * Fixed::from_ratio(13, 10),
-                    center.y + sn * ry * Fixed::from_ratio(13, 10),
-                ),
-                Color {
-                    a: alpha / 2,
-                    ..Color::rgb(255, 170, 255)
-                },
-                Fixed::from_int(4) * t + Fixed::ONE,
-            );
         }
     }
 }
