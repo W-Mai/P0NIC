@@ -332,7 +332,7 @@ impl Sim {
         // 1. Scan active free/unlocked 3D pedestals in the current room (within 360u).
         for pi in 0..super::props::MAX_PEDESTALS {
             let ped = self.world_props.pedestals[pi];
-            if !ped.active || ped.price > 0 {
+            if !self.can_take_pedestal(ped) || ped.price > 0 {
                 continue;
             }
             if self.tower.active && ped.room_id != cur_room {
@@ -345,21 +345,14 @@ impl Sim {
                 super::shop::OfferKind::ActiveArtifact(other)
                     if other != ActiveArtifactId::VoidProjector =>
                 {
-                    self.world_props.pedestals[pi].active = false;
+                    self.consume_pedestal(pi);
                     self.active.void_absorbed_mask |= 1u8 << (other as u8);
                     absorbed_any_artifact = true;
                     consumed_pedestals = consumed_pedestals.saturating_add(1);
                     self.emit(SimEvent::VoidArtifactAbsorbed { artifact: other });
                 }
                 _ if consumed_pedestals < 2 => {
-                    self.world_props.pedestals[pi].active = false;
-                    if self.tower.active && ped.is_angel {
-                        for other in &mut self.world_props.pedestals {
-                            if other.active && other.is_angel && other.room_id == ped.room_id {
-                                other.active = false;
-                            }
-                        }
-                    }
+                    self.consume_pedestal(pi);
                     consumed_pedestals = consumed_pedestals.saturating_add(1);
                     stat_stacks += 1;
                 }
@@ -647,8 +640,15 @@ impl Sim {
     /// A purchase cap only limits *new* debt. Hotfixes and robberies may
     /// already have pushed a Zero-Margin Intern above 89%.
     fn debt_charge(&self, raw_delta: u8, for_purchase: bool) -> (u8, bool) {
+        let (due, available, pass) = self.debt_terms(raw_delta, for_purchase);
+        (due.min(available), pass)
+    }
+
+    /// Separate the discounted price from available credit. A vault requires
+    /// credit for the entire amount, even for a Zero-Margin Intern.
+    pub(super) fn debt_terms(&self, raw_delta: u8, for_purchase: bool) -> (u8, u8, bool) {
         if raw_delta == 0 {
-            return (0, false);
+            return (0, 0, false);
         }
         let mut delta = i32::from(raw_delta);
         if self.has_transformation(TransformTag::CapitalDebt) {
@@ -666,14 +666,14 @@ impl Sim {
         } else {
             100
         };
-        let increase = applied.min(cap.saturating_sub(prev));
-        if increase > 0
+        let available = cap.saturating_sub(prev);
+        if available > 0
             && !self.debt.buck_pass_used
             && (self.has_effect(ItemEffect::BuckPass) || self.has_effect(ItemEffect::BlameShield))
         {
-            (0, true)
+            (0, available, true)
         } else {
-            (increase, false)
+            (applied, available, false)
         }
     }
 

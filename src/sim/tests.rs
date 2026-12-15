@@ -16,6 +16,7 @@ mod feats;
 mod incidents;
 mod rooms;
 mod traversal;
+mod vault;
 
 fn cfg(weapon: WeaponId) -> RunConfig {
     RunConfig {
@@ -1103,7 +1104,7 @@ fn tower_floor_generator_is_deterministic_and_tight_knit_over_100_seeds() {
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
                 match a.tile(c, r) {
-                    TileKind::WallGlass => glass_count += 1,
+                    TileKind::ArmoredGlass => glass_count += 1,
                     TileKind::DoorVault => vault_door_count += 1,
                     TileKind::WallCracked => cracked_count += 1,
                     TileKind::DoorOpen => open_door_count += 1,
@@ -1111,10 +1112,7 @@ fn tower_floor_generator_is_deterministic_and_tight_knit_over_100_seeds() {
                 }
             }
         }
-        assert!(
-            glass_count >= 8,
-            "Atrium-Vault glass partition missing on seed {seed}"
-        );
+        assert!(glass_count >= 4, "missing security windows on seed {seed}");
         assert!(
             vault_door_count >= 4,
             "Vault laser gate missing on seed {seed}"
@@ -1273,7 +1271,7 @@ fn tower_floors_scale_progressively_with_zero_overlap_and_full_bfs_reachability(
                         .filter(|&i| TileKind::from_u8(t.tiles[i]) == TileKind::WallGlass)
                         .count();
                     assert!(
-                        glass_total >= 14,
+                        glass_total >= 2,
                         "3F+ should include interior tactical glass cover (got {glass_total}) on layout={layout_id} floor={floor}"
                     );
                 }
@@ -1402,39 +1400,45 @@ fn elemental_ground_reactions_and_cross_fusions_trigger_deterministically() {
 fn tower_natural_wall_breach_vault_three_paths_and_pedestal_pickup() {
     use super::tower::{RunMode, TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind};
 
-    // Path A: Pay coins & Path B: +15% Debt
+    // Both purchases need an actual cleared-room approach.
     let mut sim_a = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
     assert!(sim_a.tower.active);
     sim_a.player.materials = 500;
+    assert!(!sim_a.open_vault_pay());
+    vault::approach(&mut sim_a);
     assert!(sim_a.open_vault_pay());
+    assert_eq!(sim_a.player.materials, 500 - sim_a.vault_pay_cost());
     assert!(sim_a.tower.vault_unlocked);
 
     let mut sim_b = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
     let debt_before = sim_b.debt.pct;
+    assert!(!sim_b.open_vault_debt());
+    vault::approach(&mut sim_b);
     assert!(sim_b.open_vault_debt());
     assert!(sim_b.tower.vault_unlocked);
-    assert_eq!(sim_b.debt.pct, debt_before + 15);
+    assert_eq!(sim_b.debt.pct, debt_before + 40);
 
-    // Path C: Blast DoorVault -> unlocks + starts 10s Security Lockdown!
+    // Path C: Blast the gate in person, survive lockdown to unlock.
     let mut sim_c = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
-    let mut vault_xy = None;
+    let (vx, vy) = vault::approach(&mut sim_c);
+    sim_c.active.aim_mode = AimMode::Manual;
     let mut cracked_xy = None;
     for r in 0..TOWER_ROWS {
         for c in 0..TOWER_COLS {
             let wx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
             let wy = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
-            if sim_c.tower.tile(c, r) == TileKind::DoorVault && vault_xy.is_none() {
-                vault_xy = Some((wx, wy));
-            }
             if sim_c.tower.tile(c, r) == TileKind::WallCracked && cracked_xy.is_none() {
                 cracked_xy = Some((wx, wy));
             }
         }
     }
-    let (vx, vy) = vault_xy.expect("vault door tile");
     assert!(sim_c.damage_tower_wall(vx, vy, Fixed::from_int(60), Fixed::from_int(60), true));
-    assert!(sim_c.tower.vault_unlocked);
+    assert!(!sim_c.tower.vault_unlocked);
     assert!(sim_c.tower.vault_lockdown_timer >= Fixed::from_int(9));
+    let wallet = (sim_c.player.materials, sim_c.player.shield);
+    sim_c.update_tower(Fixed::from_int(10));
+    assert!(sim_c.tower.vault_unlocked);
+    assert_eq!(wallet, (sim_c.player.materials, sim_c.player.shield));
 
     // Natural bomb-free breach of WallCracked reveals Secret Room!
     let (cx, cy) = cracked_xy.expect("cracked secret wall tile");

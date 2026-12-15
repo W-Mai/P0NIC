@@ -2956,6 +2956,9 @@ fn adapt_prompt_key(text: String, mode: InputMode) -> String {
 
 fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
     let raw = match prompt {
+        ContextPrompt::Pedestal {
+            vault_choice: true, ..
+        } => Phrase::new("Pick one [G]", "二选一 [G]").get().to_owned(),
         ContextPrompt::Pedestal { price, .. } if price <= 0 => {
             i18n::CTX_PICK_FREE.get().to_string()
         }
@@ -2990,7 +2993,9 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
         ContextPrompt::Pedestal { debt_cost, .. } => {
             format!("{} (+{debt_cost}%)", i18n::CTX_DEBT_BUY.get())
         }
-        ContextPrompt::VaultGate { .. } => i18n::CTX_VAULT_DEBT.get().to_string(),
+        ContextPrompt::VaultGate { debt_cost, .. } => {
+            format!("{} +{debt_cost}%", i18n::CTX_VAULT_DEBT.get())
+        }
         ContextPrompt::Elevator { .. } => i18n::CTX_ELEV_LAP.get().to_string(),
         ContextPrompt::GlitchRift {
             can_void_404: true, ..
@@ -3028,11 +3033,12 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
 fn context_has_tertiary(prompt: ContextPrompt) -> bool {
     matches!(
         prompt,
-        ContextPrompt::GlitchRift {
-            can_void_404: true,
-            can_prod_b2: true,
-            ..
-        }
+        ContextPrompt::VaultGate { .. }
+            | ContextPrompt::GlitchRift {
+                can_void_404: true,
+                can_prod_b2: true,
+                ..
+            }
     )
 }
 
@@ -3209,6 +3215,9 @@ fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docke
     match index {
         0 => context_primary_label(prompt, mode),
         1 => context_secondary_label(prompt, mode),
+        _ if matches!(prompt, ContextPrompt::VaultGate { .. }) => {
+            adapt_prompt_key(Phrase::new("Breach [B]", "强拆 [B]").get().to_owned(), mode)
+        }
         _ => adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), mode),
     }
 }

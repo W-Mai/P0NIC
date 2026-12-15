@@ -1,0 +1,142 @@
+use super::super::terrain::tile_center;
+use super::*;
+use crate::data::ActiveArtifactId;
+
+pub(super) fn approach(s: &mut Sim) -> (Fixed, Fixed) {
+    let (host, (c, r), (a, b)) = s.tower.vault_entrance().unwrap();
+    s.tower.rooms[usize::from(host)].cleared = true;
+    (s.player.x, s.player.y) = (tile_center(a), tile_center(b));
+    s.update_tower(Fixed::ZERO);
+    assert!(s.near_vault_door());
+    (tile_center(c), tile_center(r))
+}
+
+#[test]
+fn vault_sites_are_optional_and_accessible_on_every_wing_and_seed() {
+    let mut hosts = 0u16;
+    let mut directions = [false; 4];
+    for seed in 0..96 {
+        for floor in 1..=7 {
+            let t = TowerState::generate(floor, u8::from(seed % 5 == 1), seed);
+            let (host, (c, r), (a, b)) = t.vault_entrance().unwrap();
+            let room = t.rooms[usize::from(host)];
+            assert!(!room.cleared && room.kind != RoomKind::BossHall);
+            assert!(room.contains_tile(a, b));
+            assert_eq!(t.tile(c, r), TileKind::DoorVault);
+            assert_eq!(t.tile(a, b), TileKind::Floor);
+            assert!(!t.rooms[1].discovered);
+            hosts |= 1 << host;
+            directions[if c < a {
+                0
+            } else if c > a {
+                1
+            } else if r < b {
+                2
+            } else {
+                3
+            }] = true;
+            let v = t.rooms[1];
+            let mut gate = 0;
+            let mut windows = 0;
+            for y in v.y0..v.y0 + v.h {
+                for x in v.x0..v.x0 + v.w {
+                    if x == v.x0 || x == v.x0 + v.w - 1 || y == v.y0 || y == v.y0 + v.h - 1 {
+                        match t.tile(x.into(), y.into()) {
+                            TileKind::DoorVault => gate += 1,
+                            TileKind::ArmoredGlass => windows += 1,
+                            TileKind::WallSolid => {}
+                            other => panic!("vault leaks through {other:?}"),
+                        }
+                    }
+                }
+            }
+            assert_eq!(gate, 2);
+            assert!(windows >= 2);
+        }
+    }
+    assert!(directions.into_iter().all(|b| b));
+    assert!(hosts.count_ones() >= 5);
+}
+
+#[test]
+fn no_partial_credit_or_remote_access_and_only_one_choice_even_with_void() {
+    for pick in 0..3 {
+        let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+        let indices = s
+            .world_props
+            .pedestals
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| (p.active && p.is_vault).then_some(i))
+            .collect::<Vec<_>>();
+        assert_eq!(indices.len(), 2);
+        assert!(!s.claim_pedestal(indices[0], false));
+        approach(&mut s);
+        s.debt.pct = 95;
+        assert_eq!(s.vault_credit(), (40, false));
+        assert!(!s.open_vault_debt());
+        assert_eq!(s.debt.pct, 95);
+        assert!(!s.open_vault_pay());
+        if pick == 0 {
+            s.grant_item(ItemId::BuckPass, 1);
+            s.debt.buck_pass_used = false;
+            assert_eq!(s.vault_credit(), (0, true));
+        } else {
+            s.debt.pct = 10;
+        }
+        assert!(s.open_vault_debt());
+        assert!(!s.open_vault_debt());
+        assert_eq!(s.debt.pct, if pick == 0 { 95 } else { 50 });
+        assert_eq!(s.debt.buck_pass_used, pick == 0);
+        assert!(!s.claim_pedestal(indices[1], false));
+        (s.player.x, s.player.y) = s.tower.rooms[1].center_world();
+        s.update_tower(Fixed::ZERO);
+        if pick == 2 {
+            s.equip_active_artifact(ActiveArtifactId::VoidProjector);
+            s.active.charge = 99;
+            let shield = s.extra_shield_bonus;
+            assert!(s.trigger_active_artifact());
+            assert_eq!(s.extra_shield_bonus, shield + Fixed::from_int(6));
+        } else {
+            assert!(s.claim_pedestal(indices[pick], false));
+        }
+        assert!(indices.iter().all(|&i| !s.world_props.pedestals[i].active));
+    }
+}
+
+#[test]
+fn stray_damage_cannot_open_the_gate_and_lockdown_is_resumable() {
+    let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let (host, (c, r), _) = s.tower.vault_entrance().unwrap();
+    let blast = |s: &mut Sim| {
+        s.damage_tower_wall(
+            tile_center(c),
+            tile_center(r),
+            Fixed::from_int(60),
+            Fixed::from_int(100),
+            true,
+        )
+    };
+    assert!(!blast(&mut s));
+    approach(&mut s);
+    assert!(!blast(&mut s));
+    s.active.aim_mode = AimMode::Manual;
+    s.tower.active_combat_room = Some(host);
+    assert!(!blast(&mut s));
+    s.tower.active_combat_room = None;
+    assert!(blast(&mut s));
+    assert!(!s.open_vault_debt());
+    assert!(s.enemies.len() >= 4);
+    for e in &s.enemies {
+        assert_eq!(s.tower.room_at(e.x, e.y), Some(usize::from(host)));
+        assert!(dist(s.player.x, s.player.y, e.x, e.y) >= Fixed::from_int(150));
+    }
+    let mut bytes = Vec::new();
+    assert!(s.save_checkpoint(&mut bytes));
+    let mut s = Sim::load_checkpoint(&bytes).unwrap();
+    s.enemies.clear();
+    s.update_tower(FIXED_DT);
+    assert!(s.tower.vault_unlocked);
+    assert_eq!(s.tower.active_combat_room, None);
+    assert_eq!(s.tower.rooms_cleared_count, 0);
+}

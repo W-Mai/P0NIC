@@ -834,13 +834,38 @@ impl Sim {
         count
     }
 
+    pub(super) fn can_take_pedestal(&self, ped: Pedestal) -> bool {
+        ped.active
+            && (!ped.is_vault
+                || (self.tower.active
+                    && self.tower.vault_unlocked
+                    && self.tower.vault_lockdown_timer <= Fixed::ZERO
+                    && self.tower.room_at(self.player.x, self.player.y)
+                        == Some(usize::from(ped.room_id))))
+    }
+
+    /// Spend the choice only once the grant, recycling or absorption succeeded.
+    pub(super) fn consume_pedestal(&mut self, idx: usize) {
+        let ped = self.world_props.pedestals[idx];
+        self.world_props.pedestals[idx].active = false;
+        if self.tower.active && (ped.is_angel || ped.is_vault) {
+            for other in &mut self.world_props.pedestals {
+                if other.room_id == ped.room_id
+                    && ((ped.is_angel && other.is_angel) || (ped.is_vault && other.is_vault))
+                {
+                    other.active = false;
+                }
+            }
+        }
+    }
+
     /// Find the nearest active 3D pedestal within interaction radius (`92` world units).
     pub fn nearest_pedestal(&self) -> Option<usize> {
         let (px, py) = (self.player.x, self.player.y);
         let mut best = None;
         let mut best_d = Fixed::from_int(92);
         for (i, ped) in self.world_props.pedestals.iter().enumerate() {
-            if !ped.active {
+            if !self.can_take_pedestal(*ped) {
                 continue;
             }
             let d = dist(px, py, ped.x, ped.y);
@@ -862,7 +887,7 @@ impl Sim {
 
     pub(crate) fn claim_pedestal(&mut self, idx: usize, with_debt: bool) -> bool {
         let ped = self.world_props.pedestals[idx];
-        if !ped.active {
+        if !self.can_take_pedestal(ped) {
             return false;
         }
         if ped.price > 0 {
@@ -913,15 +938,7 @@ impl Sim {
                 self.spend_materials(ped.price);
             }
         }
-        self.world_props.pedestals[idx].active = false;
-        // Angel Pantry choice: picking one Angel pedestal clears the sibling Angel pedestals.
-        if self.tower.active && ped.is_angel {
-            for other in &mut self.world_props.pedestals {
-                if other.active && other.is_angel && other.room_id == ped.room_id {
-                    other.active = false;
-                }
-            }
-        }
+        self.consume_pedestal(idx);
         self.emit(SimEvent::PedestalClaimed {
             kind: ped.kind,
             kept: recycling.is_none(),

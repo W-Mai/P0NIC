@@ -1,6 +1,6 @@
 //! Tight-Knit Open Office Floor (`64 x 44` fixed zero-alloc tile grid),
 //! deterministic floor generator (1F..4F + hidden 5F/B2/404 + Victory Lap),
-//! natural bomb-free wall breaching, 3-path Vault Door opening (Pay / +15% Debt /
+//! natural bomb-free wall breaching, 3-path Vault Door opening (Pay / Credit /
 //! Blast -> 10s Security Lockdown), and seamless room combat lockouts.
 
 use mirui::types::Fixed;
@@ -286,9 +286,8 @@ impl TowerState {
 
     /// Deterministically generate a tight-knit 7-zone office floor (`64x44`)
     /// from 6 curated architectural layouts × horizontal mirror (`12` distinct
-    /// silhouettes) with zero empty corridors, guaranteed glass wall between
-    /// Atrium & Vault, cracked secret wall abutting a combat zone, and 2-tile
-    /// clear doorways!
+    /// silhouettes). The vault is attached to an exposed face of a combat
+    /// room after all the wings have been placed.
     pub fn generate(floor: u8, lap: u8, seed: u64) -> Self {
         let mut base_rng = Rng::new(seed ^ (u64::from(lap) << 48) ^ 0x544F_5745_5231);
         let base_layout = base_rng.below(TOWER_LAYOUT_COUNT as u32) as usize;
@@ -298,7 +297,7 @@ impl TowerState {
         let mut mirror_rng =
             Rng::new(seed ^ (u64::from(floor) << 32) ^ (u64::from(lap) << 48) ^ 0x4D49_5252);
         let mirror_x = mirror_rng.below(2) == 1;
-        Self::generate_with_layout(floor, lap, layout_id, mirror_x)
+        Self::build_floor(floor, lap, layout_id, mirror_x, seed)
     }
 
     /// How many extra expansion wing rooms a given `(floor, lap)` adds on top
@@ -334,11 +333,15 @@ impl TowerState {
     /// progressively expanding with extra branch wings, flanking loops, and interior
     /// tactical glass partitions as `floor` and `lap` climb higher.
     pub fn generate_with_layout(floor: u8, lap: u8, layout_id: u8, mirror_x: bool) -> Self {
+        Self::build_floor(floor, lap, layout_id, mirror_x, u64::from(layout_id))
+    }
+
+    fn build_floor(floor: u8, lap: u8, layout_id: u8, mirror_x: bool, seed: u64) -> Self {
         struct FloorBlueprint {
-            /// Canonical base 7 zones:
-            /// 0: Atrium, 1: Vault, 2: CombatPantry, 3: CombatMeeting,
+            /// Reserve id 1 for the roaming vault. The other ids are stable:
+            /// 0: Atrium, 2: CombatPantry, 3: CombatMeeting,
             /// 4: Secret, 5: CombatCubicles, 6: BossHall.
-            rooms: [(RoomKind, u8, u8, u8, u8, u8); 7],
+            rooms: [(RoomKind, u8, u8, u8, u8, u8); 6],
             doors: &'static [(usize, usize)],
             secret_host: usize,
             /// Progressive expansion wing rooms (`7..13`), strictly disjoint and
@@ -352,7 +355,6 @@ impl TowerState {
             FloorBlueprint {
                 rooms: [
                     (RoomKind::Atrium, 27, 14, 10, 7, 0),
-                    (RoomKind::Vault, 27, 9, 10, 5, 0),
                     (RoomKind::CombatPantry, 18, 14, 9, 7, 2),
                     (RoomKind::CombatMeeting, 37, 14, 9, 7, 2),
                     (RoomKind::Secret, 46, 15, 6, 5, 0),
@@ -384,7 +386,6 @@ impl TowerState {
             FloorBlueprint {
                 rooms: [
                     (RoomKind::Atrium, 26, 14, 10, 8, 0),
-                    (RoomKind::Vault, 26, 9, 10, 5, 0),
                     (RoomKind::CombatPantry, 17, 15, 9, 7, 2),
                     (RoomKind::CombatMeeting, 36, 15, 9, 7, 2),
                     (RoomKind::Secret, 11, 16, 6, 5, 0),
@@ -416,7 +417,6 @@ impl TowerState {
             FloorBlueprint {
                 rooms: [
                     (RoomKind::Atrium, 12, 18, 10, 8, 0),
-                    (RoomKind::Vault, 12, 13, 10, 5, 0),
                     (RoomKind::CombatPantry, 12, 26, 10, 7, 2),
                     (RoomKind::CombatMeeting, 22, 11, 11, 7, 2),
                     (RoomKind::Secret, 33, 11, 7, 6, 0),
@@ -448,7 +448,6 @@ impl TowerState {
             FloorBlueprint {
                 rooms: [
                     (RoomKind::Atrium, 20, 14, 10, 7, 0),
-                    (RoomKind::Vault, 20, 9, 10, 5, 0),
                     (RoomKind::CombatPantry, 11, 14, 9, 7, 2),
                     (RoomKind::CombatMeeting, 30, 14, 10, 7, 2),
                     (RoomKind::Secret, 18, 22, 6, 5, 0),
@@ -471,7 +470,6 @@ impl TowerState {
             FloorBlueprint {
                 rooms: [
                     (RoomKind::Atrium, 27, 27, 10, 7, 0),
-                    (RoomKind::Vault, 27, 22, 10, 5, 0),
                     (RoomKind::CombatPantry, 18, 22, 9, 10, 2),
                     (RoomKind::CombatMeeting, 37, 22, 9, 10, 2),
                     (RoomKind::Secret, 46, 23, 6, 5, 0),
@@ -504,7 +502,6 @@ impl TowerState {
             FloorBlueprint {
                 rooms: [
                     (RoomKind::Atrium, 13, 20, 10, 7, 0),
-                    (RoomKind::Vault, 13, 15, 10, 5, 0),
                     (RoomKind::CombatPantry, 23, 22, 9, 7, 2),
                     (RoomKind::CombatMeeting, 32, 19, 9, 8, 2),
                     (RoomKind::Secret, 24, 29, 7, 5, 0),
@@ -540,7 +537,7 @@ impl TowerState {
 
         let carve_room = |t: &mut Self, i: usize, spec: (RoomKind, u8, u8, u8, u8, u8)| {
             let (kind, rx0, ry0, rw, rh, base_waves) = spec;
-            let x0 = if mirror_x {
+            let x0 = if mirror_x && kind != RoomKind::Vault {
                 (TOWER_COLS as u8).saturating_sub(rx0 + rw)
             } else {
                 rx0
@@ -561,7 +558,7 @@ impl TowerState {
                 h: rh,
                 cleared: waves == 0,
                 entered: kind == RoomKind::Atrium,
-                discovered: kind == RoomKind::Atrium || kind == RoomKind::Vault,
+                discovered: kind == RoomKind::Atrium,
                 combat_waves_left: waves,
             };
             for r in usize::from(ry0)..usize::from(ry0 + rh) {
@@ -582,15 +579,19 @@ impl TowerState {
         };
 
         for (i, &spec) in bp.rooms.iter().enumerate() {
-            carve_room(&mut t, i, spec);
+            carve_room(&mut t, i + usize::from(i > 0), spec);
         }
         for (k, &spec) in bp.extra_rooms.iter().enumerate().take(extra_count) {
             carve_room(&mut t, 7 + k, spec);
         }
         t.room_count = total_rooms as u8;
 
-        // 1. Glass wall between Vault (1) & Atrium (0) + centered 2-tile DoorVault.
-        t.carve_vault_glass_edge(0, 1);
+        // The site is already in mirrored map coordinates. Only the gate
+        // can be breached, not the display windows on either side of it.
+        let (host, x, y) = t.vault_site(seed);
+        carve_room(&mut t, 1, (RoomKind::Vault, x, y, 10, 6, 0));
+        t.carve_shared_edge(host, 1, TileKind::ArmoredGlass, usize::MAX);
+        t.carve_shared_edge(host, 1, TileKind::DoorVault, 2);
 
         // 2. Wide open doorways between abutting base rooms.
         for &(a, b) in bp.doors {
@@ -648,36 +649,6 @@ impl TowerState {
         t.elevator_x = ex;
         t.elevator_y = ey;
         t
-    }
-
-    /// Carve a transparent `WallGlass` partition + centered 2-tile `DoorVault`
-    /// along the shared horizontal edge between Atrium (`a`) and Vault (`b`).
-    fn carve_vault_glass_edge(&mut self, a: usize, b: usize) {
-        let ra = self.rooms[a];
-        let rb = self.rooms[b];
-        let (top, bot) = if rb.y0 + rb.h == ra.y0 {
-            (rb, ra)
-        } else if ra.y0 + ra.h == rb.y0 {
-            (ra, rb)
-        } else {
-            return;
-        };
-        let r0 = usize::from(top.y0 + top.h - 1);
-        let r1 = usize::from(bot.y0);
-        let c_lo = usize::from(top.x0.max(bot.x0)) + 1;
-        let c_hi = usize::from((top.x0 + top.w).min(bot.x0 + bot.w)).saturating_sub(2);
-        if c_lo > c_hi {
-            return;
-        }
-        for c in c_lo..=c_hi {
-            self.set_tile(c, r0, TileKind::WallGlass);
-            self.set_tile(c, r1, TileKind::WallGlass);
-        }
-        let mid = (c_lo + c_hi) / 2;
-        for c in mid..=(mid + 1).min(c_hi) {
-            self.set_tile(c, r0, TileKind::DoorVault);
-            self.set_tile(c, r1, TileKind::DoorVault);
-        }
     }
 
     /// Carve a centered `span`-tile opening of `kind` across the shared 2-tile
@@ -820,7 +791,7 @@ impl Sim {
             let (cx, cy) = room.center_world();
             match room.kind {
                 RoomKind::Atrium => {
-                    // Atrium Shopkeeper Workbench (south-center, clear of Vault Laser Gate!)
+                    // Atrium shopkeeper's workbench.
                     // + 2 affordable/debt-eligible 3D shop pedestals flanking left & right.
                     self.spawn_prop(PropKind::Shopkeeper, cx, cy + Fixed::from_int(75), room.id);
                     let mut w = self.meta_pick_weapon();
@@ -863,7 +834,7 @@ impl Sim {
                     );
                 }
                 RoomKind::Vault => {
-                    // High-tier Vault 3D pedestal visible straight through the Atrium glass wall!
+                    // A mutually exclusive pair on display behind security glass.
                     let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
                     let tier = (floor + 1).clamp(2, 4);
                     self.spawn_pedestal(
@@ -1138,36 +1109,6 @@ impl Sim {
                 }
             }
         }
-    }
-
-    /// Cost to silently open the Vault Laser Gate via Path A (Pay Coins).
-    pub fn vault_pay_cost(&self) -> i32 {
-        45 + i32::from(self.tower.floor) * 10
-    }
-
-    /// True while the player stands close enough to interact with a locked `DoorVault`.
-    pub fn near_vault_door(&self) -> bool {
-        if !self.tower.active || self.tower.vault_unlocked {
-            return false;
-        }
-        let (px, py) = (self.player.x, self.player.y);
-        let (pc, pr) = TowerState::world_to_tile(px, py);
-        let r0 = pr.saturating_sub(2);
-        let r1 = (pr + 2).min(TOWER_ROWS - 1);
-        let c0 = pc.saturating_sub(2);
-        let c1 = (pc + 2).min(TOWER_COLS - 1);
-        for r in r0..=r1 {
-            for c in c0..=c1 {
-                if self.tower.tile(c, r) == TileKind::DoorVault {
-                    let tx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
-                    let ty = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
-                    if super::dist(px, py, tx, ty) <= Fixed::from_int(125) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
     }
 
     /// True while the player stands close to the unlocked Boss Hall Elevator Portal.
@@ -1499,37 +1440,32 @@ impl Sim {
         best
     }
 
-    /// Path A: Pay materials to drop the Vault Laser Gate silently.
-    pub fn open_vault_pay(&mut self) -> bool {
-        if !self.tower.active || self.tower.vault_unlocked {
-            return false;
-        }
-        let cost = self.vault_pay_cost();
-        if self.player.materials < cost {
-            return false;
-        }
-        self.spend_materials(cost);
-        self.unlock_vault_doors();
-        true
-    }
-
-    /// Path B: Hardcode Bypass (+15% Tech Debt) to open the Vault Gate with zero fight.
-    pub fn open_vault_debt(&mut self) -> bool {
-        if !self.tower.active || self.tower.vault_unlocked || self.debt.pct >= 100 {
-            return false;
-        }
-        self.add_tech_debt(15, true);
-        self.unlock_vault_doors();
-        true
-    }
-
     /// Unlock all `DoorVault` tiles on the current floor (used by Path A, Path B, Path C, & `chmod 777`!).
     pub fn unlock_vault_doors(&mut self) {
+        // A macro can pay for a gate while the host is in combat. Keep
+        // the combat seal in place until that particular room clears.
+        let sealed = self.tower.active_combat_room.is_some_and(|ri| {
+            self.tower
+                .vault_entrance()
+                .is_some_and(|(host, _, _)| host == ri)
+                && !matches!(
+                    self.room_task.beat,
+                    super::RoomBeat::Break | super::RoomBeat::Shorted
+                )
+        });
         self.tower.vault_unlocked = true;
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
                 if self.tower.tile(c, r) == TileKind::DoorVault {
-                    self.tower.set_tile(c, r, TileKind::DoorOpen);
+                    self.tower.set_tile(
+                        c,
+                        r,
+                        if sealed {
+                            TileKind::DoorLaser
+                        } else {
+                            TileKind::DoorOpen
+                        },
+                    );
                 }
             }
         }
@@ -1561,6 +1497,12 @@ impl Sim {
         for r in min_r..=max_r {
             for c in min_c..=max_c {
                 let tk = self.tower.tile(c, r);
+                if tk == TileKind::DoorVault
+                    && (self.active.aim_mode != super::AimMode::Manual
+                        || !self.can_breach_vault(c, r))
+                {
+                    continue;
+                }
                 if !matches!(
                     tk,
                     TileKind::WallCracked | TileKind::WallGlass | TileKind::DoorVault
@@ -1581,12 +1523,12 @@ impl Sim {
                 let idx = r * TOWER_COLS + c;
                 self.tower.tile_hp[idx] = self.tower.tile_hp[idx].saturating_sub(eff);
                 if self.tower.tile_hp[idx] == 0 {
-                    self.tower.set_tile(c, r, TileKind::Floor);
                     broke_any = true;
                     if tk == TileKind::DoorVault {
                         broke_vault = true;
-                    } else if tk == TileKind::WallCracked {
-                        broke_secret = true;
+                    } else {
+                        self.tower.set_tile(c, r, TileKind::Floor);
+                        broke_secret |= tk == TileKind::WallCracked;
                     }
                 }
             }
@@ -1611,19 +1553,7 @@ impl Sim {
         }
 
         if broke_vault && !self.tower.vault_unlocked {
-            // Path C: Blasting the Vault Laser Gate triggers 10-second Security Lockdown!
-            self.unlock_vault_doors();
-            self.tower.vault_lockdown_timer = Fixed::from_int(10);
-            let (ax, ay) = self.tower.rooms[0].center_world();
-            let offsets = [
-                (Fixed::from_int(-130), Fixed::from_int(-45)),
-                (Fixed::from_int(130), Fixed::from_int(-45)),
-                (Fixed::from_int(-130), Fixed::from_int(45)),
-                (Fixed::from_int(130), Fixed::from_int(45)),
-            ];
-            for (k, (ox, oy)) in offsets.into_iter().enumerate() {
-                self.spawn_enemy(EnemyId::Shooter, ax + ox, ay + oy, k == 0);
-            }
+            self.start_vault_lockdown();
             self.emit(SimEvent::VaultBreached { x, y });
         }
 
@@ -1702,16 +1632,9 @@ impl Sim {
             }
         }
 
-        // 2. Tick 10-second Vault Security Lockdown reward!
-        if self.tower.vault_lockdown_timer > Fixed::ZERO {
-            self.tower.vault_lockdown_timer =
-                (self.tower.vault_lockdown_timer - dt).max(Fixed::ZERO);
-            if self.tower.vault_lockdown_timer <= Fixed::ZERO {
-                self.add_shield(Fixed::from_int(16));
-                self.gain_materials(25);
-            }
+        if self.tick_vault_lockdown(dt) {
+            return;
         }
-
         if decision {
             return;
         }
@@ -1839,13 +1762,13 @@ impl Sim {
 
     /// Clocks never chase. Give them open floor with room to dodge, clear of
     /// solid furniture, doors, the hero and clocks from a previous wave.
-    fn tower_clock_spot(
+    pub(super) fn deployment_spot(
         &self,
         room: RoomDef,
         kind: EnemyId,
         seed: (Fixed, Fixed),
     ) -> Option<(Fixed, Fixed)> {
-        if self.enemies.iter().any(|e| e.alive && e.kind == kind) {
+        if kind.is_clock() && self.enemies.iter().any(|e| e.alive && e.kind == kind) {
             return None;
         }
         let f = Fixed::from_int;
@@ -2042,7 +1965,7 @@ impl Sim {
                 } else {
                     EnemyId::CrossClock
                 };
-                if let Some((x, y)) = self.tower_clock_spot(room, clock, (sx, sy)) {
+                if let Some((x, y)) = self.deployment_spot(room, clock, (sx, sy)) {
                     self.spawn_enemy(clock, x, y, false);
                     continue;
                 }

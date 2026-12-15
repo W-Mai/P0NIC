@@ -232,10 +232,14 @@ fn trial_waits_for_consent_away_from_the_door_and_ledger_is_single_use() {
     exit.update_tower(Fixed::ZERO);
     assert!(exit.tower.active_combat_room.is_none());
     assert_eq!(exit.player.materials, cash);
-    exit.open_vault_debt();
-    assert_eq!(exit.debt.pct, 15);
+    vault::approach(&mut exit);
+    let price = exit.vault_credit().0;
+    assert!(exit.open_vault_debt());
+    assert_eq!(exit.debt.pct, price);
+    (exit.player.x, exit.player.y) = exit.tower.rooms[1].center_world();
+    exit.update_tower(Fixed::ZERO);
     aim_and_break(&mut exit, PropKind::VendingShredder);
-    assert_eq!(exit.debt.pct, 0);
+    assert_eq!(exit.debt.pct, price - 15);
     assert_eq!(exit.room_task.beat, RoomBeat::Paid);
 }
 

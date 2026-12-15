@@ -210,6 +210,7 @@ pub enum ContextPrompt {
     TrialWave,
     Pedestal {
         kind: OfferKind,
+        vault_choice: bool,
         price: i32,
         debt_cost: u8,
         can_afford: bool,
@@ -217,6 +218,7 @@ pub enum ContextPrompt {
     },
     VaultGate {
         pay_cost: i32,
+        debt_cost: u8,
         can_afford: bool,
         can_debt: bool,
     },
@@ -2270,11 +2272,12 @@ impl Game {
                         UiAction::InteractTertiary => {
                             if matches!(
                                 self.hud.context_prompt,
-                                ContextPrompt::GlitchRift {
-                                    can_void_404: true,
-                                    can_prod_b2: true,
-                                    ..
-                                }
+                                ContextPrompt::VaultGate { .. }
+                                    | ContextPrompt::GlitchRift {
+                                        can_void_404: true,
+                                        can_prod_b2: true,
+                                        ..
+                                    }
                             ) {
                                 self.interact_tertiary();
                             } else if self.stats_panel {
@@ -3777,7 +3780,7 @@ impl Game {
     }
 
     /// Secondary 3D context interaction (`[H]` / button): Force Ship pedestal
-    /// on Tech Debt, Hardcode Bypass Vault Gate (+15% Debt), or Victory Lap!
+    /// on Tech Debt, finance the vault gate, or Victory Lap!
     pub fn interact_secondary(&mut self) {
         if self.practice.is_some() {
             return;
@@ -3806,7 +3809,7 @@ impl Game {
         }
     }
 
-    /// Tertiary 3D context interaction (`[B]` / button): descend into B2 Core Prod Database!
+    /// Breach the vault or descend into the production database.
     pub fn interact_tertiary(&mut self) {
         if self.practice.is_some() {
             return;
@@ -3818,6 +3821,7 @@ impl Game {
             ContextPrompt::GlitchRift {
                 can_prod_b2: true, ..
             } => self.sim.enter_prod_b2_floor(),
+            ContextPrompt::VaultGate { .. } => self.sim.force_vault(),
             _ => false,
         };
         if ok {
@@ -4950,6 +4954,7 @@ impl Game {
                     .preview_tech_debt(crate::sim::shop::debt_cost_for_tier(tier), true);
                 ContextPrompt::Pedestal {
                     kind: ped.kind,
+                    vault_choice: ped.is_vault,
                     price: ped.price,
                     debt_cost,
                     can_afford: ped.price <= 0 || player.materials >= ped.price,
@@ -4957,10 +4962,12 @@ impl Game {
                 }
             } else if self.sim.near_vault_door() {
                 let pay_cost = self.sim.vault_pay_cost();
+                let (debt_cost, can_debt) = self.sim.vault_credit();
                 ContextPrompt::VaultGate {
                     pay_cost,
+                    debt_cost,
                     can_afford: player.materials >= pay_cost,
-                    can_debt: self.sim.debt.pct < 100,
+                    can_debt,
                 }
             } else if self.sim.near_black_market_rift() {
                 ContextPrompt::BlackMarketRift

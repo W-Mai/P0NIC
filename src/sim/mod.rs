@@ -36,6 +36,7 @@ pub mod synergy;
 pub mod tainted;
 mod terrain;
 pub mod tower;
+mod vault;
 pub use terrain::{FLIGHT_DURATION, LANDING_WARNING, Mobility};
 pub mod upgrades;
 pub mod weapons;

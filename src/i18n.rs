@@ -642,12 +642,12 @@ pub const MAP_LEGEND: Phrase = Phrase::new(
 pub const CTX_PICK_FREE: Phrase = Phrase::new("Pick [G]", "拾取 [G]");
 pub const CTX_BUY: Phrase = Phrase::new("Buy [G]", "购买 [G]");
 pub const CTX_DEBT_BUY: Phrase = Phrase::new("Debt [H]", "挂账 [H]");
-pub const CTX_VAULT_TITLE: Phrase = Phrase::new("Vault Laser Gate", "高价值宝库激光门");
-pub const CTX_VAULT_PAY: Phrase = Phrase::new("Pay [G]", "付费开门 [G]");
-pub const CTX_VAULT_DEBT: Phrase = Phrase::new("+15% Debt [H]", "+15%债破门 [H]");
+pub const CTX_VAULT_TITLE: Phrase = Phrase::new("Vault · pick one", "宝库 · 二选一");
+pub const CTX_VAULT_PAY: Phrase = Phrase::new("Pay [G]", "开门 [G]");
+pub const CTX_VAULT_DEBT: Phrase = Phrase::new("Debt [H]", "挂账 [H]");
 pub const CTX_VAULT_BLAST: Phrase = Phrase::new(
-    "Or blast gate open -> 10s Lockdown",
-    "或直接轰碎大门触发10秒安保战",
+    "Blast · clear guards or last 10s",
+    "强拆 · 击败安保或坚持10秒",
 );
 pub const CTX_ELEV_TITLE: Phrase = Phrase::new("Floor Elevator", "楼层电梯");
 pub const CTX_ELEV_NEXT: Phrase = Phrase::new("Ascend [G]", "前往上层 [G]");

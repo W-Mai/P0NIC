@@ -111,21 +111,35 @@ fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
         if sim.player.shield < sim.player.max_shield * Fixed::HALF {
             sim.player.shield = sim.player.max_shield;
         }
+        // A vault can sit beyond an optional trial. Accept its next round
+        // deliberately so the route includes combat and the normal clear.
+        if sim.can_continue_trial() {
+            assert!(sim.continue_trial());
+        }
         let input = if let Some(ri) = sim.tower.active_combat_room {
             orbit_tick += 1;
             let (cx, cy) = sim.tower.rooms[usize::from(ri)].center_world();
             let ang = Fixed::from_int(orbit_tick) / Fixed::from_int(30);
             // If we have a live enemy far from center (e.g. Shooter in a tall room corner),
             // bias our orbit anchor toward it so melee heroes close distance reliably.
-            let (ax, ay) = sim
-                .enemies
-                .iter()
-                .filter(|e| e.alive)
-                .min_by_key(|e| {
-                    let dx = (e.x - sim.player.x).to_int().abs();
-                    let dy = (e.y - sim.player.y).to_int().abs();
-                    dx + dy
-                })
+            let nearest = sim.enemies.iter().filter(|e| e.alive).min_by_key(|e| {
+                let dx = (e.x - sim.player.x).to_int().abs();
+                let dy = (e.y - sim.player.y).to_int().abs();
+                dx + dy
+            });
+            // A fixed turret on the other side of a pillar won't come to
+            // the orbit. Follow the walkable lane to it with real inputs.
+            if orbit_tick > 240
+                && let Some(e) = nearest
+                && (sim.player.x - e.x).abs() + (sim.player.y - e.y).abs() > Fixed::from_int(135)
+            {
+                let input = route_input(sim, e.x, e.y);
+                sim.step(FIXED_DT, input);
+                sim.drain_events().for_each(drop);
+                assert_tower_invariants(sim, ctx);
+                continue;
+            }
+            let (ax, ay) = nearest
                 .map(|e| ((cx + e.x) * Fixed::HALF, (cy + e.y) * Fixed::HALF))
                 .unwrap_or((cx, cy));
             let gx = ax + Fixed::cos_rad(ang) * Fixed::from_int(80);
@@ -140,7 +154,7 @@ fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
             if dx <= Fixed::from_int(28) && dy <= Fixed::from_int(28) {
                 return;
             }
-            steer_toward(sim.player.x, sim.player.y, tx, ty)
+            route_input(sim, tx, ty)
         };
         sim.step(FIXED_DT, input);
         sim.drain_events().for_each(|_| {});
@@ -174,7 +188,7 @@ fn walk_and_fight_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
 /// Find a walkable tile BFS path from the player's current tile to the target
 /// world point `(tx, ty)` and walk each waypoint cleanly through open doorways
 /// across ANY of the 6 Tower architectural layouts (handling combat & level-ups).
-fn walk_room_path_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx: &str) {
+fn route(sim: &Sim, tx: Fixed, ty: Fixed) -> Vec<(Fixed, Fixed)> {
     use p0nic::sim::tower::{TOWER_CELLS, TOWER_COLS, TOWER_ROWS};
     let (sc, sr) = TowerState::world_to_tile(sim.player.x, sim.player.y);
     let (gc, gr) = TowerState::world_to_tile(tx, ty);
@@ -211,8 +225,7 @@ fn walk_room_path_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
         }
     }
     if prev[goal] == u16::MAX {
-        walk_and_fight_to(sim, tx, ty, max_steps, ctx);
-        return;
+        return Vec::new();
     }
     let mut tiles = Vec::new();
     let mut cur = goal;
@@ -225,8 +238,8 @@ fn walk_room_path_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
     let mut waypoints = Vec::new();
     for (idx, &ti) in tiles.iter().enumerate() {
         let is_last = idx + 1 == tiles.len();
-        let turn = if idx > 0 && !is_last {
-            let p = tiles[idx - 1];
+        let turn = if !is_last {
+            let p = if idx == 0 { start } else { tiles[idx - 1] };
             let n = tiles[idx + 1];
             let dx1 = (ti % TOWER_COLS) as i32 - (p % TOWER_COLS) as i32;
             let dy1 = (ti / TOWER_COLS) as i32 - (p / TOWER_COLS) as i32;
@@ -245,22 +258,19 @@ fn walk_room_path_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx:
             ));
         }
     }
-    for (wx, wy) in waypoints {
+    waypoints
+}
+
+fn route_input(sim: &Sim, tx: Fixed, ty: Fixed) -> MoveInput {
+    let (x, y) = route(sim, tx, ty).first().copied().unwrap_or((tx, ty));
+    steer_toward(sim.player.x, sim.player.y, x, y)
+}
+
+fn walk_room_path_to(sim: &mut Sim, tx: Fixed, ty: Fixed, max_steps: usize, ctx: &str) {
+    for (wx, wy) in route(sim, tx, ty) {
         walk_and_fight_to(sim, wx, wy, max_steps, ctx);
     }
     walk_and_fight_to(sim, tx, ty, max_steps, ctx);
-}
-
-fn find_first_tile(sim: &Sim, kind: TileKind) -> Option<(usize, usize)> {
-    use p0nic::sim::tower::{TOWER_COLS, TOWER_ROWS};
-    for r in 0..TOWER_ROWS {
-        for c in 0..TOWER_COLS {
-            if sim.tower.tile(c, r) == kind {
-                return Some((c, r));
-            }
-        }
-    }
-    None
 }
 
 #[test]
@@ -311,24 +321,25 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
 
             // 2. Test all 3 Vault Laser Gate paths across floors + Chmod777!
             let (ax, ay) = sim.tower.rooms[0].center_world();
-            let (vc, vr) = find_first_tile(&sim, TileKind::DoorVault).expect("vault door");
-            let vtx = Fixed::from_int(vc as i32 * TOWER_TILE + TOWER_TILE / 2);
-            let vty = Fixed::from_int((vr as i32 + 2) * TOWER_TILE + TOWER_TILE / 2);
-            walk_room_path_to(&mut sim, vtx, vty, 800, &ctx);
-            assert!(sim.near_vault_door(), "{ctx}: near vault door");
+            let (_, (vc, vr), (ac, ar)) = sim.tower.vault_entrance().expect("vault door");
+            let centre = |i: usize| Fixed::from_int(i as i32 * TOWER_TILE + TOWER_TILE / 2);
+            walk_room_path_to(&mut sim, centre(ac), centre(ar), 4000, &ctx);
+            assert!(
+                sim.near_vault_door(),
+                "{ctx}: near vault door at ({vc},{vr}), approach ({ac},{ar}), player ({},{}), room {:?}, combat {:?}, unlocked={}, lockdown={:?}",
+                sim.player.x.to_int(),
+                sim.player.y.to_int(),
+                sim.tower.rooms[usize::from(sim.tower.current_room)],
+                sim.tower.active_combat_room,
+                sim.tower.vault_unlocked,
+                sim.tower.vault_lockdown_timer
+            );
             match floor {
                 1 => assert!(sim.open_vault_pay(), "{ctx}: Path A pay"),
                 2 => assert!(sim.open_vault_debt(), "{ctx}: Path B debt"),
                 3 => {
-                    let blast_y = Fixed::from_int(vr as i32 * TOWER_TILE + TOWER_TILE / 2);
-                    assert!(sim.damage_tower_wall(
-                        vtx,
-                        blast_y,
-                        Fixed::from_int(80),
-                        Fixed::from_int(120),
-                        true
-                    ));
-                    assert!(sim.tower.vault_unlocked);
+                    assert!(sim.force_vault());
+                    assert!(!sim.tower.vault_unlocked);
                     assert!(sim.tower.vault_lockdown_timer > Fixed::ZERO);
                     for _ in 0..900 {
                         if sim.phase == Phase::LevelUp {
@@ -346,10 +357,11 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
                         sim.step(FIXED_DT, inp);
                         sim.drain_events().for_each(|_| {});
                         assert_tower_invariants(&sim, &ctx);
-                        if sim.enemies.is_empty() {
+                        if sim.enemies.is_empty() && sim.tower.vault_unlocked {
                             break;
                         }
                     }
+                    assert!(sim.tower.vault_unlocked);
                     assert!(
                         sim.enemies.is_empty(),
                         "{ctx}: Path C lockdown enemies must all be reachable"
@@ -363,7 +375,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
             }
             let (vx, vy) = sim.tower.rooms[1].center_world();
             walk_room_path_to(&mut sim, vx, vy, 800, &ctx);
-            walk_room_path_to(&mut sim, ax, ay, 800, &ctx);
+            walk_room_path_to(&mut sim, ax, ay, 3600, &ctx);
 
             // 3. Walk into secret host room -> fight -> breach WallCracked via Auto-Aim -> Secret!
             let host_idx = usize::from(sim.tower.secret_host_room);
@@ -509,7 +521,7 @@ fn all_five_tainted_heroes_playable_in_tower_without_softlocks() {
 
         if ch == CharacterId::Engineer {
             let (ax, ay) = sim.tower.rooms[0].center_world();
-            walk_room_path_to(&mut sim, ax, ay, 800, &ctx);
+            walk_room_path_to(&mut sim, ax, ay, 3600, &ctx);
             sim.add_tech_debt(100, false);
             assert_eq!(sim.debt.pct, 100);
             for _ in 0..300 {
