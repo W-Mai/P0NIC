@@ -817,13 +817,14 @@ pub enum ItemId {
     ScrapBin,
     /// Collector-exclusive T4 reward. Never insert into the legacy ID range.
     Disclaimer,
+    SkyCity,
 }
 
 /// Legacy alias kept for existing call sites.
 pub type ItemEffect = EffectSpec;
 
 impl ItemId {
-    pub const COUNT: usize = 809;
+    pub const COUNT: usize = 810;
     pub const ALL: [Self; Self::COUNT] = [
         ItemId::LifeStone,
         ItemId::RegenRing,
@@ -1634,6 +1635,7 @@ impl ItemId {
         ItemId::NullSlip,
         ItemId::ScrapBin,
         ItemId::Disclaimer,
+        ItemId::SkyCity,
     ];
 
     pub fn def(self) -> &'static ItemDef {
@@ -1700,6 +1702,8 @@ pub enum EffectSpec {
     CyberRecon,
     /// Each copy discounts the base debt of a hotfix revival.
     Disclaimer,
+    /// One automatic crossing per encounter, shared with the Levitation Stone.
+    Flight,
 }
 
 pub struct ItemDef {
@@ -2242,8 +2246,8 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         id: ItemId::Slacking,
         name: ("Slacking", "摸鱼"),
         desc: (
-            "Stand still to sip tea and recover HP.",
-            "站着不动摸鱼，慢慢回血。",
+            "Hover over low cover. Stand still to recover HP.",
+            "低空悬浮，站着不动摸鱼回血。",
         ),
         mods: &[],
         effects: &[EffectSpec::SlackRegen],
@@ -2351,7 +2355,10 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
     ItemDef {
         id: ItemId::LieFlat,
         name: ("Lie Flat", "躺平"),
-        desc: ("Lie flat: tankier but slower.", "躺平：更硬但更慢。"),
+        desc: (
+            "Hover over low cover. Tougher but slower.",
+            "低空悬浮，更硬但更慢。",
+        ),
         mods: &[(Stat::Armor, [2, 3, 5, 7]), (Stat::Speed, [-3, -4, -5, -6])],
         effects: &[
             EffectSpec::StatAdd(Stat::Armor, [2, 3, 5, 7]),
@@ -2684,8 +2691,8 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         id: ItemId::MentalResign,
         name: ("Quiet Quitting", "精神离职"),
         desc: (
-            "Still 1.5s: 3s invulnerable but cannot attack.",
-            "静止 1.5 秒后 3 秒无敌但不能攻击。",
+            "Hover. Still for 1.5s grants 3s invulnerability but disables attacks.",
+            "低空悬浮。静止 1.5 秒后 3 秒无敌但不能攻击。",
         ),
         mods: &[],
         effects: &[EffectSpec::MentalResign],
@@ -2860,8 +2867,8 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         HealingTouch,
         "Healing Touch",
         "治疗之触",
-        "Rest restores you.",
-        "休息即恢复。",
+        "Hover over low cover. Stand still to heal.",
+        "低空悬浮，站着不动回血。",
         ItemEffect::SlackRegen,
         Some(CharacterId::Healer)
     ),
@@ -7452,8 +7459,8 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         MonkTea,
         "Monk Tea",
         "僧茶",
-        "Regenerate HP while standing still.",
-        "站着不动回血。",
+        "Hover over low cover. Stand still to heal.",
+        "低空悬浮，站着不动回血。",
         EffectSpec::SlackRegen,
         Some(CharacterId::OvertimeMonk)
     ),
@@ -7522,6 +7529,19 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         effects: &[EffectSpec::Disclaimer],
         price: [20, 35, 55, 85],
         rarity: 4,
+        owner: None,
+    },
+    ItemDef {
+        id: ItemId::SkyCity,
+        name: ("City in the Sky", "天空之城"),
+        desc: (
+            "Fly for 5s at a gap. Once per wave or room, shared with Levitation Stone.",
+            "遇沟自动飞行 5 秒。每波或每房一次，与飞行石共用。",
+        ),
+        mods: &[],
+        effects: &[EffectSpec::Flight],
+        price: [28, 43, 62, 90],
+        rarity: 2,
         owner: None,
     },
 ];

@@ -320,11 +320,12 @@ pub enum WeaponId {
     FrameSpike,
     NullDart,
     ScrapShot,
+    LevitationStone,
 }
 
 impl WeaponId {
-    pub const COUNT: usize = 308;
-    pub const ALL: [Self; 308] = [
+    pub const COUNT: usize = 309;
+    pub const ALL: [Self; Self::COUNT] = [
         WeaponId::ShortClub,
         WeaponId::StoneClub,
         WeaponId::HeavyClub,
@@ -633,6 +634,7 @@ impl WeaponId {
         WeaponId::FrameSpike,
         WeaponId::NullDart,
         WeaponId::ScrapShot,
+        WeaponId::LevitationStone,
     ];
 
     pub fn def(self) -> &'static WeaponDef {
@@ -5628,5 +5630,20 @@ pub static WEAPONS: [WeaponDef; WeaponId::COUNT] = [
         280,
         WeaponLook::Pistol,
         Some(CharacterId::GarbageCollector)
+    ),
+    exclusive_weapon!(
+        LevitationStone,
+        "Levitation Stone",
+        "飞行石",
+        "Light bolts. Fly for 5s at a gap once per wave or room, shared with City in the Sky.",
+        "发射光弹，遇沟自动飞行 5 秒。每波或每房一次，与天空之城共用。",
+        WeaponKind::Ranged,
+        WeaponTag::Arcane,
+        7,
+        3,
+        5,
+        350,
+        WeaponLook::LightOrb,
+        None
     ),
 ];

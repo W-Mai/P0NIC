@@ -17,8 +17,16 @@ const LEGACY_ITEMS: usize = 808;
 // appends later counters after the overtime board, leaving old offsets intact.
 const LEGACY_ENEMIES: usize = 53;
 const _: () = assert!(EnemyId::CrossClock as usize == LEGACY_ENEMIES);
-const _: () =
-    assert!(ItemId::Disclaimer as usize == LEGACY_ITEMS && ItemId::COUNT == LEGACY_ITEMS + 1);
+// Versions 2–11 share the same inline weapon columns. Append later gear
+// counters in pairs after the v11 enemy table, including in resumed games.
+const LEGACY_WEAPONS: usize = 308;
+const _: () = assert!(
+    ItemId::Disclaimer as usize == LEGACY_ITEMS
+        && ItemId::SkyCity as usize == LEGACY_ITEMS + 1
+        && ItemId::COUNT == LEGACY_ITEMS + 2
+        && WeaponId::LevitationStone as usize == LEGACY_WEAPONS
+        && WeaponId::COUNT == LEGACY_WEAPONS + 1
+);
 const WEAPON_WORDS: usize = WeaponId::COUNT.div_ceil(64);
 const CHAR_WORDS: usize = CharacterId::COUNT.div_ceil(64);
 const ACH_WORDS: usize = ACH_COUNT.div_ceil(64);
@@ -708,11 +716,22 @@ impl MetaState {
         let extra = self.item_count[LEGACY_ITEMS] != 0
             || self.item_max_level[LEGACY_ITEMS] != 0
             || self.item_last_run[LEGACY_ITEMS] != 0;
-        let new_enemies = (LEGACY_ENEMIES..EnemyId::COUNT)
-            .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
+        let a = ItemId::SkyCity as usize;
+        let b = WeaponId::LevitationStone as usize;
+        let airborne = self.item_count[a] != 0
+            || self.item_max_level[a] != 0
+            || self.item_last_run[a] != 0
+            || self.weapon_count[b] != 0
+            || self.weapon_max_level[b] != 0
+            || self.weapon_last_run[b] != 0;
+        let new_enemies = airborne
+            || (LEGACY_ENEMIES..EnemyId::COUNT)
+                .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
         let shifts = new_enemies || self.overtime[0] > 0;
         let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if new_enemies {
+        v.push(if airborne {
+            12
+        } else if new_enemies {
             11
         } else if shifts {
             10
@@ -739,11 +758,11 @@ impl MetaState {
         for x in &self.item_last_run[..LEGACY_ITEMS] {
             v.extend_from_slice(&x.to_le_bytes());
         }
-        for x in self.weapon_count {
+        for x in &self.weapon_count[..LEGACY_WEAPONS] {
             v.extend_from_slice(&x.to_le_bytes());
         }
-        v.extend_from_slice(&self.weapon_max_level);
-        for x in self.weapon_last_run {
+        v.extend_from_slice(&self.weapon_max_level[..LEGACY_WEAPONS]);
+        for x in &self.weapon_last_run[..LEGACY_WEAPONS] {
             v.extend_from_slice(&x.to_le_bytes());
         }
         for x in &self.enemy_seen[..LEGACY_ENEMIES] {
@@ -822,18 +841,26 @@ impl MetaState {
                 v.extend_from_slice(&self.enemy_kills[i].to_le_bytes());
             }
         }
+        if airborne {
+            v.extend_from_slice(&self.item_count[a].to_le_bytes());
+            v.push(self.item_max_level[a]);
+            v.extend_from_slice(&self.item_last_run[a].to_le_bytes());
+            v.extend_from_slice(&self.weapon_count[b].to_le_bytes());
+            v.push(self.weapon_max_level[b]);
+            v.extend_from_slice(&self.weapon_last_run[b].to_le_bytes());
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=11).contains(&ver) {
+        if !(1..=12).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
         let inn = if ver == 1 { 800 } else { LEGACY_ITEMS };
-        let wn = if ver == 1 { 300 } else { WeaponId::COUNT };
+        let wn = if ver == 1 { 300 } else { LEGACY_WEAPONS };
         let enn = if ver == 1 { 24 } else { LEGACY_ENEMIES };
         let mut cur = Cur { b, c: 1 };
         let mut m = Self::default();
@@ -957,6 +984,16 @@ impl MetaState {
                 m.enemy_seen[i] = cur.u16()?;
                 m.enemy_kills[i] = cur.u32()?;
             }
+        }
+        if ver >= 12 {
+            let a = ItemId::SkyCity as usize;
+            let b = WeaponId::LevitationStone as usize;
+            m.item_count[a] = cur.u16()?;
+            m.item_max_level[a] = cur.u8()?;
+            m.item_last_run[a] = cur.u32()?;
+            m.weapon_count[b] = cur.u16()?;
+            m.weapon_max_level[b] = cur.u8()?;
+            m.weapon_last_run[b] = cur.u32()?;
         }
         Some(m)
     }

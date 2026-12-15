@@ -22,8 +22,9 @@ fn characters_consistent() {
 
 #[test]
 fn weapons_consistent_and_split() {
-    assert_eq!(WeaponId::COUNT, 308);
-    assert_eq!(WeaponId::ALL.len(), 308);
+    assert_eq!(WeaponId::COUNT, 309);
+    assert_eq!(WeaponId::ALL[307], WeaponId::ScrapShot);
+    assert_eq!(WeaponId::ALL[308], WeaponId::LevitationStone);
     let mut melee = 0;
     let mut ranged = 0;
     for (i, id) in WeaponId::ALL.iter().enumerate() {
@@ -43,14 +44,15 @@ fn weapons_consistent_and_split() {
         }
     }
     assert_eq!(melee, 24);
-    assert_eq!(ranged, 284);
+    assert_eq!(ranged, 285);
 }
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 809);
+    assert_eq!(ItemId::COUNT, 810);
     assert_eq!(ItemId::ALL[807], ItemId::ScrapBin);
     assert_eq!(ItemId::ALL[808], ItemId::Disclaimer);
+    assert_eq!(ItemId::ALL[809], ItemId::SkyCity);
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();

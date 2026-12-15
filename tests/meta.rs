@@ -15,6 +15,30 @@ fn cfg(character: CharacterId, seed: u64) -> RunConfig {
 }
 
 #[test]
+fn flying_gear_appends_counters_without_moving_v11_discoveries() {
+    use p0nic::data::EnemyId;
+    let mut m = MetaState {
+        runs: 18,
+        ..Default::default()
+    };
+    m.record_enemy_seen(EnemyId::CrossClock);
+    m.record_weapon(WeaponId::ScrapShot, 3);
+    m.record_item(ItemId::Disclaimer, 4);
+    let old = m.encode();
+    assert_eq!(old[0], 11);
+    assert_eq!(MetaState::decode(&old), Some(m));
+    m.record_item(ItemId::SkyCity, 2);
+    m.record_weapon(WeaponId::LevitationStone, 1);
+    let bytes = m.encode();
+    assert_eq!(bytes[0], 12);
+    assert_eq!(bytes[1..old.len()], old[1..]);
+    assert_eq!(MetaState::decode(&bytes), Some(m));
+    for n in old.len()..bytes.len() {
+        assert!(MetaState::decode(&bytes[..n]).is_none());
+    }
+}
+
+#[test]
 fn clock_counters_extend_the_codex_without_shifting_existing_runs() {
     use p0nic::data::EnemyId;
     let mut m = MetaState::default();

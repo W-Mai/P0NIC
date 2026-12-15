@@ -3,8 +3,7 @@
 //! - 6 Chargeable Active Artifacts (`ActiveArtifactId`)
 //! - 8 Hotfix Macros (`HotfixMacroId`)
 //! - 5 Three-Piece Voxel Transformations (`TransformTag`)
-//! - Stratified 3-pool classification for all 808 legacy items (`ItemPool`)
-//!   and deterministic transformation-tag mapping for all 808 items & 308 weapons.
+//! - Stratified loot pools and deterministic transformation tags for every item and weapon.
 
 use super::{EffectSpec, ItemId, Stat, Text, WeaponId, WeaponTag};
 
@@ -61,8 +60,8 @@ pub static TRANSFORMS: [TransformDef; TransformTag::COUNT] = [
         name: ("AGI Singularity", "AGI 奇点"),
         short: ("AGI", "奇点"),
         desc: (
-            "Every 5s broadcast -20% CD to all ring slots; crits call code bolts.",
-            "每 5 秒全环减 20% 冷却，暴击召唤代码雷击。",
+            "Hover. Every 5s all slots get -20% CD. Crits call code bolts.",
+            "低空悬浮。每 5 秒全环减 20% 冷却，暴击召唤代码雷击。",
         ),
     },
     TransformDef {
@@ -70,8 +69,8 @@ pub static TRANSFORMS: [TransformDef; TransformTag::COUNT] = [
         name: ("Zen Capybara", "禅意水豚王"),
         short: ("Zen", "水豚"),
         desc: (
-            "Stand still 0.6s for Zen Lotus: +6 shield/s and 4x bullet reflect.",
-            "静止 0.6 秒开禅定莲花：每秒 +6 蓝盾并 4 倍反弹敌弹。",
+            "Hover. Still for 0.6s grants +6 shield/s and 4x bullet reflect.",
+            "低空悬浮。静止 0.6 秒后每秒 +6 蓝盾并 4 倍反弹敌弹。",
         ),
     },
     TransformDef {
@@ -583,10 +582,10 @@ pub static HOTFIX_MACROS: [HotfixMacroDef; HotfixMacroId::COUNT] = [
     },
 ];
 
-/// Stratified 3-pool classification for all 808 legacy `ItemId` entries.
+/// Three loot pools shared by the shop, pedestals and crates.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemPool {
-    /// 37 hand-crafted programmer/office rule-breakers + 28 character exclusives.
+    /// Hand-crafted rule-breakers and character exclusives.
     RuleBreaker,
     /// Original 28 core stat/utility items (36 minus 8 RETIRED_ITEMS).
     CoreUtility,
@@ -594,10 +593,10 @@ pub enum ItemPool {
     CatalogMicro,
 }
 
-/// Classify any of the 808 existing items into its stratified loot pool.
+/// Classify each item into its stratified loot pool.
 pub fn item_pool(id: ItemId) -> ItemPool {
     let def = id.def();
-    if def.owner.is_some() || id == ItemId::Disclaimer {
+    if def.owner.is_some() || matches!(id, ItemId::Disclaimer | ItemId::SkyCity) {
         return ItemPool::RuleBreaker;
     }
     let idx = id as usize;
@@ -610,8 +609,7 @@ pub fn item_pool(id: ItemId) -> ItemPool {
     }
 }
 
-/// Deterministically map EVERY one of the 808 existing items to one of the
-/// 5 three-piece transformation tags (zero allocation, data + keyword driven).
+/// Map each item to one of the five transformation tags without allocation.
 pub fn item_transform_tag(id: ItemId) -> TransformTag {
     let def = id.def();
     for eff in def.effects {
@@ -628,7 +626,8 @@ pub fn item_transform_tag(id: ItemId) -> TransformTag {
             | EffectSpec::LegacyBug
             | EffectSpec::AcceptAll => return TransformTag::AiCode,
 
-            EffectSpec::SlackRegen
+            EffectSpec::Flight
+            | EffectSpec::SlackRegen
             | EffectSpec::LieFlat
             | EffectSpec::Leisurely
             | EffectSpec::MentalResign
@@ -691,8 +690,7 @@ pub fn item_transform_tag(id: ItemId) -> TransformTag {
     keyword_tag(def.name.0, def.name.1).unwrap_or(TransformTag::MemeCat)
 }
 
-/// Deterministically map EVERY one of the 308 existing weapons to one of the
-/// 5 three-piece transformation tags.
+/// Map each weapon to one of the five transformation tags.
 pub fn weapon_transform_tag(id: WeaponId) -> TransformTag {
     match id {
         WeaponId::KeyboardWarrior

@@ -36,7 +36,7 @@ pub fn proj_style(id: WeaponId) -> ProjStyle {
         WeaponId::Missile => ProjStyle::Bullet,
         WeaponId::IceShard => ProjStyle::IceShard,
         WeaponId::SparkOrb => ProjStyle::Spark,
-        WeaponId::LightOrb => ProjStyle::Orb,
+        WeaponId::LightOrb | WeaponId::LevitationStone => ProjStyle::Orb,
         WeaponId::BurstShell => ProjStyle::Grenade,
         WeaponId::KeyboardWarrior => ProjStyle::Keycap,
         WeaponId::CopyPaste => ProjStyle::Copy,
