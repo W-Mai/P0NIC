@@ -213,6 +213,43 @@ fn a_stationary_spawn_moves_off_a_blocking_prop_before_the_telegraph() {
 }
 
 #[test]
+fn boxed_in_clocks_find_a_second_arc_or_refund_the_slot_for_a_shooter() {
+    let f = Fixed::from_int;
+    for sealed in [false, true] {
+        let mut s = Sim::new(cfg(WeaponId::Missile));
+        s.player.x = f(20);
+        s.player.y = f(20);
+        s.wave = 6;
+        s.next_spawn = Some(EnemyId::CrossClock);
+        s.world_props.clear();
+        // Only two octants face into the room. Block both, then block
+        // the more distant fallback positions too.
+        for (x, y) in [(308, 110), (308, 170), (388, 100), (372, 196)] {
+            if !sealed && x > 308 {
+                continue;
+            }
+            assert!(s.spawn_prop(PropKind::StonePillar, f(x), f(y), 0));
+            assert!(s.spawn_prop(PropKind::StonePillar, f(y), f(x), 0));
+        }
+        let budget = spawner::spawn_cost(EnemyId::CrossClock);
+        s.spawn_accum = budget;
+        s.update_spawner(Fixed::ZERO);
+        assert_eq!(s.hazards.len(), 1);
+        let h = s.hazards[0];
+        let HazardKind::Spawn(kind, _) = h.kind else {
+            unreachable!()
+        };
+        if sealed {
+            assert_eq!(kind, EnemyId::Shooter);
+        } else {
+            assert_eq!(kind, EnemyId::CrossClock);
+            assert!(dist(h.x, h.y, s.player.x, s.player.y) >= f(350));
+        }
+        assert_eq!(s.spawn_accum, budget - spawner::spawn_cost(kind));
+    }
+}
+
+#[test]
 fn tower_replaces_slots_without_stacking_sentries_or_disturbing_elites() {
     for floor in 1..=7 {
         let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);

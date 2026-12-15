@@ -151,7 +151,15 @@ impl Sim {
                     Fixed::ONE
                 };
             let (x, y) = if kind.is_clock() {
-                self.clock_entry(r)
+                let Some(spot) = self.clock_entry(r) else {
+                    // A mobile shooter can enter from the edge. Reprice it
+                    // through the normal budget instead of forcing a clock
+                    // into furniture or right on top of the player.
+                    self.spawn_accum += cost;
+                    self.next_spawn = Some(EnemyId::Shooter);
+                    continue;
+                };
+                spot
             } else {
                 self.edge_point()
             };
@@ -217,42 +225,45 @@ impl Sim {
     /// A stationary foe placed on a distant edge would spend the wave
     /// shooting out of play. Telegraph an interior position off the hero's
     /// axes, outside melee range and away from the other clock.
-    fn clock_entry(&mut self, radius: Fixed) -> (Fixed, Fixed) {
+    fn clock_entry(&mut self, radius: Fixed) -> Option<(Fixed, Fixed)> {
         let f = Fixed::from_int;
         let start = self.rng.below(8);
         let offset = self.rng.range(f(72), f(168));
         let (px, py) = (self.player.x, self.player.y);
-        for i in 0..8 {
-            let side = (start + i) % 8;
-            let (a, b) = if side < 4 {
-                (f(288), offset)
-            } else {
-                (offset, f(288))
-            };
-            let x = px + if side & 1 == 0 { a } else { -a };
-            let y = py + if side & 2 == 0 { b } else { -b };
-            if x < f(48) || x > ARENA_W - f(48) || y < f(48) || y > ARENA_H - f(48) {
-                continue;
+        // In a corner, only two orientations may be inside the arena.
+        // Try a second arc without consuming extra random draws.
+        for (far, near) in [(f(288), offset), (f(368), f(80)), (f(352), f(176))] {
+            for i in 0..8 {
+                let side = (start + i) % 8;
+                let (a, b) = if side < 4 { (far, near) } else { (near, far) };
+                let x = px + if side & 1 == 0 { a } else { -a };
+                let y = py + if side & 2 == 0 { b } else { -b };
+                if self.clock_spot_clear(x, y, radius) {
+                    return Some((x, y));
+                }
             }
-            let nearby = |ox, oy| dist(x, y, ox, oy) < f(128);
-            if self
-                .enemies
-                .iter()
-                .any(|e| e.alive && e.kind.is_clock() && nearby(e.x, e.y))
-                || self.hazards.iter().any(|h| {
-                    matches!(h.kind, HazardKind::Spawn(k, _) if k.is_clock()) && nearby(h.x, h.y)
-                })
-                || self
-                    .world_props
-                    .props
-                    .iter()
-                    .any(|p| p.blocks_actor() && dist(x, y, p.x, p.y) < p.radius + radius)
-            {
-                continue;
-            }
-            return (x, y);
         }
-        self.edge_point()
+        None
+    }
+
+    fn clock_spot_clear(&self, x: Fixed, y: Fixed, radius: Fixed) -> bool {
+        let margin = Fixed::from_int(48);
+        if x < margin || x > ARENA_W - margin || y < margin || y > ARENA_H - margin {
+            return false;
+        }
+        let nearby = |ox, oy| dist(x, y, ox, oy) < Fixed::from_int(128);
+        !self
+            .enemies
+            .iter()
+            .any(|e| e.alive && e.kind.is_clock() && nearby(e.x, e.y))
+            && !self.hazards.iter().any(|h| {
+                matches!(h.kind, HazardKind::Spawn(k, _) if k.is_clock()) && nearby(h.x, h.y)
+            })
+            && !self
+                .world_props
+                .props
+                .iter()
+                .any(|p| p.blocks_actor() && dist(x, y, p.x, p.y) < p.radius + radius)
     }
 
     /// A point just inside a random arena edge.
