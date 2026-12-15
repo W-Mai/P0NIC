@@ -98,7 +98,8 @@ cargo install p0nic
 
 | Key / Gamepad | Action |
 | :--- | :--- |
-| `W A S D` / Arrows / Left Stick | Move |
+| `W A S D` / Left stick | Move |
+| Arrow keys / D-pad | Hold to favor targets in that direction with auto-aim, or fire in that direction with manual aim. Navigate menus with the same keys |
 | `Shift` / Right-click / `RT` / `B` | **Panic Dash** (graze shots for slow-mo Just Dodge). Rift actions and closing panels take priority on `B` |
 | `Space` / `LB` | Trigger **Active Artifact** |
 | `R` / `RB` | Use a single-use **Hotfix Macro**. In top-down view, `Q` also works |
