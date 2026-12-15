@@ -24,6 +24,14 @@ pub(super) struct Grid {
     view: Rect,
 }
 
+/// Metrics of the active integer voxel grid exposed to world-plane pixel shaders.
+#[derive(Clone, Copy)]
+pub(crate) struct GridMetrics {
+    pub origin: Point,
+    pub step: i32,
+    pub width: i32,
+}
+
 // Local to a falling attack. Save the already depth-tested scene, including
 // any nearer walls, so a second hazard cannot make the player disappear.
 // The radius is in world-buffer pixels, independent of DPR.
@@ -216,6 +224,25 @@ impl Grid {
         }
     }
 
+    pub(super) fn shade(
+        &mut self,
+        bounds: Rect,
+        mut paint_rows: impl FnMut(GridMetrics, i32, i32, i32, i32, &mut [u8]),
+    ) {
+        let [l, t, r, b] = self.bounds(bounds);
+        let (x0, x1) = (l.max(0), r.min(self.width));
+        let (y0, y1) = (t.max(0), b.min(self.height));
+        if x0 >= x1 || y0 >= y1 {
+            return;
+        }
+        let metrics = GridMetrics {
+            origin: self.origin,
+            step: self.step,
+            width: self.width,
+        };
+        paint_rows(metrics, x0, y0, x1, y1, &mut self.rgba);
+    }
+
     pub(super) fn blit(&mut self, area: Rect, texture: &Texture<'_>, opacity: u8) {
         let [l, t, r, b] = self.bounds(area);
         let (x0, x1) = (l.max(0), r.min(self.width));
@@ -312,7 +339,7 @@ fn over(dst: &mut [u8; 4], src: [u8; 4], opacity: u8) {
 }
 
 #[inline]
-fn blend(dst: &mut [u8; 4], src: [u8; 4], alpha: u8) {
+pub(crate) fn blend(dst: &mut [u8; 4], src: [u8; 4], alpha: u8) {
     let a = u16::from(alpha);
     for i in 0..3 {
         let n = u16::from(src[i]) * a + u16::from(dst[i]) * (255 - a) + 127;

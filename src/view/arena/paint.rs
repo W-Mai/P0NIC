@@ -7,6 +7,8 @@
 
 mod grid;
 
+pub(crate) use grid::{GridMetrics, blend as blend_pixel};
+
 use mirui::prelude::*;
 use mirui::render::command::{CompositeMode, DrawCommand};
 use mirui::render::texture::Texture;
@@ -173,6 +175,22 @@ impl<'paint, 'frame> ArenaPainter<'paint, 'frame> {
             radius: Fixed::ZERO,
             opa: color.a,
         });
+    }
+
+    /// Run a direct zero-allocation voxel-pixel shader over the clipped screen
+    /// `bounds` on the active integer grid buffer. Returns `false` only if no
+    /// integer grid is active (non-integer viewport scaling).
+    pub(crate) fn shade_grid(
+        &mut self,
+        bounds: Rect,
+        paint_rows: impl FnMut(GridMetrics, i32, i32, i32, i32, &mut [u8]),
+    ) -> bool {
+        if let Some(grid) = &mut self.grid {
+            grid.shade(bounds, paint_rows);
+            true
+        } else {
+            false
+        }
     }
 
     /// Blit a cached RGBA texture into `area` (`opa: 255`, `radius: 0` for full

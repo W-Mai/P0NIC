@@ -12,7 +12,7 @@ use mirui::prelude::*;
 use mirui_sprite_stack::Camera;
 
 use crate::model::{Game, fixed};
-use crate::sim::{BossNodeKind, BossRole, PickupKind, ProjStyle, PropKind, SurfaceKind};
+use crate::sim::{AiState, BossNodeKind, BossRole, PickupKind, ProjStyle, PropKind, SurfaceKind};
 use crate::view::arena::camera::{placement, project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 
@@ -510,6 +510,148 @@ impl OpticsField {
                         b: 165,
                         intensity: 220,
                     });
+                }
+            }
+            // Boss mobility optics: fiery floor light + heat-haze shimmer along bull-rush
+            // charges, and void-cyan rift lighting + gravitational spacetime lensing on blinks!
+            if (e.kind.def().boss || e.boss_role != BossRole::Standard)
+                && e.stagger_timer <= Fixed::ZERO
+                && !e.merge_frozen()
+            {
+                match e.state {
+                    AiState::Windup => {
+                        let reach = sim.boss_charge_reach(e);
+                        let prog = (e.state_time / crate::sim::enemies::BOSS_CHARGE_WINDUP)
+                            .clamp(Fixed::ZERO, Fixed::ONE);
+                        let pulse = (185 + (flicker * 32) / 127).clamp(150, 235) as i16;
+                        if let Some((cx, cy, rx, ry)) = to_buf(
+                            fixed(e.x),
+                            Fixed::ZERO,
+                            fixed(e.y),
+                            fixed(e.radius) * Fixed::from_ratio(28, 10),
+                        ) {
+                            out.push_light(PointLight {
+                                cx,
+                                cy,
+                                rx,
+                                ry,
+                                r: 128,
+                                g: 46,
+                                b: 14,
+                                intensity: pulse,
+                            });
+                            out.push_heat(HeatZone {
+                                cx,
+                                cy: cy - ry / 3,
+                                rx: (rx * 62 / 100).max(12),
+                                ry: (ry * 72 / 100).max(14),
+                                amp: ((2 * warp_scale) / 100).max(1) as i16,
+                                phase: ((clock / 12) as i32) + cx * 3,
+                            });
+                        }
+                        if reach >= Fixed::from_int(60) {
+                            let front_d = (reach * prog).max(Fixed::from_int(48));
+                            let fx = e.x + e.dash_x * front_d;
+                            let fy = e.y + e.dash_y * front_d;
+                            if let Some((cx, cy, rx, ry)) = to_buf(
+                                fixed(fx),
+                                Fixed::ZERO,
+                                fixed(fy),
+                                fixed(e.radius) * Fixed::from_ratio(25, 10),
+                            ) {
+                                out.push_light(PointLight {
+                                    cx,
+                                    cy,
+                                    rx,
+                                    ry,
+                                    r: 132,
+                                    g: 62,
+                                    b: 18,
+                                    intensity: 190,
+                                });
+                            }
+                        }
+                    }
+                    AiState::Dash => {
+                        if let Some((cx, cy, rx, ry)) = to_buf(
+                            fixed(e.x),
+                            Fixed::ZERO,
+                            fixed(e.y),
+                            fixed(e.radius) * Fixed::from_ratio(30, 10),
+                        ) {
+                            out.push_light(PointLight {
+                                cx,
+                                cy,
+                                rx,
+                                ry,
+                                r: 142,
+                                g: 64,
+                                b: 16,
+                                intensity: 225,
+                            });
+                            out.push_heat(HeatZone {
+                                cx,
+                                cy: cy - ry / 4,
+                                rx: (rx * 70 / 100).max(14),
+                                ry: (ry * 78 / 100).max(14),
+                                amp: ((3 * warp_scale) / 100).max(1) as i16,
+                                phase: ((clock / 11) as i32) + cx * 5,
+                            });
+                        }
+                    }
+                    AiState::Blink => {
+                        let prog = (e.state_time / crate::sim::enemies::BOSS_BLINK_WINDUP)
+                            .clamp(Fixed::ZERO, Fixed::ONE);
+                        // Departure subtle violet drain light.
+                        if let Some((cx, cy, rx, ry)) = to_buf(
+                            fixed(e.x),
+                            Fixed::ZERO,
+                            fixed(e.y),
+                            fixed(e.radius) * Fixed::from_ratio(22, 10),
+                        ) {
+                            out.push_light(PointLight {
+                                cx,
+                                cy,
+                                rx,
+                                ry,
+                                r: 68,
+                                g: 24,
+                                b: 124,
+                                intensity: 175,
+                            });
+                        }
+                        // Arrival spatial rift: electric cyan-violet floor illumination +
+                        // real spacetime gravitational lensing bending the steel tiles!
+                        if let Some((cx, cy, rx, ry)) = to_buf(
+                            fixed(e.dash_x),
+                            Fixed::ZERO,
+                            fixed(e.dash_y),
+                            fixed(e.radius) * Fixed::from_ratio(24, 10),
+                        ) {
+                            out.push_light(PointLight {
+                                cx,
+                                cy,
+                                rx,
+                                ry,
+                                r: 74,
+                                g: 64,
+                                b: 142,
+                                intensity: (185 + (prog * 55).to_int()) as i16,
+                            });
+                            out.push_lens(GravityWarp {
+                                cx,
+                                cy,
+                                rx: (rx * 82 / 100).max(18),
+                                ry: (ry * 82 / 100).max(14),
+                                strength: ((((4 + (prog * 3).to_int()) * warp_scale) / 100)
+                                    .clamp(2, 7)) as i16,
+                                horizon_q8: 56,
+                                rim: [96, 246, 255],
+                                spin: spin_tick,
+                            });
+                        }
+                    }
+                    _ => {}
                 }
             }
         }

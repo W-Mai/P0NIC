@@ -1893,36 +1893,49 @@ impl Fx {
             }
             SimEvent::BossCharge { x, y, .. } => {
                 let (x, y) = (fixed(x), fixed(y));
-                self.ring(
+                let seed = (x.to_int() as u32).wrapping_mul(31) ^ (y.to_int() as u32);
+                self.decal(x, y, fixed(44.0), 0, seed);
+                self.ring_blast(
                     x,
                     y,
-                    fixed(76.0),
-                    Color::rgb(255, 86, 68),
-                    Fixed::from_ratio(7, 20),
+                    fixed(82.0),
+                    Color::rgb(255, 112, 54),
+                    Fixed::from_ratio(8, 20),
                 );
-                self.burst(x, y, Color::rgb(255, 196, 84), 10, fixed(170.0));
-                self.add_shake(0.9);
+                self.burst(x, y, Color::rgb(255, 208, 92), 12, fixed(185.0));
+                for _ in 0..6 {
+                    self.bit(x, y, Color::rgb(255, 108, 48), 0, fixed(165.0));
+                }
+                self.add_shake(1.0);
             }
             SimEvent::BossBlink { x0, y0, x1, y1 } => {
                 let (x0, y0) = (fixed(x0), fixed(y0));
                 let (x1, y1) = (fixed(x1), fixed(y1));
+                let s0 = (x0.to_int() as u32).wrapping_mul(17) ^ (y0.to_int() as u32);
+                let s1 = (x1.to_int() as u32).wrapping_mul(29) ^ (y1.to_int() as u32);
+                self.decal(x0, y0, fixed(38.0), 2, s0);
+                self.decal(x1, y1, fixed(46.0), 2, s1);
                 self.ring_glitch(
                     x0,
                     y0,
-                    fixed(72.0),
-                    Color::rgb(186, 104, 255),
-                    Fixed::from_ratio(7, 20),
+                    fixed(76.0),
+                    Color::rgb(198, 96, 255),
+                    Fixed::from_ratio(8, 20),
                 );
                 self.ring_glitch(
                     x1,
                     y1,
-                    fixed(94.0),
-                    Color::rgb(104, 236, 255),
-                    Fixed::from_ratio(9, 20),
+                    fixed(104.0),
+                    Color::rgb(96, 244, 255),
+                    Fixed::from_ratio(10, 20),
                 );
-                self.burst(x0, y0, Color::rgb(198, 122, 255), 7, fixed(135.0));
-                self.burst(x1, y1, Color::rgb(112, 242, 255), 11, fixed(165.0));
-                self.add_shake(0.75);
+                self.burst(x0, y0, Color::rgb(212, 118, 255), 8, fixed(145.0));
+                self.burst(x1, y1, Color::rgb(108, 246, 255), 14, fixed(185.0));
+                for _ in 0..7 {
+                    self.bit(x1, y1, Color::rgb(112, 244, 255), 8, fixed(175.0));
+                    self.bit(x0, y0, Color::rgb(218, 104, 255), 8, fixed(145.0));
+                }
+                self.add_shake(0.85);
             }
             SimEvent::ActiveUsed {
                 artifact: crate::data::ActiveArtifactId::VoidProjector,

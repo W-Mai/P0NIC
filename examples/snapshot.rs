@@ -3709,12 +3709,16 @@ fn main() {
                 game.toggle_full_map();
             }
         }
-        "boss_mobility" => {
+        "boss_mobility" | "boss_mobility_3d" => {
             use p0nic::data::EnemyId;
             use p0nic::sim::{AiState, BossRole, Enemy};
+            let is_3d = scene == "boss_mobility_3d";
             game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);
-            for _ in 0..32 {
+            if is_3d {
+                game.toggle_camera();
+            }
+            for _ in 0..36 {
                 mock::advance_ms(16);
                 app.tick();
                 game.update(|g| {
@@ -3728,7 +3732,8 @@ fn main() {
                 s.hazards.clear();
                 let f = Fixed::from_int;
                 s.player.x = f(760);
-                s.player.y = f(470);
+                s.player.y = if is_3d { f(680) } else { f(470) };
+                s.player.facing = -Fixed::PI * Fixed::HALF;
                 s.player.invuln = f(5);
                 for w in &mut s.weapons {
                     w.cooldown = f(9);
@@ -3764,20 +3769,43 @@ fn main() {
                     dps_window: Fixed::ZERO,
                     phase_invuln: Fixed::ZERO,
                 };
-                // Left: Butcher winding up a long crimson bull-rush corridor toward center.
-                let mut charger = make_boss(9001, EnemyId::Butcher, f(510), f(415));
+                // Left: Butcher winding up a long crimson hazard bull-rush corridor.
+                let mut charger = make_boss(
+                    9001,
+                    EnemyId::Butcher,
+                    f(510),
+                    if is_3d { f(500) } else { f(430) },
+                );
                 charger.state = AiState::Windup;
                 charger.state_time = Fixed::from_ratio(7, 20);
                 charger.dash_x = Fixed::from_ratio(96, 100);
                 charger.dash_y = Fixed::from_ratio(28, 100);
                 charger.facing = Fixed::atan2(charger.dash_y, charger.dash_x);
                 s.enemies.push(charger);
-                // Right: MergeHell blinking across to a glowing spatial rift on the right flank.
-                let mut blinker = make_boss(9002, EnemyId::MergeHell, f(990), f(365));
+                // Top-left: Tyrant mid-bull-rush leaving a roaring scorch/flame wake + magma bow-wave.
+                let mut dasher = make_boss(
+                    9003,
+                    EnemyId::Tyrant,
+                    if is_3d { f(620) } else { f(680) },
+                    if is_3d { f(430) } else { f(590) },
+                );
+                dasher.state = AiState::Dash;
+                dasher.state_time = Fixed::from_ratio(2, 10);
+                dasher.dash_x = Fixed::from_ratio(94, 100);
+                dasher.dash_y = Fixed::from_ratio(-34, 100);
+                dasher.facing = Fixed::atan2(dasher.dash_y, dasher.dash_x);
+                s.enemies.push(dasher);
+                // Right: MergeHell tearing a spatial rift across the right flank.
+                let mut blinker = make_boss(
+                    9002,
+                    EnemyId::MergeHell,
+                    f(995),
+                    if is_3d { f(415) } else { f(365) },
+                );
                 blinker.state = AiState::Blink;
                 blinker.state_time = Fixed::from_ratio(7, 20);
                 blinker.dash_x = f(905);
-                blinker.dash_y = f(560);
+                blinker.dash_y = if is_3d { f(545) } else { f(560) };
                 blinker.facing =
                     Fixed::atan2(blinker.dash_y - blinker.y, blinker.dash_x - blinker.x);
                 s.enemies.push(blinker);
