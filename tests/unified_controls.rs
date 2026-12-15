@@ -844,7 +844,7 @@ fn boss_cine_monotonic_skip_death_focus_and_endings() {
 
 #[test]
 fn mobile_fov_and_orientation_layout() {
-    use p0nic::ui::widgets::{is_compact, publish_viewport_size};
+    use p0nic::ui::widgets::{is_compact, is_portrait, publish_viewport_size};
     use p0nic::view::arena::camera::{camera, resolution, viewport_fov_scale, visible_half};
 
     // Desktop 1280x720 keeps exact 1.0 zoom and wide layout.
@@ -852,6 +852,7 @@ fn mobile_fov_and_orientation_layout() {
     assert_eq!(viewport_fov_scale(desktop), Fixed::ONE);
     publish_viewport_size(1280, 720);
     assert!(!is_compact(Fixed::from_int(1280)));
+    assert!(!is_portrait());
 
     // Mobile landscape 844x390 zooms out smoothly so visible world span matches
     // desktop, and switches to compact vertical layout despite wide width.
@@ -872,6 +873,10 @@ fn mobile_fov_and_orientation_layout() {
     assert!(
         is_compact(Fixed::from_int(844)),
         "844x390 landscape phone must use compact vertical UI"
+    );
+    assert!(
+        !is_portrait(),
+        "844x390 landscape phone must not enter portrait layout"
     );
 
     // Mobile portrait 390x844 fits edge-to-edge without overscaling/cropping
@@ -895,6 +900,10 @@ fn mobile_fov_and_orientation_layout() {
     );
     publish_viewport_size(390, 844);
     assert!(is_compact(Fixed::from_int(390)));
+    assert!(
+        is_portrait(),
+        "390x844 tall phone must activate portrait layout"
+    );
 
     // Restore desktop viewport height for sibling tests on the same thread.
     publish_viewport_size(1280, 720);

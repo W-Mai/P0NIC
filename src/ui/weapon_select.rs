@@ -19,10 +19,10 @@ use crate::ui::live::Pulse;
 use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CARD_NAME, CARD_NOTE, STAT_LABEL, STAT_VALUE, SUBTITLE, TITLE, card_width, digit_cap, gap,
-    grid_height_when_compact, is_compact, line_box, pad, pick, swatch, tier_pips, title_size,
+    grid_height, is_compact, is_portrait, line_box, pad, pick, swatch, tier_pips, title_size,
     weapon_damage, weapon_range,
 };
-use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_fitted};
 use crate::view::models::EntryKind;
 
 /// Every run starts its first weapon at tier I.
@@ -36,6 +36,7 @@ const ROWS_COMPACT: i32 = 2;
 /// Card height at each size: head, name, two-line note and the two stat rows
 /// at the wide size; head, name and the damage row at the compact size.
 const CARD_H_COMPACT: i32 = 64;
+const CARD_H_PORTRAIT: i32 = 148;
 const CARD_H_WIDE: i32 = 142;
 /// How far a card rises into place during the entrance deal.
 const DEAL_RISE: i32 = 8;
@@ -45,21 +46,69 @@ const PARALLAX_GRID: i32 = 2;
 const HALO_INSET: i32 = 10;
 /// The weapon's model slot on a card at each size, and where it sits.
 const SLOT_WIDE: i32 = 54;
+const SLOT_PORTRAIT: i32 = 42;
 const SLOT_COMPACT: i32 = 24;
 const SLOT_LEFT_WIDE: i32 = 8;
+const SLOT_LEFT_PORTRAIT: i32 = 6;
 const SLOT_LEFT_COMPACT: i32 = 3;
 /// Where the text column starts: clear of the slot and a gap.
 const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
+const TEXT_LEFT_PORTRAIT: i32 = SLOT_LEFT_PORTRAIT + SLOT_PORTRAIT + 6;
 const TEXT_LEFT_COMPACT: i32 = SLOT_LEFT_COMPACT + SLOT_COMPACT + 3;
+
+fn weapon_card_h(width: Fixed) -> i32 {
+    if !is_compact(width) {
+        CARD_H_WIDE
+    } else if is_portrait() {
+        CARD_H_PORTRAIT
+    } else {
+        CARD_H_COMPACT
+    }
+}
+
+fn weapon_model_frame() -> [i32; 3] {
+    let area = crate::ui::safe_area::current();
+    let width = Fixed::from_int(area.content_width());
+    if !is_compact(width) {
+        [SLOT_WIDE, SLOT_LEFT_WIDE, (CARD_H_WIDE - SLOT_WIDE) / 2]
+    } else if area.portrait() {
+        [
+            SLOT_PORTRAIT,
+            SLOT_LEFT_PORTRAIT,
+            (CARD_H_PORTRAIT - SLOT_PORTRAIT) / 2,
+        ]
+    } else {
+        [
+            SLOT_COMPACT,
+            SLOT_LEFT_COMPACT,
+            (CARD_H_COMPACT - SLOT_COMPACT) / 2,
+        ]
+    }
+}
 
 /// A card's padding: the text column starts to the right of the model slot.
 fn card_padding(width: Fixed) -> Padding {
-    let inset = pick(width, 4, 10);
-    Padding {
-        top: Dimension::px(inset),
-        right: Dimension::px(inset),
-        bottom: Dimension::px(inset),
-        left: Dimension::px(pick(width, TEXT_LEFT_COMPACT, TEXT_LEFT_WIDE)),
+    if !is_compact(width) {
+        Padding {
+            top: Dimension::px(10),
+            right: Dimension::px(10),
+            bottom: Dimension::px(10),
+            left: Dimension::px(TEXT_LEFT_WIDE),
+        }
+    } else if is_portrait() {
+        Padding {
+            top: Dimension::px(8),
+            right: Dimension::px(8),
+            bottom: Dimension::px(8),
+            left: Dimension::px(TEXT_LEFT_PORTRAIT),
+        }
+    } else {
+        Padding {
+            top: Dimension::px(4),
+            right: Dimension::px(4),
+            bottom: Dimension::px(4),
+            left: Dimension::px(TEXT_LEFT_COMPACT),
+        }
     }
 }
 
@@ -106,11 +155,17 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 padding: @width { pad(width, 12, 24) },
-                row_gap: @width { gap(width, 4, 12) },
+                row_gap: @width {
+                    if !is_compact(width) || is_portrait() {
+                        Dimension::px(14)
+                    } else {
+                        Dimension::px(4)
+                    }
+                },
                 column_gap: @width { gap(width, 4, 12) },
                 container: true
             ) {
-                Column (align: AlignItems::Center, row_gap: 2, column_gap: 2) {
+                Column (align: AlignItems::Center, row_gap: 4, column_gap: 4) {
                     Text (
                         style: TITLE,
                         font_size: @width { title_size(width) },
@@ -119,7 +174,7 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                     )
                     Text (
                         style: SUBTITLE,
-                        visible: @width { !is_compact(width) },
+                        visible: @width { !is_compact(width) || is_portrait() },
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width {
                             Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
@@ -130,12 +185,18 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                 Row (
                     width: Dimension::FULL,
                     wrap: FlexWrap::Wrap,
-                    row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
+                    row_gap: @width { gap(width, theme::GAP_SM, theme::GAP_SM) },
                     column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
                     padding: @width { Padding::hv_px(pick(width, HALO_INSET, 0), 0) },
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
-                    height: @width { grid_height_when_compact(width, ROWS_COMPACT, CARD_H_COMPACT) },
+                    height: @width {
+                        if is_compact(width) {
+                            grid_height(ROWS_COMPACT, weapon_card_h(width))
+                        } else {
+                            Dimension::Auto
+                        }
+                    },
                     translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
                     translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
                     container: true
@@ -159,7 +220,7 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
             width: @width {
                 card_width(inner_width(width), pick(width, PER_ROW_COMPACT, PER_ROW_WIDE))
             },
-            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) },
+            height: @width { Dimension::px(weapon_card_h(width)) },
             translate_y: ${
                 Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot as u8))
             },
@@ -194,15 +255,13 @@ fn weapon_card(game: model!(Game), slot: usize) -> Entity {
             ] on Tap { game.select_weapon(slot_weapon(&game, slot)); } {
                 weapon_card_body (game.clone(), slot)
             }
-            // The skins above paint over earlier children, so the model slots
-            // come last and sit on top of whichever variant is showing.
-            card_model_wide (
-                game.clone(), slot as u8, Some(starter_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
-                (CARD_H_WIDE - SLOT_WIDE) / 2
-            )
-            card_model_compact (
-                game.clone(), slot as u8, Some(starter_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
-                (CARD_H_COMPACT - SLOT_COMPACT) / 2
+            // The skins above paint over earlier children, so the model slot
+            // comes last and sits on top of whichever variant is showing.
+            card_model_fitted (
+                game.clone(),
+                slot as u8,
+                Some(starter_slot),
+                ${ weapon_model_frame() }
             )
         }
     }
@@ -236,15 +295,25 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
             }
             Text (
                 style: CARD_NAME,
-                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                font_size: @width {
+                    if !is_compact(width) || is_portrait() {
+                        FontSize::pixels(theme::TEXT_BODY)
+                    } else {
+                        FontSize::pixels(theme::TEXT_CAPTION)
+                    }
+                },
                 height: @width {
-                    Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
+                    Dimension::px(line_box(if !is_compact(width) || is_portrait() {
+                        theme::TEXT_BODY
+                    } else {
+                        theme::TEXT_CAPTION
+                    }))
                 },
                 text: ${ i18n::phrase(slot_weapon(&game, slot).def().name) }
             )
             Text (
                 style: CARD_NOTE,
-                visible: @width { !is_compact(width) },
+                visible: @width { !is_compact(width) || is_portrait() },
                 height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
                 text: ${ i18n::phrase(slot_weapon(&game, slot).def().desc) }
             )
@@ -264,7 +333,7 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
             Row (
                 width: Dimension::FULL,
                 align: AlignItems::Center,
-                visible: @width { !is_compact(width) }
+                visible: @width { !is_compact(width) || is_portrait() }
             ) {
                 Text (
                     style: STAT_LABEL,

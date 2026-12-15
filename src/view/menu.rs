@@ -47,8 +47,9 @@ const SLOT_HERO: usize = 0;
 const SLOT_BOSS: usize = 1;
 const SLOT_WEAPON: usize = 8;
 
-/// World width the camera frames.
+/// World width the camera frames on desktop/landscape vs tall portrait phones.
 const WORLD_WIDTH: i32 = 348;
+const WORLD_WIDTH_PORTRAIT: i32 = 204;
 /// Depth the layout is authored against, in world units either side of the camera.
 const LAYOUT_DEPTH: i32 = 176;
 /// Low heroic tilt so the cast reads as standing on a 3D studio floor.
@@ -131,8 +132,10 @@ struct Slot {
     role: SlotRole,
     /// Ground position in the wide right-side showcase (x right, z away from camera).
     wide: [i32; 2],
-    /// Ground position on compact viewports (`None` hides the slot there).
+    /// Ground position on compact landscape viewports (`None` hides the slot there).
     compact: Option<[i32; 2]>,
+    /// Ground position on tall portrait mobile viewports (`None` hides the slot there).
+    portrait: Option<[i32; 2]>,
     phase_ms: i32,
     wander: i32,
     skittish: bool,
@@ -140,24 +143,27 @@ struct Slot {
     base_lift: i32,
 }
 
-/// Curated 9-slot showcase layout centred strictly inside the right 62% safe zone.
+/// Curated 9-slot showcase layout centred strictly inside the right 62% safe zone
+/// on desktop, and centred inside the tall upper-middle showcase stage on portrait phones.
 const SLOTS: [Slot; SLOT_COUNT] = [
     // 0: Center-stage Hero on the glowing spotlight pedestal.
     Slot {
         role: SlotRole::SelectedHero,
         wide: [0, -14],
         compact: Some([0, -10]),
+        portrait: Some([0, -10]),
         phase_ms: 0,
         wander: 0,
         skittish: false,
         zoom_pct: 136,
         base_lift: 6,
     },
-    // 1: Looming mode-aware Boss in the back center (clear below top-right bar).
+    // 1: Looming mode-aware Boss in the back center (clear below top bar).
     Slot {
         role: SlotRole::ModeBoss,
         wide: [6, 86],
         compact: None,
+        portrait: Some([0, 108]),
         phase_ms: 820,
         wander: 6,
         skittish: false,
@@ -169,6 +175,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::Companion(EnemyId::Hakimi),
         wide: [-74, -44],
         compact: None,
+        portrait: Some([-62, -24]),
         phase_ms: 210,
         wander: 8,
         skittish: true,
@@ -180,6 +187,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::Companion(EnemyId::MaoDie),
         wide: [74, -38],
         compact: None,
+        portrait: None,
         phase_ms: 640,
         wander: 7,
         skittish: false,
@@ -191,6 +199,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::Companion(EnemyId::Capybara),
         wide: [76, 26],
         compact: Some([36, 30]),
+        portrait: Some([62, -16]),
         phase_ms: 1_480,
         wander: 4,
         skittish: false,
@@ -202,10 +211,11 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::Companion(EnemyId::MilkFrog),
         wide: [-74, 24],
         compact: None,
+        portrait: Some([-44, -74]),
         phase_ms: 1_050,
         wander: 9,
         skittish: true,
-        zoom_pct: 96,
+        zoom_pct: 94,
         base_lift: 0,
     },
     // 6: Malou (foreground left).
@@ -213,6 +223,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::Companion(EnemyId::Malou),
         wide: [-44, -76],
         compact: None,
+        portrait: None,
         phase_ms: 1_890,
         wander: 10,
         skittish: true,
@@ -224,6 +235,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::Companion(EnemyId::Mambo),
         wide: [46, -74],
         compact: None,
+        portrait: Some([46, -70]),
         phase_ms: 2_320,
         wander: 9,
         skittish: false,
@@ -235,6 +247,7 @@ const SLOTS: [Slot; SLOT_COUNT] = [
         role: SlotRole::SelectedWeapon,
         wide: [24, -20],
         compact: Some([22, -16]),
+        portrait: Some([26, -18]),
         phase_ms: 520,
         wander: 0,
         skittish: false,
@@ -248,6 +261,7 @@ struct Cast {
     frame_scale: Fixed,
     depth_fit: Fixed,
     compact: bool,
+    portrait: bool,
     live: [bool; SLOT_COUNT],
     facing: [Fixed; SLOT_COUNT],
     recoil: [[Fixed; 2]; SLOT_COUNT],
@@ -277,6 +291,7 @@ impl Cast {
             frame_scale: Fixed::ONE,
             depth_fit: Fixed::ONE,
             compact: false,
+            portrait: false,
             live: [false; SLOT_COUNT],
             facing: [Fixed::ZERO; SLOT_COUNT],
             recoil: [[Fixed::ZERO; 2]; SLOT_COUNT],
@@ -306,11 +321,13 @@ impl Cast {
         let (width, height, frame_scale) = frame_of(rect);
         self.frame_scale = frame_scale;
         self.compact = is_compact(rect.w);
+        self.portrait =
+            rect.w < Fixed::from_int(560) && rect.h >= Fixed::from_int(480) && rect.h > rect.w;
         let visible = (
             width.min(rect.w / frame_scale),
             height.min(rect.h / frame_scale),
         );
-        self.camera = camera_for(visible.0, clock_ms, self.compact);
+        self.camera = camera_for(visible.0, clock_ms, self.compact, self.portrait);
         self.depth_fit = (visible.1
             / (self.camera.scale * 2 * Fixed::sin_deg(self.camera.pitch))
             / Fixed::from_int(LAYOUT_DEPTH))
@@ -319,7 +336,7 @@ impl Cast {
         let mut desired = [false; SLOT_COUNT];
         for slot in 0..SLOT_COUNT {
             let spec = &SLOTS[slot];
-            let [x, z] = ground_of(slot, clock_ms, self.compact, self.depth_fit);
+            let [x, z] = ground_of(slot, clock_ms, self.compact, self.portrait, self.depth_fit);
             let (x, z) = (x + self.recoil[slot][0], z + self.recoil[slot][1]);
             let target = match ground {
                 Some(point) if point[0] != x || point[1] != z => {
@@ -332,7 +349,12 @@ impl Cast {
             let step = (delta * Fixed::from_ratio(dt, TURN_TAU_MS)).clamp(-top, top);
             self.facing[slot] = wrap_pi(self.facing[slot] + step);
             self.recoil[slot] = recoil_target(spec, self.recoil[slot], ground, x, z, dt);
-            desired[slot] = on_title && (!self.compact || spec.compact.is_some());
+            desired[slot] = on_title
+                && if self.portrait {
+                    spec.portrait.is_some()
+                } else {
+                    !self.compact || spec.compact.is_some()
+                };
         }
         self.live = desired;
         desired
@@ -434,11 +456,23 @@ fn reconcile(
         let mut c = cast.borrow_mut();
         let desired = c.step(clock_ms, rect, pointer, present, on_title);
 
-        if on_title && !c.compact && rect.w > Fixed::from_int(600) {
-            // Right 62% showcase hit zone (clear of the left menu & top-right bar).
-            let safe_left = rect.x + Fixed::from_int(448);
-            let safe_top = rect.y + Fixed::from_int(62);
-            let safe_bottom = rect.y + rect.h - Fixed::from_int(44);
+        let interactive_stage =
+            on_title && ((!c.compact && rect.w > Fixed::from_int(600)) || c.portrait);
+        if interactive_stage {
+            // Showcase hit zone (right 62% on desktop; unobstructed center band on portrait).
+            let (safe_left, safe_top, safe_bottom) = if c.portrait {
+                (
+                    rect.x + Fixed::from_int(12),
+                    rect.y + Fixed::from_int(132),
+                    rect.y + rect.h - Fixed::from_int(320),
+                )
+            } else {
+                (
+                    rect.x + Fixed::from_int(448),
+                    rect.y + Fixed::from_int(62),
+                    rect.y + rect.h - Fixed::from_int(44),
+                )
+            };
             let in_stage = cursor.present
                 && cursor.x >= safe_left
                 && cursor.y >= safe_top
@@ -447,7 +481,13 @@ fn reconcile(
 
             if down && !c.prev_down && in_stage {
                 // Check distance to hero pedestal first for 360° spin drag.
-                let [hx, hz] = ground_of(SLOT_HERO, stage_tick(clock_ms), c.compact, c.depth_fit);
+                let [hx, hz] = ground_of(
+                    SLOT_HERO,
+                    stage_tick(clock_ms),
+                    c.compact,
+                    c.portrait,
+                    c.depth_fit,
+                );
                 let hero_pt = project_title(c.camera, rect, [hx, Fixed::from_int(18), hz]);
                 let near_hero = hero_pt.is_some_and(|p| {
                     let dx = cursor.x - p.x;
@@ -466,8 +506,13 @@ fn reconcile(
                         if !wanted {
                             continue;
                         }
-                        let [sx, sz] =
-                            ground_of(slot, stage_tick(clock_ms), c.compact, c.depth_fit);
+                        let [sx, sz] = ground_of(
+                            slot,
+                            stage_tick(clock_ms),
+                            c.compact,
+                            c.portrait,
+                            c.depth_fit,
+                        );
                         if let Some(p) =
                             project_title(c.camera, rect, [sx, Fixed::from_int(12), sz])
                         {
@@ -515,18 +560,31 @@ fn reconcile(
                 Some(usize::from(s))
             } else {
                 c.pinned_bubble_slot = None;
-                // Gentle idle ambient banter among the 6 meme companions.
+                // Gentle idle ambient banter among live cast members.
                 let cycle_ms = clock_ms % 5_600;
                 if clock_ms > 900 && cycle_ms < 3_800 {
-                    let who = 2 + ((clock_ms / 5_600) as usize % 6);
-                    desired.get(who).copied().unwrap_or(false).then_some(who)
+                    if c.portrait {
+                        let portrait_talkers = [SLOT_HERO, 2, 4, SLOT_BOSS];
+                        let who =
+                            portrait_talkers[(clock_ms / 5_600) as usize % portrait_talkers.len()];
+                        desired.get(who).copied().unwrap_or(false).then_some(who)
+                    } else {
+                        let who = 2 + ((clock_ms / 5_600) as usize % 6);
+                        desired.get(who).copied().unwrap_or(false).then_some(who)
+                    }
                 } else {
                     None
                 }
             };
 
             if let Some(slot) = active_slot {
-                let [sx, sz] = ground_of(slot, stage_tick(clock_ms), c.compact, c.depth_fit);
+                let [sx, sz] = ground_of(
+                    slot,
+                    stage_tick(clock_ms),
+                    c.compact,
+                    c.portrait,
+                    c.depth_fit,
+                );
                 let head_y = if slot == SLOT_HERO {
                     Fixed::from_int(44)
                 } else if slot == SLOT_BOSS {
@@ -535,8 +593,23 @@ fn reconcile(
                     Fixed::from_int(28)
                 };
                 if let Some(pt) = project_title(c.camera, rect, [sx, head_y, sz]) {
-                    let bx = (pt.x.to_int() - 88).clamp(460, (rect.w.to_int() - 216).max(460));
-                    let by = (pt.y.to_int() - 36).clamp(68, (rect.h.to_int() - 104).max(68));
+                    let (min_x, max_x, min_y, max_y) = if c.portrait {
+                        (
+                            12,
+                            (rect.w.to_int() - 208).max(12),
+                            138,
+                            (rect.h.to_int() - 356).max(138),
+                        )
+                    } else {
+                        (
+                            460,
+                            (rect.w.to_int() - 216).max(460),
+                            68,
+                            (rect.h.to_int() - 104).max(68),
+                        )
+                    };
+                    let bx = (pt.x.to_int() - 98).clamp(min_x, max_x);
+                    let by = (pt.y.to_int() - 36).clamp(min_y, max_y);
                     next_bubble = StageBubble {
                         visible: true,
                         slot: slot as u8,
@@ -597,13 +670,14 @@ pub struct MenuShadows {
 pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint!()) {
     let rect = paint.rect();
     let transform = paint.transform();
-    let (camera, frame_scale, depth_fit, compact, live, slot_hops) = CAST.with(|cast| {
+    let (camera, frame_scale, depth_fit, compact, portrait, live, slot_hops) = CAST.with(|cast| {
         let cast = cast.borrow();
         (
             cast.camera,
             cast.frame_scale,
             cast.depth_fit,
             cast.compact,
+            cast.portrait,
             cast.live,
             cast.slot_hop_ms,
         )
@@ -641,13 +715,13 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
         )
     };
 
-    // 1. Grounded 3D perspective studio floor grid (wide screens).
-    if !compact {
+    // 1. Grounded 3D perspective studio floor grid (wide screens & portrait phones).
+    if !compact || portrait {
         let step = 32i32;
-        let x_min = -128i32;
-        let x_max = 128i32;
-        let z_min = -104i32;
-        let z_max = 120i32;
+        let x_min = if portrait { -96i32 } else { -128i32 };
+        let x_max = if portrait { 96i32 } else { 128i32 };
+        let z_min = if portrait { -96i32 } else { -104i32 };
+        let z_max = if portrait { 128i32 } else { 120i32 };
         for gx in (x_min..=x_max).step_by(step as usize) {
             let Some(p1) = project_title(
                 camera,
@@ -702,18 +776,24 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
     }
 
     // 2. Hero Spotlight Pedestal & vertical light cone at Slot 0.
-    let [hx, hz] = ground_of(SLOT_HERO, clock_ms, compact, depth_fit);
+    let [hx, hz] = ground_of(SLOT_HERO, clock_ms, compact, portrait, depth_fit);
     if let Some(base) = project_title(camera, rect, [hx, Fixed::ZERO, hz]) {
         let pulse = (Fixed::sin_deg(Fixed::from_ratio((clock_ms % 2_400) as i32 * 360, 2_400))
             + Fixed::ONE)
             / 2;
-        let rx_outer = Fixed::from_int(if compact { 26 } else { 38 }) * px_per_unit;
+        let rx_outer = Fixed::from_int(if portrait {
+            34
+        } else if compact {
+            26
+        } else {
+            38
+        }) * px_per_unit;
         let ry_outer = rx_outer * squash;
 
         // Soft overhead spotlight column.
-        if !compact {
+        if !compact || portrait {
             let beam_w = rx_outer * Fixed::from_ratio(165, 100);
-            let beam_top = (base.y - Fixed::from_int(320)).max(rect.y);
+            let beam_top = (base.y - Fixed::from_int(if portrait { 260 } else { 320 })).max(rect.y);
             let beam_h = (base.y - beam_top).max(Fixed::ONE);
             for (mul, a) in [(100i32, 10u8), (68, 14), (38, 18)] {
                 let w = beam_w * Fixed::from_ratio(mul, 100);
@@ -733,7 +813,7 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
         let aura_r = rx_outer * (Fixed::from_ratio(122, 100) + pulse * Fixed::from_ratio(10, 100));
         painter.ellipse(base, aura_r, aura_r * squash, glow_col);
         // Pedestal extruded base slab (dark metallic obsidian).
-        let plinth_drop = Fixed::from_int(if compact { 4 } else { 8 });
+        let plinth_drop = Fixed::from_int(if compact && !portrait { 4 } else { 8 });
         painter.ellipse(
             Point::new(base.x, base.y + plinth_drop),
             rx_outer,
@@ -773,7 +853,7 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
                 continue;
             }
             let radius = slot_radius(game, slot);
-            let [x, z] = ground_of(slot, clock_ms, compact, depth_fit);
+            let [x, z] = ground_of(slot, clock_ms, compact, portrait, depth_fit);
             let lift_base = Fixed::from_int(SLOTS[slot].base_lift);
             let Some(feet) = project_title(
                 camera,
@@ -801,10 +881,23 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
         }
     }
 
-    // 4. Drifting ambient pixel code/ember motes in the right showcase stage.
-    if !compact {
-        let stage_x0 = rect.x + Fixed::from_int(460);
-        let stage_w = (rect.w - Fixed::from_int(490)).max(Fixed::from_int(120));
+    // 4. Drifting ambient pixel code/ember motes in the showcase stage.
+    if !compact || portrait {
+        let (stage_x0, stage_w, stage_bottom, stage_span) = if portrait {
+            (
+                rect.x + Fixed::from_int(16),
+                (rect.w - Fixed::from_int(32)).max(Fixed::from_int(120)),
+                rect.y + rect.h - Fixed::from_int(320),
+                (rect.h - Fixed::from_int(460)).max(Fixed::from_int(140)),
+            )
+        } else {
+            (
+                rect.x + Fixed::from_int(460),
+                (rect.w - Fixed::from_int(490)).max(Fixed::from_int(120)),
+                rect.y + rect.h - Fixed::from_int(72),
+                (rect.h - Fixed::from_int(170)).max(Fixed::from_int(120)),
+            )
+        };
         for i in 0..14i32 {
             let period = 3_400 + (i as u64 % 5) * 620;
             let p = Fixed::from_ratio(((clock_ms + i as u64 * 410) % period) as i32, period as i32);
@@ -813,9 +906,7 @@ pub fn paint_shadows(game: model!(component.game, watch(revision)), paint: paint
                 + stage_w * lane
                 + Fixed::sin_deg(p * Fixed::from_int(360) + Fixed::from_int(i * 47))
                     * Fixed::from_int(10);
-            let my = rect.y + rect.h
-                - Fixed::from_int(72)
-                - p * (rect.h - Fixed::from_int(170)).max(Fixed::from_int(120));
+            let my = stage_bottom - p * stage_span;
             let fade = Fixed::sin_deg(p * Fixed::from_int(180));
             let a = (fade * Fixed::from_int(175)).to_int().clamp(0, 255) as u8;
             if a == 0 {
@@ -865,10 +956,11 @@ fn stage_camera(game: &GameHandle) -> Camera {
 
 fn member_visual(game: &Game, slot: usize) -> SampledVisual {
     let prop = slot_prop(game, slot);
-    let (compact, depth_fit, facing, recoil, slot_hop) = CAST.with(|cast| {
+    let (compact, portrait, depth_fit, facing, recoil, slot_hop) = CAST.with(|cast| {
         let cast = cast.borrow();
         (
             cast.compact,
+            cast.portrait,
             cast.depth_fit,
             cast.facing[slot],
             cast.recoil[slot],
@@ -876,7 +968,7 @@ fn member_visual(game: &Game, slot: usize) -> SampledVisual {
         )
     });
     let clock_ms = stage_tick(game.clock_ms);
-    let [x, z] = ground_of(slot, clock_ms, compact, depth_fit);
+    let [x, z] = ground_of(slot, clock_ms, compact, portrait, depth_fit);
     let hop_lift = hop(clock_ms, game.logo_kick_ms, slot).max(single_hop(clock_ms, slot_hop));
     let lift = Fixed::from_int(SLOTS[slot].base_lift) + breath(clock_ms, &SLOTS[slot]) + hop_lift;
     let yaw = if slot == SLOT_HERO {
@@ -886,7 +978,12 @@ fn member_visual(game: &Game, slot: usize) -> SampledVisual {
     } else {
         facing_yaw(facing)
     };
-    let zoom = Fixed::from_ratio(SLOTS[slot].zoom_pct, 100);
+    let zoom_pct = if portrait && slot == SLOT_HERO {
+        148
+    } else {
+        SLOTS[slot].zoom_pct
+    };
+    let zoom = Fixed::from_ratio(zoom_pct, 100);
     let flash = if slot == SLOT_HERO && game.selected_tainted {
         Fixed::from_ratio(18, 100)
     } else {
@@ -909,9 +1006,9 @@ fn title_resolution() -> mirui_sprite_stack::Resolution {
     mirui_sprite_stack::Resolution::Integer {
         limit: [
             core::num::NonZeroU16::new(480).unwrap(),
-            core::num::NonZeroU16::new(270).unwrap(),
+            core::num::NonZeroU16::new(480).unwrap(),
         ],
-        minimum: [240, 135],
+        minimum: [135, 135],
         scale: core::num::NonZeroU16::new(2).unwrap(),
     }
 }
@@ -965,9 +1062,17 @@ fn project_title(cam: Camera, rect: Rect, world: [Fixed; 3]) -> Option<Point> {
     Some(Point::new(origin.x + fx * sx, origin.y + fy * sy))
 }
 
-fn ground_of(slot: usize, clock_ms: u64, compact: bool, depth_fit: Fixed) -> [Fixed; 2] {
+fn ground_of(
+    slot: usize,
+    clock_ms: u64,
+    compact: bool,
+    portrait: bool,
+    depth_fit: Fixed,
+) -> [Fixed; 2] {
     let spec = &SLOTS[slot];
-    let home = if compact {
+    let home = if portrait {
+        spec.portrait.unwrap_or(spec.wide)
+    } else if compact {
         spec.compact.unwrap_or(spec.wide)
     } else {
         spec.wide
@@ -1029,13 +1134,22 @@ fn single_hop(clock_ms: u64, hop_ms: u64) -> Fixed {
     Fixed::from_int(height) * Fixed::from_int(4) * u * (Fixed::ONE - u)
 }
 
-/// Camera framed cleanly on the right 62% showcase zone (zero overlap with the
-/// left vertical menu or the top-right profile/language bar).
-fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool) -> Camera {
+/// Camera framed cleanly on the right 62% showcase zone on desktop, or centered
+/// in the upper-middle hero stage on tall portrait mobile screens.
+fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool, portrait: bool) -> Camera {
     let phase = (clock_ms % SWAY_PERIOD_MS) as i32 * 360;
-    let sway = if compact { SWAY_COMPACT_DEG } else { SWAY_DEG };
-    let shift_x = if compact { -68 } else { -62 };
-    let shift_z = if compact { 0 } else { -4 };
+    let sway = if compact && !portrait {
+        SWAY_COMPACT_DEG
+    } else {
+        SWAY_DEG
+    };
+    let (shift_x, shift_z, world_w) = if portrait {
+        (0, -24, WORLD_WIDTH_PORTRAIT)
+    } else if compact {
+        (-68, 0, WORLD_WIDTH)
+    } else {
+        (-62, -4, WORLD_WIDTH)
+    };
     Camera {
         center: [
             Fixed::from_int(shift_x),
@@ -1045,7 +1159,7 @@ fn camera_for(visible_width: Fixed, clock_ms: u64, compact: bool) -> Camera {
         yaw: Fixed::sin_deg(Fixed::from_ratio(phase, SWAY_PERIOD_MS as i32))
             * Fixed::from_int(sway),
         pitch: Fixed::from_int(PITCH_DEG),
-        scale: visible_width / Fixed::from_int(WORLD_WIDTH),
+        scale: visible_width / Fixed::from_int(world_w),
         focal_distance: None,
         range: Fixed::from_int(460),
     }
@@ -1869,23 +1983,36 @@ mod tests {
     /// The camera for a viewport, framed the way the stage frames it.
     fn framed(rect: Rect, clock_ms: u64) -> Camera {
         let (width, _height, scale) = frame_of(rect);
-        camera_for(width.min(rect.w / scale), clock_ms, is_compact(rect.w))
+        let portrait =
+            rect.w < Fixed::from_int(560) && rect.h >= Fixed::from_int(480) && rect.h > rect.w;
+        camera_for(
+            width.min(rect.w / scale),
+            clock_ms,
+            is_compact(rect.w),
+            portrait,
+        )
     }
 
     /// Every slot that belongs on a viewport stands inside it, at rest and at
     /// both ends of the camera sway.
     #[test]
     fn the_cast_stands_inside_the_viewport() {
-        for (width, height) in [(1280, 720), (400, 225)] {
+        for (width, height) in [(1280, 720), (400, 225), (400, 866)] {
             let rect = view(width, height);
             let compact = is_compact(rect.w);
+            let portrait =
+                rect.w < Fixed::from_int(560) && rect.h >= Fixed::from_int(480) && rect.h > rect.w;
             for clock_ms in [0, SWAY_PERIOD_MS / 4, SWAY_PERIOD_MS * 3 / 4] {
                 let camera = framed(rect, clock_ms);
                 for (slot, spec) in SLOTS.iter().enumerate() {
-                    if compact && spec.compact.is_none() {
+                    if portrait {
+                        if spec.portrait.is_none() {
+                            continue;
+                        }
+                    } else if compact && spec.compact.is_none() {
                         continue;
                     }
-                    let [x, z] = ground_of(slot, clock_ms, compact, Fixed::ONE);
+                    let [x, z] = ground_of(slot, clock_ms, compact, portrait, Fixed::ONE);
                     let feet =
                         project_title(camera, rect, [x, Fixed::ZERO, z]).expect("feet on screen");
                     let head = project_title(camera, rect, [x, Fixed::from_int(30), z])

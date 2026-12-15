@@ -43,7 +43,7 @@ use crate::ui::records::tower_floor_badge;
 use crate::ui::settings::{settings_key, settings_ui};
 use crate::ui::surface::{Backdrop, Skin, Surface, alpha, fill, fill_linear};
 use crate::ui::widgets::{
-    CAPTION, LABEL, PROMPT_CONFIRM, is_compact, line_box, prompt_cap_on_primary,
+    CAPTION, LABEL, PROMPT_CONFIRM, is_compact, is_portrait, line_box, prompt_cap_on_primary,
 };
 use crate::view::menu::{menu_stage, slot_banter, stage_bubble};
 
@@ -73,6 +73,7 @@ const SEGMENT_W: i32 = 58;
 const SEGMENT_GAP: i32 = 3;
 const LOGO_HEADROOM: i32 = 12;
 const LOGO_H_WIDE: i32 = 84;
+const LOGO_H_PORTRAIT: i32 = 54;
 const LOGO_H_COMPACT: i32 = 40;
 const LEFT_COL_W: i32 = 406;
 const LEFT_MARGIN: i32 = 34;
@@ -252,6 +253,76 @@ pub fn paint_title_scrim(
     let _ = scrim;
     let rect = paint.rect();
     let transform = paint.transform();
+    let tower = game.selected_mode == RunMode::Tower;
+    let accent = if game.selected_tainted {
+        Color::rgba(192, 112, 255, 195)
+    } else if tower {
+        Color::rgba(76, 236, 184, 185)
+    } else {
+        Color::rgba(255, 178, 76, 185)
+    };
+    let portrait =
+        rect.w < Fixed::from_int(560) && rect.h >= Fixed::from_int(480) && rect.h > rect.w;
+    if portrait {
+        // Top atmospheric header veil behind the centered logo.
+        let top_h = Fixed::from_int(148).min(rect.h * Fixed::from_ratio(22, 100));
+        let top_strips = 8i32;
+        let tsh = (top_h / Fixed::from_int(top_strips)).ceil();
+        for i in 0..top_strips {
+            let u = Fixed::from_ratio(i, top_strips);
+            let fade = (Fixed::ONE - u) * (Fixed::ONE - u);
+            let a = (fade * Fixed::from_int(176)).to_int().clamp(0, 255) as u8;
+            if a == 0 {
+                continue;
+            }
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    rect.x,
+                    rect.y + tsh * Fixed::from_int(i),
+                    rect.w,
+                    tsh + Fixed::ONE,
+                ),
+                Color::rgba(7, 8, 16, a),
+                Fixed::ZERO,
+            );
+        }
+        // Smooth bottom studio gradient scrim behind the thumb-friendly action deck.
+        let deck_h = Fixed::from_int(356).min(rect.h * Fixed::from_ratio(48, 100));
+        let deck_top = rect.y + rect.h - deck_h;
+        let bot_strips = 12i32;
+        let bsh = (deck_h / Fixed::from_int(bot_strips)).ceil();
+        for i in 0..bot_strips {
+            let u = Fixed::from_ratio(i + 1, bot_strips);
+            let fade = (u * Fixed::from_ratio(13, 10)).min(Fixed::ONE);
+            let a = (fade * fade * Fixed::from_int(228)).to_int().clamp(0, 255) as u8;
+            if a == 0 {
+                continue;
+            }
+            fill(
+                &mut *paint,
+                transform,
+                Rect::new(
+                    rect.x,
+                    deck_top + bsh * Fixed::from_int(i),
+                    rect.w,
+                    bsh + Fixed::ONE,
+                ),
+                Color::rgba(7, 8, 16, a),
+                Fixed::ZERO,
+            );
+        }
+        // Crisp 3px mode accent bar along the top edge.
+        fill(
+            &mut *paint,
+            transform,
+            Rect::new(rect.x, rect.y, rect.w, Fixed::from_int(3)),
+            accent,
+            Fixed::ZERO,
+        );
+        return;
+    }
     if is_compact(rect.w) {
         let band_w = (rect.w * Fixed::from_ratio(62, 100)).round();
         fill(
@@ -263,7 +334,6 @@ pub fn paint_title_scrim(
         );
         return;
     }
-    let tower = game.selected_mode == RunMode::Tower;
     let scrim_w = Fixed::from_int(520).min(rect.w * Fixed::from_ratio(52, 100));
     let strips = 12i32;
     let sw = (scrim_w / Fixed::from_int(strips)).ceil();
@@ -283,14 +353,7 @@ pub fn paint_title_scrim(
             Fixed::ZERO,
         );
     }
-    // Crisp 2px vertical accent rule on the far left edge matching active Mode.
-    let accent = if game.selected_tainted {
-        Color::rgba(192, 112, 255, 195)
-    } else if tower {
-        Color::rgba(76, 236, 184, 185)
-    } else {
-        Color::rgba(255, 178, 76, 185)
-    };
+    // Crisp 3px vertical accent rule on the far left edge matching active Mode.
     fill(
         &mut *paint,
         transform,
@@ -632,9 +695,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                 }
             }
 
-            // 3. Compact / Mobile Layout (left 58% compact menu, right 42% live 3D Hero).
+            // 3. Compact Landscape / Headless Layout (left 58% compact menu, right 42% live 3D Hero).
             Column (
-                visible: @width { is_compact(width) },
+                visible: @width { is_compact(width) && !is_portrait() },
                 position: Position::Absolute,
                 top: 0,
                 left: 8,
@@ -780,6 +843,326 @@ fn title_controls(game: model!(Game)) -> Entity {
                 }
             }
 
+            // 3b. Tall Portrait Mobile Layout: top centered Logo, wide-open center 3D stage,
+            //     bottom centered thumb-friendly action deck.
+            Column (
+                visible: ${ is_portrait() },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Stretch,
+                justify: JustifyContent::SpaceBetween,
+                padding: Padding {
+                    top: Dimension::px(12),
+                    right: Dimension::px(14),
+                    bottom: Dimension::px(12),
+                    left: Dimension::px(14),
+                },
+                row_gap: 6,
+                column_gap: 6
+            ) [IgnoreHitTest] {
+                // Top Header: utility bar (career badge + language toggle) & centered P⊗NIC logo.
+                Column (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    row_gap: 4,
+                    column_gap: 4
+                ) [IgnoreHitTest] {
+                    Row (
+                        width: Dimension::FULL,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::SpaceBetween,
+                        gap: 8
+                    ) [IgnoreHitTest] {
+                        View (
+                            visible: ${ game.revision() > 0 && returning_player(&game) },
+                            height: Dimension::px(30),
+                            padding: (Dimension::px(10), Dimension::px(0)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Stat, accent: ColorToken::Secondary },
+                            InteractionFeedback,
+                        ] on Tap {
+                            audio::queue_ui(&game, audio::UI_MOVE);
+                            meta_ui().update(|s| s.show_records());
+                        } {
+                            Text (
+                                style: CAPTION,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: ${
+                                    let _ = game.revision();
+                                    game.read(|g| {
+                                        let runs = g.save.runs().max(g.sim.meta.runs);
+                                        let wins = g.save.victories().max(g.sim.meta.wins);
+                                        let floor = tower_floor_badge(g.sim.meta.tower_best_floor);
+                                        if g.lang == Lang::Zh {
+                                            format!("局 {runs} · 胜 {wins} · {floor}")
+                                        } else {
+                                            format!("{runs}R · {wins}W · {floor}")
+                                        }
+                                    })
+                                },
+                                capacity: 32
+                            )
+                        }
+                        View (grow: 1, height: Dimension::px(1)) [IgnoreHitTest]
+                        language_switch (game.clone())
+                    }
+                    View (
+                        height: Dimension::px(LOGO_H_PORTRAIT + LOGO_HEADROOM),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) on Tap {
+                        audio::queue_ui(&game, audio::UI_MOVE);
+                        game.kick_logo();
+                    } {
+                        Row (gap: 6, align: AlignItems::FlexStart) {
+                            walk ${ 0..LOGO.len() } with index by index {
+                                logo_letter_portrait (game.clone(), index)
+                            }
+                        }
+                    }
+                    Row (gap: 8, align: AlignItems::Center, justify: JustifyContent::Center) [IgnoreHitTest] {
+                        Text (
+                            style: CAPTION,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::TAGLINE }
+                        )
+                        View (
+                            padding: (Dimension::px(6), Dimension::px(1)),
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center
+                        ) [
+                            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+                            IgnoreHitTest,
+                        ] {
+                            Text (
+                                style: CAPTION,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text: concat!(
+                                    "v",
+                                    env!("CARGO_PKG_VERSION_MAJOR"),
+                                    ".",
+                                    env!("CARGO_PKG_VERSION_MINOR")
+                                )
+                            )
+                        }
+                    }
+                }
+
+                // Unobstructed center 3D hero showcase window.
+                View (grow: 1, width: Dimension::FULL) [IgnoreHitTest]
+
+                // Bottom Centered Thumb-Friendly Action Deck.
+                Column (
+                    width: Dimension::FULL,
+                    align: AlignItems::Stretch,
+                    row_gap: 8,
+                    column_gap: 8
+                ) {
+                    // Dual Mode Cards (Tower of Crunch | Classic 20-Wave).
+                    mode_selector_portrait (game.clone())
+
+                    // Returning-player Quick Deploy / Continue primary CTA.
+                    View (
+                        visible: ${ returning_player(&game) },
+                        width: Dimension::FULL,
+                        height: Dimension::px(54),
+                        padding: Padding {
+                            top: Dimension::px(4),
+                            right: Dimension::px(14),
+                            bottom: Dimension::px(6),
+                            left: Dimension::px(14),
+                        },
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
+                        Glint { game: game.clone(), period_ms: 3400 },
+                        InteractionFeedback,
+                    ] on Tap { game.quick_deploy(); } {
+                        Column (
+                            width: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::Center,
+                            row_gap: 2,
+                            column_gap: 2
+                        ) [IgnoreHitTest] {
+                            Text (
+                                style: LABEL,
+                                font_size: theme::TEXT_HEADLINE,
+                                height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                                text_color: ColorToken::OnPrimary,
+                                text: ${ if game.can_resume() { i18n::CONTINUE_RUN } else { i18n::QUICK_DEPLOY } }
+                            )
+                            Text (
+                                style: CAPTION,
+                                font_size: theme::TEXT_CAPTION,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ColorToken::OnPrimary,
+                                text: ${
+                                    let _ = game.revision();
+                                    game.read(|g| {
+                                        if let Some(run) = g.checkpoints.preview {
+                                            let ch = i18n::phrase(run.character.def().name).get();
+                                            let stage = saved_stage(run, g.lang);
+                                            return format!("{stage} · {ch} · Lv.{}", run.level);
+                                        }
+                                        let ch = i18n::phrase(g.selected_character.def().name).get();
+                                        let wp = i18n::phrase(g.selected_weapon.def().name).get();
+                                        format!("{ch} · {wp} · D{}", g.danger)
+                                    })
+                                },
+                                capacity: 64
+                            )
+                        }
+                    }
+
+                    // Primary Start Game (fresh save) or New Loadout (returning save).
+                    View (
+                        width: Dimension::FULL,
+                        height: ${
+                            if returning_player(&game) {
+                                Dimension::px(40)
+                            } else {
+                                Dimension::px(52)
+                            }
+                        },
+                        padding: (Dimension::px(14), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        InteractionFeedback,
+                    ] on Tap {
+                        audio::queue_ui(&game, audio::UI_CONFIRM);
+                        game.confirm();
+                    } {
+                        View (
+                            visible: ${ !returning_player(&game) },
+                            position: Position::Absolute,
+                            top: 0,
+                            left: 0,
+                            width: Dimension::FULL,
+                            height: Dimension::FULL
+                        ) [
+                            Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
+                            Glint { game: game.clone(), period_ms: 3400 },
+                            IgnoreHitTest,
+                        ]
+                        Text (
+                            style: LABEL,
+                            font_size: ${
+                                if returning_player(&game) {
+                                    FontSize::pixels(theme::TEXT_BODY)
+                                } else {
+                                    FontSize::pixels(theme::TEXT_HEADLINE)
+                                }
+                            },
+                            height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                            text_color: ${
+                                if returning_player(&game) {
+                                    ColorToken::OnSurface
+                                } else {
+                                    ColorToken::OnPrimary
+                                }
+                            },
+                            text: ${
+                                if returning_player(&game) {
+                                    i18n::NEW_LOADOUT
+                                } else {
+                                    i18n::START_GAME
+                                }
+                            }
+                        ) [IgnoreHitTest]
+                    }
+
+                    // Four equal thumb-friendly utility buttons.
+                    Row (width: Dimension::FULL, gap: 6, align: AlignItems::Center) {
+                        portrait_util_btn (game.clone(), RECORDS_ENTRY, 0)
+                        portrait_util_btn (game.clone(), CODEX_ENTRY, 1)
+                        portrait_util_btn (game.clone(), AWARDS_ENTRY, 2)
+                        portrait_util_btn (game.clone(), SETTINGS_ENTRY, 3)
+                    }
+
+                    // Daily Tower Challenge banner.
+                    View (
+                        width: Dimension::FULL,
+                        height: Dimension::px(38),
+                        padding: (Dimension::px(12), Dimension::px(0)),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+                        InteractionFeedback,
+                    ] on Tap {
+                        game.request_run_change(crate::model::RunChange::Daily);
+                    } {
+                        Row (
+                            width: Dimension::FULL,
+                            height: Dimension::FULL,
+                            align: AlignItems::Center,
+                            justify: JustifyContent::SpaceBetween,
+                            gap: 8
+                        ) [IgnoreHitTest] {
+                            Text (
+                                style: MENU_LABEL,
+                                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                                text_color: ColorToken::Tertiary,
+                                text: ${ i18n::DAILY_TOWER }
+                            )
+                            Text (
+                                style: MENU_BADGE,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    let _ = game.revision();
+                                    let day = crate::sim::daily_day_code();
+                                    if game.read(|g| g.sim.meta.daily_cleared_on(day)) {
+                                        ColorToken::Success
+                                    } else {
+                                        theme::COIN
+                                    }
+                                },
+                                text: ${
+                                    let _ = game.revision();
+                                    let day = crate::sim::daily_day_code();
+                                    let spec = crate::sim::daily_challenge_spec(day);
+                                    let hero = i18n::phrase(spec.character.def().name).get();
+                                    let (cleared, best) = game.read(|g| {
+                                        (
+                                            g.sim.meta.daily_cleared_on(day),
+                                            g.sim.meta.daily_best_on(day),
+                                        )
+                                    });
+                                    if cleared {
+                                        format!("{} · {}", i18n::DAILY_CLEARED.get(), best)
+                                    } else if best > 0 {
+                                        format!("{hero} · {best}")
+                                    } else {
+                                        format!("{hero} · {:02}/{:02}", (day / 100) % 100, day % 100)
+                                    }
+                                },
+                                capacity: 32
+                            )
+                        }
+                    }
+
+                    Text (
+                        style: CAPTION,
+                        width: Dimension::FULL,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text: ${ i18n::ENGINE_FOOTER }
+                    ) [IgnoreHitTest]
+                }
+            }
             // 4. Wide Desktop Top-Right Utility Strip (Profile Pill + Language Toggle).
             Row (
                 visible: @width { !is_compact(width) },
@@ -833,9 +1216,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                 language_switch (game.clone())
             }
 
-            // 5. Right-Stage Projected Pixel Speech Bubble (click or idle cast banter).
+            // 5. Projected Pixel Speech Bubble (desktop right stage & portrait center stage).
             View (
-                visible: @width { !is_compact(width) },
+                visible: @width { !is_compact(width) || is_portrait() },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -1801,6 +2184,82 @@ pub fn title_key(key: &Key) -> bool {
         _ => return false,
     }
     true
+}
+
+#[compose]
+fn mode_selector_portrait(game: model!(Game)) -> Entity {
+    let tower = RunMode::Tower;
+    let classic = RunMode::Classic;
+    let t_title = i18n::MODE_TOWER;
+    let t_sub = i18n::MODE_TOWER_SHORT;
+    let c_title = i18n::MODE_CLASSIC;
+    let c_sub = i18n::MODE_CLASSIC_SHORT;
+    let secondary = ColorToken::Secondary;
+    let primary = ColorToken::Primary;
+    ui! {
+        Row (width: Dimension::FULL, gap: 8, align: AlignItems::Stretch) {
+            mode_card (game.clone(), tower, t_title, t_sub, secondary, true)
+            mode_card (game.clone(), classic, c_title, c_sub, primary, false)
+        }
+    }
+}
+
+#[compose]
+fn portrait_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
+    ui! {
+        View (
+            grow: 1,
+            height: Dimension::px(38),
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            InteractionFeedback,
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            match kind {
+                0 => meta_ui().update(|s| s.show_records()),
+                1 => meta_ui().update(|s| s.show(false)),
+                2 => meta_ui().update(|s| s.show(true)),
+                _ => {
+                    game.set_focus_index(0);
+                    settings_ui().update(|s| s.open = true);
+                }
+            }
+        } {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_BODY,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text: ${ label }
+            ) [IgnoreHitTest]
+        }
+    }
+}
+
+#[compose]
+fn logo_letter_portrait(game: model!(Game), index: usize) -> Entity {
+    let w_portrait = glyph_width(index, LOGO_H_PORTRAIT);
+    ui! {
+        Column (
+            align: AlignItems::Center,
+            row_gap: 0,
+            column_gap: 0,
+            translate_y: ${ logo_lift_at(game.clock_ms(), game.logo_kick_ms(), index) }
+        ) {
+            View (
+                width: Dimension::px(1),
+                height: Dimension::px(LOGO_HEADROOM)
+            )
+            View (
+                width: Dimension::px(w_portrait),
+                height: Dimension::px(LOGO_H_PORTRAIT)
+            ) [
+                LogoGlyph { game: game.clone(), index },
+                IgnoreHitTest,
+            ]
+        }
+    }
 }
 
 #[compose]

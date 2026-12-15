@@ -46,6 +46,12 @@ impl SafeArea {
         self.h < 326 && self.w > self.h
     }
 
+    /// Tall portrait mobile viewport (e.g. `390×844` / `400×866`), distinct from
+    /// wide desktop and `400×225` / landscape compact layouts.
+    pub fn portrait(self) -> bool {
+        self.w < 560 && self.h >= 480 && self.h > self.w
+    }
+
     /// Leave room for vitals, the floor or boss strip, and the timer.
     /// Narrower touch screens use a shallow map below the timer instead.
     pub fn map_beside_timer(self) -> bool {

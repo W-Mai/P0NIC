@@ -21,10 +21,10 @@ use crate::ui::surface::{Backdrop, Skin, Surface};
 use crate::ui::widgets::{
     CAPTION, CAPTION_START, CARD_NAME, FIGURE, LABEL, NOTE, PROMPT_BACK, PROMPT_CONFIRM,
     PROMPT_TAB_NEXT, PROMPT_TAB_PREV, PROMPT_TAINTED, TITLE, card_width, character_mod, gap,
-    grid_height, is_compact, line_box, pad, pick, prompt_cap, prompt_cap_on_primary, rgb, swatch,
-    title_size,
+    grid_height, is_compact, is_portrait, line_box, pad, pick, prompt_cap, prompt_cap_on_primary,
+    rgb, swatch, title_size,
 };
-use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_compact, card_model_wide};
+use crate::view::menu::{CardEntry, CardSlot, SlotEntryData, card_model_fitted};
 use crate::view::models::EntryKind;
 
 /// Cards per grid row; eighteen characters fill three rows at either size.
@@ -34,13 +34,16 @@ const ROWS: i32 = 3;
 /// card carries the name alone, so it is short enough for three rows to fit
 /// the headless height.
 const CARD_H_COMPACT: i32 = 30;
+const CARD_H_PORTRAIT: i32 = 58;
 const CARD_H_WIDE: i32 = 104;
 /// Danger segment width.
 const SEGMENT_W: i32 = 34;
 /// Action button geometry.
 const ACTION_W_COMPACT: i32 = 156;
+const ACTION_W_PORTRAIT: i32 = 176;
 const ACTION_W_WIDE: i32 = 200;
 const ACTION_H_COMPACT: i32 = 28;
+const ACTION_H_PORTRAIT: i32 = 42;
 const ACTION_H_WIDE: i32 = 44;
 /// Key-cap slot inside an action button: a spacer of this width on the left
 /// and the cap on the right keep the label on the button's axis.
@@ -59,6 +62,7 @@ const PARALLAX_DETAIL: i32 = 3;
 const HALO_INSET: i32 = 10;
 /// The hero's model slot on a card at each size, and where it sits.
 const SLOT_WIDE: i32 = 54;
+const SLOT_PORTRAIT: i32 = 28;
 const SLOT_COMPACT: i32 = 12;
 const SLOT_LEFT_WIDE: i32 = 6;
 const SLOT_LEFT_COMPACT: i32 = 2;
@@ -68,16 +72,57 @@ const TEXT_LEFT_WIDE: i32 = SLOT_LEFT_WIDE + SLOT_WIDE + 6;
 /// At the compact size the card is ~59px wide, so the model sits above the
 /// name instead of beside it and the name keeps the card's whole width.
 const TEXT_TOP_COMPACT: i32 = SLOT_TOP_COMPACT + SLOT_COMPACT;
+const TEXT_TOP_PORTRAIT: i32 = SLOT_PORTRAIT + 6;
 
-/// A card's padding: beside the model on a desktop viewport, under it at the
-/// compact size.
+fn char_card_h(width: Fixed) -> i32 {
+    if !is_compact(width) {
+        CARD_H_WIDE
+    } else if is_portrait() {
+        CARD_H_PORTRAIT
+    } else {
+        CARD_H_COMPACT
+    }
+}
+
+fn char_model_frame() -> [i32; 3] {
+    let area = crate::ui::safe_area::current();
+    let width = Fixed::from_int(area.content_width());
+    if !is_compact(width) {
+        [SLOT_WIDE, SLOT_LEFT_WIDE, (CARD_H_WIDE - SLOT_WIDE) / 2]
+    } else if area.portrait() {
+        let grid_w = Fixed::from_int((area.content_width() - 24).max(120));
+        let cw = card_width(inner_width(grid_w), PER_ROW)
+            .to_int()
+            .max(SLOT_PORTRAIT);
+        [SLOT_PORTRAIT, (cw - SLOT_PORTRAIT) / 2, 4]
+    } else {
+        [SLOT_COMPACT, SLOT_LEFT_COMPACT, SLOT_TOP_COMPACT]
+    }
+}
+
+/// A card's padding: beside the model on a desktop viewport, under it on mobile.
 fn card_padding(width: Fixed) -> Padding {
-    let inset = pick(width, 4, 10);
-    Padding {
-        top: Dimension::px(pick(width, TEXT_TOP_COMPACT, inset)),
-        right: Dimension::px(pick(width, 2, inset)),
-        bottom: Dimension::px(pick(width, 2, inset)),
-        left: Dimension::px(pick(width, 2, TEXT_LEFT_WIDE)),
+    if !is_compact(width) {
+        Padding {
+            top: Dimension::px(10),
+            right: Dimension::px(10),
+            bottom: Dimension::px(10),
+            left: Dimension::px(TEXT_LEFT_WIDE),
+        }
+    } else if is_portrait() {
+        Padding {
+            top: Dimension::px(TEXT_TOP_PORTRAIT),
+            right: Dimension::px(2),
+            bottom: Dimension::px(4),
+            left: Dimension::px(2),
+        }
+    } else {
+        Padding {
+            top: Dimension::px(TEXT_TOP_COMPACT),
+            right: Dimension::px(2),
+            bottom: Dimension::px(2),
+            left: Dimension::px(2),
+        }
     }
 }
 
@@ -218,30 +263,36 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center,
                 padding: @width { pad(width, 12, 24) },
-                row_gap: @width { gap(width, 4, 12) },
+                row_gap: @width {
+                    if !is_compact(width) || is_portrait() {
+                        Dimension::px(12)
+                    } else {
+                        Dimension::px(4)
+                    }
+                },
                 column_gap: @width { gap(width, 4, 12) },
                 container: true
             ) {
                 Text (
                     style: TITLE,
-                    visible: @width { !is_compact(width) },
+                    visible: @width { !is_compact(width) || is_portrait() },
                     font_size: @width { title_size(width) },
                     height: @width { Dimension::px(line_box(title_size(width))) },
                     text: ${ i18n::CHOOSE_CHARACTER }
                 )
-                // The compact cards clip a long name, and the detail panel is
+                // The compact landscape cards clip a long name, and the detail panel is
                 // hidden at that size, so the heading carries the full name of
                 // the hero under the cursor there.
                 Text (
                     style: TITLE,
-                    visible: @width { is_compact(width) },
+                    visible: @width { is_compact(width) && !is_portrait() },
                     font_size: @width { title_size(width) },
                     height: @width { Dimension::px(line_box(title_size(width))) },
                     text: ${ i18n::phrase(game.selected_character().def().name) }
                 )
                 Text (
                     style: CAPTION,
-                    visible: @width { !is_compact(width) },
+                    visible: @width { !is_compact(width) || is_portrait() },
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ i18n::PICK_HERO }
                 )
@@ -253,7 +304,7 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     padding: @width { Padding::hv_px(pick(width, HALO_INSET, 0), 0) },
                     align: AlignItems::Stretch,
                     justify: JustifyContent::Center,
-                    height: @width { grid_height(ROWS, pick(width, CARD_H_COMPACT, CARD_H_WIDE)) },
+                    height: @width { grid_height(ROWS, char_card_h(width)) },
                     translate_x: ${ parallax(&game, PARALLAX_GRID).0 },
                     translate_y: ${ parallax(&game, PARALLAX_GRID).1 },
                     container: true
@@ -263,6 +314,7 @@ pub fn char_select(game: model!(Game)) -> Entity {
                     }
                 }
                 character_detail (game.clone())
+                character_detail_portrait (game.clone())
                 danger_switch (game.clone())
                 actions (game.clone())
             }
@@ -277,7 +329,7 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
     ui! {
         View (
             width: @width { card_width(inner_width(width), PER_ROW) },
-            height: @width { pick(width, CARD_H_COMPACT, CARD_H_WIDE) },
+            height: @width { Dimension::px(char_card_h(width)) },
             translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot)) },
             scale_x: ${ deal_scale(&game, slot) },
             scale_y: ${ deal_scale(&game, slot) }
@@ -322,15 +374,13 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
             ] {
                 locked_card_body (game.clone(), character)
             }
-            // The skins above paint over earlier children, so the model slots
-            // come last and sit on top of whichever variant is showing.
-            card_model_wide (
-                game.clone(), slot, Some(hero_slot), SLOT_WIDE, SLOT_LEFT_WIDE,
-                (CARD_H_WIDE - SLOT_WIDE) / 2
-            )
-            card_model_compact (
-                game.clone(), slot, Some(hero_slot), SLOT_COMPACT, SLOT_LEFT_COMPACT,
-                SLOT_TOP_COMPACT
+            // The skins above paint over earlier children, so the model slot
+            // comes last and sits on top of whichever variant is showing.
+            card_model_fitted (
+                game.clone(),
+                slot,
+                Some(hero_slot),
+                ${ char_model_frame() }
             )
         }
     }
@@ -629,6 +679,140 @@ fn character_detail(game: model!(Game)) -> Entity {
     }
 }
 
+/// Portrait mobile character detail panel: lets tall-phone players inspect hero
+/// traits, descriptions, starting weapons, stat modifiers, and toggle 里世界!
+#[compose]
+fn character_detail_portrait(game: model!(Game)) -> Entity {
+    ui! {
+        Column (
+            visible: ${ is_portrait() },
+            width: Dimension::FULL,
+            padding: Padding::px(12),
+            align: AlignItems::Stretch,
+            row_gap: 8,
+            column_gap: 8
+        ) [
+            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+            Glint { game: game.clone(), period_ms: 2600 },
+        ] {
+            View (
+                visible: ${ game.selected_tainted() },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Hero, accent: ColorToken::Tertiary },
+                Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 2200 },
+                IgnoreHitTest,
+            ]
+            Row (
+                width: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::SpaceBetween,
+                gap: 8
+            ) {
+                Row (gap: 8, align: AlignItems::Center, grow: 1) {
+                    big_swatch (${ game.selected_character().def().look.palette() })
+                    Column (align: AlignItems::FlexStart, row_gap: 2, column_gap: 2) {
+                        Text (
+                            style: LABEL,
+                            font_size: theme::TEXT_HEADLINE,
+                            height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                            text_color: ${
+                                if game.selected_tainted() {
+                                    ColorToken::Tertiary
+                                } else {
+                                    ColorToken::OnSurface
+                                }
+                            },
+                            text: ${
+                                if game.selected_tainted() {
+                                    tainted_phrase(game.selected_character()).0
+                                } else {
+                                    i18n::phrase(game.selected_character().def().name)
+                                }
+                            }
+                        )
+                        Text (
+                            style: CAPTION_START,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text: ${ i18n::phrase(game.selected_character().def().trait_id.name()) }
+                        )
+                    }
+                }
+                View (
+                    height: Dimension::px(30),
+                    padding: (Dimension::px(10), Dimension::px(0)),
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                    InteractionFeedback,
+                ] on Tap { game.toggle_tainted(); } {
+                    View (
+                        visible: ${ game.selected_tainted() },
+                        position: Position::Absolute,
+                        top: 0,
+                        left: 0,
+                        width: Dimension::FULL,
+                        height: Dimension::FULL
+                    ) [
+                        Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+                        IgnoreHitTest,
+                    ]
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            if game.selected_tainted() {
+                                ColorToken::Tertiary
+                            } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                ColorToken::OnSurface
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${
+                            if game.selected_tainted() {
+                                i18n::TAINTED_HUD_PILL
+                            } else if game.read(|g| g.tainted_unlocked(g.selected_character)) {
+                                i18n::TAINTED_NORMAL
+                            } else {
+                                i18n::TAINTED_HUD_PILL
+                            }
+                        }
+                    ) [IgnoreHitTest]
+                }
+            }
+            Text (
+                style: NOTE,
+                width: Dimension::FULL,
+                height: Dimension::px(2 * line_box(theme::TEXT_CAPTION)),
+                text: ${
+                    if game.selected_tainted() {
+                        tainted_phrase(game.selected_character()).1
+                    } else {
+                        i18n::phrase(game.selected_character().def().desc)
+                    }
+                }
+            )
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, wrap: FlexWrap::Wrap) {
+                walk ${ 0..4usize } with slot by slot {
+                    weapon_chip (game.clone(), slot)
+                }
+            }
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, justify: JustifyContent::FlexStart) {
+                walk ${ 0..4usize } with slot by slot {
+                    stat_chip (game.clone(), slot)
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn tainted_phrase(character: CharacterId) -> (Phrase, Phrase) {
     match crate::sim::tainted_kind(character) {
         crate::sim::TaintedKind::ZeroMarginIntern => {
@@ -771,7 +955,18 @@ fn danger_switch(game: model!(Game)) -> Entity {
 #[compose]
 fn danger_segment(game: model!(Game), level: u8) -> Entity {
     ui! {
-        View (width: Dimension::px(SEGMENT_W), height: @width { pick(width, 20, 28) }) {
+        View (
+            width: Dimension::px(SEGMENT_W),
+            height: @width {
+                if !is_compact(width) {
+                    Dimension::px(28)
+                } else if is_portrait() {
+                    Dimension::px(34)
+                } else {
+                    Dimension::px(20)
+                }
+            }
+        ) {
             View (
                 visible: ${ game.danger() == level },
                 width: Dimension::FULL,
@@ -822,8 +1017,24 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
     ui! {
         Row (gap: theme::GAP_MD, align: AlignItems::Center, justify: JustifyContent::Center) {
             View (
-                width: @width { pick(width, ACTION_W_COMPACT, ACTION_W_WIDE) },
-                height: @width { pick(width, ACTION_H_COMPACT, ACTION_H_WIDE) }
+                width: @width {
+                    if !is_compact(width) {
+                        Dimension::px(ACTION_W_WIDE)
+                    } else if is_portrait() {
+                        Dimension::px(ACTION_W_PORTRAIT)
+                    } else {
+                        Dimension::px(ACTION_W_COMPACT)
+                    }
+                },
+                height: @width {
+                    if !is_compact(width) {
+                        Dimension::px(ACTION_H_WIDE)
+                    } else if is_portrait() {
+                        Dimension::px(ACTION_H_PORTRAIT)
+                    } else {
+                        Dimension::px(ACTION_H_COMPACT)
+                    }
+                }
             ) [
                 Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
                 InteractionFeedback,
@@ -833,7 +1044,13 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                     Text (
                         grow: 1,
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        font_size: @width {
+                            if !is_compact(width) || is_portrait() {
+                                FontSize::pixels(theme::TEXT_BODY)
+                            } else {
+                                FontSize::pixels(theme::TEXT_CAPTION)
+                            }
+                        },
                         height: Dimension::px(line_box(theme::TEXT_BODY)),
                         text: ${ i18n::BACK }
                     )
@@ -848,8 +1065,24 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                 }
             }
             View (
-                width: @width { pick(width, ACTION_W_COMPACT, ACTION_W_WIDE) },
-                height: @width { pick(width, ACTION_H_COMPACT, ACTION_H_WIDE) }
+                width: @width {
+                    if !is_compact(width) {
+                        Dimension::px(ACTION_W_WIDE)
+                    } else if is_portrait() {
+                        Dimension::px(ACTION_W_PORTRAIT)
+                    } else {
+                        Dimension::px(ACTION_W_COMPACT)
+                    }
+                },
+                height: @width {
+                    if !is_compact(width) {
+                        Dimension::px(ACTION_H_WIDE)
+                    } else if is_portrait() {
+                        Dimension::px(ACTION_H_PORTRAIT)
+                    } else {
+                        Dimension::px(ACTION_H_COMPACT)
+                    }
+                }
             ) [
                 Surface { skin: Skin::Primary, accent: ColorToken::Primary },
                 InteractionFeedback,
@@ -859,7 +1092,13 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                     Text (
                         grow: 1,
                         style: LABEL,
-                        font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                        font_size: @width {
+                            if !is_compact(width) || is_portrait() {
+                                FontSize::pixels(theme::TEXT_BODY)
+                            } else {
+                                FontSize::pixels(theme::TEXT_CAPTION)
+                            }
+                        },
                         height: Dimension::px(line_box(theme::TEXT_BODY)),
                         text_color: ColorToken::OnPrimary,
                         text: ${ i18n::CONFIRM }

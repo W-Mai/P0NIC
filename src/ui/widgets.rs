@@ -80,6 +80,12 @@ pub fn is_compact(width: Fixed) -> bool {
     width < Fixed::from_int(COMPACT_WIDTH) || viewport_is_short()
 }
 
+/// `true` while the live viewport is a tall portrait mobile layout
+/// (`w < 560 && h >= 480 && h > w`).
+pub fn is_portrait() -> bool {
+    super::safe_area::current().portrait()
+}
+
 /// `compact` on the headless size, `wide` on a desktop viewport.
 pub fn pick<T: Copy>(width: Fixed, compact: T, wide: T) -> T {
     if is_compact(width) { compact } else { wide }
