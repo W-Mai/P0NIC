@@ -2,6 +2,7 @@
 //! sequenced tones bypass it. The cinematic master still controls all buses.
 use mirui::audio::{AudioCommand, AudioCue, CueId};
 
+mod kit;
 mod voice;
 
 #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
@@ -36,7 +37,7 @@ fn voice_rate(cue: CueId) -> Option<f32> {
         .copied()
 }
 
-fn voice_gain(cue: CueId, gain: u8) -> f32 {
+fn effect_gain(cue: CueId, gain: u8) -> f32 {
     let steps = super::sfx::VOLUME_STEPS;
     f32::from(steps.saturating_sub(cue.get() / 256)) / f32::from(steps) * f32::from(gain) / 255.
 }
@@ -56,165 +57,7 @@ fn bus(cue: &AudioCue) -> Bus {
 }
 
 #[cfg(any(test, all(feature = "sdl-audio", not(target_arch = "wasm32"))))]
-mod pcm {
-    use super::*;
-    use mirui::audio::{AudioBank, AudioMixer, MixerError};
-
-    struct Playback {
-        cue: CueId,
-        pos: f32,
-        step: f32,
-        gain: f32,
-    }
-
-    pub(super) struct Mix {
-        voice: Vec<f32>,
-        playing: Option<Playback>,
-        rate: u32,
-        master: u8,
-        muted: bool,
-        bank: &'static AudioBank,
-        music: AudioMixer<8>,
-        effects: AudioMixer<5>,
-        hurt: AudioMixer<2>,
-        gain: f32,
-        attack: f32,
-        release: f32,
-        hold: u32,
-        hold_samples: u32,
-    }
-
-    impl Mix {
-        pub(super) fn new(bank: &'static AudioBank, rate: u32) -> Self {
-            let coefficient = |time: f64| (1.0 - (-1.0 / (f64::from(rate) * time)).exp()) as f32;
-            Self {
-                bank,
-                voice: voice::synthesize(),
-                playing: None,
-                rate,
-                master: 220,
-                muted: false,
-                music: AudioMixer::new(bank, rate).expect("positive sample rate"),
-                effects: AudioMixer::new(bank, rate).expect("positive sample rate"),
-                hurt: AudioMixer::new(bank, rate).expect("positive sample rate"),
-                gain: 1.0,
-                attack: coefficient(ATTACK),
-                release: coefficient(RELEASE),
-                hold: 0,
-                hold_samples: (rate / 100).max(1),
-            }
-        }
-
-        pub(super) fn apply(&mut self, command: AudioCommand) -> Result<(), MixerError> {
-            match command {
-                AudioCommand::Play { cue, gain } => {
-                    let sound = self.bank.cue(cue).ok_or(MixerError::UnknownCue(cue))?;
-                    if gain == 0 || !sound.score.notes.iter().any(|n| n.velocity != 0) {
-                        return Ok(());
-                    }
-                    match bus(sound) {
-                        Bus::Music => self.music.apply(command),
-                        Bus::Effects => self.effects.apply(command),
-                        Bus::Hurt => {
-                            if let Some(pitch) = voice_rate(cue) {
-                                self.playing = Some(Playback {
-                                    cue,
-                                    pos: 0.,
-                                    step: pitch * voice::RATE as f32 / self.rate as f32,
-                                    gain: voice_gain(cue, gain) * 18_000.,
-                                });
-                                self.hurt.apply(AudioCommand::Play {
-                                    cue,
-                                    gain: gain / 4,
-                                })
-                            } else {
-                                self.hurt.apply(command)
-                            }
-                        }
-                    }
-                }
-                AudioCommand::Tone(_) => self.music.apply(command),
-                _ => {
-                    match command {
-                        AudioCommand::Stop { cue }
-                            if self.playing.as_ref().is_some_and(|v| v.cue == cue) =>
-                        {
-                            self.playing = None
-                        }
-                        AudioCommand::StopAll => self.playing = None,
-                        AudioCommand::SetMasterGain(gain) => self.master = gain,
-                        AudioCommand::SetMuted(muted) => self.muted = muted,
-                        _ => {}
-                    }
-                    if matches!(
-                        command,
-                        AudioCommand::StopAll | AudioCommand::SetMuted(true)
-                    ) {
-                        self.gain = 1.0;
-                        self.hold = 0;
-                    }
-                    self.music.apply(command)?;
-                    self.effects.apply(command)?;
-                    self.hurt.apply(command)
-                }
-            }
-        }
-
-        // Downstream of the synth, so existing tails and new voices are
-        // attenuated together. Fixed scratch space for any device block size.
-        pub(super) fn render(&mut self, output: &mut [i16], channels: usize) {
-            const BLOCK: usize = 256;
-            let mut music = [0; BLOCK];
-            let mut effects = [0; BLOCK];
-            let mut hurt = [0; BLOCK];
-            for chunk in output.chunks_mut(BLOCK * channels) {
-                let n = chunk.len().div_ceil(channels);
-                self.music.render_mono(&mut music[..n]);
-                self.effects.render_mono(&mut effects[..n]);
-                self.hurt.render_mono(&mut hurt[..n]);
-                if let Some(v) = &mut self.playing {
-                    let gain = if self.muted {
-                        0.
-                    } else {
-                        v.gain * f32::from(self.master) / 255.
-                    };
-                    for sample in &mut hurt[..n] {
-                        let j = v.pos as usize;
-                        if j + 1 >= self.voice.len() {
-                            self.playing = None;
-                            break;
-                        }
-                        let value =
-                            self.voice[j] + (self.voice[j + 1] - self.voice[j]) * v.pos.fract();
-                        *sample = sample.saturating_add((value * gain) as i16);
-                        v.pos += v.step;
-                    }
-                }
-                for (i, frame) in chunk.chunks_mut(channels).enumerate() {
-                    // Bridge zero crossings and the tiny gaps between notes.
-                    if hurt[i] != 0 {
-                        self.hold = self.hold_samples;
-                    }
-                    if self.hold > 0 {
-                        self.hold -= 1;
-                        self.gain += (FLOOR - self.gain) * self.attack;
-                    } else if self.gain < 1.0 {
-                        self.gain += (1.0 - self.gain) * self.release;
-                        if self.gain > 0.9999 {
-                            self.gain = 1.0;
-                        }
-                    }
-                    let bed = (f32::from(effects[i]) * self.gain).round() as i32;
-                    let sum = i32::from(music[i]) + i32::from(hurt[i]) + bed;
-                    // Soft knee for coincident peaks across the three buses.
-                    let excess = (sum.abs() - 24_000).max(0);
-                    let limited = sum - sum.signum() * (excess * 3 / 4);
-                    frame.fill(limited.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16);
-                }
-            }
-        }
-    }
-}
+mod pcm;
 
 #[cfg(test)]
 mod tests {

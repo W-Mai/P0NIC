@@ -1,6 +1,6 @@
 //! A single Web Audio graph. Native AudioParam automation affects notes
 //! already in flight and keeps running between animation frames.
-use super::{ATTACK, AudioCommand, Bus, FLOOR, RELEASE, bus, voice, voice_gain, voice_rate};
+use super::{ATTACK, AudioCommand, Bus, FLOOR, RELEASE, bus, effect_gain, kit};
 use mirui::audio::{AudioBank, AudioOutputState, AudioSink, CueId, NoteEvent, Score, Waveform};
 use wasm_bindgen::JsValue;
 use web_sys::{
@@ -23,7 +23,6 @@ struct Repeat {
     cue: CueId,
     score: &'static Score,
     gain: u8,
-    bus: Bus,
     start: f64,
     next: usize,
 }
@@ -31,7 +30,9 @@ struct Repeat {
 struct Graph {
     ctx: AudioContext,
     master: GainNode,
-    grunt: AudioBuffer,
+    noise: AudioBuffer,
+    clips: [Vec<AudioBuffer>; 256],
+    rotation: kit::Rotation,
     effects: GainNode,
     notes: Vec<Note>,
     loops: Vec<Repeat>,
@@ -40,23 +41,25 @@ struct Graph {
 impl Graph {
     fn new() -> Result<Self> {
         let ctx = AudioContext::new()?;
-        let samples = voice::synthesize();
-        let grunt = ctx.create_buffer(1, samples.len() as u32, voice::RATE as f32)?;
-        grunt.copy_to_channel(&samples, 0)?;
+        let samples = kit::noise();
+        let noise = ctx.create_buffer(1, samples.len() as u32, kit::RATE as f32)?;
+        noise.copy_to_channel(&samples, 0)?;
         let master = ctx.create_gain()?;
         let effects = ctx.create_gain()?;
         effects.connect_with_audio_node(&master)?;
         let limiter = ctx.create_dynamics_compressor()?;
-        limiter.threshold().set_value(-14.);
-        limiter.knee().set_value(16.);
+        limiter.threshold().set_value(-6.);
+        limiter.knee().set_value(6.);
         limiter.ratio().set_value(6.);
-        limiter.attack().set_value(0.004);
-        limiter.release().set_value(0.18);
+        limiter.attack().set_value(0.002);
+        limiter.release().set_value(0.1);
         master.connect_with_audio_node(&limiter)?;
         limiter.connect_with_audio_node(&ctx.destination())?;
         Ok(Self {
             ctx,
-            grunt,
+            noise,
+            clips: std::array::from_fn(|_| Vec::new()),
+            rotation: kit::Rotation::new(),
             master,
             effects,
             notes: Vec::with_capacity(MAX_NOTES),
@@ -67,49 +70,61 @@ impl Graph {
     fn note(
         &mut self,
         cue: Option<CueId>,
-        bus: Bus,
         gain: u8,
         note: NoteEvent,
         start: f64,
         end: f64,
     ) -> Result {
-        let limit = if bus == Bus::Hurt {
-            MAX_NOTES
-        } else {
-            MAX_NOTES - HURT_RESERVE
-        };
-        if self.notes.len() >= limit || note.velocity == 0 || gain == 0 || end <= start {
+        if self.notes.len() >= MAX_NOTES - HURT_RESERVE
+            || note.velocity == 0
+            || gain == 0
+            || end <= start
+        {
             return Ok(());
         }
-        let source = self.ctx.create_oscillator()?;
-        source.set_type(match note.waveform {
-            Waveform::Sine => OscillatorType::Sine,
-            Waveform::Triangle => OscillatorType::Triangle,
-            Waveform::Square => OscillatorType::Square,
-            Waveform::Noise => OscillatorType::Sawtooth,
-        });
-        source
-            .frequency()
-            .set_value(440. * 2_f32.powf((f32::from(note.pitch) - 69.) / 12.));
-        let voice = self.ctx.create_gain()?;
-        let peak = 0.24 * f32::from(gain) * f32::from(note.velocity) / (255. * 255.);
-        let level = voice.gain();
-        level.set_value_at_time(0.0001, start)?;
-        level.exponential_ramp_to_value_at_time(peak.max(0.0001), (start + 0.008).min(end))?;
-        level.exponential_ramp_to_value_at_time(0.0001, end)?;
-        source.connect_with_audio_node(&voice)?;
-        voice.connect_with_audio_node(if bus == Bus::Effects {
-            &self.effects
+        // The remaining scheduled notes are music. A sawtooth gives every
+        // hi-hat a pitch; let the envelope gate real noise instead.
+        let source: AudioScheduledSourceNode = if note.waveform == Waveform::Noise {
+            let source = self.ctx.create_buffer_source()?;
+            source.set_buffer(Some(&self.noise));
+            source.set_loop(true);
+            source.into()
         } else {
-            &self.master
-        })?;
+            let source = self.ctx.create_oscillator()?;
+            source.set_type(match note.waveform {
+                Waveform::Triangle => OscillatorType::Triangle,
+                Waveform::Square => OscillatorType::Square,
+                _ => OscillatorType::Sine,
+            });
+            source
+                .frequency()
+                .set_value(440. * 2_f32.powf((f32::from(note.pitch) - 69.) / 12.));
+            source.into()
+        };
+        let voice = self.ctx.create_gain()?;
+        let peak = f32::from(gain) * f32::from(note.velocity) / (255. * 255.);
+        let level = voice.gain();
+        let half = (end - start) * 0.5;
+        level.set_value_at_time(0., start)?;
+        // Match mirui's sustained stems and separately articulated director
+        // tones. Exponentially fading every stem drowned them under the hits.
+        if cue.is_some() {
+            level.linear_ramp_to_value_at_time(peak, start + 0.005_f64.min(half))?;
+            level.set_value_at_time(peak, end - 0.025_f64.min(half))?;
+        } else {
+            level.linear_ramp_to_value_at_time(peak * 0.2, start + 0.008_f64.min(half))?;
+            level.linear_ramp_to_value_at_time(peak * 0.05, start + half)?;
+        }
+        level.linear_ramp_to_value_at_time(0., end)?;
+        source.connect_with_audio_node(&voice)?;
+        voice.connect_with_audio_node(&self.master)?;
         source.start_with_when(start)?;
         source.stop_with_when(end + 0.01)?;
         self.notes.push(Note {
-            source: source.into(),
+            source,
             cue,
             end,
-            bus,
+            bus: Bus::Music,
         });
         Ok(())
     }
@@ -136,58 +151,72 @@ impl Graph {
         let cue = sound.id;
         let score = &sound.score;
         let bus = bus(sound);
-        let start = self.ctx.current_time() + 0.015;
-        if score.looping {
+        if bus == Bus::Music {
             if !self.loops.iter().any(|v| v.cue == cue) {
                 self.loops.push(Repeat {
                     cue,
                     score,
                     gain,
-                    bus,
-                    start,
+                    start: self.ctx.current_time() + 0.015,
                     next: 0,
                 });
                 self.schedule()?;
             }
             return Ok(());
         }
-        let tick = 1. / f64::from(score.ticks_per_second);
-        let before = self.notes.len();
-        let gain = if let Some(pitch) = voice_rate(cue) {
-            let level = voice_gain(cue, gain);
-            if level == 0. || before >= MAX_NOTES {
-                return Ok(());
-            }
-            let source = self.ctx.create_buffer_source()?;
-            source.set_buffer(Some(&self.grunt));
-            source.playback_rate().set_value(pitch);
-            let volume = self.ctx.create_gain()?;
-            volume.gain().set_value(level * 0.40);
-            source.connect_with_audio_node(&volume)?;
-            volume.connect_with_audio_node(&self.master)?;
-            source.start_with_when(start)?;
-            self.notes.push(Note {
-                source: source.into(),
-                cue: Some(cue),
-                end: start + self.grunt.duration() / f64::from(pitch),
-                bus,
-            });
-            gain / 4
+        let gain = effect_gain(cue, gain);
+        let limit = if bus == Bus::Hurt {
+            MAX_NOTES
         } else {
-            gain
+            MAX_NOTES - HURT_RESERVE
         };
-        for &note in score.notes {
-            let at = start + f64::from(note.start_ticks) * tick;
-            self.note(
-                Some(cue),
-                bus,
-                gain,
-                note,
-                at,
-                at + f64::from(note.duration_ticks) * tick,
-            )?;
+        if gain <= 0. || self.notes.len() >= limit {
+            return Ok(());
         }
-        if bus == Bus::Hurt && self.notes.len() > before {
+
+        if score.looping
+            && self.notes.iter().any(|n| {
+                n.cue.is_some_and(crate::audio::is_achievement_cue)
+                    && n.end > self.ctx.current_time()
+            })
+        {
+            return Ok(());
+        }
+
+        // Cache on first use. Don't make mobile audio unlock wait for all
+        // characters, boss sequences and victory music to be rendered.
+        let (id, take) = self.rotation.next(cue);
+        let bank = &mut self.clips[id];
+        while bank.len() <= take {
+            let base = crate::audio::sfx::find_cue(CueId::new(id as u16));
+            let clip = kit::render(&base, bank.len());
+            let buffer = self
+                .ctx
+                .create_buffer(2, clip.left.len() as u32, kit::RATE as f32)?;
+            buffer.copy_to_channel(&clip.left, 0)?;
+            buffer.copy_to_channel(&clip.right, 1)?;
+            bank.push(buffer);
+        }
+        let buffer = &bank[take];
+        let source = self.ctx.create_buffer_source()?;
+        source.set_buffer(Some(buffer));
+        let volume = self.ctx.create_gain()?;
+        volume.gain().set_value(gain);
+        source.connect_with_audio_node(&volume)?;
+        volume.connect_with_audio_node(if bus == Bus::Hurt {
+            &self.master
+        } else {
+            &self.effects
+        })?;
+        let start = self.ctx.current_time() + 0.006;
+        source.start_with_when(start)?;
+        self.notes.push(Note {
+            source: source.into(),
+            cue: Some(cue),
+            end: start + buffer.duration(),
+            bus,
+        });
+        if bus == Bus::Hurt {
             self.key(start)?;
         }
         Ok(())
@@ -217,11 +246,10 @@ impl Graph {
                     v.next = 0;
                     v.start += period;
                 }
-                let (cue, bus, gain) = (v.cue, v.bus, v.gain);
+                let (cue, gain) = (v.cue, v.gain);
                 if start >= now - 0.01 {
                     self.note(
                         Some(cue),
-                        bus,
                         gain,
                         note,
                         start,
@@ -245,6 +273,7 @@ impl Graph {
             false
         });
         if cue.is_none() {
+            self.rotation = kit::Rotation::new();
             let now = self.ctx.current_time();
             self.effects
                 .gain()
@@ -304,7 +333,6 @@ impl AudioSink for Output {
                 let at = graph.ctx.current_time() + 0.006 + f64::from(tone.delay_ms) / 1000.;
                 graph.note(
                     None,
-                    Bus::Music,
                     255,
                     NoteEvent::new(0, 1, tone.pitch, tone.gain, tone.waveform),
                     at,

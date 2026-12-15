@@ -1,8 +1,7 @@
-//! A short, voiced "ugh". Render once at device creation. Both backends
-//! pitch the same mono sample and mix it with a quieter hero-specific cue.
+//! A caught breath into a short, voiced "ugh". Keep the formant shift smaller
+//! than the pitch change so that even the light heroes retain a chest sound.
+use super::kit::RATE;
 use std::f32::consts::TAU;
-
-pub(super) const RATE: u32 = 24_000;
 
 #[derive(Default, Clone, Copy)]
 struct Formant {
@@ -11,7 +10,6 @@ struct Formant {
 }
 
 impl Formant {
-    // Two-pole vocal tract resonance driven by the glottal pulses and breath.
     fn filter(&mut self, input: f32, hz: f32, radius: f32) -> f32 {
         let w = TAU * hz / RATE as f32;
         let y =
@@ -22,29 +20,33 @@ impl Formant {
     }
 }
 
-pub(super) fn synthesize() -> Vec<f32> {
+pub(super) fn grunt(samples: &mut [f32], rate: f32, take: usize) {
     let mut tract = [Formant::default(); 3];
-    let mut seed = 71_u32;
+    let mut seed = 71_u32 + take as u32;
     let mut phase = 0.;
-    let mut samples = Vec::with_capacity((RATE * 195 / 1000) as usize);
-    for i in 0..RATE * 195 / 1000 {
-        let t = i as f32 / RATE as f32;
+    let open = take == 0;
+    let scale = rate.sqrt() * if open { 1. } else { 0.93 };
+    let len = samples.len() as f32;
+    for (i, value) in samples.iter_mut().enumerate() {
+        let t = i as f32 / len;
         let ramp = |start: f32, span: f32| ((t - start) / span).clamp(0., 1.);
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
         let air = seed as i32 as f32 / 2147483648.;
-        // A caught breath, sharp pitch rise, then a rough falling vowel.
-        let pitch = 178. + 100. * ramp(0., 0.029) - 157. * ramp(0.029, 0.114);
-        phase += pitch * (1. + 0.09 * air + 0.032 * (t * TAU * 42.).sin()) / RATE as f32;
-        let pulse = (phase.fract() / 0.62).min(1.);
-        let glottis = (TAU * pulse).sin() * pulse * (1. + 0.22 * (phase * TAU * 0.5).sin());
-        let close = ramp(0.049, 0.115);
-        let breath = 0.065 + 0.57 * (1. - ramp(0., 0.023)) + 0.32 * close;
-        let input = glottis * ramp(0.004, 0.012) * (1. - ramp(0.12, 0.04)) + air * breath;
-        let vowel = tract[0].filter(input, 850. - 315. * close, 0.987)
-            + 1.6 * tract[1].filter(input, 1450. - 230. * close, 0.981)
-            + 2.2 * tract[2].filter(input, 2650. - 140. * close, 0.965);
-        let envelope = ramp(0., 0.006) * (1. - ramp(0.085, 0.110));
-        samples.push((vowel * 1.7).tanh() * envelope);
+        let pitch = if open {
+            157. + 84. * ramp(0.03, 0.16) - 132. * ramp(0.19, 0.55)
+        } else {
+            191. + 28. * ramp(0.05, 0.10) - 120. * ramp(0.15, 0.62)
+        };
+        phase += rate * pitch * (1. + 0.08 * air + 0.04 * (t * TAU * 7.).sin()) / RATE as f32;
+        let pulse = (phase.fract() / 0.64).min(1.);
+        let glottis = (TAU * pulse).sin() * pulse * (1. + 0.24 * (phase * TAU * 0.5).sin());
+        let close = ramp(0.22, 0.56);
+        let breath = 0.045 + 0.43 * (1. - ramp(0., 0.1)) + 0.21 * close;
+        let input = glottis * ramp(0.04, 0.07) * (1. - ramp(0.61, 0.16)) + air * breath;
+        let vowel = tract[0].filter(input, scale * (770. - 295. * close), 0.985)
+            + 1.45 * tract[1].filter(input, scale * (1340. - 200. * close), 0.976)
+            + 1.55 * tract[2].filter(input, scale * (2590. - 180. * close), 0.966);
+        let envelope = ramp(0., 0.045) * (1. - ramp(0.43, 0.57));
+        *value += (vowel * 2.1 + glottis * 0.74).tanh() * envelope;
     }
-    samples
 }
