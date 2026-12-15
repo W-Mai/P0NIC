@@ -9,6 +9,16 @@ use super::{MAX_ENEMIES, Sim, SimEvent, dist};
 use crate::data::{ClockPattern, EnemyBehavior, EnemyId};
 
 pub(crate) const ELITE_SCALE: Fixed = Fixed::from_ratio(13, 10);
+/// Telegraph windup before a boss bull-rush charge launches.
+pub(crate) const BOSS_CHARGE_WINDUP: Fixed = Fixed::from_ratio(11, 20);
+/// Active high-velocity travel window for a boss bull-rush charge.
+pub(crate) const BOSS_CHARGE_DURATION: Fixed = Fixed::from_ratio(31, 50);
+/// Brief recovery pause after a boss bull-rush charge ends.
+pub(crate) const BOSS_CHARGE_RECOVER: Fixed = Fixed::from_ratio(21, 50);
+/// Spatial rift telegraph duration before a boss blink materializes.
+pub(crate) const BOSS_BLINK_WINDUP: Fixed = Fixed::from_ratio(11, 20);
+/// Brief arrival recovery after a boss blink materializes.
+pub(crate) const BOSS_BLINK_RECOVER: Fixed = Fixed::from_ratio(7, 25);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AiState {
@@ -23,6 +33,8 @@ pub enum AiState {
     Flee,
     Idle,
     Laugh,
+    /// Boss spatial-rift teleport windup; target world point lives in `(dash_x, dash_y)`.
+    Blink,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -383,6 +395,11 @@ impl Sim {
                     self.enemies[i].state = AiState::Chase;
                     self.enemies[i].state_time = Fixed::ZERO;
                 }
+            } else if is_boss && self.enemies[i].state == AiState::Blink {
+                // Telegraphed spatial blink shared across all agile/high-tier bosses
+                // (survives Undefined404 form shifts without leaving a dangling state).
+                self.advance_boss_phase(i);
+                contact = !self.boss_blink_tick(i);
             } else {
                 match def.behavior {
                     EnemyBehavior::Chaser
@@ -724,16 +741,31 @@ impl Sim {
                             self.boss_spell(i);
                         }
                         let sp = speed
-                            * (Fixed::ONE + Fixed::from_int(self.enemies[i].phase as i32) * 3 / 20);
-                        self.charger_ai(
-                            i,
-                            dirx,
-                            diry,
-                            sp,
-                            if route.is_some() { Fixed::MAX } else { d },
-                        );
-                        vx = self.enemies[i].vx;
-                        vy = self.enemies[i].vy;
+                            * (Fixed::ONE
+                                + Fixed::from_int(i32::from(self.enemies[i].phase))
+                                    * Fixed::from_ratio(12, 100));
+                        let sweeping = self.boss_sweeping(self.enemies[i].uid);
+                        let started_blink = !self.cinematic
+                            && !sweeping
+                            && self.enemies[i].boss_role == BossRole::Undefined404
+                            && self.enemies[i].state == AiState::Chase
+                            && self.enemies[i].attack_cd <= Fixed::ZERO
+                            && d >= Fixed::from_int(140)
+                            && self.rng.chance(Fixed::HALF)
+                            && self.try_start_boss_blink(i);
+                        if !started_blink {
+                            self.boss_charge_ai(
+                                i,
+                                dirx,
+                                diry,
+                                sp,
+                                if route.is_some() { Fixed::MAX } else { d },
+                                !sweeping,
+                                false,
+                            );
+                            vx = self.enemies[i].vx;
+                            vy = self.enemies[i].vy;
+                        }
                     }
                     EnemyBehavior::BossBrood => {
                         contact = true;
@@ -741,19 +773,40 @@ impl Sim {
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
-                        vx = dirx * speed;
-                        vy = diry * speed;
-                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                            let (bw, bh) = self.world_bounds();
-                            for _ in 0..3 {
-                                let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
-                                let sx = (ex + Fixed::cos_rad(ang) * Fixed::from_int(40))
-                                    .clamp(Fixed::from_int(10), bw - Fixed::from_int(10));
-                                let sy = (ey + Fixed::sin_rad(ang) * Fixed::from_int(40))
-                                    .clamp(Fixed::from_int(10), bh - Fixed::from_int(10));
-                                self.spawn_enemy(EnemyId::Swarm, sx, sy, false);
+                        let sp = speed
+                            * (Fixed::ONE
+                                + Fixed::from_int(i32::from(self.enemies[i].phase))
+                                    * Fixed::from_ratio(12, 100));
+                        if self.enemies[i].state == AiState::Recover {
+                            if self.enemies[i].state_time >= BOSS_BLINK_RECOVER {
+                                self.enemies[i].state = AiState::Chase;
+                                self.enemies[i].state_time = Fixed::ZERO;
                             }
-                            self.enemies[i].attack_cd = Fixed::from_int(3);
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                            vx = dirx * sp;
+                            vy = diry * sp;
+                            if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
+                                let wants_blink = (kind == EnemyId::ScopeCreep
+                                    || self.enemies[i].phase >= 1)
+                                    && d >= Fixed::from_int(120)
+                                    && self.rng.chance(Fixed::from_ratio(3, 5));
+                                if wants_blink && self.try_start_boss_blink(i) {
+                                    vx = Fixed::ZERO;
+                                    vy = Fixed::ZERO;
+                                } else {
+                                    let (bw, bh) = self.world_bounds();
+                                    for _ in 0..3 {
+                                        let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
+                                        let sx = (ex + Fixed::cos_rad(ang) * Fixed::from_int(40))
+                                            .clamp(Fixed::from_int(10), bw - Fixed::from_int(10));
+                                        let sy = (ey + Fixed::sin_rad(ang) * Fixed::from_int(40))
+                                            .clamp(Fixed::from_int(10), bh - Fixed::from_int(10));
+                                        self.spawn_enemy(EnemyId::Swarm, sx, sy, false);
+                                    }
+                                    self.enemies[i].attack_cd = Fixed::from_ratio(14, 5);
+                                }
+                            }
                         }
                     }
                     EnemyBehavior::BossGolem => {
@@ -762,22 +815,56 @@ impl Sim {
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
-                        vx = dirx * speed;
-                        vy = diry * speed;
-                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                            let dmg = self.enemy_damage(&self.enemies[i]);
-                            self.add_hazard(Hazard {
-                                x: ex,
-                                y: ey,
-                                radius: Fixed::from_int(130),
-                                delay: Fixed::from_ratio(4, 5),
-                                total: Fixed::from_ratio(4, 5),
-                                damage: dmg,
-                                kind: HazardKind::Slam,
-                                sky: None,
-                                palm: false,
-                            });
-                            self.enemies[i].attack_cd = Fixed::from_ratio(7, 2);
+                        let sp = speed
+                            * (Fixed::ONE
+                                + Fixed::from_int(i32::from(self.enemies[i].phase))
+                                    * Fixed::from_ratio(12, 100));
+                        let sweeping = self.boss_sweeping(self.enemies[i].uid);
+                        let in_charge = matches!(
+                            self.enemies[i].state,
+                            AiState::Windup | AiState::Dash | AiState::Recover
+                        );
+                        if in_charge {
+                            self.boss_charge_ai(
+                                i,
+                                dirx,
+                                diry,
+                                sp,
+                                if route.is_some() { Fixed::MAX } else { d },
+                                !sweeping,
+                                true,
+                            );
+                            vx = self.enemies[i].vx;
+                            vy = self.enemies[i].vy;
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                            vx = dirx * sp;
+                            vy = diry * sp;
+                            if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
+                                if !sweeping
+                                    && route.is_none()
+                                    && d >= Fixed::from_int(150)
+                                    && d < Fixed::from_int(520)
+                                {
+                                    self.boss_charge_ai(i, dirx, diry, sp, d, true, true);
+                                    vx = self.enemies[i].vx;
+                                    vy = self.enemies[i].vy;
+                                } else {
+                                    let dmg = self.enemy_damage(&self.enemies[i]);
+                                    self.add_hazard(Hazard {
+                                        x: ex,
+                                        y: ey,
+                                        radius: Fixed::from_int(130),
+                                        delay: Fixed::from_ratio(3, 4),
+                                        total: Fixed::from_ratio(3, 4),
+                                        damage: dmg,
+                                        kind: HazardKind::Slam,
+                                        sky: None,
+                                        palm: false,
+                                    });
+                                    self.enemies[i].attack_cd = Fixed::from_int(3);
+                                }
+                            }
                         }
                     }
                     EnemyBehavior::BossTyrant => {
@@ -786,36 +873,99 @@ impl Sim {
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                             self.boss_spell(i);
                         }
-                        vx = dirx * speed;
-                        vy = diry * speed;
-                        if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                            let aim = Fixed::atan2(py - ey, px - ex);
-                            let dmg = self.enemy_damage(&self.enemies[i]);
-                            for k in -1..=1 {
-                                let a = aim + Fixed::from_int(k) / 4;
-                                self.spawn_enemy_shot(
-                                    ex,
-                                    ey,
-                                    a,
-                                    Fixed::from_int(280),
-                                    dmg * Fixed::from_ratio(7, 10),
-                                    ProjStyle::BossOrb,
-                                );
+                        let sp = speed
+                            * (Fixed::ONE
+                                + Fixed::from_int(i32::from(self.enemies[i].phase))
+                                    * Fixed::from_ratio(12, 100));
+                        let in_charge =
+                            matches!(self.enemies[i].state, AiState::Windup | AiState::Dash);
+                        if in_charge {
+                            self.boss_charge_ai(
+                                i,
+                                dirx,
+                                diry,
+                                sp,
+                                if route.is_some() { Fixed::MAX } else { d },
+                                true,
+                                false,
+                            );
+                            vx = self.enemies[i].vx;
+                            vy = self.enemies[i].vy;
+                        } else if self.enemies[i].state == AiState::Recover {
+                            if self.enemies[i].state_time >= BOSS_BLINK_RECOVER {
+                                self.enemies[i].state = AiState::Chase;
+                                self.enemies[i].state_time = Fixed::ZERO;
                             }
-                            if self.rng.chance(Fixed::from_ratio(2, 5)) {
-                                self.add_hazard(Hazard {
-                                    x: ex,
-                                    y: ey,
-                                    radius: Fixed::from_int(150),
-                                    delay: Fixed::ONE,
-                                    total: Fixed::ONE,
-                                    damage: dmg,
-                                    kind: HazardKind::BossRing,
-                                    sky: None,
-                                    palm: false,
-                                });
+                        } else {
+                            self.enemies[i].state = AiState::Chase;
+                            vx = dirx * sp;
+                            vy = diry * sp;
+                            if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
+                                let role = self.enemies[i].boss_role;
+                                let phase = self.enemies[i].phase;
+                                let blink_specialist = kind == EnemyId::MergeHell
+                                    || role == BossRole::DebtCollector
+                                    || role == BossRole::NasdaqBehemoth
+                                    || phase >= 1;
+                                let mut acted = false;
+                                if blink_specialist && d >= Fixed::from_int(130) {
+                                    let blink_chance = if kind == EnemyId::MergeHell
+                                        || role == BossRole::DebtCollector
+                                    {
+                                        Fixed::from_ratio(13, 20)
+                                    } else {
+                                        Fixed::from_ratio(9, 20)
+                                    };
+                                    if self.rng.chance(blink_chance) && self.try_start_boss_blink(i)
+                                    {
+                                        vx = Fixed::ZERO;
+                                        vy = Fixed::ZERO;
+                                        acted = true;
+                                    }
+                                }
+                                if !acted
+                                    && kind == EnemyId::Tyrant
+                                    && role != BossRole::DebtCollector
+                                    && route.is_none()
+                                    && d >= Fixed::from_int(160)
+                                    && d < Fixed::from_int(520)
+                                    && self.rng.chance(Fixed::HALF)
+                                {
+                                    self.boss_charge_ai(i, dirx, diry, sp, d, true, false);
+                                    vx = self.enemies[i].vx;
+                                    vy = self.enemies[i].vy;
+                                    acted = true;
+                                }
+                                if !acted {
+                                    let aim = Fixed::atan2(py - ey, px - ex);
+                                    let dmg = self.enemy_damage(&self.enemies[i]);
+                                    for k in -1..=1 {
+                                        let a = aim + Fixed::from_int(k) / 4;
+                                        self.spawn_enemy_shot(
+                                            ex,
+                                            ey,
+                                            a,
+                                            Fixed::from_int(290),
+                                            dmg * Fixed::from_ratio(7, 10),
+                                            ProjStyle::BossOrb,
+                                        );
+                                    }
+                                    if self.rng.chance(Fixed::from_ratio(2, 5)) {
+                                        self.add_hazard(Hazard {
+                                            x: ex,
+                                            y: ey,
+                                            radius: Fixed::from_int(150),
+                                            delay: Fixed::ONE,
+                                            total: Fixed::ONE,
+                                            damage: dmg,
+                                            kind: HazardKind::BossRing,
+                                            sky: None,
+                                            palm: false,
+                                        });
+                                    }
+                                    self.enemies[i].attack_cd = Fixed::from_ratio(19, 10);
+                                }
                             }
-                            self.enemies[i].attack_cd = Fixed::from_int(2);
                         }
                     }
                 }
@@ -829,8 +979,33 @@ impl Sim {
             let nx = (old_ex + vx * dt).clamp(er, bw - er);
             let ny = (old_ey + vy * dt).clamp(er, bh - er);
             self.move_enemy_to(i, nx, ny);
+            // If a rushing boss slams flat into a solid wall/pillar, transition
+            // cleanly into Recover instead of grinding against geometry.
+            if is_boss
+                && self.enemies[i].state == AiState::Dash
+                && self.enemies[i].state_time > Fixed::from_ratio(1, 10)
+            {
+                let intended = dist(Fixed::ZERO, Fixed::ZERO, vx * dt, vy * dt);
+                let moved = dist(old_ex, old_ey, self.enemies[i].x, self.enemies[i].y);
+                if intended > Fixed::from_int(2) && moved * 4 < intended {
+                    self.enemies[i].state = AiState::Recover;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.enemies[i].attack_cd = Fixed::from_int(2);
+                }
+            }
             if !clock {
-                self.enemies[i].facing = Fixed::atan2(diry, dirx);
+                self.enemies[i].facing = if is_boss
+                    && matches!(self.enemies[i].state, AiState::Windup | AiState::Dash)
+                {
+                    Fixed::atan2(self.enemies[i].dash_y, self.enemies[i].dash_x)
+                } else if is_boss && self.enemies[i].state == AiState::Blink {
+                    Fixed::atan2(
+                        self.enemies[i].dash_y - self.enemies[i].y,
+                        self.enemies[i].dash_x - self.enemies[i].x,
+                    )
+                } else {
+                    Fixed::atan2(diry, dirx)
+                };
             }
             if contact && d < er + self.player.radius && self.tower.shot_path_clear(ex, ey, px, py)
             {
@@ -890,7 +1065,244 @@ impl Sim {
         self.tower.ray_limit(e.x, e.y, dx, dy, reach)
     }
 
-    /// Shared windup/dash/recover cycle for chargers and the Butcher boss.
+    /// True while this boss is actively sweeping its rotating arena laser.
+    fn boss_sweeping(&self, uid: u32) -> bool {
+        self.boss_arena.laser.active && self.boss_arena.laser_uid == Some(uid)
+    }
+
+    /// Bull-rush dash speed for a boss scaled from its effective chase speed.
+    fn boss_charge_speed(speed: Fixed) -> Fixed {
+        (speed * Fixed::from_ratio(46, 10)).clamp(Fixed::from_int(420), Fixed::from_int(560))
+    }
+
+    /// Exact visible and physical length of a charging boss's ram corridor,
+    /// trimmed by outer bounds and solid Tower walls.
+    pub(crate) fn boss_charge_reach(&self, e: &Enemy) -> Fixed {
+        let phase_mult =
+            Fixed::ONE + Fixed::from_int(i32::from(e.phase)) * Fixed::from_ratio(12, 100);
+        let speed = e.kind.def().speed * phase_mult;
+        let mut reach = Self::boss_charge_speed(speed) * BOSS_CHARGE_DURATION;
+        let (w, h) = self.world_bounds();
+        for (pos, dir, bound) in [(e.x, e.dash_x, w), (e.y, e.dash_y, h)] {
+            if dir > Fixed::from_ratio(1, 256) {
+                reach = reach.min(((bound - e.radius) - pos).max(Fixed::ZERO) / dir);
+            } else if dir < -Fixed::from_ratio(1, 256) {
+                reach = reach.min((pos - e.radius).max(Fixed::ZERO) / (-dir));
+            }
+        }
+        self.tower.ray_limit(e.x, e.y, e.dash_x, e.dash_y, reach)
+    }
+
+    /// Long-range telegraphed bull-rush charge for heavy & predator bosses.
+    #[allow(clippy::too_many_arguments)]
+    fn boss_charge_ai(
+        &mut self,
+        i: usize,
+        dirx: Fixed,
+        diry: Fixed,
+        speed: Fixed,
+        d: Fixed,
+        can_start: bool,
+        post_slam: bool,
+    ) {
+        match self.enemies[i].state {
+            AiState::Windup => {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                if self.enemies[i].state_time >= BOSS_CHARGE_WINDUP {
+                    let (bx, by, dx, dy) = (
+                        self.enemies[i].x,
+                        self.enemies[i].y,
+                        self.enemies[i].dash_x,
+                        self.enemies[i].dash_y,
+                    );
+                    self.enemies[i].state = AiState::Dash;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.emit(SimEvent::BossCharge {
+                        x: bx,
+                        y: by,
+                        dx,
+                        dy,
+                    });
+                }
+            }
+            AiState::Dash => {
+                let cs = Self::boss_charge_speed(speed);
+                self.enemies[i].vx = self.enemies[i].dash_x * cs;
+                self.enemies[i].vy = self.enemies[i].dash_y * cs;
+                if self.enemies[i].state_time >= BOSS_CHARGE_DURATION {
+                    let (bx, by, phase) =
+                        (self.enemies[i].x, self.enemies[i].y, self.enemies[i].phase);
+                    self.enemies[i].state = AiState::Recover;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.enemies[i].attack_cd = (Fixed::from_ratio(13, 5)
+                        - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(3, 10))
+                    .max(Fixed::from_int(2));
+                    if post_slam
+                        && dist(bx, by, self.player.x, self.player.y) < Fixed::from_int(220)
+                    {
+                        let dmg = self.enemy_damage(&self.enemies[i]);
+                        self.add_hazard(Hazard {
+                            x: bx,
+                            y: by,
+                            radius: Fixed::from_int(125),
+                            delay: Fixed::from_ratio(11, 20),
+                            total: Fixed::from_ratio(11, 20),
+                            damage: dmg,
+                            kind: HazardKind::Slam,
+                            sky: None,
+                            palm: false,
+                        });
+                    }
+                }
+            }
+            AiState::Recover => {
+                self.enemies[i].vx = Fixed::ZERO;
+                self.enemies[i].vy = Fixed::ZERO;
+                if self.enemies[i].state_time >= BOSS_CHARGE_RECOVER {
+                    self.enemies[i].state = AiState::Chase;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                }
+            }
+            _ => {
+                self.enemies[i].state = AiState::Chase;
+                self.enemies[i].vx = dirx * speed;
+                self.enemies[i].vy = diry * speed;
+                if !self.cinematic
+                    && can_start
+                    && d < Fixed::from_int(520)
+                    && self.enemies[i].attack_cd <= Fixed::ZERO
+                {
+                    self.enemies[i].state = AiState::Windup;
+                    self.enemies[i].state_time = Fixed::ZERO;
+                    self.enemies[i].dash_x = dirx;
+                    self.enemies[i].dash_y = diry;
+                    self.enemies[i].vx = Fixed::ZERO;
+                    self.enemies[i].vy = Fixed::ZERO;
+                }
+            }
+        }
+    }
+
+    /// Pick a fair, walkable flank/intercept destination inside the boss arena
+    /// with a guaranteed no-telefrag margin around the player.
+    fn find_blink_spot(&self, i: usize) -> Option<(Fixed, Fixed)> {
+        let e = &self.enemies[i];
+        let er = e.radius;
+        let mob = e.mobility();
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let pad = (er + Fixed::from_int(14))
+            .min(rw * Fixed::HALF - Fixed::from_int(8))
+            .min(rh * Fixed::HALF - Fixed::from_int(8))
+            .max(er);
+        let min_x = rx0 + pad;
+        let max_x = (rx0 + rw - pad).max(min_x);
+        let min_y = ry0 + pad;
+        let max_y = (ry0 + rh - pad).max(min_y);
+        let (px, py) = (self.player.x, self.player.y);
+        let base_angle = if self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO {
+            Fixed::atan2(self.player.vy, self.player.vx)
+        } else {
+            Fixed::atan2(e.y - py, e.x - px) + Fixed::PI
+        };
+        let safe_player = er + self.player.radius + Fixed::from_int(60);
+        let min_leap = Fixed::from_int(130);
+        let ring = Fixed::from_int(152);
+        let offsets = [0i32, 50, -50, 100, -100, 145, -145, 180];
+        for deg in offsets {
+            let a = base_angle + super::deg_to_rad(Fixed::from_int(deg));
+            let cx = (px + Fixed::cos_rad(a) * ring).clamp(min_x, max_x);
+            let cy = (py + Fixed::sin_rad(a) * ring).clamp(min_y, max_y);
+            if dist(cx, cy, px, py) < safe_player || dist(cx, cy, e.x, e.y) < min_leap {
+                continue;
+            }
+            if !self.tower.fits(cx, cy, er, mob) {
+                continue;
+            }
+            let blocked_by_pillar = self.boss_arena.nodes.iter().any(|n| {
+                n.active
+                    && matches!(
+                        n.kind,
+                        super::boss_ai::BossNodeKind::StonePillar
+                            | super::boss_ai::BossNodeKind::SupportPillar
+                    )
+                    && dist(cx, cy, n.x, n.y) < er + n.radius + Fixed::from_int(8)
+            });
+            if blocked_by_pillar {
+                continue;
+            }
+            return Some((cx, cy));
+        }
+        None
+    }
+
+    /// Begin a telegraphed spatial blink if a valid landing rift exists.
+    pub(crate) fn try_start_boss_blink(&mut self, i: usize) -> bool {
+        let Some((tx, ty)) = self.find_blink_spot(i) else {
+            return false;
+        };
+        self.enemies[i].state = AiState::Blink;
+        self.enemies[i].state_time = Fixed::ZERO;
+        self.enemies[i].dash_x = tx;
+        self.enemies[i].dash_y = ty;
+        self.enemies[i].vx = Fixed::ZERO;
+        self.enemies[i].vy = Fixed::ZERO;
+        true
+    }
+
+    /// Advance a blinking boss; returns true on the exact tick it materializes.
+    fn boss_blink_tick(&mut self, i: usize) -> bool {
+        self.enemies[i].vx = Fixed::ZERO;
+        self.enemies[i].vy = Fixed::ZERO;
+        if self.enemies[i].state_time < BOSS_BLINK_WINDUP {
+            return false;
+        }
+        let (old_x, old_y, tx, ty, er, mob, phase) = (
+            self.enemies[i].x,
+            self.enemies[i].y,
+            self.enemies[i].dash_x,
+            self.enemies[i].dash_y,
+            self.enemies[i].radius,
+            self.enemies[i].mobility(),
+            self.enemies[i].phase,
+        );
+        let (fx, fy) = if self.tower.fits(tx, ty, er, mob) {
+            (tx, ty)
+        } else {
+            self.floor_drop(tx, ty, er)
+        };
+        self.enemies[i].x = fx;
+        self.enemies[i].y = fy;
+        self.enemies[i].state = AiState::Recover;
+        self.enemies[i].state_time = Fixed::ZERO;
+        self.enemies[i].hit_flash = Fixed::from_ratio(9, 50);
+        self.enemies[i].facing = Fixed::atan2(self.player.y - fy, self.player.x - fx);
+        self.enemies[i].attack_cd = (Fixed::from_ratio(16, 5)
+            - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(2, 5))
+        .max(Fixed::from_ratio(11, 5));
+        self.emit(SimEvent::BossBlink {
+            x0: old_x,
+            y0: old_y,
+            x1: fx,
+            y1: fy,
+        });
+        let aim = Fixed::atan2(self.player.y - fy, self.player.x - fx);
+        let dmg = self.enemy_damage(&self.enemies[i]);
+        for k in -1..=1 {
+            let a = aim + Fixed::from_ratio(k * 26, 100);
+            self.spawn_enemy_shot(
+                fx,
+                fy,
+                a,
+                Fixed::from_int(290),
+                dmg * Fixed::from_ratio(3, 5),
+                ProjStyle::BossOrb,
+            );
+        }
+        true
+    }
+
+    /// Shared windup/dash/recover cycle for standard Charger mobs.
     fn charger_ai(&mut self, i: usize, dirx: Fixed, diry: Fixed, speed: Fixed, d: Fixed) {
         match self.enemies[i].state {
             AiState::Windup => {

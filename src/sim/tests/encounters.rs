@@ -598,3 +598,149 @@ fn bot_commits_to_reachable_approval_and_leaves_a_crowded_classic_corner() {
     assert!(step.x <= Fixed::ZERO && step.y >= Fixed::ZERO);
     assert!(step.x.abs() + step.y > Fixed::HALF);
 }
+
+#[test]
+fn boss_charge_covers_real_distance_emits_event_and_stops_at_walls() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.weapons.clear();
+    s.player.x = f(920);
+    s.player.y = f(500);
+    s.player.invuln = f(10);
+    s.spawn_enemy(EnemyId::Golem, f(600), f(500), false);
+    s.enemies[0].state = AiState::Chase;
+    s.enemies[0].attack_cd = Fixed::ZERO;
+    s.spell_cd[0] = f(10);
+
+    // Tick once: Golem locks onto player at 320u range and starts charge windup.
+    s.update_enemies(FIXED_DT);
+    assert_eq!(s.enemies[0].state, AiState::Windup);
+    assert!(s.enemies[0].dash_x > Fixed::from_ratio(9, 10));
+    let start_x = s.enemies[0].x;
+    assert!(s.boss_charge_reach(&s.enemies[0]) >= f(220));
+
+    // Step through windup and full dash duration.
+    let mut saw_charge = false;
+    for _ in 0..76 {
+        s.update_enemies(FIXED_DT);
+        if s.drain_events()
+            .any(|ev| matches!(ev, SimEvent::BossCharge { .. }))
+        {
+            saw_charge = true;
+        }
+    }
+    assert!(saw_charge, "BossCharge event must fire on windup -> dash");
+    let traveled = s.enemies[0].x - start_x;
+    assert!(
+        traveled >= f(220),
+        "boss bull-rush charge should cover real distance, got {traveled:?}"
+    );
+    assert_eq!(s.enemies[0].state, AiState::Recover);
+
+    // In a Tower boss room, slamming into a solid wall stops cleanly into Recover.
+    let mut t = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    t.tower.current_room = 6;
+    t.tower.active_combat_room = Some(6);
+    let (rx0, ry0, rw, rh) = t.boss_arena_rect();
+    let near_wall_x = rx0 + rw - f(72);
+    let mid_y = ry0 + rh * Fixed::HALF;
+    t.player.x = rx0 + f(120);
+    t.player.y = mid_y;
+    t.spawn_enemy(EnemyId::Butcher, near_wall_x, mid_y, false);
+    t.enemies[0].state = AiState::Dash;
+    t.enemies[0].state_time = Fixed::from_ratio(1, 5);
+    t.enemies[0].dash_x = Fixed::ONE;
+    t.enemies[0].dash_y = Fixed::ZERO;
+    for _ in 0..10 {
+        t.update_enemies(FIXED_DT);
+    }
+    assert_eq!(
+        t.enemies[0].state,
+        AiState::Recover,
+        "slamming into solid wall should end dash cleanly"
+    );
+    assert!(t.tower.fits(
+        t.enemies[0].x,
+        t.enemies[0].y,
+        t.enemies[0].radius,
+        t.enemies[0].mobility()
+    ));
+}
+
+#[test]
+fn boss_blink_telegraphs_safe_rift_warps_and_roundtrips_checkpoint() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    s.tower.current_room = 6;
+    s.tower.active_combat_room = Some(6);
+    let (cx, cy) = s.tower.rooms[6].center_world();
+    s.player.x = cx - f(120);
+    s.player.y = cy;
+    s.player.vx = f(240);
+    s.player.vy = Fixed::ZERO;
+    s.player.invuln = Fixed::ZERO;
+    s.spawn_enemy(EnemyId::MergeHell, cx + f(180), cy, false);
+    s.enemies[0].state = AiState::Chase;
+    s.enemies[0].attack_cd = Fixed::ZERO;
+    s.spell_cd[0] = f(10);
+
+    assert!(
+        s.try_start_boss_blink(0),
+        "MergeHell should find a valid blink rift"
+    );
+    assert_eq!(s.enemies[0].state, AiState::Blink);
+    let (dst_x, dst_y) = (s.enemies[0].dash_x, s.enemies[0].dash_y);
+    let er = s.enemies[0].radius;
+    assert!(
+        dist(dst_x, dst_y, s.player.x, s.player.y) >= er + s.player.radius + f(55),
+        "blink rift must preserve a fair no-telefrag margin around player"
+    );
+    assert!(
+        dist(dst_x, dst_y, s.enemies[0].x, s.enemies[0].y) >= f(125),
+        "blink must cover meaningful distance"
+    );
+    assert!(
+        s.tower.fits(dst_x, dst_y, er, s.enemies[0].mobility()),
+        "blink destination must stay on walkable room floor"
+    );
+
+    // Bot actively steers away when standing near a telegraphed blink landing rift.
+    s.player.x = dst_x - f(30);
+    s.player.y = dst_y;
+    assert!(
+        bot_move(&s).x < Fixed::ZERO,
+        "bot should steer away from telegraphed blink landing rift"
+    );
+    s.player.x = cx - f(120);
+    s.player.y = cy;
+
+    // Checkpoint roundtrip preserves AiState::Blink and target coordinates cleanly.
+    let mut bytes = Vec::new();
+    assert!(s.save_checkpoint(&mut bytes));
+    let mut loaded = Sim::load_checkpoint(&bytes).expect("blink checkpoint loads");
+    assert_eq!(loaded.enemies[0].state, AiState::Blink);
+    assert_eq!(
+        (loaded.enemies[0].dash_x, loaded.enemies[0].dash_y),
+        (dst_x, dst_y)
+    );
+
+    // Step past blink windup: boss teleports to rift, emits BossBlink, and fires arrival fan.
+    let mut saw_blink = false;
+    for _ in 0..40 {
+        loaded.update_enemies(FIXED_DT);
+        if loaded
+            .drain_events()
+            .any(|ev| matches!(ev, SimEvent::BossBlink { .. }))
+        {
+            saw_blink = true;
+            break;
+        }
+    }
+    assert!(saw_blink, "BossBlink event must fire on teleport arrival");
+    assert_eq!((loaded.enemies[0].x, loaded.enemies[0].y), (dst_x, dst_y));
+    assert_eq!(loaded.enemies[0].state, AiState::Recover);
+    assert!(
+        loaded.projectiles.iter().any(|p| !p.from_player),
+        "blink arrival should fire a follow-up volley"
+    );
+}

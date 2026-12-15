@@ -1891,6 +1891,39 @@ impl Fx {
                 }
                 self.add_shake(1.6);
             }
+            SimEvent::BossCharge { x, y, .. } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.ring(
+                    x,
+                    y,
+                    fixed(76.0),
+                    Color::rgb(255, 86, 68),
+                    Fixed::from_ratio(7, 20),
+                );
+                self.burst(x, y, Color::rgb(255, 196, 84), 10, fixed(170.0));
+                self.add_shake(0.9);
+            }
+            SimEvent::BossBlink { x0, y0, x1, y1 } => {
+                let (x0, y0) = (fixed(x0), fixed(y0));
+                let (x1, y1) = (fixed(x1), fixed(y1));
+                self.ring_glitch(
+                    x0,
+                    y0,
+                    fixed(72.0),
+                    Color::rgb(186, 104, 255),
+                    Fixed::from_ratio(7, 20),
+                );
+                self.ring_glitch(
+                    x1,
+                    y1,
+                    fixed(94.0),
+                    Color::rgb(104, 236, 255),
+                    Fixed::from_ratio(9, 20),
+                );
+                self.burst(x0, y0, Color::rgb(198, 122, 255), 7, fixed(135.0));
+                self.burst(x1, y1, Color::rgb(112, 242, 255), 11, fixed(165.0));
+                self.add_shake(0.75);
+            }
             SimEvent::ActiveUsed {
                 artifact: crate::data::ActiveArtifactId::VoidProjector,
             } => {

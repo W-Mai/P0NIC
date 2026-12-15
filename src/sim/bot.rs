@@ -62,20 +62,33 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
                     break;
                 }
             }
-            // Chargers commit to a visible straight line before moving.
+            // Chargers and rushing bosses commit to a visible straight line before moving.
             // Fleeing along it gets the bot pinned against a wall.
+            let is_boss = e.kind.def().boss || e.boss_role != super::BossRole::Standard;
             if matches!(e.state, super::AiState::Windup | super::AiState::Dash)
-                && matches!(
-                    e.kind.def().behavior,
-                    crate::data::EnemyBehavior::Charger | crate::data::EnemyBehavior::BossButcher
-                )
+                && (e.kind.def().behavior == crate::data::EnemyBehavior::Charger || is_boss)
                 && dx * e.dash_x + dy * e.dash_y > Fixed::ZERO
             {
                 let side = dy * e.dash_x - dx * e.dash_y;
-                if side.abs() < e.radius + sim.player.radius + Fixed::from_int(12) {
+                if side.abs() < e.radius + sim.player.radius + Fixed::from_int(16) {
                     let push = if side >= Fixed::ZERO { threat } else { -threat };
                     ax -= Fixed64::from_fixed(e.dash_y) * push;
                     ay += Fixed64::from_fixed(e.dash_x) * push;
+                }
+            }
+            // Blinking bosses telegraph their exact landing rift in `(dash_x, dash_y)`.
+            // Steer clear of the arrival pad before they materialize.
+            if e.state == super::AiState::Blink && is_boss {
+                let bdx = px - e.dash_x;
+                let bdy = py - e.dash_y;
+                let bd = dist(px, py, e.dash_x, e.dash_y).max(Fixed::ONE);
+                let avoid = e.radius + sim.player.radius + Fixed::from_int(72);
+                if bd < avoid {
+                    let bd64 = Fixed64::from_fixed(bd);
+                    let bw = (Fixed64::from_fixed(avoid) - bd64) / Fixed64::from_fixed(avoid);
+                    let push = threat * 2;
+                    ax += Fixed64::from_fixed(bdx) / bd64 * bw * push;
+                    ay += Fixed64::from_fixed(bdy) / bd64 * bw * push;
                 }
             }
         }

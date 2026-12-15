@@ -262,6 +262,7 @@ tags!(AiState {
     Flee = 8,
     Idle = 9,
     Laugh = 10,
+    Blink = 11,
 });
 
 tags!(AimMode {

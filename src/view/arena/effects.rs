@@ -1536,6 +1536,333 @@ fn boss_arena_ground_fx(
             );
         }
     }
+
+    // 5. Boss Charge crimson corridor telegraphs & Boss Blink spatial rift markers
+    //    (rendered on the floor plane even if the boss starts near the screen edge).
+    for e in &sim.enemies {
+        if !e.alive
+            || e.hp <= Fixed::ZERO
+            || e.stagger_timer > Fixed::ZERO
+            || e.merge_frozen()
+            || (!e.kind.def().boss && e.boss_role == BossRole::Standard)
+        {
+            continue;
+        }
+        match e.state {
+            crate::sim::AiState::Windup => {
+                let reach = sim.boss_charge_reach(e);
+                if reach < Fixed::from_int(24) {
+                    continue;
+                }
+                let prog = (e.state_time / crate::sim::enemies::BOSS_CHARGE_WINDUP)
+                    .clamp(Fixed::ZERO, Fixed::ONE);
+                let ux = e.dash_x;
+                let uy = e.dash_y;
+                let nx = -uy;
+                let ny = ux;
+                let hw = e.radius * Fixed::from_ratio(9, 10);
+                let x0 = e.x;
+                let y0 = e.y;
+                let x1 = x0 + ux * reach;
+                let y1 = y0 + uy * reach;
+                let fill_len = reach * prog;
+                let xf = x0 + ux * fill_len;
+                let yf = y0 + uy * fill_len;
+
+                // Translucent danger corridor + sweeping fill quad.
+                if let (Some(a0), Some(a1), Some(b1), Some(b0)) = (
+                    project(
+                        cam,
+                        view,
+                        [fixed(x0 + nx * hw), fixed(2.0), fixed(y0 + ny * hw)],
+                    ),
+                    project(
+                        cam,
+                        view,
+                        [fixed(x0 - nx * hw), fixed(2.0), fixed(y0 - ny * hw)],
+                    ),
+                    project(
+                        cam,
+                        view,
+                        [fixed(x1 - nx * hw), fixed(2.0), fixed(y1 - ny * hw)],
+                    ),
+                    project(
+                        cam,
+                        view,
+                        [fixed(x1 + nx * hw), fixed(2.0), fixed(y1 + ny * hw)],
+                    ),
+                ) {
+                    p.quad([a0, a1, b1, b0], Color::rgba(244, 42, 68, 42));
+                }
+                if fill_len > Fixed::from_int(8)
+                    && let (Some(a0), Some(a1), Some(f1), Some(f0)) = (
+                        project(
+                            cam,
+                            view,
+                            [fixed(x0 + nx * hw), fixed(2.0), fixed(y0 + ny * hw)],
+                        ),
+                        project(
+                            cam,
+                            view,
+                            [fixed(x0 - nx * hw), fixed(2.0), fixed(y0 - ny * hw)],
+                        ),
+                        project(
+                            cam,
+                            view,
+                            [fixed(xf - nx * hw), fixed(2.0), fixed(yf - ny * hw)],
+                        ),
+                        project(
+                            cam,
+                            view,
+                            [fixed(xf + nx * hw), fixed(2.0), fixed(yf + ny * hw)],
+                        ),
+                    )
+                {
+                    p.quad([a0, a1, f1, f0], Color::rgba(255, 88, 62, 74));
+                }
+                if let Some(frame) = crate::view::arena::floor::Frame::new(p, cam, view) {
+                    let rail = if ((clock_ms / 80) & 1) == 0 {
+                        Color::rgba(255, 76, 92, 238)
+                    } else {
+                        Color::rgba(255, 198, 86, 238)
+                    };
+                    let l0 = [fixed(x0 + nx * hw), fixed(2.0), fixed(y0 + ny * hw)];
+                    let l1 = [fixed(x1 + nx * hw), fixed(2.0), fixed(y1 + ny * hw)];
+                    let r0 = [fixed(x0 - nx * hw), fixed(2.0), fixed(y0 - ny * hw)];
+                    let r1 = [fixed(x1 - nx * hw), fixed(2.0), fixed(y1 - ny * hw)];
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        frame,
+                        l0,
+                        l1,
+                        rail,
+                        Fixed::from_int(4),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        frame,
+                        r0,
+                        r1,
+                        rail,
+                        Fixed::from_int(4),
+                    );
+                    crate::view::arena::floor::emit_world_segment(
+                        p,
+                        frame,
+                        l1,
+                        r1,
+                        rail,
+                        Fixed::from_int(4),
+                    );
+                    // Three marching directional chevron arrows (`>>>`) down the ram corridor.
+                    let shift = Fixed::from_ratio(((clock_ms / 18) % 100) as i32, 100);
+                    for k in 0..3i32 {
+                        let t = (Fixed::from_ratio(k, 3) + shift * Fixed::from_ratio(1, 3))
+                            .min(Fixed::from_ratio(92, 100));
+                        let tip_d = reach * t;
+                        let tail_d = (tip_d - Fixed::from_int(24)).max(Fixed::ZERO);
+                        let wing = hw * Fixed::from_ratio(64, 100);
+                        let tip = [fixed(x0 + ux * tip_d), fixed(2.0), fixed(y0 + uy * tip_d)];
+                        let wl = [
+                            fixed(x0 + ux * tail_d + nx * wing),
+                            fixed(2.0),
+                            fixed(y0 + uy * tail_d + ny * wing),
+                        ];
+                        let wr = [
+                            fixed(x0 + ux * tail_d - nx * wing),
+                            fixed(2.0),
+                            fixed(y0 + uy * tail_d - ny * wing),
+                        ];
+                        let chev = Color::rgba(255, 232, 128, 240);
+                        crate::view::arena::floor::emit_world_segment(
+                            p,
+                            frame,
+                            wl,
+                            tip,
+                            chev,
+                            Fixed::from_int(4),
+                        );
+                        crate::view::arena::floor::emit_world_segment(
+                            p,
+                            frame,
+                            wr,
+                            tip,
+                            chev,
+                            Fixed::from_int(4),
+                        );
+                    }
+                }
+            }
+            crate::sim::AiState::Dash => {
+                // Active ram trail + hot shock rim hugging the charging boss.
+                let base = [fixed(e.x), fixed(2.0), fixed(e.y)];
+                if let Some(c) = project(cam, view, base)
+                    && on_screen(view, c)
+                {
+                    let r = radius_px(
+                        cam,
+                        view,
+                        base,
+                        fixed(e.radius * Fixed::from_ratio(115, 100)),
+                    );
+                    p.pixel_ring_ellipse(
+                        c,
+                        r,
+                        r * pad_squash,
+                        Color::rgba(255, 96, 62, 235),
+                        Fixed::from_int(3),
+                    );
+                }
+                if let Some(frame) = crate::view::arena::floor::Frame::new(p, cam, view) {
+                    let nx = -e.dash_y;
+                    let ny = e.dash_x;
+                    let hw = e.radius * Fixed::from_ratio(7, 10);
+                    let tail = Fixed::from_int(84);
+                    for side in [-Fixed::ONE, Fixed::ZERO, Fixed::ONE] {
+                        let a = [
+                            fixed(e.x + nx * hw * side),
+                            fixed(2.0),
+                            fixed(e.y + ny * hw * side),
+                        ];
+                        let b = [
+                            fixed(e.x - e.dash_x * tail + nx * hw * side),
+                            fixed(2.0),
+                            fixed(e.y - e.dash_y * tail + ny * hw * side),
+                        ];
+                        let col = if side == Fixed::ZERO {
+                            Color::rgba(255, 226, 116, 210)
+                        } else {
+                            Color::rgba(255, 86, 64, 175)
+                        };
+                        crate::view::arena::floor::emit_world_segment(
+                            p,
+                            frame,
+                            a,
+                            b,
+                            col,
+                            Fixed::from_int(2),
+                        );
+                    }
+                }
+            }
+            crate::sim::AiState::Blink => {
+                let prog = (e.state_time / crate::sim::enemies::BOSS_BLINK_WINDUP)
+                    .clamp(Fixed::ZERO, Fixed::ONE);
+                let src = [fixed(e.x), fixed(2.0), fixed(e.y)];
+                let dst = [fixed(e.dash_x), fixed(2.0), fixed(e.dash_y)];
+                // Dashed spatial warp tether linking departure to landing rift.
+                if let Some(frame) = crate::view::arena::floor::Frame::new(p, cam, view) {
+                    let segs = 6i32;
+                    for s in 0..segs {
+                        let t0 = Fixed::from_ratio(s * 2, segs * 2);
+                        let t1 = Fixed::from_ratio(s * 2 + 1, segs * 2);
+                        let p0 = [
+                            fixed(e.x + (e.dash_x - e.x) * t0),
+                            fixed(2.0),
+                            fixed(e.y + (e.dash_y - e.y) * t0),
+                        ];
+                        let p1 = [
+                            fixed(e.x + (e.dash_x - e.x) * t1),
+                            fixed(2.0),
+                            fixed(e.y + (e.dash_y - e.y) * t1),
+                        ];
+                        crate::view::arena::floor::emit_world_segment(
+                            p,
+                            frame,
+                            p0,
+                            p1,
+                            Color::rgba(196, 112, 255, 232),
+                            Fixed::from_int(4),
+                        );
+                    }
+                }
+                // Contracting phase-out ring at departure.
+                if let Some(sc) = project(cam, view, src)
+                    && on_screen(view, sc)
+                {
+                    let sr = radius_px(cam, view, src, fixed(e.radius))
+                        * (Fixed::ONE - prog * Fixed::from_ratio(65, 100));
+                    p.pixel_ring_ellipse(
+                        sc,
+                        sr.max(Fixed::from_int(4)),
+                        (sr * pad_squash).max(Fixed::from_int(2)),
+                        Color::rgba(186, 102, 255, 235),
+                        Fixed::from_int(3),
+                    );
+                }
+                // Pulsing landing spatial rift with locking arrival ring & pixel crosshairs.
+                if let Some(dc) = project(cam, view, dst)
+                    && on_screen(view, dc)
+                {
+                    let dr = radius_px(cam, view, dst, fixed(e.radius));
+                    let dry = dr * pad_squash;
+                    let fill_a = (Fixed::from_int(42) + prog * Fixed::from_int(66))
+                        .to_int()
+                        .clamp(0, 255) as u8;
+                    p.ellipse(dc, dr, dry, Color::rgba(148, 62, 244, fill_a));
+                    p.pixel_ring_ellipse(
+                        dc,
+                        dr,
+                        dry,
+                        if ((clock_ms / 60) & 1) == 0 {
+                            Color::rgba(104, 242, 255, 245)
+                        } else {
+                            Color::rgba(214, 116, 255, 245)
+                        },
+                        Fixed::from_int(4),
+                    );
+                    let lock_r = (dr
+                        * (Fixed::from_ratio(11, 10) - prog * Fixed::from_ratio(85, 100)))
+                    .max(Fixed::from_int(6));
+                    p.pixel_ring_ellipse(
+                        dc,
+                        lock_r,
+                        lock_r * pad_squash,
+                        Color::rgba(240, 252, 255, 240),
+                        Fixed::from_int(3),
+                    );
+                    // Four rotating corner diamond beacons slightly outside the rift rim.
+                    let spin = ((clock_ms / 10) % 360) as i32;
+                    for k in 0..4i32 {
+                        let a = Fixed::from_int((spin + k * 90) % 360);
+                        let bx = ((dc.x + Fixed::cos_deg(a) * dr * Fixed::from_ratio(106, 100))
+                            .to_int()
+                            & !1)
+                            - 4;
+                        let by = ((dc.y + Fixed::sin_deg(a) * dry * Fixed::from_ratio(106, 100))
+                            .to_int()
+                            & !1)
+                            - 4;
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx - 2),
+                                Fixed::from_int(by - 2),
+                                Fixed::from_int(12),
+                                Fixed::from_int(12),
+                            ),
+                            Color::rgba(32, 12, 58, 225),
+                            Fixed::ZERO,
+                        );
+                        p.fill(
+                            Rect::new(
+                                Fixed::from_int(bx),
+                                Fixed::from_int(by),
+                                Fixed::from_int(8),
+                                Fixed::from_int(8),
+                            ),
+                            if (k & 1) == 0 {
+                                Color::rgba(255, 244, 168, 250)
+                            } else {
+                                Color::rgba(136, 248, 255, 250)
+                            },
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Elevated BossNodes, beams, weakpoint antennas, and blackout overlay painted

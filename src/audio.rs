@@ -345,6 +345,8 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
         SimEvent::BlackHoleBurst { .. } => BIG_BLAST,
         SimEvent::BossStaggered { .. } => STAGGER,
+        SimEvent::BossCharge { .. } => STAMP,
+        SimEvent::BossBlink { .. } => ABILITY,
         SimEvent::FieldWarning => GRAZE_D,
         SimEvent::FieldStrike(_) => STAMP,
         SimEvent::FieldDischarged { .. } => GRAZE_B,

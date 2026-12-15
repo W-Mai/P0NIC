@@ -165,6 +165,20 @@ pub enum SimEvent {
         kind: EnemyId,
         phase: u8,
     },
+    /// A boss launched a long-range bull-rush charge along `(dx, dy)`.
+    BossCharge {
+        x: Fixed,
+        y: Fixed,
+        dx: Fixed,
+        dy: Fixed,
+    },
+    /// A boss completed a telegraphed spatial blink from `(x0, y0)` to `(x1, y1)`.
+    BossBlink {
+        x0: Fixed,
+        y0: Fixed,
+        x1: Fixed,
+        y1: Fixed,
+    },
     ShopBought {
         offer: usize,
     },

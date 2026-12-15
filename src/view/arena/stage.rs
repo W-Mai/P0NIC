@@ -537,9 +537,24 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         bob += Fixed::from_int(6) + Fixed::sin_rad(cycle) * 2;
     }
     let elite = e.elite && !e.kind.def().boss && role == crate::sim::BossRole::Standard;
-    let scale = models::enemy_scale(e) * sy;
+    let is_boss = e.kind.def().boss || role != crate::sim::BossRole::Standard;
+    let mut scale = models::enemy_scale(e) * sy;
+    if is_boss && e.state == crate::sim::AiState::Windup {
+        // Coil crouch before bull-rush charge.
+        bob -= Fixed::from_int(2);
+    } else if is_boss && e.state == crate::sim::AiState::Blink {
+        // Phase-out levitation and flicker as boss teleports to rift.
+        bob += Fixed::from_int(6);
+        let shrink =
+            (e.state_time / crate::sim::enemies::BOSS_BLINK_WINDUP).clamp(Fixed::ZERO, Fixed::ONE);
+        scale = scale * (Fixed::ONE - shrink * Fixed::from_ratio(3, 10));
+    }
     // The 404 morph has no hit event. Keep its own short flash.
+    let telegraph_flash = is_boss
+        && ((e.state == crate::sim::AiState::Windup && ((game.clock_ms / 85) & 1) == 0)
+            || (e.state == crate::sim::AiState::Blink && ((game.clock_ms / 55) & 1) == 0));
     let flashing = pulse.is_some_and(|p| p.bright())
+        || telegraph_flash
         || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
     // Undefined404 real 3D model morphing: alternates between the 404 hypercube
     // and the morphed defeated boss's actual 3D voxel model every 6s shift!

@@ -3709,6 +3709,85 @@ fn main() {
                 game.toggle_full_map();
             }
         }
+        "boss_mobility" => {
+            use p0nic::data::EnemyId;
+            use p0nic::sim::{AiState, BossRole, Enemy};
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                let f = Fixed::from_int;
+                s.player.x = f(760);
+                s.player.y = f(470);
+                s.player.invuln = f(5);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                let make_boss = |uid: u32, kind: EnemyId, x: Fixed, y: Fixed| Enemy {
+                    uid,
+                    kind,
+                    x,
+                    y,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: f(2000),
+                    max_hp: f(2000),
+                    radius: kind.def().radius,
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: AiState::Chase,
+                    state_time: Fixed::from_ratio(3, 10),
+                    attack_cd: f(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                };
+                // Left: Butcher winding up a long crimson bull-rush corridor toward center.
+                let mut charger = make_boss(9001, EnemyId::Butcher, f(510), f(415));
+                charger.state = AiState::Windup;
+                charger.state_time = Fixed::from_ratio(7, 20);
+                charger.dash_x = Fixed::from_ratio(96, 100);
+                charger.dash_y = Fixed::from_ratio(28, 100);
+                charger.facing = Fixed::atan2(charger.dash_y, charger.dash_x);
+                s.enemies.push(charger);
+                // Right: MergeHell blinking across to a glowing spatial rift on the right flank.
+                let mut blinker = make_boss(9002, EnemyId::MergeHell, f(990), f(365));
+                blinker.state = AiState::Blink;
+                blinker.state_time = Fixed::from_ratio(7, 20);
+                blinker.dash_x = f(905);
+                blinker.dash_y = f(560);
+                blinker.facing =
+                    Fixed::atan2(blinker.dash_y - blinker.y, blinker.dash_x - blinker.x);
+                s.enemies.push(blinker);
+                s.boss_uid = Some(9001);
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "sky_drops" | "sky_drops_3d" => {
             use p0nic::sim::{Hazard, HazardKind, SkyKind};
             game.set_mode(p0nic::sim::RunMode::Classic);
