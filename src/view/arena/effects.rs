@@ -15,6 +15,7 @@ use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models;
 mod field;
+mod floor_shader;
 mod mobility;
 mod rooms;
 mod sky;
@@ -24,7 +25,7 @@ mod sky;
 /// crates), death stains, spawn rings, melee sweeps, and explosion blasts never
 /// overlap on top of the voxel hero or enemies.
 pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
-    hazards_ground(p, cam, view, &game.sim);
+    hazards_ground(p, cam, view, &game.sim, game.clock_ms);
     world_props_ground_fx(p, cam, view, &game.sim, game.clock_ms);
     rooms::wiring(p, cam, view, game);
     boss_arena_ground_fx(p, cam, view, &game.sim, game.clock_ms);
@@ -50,7 +51,7 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     deaths_airborne(p, cam, view, &game.fx);
     rings_airborne(p, cam, view, &game.fx);
     clock_warnings(p, cam, view, &game.sim);
-    field::paint(p, cam, view, &game.sim);
+    field::paint(p, cam, view, &game.sim, game.clock_ms);
     // Keep the committed strike above loot and blasts, below the actors.
     // It cannot lose its place in the 24 normal spawn / hazard slots.
     if let Some(mark) = intercept(&game.sim) {
@@ -1036,94 +1037,119 @@ fn boss_arena_ground_fx(
         }
     }
 
-    // 1. Tyrant P2 4x3 KPI Judgment Checkerboard warning tiles.
+    // 1. Tyrant P2 / NasdaqBehemoth 4x3 KPI Judgment Checkerboard (single world-locked
+    //    0.6 texel/world pixel shader with diagonal caution trims, Bayer heat & molten flash).
     if sim.boss_arena.board.active {
         let (rx0, ry0, rw, rh) = sim.boss_arena_rect();
-        let cell_w = rw / 4;
-        let cell_h = rh / 3;
-        let alpha = if sim.boss_arena.board.fire_flash > Fixed::ZERO {
-            120u8
-        } else {
-            42u8
-        };
-        for row in 0..3u8 {
-            for col in 0..4u8 {
-                if (row + col) % 2 != sim.boss_arena.board.parity {
-                    continue;
+        let rx0_f = f64::from(rx0.to_f32());
+        let ry0_f = f64::from(ry0.to_f32());
+        let rw_f = f64::from(rw.to_f32());
+        let rh_f = f64::from(rh.to_f32());
+        let cell_w = (rw_f / 4.0).max(16.0);
+        let cell_h = (rh_f / 3.0).max(16.0);
+        let parity = sim.boss_arena.board.parity;
+        let flash_t = (sim.boss_arena.board.fire_flash / Fixed::from_ratio(35, 100))
+            .clamp(Fixed::ZERO, Fixed::ONE)
+            .to_f32() as f64;
+        let scroll = ((clock_ms / 34) as i32) % 100_000;
+        let tick = (clock_ms / 52) as i32;
+        let y_f = Fixed::from_int(2);
+        let quad = [
+            [fixed(rx0), y_f, fixed(ry0)],
+            [fixed(rx0 + rw), y_f, fixed(ry0)],
+            [fixed(rx0 + rw), y_f, fixed(ry0 + rh)],
+            [fixed(rx0), y_f, fixed(ry0 + rh)],
+        ];
+        floor_shader::shade_floor_quad(p, cam, view, sim, quad, 2.0, |wx, wz| {
+            let lx = wx - rx0_f;
+            let lz = wz - ry0_f;
+            if lx < 0.0 || lz < 0.0 || lx >= rw_f || lz >= rh_f {
+                return [0, 0, 0, 0];
+            }
+            let col = ((lx / cell_w).floor() as i32).clamp(0, 3) as u8;
+            let row = ((lz / cell_h).floor() as i32).clamp(0, 2) as u8;
+            let cx_l = lx - f64::from(col) * cell_w;
+            let cz_l = lz - f64::from(row) * cell_h;
+            let tx = (wx * floor_shader::TEX_PER_WORLD).floor() as i32;
+            let tz = (wz * floor_shader::TEX_PER_WORLD).floor() as i32;
+            let bayer = floor_shader::bayer_at(tx, tz);
+
+            let dx_edge = cx_l.min(cell_w - cx_l) * floor_shader::TEX_PER_WORLD;
+            let dz_edge = cz_l.min(cell_h - cz_l) * floor_shader::TEX_PER_WORLD;
+            let edge_t = dx_edge.min(dz_edge);
+
+            if (row + col) % 2 != parity {
+                // Safe cell: crisp recessed mint-slate seam right inside shared border so
+                // safe squares stand out cleanly against blazing red tiles.
+                if edge_t < 1.2 {
+                    return [18, 42, 46, 135];
                 }
-                let x0 = rx0 + cell_w * i32::from(col);
-                let y0 = ry0 + cell_h * i32::from(row);
-                let x1 = x0 + cell_w;
-                let y1 = y0 + cell_h;
-                if crate::view::arena::camera::is_flat(cam) {
-                    if let (Some(a), Some(c)) = (
-                        project(cam, view, [fixed(x0), Fixed::ONE, fixed(y0)]),
-                        project(cam, view, [fixed(x1), Fixed::ONE, fixed(y1)]),
-                    ) {
-                        let l = a.x.min(c.x).floor();
-                        let t = a.y.min(c.y).floor();
-                        let r = a.x.max(c.x).ceil();
-                        let b = a.y.max(c.y).ceil();
-                        p.fill(
-                            Rect::new(l, t, (r - l).max(Fixed::ONE), (b - t).max(Fixed::ONE)),
-                            Color::rgba(242, 72, 92, alpha),
-                            Fixed::ZERO,
-                        );
+                return [0, 0, 0, 0];
+            }
+
+            // Active danger cell: dark iron outline + scrolling industrial caution border!
+            if edge_t < 1.1 {
+                return [20, 9, 18, 240];
+            }
+            if edge_t < 4.4 {
+                if edge_t > 3.5 {
+                    return [32, 13, 24, 212];
+                }
+                let phase = (tx + tz - scroll / 2).rem_euclid(10);
+                if phase < 5 {
+                    if flash_t > 0.15 {
+                        return [255, 248, 196, 250];
                     }
-                } else if let Some(f) = crate::view::arena::floor::Frame::new(p, cam, view) {
-                    let edge = Color::rgba(255, 86, 108, alpha.saturating_add(110));
-                    let fill_line = Color::rgba(242, 72, 92, alpha.saturating_add(55));
-                    crate::view::arena::floor::emit_world_segment(
-                        p,
-                        f,
-                        [fixed(x0), Fixed::ONE, fixed(y0)],
-                        [fixed(x1), Fixed::ONE, fixed(y0)],
-                        edge,
-                        Fixed::from_int(2),
-                    );
-                    crate::view::arena::floor::emit_world_segment(
-                        p,
-                        f,
-                        [fixed(x1), Fixed::ONE, fixed(y0)],
-                        [fixed(x1), Fixed::ONE, fixed(y1)],
-                        edge,
-                        Fixed::from_int(2),
-                    );
-                    crate::view::arena::floor::emit_world_segment(
-                        p,
-                        f,
-                        [fixed(x1), Fixed::ONE, fixed(y1)],
-                        [fixed(x0), Fixed::ONE, fixed(y1)],
-                        edge,
-                        Fixed::from_int(2),
-                    );
-                    crate::view::arena::floor::emit_world_segment(
-                        p,
-                        f,
-                        [fixed(x0), Fixed::ONE, fixed(y1)],
-                        [fixed(x0), Fixed::ONE, fixed(y0)],
-                        edge,
-                        Fixed::from_int(2),
-                    );
-                    crate::view::arena::floor::emit_world_segment(
-                        p,
-                        f,
-                        [fixed(x0), Fixed::ONE, fixed(y0)],
-                        [fixed(x1), Fixed::ONE, fixed(y1)],
-                        fill_line,
-                        Fixed::from_int(2),
-                    );
-                    crate::view::arena::floor::emit_world_segment(
-                        p,
-                        f,
-                        [fixed(x1), Fixed::ONE, fixed(y0)],
-                        [fixed(x0), Fixed::ONE, fixed(y1)],
-                        fill_line,
-                        Fixed::from_int(2),
-                    );
+                    return if phase <= 1 {
+                        [255, 198, 92, 240]
+                    } else {
+                        [242, 66, 62, 232]
+                    };
+                }
+                return [38, 17, 28, 224];
+            }
+
+            // Corner industrial bolts inside each active cell.
+            if dx_edge < 7.5 && dz_edge < 7.5 {
+                let d_b = ((dx_edge - 6.0).abs()).max((dz_edge - 6.0).abs());
+                if d_b < 1.3 {
+                    return if flash_t > 0.15 {
+                        [255, 252, 216, 250]
+                    } else {
+                        [255, 168, 72, 235]
+                    };
                 }
             }
-        }
+
+            // Molten flash eruption when the checkerboard detonates (`fire_flash > 0`).
+            if flash_t > 0.05 {
+                let ember = (floor_shader::hash2(tx + tick, tz ^ tick) & 31) == 0;
+                if ember {
+                    return [255, 250, 214, 248];
+                }
+                let cut = (6.0 + flash_t * 11.0) as i32;
+                if cut > bayer + 4 {
+                    return [255, 152, 54, 206];
+                }
+                if cut > bayer {
+                    return [244, 62, 58, 176];
+                }
+                return [156, 24, 42, 128];
+            }
+
+            // Subtle diagonal warning scanline + Bayer crimson floor wash (lets concrete slabs read!).
+            let diag = (tx + tz - scroll / 3).rem_euclid(16) < 2;
+            if diag && bayer < 10 {
+                return [238, 78, 66, 108];
+            }
+            let near_border = (1.0 - (edge_t / 18.0).clamp(0.0, 1.0)) * 5.0;
+            let cut = (3.5 + near_border) as i32;
+            if cut > bayer {
+                [188, 28, 48, 96]
+            } else {
+                [84, 14, 30, 44]
+            }
+        });
     }
 
     // 2. Ground-plane BossNode zones, tactical pads & PayRaisePack pixel drop.
@@ -3176,9 +3202,18 @@ fn intercept_bearing(
     p.disc(point(0, 5), f(2), hot);
 }
 
-/// Ground-plane hazard telegraphs (painted strictly below 3D actors).
-fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+/// Ground-plane hazard telegraphs (painted strictly below 3D actors using exact
+/// `0.6` texel/world floor unprojection with dark-outlined segmented danger rims,
+/// Bayer-dithered inner fill waves, and per-kind pixel sigils).
+fn hazards_ground(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &crate::sim::Sim,
+    clock_ms: u64,
+) {
     let mut drawn = 0;
+    let spin = (clock_ms as f64) * 0.0028;
     for hazard in &sim.hazards {
         if !sim.tower.live_at(hazard.x, hazard.y) {
             continue;
@@ -3197,72 +3232,216 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
             continue;
         }
         drawn += 1;
-        let r = radius_px(cam, view, base, fixed(hazard.radius));
         let left = if hazard.total > Fixed::ZERO {
             (hazard.delay / hazard.total).clamp(Fixed::ZERO, Fixed::ONE)
         } else {
             Fixed::ZERO
         };
-        let progress = Fixed::ONE - left;
-        let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
+        let prog = (Fixed::ONE - left).to_f32() as f64;
+        let cx = f64::from(hazard.x.to_f32());
+        let cz = f64::from(hazard.y.to_f32());
+        let r_w = f64::from(hazard.radius.to_f32()).max(8.0);
+        let r_t = (r_w * floor_shader::TEX_PER_WORLD).max(5.0);
+        let inv_r_t = 1.0 / r_t;
+
         if let Some(kind) = hazard.sky {
-            let color = sky::sky_color(kind);
-            p.ellipse(
-                center,
-                r * progress,
-                r * progress * squash,
-                Color { a: 55, ..color },
-            );
-            let sh = r * (Fixed::from_ratio(3, 10) + progress * Fixed::from_ratio(6, 10));
-            p.stain(
-                center,
-                sh,
-                sh * squash * Fixed::from_ratio(8, 10),
-                Color::rgb(12, 10, 14),
-                progress,
-                77,
-            );
-            // The damage footprint does not shrink. Keep its rim stationary
-            // and warm it up as the payload descends, even on a grey floor.
-            let heat = (progress * 90).to_int() as u8;
-            p.pixel_ring_ellipse(
-                center,
-                r + Fixed::from_int(2),
-                r * squash + Fixed::from_int(2),
-                Color::rgba(73, 25, 44, 164),
-                Fixed::from_int(4),
-            );
-            p.soft_ring_ellipse(
-                center,
-                r,
-                r * squash,
-                Color::rgba(255, 177 - heat, 82, 159 + heat),
-                Fixed::from_int(2),
-            );
-        } else {
-            let color = match hazard.kind {
-                HazardKind::Spawn(_, elite) => {
-                    if elite {
-                        Color::rgba(220, 120, 240, 155)
+            let sc = sky::sky_color(kind);
+            let heat = (prog * 88.0) as i32;
+            let rim_rgb = [
+                255u8,
+                (198 - heat).clamp(84, 240) as u8,
+                (108 - heat / 2).clamp(48, 160) as u8,
+            ];
+            let tint_rgb = [sc.r, sc.g, sc.b];
+            let shadow_rn = 0.24 + prog * 0.56;
+            floor_shader::shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 6.0, 2.0, |wx, wz| {
+                let tx = ((wx - cx) * floor_shader::TEX_PER_WORLD).floor() as i32;
+                let tz = ((wz - cz) * floor_shader::TEX_PER_WORLD).floor() as i32;
+                let sx = f64::from(tx) + 0.5;
+                let sz = f64::from(tz) + 0.5;
+                let dist = (sx * sx + sz * sz).sqrt();
+                let rn = dist * inv_r_t;
+                if rn > 1.14 {
+                    return [0, 0, 0, 0];
+                }
+                let bayer = floor_shader::bayer_at(tx, tz);
+
+                // Dark ground curb outside exact impact radius.
+                if rn > 1.0 {
+                    let d = (rn - 1.0) / 0.14;
+                    return if (((1.0 - d) * 11.0) as i32) > bayer {
+                        [22, 9, 18, 148]
                     } else {
-                        Color::rgba(230, 90, 80, 145)
+                        [0, 0, 0, 0]
+                    };
+                }
+
+                // Stationary dark-outlined segmented impact rim that heats from gold -> crimson.
+                if rn > 0.85 {
+                    if rn > 0.95 || rn < 0.88 {
+                        return [26, 9, 20, 240];
+                    }
+                    let ang = sz.atan2(sx);
+                    let seg = ((ang * 6.0 / core::f64::consts::PI).rem_euclid(1.0)) < 0.82;
+                    return if seg {
+                        [rim_rgb[0], rim_rgb[1], rim_rgb[2], 242]
+                    } else {
+                        [76, 22, 36, 198]
+                    };
+                }
+
+                // Expanding hot warning wave crest right at `rn ≈ prog`.
+                let wave_d = (rn - prog).abs();
+                if prog > 0.08 && wave_d < 0.095 {
+                    return if wave_d < 0.045 {
+                        [255, 244, 194, 236]
+                    } else {
+                        [rim_rgb[0], rim_rgb[1], rim_rgb[2], 195]
+                    };
+                }
+
+                // Crisp 1-texel pixel target crosshairs at the impact bullseye.
+                if (sx.abs() < 0.9 && sz.abs() < 4.5) || (sz.abs() < 0.9 && sx.abs() < 4.5) {
+                    return [255, 236, 172, 224];
+                }
+
+                // Growing Bayer-dithered falling payload cast shadow + color-tinted danger fill.
+                let sh_y = sz * 1.18;
+                let sh_rn = (sx * sx + sh_y * sh_y).sqrt() * inv_r_t;
+                if sh_rn < shadow_rn {
+                    let sh_cut = ((1.0 - sh_rn / shadow_rn.max(0.05)) * (8.0 + prog * 9.0)) as i32;
+                    if sh_cut > bayer {
+                        return [14, 10, 18, 178];
                     }
                 }
-                HazardKind::Explosion => Color::rgba(255, 160, 70, 170),
-                HazardKind::Slam | HazardKind::Intercept(_) => Color::rgba(200, 160, 90, 155),
-                HazardKind::Spore => Color::rgba(150, 220, 120, 145),
-                HazardKind::BossRing => Color::rgba(220, 120, 240, 175),
-                HazardKind::Laugh => Color::rgba(255, 214, 110, 170),
-                HazardKind::Field(_) => continue,
-            };
-            let rr = r * (Fixed::from_ratio(3, 4) + left / 4);
-            p.soft_ring_ellipse(center, rr, rr * squash, color, Fixed::from_int(3));
-            p.ellipse(
-                center,
-                r * progress,
-                r * progress * squash,
-                Color { a: 50, ..color },
-            );
+                if rn <= prog {
+                    let cut = (4.5 + prog * 6.5) as i32;
+                    if cut > bayer {
+                        [tint_rgb[0], tint_rgb[1], tint_rgb[2], 112]
+                    } else {
+                        [tint_rgb[0] / 2, tint_rgb[1] / 2, tint_rgb[2] / 2, 54]
+                    }
+                } else if bayer < 4 {
+                    [tint_rgb[0], tint_rgb[1], tint_rgb[2], 52]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            });
+        } else {
+            let (rim_rgb, fill_rgb, dark_rgb, motif): ([u8; 3], [u8; 3], [u8; 3], u8) =
+                match hazard.kind {
+                    HazardKind::Spawn(_, true) => ([238, 128, 255], [176, 56, 228], [26, 9, 42], 1),
+                    HazardKind::Spawn(_, false) => ([255, 108, 86], [212, 46, 56], [28, 10, 18], 1),
+                    HazardKind::Explosion => ([255, 176, 72], [238, 76, 48], [28, 10, 16], 2),
+                    HazardKind::Slam | HazardKind::Intercept(_) => {
+                        ([255, 206, 104], [214, 124, 52], [28, 14, 18], 3)
+                    }
+                    HazardKind::Spore => ([158, 246, 118], [76, 186, 84], [14, 30, 18], 4),
+                    HazardKind::BossRing => ([232, 126, 255], [168, 52, 226], [24, 8, 40], 1),
+                    HazardKind::Laugh => ([255, 226, 116], [228, 152, 54], [28, 16, 14], 2),
+                    HazardKind::Field(_) => continue,
+                };
+            let urgent = prog > 0.72;
+            floor_shader::shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 6.0, 2.0, |wx, wz| {
+                let tx = ((wx - cx) * floor_shader::TEX_PER_WORLD).floor() as i32;
+                let tz = ((wz - cz) * floor_shader::TEX_PER_WORLD).floor() as i32;
+                let sx = f64::from(tx) + 0.5;
+                let sz = f64::from(tz) + 0.5;
+                let dist = (sx * sx + sz * sz).sqrt();
+                let rn = dist * inv_r_t;
+                if rn > 1.14 {
+                    return [0, 0, 0, 0];
+                }
+                let bayer = floor_shader::bayer_at(tx, tz);
+
+                if rn > 1.0 {
+                    let d = (rn - 1.0) / 0.14;
+                    return if (((1.0 - d) * 10.0) as i32) > bayer {
+                        [dark_rgb[0], dark_rgb[1], dark_rgb[2], 140]
+                    } else {
+                        [0, 0, 0, 0]
+                    };
+                }
+
+                // Crisp dark-outlined segmented outer boundary.
+                if rn > 0.85 {
+                    if rn > 0.95 || rn < 0.88 {
+                        return [dark_rgb[0], dark_rgb[1], dark_rgb[2], 238];
+                    }
+                    let ang = sz.atan2(sx) + if motif == 1 { spin } else { 0.0 };
+                    let segs = if motif == 4 { 8.0 } else { 12.0 };
+                    let seg = ((ang * segs / core::f64::consts::TAU).rem_euclid(1.0)) < 0.82;
+                    return if seg {
+                        if urgent {
+                            [255, 242, 186, 248]
+                        } else {
+                            [rim_rgb[0], rim_rgb[1], rim_rgb[2], 242]
+                        }
+                    } else {
+                        [fill_rgb[0] / 2, fill_rgb[1] / 2, fill_rgb[2] / 2, 188]
+                    };
+                }
+
+                // Expanding glowing trigger wave at `rn == prog`.
+                let wave_d = (rn - prog).abs();
+                if prog > 0.06 && wave_d < 0.095 {
+                    return if wave_d < 0.045 {
+                        [255, 248, 206, 240]
+                    } else {
+                        [rim_rgb[0], rim_rgb[1], rim_rgb[2], 210]
+                    };
+                }
+
+                // Per-kind crisp 1-texel pixel center sigil.
+                match motif {
+                    1 => {
+                        // Spawn / BossRing: dark-outlined pixel diamond summon rune.
+                        let m = sx.abs() + sz.abs();
+                        if (m - 5.2).abs() < 1.2 {
+                            return [rim_rgb[0], rim_rgb[1], rim_rgb[2], 232];
+                        }
+                        if m < 2.2 {
+                            return [255, 240, 255, 238];
+                        }
+                    }
+                    2 => {
+                        // Explosion / Laugh: crisp pixel crosshair reticle.
+                        if (sx.abs() < 0.9 && sz.abs() < 5.2) || (sz.abs() < 0.9 && sx.abs() < 5.2)
+                        {
+                            return [255, 242, 184, 232];
+                        }
+                    }
+                    3 => {
+                        // Slam: fractured X-impact lines radiating from center.
+                        if ((sx - sz).abs() < 1.1 || (sx + sz).abs() < 1.1) && dist < r_t * 0.52 {
+                            return [255, 232, 152, 224];
+                        }
+                    }
+                    _ => {
+                        // Spore: bubbling toxic pixel stipples.
+                        let h = floor_shader::hash2(tx, tz) & 31;
+                        if h == 0 && rn < prog {
+                            return [214, 255, 162, 232];
+                        }
+                    }
+                }
+
+                // Bayer-dithered inner fill behind the expanding trigger wave.
+                if rn <= prog {
+                    let cut = (4.5 + prog * 7.0) as i32;
+                    if cut > bayer + 4 {
+                        [rim_rgb[0], rim_rgb[1], rim_rgb[2], 128]
+                    } else if cut > bayer {
+                        [fill_rgb[0], fill_rgb[1], fill_rgb[2], 102]
+                    } else {
+                        [dark_rgb[0], dark_rgb[1], dark_rgb[2], 52]
+                    }
+                } else if bayer < 3 {
+                    [fill_rgb[0], fill_rgb[1], fill_rgb[2], 46]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            });
         }
     }
 }
