@@ -18,6 +18,7 @@ pub const TOWER_CELLS: usize = TOWER_COLS * TOWER_ROWS;
 pub const TOWER_W: Fixed = Fixed::from_int(TOWER_COLS as i32 * TOWER_TILE);
 pub const TOWER_H: Fixed = Fixed::from_int(TOWER_ROWS as i32 * TOWER_TILE);
 pub const MAX_ROOMS: usize = 14;
+pub(crate) const GATE_HP: u8 = 120;
 pub const TOWER_LAYOUT_COUNT: usize = 6;
 
 /// Game mode selector: classic 20-wave arena or seamless Tower of Crunch dungeon.
@@ -274,7 +275,7 @@ impl TowerState {
         self.tile_hp[idx] = match kind {
             TileKind::WallCracked => 120,
             TileKind::WallGlass => 90,
-            TileKind::DoorVault => 120,
+            TileKind::DoorVault => GATE_HP,
             _ => 0,
         };
     }
@@ -1507,7 +1508,19 @@ impl Sim {
         dmg: Fixed,
         breach: bool,
     ) -> bool {
-        if !self.tower.active {
+        self.damage_wall_contact(x, y, radius, dmg, breach, self.aiming_at_gate())
+    }
+
+    pub(super) fn damage_wall_contact(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        radius: Fixed,
+        dmg: Fixed,
+        breach: bool,
+        directed: bool,
+    ) -> bool {
+        if !self.tower.active || dmg <= Fixed::ZERO {
             return false;
         }
         let min_c = ((x - radius).to_int() / TOWER_TILE).clamp(0, TOWER_COLS as i32 - 1) as usize;
@@ -1522,10 +1535,7 @@ impl Sim {
         for r in min_r..=max_r {
             for c in min_c..=max_c {
                 let tk = self.tower.tile(c, r);
-                if tk == TileKind::DoorVault
-                    && (self.active.aim_mode != super::AimMode::Manual
-                        || !self.can_breach_vault(c, r))
-                {
+                if tk == TileKind::DoorVault && (!directed || !self.can_breach_vault(c, r)) {
                     continue;
                 }
                 if !matches!(
@@ -1546,7 +1556,18 @@ impl Sim {
                     continue;
                 }
                 let idx = r * TOWER_COLS + c;
-                self.tower.tile_hp[idx] = self.tower.tile_hp[idx].saturating_sub(eff);
+                let old = self.tower.tile_hp[idx];
+                self.tower.tile_hp[idx] = old.saturating_sub(eff);
+                // Metal taps and sparks at first contact and each new crack.
+                // Saturating the audio mixer with every pellet hides the alarm.
+                if tk == TileKind::DoorVault
+                    && self.tower.tile_hp[idx] > 0
+                    && (old == GATE_HP
+                        || old.div_ceil(GATE_HP / 4)
+                            != self.tower.tile_hp[idx].div_ceil(GATE_HP / 4))
+                {
+                    self.emit(SimEvent::VaultHit { x: tx, y: ty });
+                }
                 if self.tower.tile_hp[idx] == 0 {
                     broke_any = true;
                     if tk == TileKind::DoorVault {

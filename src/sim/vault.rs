@@ -36,6 +36,18 @@ impl TowerState {
         None
     }
 
+    /// The front shutter has two separately destructible panels. The
+    /// matching row on the far side is never an aim or drawing target.
+    pub(crate) fn vault_panels(&self) -> impl Iterator<Item = Tile> + '_ {
+        self.vault_entrance()
+            .into_iter()
+            .flat_map(|(_, (c, r), _)| {
+                let across = usize::from(self.horizontal_gate(c, r));
+                [(c, r), (c + across, r + 1 - across)]
+            })
+            .filter(|&(c, r)| self.tile(c, r) == super::TileKind::DoorVault)
+    }
+
     fn door_neighbor_glass(&self, c: usize, r: usize) -> bool {
         let vault = self.rooms[1];
         let room = self.rooms[usize::from(self.current_room)];
@@ -192,23 +204,6 @@ impl Sim {
         self.add_tech_debt(self.vault_base_debt(), true);
         self.debt.borrowed_count = self.debt.borrowed_count.saturating_add(1);
         self.unlock_vault_doors();
-        true
-    }
-
-    /// Explicit action for touch, controller and auto-aim. Do not let an
-    /// automatic shot aimed at a coffee machine silently choose this price.
-    pub fn force_vault(&mut self) -> bool {
-        if !self.near_vault_door() {
-            return false;
-        }
-        let Some((_, (c, r), _)) = self.tower.vault_entrance() else {
-            return false;
-        };
-        self.start_vault_lockdown();
-        self.emit(super::SimEvent::VaultBreached {
-            x: super::terrain::tile_center(c),
-            y: super::terrain::tile_center(r),
-        });
         true
     }
 

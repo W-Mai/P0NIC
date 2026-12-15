@@ -318,7 +318,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
         SimEvent::BlackHoleBurst { .. } => CRIT,
         SimEvent::BossStaggered { .. } => STAGGER,
-        SimEvent::StampLocked => STAMP,
+        SimEvent::StampLocked | SimEvent::VaultHit { .. } => STAMP,
         SimEvent::Countered => WEAKPOINT,
         SimEvent::CollectorSpawned { .. } => BOSS_SPAWN,
         SimEvent::CollectorDefeated { .. } => VICTORY,

@@ -129,6 +129,10 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    VaultHit {
+        x: Fixed,
+        y: Fixed,
+    },
     CoverImpact {
         x: Fixed,
         y: Fixed,

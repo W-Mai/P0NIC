@@ -1101,6 +1101,11 @@ impl Fx {
 
     pub(crate) fn ingest_contact(&mut self, event: &SimEvent, contact: Option<Contact>) {
         match *event {
+            SimEvent::VaultHit { x, y } => {
+                let (x, y) = (fixed(x), fixed(y));
+                self.spark(x, y, Color::rgb(255, 250, 193), fixed(52.0));
+                self.burst(x, y, Color::rgb(255, 156, 46), 7, fixed(115.0));
+            }
             SimEvent::CoverImpact { x, y, glass } => {
                 let (x, y) = (fixed(x), fixed(y));
                 let c = if glass {

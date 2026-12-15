@@ -338,7 +338,18 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
                 1 => assert!(sim.open_vault_pay(), "{ctx}: Path A pay"),
                 2 => assert!(sim.open_vault_debt(), "{ctx}: Path B debt"),
                 3 => {
-                    assert!(sim.force_vault());
+                    // Fire the player's actual weapon at the door. There is
+                    // no interaction shortcut, even when standing next to it.
+                    sim.active.aim_mode = p0nic::sim::AimMode::Manual;
+                    sim.set_manual_aim(centre(vc), centre(vr));
+                    for _ in 0..720 {
+                        sim.step(FIXED_DT, zero_input());
+                        sim.drain_events().for_each(|_| {});
+                        if sim.tower.vault_lockdown_timer > Fixed::ZERO {
+                            break;
+                        }
+                    }
+                    sim.active.aim_mode = p0nic::sim::AimMode::Auto;
                     assert!(!sim.tower.vault_unlocked);
                     assert!(sim.tower.vault_lockdown_timer > Fixed::ZERO);
                     for _ in 0..900 {

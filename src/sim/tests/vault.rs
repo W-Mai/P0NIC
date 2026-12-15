@@ -105,6 +105,58 @@ fn no_partial_credit_or_remote_access_and_only_one_choice_even_with_void() {
 }
 
 #[test]
+fn a_gate_mark_aims_but_only_real_hits_chip_and_trip_the_lock() {
+    use crate::sim::focus::Target;
+    let mut s = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    let (host, (c, r), _) = s.tower.vault_entrance().unwrap();
+    let mark = Target::Gate(c, r);
+    assert!(!s.focus_on(mark));
+    approach(&mut s);
+    s.tower.survey.remaining = Fixed::ZERO;
+    assert_eq!(s.tower.vault_panels().count(), 2);
+    assert!(s.candidates().any(|t| t == mark));
+    let idx = r * TOWER_COLS + c;
+    let hp = s.tower.tile_hp[idx];
+    assert!(s.focus_on(mark));
+    assert_eq!(s.tower.tile_hp[idx], hp);
+    assert!(s.tower.vault_lockdown_timer.is_zero());
+    s.weapons[0].cooldown = Fixed::ZERO;
+    s.update_weapons(FIXED_DT, AimInput::Free);
+    assert_eq!(s.tower.tile_hp[idx], hp);
+    assert!(!s.projectiles.is_empty());
+    s.focus = None;
+    for _ in 0..60 {
+        s.update_projectiles(FIXED_DT, AimInput::Free);
+    }
+    assert!(s.tower.tile_hp[idx] > 0 && s.tower.tile_hp[idx] < hp);
+    assert!(
+        s.drain_events()
+            .any(|e| matches!(e, SimEvent::VaultHit { .. }))
+    );
+    for _ in 0..48 {
+        assert!(s.focus_on(mark));
+        s.weapons[0].cooldown = Fixed::ZERO;
+        s.update_weapons(FIXED_DT, AimInput::Touch);
+        for _ in 0..30 {
+            s.update_projectiles(FIXED_DT, AimInput::Touch);
+        }
+        if s.tower.active_combat_room.is_some() {
+            break;
+        }
+    }
+    assert_eq!(s.tower.active_combat_room, Some(host));
+    assert!(s.tower.vault_lockdown_timer > Fixed::ZERO);
+    assert!(!s.tower.vault_unlocked);
+    assert!(s.focus_spot().is_none());
+    assert_eq!(
+        s.drain_events()
+            .filter(|e| matches!(e, SimEvent::VaultBreached { .. }))
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn stray_damage_cannot_open_the_gate_and_lockdown_is_resumable() {
     let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
     let (host, (c, r), _) = s.tower.vault_entrance().unwrap();

@@ -645,10 +645,6 @@ pub const CTX_DEBT_BUY: Phrase = Phrase::new("Debt [H]", "挂账 [H]");
 pub const CTX_VAULT_TITLE: Phrase = Phrase::new("Vault · pick one", "宝库 · 二选一");
 pub const CTX_VAULT_PAY: Phrase = Phrase::new("Pay [G]", "开门 [G]");
 pub const CTX_VAULT_DEBT: Phrase = Phrase::new("Debt [H]", "挂账 [H]");
-pub const CTX_VAULT_BLAST: Phrase = Phrase::new(
-    "Blast · clear guards or last 10s",
-    "强拆 · 击败安保或坚持10秒",
-);
 pub const CTX_ELEV_TITLE: Phrase = Phrase::new("Floor Elevator", "楼层电梯");
 pub const CTX_ELEV_NEXT: Phrase = Phrase::new("Ascend [G]", "前往上层 [G]");
 pub const CTX_ELEV_CLOCKOUT: Phrase = Phrase::new("Clock Out [G]", "准点下班 [G]");

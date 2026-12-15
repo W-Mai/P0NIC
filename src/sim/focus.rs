@@ -8,6 +8,7 @@ pub(crate) enum Target {
     Enemy(u32),
     Node(usize, BossNodeKind, Fixed, Fixed),
     Prop(usize, PropKind, Fixed, Fixed),
+    Gate(usize, usize),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -44,7 +45,10 @@ impl Sim {
             .enumerate()
             .filter(|(_, p)| p.destructible() && p.kind != PropKind::Shopkeeper)
             .map(|(i, p)| Target::Prop(i, p.kind, p.x, p.y));
-        nodes.chain(foes).chain(props)
+        // Only explicit click / touch / target cycling enumerates the two
+        // front panels. Normal auto aim must never choose a price for you.
+        let gate = self.tower.vault_panels().map(|(c, r)| Target::Gate(c, r));
+        nodes.chain(foes).chain(gate).chain(props)
     }
 
     pub(crate) fn locate(&self, target: Target) -> Option<Spot> {
@@ -62,6 +66,24 @@ impl Sim {
                     return None;
                 }
                 (x, y, n.radius)
+            }
+            Target::Gate(c, r) => {
+                let x = super::terrain::tile_center(c);
+                let y = super::terrain::tile_center(r);
+                // A direct ray must hit the chosen panel first. An ordinary
+                // shot_path_clear check would reject the target itself.
+                return (self.tower.tile(c, r) == super::TileKind::DoorVault
+                    && self.can_breach_vault(c, r)
+                    && self.tower.live_at(x, y)
+                    && self
+                        .tower
+                        .first_cover(self.player.x, self.player.y, x, y)
+                        .is_some_and(|h| (h.col, h.row) == (c, r)))
+                .then_some(Spot {
+                    x,
+                    y,
+                    radius: Fixed::from_int(38),
+                });
             }
             Target::Prop(i, k, x, y) => {
                 let p = self.world_props.props.get(i)?;
@@ -100,6 +122,13 @@ impl Sim {
             return None;
         }
         self.locate(mark.target)
+    }
+
+    pub(super) fn aiming_at_gate(&self) -> bool {
+        self.active.aim_mode == AimMode::Manual
+            || self.focus.is_some_and(|m| {
+                matches!(m.target, Target::Gate(..)) && self.focus_spot().is_some()
+            })
     }
 
     pub(super) fn focus_in_range(&self, base: Fixed, extended: Fixed) -> Option<(Fixed, Fixed)> {

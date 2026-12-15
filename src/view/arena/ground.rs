@@ -259,7 +259,9 @@ pub fn paint_ground(
     }
 
     let actors_drawn = if game.sim.tower.active {
-        tower_floor_overlay(&mut p, cam, view, game, &mut cast)
+        let drawn = tower_floor_overlay(&mut p, cam, view, game, &mut cast);
+        shutter_damage(&mut p, cam, view, &game.sim.tower);
+        drawn
     } else {
         // Lantern light around the player, then the ground residue & elemental puddles, under the cast.
         lantern(&mut p, cam, view, game.sim.player.x, game.sim.player.y);
@@ -333,6 +335,70 @@ pub fn paint_ground(
     }
     super::effects::paint_airborne(&mut p, cam, view, game);
     p.finish();
+}
+
+/// Only a hit gives this away. Short branches grow across the struck
+/// panel as its existing tile HP falls. Follow the plane of the shutter,
+/// including the narrow edge-on view of an east/west gate from above.
+fn shutter_damage(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    t: &crate::sim::TowerState,
+) {
+    use crate::sim::{TOWER_COLS, TOWER_TILE, tower::GATE_HP};
+    let f = Fixed::from_int;
+    for (c, r) in t.vault_panels() {
+        let hp = t.tile_hp[r * TOWER_COLS + c];
+        if hp >= GATE_HP || !t.rooms[usize::from(t.current_room)].rim(c, r) {
+            continue;
+        }
+        let centre = |v: usize| f(v as i32 * TOWER_TILE + TOWER_TILE / 2);
+        let (x, z) = (centre(c), centre(r));
+        let flat = is_flat(cam);
+        let h = if flat {
+            24
+        } else {
+            super::visibility::WALL_HEIGHT
+        };
+        let horizontal = t.horizontal_gate(c, r);
+        if !t.live_at(x, z) || super::occluded(cam, t, [x, f(h / 2), z]) {
+            continue;
+        }
+        let point = |(u, v): (i32, i32)| {
+            let y = f(h * v / 100);
+            project(
+                cam,
+                view,
+                if horizontal {
+                    [x + f(u), y, z]
+                } else if flat {
+                    [x + f((v - 50) / 4), f(h / 2), z + f(u)]
+                } else {
+                    [x, y, z + f(u)]
+                },
+            )
+        };
+        let branches = [
+            ((0, 48), (5, 65)),
+            ((5, 65), (1, 84)),
+            ((0, 48), (-9, 37)),
+            ((-9, 37), (-7, 17)),
+            ((5, 65), (20, 72)),
+            ((20, 72), (27, 93)),
+            ((-9, 37), (-19, 48)),
+            ((-19, 48), (-32, 34)),
+            ((0, 48), (15, 31)),
+            ((15, 31), (22, 7)),
+        ];
+        let n = 2 + usize::from(GATE_HP - hp) * 8 / usize::from(GATE_HP);
+        for &(start, end) in &branches[..n] {
+            if let (Some(a), Some(b)) = (point(start), point(end)) {
+                p.line(a, b, Color::rgba(41, 13, 29, 226), f(4));
+                p.line(a, b, Color::rgba(255, 182, 83, 225), f(2));
+            }
+        }
+    }
 }
 
 fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {

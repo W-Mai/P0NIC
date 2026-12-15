@@ -76,6 +76,7 @@ pub(crate) fn select(game: &mut Game, tap: Option<[Fixed; 2]>) -> bool {
         let height = match t {
             Target::Node(_, crate::sim::BossNodeKind::CryoCooler, _, _) => spot.radius,
             Target::Node(..) => Fixed::from_int(12),
+            Target::Gate(..) => Fixed::from_int(if cam.focal_distance.is_some() { 22 } else { 12 }),
             _ => spot.radius,
         };
         let pos = [spot.x, height, spot.y];

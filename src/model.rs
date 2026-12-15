@@ -2273,12 +2273,11 @@ impl Game {
                         UiAction::InteractTertiary => {
                             if matches!(
                                 self.hud.context_prompt,
-                                ContextPrompt::VaultGate { at_gate: true, .. }
-                                    | ContextPrompt::GlitchRift {
-                                        can_void_404: true,
-                                        can_prod_b2: true,
-                                        ..
-                                    }
+                                ContextPrompt::GlitchRift {
+                                    can_void_404: true,
+                                    can_prod_b2: true,
+                                    ..
+                                }
                             ) {
                                 self.interact_tertiary();
                             } else if self.stats_panel {
@@ -3810,7 +3809,7 @@ impl Game {
         }
     }
 
-    /// Breach the vault or descend into the production database.
+    /// Descend into the production database through a rift.
     pub fn interact_tertiary(&mut self) {
         if self.practice.is_some() {
             return;
@@ -3822,7 +3821,6 @@ impl Game {
             ContextPrompt::GlitchRift {
                 can_prod_b2: true, ..
             } => self.sim.enter_prod_b2_floor(),
-            ContextPrompt::VaultGate { .. } => self.sim.force_vault(),
             _ => false,
         };
         if ok {

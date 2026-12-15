@@ -278,12 +278,13 @@ impl Sim {
                             || ast.contains(AstFlags::OIL_IGNITE);
                         // A fast shot may end a full cell behind the barrier.
                         // Only the first surface receives a direct hit.
-                        self.damage_tower_wall(
+                        self.damage_wall_contact(
                             super::terrain::tile_center(hit.col),
                             super::terrain::tile_center(hit.row),
                             Fixed::ONE,
                             damage,
                             breach,
+                            ast.contains(AstFlags::DIRECTED) || self.aiming_at_gate(),
                         );
                     }
                     let fx = old_x + hit.before(x - old_x);

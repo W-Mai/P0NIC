@@ -47,6 +47,8 @@ impl AstFlags {
     /// Per shot, set only when a previously stored charge is spent. Bit 16
     /// is reserved for the synthetic event-loop flag on the HUD.
     pub(super) const RELAY: Self = Self(1 << 17);
+    // Preserve shot intent in flight even if the player releases the mark.
+    pub(super) const DIRECTED: Self = Self(1 << 18);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0

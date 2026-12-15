@@ -422,6 +422,68 @@ mod tests {
     }
 
     #[test]
+    fn tapping_a_visible_shutter_only_marks_it_and_a_swipe_does_nothing() {
+        use crate::sim::{RunMode, TOWER_TILE, focus::Target};
+        use mirui::types::Rect;
+        let mut app = App::headless(852, 393);
+        let save = crate::save::install(&mut app, None);
+        let mut g = Game::new(Signal::new(Locale::ZhCn), save);
+        g.set_mode(RunMode::Tower);
+        g.start_run();
+        g.cine = crate::model::Cine::None;
+        let f = Fixed::from_int;
+        let ctr = |i: usize| f(i as i32 * TOWER_TILE + TOWER_TILE / 2);
+        let (host, (c, r), (a, b)) = g.sim.tower.vault_entrance().unwrap();
+        let room = &mut g.sim.tower.rooms[usize::from(host)];
+        room.cleared = true;
+        room.entered = true;
+        room.discovered = true;
+        g.sim.tower.current_room = host;
+        let (x, z) = (ctr(a), ctr(b));
+        (g.sim.player.x, g.sim.player.y) = (x, z);
+        let facing = Fixed::atan2(ctr(r) - z, ctr(c) - x);
+        g.input.viewport = [f(852), f(393)];
+        g.fx.view_rect = Rect::new(f(0), f(0), f(852), f(393));
+        let (w, h) = g.sim.world_bounds();
+        g.fx.follow([x, f(0), z], [f(300), f(180)], [w, h], 16);
+        for third in [false, true] {
+            g.fx.rig.restore(third, facing);
+            let p = crate::view::arena::camera::project(
+                g.fx.camera(),
+                g.fx.view_rect,
+                [ctr(c), f(if third { 22 } else { 12 }), ctr(r)],
+            )
+            .unwrap();
+            let down = TouchSample {
+                phase: TouchPhase::Down,
+                id: 2,
+                x: p.x,
+                y: p.y,
+            };
+            for dx in [36, 0] {
+                g.sim.focus = None;
+                apply_sample(&mut g, down, 100);
+                apply_sample(
+                    &mut g,
+                    TouchSample {
+                        phase: TouchPhase::Up,
+                        x: p.x + f(dx),
+                        ..down
+                    },
+                    165,
+                );
+                assert_eq!(
+                    g.sim.focus.map(|m| m.target),
+                    (dx == 0).then_some(Target::Gate(c, r)),
+                    "3D={third} at {p:?}"
+                );
+                assert!(!g.sim.tower.vault_unlocked);
+                assert!(g.sim.tower.vault_lockdown_timer.is_zero());
+            }
+        }
+    }
+
+    #[test]
     fn skip_taps_do_not_steer_and_cutscenes_still_accept_releases() {
         use crate::data::EnemyId;
         use crate::model::Cine;

@@ -547,6 +547,9 @@ impl Sim {
             * spec.life_mult;
         let (shock_mult, thermal_bonus) = self.spend_charges(rslot);
         let mut ast = spec.flags;
+        if self.tower.active && self.aiming_at_gate() {
+            ast = ast.union(AstFlags::DIRECTED);
+        }
         if thermal_bonus || shock_mult > Fixed::ONE {
             ast.insert(AstFlags::RELAY);
         }

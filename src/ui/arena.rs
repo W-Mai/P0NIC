@@ -2874,11 +2874,8 @@ fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
         )),
         ContextPrompt::VaultGate {
             can_debt: false, ..
-        } => Some(Phrase::new(
-            "Credit full · breach and hold for 10s",
-            "额度不足 · 强拆后守住10秒",
-        )),
-        ContextPrompt::VaultGate { .. } => Some(i18n::CTX_VAULT_BLAST),
+        } => Some(Phrase::new("Insufficient credit", "挂账额度不足")),
+        ContextPrompt::VaultGate { .. } => None,
         ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
         ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
         ContextPrompt::ShopBenchRobbed => Some(i18n::CTX_BENCH_ROBBED_DESC),
@@ -3051,12 +3048,11 @@ fn context_has_secondary(prompt: ContextPrompt) -> bool {
 fn context_has_tertiary(prompt: ContextPrompt) -> bool {
     matches!(
         prompt,
-        ContextPrompt::VaultGate { .. }
-            | ContextPrompt::GlitchRift {
-                can_void_404: true,
-                can_prod_b2: true,
-                ..
-            }
+        ContextPrompt::GlitchRift {
+            can_void_404: true,
+            can_prod_b2: true,
+            ..
+        }
     )
 }
 
@@ -3264,9 +3260,6 @@ fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docke
     match index {
         0 => context_primary_label(prompt, mode),
         1 => context_secondary_label(prompt, mode),
-        _ if matches!(prompt, ContextPrompt::VaultGate { .. }) => {
-            adapt_prompt_key(Phrase::new("Breach [B]", "强拆 [B]").get().to_owned(), mode)
-        }
         _ => adapt_prompt_key(i18n::CTX_RIFT_B2.get().to_string(), mode),
     }
 }
