@@ -1051,7 +1051,8 @@ impl Sim {
                 accel: Fixed::ZERO,
                 sway: Fixed::ZERO,
                 delay: Fixed::ZERO,
-                ast: parent.ast,
+                // Child directions are chosen by the split, not the player.
+                ast: AstFlags(parent.ast.0 & !AstFlags::DIRECTED.0),
                 slot: parent.slot,
                 recurse_depth: parent.recurse_depth.saturating_sub(1),
                 bounce_left: parent.bounce_left.min(1),

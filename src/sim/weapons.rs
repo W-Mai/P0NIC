@@ -61,6 +61,16 @@ impl Sim {
         angle_diff(aim, self.cam_yaw_rad).abs() <= deg_to_rad(Fixed::from_int(half_deg))
     }
 
+    /// Intent belongs to the shot, including pellets delayed by a pattern.
+    /// Changing modes after firing should never arm an old auto shot.
+    pub(super) fn fired_flags(&self, base: AstFlags) -> AstFlags {
+        if self.tower.active && self.aiming_at_gate() {
+            base.union(AstFlags::DIRECTED)
+        } else {
+            base
+        }
+    }
+
     pub(crate) fn update_weapons(&mut self, dt: Fixed, input: AimInput) {
         let (px, py) = (self.player.x, self.player.y);
         let mut as_mult = (Fixed::ONE + Fixed::from_int(self.stat(Stat::AttackSpeed)) / 100)
@@ -546,10 +556,7 @@ impl Sim {
             / speed
             * spec.life_mult;
         let (shock_mult, thermal_bonus) = self.spend_charges(rslot);
-        let mut ast = spec.flags;
-        if self.tower.active && self.aiming_at_gate() {
-            ast = ast.union(AstFlags::DIRECTED);
-        }
+        let mut ast = self.fired_flags(spec.flags);
         if thermal_bonus || shock_mult > Fixed::ONE {
             ast.insert(AstFlags::RELAY);
         }

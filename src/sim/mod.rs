@@ -1293,10 +1293,11 @@ impl Sim {
         let r = radius * (Fixed::ONE + Fixed::from_int(self.stat(Stat::Explosion)) / 100);
         self.feats.scores.add(RunStat::Explosions, 1);
         self.emit(SimEvent::Explosion { x, y, radius: r });
-        // Natural bomb-free physics: explosions shatter cryo ice into 6 shards,
-        // breach nearby props/cracked walls/vault gates, and ignite oil!
+        // A direct explosive hit already paid its breach bonus on impact.
+        // Splash still breaks glass and cracked walls, but cannot choose a
+        // vault or hit the other shutter on behalf of an unrelated shot.
         self.hit_world_prop_opts(x, y, r, damage, true, false);
-        self.damage_tower_wall(x, y, r, damage, true);
+        self.splash_walls(x, y, r, damage);
         self.react_surface_at(x, y, ElementStimulus::PhysicalCrit, damage);
         self.react_surface_at(x, y, ElementStimulus::Fire, damage);
         for i in 0..self.enemies.len() {

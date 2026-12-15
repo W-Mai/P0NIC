@@ -284,7 +284,7 @@ impl Sim {
                             Fixed::ONE,
                             damage,
                             breach,
-                            ast.contains(AstFlags::DIRECTED) || self.aiming_at_gate(),
+                            ast.contains(AstFlags::DIRECTED),
                         );
                     }
                     let fx = old_x + hit.before(x - old_x);

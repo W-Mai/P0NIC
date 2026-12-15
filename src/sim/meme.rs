@@ -151,7 +151,7 @@ impl Sim {
                     true,
                     false,
                 );
-                self.damage_tower_wall(px, py, Fixed::from_int(400), Fixed::from_int(80), true);
+                self.splash_walls(px, py, Fixed::from_int(400), Fixed::from_int(80));
                 self.react_surface_at(
                     px,
                     py,

@@ -336,9 +336,10 @@ impl Sim {
         let buf = self.pattern_buf(pattern, aim, px, py);
         let start = self.projectiles.len();
         self.emit_danmaku(&buf, px, py, true, dmg, Some(id));
+        let fired = self.fired_flags(spec.flags);
         for p in &mut self.projectiles[start..] {
             p.crit = crit;
-            p.ast = spec.flags;
+            p.ast = fired;
             p.slot = rslot as u8;
             p.recurse_depth = spec.recurse_depth;
             p.bounce_left = spec.bounce_left;

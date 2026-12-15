@@ -1147,8 +1147,7 @@ impl Sim {
         }
     }
 
-    /// Helper: weapon explosion that ALSO breaches cracked walls, glass walls,
-    /// laser vault gates, and nearby destructible props!
+    /// Secondary blasts can break glass and cracked walls, never a vault.
     pub(crate) fn explode_with_breach(
         &mut self,
         x: Fixed,
@@ -1159,7 +1158,7 @@ impl Sim {
     ) {
         self.explode(x, y, radius, damage, weapon);
         self.hit_world_prop_opts(x, y, radius, damage, true, false);
-        self.damage_tower_wall(x, y, radius, damage, true);
+        self.splash_walls(x, y, radius, damage);
         self.react_surface_at(x, y, ElementStimulus::Fire, damage);
     }
 }

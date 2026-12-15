@@ -507,7 +507,7 @@ impl Sim {
         }
         let shock_r = Fixed::from_int(75);
         self.hit_world_prop_opts(nx, ny, shock_r, dmg, true, false);
-        self.damage_tower_wall(nx, ny, shock_r, dmg, true);
+        self.splash_walls(nx, ny, shock_r, dmg);
         self.react_surface_at(nx, ny, ElementStimulus::PhysicalCrit, dmg);
         self.emit(SimEvent::Explosion {
             x: nx,

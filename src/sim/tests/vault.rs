@@ -157,6 +157,49 @@ fn a_gate_mark_aims_but_only_real_hits_chip_and_trip_the_lock() {
 }
 
 #[test]
+fn an_old_volley_cannot_be_armed_in_flight_or_by_its_splash() {
+    let mut s = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    let (tx, ty) = approach(&mut s);
+    let (px, py) = (s.player.x, s.player.y);
+    let aim = Fixed::atan2(ty - py, tx - px);
+    let idx = TowerState::world_to_tile(tx, ty);
+    let at = idx.1 * TOWER_COLS + idx.0;
+    let hp = s.tower.tile_hp[at];
+    let volley = |s: &mut Sim| {
+        s.fire_pattern_in_slot(4, WeaponId::ShortArrow, 1, 0, aim, px, py);
+        assert!(!s.projectiles.is_empty());
+    };
+    let advance = |s: &mut Sim| {
+        for _ in 0..60 {
+            s.update_projectiles(FIXED_DT, AimInput::Free);
+        }
+    };
+    volley(&mut s);
+    for p in &mut s.projectiles {
+        p.explosion = Fixed::from_int(96);
+    }
+    s.toggle_aim_mode();
+    s.set_manual_aim(tx, ty);
+    advance(&mut s);
+    s.explode_with_breach(tx, ty, Fixed::from_int(96), Fixed::from_int(150), None);
+    assert_eq!(s.tower.tile_hp[at], hp);
+    assert!(s.tower.vault_lockdown_timer.is_zero());
+    s.projectiles.clear();
+    volley(&mut s);
+    assert!(
+        s.projectiles
+            .iter()
+            .all(|p| p.ast.contains(AstFlags::DIRECTED))
+    );
+    s.toggle_aim_mode();
+    let mut bytes = Vec::new();
+    assert!(s.save_checkpoint(&mut bytes));
+    let mut s = Sim::load_checkpoint(&bytes).unwrap();
+    advance(&mut s);
+    assert!(s.tower.tile_hp[at] < hp);
+}
+
+#[test]
 fn stray_damage_cannot_open_the_gate_and_lockdown_is_resumable() {
     let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
     let (host, (c, r), _) = s.tower.vault_entrance().unwrap();

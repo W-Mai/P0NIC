@@ -1483,6 +1483,12 @@ impl Sim {
         self.damage_wall_contact(x, y, radius, dmg, breach, self.aiming_at_gate())
     }
 
+    // Area effects have no selected panel. This includes passive explosions
+    // while in manual mode and splash from a projectile fired before a mark.
+    pub(super) fn splash_walls(&mut self, x: Fixed, y: Fixed, radius: Fixed, damage: Fixed) {
+        self.damage_wall_contact(x, y, radius, damage, true, false);
+    }
+
     pub(super) fn damage_wall_contact(
         &mut self,
         x: Fixed,

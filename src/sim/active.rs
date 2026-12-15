@@ -480,7 +480,7 @@ impl Sim {
                     true,
                     false,
                 );
-                self.damage_tower_wall(px, py, Fixed::from_int(320), Fixed::from_int(200), true);
+                self.splash_walls(px, py, Fixed::from_int(320), Fixed::from_int(200));
                 self.emit(SimEvent::Explosion {
                     x: px,
                     y: py,
