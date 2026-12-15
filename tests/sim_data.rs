@@ -86,8 +86,9 @@ fn every_item_line_states_a_real_effect() {
 
 #[test]
 fn enemies_consistent_with_bosses() {
-    assert_eq!(EnemyId::COUNT, 53);
-    assert_eq!(EnemyId::ALL.len(), 53);
+    assert_eq!(EnemyId::COUNT, 55);
+    assert_eq!(EnemyId::ALL.len(), EnemyId::COUNT);
+    assert_eq!(EnemyId::ALL[52], EnemyId::ProdOutage);
     let mut bosses = 0;
     for (i, id) in EnemyId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);

@@ -41,6 +41,7 @@ static P5: &[(EnemyId, u16)] = &[
     (EnemyId::Tank, 1),
 ];
 static P6: &[(EnemyId, u16)] = &[
+    (EnemyId::CrossClock, 1),
     (EnemyId::Chaser, 5),
     (EnemyId::Runner, 5),
     (EnemyId::Swarm, 8),
@@ -48,6 +49,7 @@ static P6: &[(EnemyId, u16)] = &[
     (EnemyId::Tank, 1),
 ];
 static P7: &[(EnemyId, u16)] = &[
+    (EnemyId::CrossClock, 1),
     (EnemyId::Chaser, 5),
     (EnemyId::Runner, 5),
     (EnemyId::Swarm, 6),
@@ -57,6 +59,7 @@ static P7: &[(EnemyId, u16)] = &[
     (EnemyId::Malou, 2),
 ];
 static P8: &[(EnemyId, u16)] = &[
+    (EnemyId::SkewClock, 1),
     (EnemyId::Chaser, 4),
     (EnemyId::Runner, 4),
     (EnemyId::Swarm, 4),
@@ -106,6 +109,8 @@ static P10: &[(EnemyId, u16)] = &[
     (EnemyId::Fixme, 1),
 ];
 static P11: &[(EnemyId, u16)] = &[
+    (EnemyId::CrossClock, 1),
+    (EnemyId::SkewClock, 1),
     (EnemyId::Chaser, 3),
     (EnemyId::Runner, 2),
     (EnemyId::Swarm, 2),
@@ -146,7 +151,10 @@ static P12: &[(EnemyId, u16)] = &[
     (EnemyId::Panic, 1),
     (EnemyId::Legacy, 1),
 ];
-static P13: &[(EnemyId, u16)] = &[
+// Mix both lines on open waves. Keep the boss schedule free of clocks.
+const MIXED_LATE: &[(EnemyId, u16)] = &[
+    (EnemyId::CrossClock, 1),
+    (EnemyId::SkewClock, 1),
     (EnemyId::Chaser, 3),
     (EnemyId::Runner, 2),
     (EnemyId::Swarm, 2),
@@ -169,6 +177,8 @@ static P13: &[(EnemyId, u16)] = &[
     (EnemyId::RaceCondition, 1),
     (EnemyId::Assert, 1),
 ];
+
+const P13: &[(EnemyId, u16)] = MIXED_LATE.split_at(2).1;
 
 pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
@@ -291,7 +301,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(46),
         budget: Fixed::from_ratio(67, 10),
-        pool: P13,
+        pool: MIXED_LATE,
         elite_chance: Fixed::from_ratio(3, 25),
         boss: None,
         hp_mult: Fixed::from_ratio(51, 25),
@@ -309,7 +319,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(50),
         budget: Fixed::from_ratio(15, 2),
-        pool: P13,
+        pool: MIXED_LATE,
         elite_chance: Fixed::from_ratio(7, 50),
         boss: None,
         hp_mult: Fixed::from_ratio(11, 5),
@@ -336,7 +346,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(57),
         budget: Fixed::from_ratio(87, 10),
-        pool: P13,
+        pool: MIXED_LATE,
         elite_chance: Fixed::from_ratio(3, 20),
         boss: None,
         hp_mult: Fixed::from_ratio(61, 25),

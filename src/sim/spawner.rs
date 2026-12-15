@@ -100,6 +100,20 @@ impl Sim {
             else {
                 break;
             };
+            // Count the telegraph too. There can be only one of each clock,
+            // and no new clock competing with a contract boss.
+            let picked = if picked.is_clock()
+                && (self.boss_uid.is_some()
+                    || self.enemies.iter().any(|e| e.alive && e.kind == picked)
+                    || self
+                        .hazards
+                        .iter()
+                        .any(|h| matches!(h.kind, HazardKind::Spawn(k, _) if k == picked)))
+            {
+                EnemyId::Shooter
+            } else {
+                picked
+            };
             let cost = spawn_cost(picked);
             if self.spawn_accum < cost {
                 self.next_spawn = Some(picked);
@@ -130,8 +144,17 @@ impl Sim {
                 Fixed::ZERO
             };
             let elite = self.rng.chance(wdef.elite_chance + debt_elite_bonus);
-            let (x, y) = self.edge_point();
-            let r = kind.def().radius;
+            let r = kind.def().radius
+                * if elite {
+                    super::enemies::ELITE_SCALE
+                } else {
+                    Fixed::ONE
+                };
+            let (x, y) = if kind.is_clock() {
+                self.clock_entry(r)
+            } else {
+                self.edge_point()
+            };
             self.add_hazard(Hazard {
                 x,
                 y,
@@ -189,6 +212,47 @@ impl Sim {
                 }
             }
         }
+    }
+
+    /// A stationary foe placed on a distant edge would spend the wave
+    /// shooting out of play. Telegraph an interior position off the hero's
+    /// axes, outside melee range and away from the other clock.
+    fn clock_entry(&mut self, radius: Fixed) -> (Fixed, Fixed) {
+        let f = Fixed::from_int;
+        let start = self.rng.below(8);
+        let offset = self.rng.range(f(72), f(168));
+        let (px, py) = (self.player.x, self.player.y);
+        for i in 0..8 {
+            let side = (start + i) % 8;
+            let (a, b) = if side < 4 {
+                (f(288), offset)
+            } else {
+                (offset, f(288))
+            };
+            let x = px + if side & 1 == 0 { a } else { -a };
+            let y = py + if side & 2 == 0 { b } else { -b };
+            if x < f(48) || x > ARENA_W - f(48) || y < f(48) || y > ARENA_H - f(48) {
+                continue;
+            }
+            let nearby = |ox, oy| dist(x, y, ox, oy) < f(128);
+            if self
+                .enemies
+                .iter()
+                .any(|e| e.alive && e.kind.is_clock() && nearby(e.x, e.y))
+                || self.hazards.iter().any(|h| {
+                    matches!(h.kind, HazardKind::Spawn(k, _) if k.is_clock()) && nearby(h.x, h.y)
+                })
+                || self
+                    .world_props
+                    .props
+                    .iter()
+                    .any(|p| p.blocks_actor() && dist(x, y, p.x, p.y) < p.radius + radius)
+            {
+                continue;
+            }
+            return (x, y);
+        }
+        self.edge_point()
     }
 
     /// A point just inside a random arena edge.

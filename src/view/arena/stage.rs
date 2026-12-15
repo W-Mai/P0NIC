@@ -88,7 +88,7 @@ const SCALE_STEP: i32 = 8;
 const SCALE_BUCKETS: usize = ((SCALE_MAX_Q - SCALE_MIN_Q) / SCALE_STEP) as usize;
 /// The scales an enemy member is drawn at, in Q8: its own size, the hit squash,
 /// the bounces, the boss enlargement and the products of the two.
-const ENEMY_SCALES: [i32; 6] = [256, 218, 320, 327, 384, 480];
+const ENEMY_SCALES: [i32; 7] = [256, 218, 320, 327, 333, 384, 480];
 const ENEMY_BUCKETS: usize = ENEMY_SCALES.len();
 /// The white a flashing enemy is repainted toward, and how hard.
 const FLASH_TINT: [u8; 3] = [255, 255, 255];
@@ -316,9 +316,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
         } else {
             // Yaw and perspective turn the visible ground into a wedge, so the
             // cull asks the projection instead of a world rectangle.
-            let model = models::enemy_model(enemy.kind, enemy.boss_role);
-            let head = Fixed::from_int(i32::from(model.layers))
-                * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+            let head = models::enemy_height(enemy);
             if !actor_in_view(cam, game.fx.view_rect, ex, ez, head) {
                 continue;
             }
@@ -531,19 +529,8 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         pulse.map_or((e.anim, [Fixed::ZERO; 2], Fixed::ZERO), |p| p.pose(e.anim));
     let (mut bob, mut roll, _, sy) =
         gait(kind, cycle, squash, e.state == crate::sim::AiState::Laugh);
-    // The sim grows boss collision radius ~1.5x; the voxel pose follows so the
-    // body, its shadow and the hazard rings agree. The hit squash rides on the
-    // same scale, which is all a stage-only viewport can do: it draws one world
-    // unit per cell, so a smaller member is the same sculpt on a smaller grid.
-    let boss = (e.kind.def().boss || role != crate::sim::BossRole::Standard)
-        && role != crate::sim::BossRole::Phantom;
-    let scale = if boss {
-        models::BOSS_SCALE
-    } else if role == crate::sim::BossRole::Phantom {
-        Fixed::from_ratio(6, 5)
-    } else {
-        Fixed::ONE
-    } * sy;
+    let elite = e.elite && !e.kind.def().boss && role == crate::sim::BossRole::Standard;
+    let scale = models::enemy_scale(e) * sy;
     // The 404 morph has no hit event. Keep its own short flash.
     let flashing = pulse.is_some_and(|p| p.bright())
         || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
@@ -554,7 +541,7 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     {
         enemy_stack(e.kind, scale, flashing)
     } else {
-        enemy_role_stack(e.kind, role, scale, flashing)
+        enemy_role_stack(e.kind, role, scale, flashing && !elite)
     };
     let mut yaw = facing_yaw(e.facing);
     match role {
@@ -577,7 +564,7 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         }
         _ => {}
     }
-    Actor::new(
+    let mut actor = Actor::new(
         stack,
         Pose {
             position: [e.x + dx, bob, e.y + dy],
@@ -586,7 +573,11 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
             roll,
         },
     )
-    .with_enemy(e.kind)
+    .with_enemy(e.kind);
+    if elite {
+        actor.palette = &models::ELITE_COLORS[usize::from(flashing)];
+    }
+    actor
 }
 
 /// One interactive 3D voxel room prop (desk, server rack, battery, coffee
@@ -1539,6 +1530,7 @@ fn gait(
     if let ModelKind::Enemy(k) = kind {
         use crate::data::EnemyId as E;
         match k {
+            E::CrossClock | E::SkewClock => bob = Fixed::ZERO,
             E::Runner | E::Chaser | E::HeavyChaser => {
                 bob = Fixed::sin_rad(cycle * 2).abs() * 3;
             }
@@ -1912,6 +1904,33 @@ mod tests {
         assert_eq!(degrees(at(40, -100)), PORTRAIT_TURN_MIN_DEG);
         // On the hero itself: the three-quarter pose.
         assert_eq!(degrees(at(104, 103)), PORTRAIT_FACING_DEG);
+    }
+
+    #[test]
+    fn elites_match_their_collision_scale_and_keep_a_distinct_palette_on_hit() {
+        use crate::data::{EnemyId, WeaponId};
+        use crate::sim::{RunConfig, Sim};
+        let mut sim = Sim::new(RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::Missile,
+            seed: 10,
+            danger: 0,
+        });
+        for kind in EnemyId::ALL.into_iter().filter(|id| !id.def().boss) {
+            sim.enemies.clear();
+            sim.spawn_enemy(kind, Fixed::from_int(300), Fixed::from_int(400), true);
+            let e = &sim.enemies[0];
+            let scale = models::enemy_scale(e);
+            assert_eq!(e.radius, kind.def().radius * scale);
+            let normal = enemy_stack(kind, Fixed::ONE, false);
+            let elite = enemy_stack(kind, scale, false);
+            assert!(elite.extent()[0] > normal.extent()[0], "{kind:?}");
+            for colors in &models::ELITE_COLORS {
+                assert_eq!(normal.palette().len(), colors.len(), "{kind:?}");
+                assert_ne!(normal.palette(), colors, "{kind:?}");
+            }
+        }
+        assert_ne!(models::ELITE_COLORS[0], models::ELITE_COLORS[1]);
     }
 
     #[test]

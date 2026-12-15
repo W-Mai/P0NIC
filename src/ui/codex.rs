@@ -983,6 +983,21 @@ fn detail_badge(game: &GameHandle) -> String {
         }
         2 => {
             let def = EnemyId::ALL[entry].def();
+            if let crate::data::EnemyBehavior::Clock(pattern) = def.behavior {
+                let axes = match pattern {
+                    crate::data::ClockPattern::Cross => "+",
+                    crate::data::ClockPattern::Skew => "×",
+                };
+                return format!(
+                    "{} {} · {} {:.1}s · {} {}",
+                    i18n::ENEMY_HP.get(),
+                    def.hp.to_int(),
+                    axes,
+                    pattern.interval().to_f32(),
+                    i18n::ENEMY_DMG.get(),
+                    def.damage.to_int()
+                );
+            }
             let prefix = if def.boss { "BOSS · " } else { "" };
             format!(
                 "{prefix}{} {} · {} {} · {} {}",

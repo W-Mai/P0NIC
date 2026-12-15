@@ -15,6 +15,29 @@ fn cfg(character: CharacterId, seed: u64) -> RunConfig {
 }
 
 #[test]
+fn clock_counters_extend_the_codex_without_shifting_existing_runs() {
+    use p0nic::data::EnemyId;
+    let mut m = MetaState::default();
+    m.record_enemy_seen(EnemyId::ProdOutage);
+    m.record_enemy_kill(EnemyId::ProdOutage, true);
+    m.char_runs[0] = 37;
+    m.overtime[0] = 250;
+    let old = m.encode();
+    assert_eq!(old[0], 10);
+    assert_eq!(MetaState::decode(&old), Some(m));
+    m.record_enemy_seen(EnemyId::CrossClock);
+    m.record_enemy_seen(EnemyId::SkewClock);
+    m.record_enemy_kill(EnemyId::SkewClock, false);
+    let mut bytes = m.encode();
+    assert_eq!(bytes[0], 11);
+    assert_eq!(bytes[1..old.len()], old[1..]);
+    assert_eq!(MetaState::decode(&bytes), Some(m));
+    assert!(MetaState::decode(&bytes[..bytes.len() - 1]).is_none());
+    bytes[old.len()] = 255;
+    assert!(MetaState::decode(&bytes).is_none());
+}
+
+#[test]
 fn meta_codec_roundtrip() {
     let mut m = MetaState {
         runs: 7,

@@ -195,6 +195,8 @@ pub enum EnemyLook {
     Capybara,
     Malou,
     Mambo,
+    CrossClock,
+    SkewClock,
 }
 
 impl EnemyLook {
@@ -211,6 +213,8 @@ impl EnemyLook {
             EnemyLook::Burrower => Palette::new([140, 110, 80], [80, 62, 44], [200, 170, 130]),
             EnemyLook::Wraith => Palette::new([130, 130, 190], [70, 70, 120], [200, 200, 255]),
             EnemyLook::Turret => Palette::new([130, 130, 140], [74, 74, 82], [230, 180, 90]),
+            EnemyLook::CrossClock => Palette::new([241, 92, 38], [130, 42, 49], [255, 213, 78]),
+            EnemyLook::SkewClock => Palette::new([208, 47, 113], [100, 29, 83], [255, 154, 188]),
             EnemyLook::Swarm => Palette::new([180, 180, 90], [104, 104, 50], [240, 240, 150]),
             EnemyLook::BigSwarm => Palette::new([160, 160, 80], [92, 92, 44], [220, 220, 130]),
             EnemyLook::HeavyChaser => Palette::new([120, 70, 100], [70, 40, 58], [190, 120, 150]),

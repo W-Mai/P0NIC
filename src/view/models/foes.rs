@@ -1,4 +1,4 @@
-//! The eighteen enemies: fourteen archetypes and four bosses.
+//! The original enemies and stationary clock sentries.
 //!
 //! Every foe is its own sculpt. The normal cast shares one voxel size (one
 //! world unit) and reads by silhouette: horns, snouts, shells, wings, robes.
@@ -84,6 +84,8 @@ pub(super) const fn look(id: EnemyId) -> EnemyLook {
         EnemyId::TheBurnout => EnemyLook::Golem,
         EnemyId::MergeHell => EnemyLook::Tyrant,
         EnemyId::ProdOutage => EnemyLook::Butcher,
+        EnemyId::CrossClock => EnemyLook::CrossClock,
+        EnemyId::SkewClock => EnemyLook::SkewClock,
     }
 }
 
@@ -355,6 +357,56 @@ const fn turret() -> Scratch {
     cyl(&mut g, 1, [CX, 2 * 19 + 1], 6, 14, 24, STEEL_LO);
     cyl(&mut g, 1, [CX, 2 * 19 + 1], 4, 13, 14, GLOW);
     paint_front(&mut g, 26, 29, 23, 24, 1, GLOW);
+    g
+}
+
+/// A stepped clock case with four illuminated outlets. The inlaid dial and
+/// the arms spell + or × even without colour, including from a low camera.
+const fn clock(skew: bool) -> Scratch {
+    let mut g = blank();
+    let c = [CX, CY];
+    ring(&mut g, c, [0; 2], [25; 2], 0, 2, STEEL_LO);
+    ring(&mut g, c, [0; 2], [23; 2], 3, 4, TRIM);
+    ring(&mut g, c, [0; 2], [18; 2], 5, 6, ACCENT);
+    ring(&mut g, c, [0; 2], [16; 2], 7, 13, BODY_LO);
+    let mut y = 11;
+    while y < 45 {
+        let mut x = 11;
+        while x < 45 {
+            let dx = (2 * x + 1 - CX).abs();
+            let dy = (2 * y + 1 - CY).abs();
+            let (along, across) = if skew {
+                ((dx + dy) * 181 / 256, (dx - dy).abs() * 181 / 256)
+            } else if dx > dy {
+                (dx, dy)
+            } else {
+                (dy, dx)
+            };
+            if along <= 32 && across <= 7 {
+                block(&mut g, [x, y, 7], [x, y, 12], STEEL_LO);
+                block(&mut g, [x, y, 10], [x, y, 13], BODY);
+                if along >= 27 {
+                    block(&mut g, [x, y, 8], [x, y, 14], TRIM);
+                    if across <= 4 {
+                        block(&mut g, [x, y, 10], [x, y, 12], GLOW);
+                    }
+                    put(&mut g, x, y, 14, ACCENT_HI);
+                } else if across <= 3 {
+                    put(&mut g, x, y, 14, GLOW);
+                }
+            }
+            if dx * dx + dy * dy <= 17 * 17 {
+                block(&mut g, [x, y, 13], [x, y, 17], BODY);
+                let rim = dx * dx + dy * dy > 13 * 13;
+                put(&mut g, x, y, 18, if rim { ACCENT } else { INK });
+                if across <= 3 && !rim {
+                    put(&mut g, x, y, 19, GLOW);
+                }
+            }
+            x += 1;
+        }
+        y += 1;
+    }
     g
 }
 
@@ -678,6 +730,18 @@ voxel_model!(
     turret(),
     256,
     slots(look(EnemyId::Turret).palette())
+);
+voxel_model!(
+    CROSS_CLOCK,
+    clock(false),
+    256,
+    slots(look(EnemyId::CrossClock).palette())
+);
+voxel_model!(
+    SKEW_CLOCK,
+    clock(true),
+    256,
+    slots(look(EnemyId::SkewClock).palette())
 );
 voxel_model!(SWARM, swarm(), 256, slots(look(EnemyId::Swarm).palette()));
 voxel_model!(

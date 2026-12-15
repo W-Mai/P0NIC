@@ -6,7 +6,9 @@ use super::boss_ai::BossRole;
 use super::pickups::{Hazard, HazardKind};
 use super::projectiles::ProjStyle;
 use super::{MAX_ENEMIES, Sim, SimEvent, dist};
-use crate::data::{EnemyBehavior, EnemyId};
+use crate::data::{ClockPattern, EnemyBehavior, EnemyId};
+
+pub(crate) const ELITE_SCALE: Fixed = Fixed::from_ratio(13, 10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AiState {
@@ -129,17 +131,18 @@ impl Sim {
             vy: Fixed::ZERO,
             hp,
             max_hp: hp,
-            radius: def.radius
-                * if elite {
-                    Fixed::from_ratio(13, 10)
-                } else {
-                    Fixed::ONE
-                },
+            radius: def.radius * if elite { ELITE_SCALE } else { Fixed::ONE },
             facing: Fixed::ZERO,
             elite,
             state: AiState::Spawning,
             state_time: Fixed::ZERO,
-            attack_cd: Fixed::ZERO,
+            // Leave a full readable warning after materialising. Clocks
+            // arriving together start on different beats.
+            attack_cd: match def.behavior {
+                EnemyBehavior::Clock(ClockPattern::Cross) => Fixed::from_ratio(5, 4),
+                EnemyBehavior::Clock(ClockPattern::Skew) => Fixed::from_ratio(33, 20),
+                _ => Fixed::ZERO,
+            },
             hit_flash: Fixed::ZERO,
             burn: Fixed::ZERO,
             burn_dps: Fixed::ZERO,
@@ -215,6 +218,10 @@ impl Sim {
             }
             let is_boss =
                 self.enemies[i].kind.def().boss || self.enemies[i].boss_role != BossRole::Standard;
+            let clock = self.enemies[i].kind.is_clock();
+            if self.cinematic && clock {
+                continue;
+            }
             // Frozen completely during BSOD Stagger!
             if is_boss
                 && (self.enemies[i].stagger_timer > Fixed::ZERO || self.enemies[i].merge_frozen())
@@ -383,6 +390,17 @@ impl Sim {
                             let aim = Fixed::atan2(py - ey, px - ex);
                             self.shooter_danmaku(i, aim);
                             self.enemies[i].attack_cd = Fixed::from_ratio(3, 2);
+                        }
+                    }
+                    EnemyBehavior::Clock(pattern) => {
+                        self.enemies[i].state = AiState::Idle;
+                        if self.enemies[i].attack_cd <= Fixed::ZERO
+                            && self.enemies[i].hp > Fixed::ZERO
+                        {
+                            // Keep the fraction beyond the beat across 30/60/120 Hz.
+                            self.enemies[i].attack_cd += pattern.interval();
+                            self.enemies[i].state = AiState::Shoot;
+                            self.clock_volley(i, pattern);
                         }
                     }
                     EnemyBehavior::Charger => {
@@ -765,7 +783,9 @@ impl Sim {
             let nx = (old_ex + vx * dt).clamp(er, bw - er);
             let ny = (old_ey + vy * dt).clamp(er, bh - er);
             self.move_enemy_to(i, nx, ny);
-            self.enemies[i].facing = Fixed::atan2(diry, dirx);
+            if !clock {
+                self.enemies[i].facing = Fixed::atan2(diry, dirx);
+            }
             if contact && d < er + self.player.radius {
                 let dmg = self.enemy_damage(&self.enemies[i]);
                 // Contact distance was tested before the movement step.
@@ -780,6 +800,63 @@ impl Sim {
         self.feats.scores.high(super::RunStat::Crowd, alive);
         self.feats.scores.high(super::RunStat::Burning, burning);
         self.feats.scores.high(super::RunStat::Chilled, chilled);
+    }
+
+    /// Emit either the full pattern or none. A half volley would teach
+    /// the player that an unsafe lane is safe. One pulse feeds the FX bus.
+    fn clock_volley(&mut self, i: usize, pattern: ClockPattern) {
+        let directions = pattern.directions();
+        if self.projectiles.len() + directions.len() > super::MAX_PROJECTILES {
+            return;
+        }
+        let e = &self.enemies[i];
+        let (x, y, damage) = (e.x, e.y, self.enemy_damage(e));
+        let speed = pattern.speed();
+        let style = match pattern {
+            ClockPattern::Cross => ProjStyle::Star,
+            ClockPattern::Skew => ProjStyle::Kunai,
+        };
+        for [dx, dy] in directions {
+            self.push_enemy_projectile(x, y, [dx * speed, dy * speed], damage, style);
+        }
+        self.emit(SimEvent::EnemyShot { x, y });
+    }
+
+    /// Distance to the first blocking tile or outer edge along a fixed lane.
+    /// Only queried during the warning. Trim the entire ray, including gaps
+    /// between dashes, so it can never reappear on the far side of a wall.
+    pub(crate) fn clock_reach(
+        &self,
+        e: &Enemy,
+        [dx, dy]: [Fixed; 2],
+        pattern: ClockPattern,
+    ) -> Fixed {
+        let (w, h) = self.world_bounds();
+        let mut reach = pattern.speed() * 4;
+        for (pos, dir, bound) in [(e.x, dx, w), (e.y, dy, h)] {
+            if dir > Fixed::ZERO {
+                reach = reach.min((bound - pos) / dir);
+            } else if dir < Fixed::ZERO {
+                reach = reach.min(-pos / dir);
+            }
+        }
+        let clear = |d| {
+            self.tower
+                .shot_path_clear(e.x, e.y, e.x + dx * d, e.y + dy * d)
+        };
+        if clear(reach) {
+            return reach;
+        }
+        let mut lo = Fixed::ZERO;
+        while reach - lo > Fixed::ONE {
+            let mid = (reach + lo) / 2;
+            if clear(mid) {
+                lo = mid;
+            } else {
+                reach = mid;
+            }
+        }
+        lo
     }
 
     /// Shared windup/dash/recover cycle for chargers and the Butcher boss.

@@ -46,6 +46,7 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     // against the smoke and fire, with just the smaller sparks in front.
     deaths_airborne(p, cam, view, &game.fx);
     rings_airborne(p, cam, view, &game.fx);
+    clock_warnings(p, cam, view, &game.sim);
     // Keep the committed strike above loot and blasts, below the actors.
     // It cannot lose its place in the 24 normal spawn / hazard slots.
     if let Some(mark) = intercept(&game.sim) {
@@ -2987,6 +2988,57 @@ fn synergy_airborne_fx(
             Fixed::ONE,
         );
         p.disc(Point::new(cx, cy), Fixed::ONE, col);
+    }
+}
+
+/// Fixed dashes leave the floor readable. They fill from the emitter out
+/// as the beat approaches. Include off-camera emitters whose lanes enter
+/// the view, but clip at the first wall just like the live shot.
+fn clock_warnings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
+    use crate::data::{ClockPattern, EnemyBehavior};
+    let f = Fixed::from_int;
+    for e in &sim.enemies {
+        let EnemyBehavior::Clock(pattern) = e.kind.def().behavior else {
+            continue;
+        };
+        if !e.alive
+            || e.hp <= Fixed::ZERO
+            || e.attack_cd <= Fixed::ZERO
+            || e.attack_cd > ClockPattern::WARNING
+        {
+            continue;
+        }
+        let progress = Fixed::ONE - e.attack_cd / ClockPattern::WARNING;
+        let alpha = (181 + (progress * 72).to_int()) as u8;
+        // Keep the line legible across a bright tile, a lit pool or a
+        // dark passage without covering the gaps between dashes.
+        let shade = Color::rgba(44, 12, 40, alpha - 44);
+        let ink = match pattern {
+            ClockPattern::Cross => Color::rgba(255, 165, 59, alpha),
+            ClockPattern::Skew => Color::rgba(255, 96, 159, alpha),
+        };
+        let hot = Color::rgba(255, 238, 186, alpha);
+        for dir in pattern.directions() {
+            let reach = sim.clock_reach(e, dir, pattern);
+            let [dx, dy] = dir;
+            let point = |d| [e.x + dx * d, Fixed::ONE, e.y + dy * d];
+            let mut d = e.radius + f(3);
+            while d < reach {
+                let end = (d + f(14) + progress * 13).min(reach);
+                let tip = point(end);
+                if !p.occluded(point((d + end) / 2))
+                    && let Some((a, b)) = super::camera::project_segment(cam, view, point(d), tip)
+                {
+                    p.line(a, b, shade, f(4));
+                    p.line(a, b, ink, f(2));
+                    if d < f(40) || (d - progress * reach).abs() < f(24) {
+                        p.disc(b, f(3), ink);
+                        p.disc(b, f(1), hot);
+                    }
+                }
+                d += f(40);
+            }
+        }
     }
 }
 
@@ -6303,9 +6355,7 @@ fn statuses(
         if e.chill <= Fixed::ZERO && e.burn <= Fixed::ZERO {
             continue;
         }
-        let model = models::enemy_model(e.kind, e.boss_role);
-        let head_h = Fixed::from_int(i32::from(model.layers))
-            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
+        let head_h = models::enemy_height(e);
         let mid_base = [fixed(e.x), head_h * Fixed::from_ratio(55, 100), fixed(e.y)];
         let Some(center) = project(cam, view, mid_base) else {
             continue;
@@ -6753,10 +6803,11 @@ fn health_bars(
             };
         let mic =
             sim.room_task.beat == crate::sim::RoomBeat::Speech && uid == sim.room_task.speaker;
-        if enemy.hp >= enemy.max_hp && !marked && !mic {
+        let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
+        let elite = enemy.elite && !boss;
+        if enemy.hp >= enemy.max_hp && !marked && !mic && !elite {
             continue;
         }
-        let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
         // Primary boss already has the top-center segmented HUD bar; avoid
         // drawing a giant redundant floating bar across its sprite.
         if boss && sim.boss_uid == Some(enemy.uid) {
@@ -6765,13 +6816,7 @@ fn health_bars(
         // True crown clearance in world units (accounting for boss scale & 3D
         // pitch foreshortening so the bar always floats cleanly ABOVE the head,
         // never cutting across foreheads or eyes!).
-        let model = models::enemy_model(enemy.kind, enemy.boss_role);
-        let scale = if boss { models::BOSS_SCALE } else { Fixed::ONE };
-        let head = Fixed::from_int(i32::from(model.layers))
-            * Fixed::from_ratio(model.stack.spacing_q8(), 256)
-            * scale
-            * Fixed::from_ratio(118, 100)
-            + Fixed::from_int(6);
+        let head = models::enemy_height(enemy) * Fixed::from_ratio(118, 100) + Fixed::from_int(6);
         if p.occluded([enemy.x, (head - Fixed::from_int(6)) / 2, enemy.y]) {
             continue;
         }
@@ -6827,6 +6872,8 @@ fn health_bars(
         let fill_w = ((Fixed::from_int(w_i) * frac).to_int().clamp(2, w_i) + 1) & !1;
         let fill_col = if boss {
             Color::rgb(220, 114, 244)
+        } else if elite {
+            Color::rgb(255, 177, 38)
         } else {
             Color::rgb(238, 86, 76)
         };
@@ -6850,6 +6897,21 @@ fn health_bars(
             Color::rgba(255, 246, 232, 92),
             Fixed::ZERO,
         );
+        if elite {
+            // Gold end caps also distinguish the meter by shape.
+            for x in [x_i - 2, x_i + w_i] {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(x),
+                        Fixed::from_int(y_i - 2),
+                        Fixed::from_int(2),
+                        Fixed::from_int(h_i + 4),
+                    ),
+                    Color::rgb(255, 228, 148),
+                    Fixed::ZERO,
+                );
+            }
+        }
     }
 }
 

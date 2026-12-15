@@ -10,6 +10,7 @@ mod audit;
 mod balance;
 mod builds;
 mod clockout;
+mod clocks;
 mod encounters;
 mod feats;
 mod incidents;

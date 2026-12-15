@@ -1878,6 +1878,53 @@ impl Sim {
         }
     }
 
+    /// Clocks never chase. Give them open floor with room to dodge, clear of
+    /// solid furniture, doors, the hero and clocks from a previous wave.
+    fn tower_clock_spot(
+        &self,
+        room: RoomDef,
+        kind: EnemyId,
+        seed: (Fixed, Fixed),
+    ) -> Option<(Fixed, Fixed)> {
+        if self.enemies.iter().any(|e| e.alive && e.kind == kind) {
+            return None;
+        }
+        let f = Fixed::from_int;
+        let mut best = None;
+        let mut score = Fixed::MAX;
+        for r in room.y0 + 1..room.y0 + room.h - 1 {
+            for c in room.x0 + 1..room.x0 + room.w - 1 {
+                if self.tower.tile(c.into(), r.into()) != TileKind::Floor {
+                    continue;
+                }
+                let x = f(i32::from(c) * TOWER_TILE + TOWER_TILE / 2);
+                let y = f(i32::from(r) * TOWER_TILE + TOWER_TILE / 2);
+                let d = super::dist(seed.0, seed.1, x, y);
+                if d >= score
+                    || super::dist(self.player.x, self.player.y, x, y) < f(160)
+                    || self
+                        .world_props
+                        .props
+                        .iter()
+                        .any(|p| p.blocks_actor() && super::dist(x, y, p.x, p.y) < p.radius + f(24))
+                    || self.enemies.iter().any(|e| {
+                        let clearance = if e.kind.is_clock() {
+                            f(160)
+                        } else {
+                            e.radius + f(18)
+                        };
+                        e.alive && super::dist(x, y, e.x, e.y) < clearance
+                    })
+                {
+                    continue;
+                }
+                score = d;
+                best = Some((x, y));
+            }
+        }
+        best
+    }
+
     pub(super) fn spawn_tower_room_wave(&mut self, ri: usize) {
         let room = self.tower.rooms[ri];
         if self.tower.rooms[ri].combat_waves_left > 0 {
@@ -2002,6 +2049,13 @@ impl Sim {
         } else {
             (200, 130)
         };
+        // Replace ordinary members in-place, preserving the room's total
+        // population, elite rolls, event speaker and RNG stream.
+        let clocks = match self.tower.floor {
+            0 | 1 => 0,
+            2 | 3 => 1,
+            _ => 2,
+        };
         for k in 0..count {
             let ox = self
                 .rng
@@ -2012,6 +2066,19 @@ impl Sim {
             let sx = (cx + ox).clamp(Fixed::from_int(80), TOWER_W - Fixed::from_int(80));
             let sy = (cy + oy).clamp(Fixed::from_int(80), TOWER_H - Fixed::from_int(80));
             let kind = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
+            if k >= count - clocks {
+                let skew = self.tower.floor >= 3
+                    && (usize::from(room.combat_waves_left) + count - k).is_multiple_of(2);
+                let clock = if skew {
+                    EnemyId::SkewClock
+                } else {
+                    EnemyId::CrossClock
+                };
+                if let Some((x, y)) = self.tower_clock_spot(room, clock, (sx, sy)) {
+                    self.spawn_enemy(clock, x, y, false);
+                    continue;
+                }
+            }
             self.spawn_enemy(kind, sx, sy, k < elites);
         }
         // Tech Debt >= 30%: +1 high-bounty Legacy Bug Mutant elite on first wave of each combat room!

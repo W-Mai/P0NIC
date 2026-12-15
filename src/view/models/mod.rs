@@ -56,6 +56,28 @@ pub struct VoxelModel {
 /// stage's depth radius, the footprint test — scales by this.
 pub const BOSS_SCALE: Fixed = Fixed::from_ratio(3, 2);
 
+pub(crate) use palette::ELITE_COLORS;
+
+pub(crate) fn enemy_scale(e: &crate::sim::Enemy) -> Fixed {
+    use crate::sim::BossRole;
+    if e.boss_role == BossRole::Phantom {
+        Fixed::from_ratio(6, 5)
+    } else if e.kind.def().boss || e.boss_role != BossRole::Standard {
+        BOSS_SCALE
+    } else if e.elite {
+        crate::sim::enemies::ELITE_SCALE
+    } else {
+        Fixed::ONE
+    }
+}
+
+pub(crate) fn enemy_height(e: &crate::sim::Enemy) -> Fixed {
+    let m = enemy_model(e.kind, e.boss_role);
+    Fixed::from_int(i32::from(m.layers))
+        * Fixed::from_ratio(m.stack.spacing_q8(), 256)
+        * enemy_scale(e)
+}
+
 pub use props::{EntryKind, Prop, entry_prop, offer_prop, unknown_prop, visual};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +133,8 @@ pub fn model(kind: ModelKind) -> &'static VoxelModel {
             EnemyId::Burrower => &foes::BURROWER,
             EnemyId::Wraith => &foes::WRAITH,
             EnemyId::Turret => &foes::TURRET,
+            EnemyId::CrossClock => &foes::CROSS_CLOCK,
+            EnemyId::SkewClock => &foes::SKEW_CLOCK,
             EnemyId::Swarm => &foes::SWARM,
             EnemyId::BigSwarm => &foes::BIG_SWARM,
             EnemyId::HeavyChaser => &foes::HEAVY_CHASER,

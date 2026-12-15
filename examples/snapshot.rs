@@ -2,7 +2,8 @@
 //! framebuffer and writes a PNG for visual inspection.
 //!
 //! Usage: `cargo run --example snapshot -- out.png <scene> [--lang zh|en] [--frames N] [--scale N] [--crop N] [--facing DEG]`
-//! Scenes: title, charselect, weaponselect, arena, levelup, shop, pause, results.
+//! Scenes include title, charselect, weaponselect, arena, levelup, shop, pause,
+//! results, clocks and clocks_3d (use --frames 6 for the tell, 48 for the volley).
 //! The model is driven into each scene through its public methods.
 //! `--scale N` renders at N× physical pixels (HiDPI), e.g. `--scale 2` for Retina.
 //! `--crop N` writes only the centred N×N physical block; `--facing DEG` pins the
@@ -1126,6 +1127,71 @@ fn main() {
                 app.tick();
                 game.update(|g| g.sim.player.hp = g.sim.player.max_hp);
             }
+        }
+        "clocks" | "clocks_3d" => {
+            use mirui::input::event::input::PhysicalKey;
+            use p0nic::data::{EnemyId, WeaponId};
+            let f = Fixed::from_int;
+            game.set_mode(sim::RunMode::Classic);
+            game.select_weapon(WeaponId::Missile);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                if scene.ends_with("_3d") {
+                    g.fx.rig.toggle(f(90));
+                    for _ in 0..180 {
+                        g.fx.rig.step(16);
+                    }
+                }
+                // Spawn via real hazards to exercise scaled elite collision
+                // radii, behaviour, telegraph and both presentation paths.
+                g.sim.wave = 11;
+                g.sim.wave_len = f(45);
+                g.sim.weapons[0].cooldown = f(2);
+                let row = if scene.ends_with("_3d") { 188 } else { 129 };
+                for (kind, elite, x, y) in [
+                    (EnemyId::CrossClock, false, -154, 92),
+                    (EnemyId::SkewClock, false, 142, 115),
+                    (EnemyId::Tank, false, -44, row),
+                    (EnemyId::Tank, true, 54, row),
+                    (EnemyId::Chaser, false, -110, -42),
+                    (EnemyId::Chaser, true, 106, -42),
+                ] {
+                    g.sim.hazards.push(sim::Hazard {
+                        x: g.sim.player.x + f(x),
+                        y: g.sim.player.y + f(y),
+                        radius: kind.def().radius,
+                        delay: Fixed::ZERO,
+                        total: FIXED_DT,
+                        damage: Fixed::ZERO,
+                        kind: sim::HazardKind::Spawn(kind, elite),
+                        sky: None,
+                        palm: false,
+                    });
+                }
+                g.sim.step(
+                    FIXED_DT,
+                    MoveInput {
+                        x: Fixed::ZERO,
+                        y: Fixed::ZERO,
+                    },
+                );
+                g.sim.drain_events().for_each(drop);
+                for e in &mut g.sim.enemies {
+                    e.state = sim::AiState::Idle;
+                    e.attack_cd = if e.kind == EnemyId::CrossClock {
+                        Fixed::from_ratio(4, 10)
+                    } else {
+                        Fixed::from_ratio(65, 100)
+                    };
+                }
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                } else {
+                    g.on_key(PhysicalKey::ArrowRight, true, false);
+                }
+            });
         }
         "vfx_showcase" | "vfx_showcase_3d" => {
             let third_person = scene == "vfx_showcase_3d";

@@ -40,6 +40,31 @@ pub(super) const GLOW: u8 = 13;
 pub(super) const EMBER: u8 = 14;
 pub(super) const GOLD: u8 = 15;
 
+/// A shared lacquer, gold trim and warm metal highlights. Rebuild both
+/// shadow banks from the materials so the silhouette stays dark on a hit.
+const fn elite(flash: bool) -> [[u8; 4]; SLOTS] {
+    let colors = slots(Palette::new([171, 81, 247], [248, 160, 38], [255, 222, 88]));
+    let mut base = [[0; 4]; BASE_SLOTS];
+    let mut i = 0;
+    while i < BASE_SLOTS {
+        let [r, g, b, _] = match i as u8 {
+            STEEL => rgba([255, 198, 76]),
+            STEEL_LO => rgba([78, 43, 121]),
+            BONE => rgba([255, 224, 156]),
+            _ => colors[i],
+        };
+        base[i] = if flash && i != INK as usize && i != PUPIL as usize {
+            rgba(lighten([r, g, b], 148))
+        } else {
+            rgba([r, g, b])
+        };
+        i += 1;
+    }
+    expand_slots(base)
+}
+
+pub(crate) static ELITE_COLORS: [[[u8; 4]; SLOTS]; 2] = [elite(false), elite(true)];
+
 const EYE_WHITE: [u8; 3] = [254, 252, 244];
 const PUPIL_INK: [u8; 3] = [20, 16, 28];
 const MOUTH_INK: [u8; 3] = [34, 28, 44];

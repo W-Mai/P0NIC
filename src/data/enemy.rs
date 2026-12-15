@@ -1,4 +1,4 @@
-//! Enemy definitions: 14 normal archetypes + 4 bosses.
+//! Enemy definitions. Append new IDs so checkpoints and codex entries stay stable.
 
 use mirui::types::Fixed;
 
@@ -60,11 +60,13 @@ pub enum EnemyId {
     TheBurnout,
     MergeHell,
     ProdOutage,
+    CrossClock,
+    SkewClock,
 }
 
 impl EnemyId {
-    pub const COUNT: usize = 53;
-    pub const ALL: [Self; 53] = [
+    pub const COUNT: usize = 55;
+    pub const ALL: [Self; Self::COUNT] = [
         EnemyId::Chaser,
         EnemyId::Runner,
         EnemyId::Tank,
@@ -118,10 +120,16 @@ impl EnemyId {
         EnemyId::TheBurnout,
         EnemyId::MergeHell,
         EnemyId::ProdOutage,
+        EnemyId::CrossClock,
+        EnemyId::SkewClock,
     ];
 
     pub fn def(self) -> &'static EnemyDef {
         &ENEMIES[self as usize]
+    }
+
+    pub(crate) fn is_clock(self) -> bool {
+        matches!(self.def().behavior, EnemyBehavior::Clock(_))
     }
 
     /// The roster id a wired roster enemy keeps: `200+` for the mobs, `300+`
@@ -163,8 +171,40 @@ impl EnemyId {
     }
 }
 
-/// AI behavior pattern. Normal enemies share the first twelve; bosses use the
-/// last four multi-phase patterns.
+/// Both the warning and the volley use the same four world-space directions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClockPattern {
+    Cross,
+    Skew,
+}
+
+impl ClockPattern {
+    pub const WARNING: Fixed = Fixed::from_ratio(3, 4);
+
+    pub const fn interval(self) -> Fixed {
+        match self {
+            Self::Cross => Fixed::from_ratio(12, 5),
+            Self::Skew => Fixed::from_ratio(9, 5),
+        }
+    }
+
+    pub const fn speed(self) -> Fixed {
+        match self {
+            Self::Cross => Fixed::from_int(240),
+            Self::Skew => Fixed::from_int(268),
+        }
+    }
+
+    pub fn directions(self) -> [[Fixed; 2]; 4] {
+        let (a, b) = match self {
+            Self::Cross => (Fixed::ONE, Fixed::ZERO),
+            Self::Skew => (Fixed::from_ratio(181, 256), Fixed::from_ratio(181, 256)),
+        };
+        [[a, b], [-b, a], [-a, -b], [b, -a]]
+    }
+}
+
+/// AI behavior pattern shared by one or more enemy models.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum EnemyBehavior {
     Chaser,
@@ -193,6 +233,8 @@ pub enum EnemyBehavior {
     Zen,
     /// Weaves toward the player and flops down with a slam.
     Drifter,
+    /// A stationary clock with a fixed firing period and no target tracking.
+    Clock(ClockPattern),
 }
 
 pub struct EnemyDef {
@@ -952,5 +994,33 @@ pub static ENEMIES: [EnemyDef; EnemyId::COUNT] = [
         drop: 44,
         boss: true,
         look: EnemyLook::Butcher,
+    },
+    EnemyDef {
+        id: EnemyId::CrossClock,
+        name: ("Cross Clock", "十字时钟"),
+        hp: Fixed::from_int(34),
+        speed: Fixed::ZERO,
+        damage: Fixed::from_int(5),
+        radius: Fixed::from_int(16),
+        behavior: EnemyBehavior::Clock(ClockPattern::Cross),
+        armor: Fixed::ONE,
+        knockback_resist: Fixed::ONE,
+        drop: 3,
+        boss: false,
+        look: EnemyLook::CrossClock,
+    },
+    EnemyDef {
+        id: EnemyId::SkewClock,
+        name: ("Skew Clock", "斜向时钟"),
+        hp: Fixed::from_int(38),
+        speed: Fixed::ZERO,
+        damage: Fixed::from_int(6),
+        radius: Fixed::from_int(16),
+        behavior: EnemyBehavior::Clock(ClockPattern::Skew),
+        armor: Fixed::ONE,
+        knockback_resist: Fixed::ONE,
+        drop: 3,
+        boss: false,
+        look: EnemyLook::SkewClock,
     },
 ];

@@ -13,6 +13,10 @@ const ITEM_WORDS: usize = ItemId::COUNT.div_ceil(64);
 // counters. Keep those offsets stable. Version 8 appends the new record
 // after the history, and only once the reward has actually been seen.
 const LEGACY_ITEMS: usize = 808;
+// Versions 2–10 end the in-line enemy table at ProdOutage. Version 11
+// appends later counters after the overtime board, leaving old offsets intact.
+const LEGACY_ENEMIES: usize = 53;
+const _: () = assert!(EnemyId::CrossClock as usize == LEGACY_ENEMIES);
 const _: () =
     assert!(ItemId::Disclaimer as usize == LEGACY_ITEMS && ItemId::COUNT == LEGACY_ITEMS + 1);
 const WEAPON_WORDS: usize = WeaponId::COUNT.div_ceil(64);
@@ -704,9 +708,13 @@ impl MetaState {
         let extra = self.item_count[LEGACY_ITEMS] != 0
             || self.item_max_level[LEGACY_ITEMS] != 0
             || self.item_last_run[LEGACY_ITEMS] != 0;
-        let shifts = self.overtime[0] > 0;
+        let new_enemies = (LEGACY_ENEMIES..EnemyId::COUNT)
+            .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
+        let shifts = new_enemies || self.overtime[0] > 0;
         let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if shifts {
+        v.push(if new_enemies {
+            11
+        } else if shifts {
             10
         } else if records {
             9
@@ -738,10 +746,10 @@ impl MetaState {
         for x in self.weapon_last_run {
             v.extend_from_slice(&x.to_le_bytes());
         }
-        for x in self.enemy_seen {
+        for x in &self.enemy_seen[..LEGACY_ENEMIES] {
             v.extend_from_slice(&x.to_le_bytes());
         }
-        for x in self.enemy_kills {
+        for x in &self.enemy_kills[..LEGACY_ENEMIES] {
             v.extend_from_slice(&x.to_le_bytes());
         }
         for x in self.char_runs {
@@ -807,19 +815,26 @@ impl MetaState {
                 v.extend_from_slice(&n.to_le_bytes());
             }
         }
+        if new_enemies {
+            v.push((EnemyId::COUNT - LEGACY_ENEMIES) as u8);
+            for i in LEGACY_ENEMIES..EnemyId::COUNT {
+                v.extend_from_slice(&self.enemy_seen[i].to_le_bytes());
+                v.extend_from_slice(&self.enemy_kills[i].to_le_bytes());
+            }
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=10).contains(&ver) {
+        if !(1..=11).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
         let inn = if ver == 1 { 800 } else { LEGACY_ITEMS };
         let wn = if ver == 1 { 300 } else { WeaponId::COUNT };
-        let enn = if ver == 1 { 24 } else { EnemyId::COUNT };
+        let enn = if ver == 1 { 24 } else { LEGACY_ENEMIES };
         let mut cur = Cur { b, c: 1 };
         let mut m = Self::default();
         m.runs = cur.u32()?;
@@ -931,6 +946,16 @@ impl MetaState {
             }
             if !m.overtime.windows(2).all(|w| w[0] >= w[1]) {
                 return None;
+            }
+        }
+        if ver >= 11 {
+            let count = usize::from(cur.u8()?);
+            if count > EnemyId::COUNT - LEGACY_ENEMIES {
+                return None;
+            }
+            for i in LEGACY_ENEMIES..LEGACY_ENEMIES + count {
+                m.enemy_seen[i] = cur.u16()?;
+                m.enemy_kills[i] = cur.u32()?;
             }
         }
         Some(m)

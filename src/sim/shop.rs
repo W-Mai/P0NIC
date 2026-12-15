@@ -8,8 +8,8 @@ use mirui::types::{Fixed, Fixed64};
 use super::synergy::RingEntry;
 use super::{ItemInst, MAX_WEAPONS, Phase, Sim, SimEvent, WAVE_COUNT};
 use crate::data::{
-    ActiveArtifactId, EffectSpec, ItemId, ItemPool, MiddlewareId, STAT_COUNT, TransformTag, WAVES,
-    WeaponId, item_transform_tag, weapon_transform_tag,
+    ActiveArtifactId, EffectSpec, EnemyId, ItemId, ItemPool, MiddlewareId, STAT_COUNT,
+    TransformTag, WAVES, WeaponId, item_transform_tag, weapon_transform_tag,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -667,6 +667,13 @@ impl Sim {
         self.meme_on_wave_start();
         self.apply_active_route_fork_start();
         self.tainted_wave_or_room_hook();
+        // Teach each pattern alone before the mixed pool. It still spends
+        // the regular budget and survives a save during the opening beat.
+        self.next_spawn = match self.wave {
+            6 => Some(EnemyId::CrossClock),
+            8 => Some(EnemyId::SkewClock),
+            _ => None,
+        };
         self.phase = Phase::Arena;
         self.emit(SimEvent::WaveStarted { wave: self.wave });
         true

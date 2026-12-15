@@ -121,6 +121,7 @@ impl Sim {
                 self.projectiles[i].vy = vy0 / sp * ns;
             }
             let (vx, vy) = (self.projectiles[i].vx, self.projectiles[i].vy);
+            let (old_x, old_y) = (self.projectiles[i].x, self.projectiles[i].y);
             // Orbital-lock shots circle the player first, then sling outward along tangent.
             if self.projectiles[i].from_player && self.projectiles[i].orbit_timer > Fixed::ZERO {
                 self.projectiles[i].orbit_timer =
@@ -264,6 +265,11 @@ impl Sim {
             let hit_tower_wall = if self.tower.active {
                 let (tc, tr) = TowerState::world_to_tile(x, y);
                 self.tower.tile(tc, tr).blocks_shot()
+                    // A diagonal step can cut through a wall corner without
+                    // ending inside it. Use the same ray as the warning.
+                    || (!self.projectiles[i].from_player
+                        && TowerState::world_to_tile(old_x, old_y) != (tc, tr)
+                        && !self.tower.shot_path_clear(old_x, old_y, x, y))
             } else {
                 false
             };
@@ -455,6 +461,25 @@ impl Sim {
         if self.projectiles.len() >= super::MAX_PROJECTILES {
             return;
         }
+        self.push_enemy_projectile(
+            x,
+            y,
+            [Fixed::cos_rad(aim) * speed, Fixed::sin_rad(aim) * speed],
+            damage,
+            style,
+        );
+        self.emit(super::SimEvent::EnemyShot { x, y });
+    }
+
+    pub(super) fn push_enemy_projectile(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        [vx, vy]: [Fixed; 2],
+        damage: Fixed,
+        style: ProjStyle,
+    ) {
+        debug_assert!(self.projectiles.len() < super::MAX_PROJECTILES);
         let radius = match style {
             ProjStyle::BossOrb | ProjStyle::InterestChain => Fixed::from_int(8),
             _ => Fixed::from_int(5),
@@ -462,8 +487,8 @@ impl Sim {
         self.projectiles.push(Projectile {
             x,
             y,
-            vx: Fixed::cos_rad(aim) * speed,
-            vy: Fixed::sin_rad(aim) * speed,
+            vx,
+            vy,
             radius,
             damage,
             crit: false,
@@ -491,6 +516,5 @@ impl Sim {
             orbit_timer: Fixed::ZERO,
             orbit_angle: Fixed::ZERO,
         });
-        self.emit(super::SimEvent::EnemyShot { x, y });
     }
 }

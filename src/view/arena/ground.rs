@@ -388,29 +388,24 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
             }
             continue;
         }
-        let (x, y, radius, model) = if uid == crate::view::arena::stage::PLAYER_UID {
+        let (x, y, radius, head) = if uid == crate::view::arena::stage::PLAYER_UID {
+            let model = crate::view::models::model(crate::view::models::ModelKind::Player(
+                game.sim.config.character,
+            ));
             (
                 game.sim.player.x,
                 game.sim.player.y,
                 game.sim.player.radius,
-                crate::view::models::model(crate::view::models::ModelKind::Player(
-                    game.sim.config.character,
-                )),
+                Fixed::from_int(i32::from(model.layers))
+                    * Fixed::from_ratio(model.stack.spacing_q8(), 256),
             )
         } else {
             match game.sim.enemies.iter().find(|e| e.uid == uid && e.alive) {
-                Some(e) => (
-                    e.x,
-                    e.y,
-                    e.radius,
-                    crate::view::models::enemy_model(e.kind, e.boss_role),
-                ),
+                Some(e) => (e.x, e.y, e.radius, crate::view::models::enemy_height(e)),
                 None => continue,
             }
         };
         // Skip actors whose body the stage culls off-screen (head above the view).
-        let head = Fixed::from_int(i32::from(model.layers))
-            * Fixed::from_ratio(model.stack.spacing_q8(), 256);
         if let Some(hp) = project(cam, view, [x, head, y])
             && hp.y < view.y - Fixed::from_int(16)
         {
