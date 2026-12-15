@@ -54,8 +54,19 @@ fn standing_in_the_door_does_not_disclose_the_next_room_or_start_combat() {
             usize::from(s.tower.rooms[0].x0) + 1,
             usize::from(s.tower.rooms[0].y0) + 1
         ),
-        Exposure::Memory
+        Exposure::Lit
     );
+    let (a0x, a0y) = s.tower.rooms[0].center_world();
+    assert!(s.tower.live_at(a0x, a0y));
+    let unseen = s.tower.rooms[..usize::from(s.tower.room_count)]
+        .iter()
+        .find(|other| other.active && other.id != 0 && other.id != rm.id)
+        .copied()
+        .expect("at least one unvisited room remains");
+    let (ux, uy) = unseen.center_world();
+    let (uc, ur) = TowerState::world_to_tile(ux, uy);
+    assert_eq!(s.tower.exposure(uc, ur), Exposure::Hidden);
+    assert!(!s.tower.live_at(ux, uy));
     assert!(s.enemies.is_empty());
     let mut bytes = Vec::new();
     assert!(s.save_checkpoint(&mut bytes));

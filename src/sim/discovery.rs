@@ -109,7 +109,6 @@ pub const REVEAL_TIME: Fixed = Fixed::from_ratio(1, 4);
 pub enum Exposure {
     Hidden,
     Threshold,
-    Memory,
     Opening(u8),
     Lit,
 }
@@ -118,7 +117,6 @@ impl Exposure {
     pub fn light(self) -> u8 {
         match self {
             Self::Hidden => 0,
-            Self::Memory => 66,
             Self::Threshold => 120,
             Self::Opening(v) => v,
             Self::Lit => 255,
@@ -212,7 +210,7 @@ impl TowerState {
         }
         if room.id != self.current_room {
             if room.discovered {
-                return Exposure::Memory;
+                return Exposure::Lit;
             }
             let live = self.rooms[usize::from(self.current_room)];
             if room.rim(c, r)
@@ -266,8 +264,8 @@ impl TowerState {
         self.room_exposure(room, c, r)
     }
 
-    /// Dynamic objects disappear from architectural memory. The far half of
-    /// the door stays legible while the hero is crossing the threshold.
+    /// Visited rooms stay lit and visible; unvisited rooms remain hidden behind
+    /// the shroud except for the doorway threshold while crossing into them.
     pub fn live_at(&self, x: Fixed, y: Fixed) -> bool {
         if !self.active {
             return true;

@@ -1173,8 +1173,7 @@ fn tower_floor_overlay(
                 && exposure != crate::sim::Exposure::Lit
                 && !matches!(tk, TileKind::Gap | TileKind::Plinth)
             {
-                // A memory is a low, unlit floor plan. Keep openings,
-                // piers and glazing readable without projecting a live roof.
+                // Opening and threshold tiles stay low and shaded until fully lit.
                 let light = i32::from(exposure.light());
                 let color = match tk {
                     TileKind::DoorVault => (185, 140, 58),
