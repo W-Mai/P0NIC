@@ -548,6 +548,89 @@ fn main() {
                 g.phase_ms = 0;
             });
         }
+        "pier" | "pier_3d" | "pier_cutaway_3d" | "partition_3d" | "lab" | "lab_3d"
+        | "skybridge" | "skybridge_3d" | "landing" | "landing_3d" | "shaft" | "shaft_3d" => {
+            use sim::{RoomKind, TileKind};
+            let (floor, kind, focus) = match scene.trim_end_matches("_3d") {
+                "skybridge" | "landing" => (6, RoomKind::CombatCubicles, TileKind::Gap),
+                "shaft" => (2, RoomKind::ServerRack, TileKind::Gap),
+                "lab" => (3, RoomKind::CombatMeeting, TileKind::ArmoredGlass),
+                _ => (3, RoomKind::EliteTrial, TileKind::Pillar),
+            };
+            game.set_mode(sim::RunMode::Tower);
+            game.set_run_seed(7);
+            game.start_run();
+            game.update(|g| {
+                g.skip_cine();
+                if width < 960 || height < 540 {
+                    g.set_input_mode(p0nic::input::InputMode::Touch);
+                }
+                g.sim.enter_tower_floor(floor, 0);
+                let r = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .find(|r| r.active && r.kind == kind)
+                    .copied()
+                    .unwrap();
+                let (col, row) = (r.y0..r.y0 + r.h)
+                    .flat_map(|row| (r.x0..r.x0 + r.w).map(move |col| (col as usize, row as usize)))
+                    .find(|&(x, y)| g.sim.tower.tile(x, y) == focus)
+                    .unwrap();
+                let f = Fixed::from_int;
+                let centre = |i: usize| f(i as i32 * sim::TOWER_TILE + sim::TOWER_TILE / 2);
+                let (x, y) = (centre(col), centre(row));
+                g.sim.tower.rooms[usize::from(r.id)].cleared = true;
+                g.sim.tower.current_room = r.id;
+                let cut = matches!(scene.as_str(), "pier_cutaway_3d" | "partition_3d");
+                if scene == "partition_3d" {
+                    g.sim.tower.set_tile(col, row, TileKind::WallSolid);
+                }
+                g.sim.player.x = x;
+                g.sim.player.y = if cut { y + f(68) } else { y - f(104) };
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                if kind == RoomKind::CombatCubicles {
+                    g.sim.weapons[0].def = p0nic::data::WeaponId::LevitationStone;
+                    g.sim.compile_ring();
+                    if scene.starts_with("landing") {
+                        g.sim.player.y = y - f(40) - g.sim.player.radius;
+                        g.sim.step(
+                            FIXED_DT,
+                            MoveInput {
+                                x: Fixed::ZERO,
+                                y: Fixed::ONE,
+                            },
+                        );
+                        assert!(g.sim.flight_left() > Fixed::ZERO);
+                        g.sim.player.y = y;
+                        for _ in 0..220 {
+                            g.sim.step(
+                                FIXED_DT,
+                                MoveInput {
+                                    x: Fixed::ZERO,
+                                    y: Fixed::ZERO,
+                                },
+                            );
+                        }
+                    }
+                }
+                if scene.ends_with("_3d") {
+                    g.toggle_camera();
+                    if !cut {
+                        g.fx.rig.turn(f(if kind == RoomKind::EliteTrial {
+                            -28
+                        } else {
+                            22
+                        }));
+                    }
+                    for _ in 0..70 {
+                        g.fx.rig.step(16);
+                    }
+                }
+                g.phase_ms = 2800;
+            });
+        }
         "tower1f" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

@@ -15,6 +15,7 @@ mod encounters;
 mod feats;
 mod incidents;
 mod rooms;
+mod traversal;
 
 fn cfg(weapon: WeaponId) -> RunConfig {
     RunConfig {
@@ -849,7 +850,7 @@ fn stratified_item_pools_and_3_to_1_refactor_merge() {
         let picked = sim.meta_pick_item_pool(ItemPool::RuleBreaker);
         assert_eq!(item_pool(picked), ItemPool::RuleBreaker);
     }
-    // Every single one of the 808 items maps cleanly to one of 5 TransformTags.
+    // Every item maps to one of the five transformation tags.
     for id in ItemId::ALL {
         let _ = item_transform_tag(id);
     }
