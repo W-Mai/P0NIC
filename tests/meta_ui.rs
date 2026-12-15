@@ -137,10 +137,13 @@ fn codex_arrows_turn_pages_and_walk_tabs() {
 
 #[test]
 fn codex_filters_and_fast_jumps() {
+    use p0nic::ui::codex::{COMPACT_PER_PAGE, slot_entry};
+    use p0nic::view::models::EntryKind;
+
     let mut app = App::new(FramebufSurface::with_scale(400, 225, Fixed::ONE, FLUSH));
     let _clock = mock::install();
     mock::set_ms(0);
-    let _game = install(&mut app);
+    let game = install(&mut app);
     app.add_system(sim_input_system::system());
     tick(&mut app);
 
@@ -168,6 +171,12 @@ fn codex_filters_and_fast_jumps() {
     assert_eq!(meta_ui().get().page, 0, "Home goes to the first page");
     press(&mut app, PhysicalKey::End);
     assert_eq!(meta_ui().get().page, last, "End goes to the last page");
+    // The new survey items start a partial compact page beyond index 127.
+    let compact = last_page_of(ItemId::COUNT, COMPACT_PER_PAGE);
+    assert_eq!(usize::from(meta_ui().get().page_compact), compact);
+    for (slot, &id) in ItemId::ALL[compact * COMPACT_PER_PAGE..].iter().enumerate() {
+        assert_eq!(slot_entry(&game, slot, true).0, EntryKind::Item(id));
+    }
     press(&mut app, PhysicalKey::PageUp);
     assert_eq!(
         meta_ui().get().page,

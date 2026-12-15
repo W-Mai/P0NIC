@@ -197,7 +197,7 @@ fn the_codex_page_label_follows_the_data_it_pages() {
     assert_eq!(codex::tab_len(0), ItemId::COUNT);
     assert_eq!(
         codex::last_page_of(codex::tab_len(0), codex::COMPACT_PER_PAGE) + 1,
-        135
+        136
     );
     assert_eq!(
         codex::last_page_of(codex::tab_len(0), codex::WIDE_PER_PAGE) + 1,
