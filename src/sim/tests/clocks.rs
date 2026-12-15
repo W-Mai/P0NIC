@@ -63,6 +63,35 @@ fn volleys_stay_on_beat_and_on_world_axes_when_the_hero_moves_or_the_camera_turn
 }
 
 #[test]
+fn autoplay_steps_off_the_visible_lane_but_respects_cover_and_warning_time() {
+    let f = Fixed::from_int;
+    for (kind, dz) in [(CLOCKS[0], 0), (CLOCKS[1], 160)] {
+        let mut s = Sim::new(cfg(WeaponId::Missile));
+        s.player.x = f(840);
+        s.player.y = f(520 + dz);
+        s.player.invuln = Fixed::ZERO;
+        s.spawn_enemy(kind, f(680), f(520), false);
+        let straight = bot_move(&s);
+        assert_eq!(straight.y * 160, straight.x * dz);
+        s.enemies[0].attack_cd = ClockPattern::WARNING;
+        let step = bot_move(&s);
+        assert_ne!(step.y * 160, step.x * dz);
+        s.player.invuln = f(3);
+        assert_eq!(bot_move(&s), straight);
+        s.player.invuln = Fixed::ZERO;
+        s.tower.active = true;
+        s.tower
+            .set_tile(9, 6 + dz as usize / 160, TileKind::WallSolid);
+        assert_eq!(bot_move(&s), straight);
+        s.tower
+            .set_tile(9, 6 + dz as usize / 160, TileKind::DoorOpen);
+        assert_eq!(bot_move(&s), step);
+        s.enemies[0].attack_cd = Fixed::ZERO;
+        assert_eq!(bot_move(&s), straight);
+    }
+}
+
+#[test]
 fn a_resumed_warning_and_a_full_pool_cannot_fire_twice_or_leak_a_partial_volley() {
     let f = Fixed::from_int;
     let mut s = Sim::new(cfg(WeaponId::Missile));

@@ -64,6 +64,20 @@ pub struct Enemy {
     pub phase_invuln: Fixed,
 }
 
+impl Enemy {
+    /// The public tell is also the only advance information the bot gets.
+    pub(crate) fn clock_warning(&self) -> Option<ClockPattern> {
+        let EnemyBehavior::Clock(pattern) = self.kind.def().behavior else {
+            return None;
+        };
+        (self.alive
+            && self.hp > Fixed::ZERO
+            && self.attack_cd > Fixed::ZERO
+            && self.attack_cd <= ClockPattern::WARNING)
+            .then_some(pattern)
+    }
+}
+
 impl Sim {
     /// Spawn an enemy with wave/danger/elite scaling. Returns its uid (0 if full).
     pub(crate) fn spawn_enemy(&mut self, kind: EnemyId, x: Fixed, y: Fixed, elite: bool) -> u32 {

@@ -43,6 +43,25 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             ) * 2;
             ax += Fixed64::from_fixed(dx) / d64 * w * threat;
             ay += Fixed64::from_fixed(dy) / d64 * w * threat;
+            // Move across a visible lane instead of fleeing down its length.
+            // Once the shot leaves the emitter, dodge_path handles it.
+            if let Some(pattern) = e.clock_warning() {
+                for [ux, uy] in pattern.directions() {
+                    let along = dx * ux + dy * uy;
+                    let side = dy * ux - dx * uy;
+                    if along <= Fixed::ZERO
+                        || side.abs() >= sim.player.radius + Fixed::from_int(8)
+                        || e.attack_cd + along / pattern.speed() <= sim.player.invuln
+                        || along > sim.clock_reach(e, [ux, uy], pattern)
+                    {
+                        continue;
+                    }
+                    let push = if side >= Fixed::ZERO { threat } else { -threat };
+                    ax -= Fixed64::from_fixed(uy) * push;
+                    ay += Fixed64::from_fixed(ux) * push;
+                    break;
+                }
+            }
             // Chargers commit to a visible straight line before moving.
             // Fleeing along it gets the bot pinned against a wall.
             if matches!(e.state, super::AiState::Windup | super::AiState::Dash)

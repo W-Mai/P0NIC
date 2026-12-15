@@ -2995,19 +2995,12 @@ fn synergy_airborne_fx(
 /// as the beat approaches. Include off-camera emitters whose lanes enter
 /// the view, but clip at the first wall just like the live shot.
 fn clock_warnings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
-    use crate::data::{ClockPattern, EnemyBehavior};
+    use crate::data::ClockPattern;
     let f = Fixed::from_int;
     for e in &sim.enemies {
-        let EnemyBehavior::Clock(pattern) = e.kind.def().behavior else {
+        let Some(pattern) = e.clock_warning() else {
             continue;
         };
-        if !e.alive
-            || e.hp <= Fixed::ZERO
-            || e.attack_cd <= Fixed::ZERO
-            || e.attack_cd > ClockPattern::WARNING
-        {
-            continue;
-        }
         let progress = Fixed::ONE - e.attack_cd / ClockPattern::WARNING;
         let alpha = (181 + (progress * 72).to_int()) as u8;
         // Keep the line legible across a bright tile, a lit pool or a
