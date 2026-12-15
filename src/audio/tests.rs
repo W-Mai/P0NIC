@@ -220,7 +220,7 @@ fn level(cue: CueId) -> f64 {
     dba(&first_pass(cue))
 }
 
-const ONE_SHOTS: usize = 66;
+const ONE_SHOTS: usize = 83;
 
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
     synth_bank().cues().iter().filter(|cue| {
@@ -687,7 +687,7 @@ fn events_map_to_the_cues_they_should() {
             },
             Some(PLAYER_HURT),
         ),
-        (SimEvent::PlayerDodged { x: zero, y: zero }, None),
+        (SimEvent::PlayerDodged { x: zero, y: zero }, Some(DASH)),
         (SimEvent::PlayerHealed { amount: zero }, None),
         (SimEvent::PlayerDied, Some(PLAYER_DEATH)),
         (SimEvent::PlayerRevived, None),
@@ -2486,4 +2486,104 @@ fn impact_audio_merges_contacts_and_protects_counter_windows() {
         assert_eq!(cue_at(&event, 0), Some(cue));
         assert_ne!(notes_of(cue), notes_of(CRIT));
     }
+}
+
+#[test]
+fn equipment_and_pickups_have_distinct_feedback_at_every_volume() {
+    let z = Fixed::ZERO;
+    for (weapon, expected) in [
+        (WeaponId::Missile, RANGED_SHOT),
+        (WeaponId::ShortArrow, BOW),
+        (WeaponId::BurstShell, VOLLEY),
+        (WeaponId::Fireball, FLAME),
+        (WeaponId::IceShard, FROST),
+        (WeaponId::SparkOrb, SPARK),
+        (WeaponId::SpiralDanmaku, ORB),
+        (WeaponId::KeyboardWarrior, KEYCAP),
+        (WeaponId::LaserBeam, BEAM),
+    ] {
+        let shot = SimEvent::ShotFired {
+            weapon,
+            slot: 0,
+            x: z,
+            y: z,
+            aim: z,
+        };
+        assert_eq!(cue_at(&shot, 0), Some(expected));
+    }
+    assert_eq!(combat::swing(WeaponId::Sweep, false), SLASH);
+    assert_eq!(combat::swing(WeaponId::HeavyClub, false), SWING);
+    for (kind, expected) in [
+        (crate::sim::PickupKind::Health, HEAL),
+        (crate::sim::PickupKind::Crate, CRATE),
+        (crate::sim::PickupKind::Material, PICKUP),
+    ] {
+        assert_eq!(
+            cue_at(
+                &SimEvent::Pickup {
+                    kind,
+                    x: z,
+                    y: z,
+                    value: 1
+                },
+                0
+            ),
+            Some(expected)
+        );
+    }
+    let (_app, game, _audio, _trace, _clock) = traced!();
+    set_volumes(100, 50);
+    game.update(|state| {
+        state.cues.push(UI_MOVE);
+        state.cues.push(scaled(BLAST));
+        state.cues.push(ABILITY);
+        let queued = state.take_cues();
+        for (i, id) in [UI_MOVE, BLAST, ABILITY].into_iter().enumerate() {
+            assert_eq!(queued[i], Some(sfx::volume_variant(id, 10)));
+        }
+    });
+    set_volumes(100, 100);
+}
+
+#[test]
+fn simultaneous_volleys_rotate_and_explosions_share_one_cooldown() {
+    let mut mix = CombatAudio::default();
+    let mut cues = crate::model::CueQueue::default();
+    let z = Fixed::ZERO;
+    let mut volley = |now| {
+        for _ in 0..2 {
+            for (slot, weapon) in [(4, WeaponId::Fireball), (0, WeaponId::Missile)] {
+                assert!(mix.collect(
+                    &SimEvent::ShotFired {
+                        slot,
+                        weapon,
+                        x: z,
+                        y: z,
+                        aim: z
+                    },
+                    None
+                ));
+            }
+            for radius in [42, 123, 64] {
+                assert!(mix.collect(
+                    &SimEvent::Explosion {
+                        x: z,
+                        y: z,
+                        radius: Fixed::from_int(radius)
+                    },
+                    None
+                ));
+            }
+        }
+        mix.flush(now, &mut cues);
+        cues.take().into_iter().flatten().collect::<Vec<_>>()
+    };
+    assert_eq!(volley(0), [scaled(BIG_BLAST), scaled(RANGED_SHOT)]);
+    assert!(volley(44).is_empty());
+    assert_eq!(volley(45), [scaled(FLAME)]);
+    assert_eq!(volley(90), [scaled(RANGED_SHOT)]);
+    assert_eq!(volley(105), [scaled(BIG_BLAST)]);
+    assert_eq!(volley(135), [scaled(FLAME)]);
+    mix.flush(1000, &mut cues);
+    assert!(cues.take().iter().all(Option::is_none));
 }

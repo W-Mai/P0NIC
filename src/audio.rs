@@ -1,7 +1,6 @@
-//! Synthesised sound effects and music. Every cue is a static score, so audio
-//! needs no asset files: the model maps simulation events to cue ids, the step
-//! system hands them to the audio host, and `install` wires the host sink and
-//! the scene-following music.
+//! Synthesised effects and music. Static scores keep the bank playable on
+//! any mirui sink. SDL and Web Audio share a stereo instrument kit for effects
+//! and use the scene director for live music.
 
 mod combat;
 pub(crate) use combat::CombatAudio;
@@ -56,6 +55,23 @@ pub const MENU_LEAD: CueId = CueId::new(22);
 pub const MENU_SHAKER: CueId = CueId::new(23);
 pub const BATTLE_BASS: CueId = CueId::new(30);
 pub const BATTLE_DRUMS: CueId = CueId::new(33);
+// Keep ids 34..=49 together for the gain variants.
+pub const BOW: CueId = CueId::new(34);
+pub const VOLLEY: CueId = CueId::new(35);
+pub const FLAME: CueId = CueId::new(36);
+pub const FROST: CueId = CueId::new(37);
+pub const SPARK: CueId = CueId::new(38);
+pub const ORB: CueId = CueId::new(39);
+pub const KEYCAP: CueId = CueId::new(40);
+pub const BEAM: CueId = CueId::new(41);
+pub const SLASH: CueId = CueId::new(42);
+pub const HEAVY_HIT: CueId = CueId::new(43);
+pub const BLAST: CueId = CueId::new(44);
+pub const BIG_BLAST: CueId = CueId::new(45);
+pub const DASH: CueId = CueId::new(46);
+pub const ABILITY: CueId = CueId::new(47);
+pub const HEAL: CueId = CueId::new(48);
+pub const CRATE: CueId = CueId::new(49);
 pub const SHOP_BASS: CueId = CueId::new(50);
 pub const SHOP_ARP: CueId = CueId::new(51);
 pub const SHOP_LEAD: CueId = CueId::new(52);
@@ -77,6 +93,8 @@ pub const RESUME: CueId = CueId::new(64);
 pub const SHOP_ENTER: CueId = CueId::new(65);
 /// A Boss enters its next phase: a noise swell up to a tritone.
 pub const BOSS_PHASE: CueId = CueId::new(66);
+/// An unlock announced under the results music.
+pub const MEDAL: CueId = CueId::new(67);
 /// A boss is coming: a rising alarm.
 pub const BOSS_WARN: CueId = CueId::new(75);
 /// A boss lands: a deep impact and the name-card chord.
@@ -285,13 +303,21 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::WaveStarted { .. } => WAVE_START,
         // Clearing the last wave is the only victory the simulation announces.
         SimEvent::WaveCleared { wave } if fixed(*wave) >= fixed(WAVE_COUNT) => VICTORY,
-        SimEvent::MeleeSwing { .. } => SWING,
-        SimEvent::ShotFired { .. } => RANGED_SHOT,
+        SimEvent::MeleeSwing { weapon, thrust, .. } => combat::swing(*weapon, *thrust),
+        SimEvent::ShotFired { weapon, .. } => combat::shot(*weapon),
+        SimEvent::PlayerDodged { .. } => DASH,
+        SimEvent::Explosion { radius, .. } => return combat::blast(*radius),
+        SimEvent::CoverImpact { glass: true, .. } => CONTACT_CRYSTAL,
+        SimEvent::CoverImpact { .. } => CONTACT_METAL,
         // The game batches contact sounds across both simulation substeps.
         SimEvent::EnemyHit { crit: true, .. } => CRIT,
         SimEvent::EnemyKilled { boss: false, .. } => ENEMY_DEATH,
         SimEvent::EnemyKilled { boss: true, .. } if !cine_recent(1, now_ms) => BOSS_DEATH,
-        SimEvent::Pickup { .. } => PICKUP,
+        SimEvent::Pickup { kind, .. } => match kind {
+            crate::sim::PickupKind::Material => PICKUP,
+            crate::sim::PickupKind::Health => HEAL,
+            crate::sim::PickupKind::Crate => CRATE,
+        },
         SimEvent::LevelUp { .. } => LEVEL_UP,
         SimEvent::ShopBought { .. } => SHOP_BUY,
         SimEvent::ShopSold => SHOP_SELL,
@@ -313,11 +339,11 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::TransformationUnlocked { .. } => LEVEL_UP,
         SimEvent::TechDebtOverflow => BOSS_SPAWN,
         SimEvent::HotfixRevive { .. } => LEVEL_UP,
-        SimEvent::ActiveUsed { .. } | SimEvent::MacroUsed { .. } => SHOP_BUY,
+        SimEvent::ActiveUsed { .. } | SimEvent::MacroUsed { .. } => ABILITY,
         SimEvent::MiddlewareInstalled { .. } => SHOP_BUY,
         SimEvent::RingSwapped { .. } => UI_MOVE,
         SimEvent::ShieldBroken { .. } => SHIELD_BREAK,
-        SimEvent::BlackHoleBurst { .. } => CRIT,
+        SimEvent::BlackHoleBurst { .. } => BIG_BLAST,
         SimEvent::BossStaggered { .. } => STAGGER,
         SimEvent::FieldWarning => GRAZE_D,
         SimEvent::FieldStrike(_) => STAMP,
@@ -371,7 +397,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=255) {
+    if !matches!(cue.get(), 1..=17 | 19 | 34..=49 | 60..=99 | 244..=255) {
         return cue;
     }
     match sfx_step() {

@@ -192,11 +192,41 @@ impl Game {
                     self.screen_ms = self.clock_ms;
                     self.focus_index = 0;
                     if a.achievement {
-                        self.cues.push_front(crate::audio::achievement_cue());
+                        self.cues
+                            .push_front(crate::audio::scaled_sfx(crate::audio::MEDAL));
                     }
                 }
             }
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mirui::core::time::mock;
+    use mirui::prelude::App;
+
+    #[test]
+    fn an_end_of_run_unlock_leaves_the_results_melody_clear() {
+        let _time = mock::install();
+        let mut app = App::headless(710, 363);
+        let game = crate::install(&mut app);
+        game.update(|g| {
+            g.sim.phase = Phase::Defeat;
+            g.begin_aftermath();
+            g.aftermath.achievement = true;
+            g.aftermath.elapsed_ms = g.aftermath.cut_ms - 10;
+            g.take_cues();
+            assert!(g.tick_aftermath(16));
+            assert_eq!(g.screen, Screen::Results);
+            let mut cues = g.take_cues().into_iter().flatten();
+            assert_eq!(
+                cues.next(),
+                Some(crate::audio::scaled_sfx(crate::audio::MEDAL))
+            );
+            assert!(cues.next().is_none());
+        });
     }
 }

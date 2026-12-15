@@ -7,7 +7,7 @@
 use mirui::types::Fixed;
 
 use super::pickups::{Hazard, HazardKind};
-use super::{MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim};
+use super::{MAX_HAZARDS, MAX_PROJECTILES, ProjStyle, Projectile, Sim, SimEvent};
 use crate::data::{EnemyId, MoveKind, SkyKind, WeaponId};
 
 pub const DANMAKU_CAP: usize = 64;
@@ -336,6 +336,15 @@ impl Sim {
         let buf = self.pattern_buf(pattern, aim, px, py);
         let start = self.projectiles.len();
         self.emit_danmaku(&buf, px, py, true, dmg, Some(id));
+        if self.projectiles.len() > start {
+            self.emit(SimEvent::ShotFired {
+                slot: rslot as u8,
+                weapon: id,
+                x: px,
+                y: py,
+                aim,
+            });
+        }
         let fired = self.fired_flags(spec.flags);
         for p in &mut self.projectiles[start..] {
             p.crit = crit;

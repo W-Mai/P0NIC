@@ -1797,7 +1797,11 @@ impl Game {
     /// Sound cues raised by the last tick.
     #[model(local)]
     pub fn take_cues(&mut self) -> [Option<CueId>; CUE_SLOTS] {
-        self.cues.take()
+        // Menu actions can enqueue base IDs directly. Already scaled combat
+        // and cinematic variants pass through unchanged.
+        self.cues
+            .take()
+            .map(|slot| slot.map(crate::audio::scaled_sfx))
     }
 
     pub fn set_input_mode(&mut self, mode: InputMode) {
@@ -4789,7 +4793,8 @@ impl Game {
             if self.aftermath.holding() {
                 self.aftermath.achievement = unlocked_any;
             } else if unlocked_any {
-                self.cues.push_front(crate::audio::achievement_cue());
+                self.cues
+                    .push_front(crate::audio::scaled_sfx(crate::audio::MEDAL));
             }
             let meta_bytes = self.sim.meta.encode();
             self.save.update(|s| s.meta_bytes = meta_bytes);

@@ -1,6 +1,5 @@
-//! Sound effects. Each cue is one voice, so an effect is a short line of
-//! notes rather than a single beep: noise bursts and clicks for the attack,
-//! fast pitch runs for sweeps, and a quiet sine a beat later for the tail.
+//! Portable effect scores. The stereo kit also uses these for timing and
+//! melodic phrases. A plain mirui mixer plays each line in one voice.
 //!
 //! The velocities set the loudness order. Critical hits, the player's own
 //! wounds and the boss sit highest, ordinary hits and kills below them, and
@@ -11,16 +10,17 @@ use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
 
 use super::score::{MS, note};
 use super::{
-    ACHIEVEMENT, BOSS_DEATH, BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD,
-    BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, CLEAR, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRIT,
-    ENEMY_DEATH, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HURT_ALLROUNDER, HURT_ASSASSIN,
-    HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER,
-    HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
-    HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, LEVEL_UP, LOW_HP,
-    MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT,
-    RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL,
-    SHOP_SELL, STAGGER, STAMP, SWING, UI_CONFIRM, UI_MOVE, VAULT_ENTER, VICTORY, WAVE_START,
-    WEAKPOINT,
+    ABILITY, ACHIEVEMENT, BEAM, BIG_BLAST, BLAST, BOSS_DEATH, BOSS_DEATH_CINE,
+    BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD, BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, BOW,
+    CLEAR, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, ENEMY_DEATH, FLAME,
+    FROST, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT, HURT_ALLROUNDER,
+    HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER,
+    HURT_HUNTER, HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK,
+    HURT_RANGER, HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP,
+    LEVEL_UP, LOW_HP, MEDAL, MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP,
+    PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK,
+    SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING,
+    UI_CONFIRM, UI_MOVE, VAULT_ENTER, VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -432,6 +432,15 @@ static BOSS_DEATH_CINE_NOTES: [NoteEvent; 11] = [
     note(1340, 420, 60, 38, Waveform::Noise),
 ];
 
+// A and its octave sit inside both the D major win and A minor loss themes.
+// Leave the rest of the bar for the results melody.
+static MEDAL_NOTES: [NoteEvent; 4] = [
+    note(0, 13, 69, 39, Waveform::Noise),
+    note(13, 57, 81, 46, Waveform::Triangle),
+    note(70, 103, 93, 38, Waveform::Sine),
+    note(173, 107, 81, 18, Waveform::Triangle),
+];
+
 /// The same line with every velocity raised by the inverse of the duck, so
 /// it sounds at its normal level while the host is ducked to 35%.
 const fn louder<const N: usize>(notes: &[NoteEvent; N]) -> [NoteEvent; N] {
@@ -629,8 +638,124 @@ static SHIELD_BREAK_NOTES: [NoteEvent; 6] = [
     note(214, 76, 45, 72, Waveform::Sine),
 ];
 
-/// Every effect cue, in id order.
+// Monophonic scores for hosts which consume the public AudioBank directly.
+static BOW_NOTES: [NoteEvent; 3] = [
+    note(0, 14, 66, 48, Waveform::Noise),
+    note(14, 42, 72, 47, Waveform::Triangle),
+    note(56, 104, 54, 26, Waveform::Sine),
+];
+
+static VOLLEY_NOTES: [NoteEvent; 3] = [
+    note(0, 21, 44, 72, Waveform::Noise),
+    note(21, 65, 40, 77, Waveform::Triangle),
+    note(86, 106, 31, 38, Waveform::Sine),
+];
+
+static FLAME_NOTES: [NoteEvent; 3] = [
+    note(0, 23, 53, 65, Waveform::Triangle),
+    note(23, 55, 48, 53, Waveform::Noise),
+    note(78, 132, 42, 42, Waveform::Sine),
+];
+
+static FROST_NOTES: [NoteEvent; 3] = [
+    note(0, 14, 83, 48, Waveform::Noise),
+    note(14, 40, 90, 52, Waveform::Sine),
+    note(54, 125, 78, 35, Waveform::Triangle),
+];
+
+static SPARK_NOTES: [NoteEvent; 3] = [
+    note(0, 12, 76, 43, Waveform::Square),
+    note(12, 36, 86, 52, Waveform::Triangle),
+    note(48, 88, 71, 32, Waveform::Sine),
+];
+
+static ORB_NOTES: [NoteEvent; 3] = [
+    note(0, 21, 60, 48, Waveform::Triangle),
+    note(21, 62, 67, 42, Waveform::Sine),
+    note(83, 118, 60, 27, Waveform::Sine),
+];
+
+static KEYCAP_NOTES: [NoteEvent; 3] = [
+    note(0, 9, 73, 84, Waveform::Noise),
+    note(9, 23, 78, 78, Waveform::Triangle),
+    note(46, 55, 72, 34, Waveform::Sine),
+];
+
+static BEAM_NOTES: [NoteEvent; 3] = [
+    note(0, 24, 72, 52, Waveform::Square),
+    note(24, 90, 64, 56, Waveform::Triangle),
+    note(114, 145, 52, 45, Waveform::Sine),
+];
+
+static SLASH_NOTES: [NoteEvent; 3] = [
+    note(0, 18, 72, 35, Waveform::Noise),
+    note(18, 21, 86, 37, Waveform::Triangle),
+    note(39, 93, 78, 29, Waveform::Sine),
+];
+
+static HEAVY_HIT_NOTES: [NoteEvent; 3] = [
+    note(0, 18, 56, 74, Waveform::Noise),
+    note(18, 44, 48, 95, Waveform::Triangle),
+    note(62, 146, 37, 73, Waveform::Sine),
+];
+
+static BLAST_NOTES: [NoteEvent; 4] = [
+    note(0, 25, 60, 84, Waveform::Noise),
+    note(25, 52, 42, 104, Waveform::Triangle),
+    note(77, 146, 32, 80, Waveform::Sine),
+    note(223, 110, 48, 26, Waveform::Noise),
+];
+
+static BIG_BLAST_NOTES: [NoteEvent; 4] = [
+    note(0, 32, 59, 93, Waveform::Noise),
+    note(32, 82, 38, 104, Waveform::Triangle),
+    note(114, 227, 31, 97, Waveform::Sine),
+    note(341, 246, 44, 31, Waveform::Noise),
+];
+
+static DASH_NOTES: [NoteEvent; 3] = [
+    note(0, 39, 53, 38, Waveform::Noise),
+    note(39, 59, 59, 48, Waveform::Triangle),
+    note(98, 80, 66, 26, Waveform::Sine),
+];
+
+static ABILITY_NOTES: [NoteEvent; 3] = [
+    note(0, 42, 52, 65, Waveform::Triangle),
+    note(42, 96, 64, 53, Waveform::Sine),
+    note(138, 183, 71, 47, Waveform::Triangle),
+];
+
+static HEAL_NOTES: [NoteEvent; 3] = [
+    note(0, 79, 74, 43, Waveform::Triangle),
+    note(79, 128, 81, 37, Waveform::Sine),
+    note(207, 102, 86, 21, Waveform::Sine),
+];
+
+static CRATE_NOTES: [NoteEvent; 4] = [
+    note(0, 18, 59, 51, Waveform::Noise),
+    note(18, 58, 60, 47, Waveform::Triangle),
+    note(76, 78, 67, 39, Waveform::Sine),
+    note(154, 201, 76, 32, Waveform::Sine),
+];
+
+/// All effect scores, including the original 17 effects.
 pub(super) const SFX_CUES: &[AudioCue] = &[
+    AudioCue::new(BOW, Score::new(MS, 170, false, &BOW_NOTES)),
+    AudioCue::new(VOLLEY, Score::new(MS, 216, false, &VOLLEY_NOTES)),
+    AudioCue::new(FLAME, Score::new(MS, 230, false, &FLAME_NOTES)),
+    AudioCue::new(FROST, Score::new(MS, 196, false, &FROST_NOTES)),
+    AudioCue::new(SPARK, Score::new(MS, 155, false, &SPARK_NOTES)),
+    AudioCue::new(ORB, Score::new(MS, 208, false, &ORB_NOTES)),
+    AudioCue::new(KEYCAP, Score::new(MS, 110, false, &KEYCAP_NOTES)),
+    AudioCue::new(BEAM, Score::new(MS, 264, false, &BEAM_NOTES)),
+    AudioCue::new(SLASH, Score::new(MS, 149, false, &SLASH_NOTES)),
+    AudioCue::new(HEAVY_HIT, Score::new(MS, 212, false, &HEAVY_HIT_NOTES)),
+    AudioCue::new(BLAST, Score::new(MS, 344, false, &BLAST_NOTES)),
+    AudioCue::new(BIG_BLAST, Score::new(MS, 615, false, &BIG_BLAST_NOTES)),
+    AudioCue::new(DASH, Score::new(MS, 187, false, &DASH_NOTES)),
+    AudioCue::new(ABILITY, Score::new(MS, 351, false, &ABILITY_NOTES)),
+    AudioCue::new(HEAL, Score::new(MS, 319, false, &HEAL_NOTES)),
+    AudioCue::new(CRATE, Score::new(MS, 388, false, &CRATE_NOTES)),
     AudioCue::new(UI_MOVE, Score::new(MS, 42, false, &UI_MOVE_NOTES)),
     AudioCue::new(UI_CONFIRM, Score::new(MS, 230, false, &UI_CONFIRM_NOTES)),
     AudioCue::new(WAVE_START, Score::new(MS, 640, false, &WAVE_START_NOTES)),
@@ -683,6 +808,7 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(RESUME, Score::new(MS, 170, false, &RESUME_NOTES)),
     AudioCue::new(SHOP_ENTER, Score::new(MS, 320, false, &SHOP_ENTER_NOTES)),
     AudioCue::new(BOSS_PHASE, Score::new(MS, 720, false, &BOSS_PHASE_NOTES)),
+    AudioCue::new(MEDAL, Score::new(MS, 280, false, &MEDAL_NOTES)),
     AudioCue::new(BOSS_WARN, Score::new(MS, 900, false, &BOSS_WARN_NOTES)),
     AudioCue::new(BOSS_INTRO, Score::new(MS, 1170, false, &BOSS_INTRO_NOTES)),
     AudioCue::new(
@@ -773,7 +899,7 @@ pub(super) const fn volume_variant(cue: CueId, step: u16) -> CueId {
     CueId::new(cue.get() + 256 * step)
 }
 
-const fn find_cue(id: CueId) -> AudioCue {
+pub(super) const fn find_cue(id: CueId) -> AudioCue {
     let mut i = 0;
     while i < SFX_CUES.len() {
         if SFX_CUES[i].id.get() == id.get() {
@@ -882,6 +1008,22 @@ macro_rules! variant_bank {
 }
 
 variant_bank! {
+    bow: BOW, BOW_NOTES;
+    volley: VOLLEY, VOLLEY_NOTES;
+    flame: FLAME, FLAME_NOTES;
+    frost: FROST, FROST_NOTES;
+    spark: SPARK, SPARK_NOTES;
+    orb: ORB, ORB_NOTES;
+    keycap: KEYCAP, KEYCAP_NOTES;
+    beam: BEAM, BEAM_NOTES;
+    slash: SLASH, SLASH_NOTES;
+    heavy_hit: HEAVY_HIT, HEAVY_HIT_NOTES;
+    blast: BLAST, BLAST_NOTES;
+    big_blast: BIG_BLAST, BIG_BLAST_NOTES;
+    dash: DASH, DASH_NOTES;
+    ability: ABILITY, ABILITY_NOTES;
+    heal: HEAL, HEAL_NOTES;
+    crate_pickup: CRATE, CRATE_NOTES;
     ui_move: UI_MOVE, UI_MOVE_NOTES;
     ui_confirm: UI_CONFIRM, UI_CONFIRM_NOTES;
     wave_start: WAVE_START, WAVE_START_NOTES;
@@ -922,6 +1064,7 @@ variant_bank! {
     resume: RESUME, RESUME_NOTES;
     shop_enter: SHOP_ENTER, SHOP_ENTER_NOTES;
     boss_phase: BOSS_PHASE, BOSS_PHASE_NOTES;
+    medal: MEDAL, MEDAL_NOTES;
     boss_warn: BOSS_WARN, BOSS_WARN_NOTES;
     boss_intro: BOSS_INTRO, BOSS_INTRO_NOTES;
     boss_intro_loud: BOSS_INTRO_LOUD, BOSS_INTRO_LOUD_NOTES;

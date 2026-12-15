@@ -230,7 +230,7 @@ fn event_table() -> Vec<(SimEvent, Option<CueId>)> {
                 x: num(0.0_f32),
                 y: num(0.0_f32),
             },
-            None,
+            Some(audio::DASH),
         ),
         (
             SimEvent::PlayerHealed {

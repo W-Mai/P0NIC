@@ -612,6 +612,30 @@ fn every_spell_card_spawns_hazards() {
 }
 
 #[test]
+fn a_ring_volley_emits_one_shot_only_when_it_spawns() {
+    let id = WeaponId::RingDanmaku;
+    let mut sim = Sim::new(cfg(id));
+    let fire = |sim: &mut Sim| {
+        sim.fire_pattern_in_slot(
+            id.def().pattern,
+            id,
+            1,
+            0,
+            Fixed::ZERO,
+            sim.player.x,
+            sim.player.y,
+        );
+        sim.drain_events()
+            .filter(|ev| matches!(ev, SimEvent::ShotFired { weapon, slot: 0, .. } if *weapon == id))
+            .count()
+    };
+    assert_eq!(fire(&mut sim), 1);
+    assert!(sim.projectiles.len() > 1);
+    sim.projectiles.resize(MAX_PROJECTILES, sim.projectiles[0]);
+    assert_eq!(fire(&mut sim), 0);
+}
+
+#[test]
 fn phase_switch_clears_barrage_and_emits() {
     let mut sim = Sim::new(cfg(WeaponId::Missile));
     push_enemy(
