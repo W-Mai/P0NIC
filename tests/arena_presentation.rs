@@ -479,11 +479,100 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
     }
 }
 
+fn approach_vault(game: &GameHandle) {
+    use p0nic::{data::WeaponId, i18n::Lang, input::InputMode};
+    let ctr = |n: usize| Fixed::from_int(n as i32 * sim::TOWER_TILE + sim::TOWER_TILE / 2);
+    game.set_mode(sim::RunMode::Tower);
+    game.set_run_seed(9);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.set_lang(Lang::En);
+        g.set_input_mode(InputMode::Keyboard);
+        let s = &mut g.sim;
+        s.enter_tower_floor(4, 0);
+        let (host, (c, r), (a, b)) = s.tower.vault_entrance().unwrap();
+        let room = &mut s.tower.rooms[usize::from(host)];
+        room.cleared = true;
+        room.discovered = true;
+        room.entered = true;
+        room.combat_waves_left = 0;
+        s.tower.current_room = host;
+        s.player.x = ctr(a);
+        s.player.y = ctr(b);
+        s.player.facing = Fixed::atan2(ctr(r) - ctr(b), ctr(c) - ctr(a));
+        s.weapons[0].def = WeaponId::Missile;
+        s.weapons[0].tier = 2;
+        s.weapons[0].cooldown = Fixed::ZERO;
+        s.compile_ring();
+        s.drain_events().for_each(drop);
+    });
+}
+
+#[test]
+fn a_vault_touch_never_switches_payment_when_credit_runs_out() {
+    use mirui::input::event::input::PointerKind;
+    use mirui::input::event::sim::{SimCommand, SimulatedInput, sim_input_system};
+    use mirui::surface::InputEvent;
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::input::InputMode;
+
+    let _clock = mock::install();
+    for (w, h) in [(640, 294), (360, 680)] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        app.add_system(sim_input_system::system());
+        approach_vault(&game);
+        game.update(|g| g.set_input_mode(InputMode::Touch));
+        tick(&mut app, 7);
+        let center = |world: &mirui::ecs::World, prefix: &str| {
+            world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    let r = world.get::<ComputedRect>(e)?.0;
+                    (r.w > Fixed::ZERO
+                        && !is_hidden_in_tree(world, e)
+                        && t.resolve(None).starts_with(prefix))
+                    .then_some((r.x + r.w / 2, r.y + r.h / 2))
+                })
+                .unwrap_or_else(|| panic!("{w}x{h}: missing {prefix}"))
+        };
+        let cash = center(&app.world, "Need");
+        let credit = center(&app.world, "Debt");
+        game.update(|g| {
+            g.sim.player.materials = 500;
+            g.sim.debt.pct = 92;
+        });
+        tick(&mut app, 5);
+        let price = game.read(|g| g.sim.vault_pay_cost());
+        assert_eq!(center(&app.world, "Pay ("), cash);
+        assert_eq!(center(&app.world, "No credit"), credit);
+        for ((x, y), paid) in [(credit, false), (cash, true)] {
+            assert!(!game.read(|g| p0nic::touch::should_capture_combat_touch(g, x, y)));
+            let kind = PointerKind::Touch;
+            for event in [
+                InputEvent::PointerDown { kind, id: 0, x, y },
+                InputEvent::PointerUp { kind, id: 0, x, y },
+            ] {
+                app.add_resource(SimulatedInput::new(vec![SimCommand::at(0, event)]));
+                tick(&mut app, 1);
+            }
+            game.read(|g| {
+                assert_eq!(g.sim.tower.vault_unlocked, paid);
+                assert_eq!(g.sim.debt.pct, 92);
+                assert_eq!(g.sim.player.materials, if paid { 500 - price } else { 500 });
+            });
+        }
+    }
+}
+
 #[test]
 fn a_vault_panel_stays_targetable_after_switching_from_keys_to_touch() {
     use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::input::InputMode;
     use p0nic::touch::{TouchPhase, TouchSample, apply_sample};
-    use p0nic::{data::WeaponId, i18n::Lang, input::InputMode};
     let _clock = mock::install();
     let ctr = |n: usize| Fixed::from_int(n as i32 * sim::TOWER_TILE + sim::TOWER_TILE / 2);
     for (w, h, mode) in [
@@ -494,31 +583,7 @@ fn a_vault_panel_stays_targetable_after_switching_from_keys_to_touch() {
         mock::set_ms(0);
         let mut app = App::headless(w, h);
         let game = install(&mut app);
-        game.set_mode(sim::RunMode::Tower);
-        game.set_run_seed(9);
-        game.start_run();
-        game.update(|g| {
-            g.skip_cine();
-            g.set_lang(Lang::En);
-            g.set_input_mode(InputMode::Keyboard);
-            let s = &mut g.sim;
-            s.enter_tower_floor(4, 0);
-            let (host, (c, r), (a, b)) = s.tower.vault_entrance().unwrap();
-            let room = &mut s.tower.rooms[usize::from(host)];
-            room.cleared = true;
-            room.discovered = true;
-            room.entered = true;
-            room.combat_waves_left = 0;
-            s.tower.current_room = host;
-            s.player.x = ctr(a);
-            s.player.y = ctr(b);
-            s.player.facing = Fixed::atan2(ctr(r) - ctr(b), ctr(c) - ctr(a));
-            s.weapons[0].def = WeaponId::Missile;
-            s.weapons[0].tier = 2;
-            s.weapons[0].cooldown = Fixed::ZERO;
-            s.compile_ring();
-            s.drain_events().for_each(drop);
-        });
+        approach_vault(&game);
         tick(&mut app, 7);
         game.update(|g| g.set_input_mode(mode));
         tick(&mut app, 5);

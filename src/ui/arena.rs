@@ -2872,9 +2872,6 @@ fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
             "Walk out to bank this round",
             "离开房间，保留本轮收益",
         )),
-        ContextPrompt::VaultGate {
-            can_debt: false, ..
-        } => Some(Phrase::new("Insufficient credit", "挂账额度不足")),
         ContextPrompt::VaultGate { .. } => None,
         ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
         ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
@@ -3008,6 +3005,9 @@ fn context_secondary_label(prompt: ContextPrompt, mode: InputMode) -> String {
         ContextPrompt::Pedestal { debt_cost, .. } => {
             format!("{} (+{debt_cost}%)", i18n::CTX_DEBT_BUY.get())
         }
+        ContextPrompt::VaultGate {
+            can_debt: false, ..
+        } => Phrase::new("No credit", "额度不足").get().to_owned(),
         ContextPrompt::VaultGate { debt_cost, .. } => {
             format!("{} +{debt_cost}%", i18n::CTX_VAULT_DEBT.get())
         }
@@ -3247,6 +3247,23 @@ fn context_hover_card(game: model!(Game)) -> Entity {
 
 fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docked: bool) -> String {
     if docked
+        && mode != InputMode::Touch
+        && let ContextPrompt::VaultGate {
+            pay_cost,
+            debt_cost,
+            can_afford,
+            can_debt,
+        } = prompt
+    {
+        // A short keyboard/gamepad dock can share a 360px row with the HUD.
+        let compact = |phrase: Phrase| adapt_prompt_key(phrase.get().replace(" [", "["), mode);
+        match index {
+            0 if can_afford => return format!("{} {pay_cost}", compact(i18n::CTX_VAULT_PAY)),
+            1 if can_debt => return format!("{}+{debt_cost}%", compact(i18n::CTX_VAULT_DEBT)),
+            _ => {}
+        }
+    }
+    if docked
         && let ContextPrompt::GlitchRift {
             can_nasdaq,
             can_void_404,
@@ -3268,6 +3285,58 @@ fn context_action_label(prompt: ContextPrompt, mode: InputMode, index: u8, docke
     }
 }
 
+// Keep both hit targets stationary when the player runs out of credit or
+// materials. A tap where "Debt" used to be must never pay with materials.
+fn gate_slot_width(prompt: ContextPrompt, index: u8, docked: bool) -> Dimension {
+    let ContextPrompt::VaultGate { pay_cost, .. } = prompt else {
+        return Dimension::Auto;
+    };
+    let extra_digits = i32::from(pay_cost >= 1000) + i32::from(pay_cost >= 10000);
+    let width = if index == 0 {
+        76 + 6 * extra_digits
+    } else {
+        78
+    };
+    Dimension::px(width + if docked { 0 } else { 30 })
+}
+
+fn gate_slot_locked(prompt: ContextPrompt, index: u8) -> bool {
+    match prompt {
+        ContextPrompt::VaultGate {
+            can_afford,
+            can_debt,
+            ..
+        } => {
+            if index == 0 {
+                !can_afford
+            } else {
+                !can_debt
+            }
+        }
+        _ => false,
+    }
+}
+
+#[compose]
+fn locked_gate_slot(game: model!(Game), docked: bool, index: u8) -> Entity {
+    ui! {
+        View (
+            visible: ${ gate_slot_locked(game.hud().context_prompt, index) },
+            width: ${ gate_slot_width(game.hud().context_prompt, index, docked) },
+            height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+            align: AlignItems::Center, justify: JustifyContent::Center
+        ) [Surface { skin: Skin::CardMuted, accent: theme::EDGE_SOFT }, CombatButton, IgnoreHitTest] {
+            Text (
+                style: LABEL, font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), index, docked) },
+                capacity: 32
+            )
+        }
+    }
+}
+
 #[compose]
 fn context_actions(game: model!(Game), docked: bool) -> Entity {
     let button_padding = Padding::hv_px(if docked { 5 } else { 10 }, 0);
@@ -3277,7 +3346,10 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
             shrink: 0, gap: if docked { 4 } else { theme::GAP_SM },
             align: AlignItems::Center
         ) {
+            locked_gate_slot (game.clone(), docked, 0)
             View (
+                visible: ${ !gate_slot_locked(game.hud().context_prompt, 0) },
+                width: ${ gate_slot_width(game.hud().context_prompt, 0, docked) },
                 height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
                 padding: button_padding,
                 align: AlignItems::Center,
@@ -3296,8 +3368,10 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     capacity: 32
                 )
             }
+            locked_gate_slot (game.clone(), docked, 1)
             View (
                 visible: ${ context_has_secondary(game.hud().context_prompt) },
+                width: ${ gate_slot_width(game.hud().context_prompt, 1, docked) },
                 height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
                 padding: button_padding,
                 align: AlignItems::Center,
