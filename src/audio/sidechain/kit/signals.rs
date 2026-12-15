@@ -1,187 +1,169 @@
-//! Keep the game's melodies and the timing of the camera beats. Give the
-//! notes overlapping bodies and releases, with physical accents on the cuts.
-use super::{AudioCue, Sound, foley};
+//! The existing score supplies note positions, including rests for the
+//! camera cuts. Use short pulse gates for menus and triangle accompaniment
+//! for the longer phrases, leaving the music sequencer untouched.
+use super::dsp::{Lead, Sound, hz};
+use super::{AudioCue, impact};
 use crate::audio::*;
 use mirui::audio::Waveform;
 
-fn melody(s: &mut Sound, cue: &AudioCue, level: f32, horn: bool) {
+fn melody(s: &mut Sound, cue: &AudioCue, level: f32) {
     let notes = cue.score.notes;
-    let top = notes.iter().map(|n| n.velocity).max().unwrap_or(1) as f32;
+    let top = f32::from(notes.iter().map(|n| n.velocity).max().unwrap_or(1));
     for note in notes {
+        let at = usize::from(note.start_ticks);
+        let ms = usize::from(note.duration_ticks);
+        let gain = level * f32::from(note.velocity) / top;
         if note.waveform == Waveform::Noise {
+            s.noise(
+                at,
+                ms,
+                &[11300., 7820., 4320., 2540., 1070., 620.],
+                gain,
+                ms as f32 * 0.46,
+            );
             continue;
         }
-        let hz = 440. * 2_f32.powf((f32::from(note.pitch) - 69.) / 12.);
-        let at = usize::from(note.start_ticks);
-        let tail = f32::from(note.duration_ticks) * 0.45 + 28.;
-        let gain = level * f32::from(note.velocity) / top;
-        if horn {
-            // Two reeds beating together above the low octave.
-            s.ring(at, hz * 0.5, gain * 0.69, tail * 1.5);
-            s.ring(at + 11, hz * 0.497, gain * 0.49, tail * 1.55);
-            s.ring(at, hz, gain * 0.75, tail);
-            s.ring(at + 6, hz * 1.012, gain * 0.43, tail);
-            s.ring(at, hz * 2., gain * 0.38, tail * 0.84);
-            s.ring(at, hz * 3., gain * 0.23, tail * 0.6);
-            s.ring(at, hz * 4., gain * 0.14, tail * 0.53);
-            s.ring(at + 2, hz * 5.01, gain * 0.13, tail * 0.72);
-            s.ring(at + 3, hz * 7., gain * 0.085, tail * 0.6);
+        let root = hz(note.pitch);
+        let gate = (ms * 15 / 16).max(1);
+        let decay = ms as f32 * 0.58;
+        let lead = if note.waveform == Waveform::Square {
+            Lead::SQUARE
         } else {
-            // Damped mallet, with the metal overtone dying first.
-            s.ring(at, hz, gain, tail);
-            s.ring(at + 2, hz * 0.5, gain * 0.35, tail * 0.86);
-            s.ring(at, hz * 2.002, gain * 0.25, tail * 0.43);
-            s.ring(at, (hz * 3.98).min(8900.), gain * 0.14, 11.);
-            s.air(at, 1200., 4900., 0.3, gain * 0.42, 5.);
+            Lead::QUARTER
+        };
+        s.lead(at, gate, &[root], gain, decay, lead);
+        // A soft lower octave supports high UI notes on small speakers.
+        if root >= 190. {
+            s.bass(at, gate, &[root * 0.5], gain * 0.48, decay * 1.2);
         }
     }
 }
 
-pub(super) fn play(s: &mut Sound, cue: &AudioCue, pitch: f32) -> (f32, f32) {
+pub(super) fn play(s: &mut Sound, cue: &AudioCue) -> f32 {
     let id = cue.id;
     match id {
-        STAMP => {
-            foley::latch(s, 0, 670., 0.53);
-            foley::latch(s, 43, 233., 1.);
-            s.air(45, 80., 1600., 0.6, 1.5, 17.);
-            s.sweep(43, 240., 79., 6., 1., 32.);
-            (0.37, 0.47)
+        UI_MOVE => {
+            s.lead(0, 34, &[1175., 1568.], 0.47, 14., Lead::THIN);
+            s.bass(0, 22, &[587., 784.], 0.43, 12.);
+            0.105
+        }
+        UI_CONFIRM | PAUSE | RESUME | SHOP_ENTER => {
+            melody(s, cue, 0.54);
+            0.14
+        }
+        PICKUP => {
+            s.arp(0, &[88, 95], 23, 0.45, 2.65, Lead::QUARTER);
+            s.bass(0, 45, &[988., 660., 554.], 0.47, 25.);
+            0.242
+        }
+        LEVEL_UP => {
+            s.arp(
+                0,
+                &[76, 79, 84, 88, 91, 88, 96],
+                60,
+                0.45,
+                3.5,
+                Lead::QUARTER,
+            );
+            for (i, key) in [48, 55, 60, 64, 67].into_iter().enumerate() {
+                s.bass(i * 96, 111, &[hz(key)], 0.37, 89.);
+            }
+            0.317
+        }
+        GRAZE_A | GRAZE_B | GRAZE_D | GRAZE_E | GRAZE_G => {
+            melody(s, cue, 0.5);
+            0.107
         }
         LOW_HP => {
             for (t, level) in [(0, 1.), (104, 0.65)] {
-                s.sweep(t, 176., 64., 9., level, 32.);
-                s.sweep(t, 352., 132., 9., level * 0.51, 23.);
-                s.air(t, 80., 780., 0.9, level * 0.54, 18.);
+                s.bass(t, 97, &[196., 131., 98., 82., 65., 55.], level, 32.);
+                s.lead(
+                    t,
+                    50,
+                    &[392., 262., 196., 165.],
+                    level * 0.32,
+                    19.,
+                    Lead::QUARTER,
+                );
             }
-            (0.236, 0.42)
+            0.221
         }
-        UI_MOVE => {
-            foley::latch(s, 0, 874., 0.38);
-            s.ring(1, 1318., 0.22, 10.);
-            (0.1, 0.2)
+        STAMP => {
+            s.lead(0, 35, &[988., 659., 494.], 0.33, 14., Lead::THIN);
+            s.noise(43, 43, &[15700., 7430., 3610., 1370.], 0.73, 13.);
+            s.bass(43, 100, &[294., 165., 110., 87., 82.], 1., 39.);
+            0.36
         }
-        UI_CONFIRM | PAUSE | RESUME | SHOP_ENTER => {
-            foley::latch(s, 0, 558., 0.31);
-            melody(s, cue, 0.54, false);
-            (0.157, 0.55)
-        }
-        PICKUP | GRAZE_A | GRAZE_B | GRAZE_D | GRAZE_E | GRAZE_G => {
-            s.sweep(0, 479. * pitch, 711., 5., 0.33, 13.);
-            melody(s, cue, 0.53, false);
-            (if id == PICKUP { 0.124 } else { 0.112 }, 0.48)
-        }
-        MEDAL => {
-            s.ring(0, 2643., 0.21, 28.);
-            s.ring(12, 3496., 0.14, 42.);
-            melody(s, cue, 0.52, false);
-            (0.166, 0.89)
-        }
-        SHOP_BUY | SHOP_SELL => {
-            foley::latch(s, 0, 422., 0.44);
-            s.ring(4, 3160., 0.14, 35.);
-            s.ring(44, 2580., 0.2, 42.);
-            melody(s, cue, 0.47, false);
-            (0.176, 0.71)
-        }
-        SHOP_REROLL => {
-            for at in [0, 45, 90] {
-                foley::latch(s, at, 310. + at as f32 * 2., 0.56);
+        SHOP_BUY | SHOP_SELL | SHOP_REROLL | MEDAL => {
+            melody(s, cue, 0.55);
+            if id == SHOP_REROLL {
+                for at in [0, 45, 90] {
+                    s.noise(at, 20, &[8100., 4210., 722.], 0.32, 8.);
+                }
             }
-            s.air(25, 450., 3870., 37., 0.67, 68.);
-            melody(s, cue, 0.38, false);
-            (0.183, 0.42)
+            0.163
         }
         VAULT_ENTER | CRATE => {
-            foley::latch(s, 0, 208., 0.85);
-            foley::latch(s, 68, 544., 0.48);
-            s.air(48, 165., 1800., 14., 0.85, 47.);
-            melody(s, cue, 0.69, false);
-            (0.254, 1.05)
+            s.bass(0, 77, &[131., 110., 82.], 0.8, 41.);
+            s.noise(54, 45, &[12400., 6530., 1820.], 0.41, 20.);
+            melody(s, cue, 0.62);
+            0.254
         }
         BOSS_SPAWN | BOSS_INTRO | BOSS_INTRO_LOUD => {
-            s.sweep(0, 229., 47., 17., 1.68, 172.);
-            s.sweep(1, 375., 91., 19., 0.93, 117.);
-            s.air(0, 60., 1270., 0.5, 2.1, 70.);
-            s.air(57, 55., 460., 97., 1.19, 179.);
-            s.ring(16, 65.4, 0.68, 430.);
-            s.ring(16, 98.3, 0.51, 342.);
-            s.rush(7, 1890., 109., 1.69, 121.);
-            s.rush(97, 114., 1387., 0.94, 184.);
-            s.sweep(92, 57., 131., 117., 0.36, 245.);
-            foley::latch(s, 226, 176., 0.72);
-            melody(s, cue, 0.93, true);
-            let peak = match id {
+            impact::blast(s, 0, true);
+            melody(s, cue, 0.68);
+            match id {
                 BOSS_INTRO_LOUD => 0.97,
                 BOSS_INTRO => 0.34,
                 _ => 0.41,
-            };
-            (peak, 1.33)
+            }
         }
         BOSS_PHASE | BOSS_WARN | PHASE_BEAT_2 | PHASE_BEAT_3 => {
-            let third = id == PHASE_BEAT_3;
-            let beat = if third { 70 } else { 110 };
+            let beat = if id == PHASE_BEAT_3 { 70 } else { 110 };
             for (i, level) in [0.49, 0.72, 1.].into_iter().enumerate() {
-                let at = i * beat;
-                s.sweep(at, 220., 59., 9., level, 62.);
-                s.air(at, 100., 1460., 1., level, 35.);
-                if third {
-                    foley::latch(s, at, 253., level);
-                }
+                s.bass(i * beat, beat, &[262., 175., 131., 98., 65.], level, 51.);
             }
-            s.air(0, 290., 2450., 94., 0.44, 210.);
-            s.rush(15, 209., 1890., 1.1, 158.);
-            s.sweep(0, 48., 97.9, 113., 0.64, 270.);
-            s.sweep(0, 96., 196.3, 109., 0.42, 258.);
-            melody(s, cue, 0.83, true);
-            (0.385, 1.13)
+            melody(s, cue, 0.66);
+            0.35
         }
         BOSS_DEATH | BOSS_DEATH_CINE | BOSS_DEATH_CINE_LOUD => {
-            foley::blast(s, 0, 0.89, true);
+            impact::blast(s, 0, true);
             if id != BOSS_DEATH {
-                foley::blast(s, 257, 0.74, false);
-                foley::shards(s, 281, 0.81, 1.04);
-                s.rush(270, 2110., 63., 1.5, 225.);
-                s.ring(350, 65., 0.59, 410.);
-                s.ring(350, 99., 0.49, 372.);
-                s.ring(355, 155.6, 0.35, 328.);
-                s.air(1100, 46., 730., 116., 0.72, 197.);
-                s.sweep(1310, 96., 42., 61., 0.66, 137.);
+                impact::blast(s, 257, false);
+                s.bass(350, 840, &[131., 98., 82., 65., 55.], 0.75, 387.);
+                s.noise(1140, 379, &[2710., 1530., 712., 387., 249.], 0.52, 186.);
             }
-            melody(s, cue, 0.78, true);
-            let peak = match id {
+            melody(s, cue, 0.66);
+            match id {
                 BOSS_DEATH_CINE_LOUD => 0.98,
                 BOSS_DEATH_CINE => 0.343,
                 _ => 0.49,
-            };
-            (peak, 1.2)
+            }
         }
         PLAYER_DEATH | RESULTS_LOSE => {
-            s.sweep(0, 172., 46., 17., 1.05, 246.);
-            s.air(0, 75., 1170., 0.5, 1.37, 93.);
-            s.ring(0, 110., 0.48, 443.);
-            melody(s, cue, 0.64, false);
-            (0.355, 1.35)
+            s.bass(0, 329, &[196., 123., 98., 73., 55.], 0.82, 121.);
+            melody(s, cue, 0.55);
+            0.29
         }
         ABILITY => {
-            s.sweep(0, 143., 620., 57., 0.68, 87.);
-            s.air(0, 340., 3800., 6., 1.46, 53.);
-            s.sweep(44, 287., 77., 16., 1., 68.);
-            melody(s, cue, 0.55, false);
-            (0.337, 0.98)
+            s.arp(0, &[55, 62, 67, 74, 79], 21, 0.47, 3., Lead::THIN);
+            s.noise(
+                0,
+                111,
+                &[1810., 4530., 8320., 13800., 6320., 2270.],
+                0.5,
+                67.,
+            );
+            melody(s, cue, 0.59);
+            0.327
         }
         _ => {
-            let horn = matches!(id, WAVE_START | VICTORY);
-            if id != HEAL {
-                s.sweep(0, 272., 106., 12., 0.53, 69.);
-                s.air(0, 360., 3480., 0.5, 0.7, 21.);
+            melody(s, cue, 0.66);
+            match id {
+                HEAL => 0.182,
+                CLEAR | WAVE_START => 0.236,
+                _ => 0.256,
             }
-            melody(s, cue, 0.7, horn);
-            let peak = match id {
-                HEAL => 0.195,
-                CLEAR | WAVE_START => 0.265,
-                _ => 0.295,
-            };
-            (peak, 1.08)
         }
     }
 }

@@ -1,145 +1,236 @@
-//! Short, deterministic layers. All times are milliseconds, frequencies in Hz.
-//! Decays are time constants. No synthesis or sample allocation in the SDL callback.
+//! One-shot synthesis, shared by the SDL sample bank and Web Audio. Run
+//! oscillators at 4x the stored rate, then filter before decimating. The
+//! steps belong to the instruments, never to the master or the music.
 use super::{Clip, RATE};
-use std::f32::consts::TAU;
+use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-const MS: usize = RATE as usize / 1000;
+const CLOCK: usize = RATE as usize * 4;
+const MS: usize = CLOCK / 1000;
 
-fn decay(ms: f32) -> f32 {
-    (-1. / (ms * MS as f32)).exp()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Chip {
+    Handheld,
+    Arcade,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Lead {
+    Pulse(f32),
+    Fm { duty: f32, index: f32, ratio: f32 },
+}
+
+impl Lead {
+    pub const THIN: Self = Self::Pulse(0.125);
+    pub const QUARTER: Self = Self::Pulse(0.25);
+    pub const SQUARE: Self = Self::Pulse(0.5);
+
+    pub const fn fm(duty: f32, index: f32, ratio: f32) -> Self {
+        Self::Fm { duty, index, ratio }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Wave {
+    Pulse(f32),
+    Triangle,
+    Fm(f32, f32),
+    Noise(u32),
+}
+
+pub(super) fn hz(note: u8) -> f32 {
+    440. * 2_f32.powf((f32::from(note) - 69.) / 12.)
+}
+
+// A 15-bit shift register, clocked by the note. An identical cue and
+// take must replay identically even if a different sound preceded it.
+fn shift(state: u16, tap: u32) -> u16 {
+    (state >> 1) | (((state ^ (state >> tap)) & 1) << 14)
 }
 
 pub(super) struct Sound {
-    pub samples: Vec<f32>,
-    seed: u32,
+    tape: Vec<f32>,
+    chip: Chip,
+    pitch: f32,
+    noise_offset: usize,
 }
 
 impl Sound {
-    pub fn new(ms: u16, seed: u32) -> Self {
+    pub fn new(ms: u16, id: u16, take: usize, chip: Chip) -> Self {
+        let offset = (usize::from(id) * 7721 + 69 + take * 271) % 30632;
         Self {
-            samples: vec![0.; usize::from(ms) * MS],
-            seed,
+            tape: vec![0.; usize::from(ms) * MS],
+            chip,
+            pitch: [1., 0.945, 1.057][take],
+            noise_offset: offset,
         }
     }
 
-    // Damped resonances of struck materials. Rotate the complex amplitude
-    // once per sample, so even a chord of long rings needs very few trig calls.
-    pub fn ring(&mut self, at: usize, hz: f32, gain: f32, tail: f32) {
-        let (sin, cos) = (TAU * hz / RATE as f32).sin_cos();
-        let radius = decay(tail);
-        let (s, c) = (sin * radius, cos * radius);
-        let (mut x, mut y) = (gain, 0.);
-        for value in self.layer(at, tail) {
-            *value += y;
-            (x, y) = (x * c - y * s, x * s + y * c);
-        }
-    }
-
-    pub fn modes(&mut self, at: usize, root: f32, gain: f32, tail: f32, modes: &[(f32, f32)]) {
-        for &(ratio, level) in modes {
-            self.ring(at, root * ratio, gain * level, tail / ratio.sqrt());
-        }
-    }
-
-    pub fn sweep(&mut self, at: usize, from: f32, to: f32, glide: f32, gain: f32, tail: f32) {
-        let glide = decay(glide);
-        let decay = decay(tail);
-        let mut level = gain;
-        let mut offset = from - to;
-        let mut phase: f32 = 0.;
-        for value in self.layer(at, tail) {
-            *value += level * phase.sin();
-            phase += (to + offset) * (TAU / RATE as f32);
-            offset *= glide;
-            level *= decay;
-        }
-    }
-
-    fn layer(&mut self, at: usize, tail: f32) -> &mut [f32] {
-        let start = (at * MS).min(self.samples.len());
-        let end = (start + (7. * MS as f32 * tail) as usize).min(self.samples.len());
-        &mut self.samples[start..end]
-    }
-
-    // Sweep a resonant band through turbulent air. Delayed energy at the
-    // low end gives a moving edge a distinct approach and follow-through.
-    pub fn rush(&mut self, at: usize, from: f32, to: f32, gain: f32, tail: f32) {
-        let (mut band, mut low) = (0., 0.);
-        let (mut fall, mut rise) = (1., 1.);
-        let (end, attack, glide) = (decay(tail), decay(tail * 0.41), decay(tail * 0.73));
-        let mut hz = from;
-        let mut seed = self.seed;
-        for value in self.layer(at, tail) {
-            let k = hz * (TAU / RATE as f32);
-            low += k * band;
-            band += k * (noise(&mut seed) - low - 0.32 * band);
-            *value += gain * band * (1. - rise) * fall;
-            rise *= attack;
-            fall *= end;
-            hz += (to - hz) * (1. - glide);
-        }
-        self.seed = seed;
-    }
-
-    // A low pass and a high pass in series. Compensate for energy lost on
-    // narrow bands so a low rumble can be balanced against a bright crack.
-    pub fn air(&mut self, at: usize, low: f32, high: f32, rise: f32, gain: f32, tail: f32) {
-        let pole = |hz: f32| 1. - (-TAU * hz / RATE as f32).exp();
-        let (lo, hi) = (pole(low), pole(high));
-        let (mut bass, mut sample, mut attack) = (0., 0., 1.);
-        let mut level = gain / hi.sqrt();
-        let (fade, fall) = (decay(rise), decay(tail));
-        let mut seed = self.seed;
-        for value in self.layer(at, tail) {
-            sample += hi * (noise(&mut seed) - sample);
-            bass += lo * (sample - bass);
-            *value += (sample - bass) * level * (1. - attack);
-            level *= fall;
-            attack *= fade;
-        }
-        self.seed = seed;
-    }
-
-    // Short reflections only. Keep the direct signal centred and in phase
-    // so the transient survives folding a stereo mix down to a phone speaker.
-    pub fn finish(mut self, peak: f32, room: f32) -> Clip {
-        let len = self.samples.len();
-        let mut dc = 0.;
-        let mut reflection = 0.;
-        let mut taps = Vec::with_capacity(len);
-        for s in &mut self.samples {
-            dc += 0.007 * (*s - dc);
-            *s -= dc;
-            // Round the tallest noise spikes before matching cue levels.
-            *s /= (1. + *s * *s).sqrt();
-            reflection += 0.58 * (*s - reflection);
-            taps.push(reflection * room);
-        }
-        let mut left = self.samples;
-        let mut right = left.clone();
-        for (channel, delays, diffusers) in [
-            (&mut left, [173, 449, 953, 1559], [197, 331, 461]),
-            (&mut right, [263, 337, 701, 1759], [163, 293, 509]),
-        ] {
-            let mut field = taps.clone();
-            for delay in diffusers {
-                diffuse(&mut field, delay);
+    // Keep phase continuous across pitch changes. A fresh oscillator at
+    // every step would click, particularly in the long descending shots.
+    fn layer(&mut self, at: usize, ms: usize, steps: &[f32], gain: f32, decay: f32, wave: Wave) {
+        let start = (at * MS).min(self.tape.len());
+        let n = ms * MS;
+        let end = (start + n).min(self.tape.len());
+        let tape = &mut self.tape[start..end];
+        let mut state = match wave {
+            Wave::Noise(tap) => (0..self.noise_offset).fold(1, |state, _| shift(state, tap)),
+            _ => 0,
+        };
+        let (mut phase, mut modulation) = (0_f32, 0_f32);
+        let (mut level, mut depth) = (1_f32, 1_f32);
+        let fall = (-1. / (decay * MS as f32)).exp();
+        let dim = (-1. / (0.52 * decay * MS as f32)).exp();
+        let release = 1. / (n as f32 * 0.34).min(2.8 * MS as f32);
+        for (k, &freq) in steps.iter().enumerate() {
+            let step = freq * self.pitch / CLOCK as f32;
+            let first = (n * k).div_ceil(steps.len());
+            let last = (n * (k + 1)).div_ceil(steps.len()).min(tape.len());
+            if first >= last {
+                continue;
             }
-            for (delay, gain) in delays.into_iter().zip([0.23, 0.35, 0.28, 0.2]) {
-                let reflection = if delay == delays[0] { &taps } else { &field };
-                for (v, wet) in channel.iter_mut().skip(delay).zip(reflection) {
-                    *v += wet * gain;
+            for (i, sample) in tape[first..last].iter_mut().enumerate() {
+                let i = first + i;
+                phase += step;
+                if phase >= 1. {
+                    phase -= 1.;
+                    if let Wave::Noise(tap) = wave {
+                        state = shift(state, tap);
+                    }
                 }
-            }
-            let fade = (len / 5).min(24 * MS);
-            for (i, v) in channel.iter_mut().rev().take(fade).enumerate() {
-                *v *= i as f32 / fade as f32;
+                let shape = match wave {
+                    Wave::Pulse(duty) => (if phase < duty { 1. - duty } else { -duty }) * 1.6,
+                    Wave::Triangle => {
+                        let tri = 4. * ((phase + 0.25).fract() - 0.5).abs() - 1.;
+                        (tri * 7.5).round() / 7.5
+                    }
+                    Wave::Fm(index, ratio) => {
+                        modulation = (modulation + step * ratio).fract();
+                        let y = (phase * TAU + index * depth * (modulation * TAU).sin()).sin();
+                        depth *= dim;
+                        (y * 48.).round() / 48.
+                    }
+                    Wave::Noise(_) => 1. - 2. * f32::from(state & 1),
+                };
+                let mut env = level
+                    * (i as f32 / (0.38 * MS as f32)).min(1.)
+                    * ((n - i) as f32 * release).min(1.);
+                if self.chip == Chip::Handheld {
+                    env = (env * 15.).round() / 15.;
+                }
+                *sample += gain * env * shape;
+                level *= fall;
             }
         }
-        let max = left
-            .iter()
-            .chain(&right)
-            .fold(1e-6_f32, |p, v| p.max(v.abs()));
+    }
+
+    pub fn lead(&mut self, at: usize, ms: usize, notes: &[f32], gain: f32, decay: f32, lead: Lead) {
+        match lead {
+            Lead::Pulse(duty) => self.layer(at, ms, notes, gain, decay, Wave::Pulse(duty)),
+            Lead::Fm { duty, index, ratio } => {
+                self.layer(at, ms, notes, gain, decay, Wave::Fm(index, ratio));
+                self.layer(at, ms, notes, gain * 0.48, decay * 0.76, Wave::Pulse(duty));
+            }
+        }
+    }
+
+    pub fn bass(&mut self, at: usize, ms: usize, notes: &[f32], gain: f32, decay: f32) {
+        let level = if self.chip == Chip::Handheld {
+            gain * 0.84
+        } else {
+            self.layer(at, ms, notes, gain * 0.43, decay, Wave::Fm(1.17, 1.));
+            gain
+        };
+        self.layer(at, ms, notes, level, decay, Wave::Triangle);
+    }
+
+    pub fn noise(&mut self, at: usize, ms: usize, clocks: &[f32], gain: f32, decay: f32) {
+        let level = if self.chip == Chip::Handheld {
+            gain * 0.78
+        } else {
+            gain
+        };
+        self.layer(at, ms, clocks, level, decay, Wave::Noise(1));
+    }
+
+    // Moving the feedback tap shortens the noise period for a pitched
+    // electronic rattle. Only use this on sparks and bright contacts.
+    pub fn buzz(&mut self, at: usize, ms: usize, clocks: &[f32], gain: f32, decay: f32) {
+        self.layer(at, ms, clocks, gain, decay, Wave::Noise(6));
+    }
+
+    pub fn arp(
+        &mut self,
+        at: usize,
+        notes: &[u8],
+        step: usize,
+        gain: f32,
+        sustain: f32,
+        lead: Lead,
+    ) {
+        let mut level = gain;
+        for (i, &note) in notes.iter().enumerate() {
+            let at = at + i * step;
+            let freq = [hz(note)];
+            let last = i + 1 == notes.len();
+            let step = step as f32;
+            let length = step * if last { sustain } else { 0.965 };
+            let decay = step * if last { sustain * 0.48 } else { 0.9 };
+            self.lead(at, length.round() as usize, &freq, level, decay, lead);
+            level *= 0.94;
+        }
+    }
+
+    pub fn hurt_voice(&mut self, rate: f32, take: usize) {
+        // Quantise the vowel only. Keep the initial impact and the two
+        // channels' final gain ramps at full precision.
+        let mut voice = vec![0.; self.tape.len() / 4];
+        super::voice::grunt(&mut voice, rate, take);
+        for (out, vowel) in self.tape.as_chunks_mut::<4>().0.iter_mut().zip(voice) {
+            let v = (vowel * 10.).round() * 0.0825;
+            for y in out {
+                *y += v;
+            }
+        }
+    }
+
+    pub fn finish(self, peak: f32) -> Clip {
+        // A narrower pulse channel leaves room for the FM impact. The
+        // centre stays coherent when phone speakers mix down to mono.
+        let (lo, hi, side) = match self.chip {
+            Chip::Handheld => (65., 6750., 0.045),
+            Chip::Arcade => (45., 9000., 0.149),
+        };
+        let mut lp = Biquad::new(hi, false);
+        let mut hp = Biquad::new(lo, true);
+        let mut last = 0.;
+        let mut prev = 0.;
+        let mut filtered = |x: f32, y: f32| {
+            let sample = (last + 2. * x + y) * 0.25;
+            last = y;
+            hp.run(lp.run(sample)).tanh()
+        };
+        let mut left = Vec::with_capacity(self.tape.len() / 4);
+        for p in self.tape.as_chunks::<4>().0 {
+            let a = filtered(p[0], p[1]);
+            let b = filtered(p[2], p[3]);
+            left.push((prev + 2. * a + b) * 0.25);
+            prev = b;
+        }
+        let mut right = left.clone();
+        let mut max = 1e-6_f32;
+        for i in (0..left.len()).rev() {
+            // Read from the dry part of the buffer, never feed echoes back.
+            if i >= 305 {
+                left[i] += left[i - 305] * side;
+            }
+            if i >= 560 {
+                right[i] += right[i - 560] * side;
+            }
+            let edge = (left.len() - 1 - i).min(144) as f32 / 144. * i.min(4) as f32 * 0.25;
+            left[i] *= edge;
+            right[i] *= edge;
+            max = max.max(left[i].abs()).max(right[i].abs());
+        }
         let gain = peak / max;
         for v in left.iter_mut().chain(&mut right) {
             *v *= gain;
@@ -148,21 +239,44 @@ impl Sound {
     }
 }
 
-fn noise(seed: &mut u32) -> f32 {
-    *seed ^= *seed << 13;
-    *seed ^= *seed >> 17;
-    *seed ^= *seed << 5;
-    *seed as i32 as f32 / 2147483648.
+// Butterworth sections at twice the output rate. The two half-band
+// averaging stages and the low pass keep pulse edges out of the foldback.
+struct Biquad {
+    a: f32,
+    b: f32,
+    c: f32,
+    sign: f32,
+    x1: f32,
+    x2: f32,
+    y1: f32,
+    y2: f32,
 }
 
-// All-pass sections scatter late reflections without changing their spectrum.
-fn diffuse(field: &mut [f32], delay: usize) {
-    let mut line = [0.; 512];
-    for part in field.chunks_mut(delay) {
-        for (s, prior) in part.iter_mut().zip(&mut line) {
-            let output = *prior - 0.61 * *s;
-            *prior = *s + 0.61 * output;
-            *s = output;
+impl Biquad {
+    fn new(hz: f32, high_pass: bool) -> Self {
+        let (sin, cos) = (PI * hz / RATE as f32).sin_cos();
+        let alpha = sin * FRAC_1_SQRT_2;
+        let scale = 1. / (1. + alpha);
+        let sign = if high_pass { -1. } else { 1. };
+        Self {
+            a: (1. - sign * cos) * 0.5 * scale,
+            b: 2. * cos * scale,
+            c: (alpha - 1.) * scale,
+            sign,
+            x1: 0.,
+            x2: 0.,
+            y1: 0.,
+            y2: 0.,
         }
+    }
+
+    fn run(&mut self, x: f32) -> f32 {
+        let y =
+            self.a * (x + 2. * self.sign * self.x1 + self.x2) + self.b * self.y1 + self.c * self.y2;
+        self.x2 = self.x1;
+        self.x1 = x;
+        self.y2 = self.y1;
+        self.y1 = y;
+        y
     }
 }
