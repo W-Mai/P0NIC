@@ -300,7 +300,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut candidates = [(0u32, Fixed::MAX); MAX_ENEMIES];
     let mut n = 0;
     for enemy in game.sim.enemies.iter().take(MAX_ENEMIES) {
-        if !enemy.alive {
+        if !enemy.alive || !game.sim.tower.live_at(enemy.x, enemy.y) {
             continue;
         }
         let ex = fixed(enemy.x);
@@ -342,7 +342,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut prop_cands = [(0u32, Fixed::MAX); MAX_PROPS];
     let mut prop_n = 0;
     for (idx, prop) in game.sim.world_props.props.iter().enumerate() {
-        if !prop.active {
+        if !prop.active || !game.sim.tower.live_at(prop.x, prop.y) {
             continue;
         }
         let ex = fixed(prop.x);
@@ -381,7 +381,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut ped_cands = [(0usize, Fixed::MAX); MAX_PEDESTALS];
     let mut ped_n = 0;
     for (idx, ped) in game.sim.world_props.pedestals.iter().enumerate() {
-        if !ped.active {
+        if !ped.active || !game.sim.tower.live_at(ped.x, ped.y) {
             continue;
         }
         let ex = fixed(ped.x);
@@ -414,7 +414,10 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut bnode_cands = [0usize; crate::sim::MAX_BOSS_NODES];
     let mut bnode_n = 0usize;
     for (idx, node) in game.sim.boss_arena.nodes.iter().enumerate() {
-        if !node.active || boss_node_prop_kind(node.kind).is_none() {
+        if !node.active
+            || !game.sim.tower.live_at(node.x, node.y)
+            || boss_node_prop_kind(node.kind).is_none()
+        {
             continue;
         }
         let ex = fixed(node.x);

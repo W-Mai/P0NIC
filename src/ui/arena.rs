@@ -2039,7 +2039,7 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 justify: JustifyContent::SpaceBetween
             ) {
                 Row (
-                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
+                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None | ContextPrompt::VaultGate{at_gate:false,..}) },
                     gap: theme::GAP_SM,
                     align: AlignItems::Center
                 ) {
@@ -2868,6 +2868,16 @@ fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
             "Walk out to bank this round",
             "离开房间，保留本轮收益",
         )),
+        ContextPrompt::VaultGate { at_gate: false, .. } => Some(Phrase::new(
+            "Move to the gate to choose a price",
+            "靠近门禁选择开门方式",
+        )),
+        ContextPrompt::VaultGate {
+            can_debt: false, ..
+        } => Some(Phrase::new(
+            "Credit full · breach and hold for 10s",
+            "额度不足 · 强拆后守住10秒",
+        )),
         ContextPrompt::VaultGate { .. } => Some(i18n::CTX_VAULT_BLAST),
         ContextPrompt::BlackMarketRift => Some(i18n::CTX_BLACK_RIFT_DESC),
         ContextPrompt::VendingShredder { .. } => Some(i18n::CTX_SHREDDER_DESC),
@@ -2963,8 +2973,16 @@ fn context_primary_label(prompt: ContextPrompt, mode: InputMode) -> String {
             i18n::CTX_PICK_FREE.get().to_string()
         }
         ContextPrompt::Pedestal { price, .. } => format!("{} ({price})", i18n::CTX_BUY.get()),
-        ContextPrompt::VaultGate { pay_cost, .. } => {
-            format!("{} ({pay_cost})", i18n::CTX_VAULT_PAY.get())
+        ContextPrompt::VaultGate {
+            pay_cost,
+            can_afford,
+            ..
+        } => {
+            if can_afford {
+                format!("{} ({pay_cost})", i18n::CTX_VAULT_PAY.get())
+            } else {
+                format!("{} {pay_cost}", Phrase::new("Need", "需材料").get())
+            }
         }
         ContextPrompt::Elevator { floor, .. } if floor >= 4 => {
             i18n::CTX_ELEV_CLOCKOUT.get().to_string()
@@ -3059,9 +3077,32 @@ fn context_docked(game: &crate::model::GameHandle) -> bool {
         && is_compact(game.read(|g| g.input.viewport[0]))
 }
 
+fn vault_display(game: &crate::model::GameHandle) -> String {
+    game.read(|g| {
+        let mut offers = g
+            .sim
+            .world_props
+            .pedestals
+            .iter()
+            .filter(|p| p.active && p.is_vault);
+        match (offers.next(), offers.next()) {
+            (Some(a), Some(b)) => format!(
+                "{}  /  {}",
+                offer_name(a.kind).get(),
+                offer_name(b.kind).get()
+            ),
+            _ => String::new(),
+        }
+    })
+}
+
 fn dock_title(game: &crate::model::GameHandle) -> String {
     let prompt = game.hud().context_prompt;
     let mut title = context_title(prompt).get().to_owned();
+    if matches!(prompt, ContextPrompt::VaultGate { .. }) {
+        title.push_str(" · ");
+        title.push_str(&vault_display(game));
+    }
     let tier = context_pedestal_tier(prompt);
     if tier > 0 {
         title.push_str(&format!(" T{tier}"));
@@ -3183,6 +3224,14 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     )
                 }
                 Text (
+                    visible: ${ matches!(game.hud().context_prompt,ContextPrompt::VaultGate{..}) },
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    text_color: theme::COIN,
+                    text: ${ if matches!(game.hud().context_prompt,ContextPrompt::VaultGate{..}) { vault_display(&game) } else {String::new()} },
+                    capacity: 112
+                )
+                Text (
                     visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
                     style: CAPTION,
                     font_size: theme::TEXT_CAPTION,
@@ -3227,7 +3276,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
     let button_padding = Padding::hv_px(if docked { 5 } else { 10 }, 0);
     ui! {
         Row (
-            visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
+            visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None | ContextPrompt::VaultGate{at_gate:false,..}) },
             shrink: 0, gap: if docked { 4 } else { theme::GAP_SM },
             align: AlignItems::Center
         ) {

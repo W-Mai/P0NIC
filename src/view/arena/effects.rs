@@ -546,7 +546,7 @@ fn world_props_ground_fx(
     let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
 
     for prop in &sim.world_props.props {
-        if !prop.active {
+        if !prop.active || !sim.tower.live_at(prop.x, prop.y) {
             continue;
         }
         let base = [fixed(prop.x), Fixed::from_int(2), fixed(prop.y)];
@@ -621,7 +621,7 @@ fn world_props_ground_fx(
     // Rarity pixel floor pads, vertical backdrop light column, and focus bracket for 3D Pedestals.
     let nearest = sim.nearest_pedestal();
     for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
-        if !ped.active {
+        if !ped.active || !sim.tower.live_at(ped.x, ped.y) {
             continue;
         }
         let base = [fixed(ped.x), Fixed::from_int(2), fixed(ped.y)];
@@ -706,7 +706,7 @@ fn world_props_airborne_fx(
     //    and `StackViewport` so puddles never obscure the 3D hero or enemies!).
     let anim_deg = ((clock_ms / 16) % 360) as i32;
     for patch in &sim.world_props.patches {
-        if !patch.active {
+        if !patch.active || !sim.tower.live_at(patch.x, patch.y) {
             continue;
         }
         let has_airborne = matches!(
@@ -920,7 +920,7 @@ fn world_props_airborne_fx(
 
     // 2. Compact HP micro-bar above damaged destructible furniture (y=38).
     for prop in &sim.world_props.props {
-        if !prop.active {
+        if !prop.active || !sim.tower.live_at(prop.x, prop.y) {
             continue;
         }
         if prop.destructible()
@@ -955,7 +955,9 @@ fn world_props_airborne_fx(
     if third_person && sim.tower.active {
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
-                if sim.tower.tile(c, r) != TileKind::WallCracked {
+                if sim.tower.tile(c, r) != TileKind::WallCracked
+                    || sim.tower.exposure(c, r) != crate::sim::Exposure::Lit
+                {
                     continue;
                 }
                 let wx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
@@ -1158,7 +1160,7 @@ fn boss_arena_ground_fx(
         }
     }
     for node in &sim.boss_arena.nodes {
-        if !node.active {
+        if !node.active || !sim.tower.live_at(node.x, node.y) {
             continue;
         }
         let base = [fixed(node.x), fixed(2.0), fixed(node.y)];
@@ -1377,6 +1379,9 @@ fn boss_arena_ground_fx(
     // 4. Perspective-squashed Boss role floor auras & BSOD Stagger floor halo
     //    (strictly BELOW the 3D Boss voxel model so rings hug the floor!).
     for e in &sim.enemies {
+        if !sim.tower.live_at(e.x, e.y) {
+            continue;
+        }
         if !e.alive || (!e.kind.def().boss && e.boss_role == BossRole::Standard) {
             continue;
         }
@@ -1590,7 +1595,7 @@ fn boss_arena_airborne_fx(
     // 1. Elevated Boss Arena Nodes (pixel-art sprites for Alarm/Sticky/Egg/Drone;
     //    real 3D voxel meshes for Pillars/ServerRack/CryoCooler live on StackStage!).
     for node in &sim.boss_arena.nodes {
-        if !node.active {
+        if !node.active || !sim.tower.live_at(node.x, node.y) {
             continue;
         }
         let base = [fixed(node.x), fixed(12.0) + bob_world, fixed(node.y)];
@@ -1980,6 +1985,9 @@ fn boss_arena_airborne_fx(
     //    (Floor-plane Boss role rings now live strictly BELOW actors in `boss_arena_ground_fx`.)
     let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     for e in &sim.enemies {
+        if !sim.tower.live_at(e.x, e.y) {
+            continue;
+        }
         if !e.alive || (!e.kind.def().boss && e.boss_role == BossRole::Standard) {
             continue;
         }
@@ -2610,7 +2618,7 @@ fn synergy_ground_fx(
         }
     }
     for t in &sim.active.turrets {
-        if !t.active {
+        if !t.active || !sim.tower.live_at(t.x, t.y) {
             continue;
         }
         let base = [fixed(t.x), fixed(2.0), fixed(t.y)];
@@ -2625,7 +2633,7 @@ fn synergy_ground_fx(
     // 4. GC Singularity black holes on the floor plane (silky 12-frame 30 FPS accretion vortex).
     let v_frame = ((clock_ms / 33) as usize) % crate::materials::FX_VORTEX_FRAMES;
     for bh in &sim.black_holes {
-        if !bh.active {
+        if !bh.active || !sim.tower.live_at(bh.x, bh.y) {
             continue;
         }
         let base = [fixed(bh.x), fixed(2.0), fixed(bh.y)];
@@ -2771,7 +2779,7 @@ fn synergy_airborne_fx(
 
     // 3. Docker-compose worker mini-turrets (`pixel_fx.mirx`).
     for t in &sim.active.turrets {
-        if !t.active {
+        if !t.active || !sim.tower.live_at(t.x, t.y) {
             continue;
         }
         let base = [fixed(t.x), fixed(10.0), fixed(t.y)];
@@ -2998,6 +3006,9 @@ fn clock_warnings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
     use crate::data::ClockPattern;
     let f = Fixed::from_int;
     for e in &sim.enemies {
+        if !sim.tower.live_at(e.x, e.y) {
+            continue;
+        }
         let Some(pattern) = e.clock_warning() else {
             continue;
         };
@@ -3125,6 +3136,9 @@ fn intercept_bearing(
 fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &crate::sim::Sim) {
     let mut drawn = 0;
     for hazard in &sim.hazards {
+        if !sim.tower.live_at(hazard.x, hazard.y) {
+            continue;
+        }
         if drawn >= 24 {
             break;
         }
@@ -3219,6 +3233,9 @@ fn hazards_airborne(
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     let mut drawn = 0;
     for hazard in &sim.hazards {
+        if !sim.tower.live_at(hazard.x, hazard.y) {
+            continue;
+        }
         let intercept = matches!(hazard.kind, HazardKind::Intercept(_));
         if drawn >= 24 && !intercept {
             continue;
@@ -3904,6 +3921,9 @@ fn pickups(
     let squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
     let sparkle_tick = (clock_ms / 16) as i32;
     for pickup in &sim.pickups {
+        if !sim.tower.live_at(pickup.x, pickup.y) {
+            continue;
+        }
         let bob = Fixed::sin_rad(pickup.age * Fixed::from_int(4)) * Fixed::from_int(2);
         let base = [fixed(pickup.x), bob + Fixed::from_int(4), fixed(pickup.y)];
         if p.occluded(base) {
@@ -4129,6 +4149,9 @@ fn projectiles(
     let mut drawn = 0;
     let mut full = 0;
     for proj in &sim.projectiles {
+        if !sim.tower.live_at(proj.x, proj.y) {
+            continue;
+        }
         if drawn >= 320 {
             break;
         }
@@ -4921,6 +4944,9 @@ fn projectiles(
                 if failed {
                     // The whiff itself: cross out the foe the pattern missed.
                     for e in &sim.enemies {
+                        if !sim.tower.live_at(e.x, e.y) {
+                            continue;
+                        }
                         if !e.alive {
                             continue;
                         }
@@ -6737,6 +6763,9 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
     match r.active {
         EliteBounty if r.bounty_timer > Fixed::ZERO && !r.bounty_done => {
             for e in &sim.enemies {
+                if !sim.tower.live_at(e.x, e.y) {
+                    continue;
+                }
                 if e.alive && r.bounty_uids.contains(&e.uid) {
                     indicate(e.x, e.y, BOUNTY_INK);
                 }
@@ -6751,6 +6780,9 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
         }
         DoubleTrouble if !r.double_done => {
             for e in &sim.enemies {
+                if !sim.tower.live_at(e.x, e.y) {
+                    continue;
+                }
                 if e.alive && Some(e.uid) != sim.boss_uid && r.double_uids.contains(&e.uid) {
                     indicate(e.x, e.y, TWIN_INK);
                 }

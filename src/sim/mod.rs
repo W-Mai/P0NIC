@@ -8,6 +8,8 @@ use mirui::types::{Fixed, Fixed64};
 
 pub mod active;
 mod architecture;
+mod discovery;
+pub use discovery::{DoorSignals, Exposure, REVEAL_TIME, Survey};
 pub mod boss_ai;
 pub mod bot;
 pub(crate) mod checkpoint;

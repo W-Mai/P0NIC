@@ -63,6 +63,7 @@ fn marked(sim: &Sim) -> Option<&crate::sim::Prop> {
     sim.world_props.props.iter().find(|p| {
         p.active
             && p.kind == want
+            && sim.tower.live_at(p.x, p.y)
             && sim.is_switch(p)
             && (want == PropKind::VendingShredder || p.room_id == sim.room_task.room)
     })

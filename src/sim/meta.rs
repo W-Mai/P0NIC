@@ -23,7 +23,8 @@ const LEGACY_WEAPONS: usize = 308;
 const _: () = assert!(
     ItemId::Disclaimer as usize == LEGACY_ITEMS
         && ItemId::SkyCity as usize == LEGACY_ITEMS + 1
-        && ItemId::COUNT == LEGACY_ITEMS + 2
+        && ItemId::VaultScanner as usize == LEGACY_ITEMS + 2
+        && ItemId::COUNT == LEGACY_ITEMS + 5
         && WeaponId::LevitationStone as usize == LEGACY_WEAPONS
         && WeaponId::COUNT == LEGACY_WEAPONS + 1
 );
@@ -718,7 +719,11 @@ impl MetaState {
             || self.item_last_run[LEGACY_ITEMS] != 0;
         let a = ItemId::SkyCity as usize;
         let b = WeaponId::LevitationStone as usize;
-        let airborne = self.item_count[a] != 0
+        let survey = (ItemId::VaultScanner as usize..ItemId::COUNT).any(|i| {
+            self.item_count[i] != 0 || self.item_max_level[i] != 0 || self.item_last_run[i] != 0
+        });
+        let airborne = survey
+            || self.item_count[a] != 0
             || self.item_max_level[a] != 0
             || self.item_last_run[a] != 0
             || self.weapon_count[b] != 0
@@ -729,7 +734,9 @@ impl MetaState {
                 .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
         let shifts = new_enemies || self.overtime[0] > 0;
         let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if airborne {
+        v.push(if survey {
+            13
+        } else if airborne {
             12
         } else if new_enemies {
             11
@@ -849,13 +856,20 @@ impl MetaState {
             v.push(self.weapon_max_level[b]);
             v.extend_from_slice(&self.weapon_last_run[b].to_le_bytes());
         }
+        if survey {
+            for i in ItemId::VaultScanner as usize..ItemId::COUNT {
+                v.extend_from_slice(&self.item_count[i].to_le_bytes());
+                v.push(self.item_max_level[i]);
+                v.extend_from_slice(&self.item_last_run[i].to_le_bytes());
+            }
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=12).contains(&ver) {
+        if !(1..=13).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -994,6 +1008,13 @@ impl MetaState {
             m.weapon_count[b] = cur.u16()?;
             m.weapon_max_level[b] = cur.u8()?;
             m.weapon_last_run[b] = cur.u32()?;
+        }
+        if ver >= 13 {
+            for i in ItemId::VaultScanner as usize..ItemId::COUNT {
+                m.item_count[i] = cur.u16()?;
+                m.item_max_level[i] = cur.u8()?;
+                m.item_last_run[i] = cur.u32()?;
+            }
         }
         Some(m)
     }

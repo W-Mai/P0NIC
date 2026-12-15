@@ -600,7 +600,12 @@ pub fn item_pool(id: ItemId) -> ItemPool {
         return ItemPool::RuleBreaker;
     }
     let idx = id as usize;
-    if idx < 36 {
+    if idx < 36
+        || matches!(
+            id,
+            ItemId::VaultScanner | ItemId::ThermalScope | ItemId::FloorPlan
+        )
+    {
         ItemPool::CoreUtility
     } else if idx < 73 {
         ItemPool::RuleBreaker

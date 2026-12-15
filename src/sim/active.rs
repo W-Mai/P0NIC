@@ -562,14 +562,10 @@ impl Sim {
                 }
             }
             HotfixMacroId::Chmod777 => {
-                // Unlock all Vault laser gates on the floor, reveal Secret Room, + bonus materials / crate!
-                self.unlock_vault_doors();
+                // Flag the hidden seam, preserving the undiscovered interior.
                 if self.tower.active {
-                    for room in &mut self.tower.rooms {
-                        if room.active && room.kind == super::tower::RoomKind::Secret {
-                            room.discovered = true;
-                        }
-                    }
+                    self.unlock_vault_doors();
+                    self.tower.survey.secret_hint = true;
                 }
                 self.gain_materials(20);
                 if !self.tower.active && self.pickups.len() < MAX_PICKUPS {

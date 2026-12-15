@@ -72,9 +72,11 @@ impl Sim {
                 (x, y, p.radius)
             }
         };
-        self.tower
-            .shot_path_clear(self.player.x, self.player.y, x, y)
-            .then_some(Spot { x, y, radius })
+        (self.tower.live_at(x, y)
+            && self
+                .tower
+                .shot_path_clear(self.player.x, self.player.y, x, y))
+        .then_some(Spot { x, y, radius })
     }
 
     pub(crate) fn focus_on(&mut self, target: Target) -> bool {

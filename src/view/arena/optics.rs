@@ -329,7 +329,7 @@ impl OpticsField {
         // 3. GC Singularity Black Holes: negative void light + swirling gravitational lensing!
         let spin_tick = ((clock / 18) % 360) as i32;
         for bh in &sim.black_holes {
-            if !bh.active {
+            if !bh.active || !sim.tower.live_at(bh.x, bh.y) {
                 continue;
             }
             if let Some((cx, cy, rx, ry)) = to_buf(
@@ -366,7 +366,7 @@ impl OpticsField {
         //    Electrified Coffee crackling cyan light; Cryo cool frost glow.
         let flicker = SIN256[((clock / 22) as usize) & 255] as i32;
         for patch in &sim.world_props.patches {
-            if !patch.active {
+            if !patch.active || !sim.tower.live_at(patch.x, patch.y) {
                 continue;
             }
             match patch.kind {
@@ -446,6 +446,9 @@ impl OpticsField {
         let mut glitch_chroma: i8 = 0;
 
         for e in &sim.enemies {
+            if !sim.tower.live_at(e.x, e.y) {
+                continue;
+            }
             if !e.alive {
                 continue;
             }
@@ -513,7 +516,7 @@ impl OpticsField {
 
         // BossNodes: emerald DbShards & burning ServerRacks.
         for node in &sim.boss_arena.nodes {
-            if !node.active {
+            if !node.active || !sim.tower.live_at(node.x, node.y) {
                 continue;
             }
             match node.kind {
@@ -569,7 +572,7 @@ impl OpticsField {
 
         // World Props: GlitchRift spacetime portals & glowing Elevators!
         for prop in &sim.world_props.props {
-            if !prop.active {
+            if !prop.active || !sim.tower.live_at(prop.x, prop.y) {
                 continue;
             }
             if prop.kind == PropKind::GlitchRift {
@@ -645,6 +648,9 @@ impl OpticsField {
         }
 
         for proj in &sim.projectiles {
+            if !sim.tower.live_at(proj.x, proj.y) {
+                continue;
+            }
             if proj.style == ProjStyle::OomSupernova
                 && let Some((cx, cy, rx, ry)) = to_buf(
                     fixed(proj.x),
@@ -691,6 +697,9 @@ impl OpticsField {
         // High-value Crate pickups cast warm golden treasure floor spill (bounded).
         let mut crate_lights = 0u8;
         for pickup in &sim.pickups {
+            if !sim.tower.live_at(pickup.x, pickup.y) {
+                continue;
+            }
             if pickup.kind == PickupKind::Crate
                 && crate_lights < 2
                 && let Some((cx, cy, rx, ry)) = to_buf(
@@ -1171,7 +1180,10 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     // 2. Rising 2px aerodynamic heat-shimmer glint bars over active BurningOil puddles!
     let heat_tick = (clock / 32) as i32;
     for patch in &sim.world_props.patches {
-        if !patch.active || patch.kind != SurfaceKind::BurningOil {
+        if !patch.active
+            || patch.kind != SurfaceKind::BurningOil
+            || !sim.tower.live_at(patch.x, patch.y)
+        {
             continue;
         }
         let seed = patch.x.to_int() ^ (patch.y.to_int() * 3);
@@ -1203,7 +1215,7 @@ pub fn paint_airborne_optics(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Re
     // 3. Spacetime fracture cracks around GlitchRift portals & Black Holes!
     let rift_tick = (clock / 48) as i32;
     for bh in &sim.black_holes {
-        if !bh.active {
+        if !bh.active || !sim.tower.live_at(bh.x, bh.y) {
             continue;
         }
         let base = [fixed(bh.x), fixed(8.0), fixed(bh.y)];

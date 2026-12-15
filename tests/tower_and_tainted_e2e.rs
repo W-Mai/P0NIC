@@ -640,8 +640,8 @@ fn tower_edge_cases_git_revert_hazards_and_sudo_rm_rf() {
         "sudo rm -rf must breach nearby cracked walls"
     );
     assert!(
-        sim.tower.rooms[4].kind == RoomKind::Secret && sim.tower.rooms[4].discovered,
-        "breached Secret Room must become discovered"
+        sim.tower.rooms[4].kind == RoomKind::Secret && !sim.tower.rooms[4].discovered,
+        "a breach should reveal the opening but not explore the room"
     );
 }
 

@@ -11,6 +11,7 @@ mod balance;
 mod builds;
 mod clockout;
 mod clocks;
+mod discovery;
 mod encounters;
 mod feats;
 mod incidents;

@@ -818,13 +818,16 @@ pub enum ItemId {
     /// Collector-exclusive T4 reward. Never insert into the legacy ID range.
     Disclaimer,
     SkyCity,
+    VaultScanner,
+    ThermalScope,
+    FloorPlan,
 }
 
 /// Legacy alias kept for existing call sites.
 pub type ItemEffect = EffectSpec;
 
 impl ItemId {
-    pub const COUNT: usize = 810;
+    pub const COUNT: usize = 813;
     pub const ALL: [Self; Self::COUNT] = [
         ItemId::LifeStone,
         ItemId::RegenRing,
@@ -1636,6 +1639,9 @@ impl ItemId {
         ItemId::ScrapBin,
         ItemId::Disclaimer,
         ItemId::SkyCity,
+        ItemId::VaultScanner,
+        ItemId::ThermalScope,
+        ItemId::FloorPlan,
     ];
 
     pub fn def(self) -> &'static ItemDef {
@@ -7541,6 +7547,45 @@ pub static ITEMS: [ItemDef; ItemId::COUNT] = [
         mods: &[],
         effects: &[EffectSpec::Flight],
         price: [28, 43, 62, 90],
+        rarity: 2,
+        owner: None,
+    },
+    ItemDef {
+        id: ItemId::VaultScanner,
+        name: ("Vault Scanner", "宝库扫描仪"),
+        desc: (
+            "More luck. Gold marks the next door to this floor's vault.",
+            "提高幸运。金色标记通往宝库的下一扇门。",
+        ),
+        mods: &[(Stat::Luck, [5, 8, 12, 18])],
+        effects: &[EffectSpec::StatAdd(Stat::Luck, [5, 8, 12, 18])],
+        price: [24, 37, 56, 82],
+        rarity: 2,
+        owner: None,
+    },
+    ItemDef {
+        id: ItemId::ThermalScope,
+        name: ("Thermal Scope", "热成像镜"),
+        desc: (
+            "More range. Marks dangerous doors red and reads room signals early.",
+            "提高射程。高危入口标红，提前识别房间信号。",
+        ),
+        mods: &[(Stat::Range, [12, 18, 26, 38])],
+        effects: &[EffectSpec::StatAdd(Stat::Range, [12, 18, 26, 38])],
+        price: [26, 40, 59, 84],
+        rarity: 2,
+        owner: None,
+    },
+    ItemDef {
+        id: ItemId::FloorPlan,
+        name: ("Floor Plan", "楼层蓝图"),
+        desc: (
+            "Faster movement. Cyan marks the next door to the lift.",
+            "提高移速。青色标记通往电梯的下一扇门。",
+        ),
+        mods: &[(Stat::Speed, [3, 5, 8, 12])],
+        effects: &[EffectSpec::StatAdd(Stat::Speed, [3, 5, 8, 12])],
+        price: [22, 34, 52, 78],
         rarity: 2,
         owner: None,
     },

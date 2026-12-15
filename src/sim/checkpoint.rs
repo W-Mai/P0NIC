@@ -19,7 +19,8 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v10 appends the last three actual HP losses. A drill itself is never saved.
 // v11 appends the owner of the active sweep. v12 adds interior terrain,
 // flight gear IDs and the remaining time and charge of the current crossing.
-const VERSION: u16 = 12;
+// v13 keeps the entrance pulse and secret hint apart from visited rooms.
+const VERSION: u16 = 13;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -802,6 +803,11 @@ record!(TowerState {
     black_market_rift_y,
     layout_id,
     secret_host_room,
+} reset { survey: Survey::default() });
+record!(Survey {
+    from,
+    remaining,
+    secret_hint
 });
 record!(UpgradeChoice { kind, tier, delta });
 record!(WeaponInst {
@@ -963,6 +969,7 @@ impl Sim {
         self.boss_arena.laser_uid.put(out);
         self.traversal.remaining.put(out);
         self.traversal.spent.put(out);
+        self.tower.survey.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1048,9 +1055,15 @@ impl Sim {
             sim.traversal.remaining = Fixed::get(&mut payload)?;
             sim.traversal.spent = bool::get(&mut payload)?;
         }
+        if version >= 13 {
+            sim.tower.survey = Survey::get(&mut payload)?;
+        }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
             return None;
+        }
+        if version < 13 {
+            sim.tower.migrate_survey();
         }
         if version < 8 && sim.phase == Phase::Arena {
             sim.adopt_legacy_encounter();
@@ -1083,6 +1096,9 @@ impl Sim {
             return false;
         }
         let t = &self.tower;
+        if !t.valid_survey() {
+            return false;
+        }
         let ok_room = |n| n < t.room_count;
         if self.mode == RunMode::Tower {
             if !t.active
@@ -1266,7 +1282,9 @@ mod tests {
         s.grant_item(ItemId::LieFlat, 1);
         let mut saved = bytes(&s);
         // v11 ends after the sweep owner and its checksum.
-        saved.truncate(saved.len() - 5 - 8);
+        let mut suffix = Vec::new();
+        s.tower.survey.put(&mut suffix);
+        saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
         let loaded = Sim::load_checkpoint(&saved).unwrap();

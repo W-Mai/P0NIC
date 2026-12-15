@@ -129,6 +129,11 @@ pub fn paint_ground(
                     let sx1 = snap_x(ix + 1);
                     for iz in iz0..iz1 {
                         if game.sim.tower.active {
+                            if game.sim.tower.exposure(ix as usize, iz as usize)
+                                == crate::sim::Exposure::Hidden
+                            {
+                                continue;
+                            }
                             let tk = game.sim.tower.tile(ix as usize, iz as usize);
                             if matches!(
                                 tk,
@@ -561,6 +566,9 @@ fn tower_floor_overlay(
             (Fixed::ZERO, Fixed::ZERO)
         };
         for c in c0..=c1 {
+            if !matches!(tower.exposure(c, r), crate::sim::Exposure::Lit) {
+                continue;
+            }
             let tk = tower.tile(c, r);
             if matches!(
                 tk,
@@ -815,10 +823,20 @@ fn tower_floor_overlay(
         let host_idx = usize::from(tower.secret_host_room).min(usize::from(tower.room_count) - 1);
         let host = tower.rooms[host_idx];
         let sec = tower.rooms[4];
-        if host.active && sec.active && sec.kind == RoomKind::Secret {
+        if host.active
+            && host.id == tower.current_room
+            && tower.survey.remaining.is_zero()
+            && sec.active
+            && sec.kind == RoomKind::Secret
+        {
             let phase_q = ((clock_ms / 24) % 100) as i32;
             let pulse_a =
                 (105 + (((clock_ms / 18) % 60) as i32 - 30).abs() * 2).clamp(90, 180) as u8;
+            let pulse_a = if tower.survey.secret_hint {
+                pulse_a
+            } else {
+                pulse_a / 3
+            };
             let trace_col = Color::rgba(92, 232, 248, pulse_a);
             let branch_col = Color::rgba(196, 132, 255, pulse_a.saturating_sub(28));
             let node_col = Color::rgba(255, 224, 132, pulse_a);
@@ -1074,6 +1092,10 @@ fn tower_floor_overlay(
         };
 
         for &c in &c_order[..c_len] {
+            let exposure = tower.exposure(c, r);
+            if exposure == crate::sim::Exposure::Hidden {
+                continue;
+            }
             let tk = tower.tile(c, r);
             if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
                 continue;
@@ -1081,6 +1103,34 @@ fn tower_floor_overlay(
             let wx0 = Fixed::from_int(c as i32 * TOWER_TILE);
             let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
 
+            if blueprint_2d
+                && exposure != crate::sim::Exposure::Lit
+                && !matches!(tk, TileKind::Gap | TileKind::Plinth)
+            {
+                // A memory is a low, unlit floor plan. Keep openings,
+                // piers and glazing readable without projecting a live roof.
+                let light = i32::from(exposure.light());
+                let color = match tk {
+                    TileKind::DoorVault => (185, 140, 58),
+                    TileKind::DoorLaser => (157, 57, 73),
+                    TileKind::WallGlass | TileKind::ArmoredGlass => (61, 119, 154),
+                    _ => (66, 72, 112),
+                };
+                if let (Some(a), Some(b), Some(y0), Some(y1)) = (
+                    snap_x(c),
+                    snap_x(c + 1),
+                    snap_y(r, Fixed::ZERO),
+                    snap_y(r + 1, Fixed::ZERO),
+                ) {
+                    let fade = |x: i32| ((x * light) >> 8) as u8;
+                    p.fill(
+                        rect_from(a, y0, b, y1),
+                        Color::rgb(fade(color.0), fade(color.1), fade(color.2)),
+                        Fixed::ZERO,
+                    );
+                }
+                continue;
+            }
             match tk {
                 TileKind::Pillar | TileKind::Bulkhead | TileKind::ArmoredGlass if blueprint_2d => {
                     let kit = floor::structures::kit(tower.floor);
@@ -1878,7 +1928,29 @@ fn tower_floor_overlay(
                     let zm = (wz0 + wz1) / 2;
                     let xm = (wx0 + wx1) / 2;
                     if blueprint_2d {
-                        if is_vault
+                        if !tower.horizontal_gate(c, r) {
+                            // East/west entrances run along the north/south
+                            // axis. Align the twin beams with the side jambs.
+                            for d in [-10, 10] {
+                                let x = xm + Fixed::from_int(d);
+                                if let (Some(a), Some(b)) = (
+                                    project(cam, view, [x, wall_h / 2, wz0]),
+                                    project(cam, view, [x, wall_h / 2, wz1]),
+                                ) {
+                                    p.line(a, b, beam_col, Fixed::from_int(3));
+                                    p.fill(
+                                        Rect::new(
+                                            a.x - Fixed::from_int(3),
+                                            a.y - Fixed::from_int(3),
+                                            Fixed::from_int(6),
+                                            Fixed::from_int(6),
+                                        ),
+                                        pylon_col,
+                                        Fixed::ZERO,
+                                    );
+                                }
+                            }
+                        } else if is_vault
                             && let (Some(tl), Some(br)) = (
                                 project(cam, view, [wx0, wall_h, zm]),
                                 project(cam, view, [wx1, Fixed::ZERO, zm]),
@@ -2455,7 +2527,7 @@ fn elemental_surfaces(
     let smooth_deg = ((clock_ms / 6) % 360) as i32;
 
     for patch in &sim.world_props.patches {
-        if !patch.active {
+        if !patch.active || !sim.tower.live_at(patch.x, patch.y) {
             continue;
         }
         let base = [fixed(patch.x), Fixed::ZERO, fixed(patch.y)];

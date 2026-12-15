@@ -72,7 +72,7 @@ impl Section {
         for r in span(2, TOWER_ROWS) {
             for c in span(0, TOWER_COLS) {
                 let height = tower.tile(c, r).opaque_height();
-                if height <= WALL_HEIGHT {
+                if height <= WALL_HEIGHT || tower.exposure(c, r) == crate::sim::Exposure::Hidden {
                     continue;
                 }
                 let cell = (c, r, height);

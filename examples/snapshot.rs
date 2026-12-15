@@ -3523,6 +3523,65 @@ fn main() {
                 app.tick();
             }
         }
+        "survey_start" | "survey_map" | "survey_memory" | "survey_memory_3d" | "vault_gate"
+        | "vault_gate_3d" | "vault_gate_touch" | "vault_rewards" => {
+            use p0nic::sim::TOWER_TILE;
+            game.set_mode(p0nic::sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.enter_tower_floor(4, 0);
+                let s = &mut g.sim;
+                if scene.starts_with("vault_") {
+                    let (host, gate, approach) = s.tower.vault_entrance().unwrap();
+                    let room = &mut s.tower.rooms[usize::from(host)];
+                    room.cleared = true;
+                    room.discovered = true;
+                    room.entered = true;
+                    room.combat_waves_left = 0;
+                    let tile = |v: usize| Fixed::from_int(v as i32 * TOWER_TILE + TOWER_TILE / 2);
+                    (s.player.x, s.player.y) = (tile(approach.0), tile(approach.1));
+                    s.tower.current_room = host;
+                    if scene == "vault_rewards" {
+                        s.unlock_vault_doors();
+                        (s.player.x, s.player.y) = s.tower.rooms[1].center_world();
+                        s.player.x -= Fixed::from_int(66);
+                    } else if scene.ends_with("_3d") {
+                        let heading = if gate.0 > approach.0 {
+                            90
+                        } else if gate.0 < approach.0 {
+                            -90
+                        } else if gate.1 < approach.1 {
+                            180
+                        } else {
+                            0
+                        };
+                        s.player.facing = Fixed::from_int(90 - heading) * Fixed::PI / 180;
+                    }
+                } else if scene != "survey_start" {
+                    let room = &mut s.tower.rooms[2];
+                    room.discovered = true;
+                    room.entered = true;
+                    room.cleared = true;
+                    room.combat_waves_left = 0;
+                    (s.player.x, s.player.y) = room.center_world();
+                }
+            });
+            if scene.ends_with("_3d") {
+                game.toggle_camera();
+            }
+            if scene.ends_with("_touch") {
+                game.set_input_mode(p0nic::input::InputMode::Touch);
+            }
+            for _ in 0..85 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+            if matches!(scene.as_str(), "survey_start" | "survey_map") {
+                game.toggle_full_map();
+            }
+        }
         "tower_floor4_map" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

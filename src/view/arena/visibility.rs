@@ -68,6 +68,7 @@ impl<'a> Sight<'a> {
             let kind = self.tower.tile(col as usize, row as usize);
             let roof = kind.opaque_height();
             if roof > 0
+                && self.tower.exposure(col as usize, row as usize) != crate::sim::Exposure::Hidden
                 && next > entry
                 && y + (ey - y) * if ey >= y { entry } else { next.min(1.) } < roof as f32
             {

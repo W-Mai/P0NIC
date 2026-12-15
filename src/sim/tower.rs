@@ -210,6 +210,7 @@ pub struct TowerState {
     pub layout_id: u8,
     /// Combat room index (`2`, `3`, or `5`) sharing the breachable `WallCracked` with `Secret` (`4`).
     pub secret_host_room: u8,
+    pub survey: super::Survey,
 }
 
 impl Default for TowerState {
@@ -249,6 +250,7 @@ impl Default for TowerState {
             black_market_rift_y: Fixed::ZERO,
             layout_id: 0,
             secret_host_room: 3,
+            survey: Default::default(),
         }
     }
 }
@@ -809,6 +811,28 @@ impl Sim {
                             w = WeaponId::LevitationStone;
                         } else {
                             it = ItemId::SkyCity;
+                        }
+                    }
+                    // A rotating paid scouting tool on odd floors. Keep both
+                    // normal draws so the other rooms see the same loot RNG.
+                    if matches!(floor, 1 | 3 | 5) {
+                        let tools = [
+                            ItemId::VaultScanner,
+                            ItemId::ThermalScope,
+                            ItemId::FloorPlan,
+                        ];
+                        let first = (self.config.seed as usize % tools.len()
+                            + usize::from(floor / 2)
+                            + usize::from(self.tower.lap))
+                            % tools.len();
+                        if let Some(tool) = tools
+                            .iter()
+                            .cycle()
+                            .skip(first)
+                            .take(tools.len())
+                            .find(|&&tool| !self.items.iter().any(|i| i.def == tool))
+                        {
+                            it = *tool;
                         }
                     }
                     let tier = (floor.clamp(1, 3) + self.tower.lap).clamp(1, 4);
@@ -1403,6 +1427,7 @@ impl Sim {
         let mut best_d = max_range;
         for prop in &self.world_props.props {
             if !prop.destructible()
+                || !self.tower.live_at(prop.x, prop.y)
                 || self.is_switch(prop)
                 || matches!(prop.kind, PropKind::Shopkeeper | PropKind::StonePillar)
             {
@@ -1544,11 +1569,7 @@ impl Sim {
                 }
             }
             self.tower.secret_breached = true;
-            for room in &mut self.tower.rooms {
-                if room.active && room.kind == RoomKind::Secret {
-                    room.discovered = true;
-                }
-            }
+            self.tower.survey.secret_hint = true;
             self.emit(SimEvent::SecretWallBreached { x, y });
         }
 
@@ -1600,38 +1621,24 @@ impl Sim {
         }
 
         let decision = self.advance_room_task(dt);
-        // 1. Track which room the player is inside and trigger uncleared room encounters.
-        if let Some(ri) = self.tower.room_at(self.player.x, self.player.y) {
-            self.tower.current_room = ri as u8;
-            self.tower.rooms[ri].discovered = true;
-            if self.tower.active_combat_room.is_none()
-                && !self.tower.rooms[ri].cleared
-                && !self.tower.rooms[ri].entered
-            {
-                // Require stepping cleanly past the 80-unit doorway tile into the
-                // walkable interior so DoorLaser can never snap shut on the player.
-                let room = self.tower.rooms[ri];
-                let (cx, cy) = room.center_world();
-                let inset = TOWER_TILE + 16;
-                let half_w = Fixed::from_int((i32::from(room.w) * TOWER_TILE / 2 - inset).max(20));
-                let half_h = Fixed::from_int((i32::from(room.h) * TOWER_TILE / 2 - inset).max(20));
-                if (self.player.x - cx).abs() <= half_w && (self.player.y - cy).abs() <= half_h {
-                    self.tower.rooms[ri].entered = true;
-                    self.feats.wave = Default::default();
-                    self.begin_encounter();
-                    self.tower.active_combat_room = Some(ri as u8);
-                    self.tower.set_room_doors_locked(ri, true);
-                    // Tower dual-mode per-room reset for wave-triggered meme relics.
-                    self.wave_time = Fixed::ZERO;
-                    self.undo_used = false;
-                    self.meme_on_wave_start();
-                    let first_uid = self.next_uid;
-                    self.spawn_tower_room_wave(ri);
-                    self.start_room_task(ri, first_uid);
-                }
-            }
+        // Enter only after the full threshold and the short light sweep.
+        if let Some(ri) = self.tower.visit(self.player.x, self.player.y, dt)
+            && self.tower.active_combat_room.is_none()
+            && !self.tower.rooms[ri].cleared
+            && !self.tower.rooms[ri].entered
+        {
+            self.tower.rooms[ri].entered = true;
+            self.feats.wave = Default::default();
+            self.begin_encounter();
+            self.tower.active_combat_room = Some(ri as u8);
+            self.tower.set_room_doors_locked(ri, true);
+            self.wave_time = Fixed::ZERO;
+            self.undo_used = false;
+            self.meme_on_wave_start();
+            let first_uid = self.next_uid;
+            self.spawn_tower_room_wave(ri);
+            self.start_room_task(ri, first_uid);
         }
-
         if self.tick_vault_lockdown(dt) {
             return;
         }

@@ -549,7 +549,10 @@ impl Sim {
             {
                 continue;
             }
-            if let Some((x, y)) = self.nearest_door(r)
+            // A sign is readable from inside the threshold. A thermal
+            // scope can read through the door before crossing it.
+            if (r.discovered || r.contains_tile(cx, cy) || self.thermal_scope())
+                && let Some((x, y)) = self.nearest_door(r)
                 && dist(x, y, self.player.x, self.player.y) < F(154)
             {
                 return Some(RoomCue::Door(r.kind));

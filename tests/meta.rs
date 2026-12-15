@@ -39,6 +39,26 @@ fn flying_gear_appends_counters_without_moving_v11_discoveries() {
 }
 
 #[test]
+fn survey_gear_keeps_all_v12_counters_and_requires_complete_tail() {
+    let mut m = MetaState {
+        runs: 29,
+        ..Default::default()
+    };
+    m.record_item(ItemId::SkyCity, 3);
+    let old = m.encode();
+    m.record_item(ItemId::FloorPlan, 2);
+    m.record_item(ItemId::VaultScanner, 4);
+    m.record_item(ItemId::ThermalScope, 1);
+    let new = m.encode();
+    assert_eq!(new[0], 13);
+    assert_eq!(&new[1..old.len()], &old[1..]);
+    assert_eq!(MetaState::decode(&new), Some(m));
+    for n in old.len()..new.len() {
+        assert!(MetaState::decode(&new[..n]).is_none());
+    }
+}
+
+#[test]
 fn clock_counters_extend_the_codex_without_shifting_existing_runs() {
     use p0nic::data::EnemyId;
     let mut m = MetaState::default();

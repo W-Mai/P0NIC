@@ -49,10 +49,18 @@ fn weapons_consistent_and_split() {
 
 #[test]
 fn items_consistent() {
-    assert_eq!(ItemId::COUNT, 810);
+    assert_eq!(ItemId::COUNT, 813);
     assert_eq!(ItemId::ALL[807], ItemId::ScrapBin);
     assert_eq!(ItemId::ALL[808], ItemId::Disclaimer);
     assert_eq!(ItemId::ALL[809], ItemId::SkyCity);
+    assert_eq!(
+        ItemId::ALL[810..],
+        [
+            ItemId::VaultScanner,
+            ItemId::ThermalScope,
+            ItemId::FloorPlan
+        ]
+    );
     for (i, id) in ItemId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
         let d = id.def();

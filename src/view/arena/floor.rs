@@ -648,6 +648,12 @@ pub(super) fn rasterize_tower_walls_3d(
                     if matches!(tk, TileKind::Void | TileKind::Floor | TileKind::DoorOpen) {
                         continue;
                     }
+                    let brightness = i32::from(tower.exposure(c, r).light());
+                    if brightness == 0 {
+                        continue;
+                    }
+                    let shade = |value: i32| (value * (brightness + 1)) >> 8;
+                    let fog_rgb = (shade(fog_rgb.0), shade(fog_rgb.1), shade(fog_rgb.2));
                     let wx0 = (c as i32 * TOWER_TILE) as f64;
                     let wx1 = ((c as i32 + 1) * TOWER_TILE) as f64;
                     match tk {
@@ -667,7 +673,11 @@ pub(super) fn rasterize_tower_walls_3d(
                                 _ => (&walls[floor_panel], &walls[crate::materials::WALL_ROOF]),
                             };
                             let height = |col, row| {
-                                section.height(col, row, tower.tile(col, row).opaque_height())
+                                if tower.exposure(col, row) == crate::sim::Exposure::Hidden {
+                                    0.0
+                                } else {
+                                    section.height(col, row, tower.tile(col, row).opaque_height())
+                                }
                             };
                             let wh = if tk == TileKind::ArmoredGlass {
                                 62.
@@ -692,7 +702,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                     ],
                                     UV_QUAD,
                                     tex,
-                                    256,
+                                    shade(256),
                                     256,
                                     fog_rgb,
                                     true,
@@ -712,7 +722,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                     ],
                                     UV_QUAD,
                                     tex,
-                                    226,
+                                    shade(226),
                                     256,
                                     fog_rgb,
                                     true,
@@ -732,7 +742,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                     ],
                                     UV_QUAD,
                                     tex,
-                                    272,
+                                    shade(272),
                                     256,
                                     fog_rgb,
                                     true,
@@ -752,7 +762,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                     ],
                                     UV_QUAD,
                                     tex,
-                                    206,
+                                    shade(206),
                                     256,
                                     fog_rgb,
                                     true,
@@ -777,7 +787,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                 ],
                                 UV_ROOF,
                                 roof_tex,
-                                roof_shade,
+                                shade(roof_shade),
                                 256,
                                 fog_rgb,
                                 false,
@@ -797,7 +807,16 @@ pub(super) fn rasterize_tower_walls_3d(
                                 [[xm, 0.0, wz0], [xm, 0.0, wz1], [xm, wh, wz1], [xm, wh, wz0]]
                             };
                             emit_textured_world_quad(
-                                buf, &wcam, quad, UV_QUAD, tex, 256, 220, fog_rgb, false, &mut y0,
+                                buf,
+                                &wcam,
+                                quad,
+                                UV_QUAD,
+                                tex,
+                                shade(256),
+                                220,
+                                fog_rgb,
+                                false,
+                                &mut y0,
                                 &mut y1,
                             );
                         }
@@ -805,9 +824,7 @@ pub(super) fn rasterize_tower_walls_3d(
                             let tex = &walls[crate::materials::WALL_VAULT_GATE];
                             let zm = (wz0 + wz1) * 0.5;
                             let xm = (wx0 + wx1) * 0.5;
-                            // Orient gate panel across whichever pair of neighbors are walls.
-                            let horiz = (c > 0 && !tower.tile(c - 1, r).walkable())
-                                || (c + 1 < TOWER_COLS && !tower.tile(c + 1, r).walkable());
+                            let horiz = tower.horizontal_gate(c, r);
                             let quad = if horiz {
                                 [[wx0, 0.0, zm], [wx1, 0.0, zm], [wx1, wh, zm], [wx0, wh, zm]]
                             } else {
@@ -819,7 +836,7 @@ pub(super) fn rasterize_tower_walls_3d(
                                 quad,
                                 UV_QUAD,
                                 tex,
-                                if tk == TileKind::DoorVault { 256 } else { 220 },
+                                shade(if tk == TileKind::DoorVault { 256 } else { 220 }),
                                 gate_alpha,
                                 fog_rgb,
                                 false,
@@ -1087,6 +1104,9 @@ pub fn projected_floor(
             let x = Fixed::from_int(ix * TILE);
             let x1 = (x + tile).min(aw);
             for iz in iz0..iz1 {
+                if t.exposure(ix as usize, iz as usize) == crate::sim::Exposure::Hidden {
+                    continue;
+                }
                 let tk = t.tile(ix as usize, iz as usize);
                 if matches!(
                     tk,
@@ -1206,7 +1226,10 @@ pub(super) fn rasterize_textured_floor(
 
         // Room tint, four AO neighbours, and whether the floor exists.
         const NO_FLOOR: u8 = 1 << 7;
-        let mut cell_meta = [NO_FLOOR; TOWER_CELLS];
+        // The second plane is part of the terrain cache key. A stationary
+        // camera still needs a fresh raster while light spreads through a room.
+        let mut cell_meta = [0u8; TOWER_CELLS * 2];
+        cell_meta[..TOWER_CELLS].fill(NO_FLOOR);
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
                 let idx = r * TOWER_COLS + c;
@@ -1255,7 +1278,15 @@ pub(super) fn rasterize_textured_floor(
             for r in usize::from(rm.y0)..r_end {
                 for c in usize::from(rm.x0)..c_end {
                     let idx = r * TOWER_COLS + c;
-                    cell_meta[idx] = (cell_meta[idx] & !0x07) | code;
+                    let exposure = t.room_exposure(*rm, c, r);
+                    cell_meta[TOWER_CELLS + idx] = exposure.light();
+                    // A dark threshold never tells you which room is beyond.
+                    cell_meta[idx] = (cell_meta[idx] & !0x07)
+                        | if exposure == crate::sim::Exposure::Threshold {
+                            0
+                        } else {
+                            code
+                        };
                 }
             }
         }
@@ -1340,7 +1371,8 @@ pub(super) fn rasterize_textured_floor(
                             let iz = iz_i as usize;
                             let cell_idx = iz * TOWER_COLS + ix;
                             let meta = cell_meta[cell_idx];
-                            if meta & NO_FLOOR != 0 {
+                            let light = cell_meta[TOWER_CELLS + cell_idx];
+                            if light == 0 || meta & NO_FLOOR != 0 {
                                 dst.copy_from_slice(&[0, 0, 0, 0]);
                                 continue;
                             }
@@ -1439,6 +1471,16 @@ pub(super) fn rasterize_textured_floor(
                                 r = (r * inv_fog + fog_r * fog) >> 8;
                                 g = (g * inv_fog + fog_g * fog) >> 8;
                                 b = (b * inv_fog + fog_b * fog) >> 8;
+                            }
+                            if light < 255 {
+                                // Dither in tile space, never in camera space.
+                                const BAYER: [i32; 16] =
+                                    [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+                                let step = BAYER[((fz >> 11) & 3) * 4 + ((fx >> 11) & 3)];
+                                let k = ((i32::from(light) + step) & !15).min(256);
+                                r = (r * k) >> 8;
+                                g = (g * k) >> 8;
+                                b = ((b + 5) * k) >> 8;
                             }
                             dst[0] = r.clamp(0, 255) as u8;
                             dst[1] = g.clamp(0, 255) as u8;

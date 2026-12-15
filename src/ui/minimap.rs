@@ -43,14 +43,14 @@ pub fn paint_minimap(
         Fixed::from_int(4),
     );
 
-    // Compute tight active floor bounds so 1F's compact 7-room wing fills the
-    // blueprint cleanly while 4F/5F/B2's 11-13 room citadels zoom out gracefully.
+    // Fit only explored rooms. Even the zoom and centre must not disclose
+    // the size or direction of an unseen wing.
     let mut min_c = TOWER_COLS as i32;
     let mut max_c = 0i32;
     let mut min_r = TOWER_ROWS as i32;
     let mut max_r = 0i32;
     for &rm in tower.rooms.iter().take(usize::from(tower.room_count)) {
-        if !rm.active || (!rm.discovered && rm.kind == RoomKind::Secret) {
+        if !rm.active || !rm.discovered {
             continue;
         }
         min_c = min_c.min(i32::from(rm.x0));
@@ -75,8 +75,9 @@ pub fn paint_minimap(
     let avail_h = (rect.h - pad_px * 2).max(Fixed::from_int(12));
     // Preserve 1:1 square tile aspect ratio centered inside the minimap frame.
     let cell = (avail_w / Fixed::from_int(span_c)).min(avail_h / Fixed::from_int(span_r));
-    let used_w = cell * Fixed::from_int(span_c);
-    let used_h = cell * Fixed::from_int(span_r);
+    // The minimum span limits zoom only. Centre the actual footprint.
+    let used_w = cell * Fixed::from_int(max_c - min_c + 2);
+    let used_h = cell * Fixed::from_int(max_r - min_r + 2);
     let origin_x = rect.x + (rect.w - used_w) / 2;
     let origin_y = rect.y + (rect.h - used_h) / 2;
     let c_off = min_c - 1;
@@ -86,10 +87,10 @@ pub fn paint_minimap(
     // Y on the blueprint to match on-screen movement directions 1:1.
     let map_y = |row_top: i32| origin_y + Fixed::from_int(r_top_bound - row_top) * cell;
 
-    // Draw every room: full color when discovered, faint blueprint silhouette when undiscovered.
+    // Both maps use the same learned floor plan.
     for ri in 0..usize::from(tower.room_count) {
         let rm = tower.rooms[ri];
-        if !rm.active {
+        if !rm.active || !rm.discovered {
             continue;
         }
         let rx = map_x(i32::from(rm.x0));
@@ -97,60 +98,55 @@ pub fn paint_minimap(
         let rw = (Fixed::from_int(i32::from(rm.w)) * cell).max(Fixed::from_int(4));
         let rh = (Fixed::from_int(i32::from(rm.h)) * cell).max(Fixed::from_int(4));
 
-        let fill = if !rm.discovered {
-            // Secret rooms stay completely hidden until breached!
-            if rm.kind == RoomKind::Secret {
-                continue;
+        let mut fill = match rm.kind {
+            RoomKind::Atrium => Color::rgba(76, 152, 236, 225),
+            RoomKind::Vault => {
+                if tower.vault_unlocked {
+                    Color::rgba(255, 214, 86, 235)
+                } else {
+                    Color::rgba(214, 164, 54, 195)
+                }
             }
-            Color::rgba(44, 54, 82, 115)
-        } else {
-            match rm.kind {
-                RoomKind::Atrium => Color::rgba(76, 152, 236, 225),
-                RoomKind::Vault => {
-                    if tower.vault_unlocked {
-                        Color::rgba(255, 214, 86, 235)
-                    } else {
-                        Color::rgba(214, 164, 54, 195)
-                    }
+            RoomKind::Secret => Color::rgba(182, 108, 255, 235),
+            RoomKind::BossHall => {
+                if tower.boss_defeated_this_floor {
+                    Color::rgba(98, 214, 154, 225)
+                } else {
+                    Color::rgba(232, 64, 86, 225)
                 }
-                RoomKind::Secret => Color::rgba(182, 108, 255, 235),
-                RoomKind::BossHall => {
-                    if tower.boss_defeated_this_floor {
-                        Color::rgba(98, 214, 154, 225)
-                    } else {
-                        Color::rgba(232, 64, 86, 225)
-                    }
+            }
+            RoomKind::EliteTrial => {
+                if rm.cleared {
+                    Color::rgba(72, 178, 138, 210)
+                } else if tower.active_combat_room == Some(rm.id) {
+                    Color::rgba(255, 166, 62, 245)
+                } else {
+                    Color::rgba(238, 126, 48, 225)
                 }
-                RoomKind::EliteTrial => {
-                    if rm.cleared {
-                        Color::rgba(72, 178, 138, 210)
-                    } else if tower.active_combat_room == Some(rm.id) {
-                        Color::rgba(255, 166, 62, 245)
-                    } else {
-                        Color::rgba(238, 126, 48, 225)
-                    }
+            }
+            RoomKind::ServerRack => {
+                if rm.cleared {
+                    Color::rgba(72, 178, 138, 210)
+                } else if tower.active_combat_room == Some(rm.id) {
+                    Color::rgba(242, 118, 72, 235)
+                } else {
+                    Color::rgba(58, 198, 232, 215)
                 }
-                RoomKind::ServerRack => {
-                    if rm.cleared {
-                        Color::rgba(72, 178, 138, 210)
-                    } else if tower.active_combat_room == Some(rm.id) {
-                        Color::rgba(242, 118, 72, 235)
-                    } else {
-                        Color::rgba(58, 198, 232, 215)
-                    }
-                }
-                RoomKind::BreakLounge => Color::rgba(92, 224, 152, 225),
-                RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles => {
-                    if rm.cleared {
-                        Color::rgba(72, 178, 138, 210)
-                    } else if tower.active_combat_room == Some(rm.id) {
-                        Color::rgba(242, 118, 72, 235)
-                    } else {
-                        Color::rgba(92, 98, 134, 200)
-                    }
+            }
+            RoomKind::BreakLounge => Color::rgba(92, 224, 152, 225),
+            RoomKind::CombatPantry | RoomKind::CombatMeeting | RoomKind::CombatCubicles => {
+                if rm.cleared {
+                    Color::rgba(72, 178, 138, 210)
+                } else if tower.active_combat_room == Some(rm.id) {
+                    Color::rgba(242, 118, 72, 235)
+                } else {
+                    Color::rgba(92, 98, 134, 200)
                 }
             }
         };
+        if rm.id != tower.current_room {
+            fill.a = 132;
+        }
         let inset = if canvas.full {
             Fixed::from_int(2)
         } else {
@@ -170,6 +166,7 @@ pub fn paint_minimap(
         );
     }
 
+    let signals = game.sim.door_signals();
     // Crisp doorway connectors on the full schematic (and key vault/laser gates on corner map)
     // so multi-branch loops and shortcuts read immediately!
     let pip = if canvas.full {
@@ -179,22 +176,31 @@ pub fn paint_minimap(
     };
     for r in (min_r.max(0) as usize)..(max_r.min(TOWER_ROWS as i32) as usize) {
         for c in (min_c.max(0) as usize)..(max_c.min(TOWER_COLS as i32) as usize) {
-            let color = match tower.tile(c, r) {
-                tk if tk.is_structure()
-                    && canvas.full
-                    && tower
-                        .rooms
-                        .iter()
-                        .any(|rm| rm.discovered && rm.contains_tile(c, r)) =>
-                {
-                    match tk {
-                        TileKind::Pillar | TileKind::Bulkhead => Color::rgb(231, 145, 62),
-                        TileKind::Gap => Color::rgb(6, 10, 21),
-                        TileKind::Plinth => Color::rgb(153, 163, 195),
-                        _ => Color::rgb(119, 234, 252),
-                    }
+            let tk = tower.tile(c, r);
+            if matches!(tk, TileKind::Void | TileKind::WallSolid) {
+                continue;
+            }
+            let Some(owner) = tower
+                .rooms
+                .iter()
+                .find(|rm| rm.discovered && rm.contains_tile(c, r))
+            else {
+                continue;
+            };
+            let color = match tk {
+                tk if tk.is_structure() && canvas.full => match tk {
+                    TileKind::Pillar | TileKind::Bulkhead => Color::rgb(231, 145, 62),
+                    TileKind::Gap => Color::rgb(6, 10, 21),
+                    TileKind::Plinth => Color::rgb(153, 163, 195),
+                    _ => Color::rgb(119, 234, 252),
+                },
+                TileKind::DoorOpen if canvas.full || owner.id == tower.current_room => {
+                    Color::rgba(202, 236, 255, 215)
                 }
-                TileKind::DoorOpen if canvas.full => Color::rgba(202, 236, 255, 215),
+                TileKind::WallCracked if tower.survey.secret_hint => Color::rgb(218, 152, 255),
+                TileKind::Floor if owner.rim(c, r) && tower.secret_breached => {
+                    Color::rgb(187, 133, 242)
+                }
                 TileKind::DoorVault => Color::rgba(255, 210, 74, 240),
                 TileKind::DoorLaser => Color::rgba(248, 84, 92, 245),
                 _ => continue,
@@ -208,11 +214,41 @@ pub fn paint_minimap(
                 color,
                 Fixed::ZERO,
             );
+            if owner.id == tower.current_room
+                && let Some(next) = tower.door_neighbor(*owner, c, r)
+            {
+                // Separate stripes allow a dangerous hop to indicate both
+                // destinations without revealing anything beyond the door.
+                let stripe = (pip / 3).max(Fixed::from_int(2));
+                for (i, (on, col)) in [
+                    (signals.vault == Some(next), Color::rgb(255, 198, 52)),
+                    (signals.lift == Some(next), Color::rgb(71, 235, 255)),
+                    (signals.danger & (1 << next) != 0, Color::rgb(255, 62, 84)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if on {
+                        fill_linear(
+                            &mut *paint,
+                            transform,
+                            Rect::new(
+                                dx - stripe / 2,
+                                dy + stripe * i as i32,
+                                pip + stripe,
+                                stripe,
+                            ),
+                            col,
+                            Fixed::ZERO,
+                        );
+                    }
+                }
+            }
         }
     }
 
     // Elevator golden beacon once Boss is cleared.
-    if tower.elevator_ready {
+    if tower.elevator_ready && tower.rooms[6].discovered {
         let (ec, er) = crate::sim::TowerState::world_to_tile(tower.elevator_x, tower.elevator_y);
         let ex = map_x(ec as i32) + cell / 2;
         let ey = map_y(er as i32 + 1) + cell / 2;
