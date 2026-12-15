@@ -2587,3 +2587,28 @@ fn simultaneous_volleys_rotate_and_explosions_share_one_cooldown() {
     mix.flush(1000, &mut cues);
     assert!(cues.take().iter().all(Option::is_none));
 }
+
+#[test]
+fn opening_a_floor_plays_one_entrance_without_delaying_the_next_input() {
+    let (_app, game, _audio, _trace, _clock) = traced!();
+    set_volumes(100, 65);
+    game.update(|g| {
+        g.take_cues();
+        g.cues.push(UI_CONFIRM);
+        g.cues.push(scaled(WAVE_START));
+        g.cues.push(WAVE_START);
+        g.cues.push(PICKUP);
+        assert_eq!(
+            &g.take_cues()[..4],
+            &[
+                Some(scaled(UI_CONFIRM)),
+                Some(scaled(WAVE_START)),
+                Some(scaled(PICKUP)),
+                None
+            ]
+        );
+        g.cues.push(UI_CONFIRM);
+        assert_eq!(g.take_cues()[0], Some(scaled(UI_CONFIRM)));
+    });
+    set_volumes(100, 100);
+}

@@ -15,6 +15,7 @@ const HURT_RESERVE: usize = 12; // shield shatter + hero on the same tick
 struct Note {
     source: AudioScheduledSourceNode,
     cue: Option<CueId>,
+    start: f64,
     end: f64,
     bus: Bus,
 }
@@ -123,6 +124,7 @@ impl Graph {
         self.notes.push(Note {
             source,
             cue,
+            start,
             end,
             bus: Bus::Music,
         });
@@ -174,12 +176,15 @@ impl Graph {
             return Ok(());
         }
 
-        if score.looping
-            && self.notes.iter().any(|n| {
-                n.cue.is_some_and(crate::audio::is_achievement_cue)
-                    && n.end > self.ctx.current_time()
-            })
-        {
+        // Unlock can drain several frames in one audio quantum. Suppress
+        // an identical pending attack, never a new key after playback starts.
+        let now = self.ctx.current_time();
+        if self.notes.iter().any(|n| {
+            (n.cue == Some(cue) && n.start >= now)
+                || (score.looping
+                    && n.cue.is_some_and(crate::audio::is_achievement_cue)
+                    && n.end > now)
+        }) {
             return Ok(());
         }
 
@@ -213,6 +218,7 @@ impl Graph {
         self.notes.push(Note {
             source: source.into(),
             cue: Some(cue),
+            start,
             end: start + buffer.duration(),
             bus,
         });

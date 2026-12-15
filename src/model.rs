@@ -1797,11 +1797,19 @@ impl Game {
     /// Sound cues raised by the last tick.
     #[model(local)]
     pub fn take_cues(&mut self) -> [Option<CueId>; CUE_SLOTS] {
-        // Menu actions can enqueue base IDs directly. Already scaled combat
-        // and cinematic variants pass through unchanged.
-        self.cues
-            .take()
-            .map(|slot| slot.map(crate::audio::scaled_sfx))
+        // FloorEntered and WaveStarted can announce the same entrance.
+        // Compare after scaling direct menu IDs, keeping the priority order
+        // and all three dispatch slots available for distinct sounds.
+        let mut unique = [None; CUE_SLOTS];
+        let mut count = 0;
+        for id in self.cues.take().into_iter().flatten() {
+            let cue = Some(crate::audio::scaled_sfx(id));
+            if !unique[..count].contains(&cue) {
+                unique[count] = cue;
+                count += 1;
+            }
+        }
+        unique
     }
 
     pub fn set_input_mode(&mut self, mode: InputMode) {

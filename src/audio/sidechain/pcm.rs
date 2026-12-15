@@ -27,8 +27,12 @@ struct Voices<const N: usize>([Option<Playback>; N]);
 
 impl<const N: usize> Voices<N> {
     fn play(&mut self, v: Playback) {
-        // Multiple unlocks in one batch share the protected phrase.
-        if is_achievement_cue(v.cue) && self.0.iter().flatten().any(|p| is_achievement_cue(p.cue)) {
+        // Coalesce commands awaiting the same first sample. Multiple
+        // achievements also share a single protected phrase.
+        if self.0.iter().flatten().any(|p| {
+            (p.cue == v.cue && p.pos == 0.)
+                || (is_achievement_cue(v.cue) && is_achievement_cue(p.cue))
+        }) {
             return;
         }
         // Preserve the end of an achievement even in a saturated fight.
