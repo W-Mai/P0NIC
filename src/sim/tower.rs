@@ -829,7 +829,7 @@ impl Sim {
                     );
                 }
                 RoomKind::Vault => {
-                    // A mutually exclusive pair on display behind security glass.
+                    // Roll once per floor. Keep both offers private until the player enters.
                     let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
                     let tier = (floor + 1).clamp(2, 4);
                     self.spawn_pedestal(

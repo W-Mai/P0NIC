@@ -1819,7 +1819,7 @@ fn tower_floor_overlay(
                     }
                 }
                 TileKind::WallGlass | TileKind::ArmoredGlass => {
-                    // Extruded translucent cyan glass wall partition: Vault pedestals glow right through!
+                    // Window frame only. Unexplored interiors stay dark behind the glass.
                     if let Some((yb_s, yt_s, yt_n, _)) = flat_y {
                         let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
                             continue;

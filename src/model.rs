@@ -217,7 +217,6 @@ pub enum ContextPrompt {
         can_debt: bool,
     },
     VaultGate {
-        at_gate: bool,
         pay_cost: i32,
         debt_cost: u8,
         can_afford: bool,
@@ -4961,11 +4960,10 @@ impl Game {
                     can_afford: ped.price <= 0 || player.materials >= ped.price,
                     can_debt: ped.price > 0 && self.sim.debt.pct < 100,
                 }
-            } else if self.sim.near_vault_display() {
+            } else if self.sim.near_vault_door() {
                 let pay_cost = self.sim.vault_pay_cost();
                 let (debt_cost, can_debt) = self.sim.vault_credit();
                 ContextPrompt::VaultGate {
-                    at_gate: self.sim.near_vault_door(),
                     pay_cost,
                     debt_cost,
                     can_afford: player.materials >= pay_cost,

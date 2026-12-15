@@ -48,20 +48,6 @@ impl TowerState {
             .filter(|&(c, r)| self.tile(c, r) == super::TileKind::DoorVault)
     }
 
-    fn door_neighbor_glass(&self, c: usize, r: usize) -> bool {
-        let vault = self.rooms[1];
-        let room = self.rooms[usize::from(self.current_room)];
-        room.rim(c, r)
-            && [
-                (c.saturating_sub(1), r),
-                (c + 1, r),
-                (c, r.saturating_sub(1)),
-                (c, r + 1),
-            ]
-            .into_iter()
-            .any(|(x, y)| vault.rim(x, y) && self.tile(x, y) == super::TileKind::ArmoredGlass)
-    }
-
     /// Reservoir sampling over legal exposed faces. Work in signed tile
     /// coordinates until the bounds check and spend no combat or loot RNG.
     pub(super) fn vault_site(&self, seed: u64) -> (usize, u8, u8) {
@@ -152,14 +138,6 @@ impl Sim {
     }
 
     pub fn near_vault_door(&self) -> bool {
-        self.at_vault_front(true)
-    }
-
-    pub fn near_vault_display(&self) -> bool {
-        self.at_vault_front(false)
-    }
-
-    fn at_vault_front(&self, gate_only: bool) -> bool {
         if !self.vault_accessible() {
             return false;
         }
@@ -167,11 +145,7 @@ impl Sim {
         let (pc, pr) = TowerState::world_to_tile(px, py);
         for r in pr.saturating_sub(2)..=(pr + 2).min(TOWER_ROWS - 1) {
             for c in pc.saturating_sub(2)..=(pc + 2).min(TOWER_COLS - 1) {
-                let tile = self.tower.tile(c, r);
-                let window = !gate_only
-                    && tile == super::TileKind::ArmoredGlass
-                    && self.tower.door_neighbor_glass(c, r);
-                if (tile == super::TileKind::DoorVault || window)
+                if self.tower.tile(c, r) == super::TileKind::DoorVault
                     && self.can_breach_vault(c, r)
                     && super::dist(
                         px,

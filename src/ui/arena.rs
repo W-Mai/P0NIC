@@ -167,8 +167,9 @@ fn banner_layout(game: &crate::model::GameHandle) -> BannerLayout {
     }
     // On short screens the opening plate has to clear the *player* as
     // well as the map. Split longer titles at the floor separator.
-    if game.input_mode() == InputMode::Touch && area.content_height() < 420 {
-        let (left, right, top) = if area.map_beside_timer() {
+    if area.content_height() < 420 {
+        let beside = game.input_mode() == InputMode::Touch && area.map_beside_timer();
+        let (left, right, top) = if beside {
             // "Materials" replaces "Mats" at the compact width breakpoint.
             let margin = if w < crate::ui::widgets::COMPACT_WIDTH {
                 272
@@ -1478,7 +1479,7 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
 fn hud_bottom(game: model!(Game)) -> Entity {
     ui! {
         Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::FlexEnd, shrink: 0) {
-            touch_context_dock (game.clone())
+            context_dock (game.clone())
             Row (
                 visible: ${ !context_docked(&game) },
                 column_gap: @width { pick(width, theme::GAP_XS, 0) },
@@ -1562,6 +1563,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                                 IgnoreHitTest,
                             ]
                             Text (
+                                visible: ${ !narrow_dock(&game) },
                                 style: CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ColorToken::Tertiary,
@@ -1682,7 +1684,7 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                                         ColorToken::OnSurfaceVariant
                                     }
                                 },
-                                text: ${ format_args!("{} {}/{}", i18n::ACTIVE_LABEL.get(), game.hud().active_charge, game.hud().active_max_charge) },
+                                text: ${ format_args!("{} {}/{}", if narrow_dock(&game) { "" } else { i18n::ACTIVE_LABEL.get() }, game.hud().active_charge, game.hud().active_max_charge) },
                                 capacity: 24,
                                 shrink: 0
                             )
@@ -2041,7 +2043,7 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 justify: JustifyContent::SpaceBetween
             ) {
                 Row (
-                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None | ContextPrompt::VaultGate{at_gate:false,..}) },
+                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
                     gap: theme::GAP_SM,
                     align: AlignItems::Center
                 ) {
@@ -2870,10 +2872,6 @@ fn context_subtitle(prompt: ContextPrompt) -> Option<Phrase> {
             "Walk out to bank this round",
             "离开房间，保留本轮收益",
         )),
-        ContextPrompt::VaultGate { at_gate: false, .. } => Some(Phrase::new(
-            "Move to the gate to choose a price",
-            "靠近门禁选择开门方式",
-        )),
         ContextPrompt::VaultGate {
             can_debt: false, ..
         } => Some(Phrase::new("Insufficient credit", "挂账额度不足")),
@@ -3067,40 +3065,21 @@ fn show_context(game: &crate::model::GameHandle) -> bool {
         && !game.read(|g| g.fx.floor_panning())
 }
 
-/// The bottom 52 logical pixels are outside both combat gesture zones.
-/// Keep interaction targets there, below the skill buttons, on touch phones.
+/// Keep the approach clear in low windows, including the frame before the
+/// first touch swaps out keyboard/gamepad controls on a hybrid device.
 fn context_docked(game: &crate::model::GameHandle) -> bool {
-    game.input_mode() == InputMode::Touch
-        && show_context(game)
+    show_context(game)
         && is_compact(game.read(|g| g.input.viewport[0]))
+        && (game.input_mode() == InputMode::Touch || gate_prompt(game))
 }
 
-fn vault_display(game: &crate::model::GameHandle) -> String {
-    game.read(|g| {
-        let mut offers = g
-            .sim
-            .world_props
-            .pedestals
-            .iter()
-            .filter(|p| p.active && p.is_vault);
-        match (offers.next(), offers.next()) {
-            (Some(a), Some(b)) => format!(
-                "{}  /  {}",
-                offer_name(a.kind).get(),
-                offer_name(b.kind).get()
-            ),
-            _ => String::new(),
-        }
-    })
+fn narrow_dock(game: &crate::model::GameHandle) -> bool {
+    crate::ui::safe_area::current().content_width() < 540 && context_docked(game)
 }
 
 fn dock_title(game: &crate::model::GameHandle) -> String {
     let prompt = game.hud().context_prompt;
     let mut title = context_title(prompt).get().to_owned();
-    if matches!(prompt, ContextPrompt::VaultGate { .. }) {
-        title.push_str(" · ");
-        title.push_str(&vault_display(game));
-    }
     let tier = context_pedestal_tier(prompt);
     if tier > 0 {
         title.push_str(&format!(" T{tier}"));
@@ -3115,38 +3094,66 @@ fn dock_title(game: &crate::model::GameHandle) -> String {
     title
 }
 
-// Three full lines fit the 42px inside the dock. Long descriptions can
-// scroll independently of the action buttons and camera toggle.
+// Short labels sit in the middle of the 36px content box. Long text
+// scrolls inside the inset, clear of both bevels and the action buttons.
 const fn dock_paragraph() -> ParagraphStyle {
     let mut style = ParagraphStyle::new().with_align(TextAlign::Start);
-    style.line_height = Some(Fixed::from_int(14));
+    style.line_height = Some(Fixed::from_int(line_box(theme::TEXT_CAPTION)));
     style
 }
 
 #[compose]
-fn touch_context_dock(game: model!(Game)) -> Entity {
+fn vault_seal() -> Entity {
     ui! {
-        Row (
-            visible: ${ context_docked(&game) },
-            grow: 1, min_width: 0, height: Dimension::px(46),
-            padding: Padding::hv_px(4, 2), gap: 4, align: AlignItems::Center
-        ) [Surface { skin: Skin::Panel, accent: theme::COIN }] {
-            Scroll (grow: 1, min_width: 0, height: Dimension::FULL, clip_children: true) {
-                Column (width: Dimension::FULL, height: Dimension::Content, shrink: 0, align: AlignItems::Stretch) {
-                    Text (style: CAPTION_START, paragraph: dock_paragraph(),
-                        text_color: ${ context_accent(game.hud().context_prompt) },
-                        text: ${ dock_title(&game) }, capacity: 256)
-                    Text (style: CAPTION_START, paragraph: dock_paragraph(),
-                        visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
-                        text_color: ColorToken::OnSurface,
-                        text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) })
-                }
-            }
-            context_actions (game.clone(), true)
+        View (width: 14, height: 16, shrink: 0) [IgnoreHitTest] {
+            View (position: Position::Absolute, left: 4, top: 0, width: 6, height: 2, bg_color: theme::COIN)
+            View (position: Position::Absolute, left: 2, top: 2, width: 2, height: 4, bg_color: theme::COIN)
+            View (position: Position::Absolute, left: 10, top: 2, width: 2, height: 4, bg_color: theme::COIN)
+            View (position: Position::Absolute, left: 0, top: 6, width: 14, height: 10, bg_color: theme::COIN)
+            View (position: Position::Absolute, left: 2, top: 6, width: 8, height: 2, bg_color: ColorToken::OnSurface)
+            View (position: Position::Absolute, left: 6, top: 9, width: 2, height: 5, bg_color: theme::TRACK)
         }
     }
 }
 
+fn gate_prompt(game: &crate::model::GameHandle) -> bool {
+    matches!(game.hud().context_prompt, ContextPrompt::VaultGate { .. })
+}
+
+#[compose]
+fn context_dock(game: model!(Game)) -> Entity {
+    ui! {
+        Row (
+            visible: ${ context_docked(&game) },
+            grow: 1, min_width: 0, height: 46, justify: JustifyContent::Center
+        ) [IgnoreHitTest] {
+            Row (
+                width: Dimension::FULL, height: Dimension::FULL,
+                max_width: ${ if gate_prompt(&game) { Dimension::px(252) } else { Dimension::FULL } },
+                padding: Padding::hv_px(9, 5), gap: 6, align: AlignItems::Center
+            ) [Surface { skin: Skin::Panel, accent: theme::COIN }] {
+                View (visible: ${ gate_prompt(&game) && !narrow_dock(&game) }, shrink: 0) {
+                    vault_seal ()
+                }
+                Scroll (grow: 1, min_width: 0, height: Dimension::FULL, clip_children: true) {
+                    Column (
+                        width: Dimension::FULL, height: Dimension::Content, min_height: 36,
+                        shrink: 0, align: AlignItems::Stretch, justify: JustifyContent::Center
+                    ) {
+                        Text (style: CAPTION_START, paragraph: dock_paragraph(),
+                            text_color: ${ context_accent(game.hud().context_prompt) },
+                            text: ${ dock_title(&game) }, capacity: 256)
+                        Text (style: CAPTION_START, paragraph: dock_paragraph(),
+                            visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
+                            text_color: ColorToken::OnSurface,
+                            text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) })
+                    }
+                }
+                context_actions (game.clone(), true)
+            }
+        }
+    }
+}
 /// Non-overlapping centered hover interaction card shown above the bottom bar
 /// whenever the player approaches a 3D Pedestal, Vault Laser Gate, or Elevator.
 #[compose]
@@ -3180,6 +3187,9 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                         || !crate::ui::widgets::viewport_is_short() },
                     gap: theme::GAP_XS, align: AlignItems::Center
                 ) {
+                    View (visible: ${ gate_prompt(&game) }, shrink: 0) {
+                        vault_seal ()
+                    }
                     View (
                         visible: ${ context_has_tech_icon(game.hud().context_prompt) },
                         width: Dimension::px(20),
@@ -3222,14 +3232,6 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                     )
                 }
                 Text (
-                    visible: ${ matches!(game.hud().context_prompt,ContextPrompt::VaultGate{..}) },
-                    style: CAPTION,
-                    font_size: theme::TEXT_CAPTION,
-                    text_color: theme::COIN,
-                    text: ${ if matches!(game.hud().context_prompt,ContextPrompt::VaultGate{..}) { vault_display(&game) } else {String::new()} },
-                    capacity: 112
-                )
-                Text (
                     visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
                     style: CAPTION,
                     font_size: theme::TEXT_CAPTION,
@@ -3271,7 +3273,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
     let button_padding = Padding::hv_px(if docked { 5 } else { 10 }, 0);
     ui! {
         Row (
-            visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None | ContextPrompt::VaultGate{at_gate:false,..}) },
+            visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
             shrink: 0, gap: if docked { 4 } else { theme::GAP_SM },
             align: AlignItems::Center
         ) {

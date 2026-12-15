@@ -10,7 +10,7 @@ use mirui::core::model::ModelHandle;
 use mirui::core::time::clock_now_ns;
 use mirui::input::event::{PointerCursor, input::PointerKind};
 use mirui::prelude::*;
-use mirui::ui::{ComputedRect, Hidden};
+use mirui::ui::{ComputedRect, Hidden, Parent};
 
 use crate::input::InputMode;
 use crate::model::{CUE_SLOTS, Game};
@@ -25,7 +25,9 @@ pub fn step_game(
     game: model!(Game),
     audio: res!(optional AudioHandle),
     viewport: res!(RenderViewport),
-    buttons: query!(CombatButton, ComputedRect, optional Hidden),
+    buttons: query!(Entity, CombatButton, ComputedRect),
+    parents: query!(Parent),
+    hidden: query!(Hidden),
 ) {
     let now = now_ms();
     game.update(|state| {
@@ -37,12 +39,22 @@ pub fn step_game(
         state.input.touch_buttons.fill(Rect::ZERO);
         if crate::input::combat_input_enabled(state) {
             let mut slots = state.input.touch_buttons.iter_mut();
-            for (_, rect, hidden) in buttons {
-                if hidden.is_none()
-                    && let Some(slot) = slots.next()
-                {
-                    *slot = rect.0;
+            // Switching docks hides their parent, but the retained child
+            // buttons still have last frame's rectangles. They must not
+            // swallow a shot or swipe over the now-visible playfield.
+            'buttons: for (entity, _, rect) in buttons {
+                let mut node = entity;
+                loop {
+                    if hidden.get(node).is_some() {
+                        continue 'buttons;
+                    }
+                    let Some(parent) = parents.get(node) else {
+                        break;
+                    };
+                    node = parent.0;
                 }
+                let Some(slot) = slots.next() else { break };
+                *slot = rect.0;
             }
         }
         #[cfg(any(feature = "desktop", target_arch = "wasm32", test))]

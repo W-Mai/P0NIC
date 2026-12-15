@@ -480,6 +480,106 @@ fn touch_interaction_stays_below_skills_and_is_tappable() {
 }
 
 #[test]
+fn a_vault_panel_stays_targetable_after_switching_from_keys_to_touch() {
+    use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
+    use p0nic::touch::{TouchPhase, TouchSample, apply_sample};
+    use p0nic::{data::WeaponId, i18n::Lang, input::InputMode};
+    let _clock = mock::install();
+    let ctr = |n: usize| Fixed::from_int(n as i32 * sim::TOWER_TILE + sim::TOWER_TILE / 2);
+    for (w, h, mode) in [
+        (640, 294, InputMode::Touch),
+        (548, 278, InputMode::Keyboard),
+        (400, 225, InputMode::Gamepad),
+    ] {
+        mock::set_ms(0);
+        let mut app = App::headless(w, h);
+        let game = install(&mut app);
+        game.set_mode(sim::RunMode::Tower);
+        game.set_run_seed(9);
+        game.start_run();
+        game.update(|g| {
+            g.skip_cine();
+            g.set_lang(Lang::En);
+            g.set_input_mode(InputMode::Keyboard);
+            let s = &mut g.sim;
+            s.enter_tower_floor(4, 0);
+            let (host, (c, r), (a, b)) = s.tower.vault_entrance().unwrap();
+            let room = &mut s.tower.rooms[usize::from(host)];
+            room.cleared = true;
+            room.discovered = true;
+            room.entered = true;
+            room.combat_waves_left = 0;
+            s.tower.current_room = host;
+            s.player.x = ctr(a);
+            s.player.y = ctr(b);
+            s.player.facing = Fixed::atan2(ctr(r) - ctr(b), ctr(c) - ctr(a));
+            s.weapons[0].def = WeaponId::Missile;
+            s.weapons[0].tier = 2;
+            s.weapons[0].cooldown = Fixed::ZERO;
+            s.compile_ring();
+            s.drain_events().for_each(drop);
+        });
+        tick(&mut app, 7);
+        game.update(|g| g.set_input_mode(mode));
+        tick(&mut app, 5);
+        let ((c, r), p, hp) = game.read(|g| {
+            let (_, (c, r), _) = g.sim.tower.vault_entrance().unwrap();
+            assert!(g.sim.near_vault_door());
+            let pos = [ctr(c), Fixed::from_int(12), ctr(r)];
+            let p = project(g.fx.camera(), g.fx.view_rect, pos).unwrap();
+            ((c, r), p, g.sim.tower.tile_hp[r * sim::TOWER_COLS + c])
+        });
+        let label = |prefix: &str| {
+            app.world
+                .query::<Text>()
+                .iter()
+                .find_map(|(e, t)| {
+                    let rect = app.world.get::<ComputedRect>(e)?.0;
+                    if rect.w <= Fixed::ZERO || is_hidden_in_tree(&app.world, e) {
+                        return None;
+                    }
+                    let text = t.resolve(None);
+                    if prefix == "Vault" && text.starts_with(prefix) {
+                        assert_eq!(text, prefix, "no preview outside the vault");
+                    }
+                    text.starts_with(prefix).then_some(rect)
+                })
+                .unwrap_or_else(|| panic!("{w}x{h}: missing {prefix}"))
+        };
+        let debt = label("Debt");
+        let title = label("Vault");
+        assert!(
+            (title.y + title.h / 2 - debt.y - debt.h / 2).abs() <= Fixed::ONE,
+            "{w}x{h}: {title:?} not centred on {debt:?}"
+        );
+        assert!(title.x >= Fixed::from_int(9));
+        assert!(title.x + title.w < label("Need").x);
+        assert!(debt.y >= Fixed::from(h) - Fixed::from_int(52));
+        assert!(debt.x + debt.w <= Fixed::from(w));
+        game.update(|g| {
+            let t = TouchSample {
+                phase: TouchPhase::Down,
+                id: 2,
+                x: p.x,
+                y: p.y,
+            };
+            apply_sample(g, t, 120);
+            assert!(apply_sample(
+                g,
+                TouchSample {
+                    phase: TouchPhase::Up,
+                    ..t
+                },
+                200
+            ));
+            assert_eq!(g.sim.tower.tile_hp[r * sim::TOWER_COLS + c], hp);
+        });
+        tick(&mut app, 16);
+        assert!(game.read(|g| g.sim.tower.tile_hp[r * sim::TOWER_COLS + c] < hp));
+    }
+}
+
+#[test]
 fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
     use mirui::ui::{branch::is_hidden_in_tree, widgets::Text};
     use p0nic::touch::{TouchPhase, TouchSample, apply_sample, should_capture_combat_touch};
@@ -575,6 +675,16 @@ fn third_person_taps_on_hud_controls_never_grab_a_swipe() {
             assert!(
                 should_capture_combat_touch(g, old.x + old.w / 2, old.y + old.h / 2),
                 "{w}x{h}: spent macro left a dead patch"
+            );
+        });
+        // The touch arc still has a computed rectangle after its parent
+        // disappears. It must release that part of the playfield.
+        game.update(|g| g.set_input_mode(InputMode::Keyboard));
+        tick(&mut app, 3);
+        game.read(|g| {
+            assert!(
+                should_capture_combat_touch(g, dash.x + dash.w / 2, dash.y + dash.h / 2),
+                "{w}x{h}: hidden dash button swallowed the next touch"
             );
         });
     }
