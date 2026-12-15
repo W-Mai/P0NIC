@@ -18,6 +18,9 @@ pub use counter::CounterHint;
 pub mod enemies;
 pub mod events;
 mod feats;
+mod field;
+mod formations;
+pub use field::{FieldCue, FieldEvent, RELAY_HOLD};
 mod incident;
 mod interiors;
 pub use incident::{Injury, Rehearsal, Threat};
@@ -610,6 +613,7 @@ impl Sim {
         self.update_enemies(enemy_dt);
         self.update_boss_arena(enemy_dt);
         self.update_hazards(enemy_dt);
+        self.schedule_field(dt);
         self.update_pickups(dt);
         if !self.tower.active {
             self.update_spawner(enemy_dt);

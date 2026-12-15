@@ -11,7 +11,7 @@ const BOLT: [u8; 7] = [6, 12, 24, 62, 12, 24, 16];
 const CHIP: [u8; 7] = [42, 127, 65, 93, 65, 127, 42];
 const PAGE: [u8; 7] = [126, 66, 122, 66, 122, 66, 126];
 
-fn symbol(p: &mut ArenaPainter<'_, '_>, at: Point, rows: [u8; 7], ink: Color) {
+pub(super) fn symbol(p: &mut ArenaPainter<'_, '_>, at: Point, rows: [u8; 7], ink: Color) {
     let f = Fixed::from_int;
     p.fill(
         Rect::new(at.x - f(9), at.y - f(9), f(18), f(18)),

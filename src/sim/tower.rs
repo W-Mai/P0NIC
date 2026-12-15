@@ -1624,6 +1624,7 @@ impl Sim {
             self.feats.wave = Default::default();
             self.begin_encounter();
             self.tower.active_combat_room = Some(ri as u8);
+            self.tower.combat_wave_timer = Fixed::ZERO;
             self.tower.set_room_doors_locked(ri, true);
             self.wave_time = Fixed::ZERO;
             self.undo_used = false;
@@ -1641,7 +1642,9 @@ impl Sim {
         // 3. Progress active combat room waves -> unlock doors & reward loot!
         if let Some(ri_u8) = self.tower.active_combat_room {
             let ri = usize::from(ri_u8);
-            self.tower.combat_wave_timer += dt;
+            if !self.cinematic {
+                self.tower.combat_wave_timer += dt;
+            }
             // Anti-softlock invariant: keep every alive enemy inside the locked
             // room's walkable interior so no foe can ever hide behind walls/void.
             let room = self.tower.rooms[ri];
@@ -1912,6 +1915,44 @@ impl Sim {
                 EnemyId::Burrower,
                 EnemyId::Turret,
             ],
+            // The exchange rewards reading a charge. The void favours
+            // phasing enemies and the database protects its healers.
+            5 => &[
+                EnemyId::Runner,
+                EnemyId::Meeting,
+                EnemyId::Ticket,
+                EnemyId::Ping,
+                EnemyId::RaceCondition,
+                EnemyId::Charger,
+                EnemyId::Mambo,
+                EnemyId::Tank,
+                EnemyId::Inbox,
+                EnemyId::Overflow,
+            ],
+            6 => &[
+                EnemyId::Wraith,
+                EnemyId::Daemon,
+                EnemyId::ZombieProc,
+                EnemyId::Segfault,
+                EnemyId::Underflow,
+                EnemyId::Panic,
+                EnemyId::Swarm,
+                EnemyId::Runner,
+                EnemyId::RaceCondition,
+                EnemyId::Shooter,
+            ],
+            7 => &[
+                EnemyId::Deprecated,
+                EnemyId::Legacy,
+                EnemyId::HeavyChaser,
+                EnemyId::Mutex,
+                EnemyId::Fragment,
+                EnemyId::Leak,
+                EnemyId::Tank,
+                EnemyId::Assert,
+                EnemyId::Charger,
+                EnemyId::BigSwarm,
+            ],
             _ => &[
                 EnemyId::BigSwarm,
                 EnemyId::HeavyChaser,
@@ -1935,11 +1976,6 @@ impl Sim {
         } else {
             base_elites
         };
-        let (sx_span, sy_span) = if self.tower.floor <= 1 {
-            (180, 120)
-        } else {
-            (200, 130)
-        };
         // Replace ordinary members in-place, preserving the room's total
         // population, elite rolls, event speaker and RNG stream.
         let clocks = match self.tower.floor {
@@ -1948,15 +1984,10 @@ impl Sim {
             _ => 2,
         };
         for k in 0..count {
-            let ox = self
-                .rng
-                .range(Fixed::from_int(-sx_span), Fixed::from_int(sx_span));
-            let oy = self
-                .rng
-                .range(Fixed::from_int(-sy_span), Fixed::from_int(sy_span));
-            let sx = (cx + ox).clamp(Fixed::from_int(80), TOWER_W - Fixed::from_int(80));
-            let sy = (cy + oy).clamp(Fixed::from_int(80), TOWER_H - Fixed::from_int(80));
-            let kind = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
+            let ox = self.rng.range(-Fixed::ONE, Fixed::ONE);
+            let oy = self.rng.range(-Fixed::ONE, Fixed::ONE);
+            let draw = pool[(self.rng.below(pool.len() as u32) as usize + k) % pool.len()];
+            let kind = self.room_specialist(room, k, draw);
             if k >= count - clocks {
                 let skew = self.tower.floor >= 3
                     && (usize::from(room.combat_waves_left) + count - k).is_multiple_of(2);
@@ -1965,12 +1996,15 @@ impl Sim {
                 } else {
                     EnemyId::CrossClock
                 };
-                if let Some((x, y)) = self.deployment_spot(room, clock, (sx, sy)) {
+                if let Some((x, y)) =
+                    self.deployment_spot(room, clock, (cx + ox * 200, cy + oy * 130))
+                {
                     self.spawn_enemy(clock, x, y, false);
                     continue;
                 }
             }
-            self.spawn_enemy(kind, sx, sy, k < elites);
+            let (x, y) = self.room_entry(room, k, kind, k < elites, [ox, oy]);
+            self.spawn_enemy(kind, x, y, k < elites);
         }
         // Tech Debt >= 30%: +1 high-bounty Legacy Bug Mutant elite on first wave of each combat room!
         if self.debt.pct >= 30 && self.tower.rooms[ri].combat_waves_left == 1 {
@@ -1979,7 +2013,8 @@ impl Sim {
             } else {
                 EnemyId::Wraith
             };
-            self.spawn_enemy(bug_kind, cx, cy, true);
+            let (x, y) = self.room_entry(room, count, bug_kind, true, [Fixed::HALF, -Fixed::HALF]);
+            self.spawn_enemy(bug_kind, x, y, true);
         }
     }
 

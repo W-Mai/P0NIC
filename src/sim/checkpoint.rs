@@ -296,6 +296,7 @@ tags!(BossRole {
     Phantom = 6,
 });
 
+tags!(FieldEvent { Row(lo,hi)=0, Column(lo,hi)=1, Echo=2, Relay(hold)=3, Carrier(uid)=4, });
 tags!(HazardKind {
     Spawn(id, elite) = 0,
     Explosion = 1,
@@ -304,6 +305,7 @@ tags!(HazardKind {
     BossRing = 4,
     Laugh = 5,
     Intercept(uid) = 6,
+    Field(event)=7,
 });
 
 tags!(OfferKind {
@@ -1241,6 +1243,7 @@ impl Sim {
                 .all(|p| usize::from(p.path_n) <= p.path.len() && valid_slot(p.slot))
             && self.enemies.len() <= MAX_ENEMIES
             && self.hazards.len() <= MAX_HAZARDS
+            && self.hazards.iter().all(Hazard::valid_field)
             && self.pickups.len() <= MAX_PICKUPS
             && self.offers.len() <= 4
             && self.choices.len() <= 4

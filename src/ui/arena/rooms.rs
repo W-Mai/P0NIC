@@ -106,6 +106,38 @@ fn heading(h: crate::model::HudView) -> String {
         line.get().to_string()
     }
 }
+fn field_tip(h: crate::model::HudView) -> Phrase {
+    use crate::data::EnemyId;
+    use crate::sim::FieldCue::*;
+    match h.field_cue {
+        Some(Row | Column) => Phrase::new("Cross the strip", "横穿断电带"),
+        Some(Echo) => Phrase::new("Lure foes in", "引敌入圈后撤"),
+        Some(Relay) => match h.boss_name {
+            Some(EnemyId::TheBurnout) => Phrase::new("Pad 0.5s · Cool", "站绿圈半秒降温"),
+            Some(EnemyId::Golem) => Phrase::new("Pad 0.5s · Stop", "绿圈半秒断扫射"),
+            Some(EnemyId::MergeHell) => Phrase::new("Pad 0.5s · Break", "绿圈半秒破架势"),
+            Some(EnemyId::Tyrant) if h.max_shield > 0 => {
+                Phrase::new("Pad 0.5s · +5", "绿圈半秒回护盾")
+            }
+            _ => Phrase::new("Hold pad 0.5s", "绿圈站半秒消弹"),
+        },
+        Some(Carrier) => Phrase::new("Kill purple mark", "击破紫标消弹"),
+        None => Phrase::new("", ""),
+    }
+}
+
+#[compose]
+pub(super) fn field(game: model!(Game)) -> Entity {
+    ui! {
+        Column (visible:${game.hud().field_cue.is_some() && !game.stats_panel() && game.cine()==crate::model::Cine::None},
+            width:@width{pick(width,124,304)},padding:Padding::hv_px(4,3),align:AlignItems::Stretch)
+        [Surface{skin:Skin::Plate,accent:theme::METER_SHIELD},IgnoreHitTest]{
+            Text (style:LABEL,font_size:@width{pick(width,theme::TEXT_CAPTION,theme::TEXT_BODY)},
+                height:@width{pick(width,16,22)},text_color:ColorToken::OnSurface,text:${field_tip(game.hud()).get().to_string()},capacity:64)
+        }
+    }
+}
+
 #[compose]
 pub(super) fn brief(game: model!(Game)) -> Entity {
     ui! {

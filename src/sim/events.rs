@@ -129,6 +129,12 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    FieldWarning,
+    FieldStrike(super::Hazard),
+    FieldDischarged {
+        x: Fixed,
+        y: Fixed,
+    },
     VaultHit {
         x: Fixed,
         y: Fixed,

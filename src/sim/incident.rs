@@ -45,7 +45,10 @@ impl Threat {
             Self::Body(e) => (e.x - px, e.y - py),
             Self::Shot(p) if !p.vx.is_zero() || !p.vy.is_zero() => (-p.vx, -p.vy),
             Self::Shot(p) => (p.x - px, p.y - py),
-            Self::Area(h) => (h.x - px, h.y - py),
+            Self::Area(h) => {
+                let (sx, sy) = h.closest(px, py);
+                (sx - px, sy - py)
+            }
             Self::Sweep(l) => (l.origin_x - px, l.origin_y - py),
             Self::Link(x, y, ..) => (x - px, y - py),
             Self::Heat | Self::Grid(_) | Self::Backfire => return None,
@@ -133,7 +136,8 @@ impl Sim {
                             && usize::from(p.slot) < super::MAX_WEAPONS
                     }
                     Threat::Area(a) => {
-                        !matches!(a.kind, HazardKind::Spawn(..))
+                        a.valid_field()
+                            && !matches!(a.kind, HazardKind::Spawn(..))
                             && within(a.x)
                             && within(a.y)
                             && radius(a.radius)
@@ -334,7 +338,12 @@ impl Sim {
                     return;
                 };
                 mark.delay = d.remaining;
-                dist(x, y, a.x, a.y) <= a.radius + r
+                let touched = if matches!(a.kind, HazardKind::Field(_)) {
+                    self.field_hit(a, x, y, r)
+                } else {
+                    dist(x, y, a.x, a.y) <= a.radius + r
+                };
+                touched
                     && !(matches!(
                         a.kind,
                         HazardKind::Intercept(_) | HazardKind::BossRing | HazardKind::Slam

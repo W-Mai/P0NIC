@@ -179,7 +179,7 @@ pub(super) fn review(game: model!(Game)) -> Entity {
     }
 }
 
-use crate::sim::{HazardKind, Injury, ProjStyle, SkyKind, Threat};
+use crate::sim::{FieldEvent, HazardKind, Injury, ProjStyle, SkyKind, Threat};
 
 fn loss(g: &GameHandle) -> bool {
     g.hud().phase == Phase::Defeat && g.screen() == Screen::Results
@@ -201,6 +201,10 @@ fn reason(t: Threat) -> Phrase {
             _ => P::new("Projectile", "敌方弹幕"),
         },
         Threat::Area(a) => match (a.kind, a.sky) {
+            (HazardKind::Field(FieldEvent::Row(..) | FieldEvent::Column(..)), _) => {
+                P::new("Power cut", "断电带")
+            }
+            (HazardKind::Field(FieldEvent::Echo), _) => P::new("Echo", "回放落点"),
             (HazardKind::Intercept(_), _) => P::new("Intercept", "预判落点"),
             (_, Some(SkyKind::AuditStamp)) => P::new("Audit stamp", "审计盖章"),
             (_, Some(SkyKind::StickyNote)) => P::new("Sticky note", "便签坠落"),
@@ -244,6 +248,21 @@ fn advice(g: &GameHandle) -> Phrase {
         Threat::Shot(_) => P::new(
             "Move across the incoming line. Retreating along it keeps you in danger.",
             "横穿来弹轨迹，顺着弹道后退仍会被追上。",
+        ),
+        Threat::Area(a)
+            if matches!(
+                a.kind,
+                HazardKind::Field(FieldEvent::Row(..) | FieldEvent::Column(..))
+            ) =>
+        {
+            P::new(
+                "Cross the strip before the lights meet. Lead pursuers into it to slow them.",
+                "亮线合拢前横穿断电带。把追兵引进带内可以减速。",
+            )
+        }
+        Threat::Area(a) if matches!(a.kind, HazardKind::Field(FieldEvent::Echo)) => P::new(
+            "Keep moving out of the circles. Let pursuers follow your old path.",
+            "落点会记录你走过的位置。离开预警圈，让追兵跟进来。",
         ),
         Threat::Area(a) if matches!(a.kind, HazardKind::Intercept(_)) => P::new(
             "Reverse as soon as the mark locks. A gold note can take the stamp.",
@@ -326,6 +345,20 @@ fn impact(g: &GameHandle) -> String {
     };
     let x = zh(g);
     let info = match threat {
+        Threat::Area(a)
+            if matches!(
+                a.kind,
+                HazardKind::Field(FieldEvent::Row(..) | FieldEvent::Column(..))
+            ) =>
+        {
+            let (sx, sy) = a.closest(px, py);
+            let w = (a.radius * 2).to_int();
+            if x {
+                format!("带内 ({}, {})  宽度 {w}", sx.to_int(), sy.to_int())
+            } else {
+                format!("Strip ({}, {})  width {w}", sx.to_int(), sy.to_int())
+            }
+        }
         Threat::Area(a) => {
             let r = a.radius.to_int();
             if x {

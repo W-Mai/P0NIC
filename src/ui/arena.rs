@@ -222,7 +222,8 @@ fn wave_banner(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
             visible: ${ game.hud().phase == Phase::Arena
-                && game.hud().boss_name.is_none() && game.hud().room_cue.is_none() && game.practice().is_none()
+                && game.hud().boss_name.is_none() && game.hud().room_cue.is_none()
+                && game.hud().field_cue.is_none() && game.practice().is_none()
                 && game.cine() == crate::model::Cine::None
                 && entry_age(&game) < BANNER_MS
                 && banner_has_room(&game) }
@@ -397,6 +398,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                 }
                 objective (game.clone())
                 room_brief (game.clone())
+                field_brief (game.clone())
                 surface_buff_strip (game.clone())
                 stats_panel (game.clone())
             }
@@ -2839,7 +2841,7 @@ fn offer_name(kind: OfferKind) -> Phrase {
 }
 
 mod rooms;
-use rooms::brief as room_brief;
+use rooms::{brief as room_brief, field as field_brief};
 
 fn context_title(prompt: ContextPrompt) -> Phrase {
     match prompt {

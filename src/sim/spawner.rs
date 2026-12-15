@@ -161,7 +161,7 @@ impl Sim {
                 };
                 spot
             } else {
-                self.edge_point()
+                self.wave_entry()
             };
             self.add_hazard(Hazard {
                 x,
@@ -287,6 +287,14 @@ impl Sim {
     pub(crate) fn update_hazards(&mut self, dt: Fixed) {
         let mut i = 0;
         while i < self.hazards.len() {
+            if let HazardKind::Field(event) = self.hazards[i].kind {
+                if self.tick_field(i, event, dt) {
+                    self.hazards.swap_remove(i);
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
             if self.cinematic && matches!(self.hazards[i].kind, HazardKind::Intercept(_)) {
                 i += 1;
                 continue;

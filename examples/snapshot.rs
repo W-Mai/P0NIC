@@ -1276,6 +1276,93 @@ fn main() {
                 }
             });
         }
+        "field_row" | "field_row_3d" | "field_column" | "field_column_3d" | "field_echo"
+        | "field_echo_3d" | "field_relay" | "field_relay_3d" | "field_carrier"
+        | "field_carrier_3d" => {
+            use p0nic::data::EnemyId;
+            let f = Fixed::from_int;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            if scene.ends_with("_3d") {
+                game.toggle_camera();
+            }
+            if width < 1000 {
+                game.set_input_mode(p0nic::input::InputMode::Touch);
+            }
+            for _ in 0..100 {
+                mock::advance_ms(24);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            // Let the actual scheduler issue each warning, including the
+            // target UID, cover limits and stagger between old positions.
+            game.update(|g| {
+                g.skip_cine();
+                let s = &mut g.sim;
+                let (wave, time) = match scene.trim_end_matches("_3d") {
+                    "field_column" => (14, 12),
+                    "field_echo" => (16, 4),
+                    "field_relay" => (13, 4),
+                    "field_carrier" => (19, 4),
+                    _ => (14, 4),
+                };
+                s.wave = wave;
+                s.wave_time = f(time) - FIXED_DT;
+                s.wave_len = p0nic::data::WAVES[(wave - 1) as usize].duration;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                for w in &mut s.weapons {
+                    w.cooldown = f(8);
+                }
+                for (kind, x, y) in [
+                    (EnemyId::Chaser, 875, 680),
+                    (EnemyId::Runner, 742, 713),
+                    (EnemyId::Shooter, 643, 585),
+                    (EnemyId::Tank, 990, 570),
+                ] {
+                    s.hazards.push(sim::Hazard {
+                        x: f(x),
+                        y: f(y),
+                        radius: kind.def().radius,
+                        delay: FIXED_DT,
+                        total: FIXED_DT,
+                        damage: Fixed::ZERO,
+                        kind: sim::HazardKind::Spawn(kind, false),
+                        sky: None,
+                        palm: false,
+                    });
+                }
+                let (x, y) = match scene.trim_end_matches("_3d") {
+                    "field_echo" => (665, 586),
+                    "field_column" => (866, 500),
+                    "field_relay" => (750, 566),
+                    _ => (800, 572),
+                };
+                s.player.x = f(x);
+                s.player.y = f(y);
+                let stop = MoveInput {
+                    x: Fixed::ZERO,
+                    y: Fixed::ZERO,
+                };
+                s.step(FIXED_DT, stop);
+                if wave == 16 {
+                    for (x, y) in [(724, 548), (793, 540)] {
+                        s.player.x = f(x);
+                        s.player.y = f(y);
+                        for _ in 0..29 {
+                            s.step(FIXED_DT, stop);
+                        }
+                    }
+                }
+                assert!(s.field_cue().is_some());
+                s.drain_events().for_each(drop);
+                (s.player.x, s.player.y) = (f(800), f(475));
+                s.player.facing = Fixed::PI / 2;
+            });
+        }
         "vfx_showcase" | "vfx_showcase_3d" => {
             let third_person = scene == "vfx_showcase_3d";
             game.set_mode(p0nic::sim::RunMode::Classic);

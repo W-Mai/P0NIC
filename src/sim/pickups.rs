@@ -36,6 +36,8 @@ pub enum HazardKind {
     Laugh,
     /// A stationary strike ahead of a circling player, owned by a boss uid.
     Intercept(u32),
+    /// A late-game field event, bound to this encounter and its warning.
+    Field(super::FieldEvent),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +60,7 @@ impl Hazard {
     /// Only a wave which travels along the floor can pass underneath a flier.
     pub(super) fn reaches(&self, mode: super::Mobility) -> bool {
         mode == super::Mobility::Ground
-            || self.kind != HazardKind::Slam
+            || !matches!(self.kind, HazardKind::Slam | HazardKind::Field(_))
             || self.sky.is_some()
             || self.palm
     }

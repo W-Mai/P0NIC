@@ -151,35 +151,124 @@ static P12: &[(EnemyId, u16)] = &[
     (EnemyId::Panic, 1),
     (EnemyId::Legacy, 1),
 ];
-// Mix both lines on open waves. Keep the boss schedule free of clocks.
-const MIXED_LATE: &[(EnemyId, u16)] = &[
+// Burnout: chase people away from the cooler without covering it in turret shots.
+const P13: &[(EnemyId, u16)] = &[
+    (EnemyId::Runner, 4),
+    (EnemyId::Chaser, 3),
+    (EnemyId::Ticket, 3),
+    (EnemyId::Cache, 3),
+    (EnemyId::MaoDie, 2),
+    (EnemyId::HeavyChaser, 2),
+    (EnemyId::Capybara, 2),
+    (EnemyId::Ping, 4),
+    (EnemyId::Wraith, 2),
+    (EnemyId::Shooter, 2),
+    (EnemyId::Healer, 1),
+];
+// Crossfire: firing lanes with a light, mobile screen.
+const P14: &[(EnemyId, u16)] = &[
+    (EnemyId::CrossClock, 2),
+    (EnemyId::SkewClock, 2),
+    (EnemyId::Shooter, 4),
+    (EnemyId::Runner, 5),
+    (EnemyId::Swarm, 5),
+    (EnemyId::BigSwarm, 3),
+    (EnemyId::Tank, 3),
+    (EnemyId::MilkFrog, 2),
+    (EnemyId::Wraith, 2),
+    (EnemyId::Semaphore, 2),
+    (EnemyId::Healer, 1),
+];
+// Golem: hold the approaches to cover. Leave the ray itself readable.
+const P15: &[(EnemyId, u16)] = &[
+    (EnemyId::HeavyChaser, 4),
+    (EnemyId::Tank, 3),
+    (EnemyId::Charger, 2),
+    (EnemyId::Runner, 4),
+    (EnemyId::Chaser, 5),
+    (EnemyId::Fragment, 2),
+    (EnemyId::Daemon, 2),
+    (EnemyId::Capybara, 1),
+    (EnemyId::Underflow, 2),
+    (EnemyId::BigSwarm, 4),
+    (EnemyId::Shooter, 1),
+];
+// Split and flank: runners arrive first and the pack divides behind them.
+const P16: &[(EnemyId, u16)] = &[
     (EnemyId::CrossClock, 1),
     (EnemyId::SkewClock, 1),
-    (EnemyId::Chaser, 3),
-    (EnemyId::Runner, 2),
-    (EnemyId::Swarm, 2),
-    (EnemyId::Shooter, 2),
-    (EnemyId::Tank, 2),
-    (EnemyId::Charger, 2),
-    (EnemyId::Exploder, 2),
-    (EnemyId::Splitter, 2),
-    (EnemyId::Healer, 1),
+    (EnemyId::Runner, 5),
+    (EnemyId::Swarm, 5),
+    (EnemyId::BigSwarm, 4),
+    (EnemyId::Tank, 3),
+    (EnemyId::Splitter, 4),
+    (EnemyId::Leak, 2),
     (EnemyId::Burrower, 2),
+    (EnemyId::Exploder, 2),
     (EnemyId::Wraith, 2),
-    (EnemyId::Turret, 2),
-    (EnemyId::BigSwarm, 2),
-    (EnemyId::HeavyChaser, 2),
-    (EnemyId::Mambo, 1),
-    (EnemyId::Capybara, 1),
-    (EnemyId::MaoDie, 1),
-    (EnemyId::Ping, 1),
-    (EnemyId::Daemon, 1),
     (EnemyId::RaceCondition, 1),
+];
+// Merge: mirrored pushes across the two branches.
+const P17: &[(EnemyId, u16)] = &[
+    (EnemyId::Mutex, 2),
+    (EnemyId::Semaphore, 2),
+    (EnemyId::Ticket, 2),
+    (EnemyId::Runner, 4),
+    (EnemyId::Splitter, 3),
+    (EnemyId::Shooter, 2),
+    (EnemyId::HeavyChaser, 3),
+    (EnemyId::Ping, 4),
+    (EnemyId::Assert, 2),
+    (EnemyId::Fragment, 1),
+    (EnemyId::Tank, 2),
+    (EnemyId::Daemon, 1),
+];
+// Outage: close silhouettes and intermittent dives in the dark.
+const P18: &[(EnemyId, u16)] = &[
+    (EnemyId::ZombieProc, 3),
+    (EnemyId::Wraith, 2),
+    (EnemyId::Burrower, 3),
+    (EnemyId::Chaser, 4),
+    (EnemyId::Runner, 4),
+    (EnemyId::Mambo, 2),
+    (EnemyId::BigSwarm, 4),
+    (EnemyId::Tank, 3),
+    (EnemyId::Shooter, 2),
+    (EnemyId::Charger, 2),
+    (EnemyId::Overflow, 1),
+];
+// The breach: rotate the line of advance and bring back both clocks.
+const P19: &[(EnemyId, u16)] = &[
+    (EnemyId::CrossClock, 1),
+    (EnemyId::SkewClock, 1),
+    (EnemyId::HeavyChaser, 3),
+    (EnemyId::Panic, 3),
+    (EnemyId::Swarm, 5),
+    (EnemyId::Tank, 3),
+    (EnemyId::Charger, 3),
+    (EnemyId::Turret, 2),
+    (EnemyId::RaceCondition, 2),
+    (EnemyId::OrphanProc, 1),
+    (EnemyId::Deprecated, 2),
+    (EnemyId::Legacy, 2),
+    (EnemyId::Healer, 1),
+    (EnemyId::Splitter, 2),
+];
+// Last review: veteran pursuers, with a clear centre for the final judgement.
+const P20: &[(EnemyId, u16)] = &[
+    (EnemyId::Deadline, 4),
+    (EnemyId::Meeting, 3),
+    (EnemyId::Shooter, 2),
+    (EnemyId::HeavyChaser, 3),
+    (EnemyId::Tank, 3),
+    (EnemyId::Ticket, 2),
+    (EnemyId::Mambo, 2),
+    (EnemyId::BigSwarm, 3),
+    (EnemyId::Segfault, 3),
+    (EnemyId::Wraith, 1),
+    (EnemyId::Fragment, 1),
     (EnemyId::Assert, 1),
 ];
-
-const P13: &[(EnemyId, u16)] = MIXED_LATE.split_at(2).1;
-
 pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(20),
@@ -301,7 +390,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(46),
         budget: Fixed::from_ratio(67, 10),
-        pool: MIXED_LATE,
+        pool: P14,
         elite_chance: Fixed::from_ratio(3, 25),
         boss: None,
         hp_mult: Fixed::from_ratio(51, 25),
@@ -310,7 +399,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(48),
         budget: Fixed::from_ratio(71, 10),
-        pool: P13,
+        pool: P15,
         elite_chance: Fixed::from_ratio(13, 100),
         boss: Some(EnemyId::Golem),
         hp_mult: Fixed::from_ratio(53, 25),
@@ -319,7 +408,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(50),
         budget: Fixed::from_ratio(15, 2),
-        pool: MIXED_LATE,
+        pool: P16,
         elite_chance: Fixed::from_ratio(7, 50),
         boss: None,
         hp_mult: Fixed::from_ratio(11, 5),
@@ -328,7 +417,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(52),
         budget: Fixed::from_ratio(79, 10),
-        pool: P13,
+        pool: P17,
         elite_chance: Fixed::from_ratio(7, 50),
         boss: Some(EnemyId::MergeHell),
         hp_mult: Fixed::from_ratio(57, 25),
@@ -337,7 +426,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(54),
         budget: Fixed::from_ratio(83, 10),
-        pool: P13,
+        pool: P18,
         elite_chance: Fixed::from_ratio(3, 20),
         boss: Some(EnemyId::ProdOutage),
         hp_mult: Fixed::from_ratio(59, 25),
@@ -346,7 +435,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(57),
         budget: Fixed::from_ratio(87, 10),
-        pool: MIXED_LATE,
+        pool: P19,
         elite_chance: Fixed::from_ratio(3, 20),
         boss: None,
         hp_mult: Fixed::from_ratio(61, 25),
@@ -355,7 +444,7 @@ pub static WAVES: [WaveDef; WAVE_COUNT as usize] = [
     WaveDef {
         duration: Fixed::from_int(60),
         budget: Fixed::from_ratio(91, 10),
-        pool: P13,
+        pool: P20,
         elite_chance: Fixed::from_ratio(4, 25),
         boss: Some(EnemyId::Tyrant),
         hp_mult: Fixed::from_ratio(63, 25),

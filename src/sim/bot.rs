@@ -86,14 +86,44 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
             continue;
         }
         let avoid = h.radius + Fixed::from_int(26);
-        let d = dist(px, py, h.x, h.y).max(Fixed::ONE);
+        let (hx, hy) = h.closest(px, py);
+        let (mut dx, mut dy) = (px - hx, py - hy);
+        let d = dist(px, py, hx, hy).max(Fixed::ONE);
+        if d < avoid && matches!(h.kind, super::HazardKind::Field(_)) {
+            if !sim.tower.shot_path_clear(hx, hy, px, py) {
+                continue;
+            }
+            // A new warning falls exactly on the player. Choose the normal
+            // towards open ground, including when the bot was stationary.
+            let (x, y, w, hgt) = sim.boss_arena_rect();
+            if dx.is_zero() && dy.is_zero() {
+                if matches!(
+                    h.kind,
+                    super::HazardKind::Field(super::FieldEvent::Column(..))
+                ) {
+                    dx = if px < x + w / 2 { d } else { -d };
+                } else {
+                    dy = if py < y + hgt / 2 { d } else { -d };
+                }
+            }
+            let (fx, fy) = (hx + dx / d * avoid, hy + dy / d * avoid);
+            if fx < x
+                || fy < y
+                || fx > x + w
+                || fy > y + hgt
+                || !sim.tower.fits(fx, fy, sim.player.radius, sim.mobility())
+            {
+                dx = -dx;
+                dy = -dy;
+            }
+        }
         if d < avoid {
             let d64 = Fixed64::from_fixed(d);
             let a64 = Fixed64::from_fixed(avoid);
             let w = (a64 - d64) / a64;
             let push = Fixed64::from_int(44);
-            ax += Fixed64::from_fixed(px - h.x) / d64 * w * push;
-            ay += Fixed64::from_fixed(py - h.y) / d64 * w * push;
+            ax += Fixed64::from_fixed(dx) / d64 * w * push;
+            ay += Fixed64::from_fixed(dy) / d64 * w * push;
         }
     }
     // 2.0 Boss Arena counterplay: step into ApprovalZone / CoolZone / PayRaisePack

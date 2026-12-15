@@ -1101,6 +1101,34 @@ impl Fx {
 
     pub(crate) fn ingest_contact(&mut self, event: &SimEvent, contact: Option<Contact>) {
         match *event {
+            SimEvent::FieldDischarged { x, y } => {
+                let c = Color::rgb(75, 252, 201);
+                self.ring(x, y, fixed(255), c, Fixed::from_ratio(7, 20));
+                self.burst(x, y, c, 10, fixed(135));
+            }
+            SimEvent::FieldStrike(h) => {
+                use crate::sim::{FieldEvent, HazardKind};
+                let fire = Color::rgb(255, 147, 73);
+                match h.kind {
+                    HazardKind::Field(FieldEvent::Row(lo, hi) | FieldEvent::Column(lo, hi)) => {
+                        let n = ((hi - lo).to_int() / 64).clamp(2, 20);
+                        for i in 0..n {
+                            let along = lo + (hi - lo) * (2 * i + 1) / (2 * n);
+                            let (x, y) = if matches!(h.kind, HazardKind::Field(FieldEvent::Row(..)))
+                            {
+                                (along, h.y)
+                            } else {
+                                (h.x, along)
+                            };
+                            self.spark(x, y, fire, fixed(58));
+                        }
+                    }
+                    _ => {
+                        self.ring(h.x, h.y, h.radius, fire, Fixed::from_ratio(1, 5));
+                        self.burst(h.x, h.y, fire, 6, fixed(96));
+                    }
+                }
+            }
             SimEvent::VaultHit { x, y } => {
                 let (x, y) = (fixed(x), fixed(y));
                 self.spark(x, y, Color::rgb(255, 250, 193), fixed(52.0));

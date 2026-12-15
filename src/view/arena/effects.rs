@@ -14,6 +14,7 @@ use crate::sim::{Hazard, HazardKind, PickupKind, ProjStyle};
 use crate::view::arena::camera::{project, project_camera_space, to_camera};
 use crate::view::arena::paint::ArenaPainter;
 use crate::view::models;
+mod field;
 mod rooms;
 
 /// Ground-plane effects painted at the end of [`ArenaGround`] strictly BELOW
@@ -47,6 +48,7 @@ pub fn paint_ground_fx(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, ga
     deaths_airborne(p, cam, view, &game.fx);
     rings_airborne(p, cam, view, &game.fx);
     clock_warnings(p, cam, view, &game.sim);
+    field::paint(p, cam, view, &game.sim);
     // Keep the committed strike above loot and blasts, below the actors.
     // It cannot lose its place in the 24 normal spawn / hazard slots.
     if let Some(mark) = intercept(&game.sim) {
@@ -3142,7 +3144,7 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
         if drawn >= 24 {
             break;
         }
-        if hazard.palm || matches!(hazard.kind, HazardKind::Intercept(_)) {
+        if hazard.palm || matches!(hazard.kind, HazardKind::Intercept(_) | HazardKind::Field(_)) {
             continue;
         }
         let base = [fixed(hazard.x), Fixed::ZERO, fixed(hazard.y)];
@@ -3209,6 +3211,7 @@ fn hazards_ground(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, sim: &c
                 HazardKind::Spore => Color::rgba(150, 220, 120, 145),
                 HazardKind::BossRing => Color::rgba(220, 120, 240, 175),
                 HazardKind::Laugh => Color::rgba(255, 214, 110, 170),
+                HazardKind::Field(_) => continue,
             };
             let rr = r * (Fixed::from_ratio(3, 4) + left / 4);
             p.soft_ring_ellipse(center, rr, rr * squash, color, Fixed::from_int(3));
@@ -6727,7 +6730,18 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
     let sim = &game.sim;
     let r = &sim.route_fork;
     let speech = sim.room_task.beat == crate::sim::RoomBeat::Speech;
-    if (!r.progress.enabled && !speech) || sim.phase != crate::sim::Phase::Arena || sim.cinematic {
+    let signal = sim.hazards.iter().find_map(|h| {
+        let ink = match h.kind {
+            HazardKind::Field(crate::sim::FieldEvent::Relay(_)) => field::PAD,
+            HazardKind::Field(crate::sim::FieldEvent::Carrier(_)) => field::MARK,
+            _ => return None,
+        };
+        sim.tower.live_at(h.x, h.y).then_some((h.x, h.y, ink))
+    });
+    if (!r.progress.enabled && !speech && signal.is_none())
+        || sim.phase != crate::sim::Phase::Arena
+        || sim.cinematic
+    {
         return;
     }
     let (px, py) = (sim.player.x, sim.player.y);
@@ -6758,6 +6772,12 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
         {
             indicate(e.x, e.y, rooms::GOLD);
         }
+        return;
+    }
+    if let Some((x, y, ink)) = signal {
+        indicate(x, y, ink);
+    }
+    if !r.progress.enabled {
         return;
     }
     match r.active {
@@ -6809,6 +6829,7 @@ fn health_bars(
     sim: &crate::sim::Sim,
     fx: &crate::view::arena::Fx,
 ) {
+    let carrier = field::carrier(sim);
     for &uid in &fx.visible[..fx.visible_count] {
         if uid == crate::view::arena::stage::PLAYER_UID {
             continue;
@@ -6830,7 +6851,8 @@ fn health_bars(
             sim.room_task.beat == crate::sim::RoomBeat::Speech && uid == sim.room_task.speaker;
         let boss = enemy.kind.def().boss || enemy.boss_role != crate::sim::BossRole::Standard;
         let elite = enemy.elite && !boss;
-        if enemy.hp >= enemy.max_hp && !marked && !mic && !elite {
+        let target = carrier.filter(|&(id, _)| uid == id);
+        if enemy.hp >= enemy.max_hp && !marked && !mic && !elite && target.is_none() {
             continue;
         }
         // Primary boss already has the top-center segmented HUD bar; avoid
@@ -6875,6 +6897,8 @@ fn health_bars(
                 Point::new(top.x, Fixed::from_int(y_i - 14)),
                 sim.room_task.clock,
             );
+        } else if let Some((_, left)) = target {
+            field::target(p, Point::new(top.x, Fixed::from_int(y_i - 14)), left);
         } else if marked {
             route_arrow(
                 p,
