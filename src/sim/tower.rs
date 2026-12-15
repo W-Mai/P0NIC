@@ -1536,6 +1536,9 @@ impl Sim {
                 let idx = r * TOWER_COLS + c;
                 let old = self.tower.tile_hp[idx];
                 self.tower.tile_hp[idx] = old.saturating_sub(eff);
+                if tk == TileKind::DoorVault && self.tower.tile_hp[idx] > 0 {
+                    self.sustain_gate_focus(c, r);
+                }
                 // Metal taps and sparks at first contact and each new crack.
                 // Saturating the audio mixer with every pellet hides the alarm.
                 if tk == TileKind::DoorVault

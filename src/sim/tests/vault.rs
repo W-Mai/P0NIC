@@ -157,6 +157,46 @@ fn a_gate_mark_aims_but_only_real_hits_chip_and_trip_the_lock() {
 }
 
 #[test]
+fn one_mark_sustains_real_fire_but_cannot_reacquire_after_a_dash() {
+    use crate::sim::focus::Target;
+    let mut s = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
+    let (host, (c, r), _) = s.tower.vault_entrance().unwrap();
+    let (x, y) = approach(&mut s);
+    s.tower.survey.remaining = Fixed::ZERO;
+    let target = Target::Gate(c, r);
+    let wait = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    assert!(s.focus_on(target));
+    let old = s.tower.tile_hp[r * TOWER_COLS + c];
+    for _ in 0..200 {
+        s.step(FIXED_DT, wait);
+        s.drain_events().for_each(drop);
+    }
+    assert!(s.tower.tile_hp[r * TOWER_COLS + c] < old);
+    assert!(s.focus_spot().is_some());
+    let mut interrupted = s.fork_run();
+    assert!(interrupted.trigger_dash(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO
+    }));
+    interrupted.damage_wall_contact(x, y, Fixed::ONE, Fixed::ONE, false, true);
+    assert!(interrupted.focus.is_none());
+    for _ in 0..1200 {
+        s.step(FIXED_DT, wait);
+        s.drain_events().for_each(drop);
+        if s.tower.vault_lockdown_timer > Fixed::ZERO {
+            break;
+        }
+    }
+    assert_eq!(s.tower.active_combat_room, Some(host));
+    assert!(s.tower.vault_lockdown_timer > Fixed::ZERO);
+    assert!(s.focus.is_none());
+    assert!(!s.tower.vault_unlocked);
+}
+
+#[test]
 fn an_old_volley_cannot_be_armed_in_flight_or_by_its_splash() {
     let mut s = Sim::new_with_mode(cfg(WeaponId::ShortArrow), RunMode::Tower);
     let (tx, ty) = approach(&mut s);

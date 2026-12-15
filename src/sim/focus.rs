@@ -24,6 +24,8 @@ pub(crate) struct Spot {
     pub radius: Fixed,
 }
 
+const MARK_TIME: Fixed = Fixed::from_ratio(5, 2);
+
 impl Sim {
     pub(crate) fn candidates(&self) -> impl Iterator<Item = Target> + '_ {
         let nodes = self
@@ -111,9 +113,21 @@ impl Sim {
         }
         self.focus = Some(Mark {
             target,
-            until: self.time + Fixed::from_ratio(5, 2),
+            until: self.time + MARK_TIME,
         });
         true
+    }
+
+    /// A selected shutter is a sustained interaction. Keep the mark only
+    /// while this exact panel is taking hits. Never retarget a released
+    /// mark from a projectile still in flight or prolong a mark on a foe.
+    pub(super) fn sustain_gate_focus(&mut self, c: usize, r: usize) {
+        if let Some(mark) = &mut self.focus
+            && mark.target == Target::Gate(c, r)
+            && mark.until > self.time
+        {
+            mark.until = self.time + MARK_TIME;
+        }
     }
 
     pub(crate) fn focus_spot(&self) -> Option<Spot> {
