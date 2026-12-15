@@ -190,7 +190,7 @@ impl Graph {
 
         // Cache on first use. Don't make mobile audio unlock wait for all
         // characters, boss sequences and victory music to be rendered.
-        let (id, take) = self.rotation.next(cue);
+        let (id, take, trim) = self.rotation.next(cue, (now * 1000.) as u64);
         let bank = &mut self.clips[id];
         while bank.len() <= take {
             let base = crate::audio::sfx::find_cue(CueId::new(id as u16));
@@ -206,7 +206,7 @@ impl Graph {
         let source = self.ctx.create_buffer_source()?;
         source.set_buffer(Some(buffer));
         let volume = self.ctx.create_gain()?;
-        volume.gain().set_value(gain);
+        volume.gain().set_value(gain * trim);
         source.connect_with_audio_node(&volume)?;
         volume.connect_with_audio_node(if bus == Bus::Hurt {
             &self.master

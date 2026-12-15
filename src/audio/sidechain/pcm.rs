@@ -26,15 +26,15 @@ struct Playback {
 struct Voices<const N: usize>([Option<Playback>; N]);
 
 impl<const N: usize> Voices<N> {
+    // Check before advancing the take or combo. A second command for the
+    // same first sample must not make the next audible kill skip a note.
+    fn pending(&self, cue: CueId) -> bool {
+        self.0.iter().flatten().any(|p| {
+            (p.cue == cue && p.pos == 0.) || (is_achievement_cue(cue) && is_achievement_cue(p.cue))
+        })
+    }
+
     fn play(&mut self, v: Playback) {
-        // Coalesce commands awaiting the same first sample. Multiple
-        // achievements also share a single protected phrase.
-        if self.0.iter().flatten().any(|p| {
-            (p.cue == v.cue && p.pos == 0.)
-                || (is_achievement_cue(v.cue) && is_achievement_cue(p.cue))
-        }) {
-            return;
-        }
         // Preserve the end of an achievement even in a saturated fight.
         if let Some(slot) = self.0.iter_mut().find(|entry| entry.is_none()) {
             *slot = Some(v);
@@ -84,6 +84,8 @@ pub(super) struct Mix {
     effects: Voices<16>,
     hurt: Voices<3>,
     rotation: kit::Rotation,
+    frames: u64,
+    rate: u32,
     step: f64,
     master: u8,
     muted: bool,
@@ -104,6 +106,8 @@ impl Mix {
             effects: Voices([None; 16]),
             hurt: Voices([None; 3]),
             rotation: kit::Rotation::new(),
+            frames: 0,
+            rate,
             step: f64::from(kit::RATE) / f64::from(rate),
             master: 220,
             muted: false,
@@ -125,12 +129,21 @@ impl Mix {
                 }
                 let gain = effect_gain(cue, gain);
                 if gain > 0. {
-                    let (id, take) = self.rotation.next(cue);
+                    let pending = if bus == Bus::Hurt {
+                        self.hurt.pending(cue)
+                    } else {
+                        self.effects.pending(cue)
+                    };
+                    if pending {
+                        return Ok(());
+                    }
+                    let now_ms = self.frames * 1000 / u64::from(self.rate);
+                    let (id, take, trim) = self.rotation.next(cue, now_ms);
                     let v = Playback {
                         cue,
                         clip: &KIT[id][take],
                         pos: 0.,
-                        gain,
+                        gain: gain * trim,
                     };
                     if bus == Bus::Hurt {
                         self.hurt.play(v);
@@ -165,6 +178,7 @@ impl Mix {
 
     pub(super) fn render(&mut self, output: &mut [i16], channels: usize) {
         const BLOCK: usize = 256;
+        self.frames += output.len().div_ceil(channels) as u64;
         let mut music = [0; BLOCK];
         let master = if self.muted {
             0.
@@ -258,7 +272,10 @@ mod tests {
         let id = audio::RANGED_SHOT;
         for (i, step) in [0, 4, 6, 10, 12, 19].into_iter().enumerate() {
             let variant = audio::sfx::volume_variant(id, step);
-            assert_eq!(rotation.next(variant), (usize::from(id.get()), i % 3));
+            assert_eq!(
+                rotation.next(variant, 0),
+                (usize::from(id.get()), i % 3, 1.)
+            );
         }
         let mut mix = Mix::new(synth_bank(), 44_100);
         let mut dry = Mix::new(synth_bank(), 44_100);
@@ -280,5 +297,42 @@ mod tests {
             dry.render(chunk, 2);
         }
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn kill_timing_uses_device_frames_and_only_counts_played_attacks() {
+        let cue = audio::ENEMY_DEATH;
+        let bank = &KIT[usize::from(cue.get())];
+        for (rate, channels) in [(22_050, 1), (44_100, 2), (48_000, 2)] {
+            let mut m = Mix::new(synth_bank(), rate);
+            let play = AudioCommand::Play { cue, gain: 255 };
+            let attack = |m: &mut Mix, expected| {
+                m.apply(play).unwrap();
+                let v = m.effects.0[0].as_ref().unwrap();
+                assert!(std::ptr::eq(v.clip, &bank[expected]));
+            };
+            let gap = |m: &mut Mix, ms: u32| {
+                let mut out = vec![0; (ms * rate / 1000) as usize * channels];
+                for block in out.chunks_mut(137 * channels) {
+                    m.render(block, channels);
+                }
+            };
+            attack(&mut m, 0);
+            m.apply(play).unwrap();
+            gap(&mut m, 600);
+            m.apply(AudioCommand::Play { cue, gain: 0 }).unwrap();
+            m.apply(AudioCommand::Play {
+                cue: audio::sfx::volume_variant(cue, 20),
+                gain: 255,
+            })
+            .unwrap();
+            gap(&mut m, 490);
+            attack(&mut m, 1);
+            gap(&mut m, 1100);
+            attack(&mut m, 0);
+            gap(&mut m, 500);
+            m.apply(AudioCommand::StopAll).unwrap();
+            attack(&mut m, 0);
+        }
     }
 }

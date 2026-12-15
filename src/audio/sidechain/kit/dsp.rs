@@ -2,7 +2,7 @@
 //! oscillators at 4x the stored rate, then filter before decimating. The
 //! steps belong to the instruments, never to the master or the music.
 use super::{Clip, RATE};
-use std::f32::consts::{FRAC_1_SQRT_2, PI, TAU};
+use std::f32::consts::{FRAC_1_SQRT_2, TAU};
 
 const CLOCK: usize = RATE as usize * 4;
 const MS: usize = CLOCK / 1000;
@@ -241,7 +241,7 @@ impl Sound {
 
 // Butterworth sections at twice the output rate. The two half-band
 // averaging stages and the low pass keep pulse edges out of the foldback.
-struct Biquad {
+pub(super) struct Biquad {
     a: f32,
     b: f32,
     c: f32,
@@ -253,8 +253,12 @@ struct Biquad {
 }
 
 impl Biquad {
-    fn new(hz: f32, high_pass: bool) -> Self {
-        let (sin, cos) = (PI * hz / RATE as f32).sin_cos();
+    pub(super) fn new(hz: f32, high_pass: bool) -> Self {
+        Self::at_rate(hz, high_pass, RATE * 2)
+    }
+
+    pub(super) fn at_rate(hz: f32, high_pass: bool, rate: u32) -> Self {
+        let (sin, cos) = (TAU * hz / rate as f32).sin_cos();
         let alpha = sin * FRAC_1_SQRT_2;
         let scale = 1. / (1. + alpha);
         let sign = if high_pass { -1. } else { 1. };
@@ -270,7 +274,7 @@ impl Biquad {
         }
     }
 
-    fn run(&mut self, x: f32) -> f32 {
+    pub(super) fn run(&mut self, x: f32) -> f32 {
         let y =
             self.a * (x + 2. * self.sign * self.x1 + self.x2) + self.b * self.y1 + self.c * self.y2;
         self.x2 = self.x1;
