@@ -4242,3 +4242,42 @@ fn mental_resign_cancels_immediately_on_movement_and_preserves_zen_idle() {
         Sim::load_checkpoint(&buf).expect("checkpoint with negative resign_timer cooldown");
     assert_eq!(loaded.resign_cooldown(), sim.resign_cooldown());
 }
+
+#[test]
+fn classic_low_danger_silently_refills_hp_between_waves() {
+    for danger in 0..=5u8 {
+        let mut sim = Sim::new(RunConfig {
+            character: CharacterId::Allrounder,
+            weapon: WeaponId::Missile,
+            danger,
+            seed: 7,
+        });
+        sim.player.hp = Fixed::from_int(3);
+        sim.end_wave();
+        if danger <= 2 {
+            assert_eq!(
+                sim.player.hp, sim.player.max_hp,
+                "Classic danger {danger} should refill HP between waves"
+            );
+        } else {
+            assert_eq!(
+                sim.player.hp,
+                Fixed::from_int(3),
+                "Classic danger {danger} must not auto-refill HP"
+            );
+        }
+    }
+
+    // Final wave (wave 20) keeps genuine ending HP so ZenSlacker vs OvertimeLegend stays accurate.
+    let mut final_wave = Sim::new(RunConfig {
+        character: CharacterId::Allrounder,
+        weapon: WeaponId::Missile,
+        danger: 1,
+        seed: 7,
+    });
+    final_wave.wave = WAVE_COUNT;
+    final_wave.player.hp = Fixed::from_int(4);
+    final_wave.end_wave();
+    assert_eq!(final_wave.phase, Phase::Victory);
+    assert_eq!(final_wave.player.hp, Fixed::from_int(4));
+}

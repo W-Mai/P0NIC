@@ -1502,11 +1502,16 @@ impl Sim {
         if self.wave >= WAVE_COUNT {
             self.projectiles.clear();
             self.phase = Phase::Victory;
-        } else if self.pending_levelups > 0 {
-            self.phase = Phase::LevelUp;
-            self.gen_choices();
         } else {
-            self.enter_shop();
+            if !self.tower.active && self.config.danger <= 2 && self.player.alive {
+                self.player.hp = self.player.max_hp;
+            }
+            if self.pending_levelups > 0 {
+                self.phase = Phase::LevelUp;
+                self.gen_choices();
+            } else {
+                self.enter_shop();
+            }
         }
     }
 
