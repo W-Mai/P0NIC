@@ -50,7 +50,7 @@ fn steer_toward(px: Fixed, py: Fixed, tx: Fixed, ty: Fixed) -> MoveInput {
 fn assert_tower_invariants(sim: &Sim, ctx: &str) {
     let (pc, pr) = TowerState::world_to_tile(sim.player.x, sim.player.y);
     assert!(
-        sim.tower.tile(pc, pr).walkable(),
+        sim.tower.tile(pc, pr).admits(sim.mobility()),
         "{ctx}: player stuck on non-walkable tile {:?} at ({pc},{pr}) pos=({},{})",
         sim.tower.tile(pc, pr),
         sim.player.x.to_int(),
@@ -68,7 +68,7 @@ fn assert_tower_invariants(sim: &Sim, ctx: &str) {
             }
             let (ec, er) = TowerState::world_to_tile(e.x, e.y);
             assert!(
-                sim.tower.tile(ec, er).walkable(),
+                sim.tower.tile(ec, er).admits(e.mobility()),
                 "{ctx}: enemy {:?} stuck on non-walkable tile {:?} at ({ec},{er})",
                 e.kind,
                 sim.tower.tile(ec, er)

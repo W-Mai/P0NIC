@@ -133,7 +133,8 @@ impl Sim {
                     Fixed::ONE
                 }
         };
-        let (x, y) = self.snap_spawn_to_tower_room(x, y);
+        let radius = def.radius * if elite { ELITE_SCALE } else { Fixed::ONE };
+        let (x, y) = self.spawn_position(x, y, radius);
         let uid = self.next_uid;
         self.next_uid += 1;
         self.enemies.push(Enemy {
@@ -145,7 +146,7 @@ impl Sim {
             vy: Fixed::ZERO,
             hp,
             max_hp: hp,
-            radius: def.radius * if elite { ELITE_SCALE } else { Fixed::ONE },
+            radius,
             facing: Fixed::ZERO,
             elite,
             state: AiState::Spawning,
@@ -212,13 +213,14 @@ impl Sim {
     /// The room's next tick is too late for contacts, drawing and checkpoints.
     pub(super) fn move_enemy_to(&mut self, i: usize, x: Fixed, y: Fixed) {
         let e = &self.enemies[i];
-        let pos = self.clamp_pos_to_tower_walkable(e.x, e.y, x, y);
+        let pos = self.slide_enemy((e.x, e.y), (x, y), e.radius, e.mobility());
         let e = &mut self.enemies[i];
         (e.x, e.y) = pos;
     }
 
     pub(crate) fn update_enemies(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
+        self.routes.prepare(&self.tower);
         let count = self.enemies.len();
         let (mut alive, mut burning, mut chilled) = (0, 0, 0);
         for i in 0..count {
@@ -358,8 +360,20 @@ impl Sim {
                 };
             let (ex, ey, er) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
             let d = dist(ex, ey, px, py).max(Fixed::from_ratio(1, 256));
-            let dirx = (px - ex) / d;
-            let diry = (py - ey) / d;
+            let route = if clock
+                || matches!(def.behavior, EnemyBehavior::Turret)
+                || self.enemies[i].state == AiState::Spawning
+            {
+                None
+            } else {
+                self.routes.detour(&self.tower, &self.enemies[i], (px, py))
+            };
+            let (dirx, diry) = if let Some((x, y)) = route {
+                let len = dist(ex, ey, x, y).max(Fixed::ONE);
+                ((x - ex) / len, (y - ey) / len)
+            } else {
+                ((px - ex) / d, (py - ey) / d)
+            };
             let mut vx = Fixed::ZERO;
             let mut vy = Fixed::ZERO;
             let mut contact = false;
@@ -382,14 +396,19 @@ impl Sim {
                     }
                     EnemyBehavior::Shooter => {
                         contact = false;
-                        if d > Fixed::from_int(300) {
+                        let screened =
+                            route.is_some() && !self.tower.shot_path_clear(ex, ey, px, py);
+                        if screened || d > Fixed::from_int(300) {
                             vx = dirx * speed;
                             vy = diry * speed;
                         } else if d < Fixed::from_int(200) {
                             vx = -dirx * speed;
                             vy = -diry * speed;
                         }
-                        if self.enemies[i].attack_cd <= Fixed::ZERO && d < Fixed::from_int(420) {
+                        if !screened
+                            && self.enemies[i].attack_cd <= Fixed::ZERO
+                            && d < Fixed::from_int(420)
+                        {
                             let aim = Fixed::atan2(py - ey, px - ex);
                             self.shooter_danmaku(i, aim);
                             self.enemies[i].attack_cd = Fixed::from_int(2);
@@ -419,7 +438,13 @@ impl Sim {
                     }
                     EnemyBehavior::Charger => {
                         contact = true;
-                        self.charger_ai(i, dirx, diry, speed, d);
+                        self.charger_ai(
+                            i,
+                            dirx,
+                            diry,
+                            speed,
+                            if route.is_some() { Fixed::MAX } else { d },
+                        );
                         vx = self.enemies[i].vx;
                         vy = self.enemies[i].vy;
                     }
@@ -445,7 +470,8 @@ impl Sim {
                             self.enemies[i].state = AiState::Chase;
                             vx = dirx * speed;
                             vy = diry * speed;
-                            if d < Fixed::from_int(45) {
+                            if d < Fixed::from_int(45) && self.tower.shot_path_clear(ex, ey, px, py)
+                            {
                                 self.enemies[i].state = AiState::Windup;
                                 self.enemies[i].state_time = Fixed::ZERO;
                                 vx = Fixed::ZERO;
@@ -699,7 +725,13 @@ impl Sim {
                         }
                         let sp = speed
                             * (Fixed::ONE + Fixed::from_int(self.enemies[i].phase as i32) * 3 / 20);
-                        self.charger_ai(i, dirx, diry, sp, d);
+                        self.charger_ai(
+                            i,
+                            dirx,
+                            diry,
+                            sp,
+                            if route.is_some() { Fixed::MAX } else { d },
+                        );
                         vx = self.enemies[i].vx;
                         vy = self.enemies[i].vy;
                     }
@@ -800,7 +832,8 @@ impl Sim {
             if !clock {
                 self.enemies[i].facing = Fixed::atan2(diry, dirx);
             }
-            if contact && d < er + self.player.radius {
+            if contact && d < er + self.player.radius && self.tower.shot_path_clear(ex, ey, px, py)
+            {
                 let dmg = self.enemy_damage(&self.enemies[i]);
                 // Contact distance was tested before the movement step.
                 let e = Enemy {
@@ -854,23 +887,7 @@ impl Sim {
                 reach = reach.min(-pos / dir);
             }
         }
-        let clear = |d| {
-            self.tower
-                .shot_path_clear(e.x, e.y, e.x + dx * d, e.y + dy * d)
-        };
-        if clear(reach) {
-            return reach;
-        }
-        let mut lo = Fixed::ZERO;
-        while reach - lo > Fixed::ONE {
-            let mid = (reach + lo) / 2;
-            if clear(mid) {
-                lo = mid;
-            } else {
-                reach = mid;
-            }
-        }
-        lo
+        self.tower.ray_limit(e.x, e.y, dx, dy, reach)
     }
 
     /// Shared windup/dash/recover cycle for chargers and the Butcher boss.

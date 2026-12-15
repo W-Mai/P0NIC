@@ -2,6 +2,7 @@
 //! codec. Integers are little-endian, IDs are checked, indices have the same
 //! width on desktop and wasm, and every allocation has a domain-specific cap.
 //! Bump VERSION for incompatible field, tag, array length or content ID changes.
+use super::architecture::{CLASSIC_COLS, CLASSIC_ROWS};
 use super::feats::{RunFeats, Scores, WaveTrack};
 use super::route_fork::{BountyPrize, RouteProgress};
 use super::*;
@@ -16,7 +17,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v8 appends stances and link counters.
 // v9 appends the current room decision and microphone handovers.
 // v10 appends the last three actual HP losses. A drill itself is never saved.
-const VERSION: u16 = 11;
+// v11 appends the owner of the active sweep. v12 adds interior terrain,
+// flight gear IDs and the remaining time and charge of the current crossing.
+const VERSION: u16 = 12;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -913,6 +916,8 @@ record!(Sim {
     events: Vec::with_capacity(MAX_EVENTS),
     contacts: Vec::with_capacity(MAX_EVENTS),
     hp_hit_pending: false,
+    traversal: Default::default(),
+    routes: Default::default(),
     clocked_out: false,
     unlocks: Unlocks::default(),
     cinematic: false,
@@ -956,6 +961,8 @@ impl Sim {
         self.room_task.put(out);
         self.injuries.put(out);
         self.boss_arena.laser_uid.put(out);
+        self.traversal.remaining.put(out);
+        self.traversal.spent.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1037,6 +1044,11 @@ impl Sim {
         } else {
             sim.adopt_legacy_sweep();
         }
+        if version >= 12 {
+            sim.traversal.remaining = Fixed::get(&mut payload)?;
+            sim.traversal.spent = bool::get(&mut payload)?;
+        }
+        sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
             return None;
         }
@@ -1062,6 +1074,11 @@ impl Sim {
     }
 
     fn can_resume(&self) -> bool {
+        if !(Fixed::ZERO..=FLIGHT_DURATION).contains(&self.traversal.remaining)
+            || (self.traversal.remaining > Fixed::ZERO && !self.traversal.spent)
+        {
+            return false;
+        }
         if self.drill.is_some() || !self.valid_injuries() || !self.valid_room_task() {
             return false;
         }
@@ -1075,7 +1092,7 @@ impl Sim {
                 || !ok_room(t.secret_host_room)
                 || t.active_combat_room.is_some_and(|r| !ok_room(r))
                 || usize::from(t.layout_id) >= tower::TOWER_LAYOUT_COUNT
-                || t.tiles.iter().any(|&n| n > TileKind::DoorVault as u8)
+                || t.tiles.iter().any(|&n| n > TileKind::Plinth as u8)
                 || t.rooms[..usize::from(t.room_count)]
                     .iter()
                     .enumerate()
@@ -1090,7 +1107,28 @@ impl Sim {
             {
                 return false;
             }
-        } else if t.active || self.wave > WAVE_COUNT {
+        } else if t.active
+            || self.wave > WAVE_COUNT
+            || t.active_combat_room.is_some()
+            || t.room_count > 1
+            || (t.room_count == 1
+                && (t.current_room != 0
+                    || !t.rooms[0].active
+                    || (t.rooms[0].x0, t.rooms[0].y0, t.rooms[0].w, t.rooms[0].h)
+                        != (0, 0, CLASSIC_COLS, CLASSIC_ROWS)
+                    || t.tiles.iter().enumerate().any(|(i, &v)| {
+                        if i % TOWER_COLS >= usize::from(CLASSIC_COLS)
+                            || i / TOWER_COLS >= usize::from(CLASSIC_ROWS)
+                        {
+                            v != TileKind::Void as u8
+                        } else {
+                            !matches!(
+                                TileKind::from_u8(v),
+                                TileKind::Floor | TileKind::Gap | TileKind::Plinth
+                            )
+                        }
+                    })))
+        {
             return false;
         }
         let valid_slot = |i: u8| usize::from(i) < MAX_WEAPONS;
@@ -1220,6 +1258,36 @@ mod tests {
         assert!(restored.projectiles.capacity() >= MAX_PROJECTILES);
         assert!(restored.events.is_empty());
         restored
+    }
+
+    #[test]
+    fn a_v11_run_keeps_the_original_floor_and_rebuilds_hover_from_gear() {
+        let mut s = run(RunMode::Classic);
+        s.grant_item(ItemId::LieFlat, 1);
+        let mut saved = bytes(&s);
+        // v11 ends after the sweep owner and its checksum.
+        saved.truncate(saved.len() - 5 - 8);
+        saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
+        checksum(&saved).put(&mut saved);
+        let loaded = Sim::load_checkpoint(&saved).unwrap();
+        assert_eq!(loaded.mobility(), Mobility::Hover);
+        assert_eq!(loaded.flight_left(), Fixed::ZERO);
+        assert!(!loaded.tower.has_floor());
+        assert_eq!(bytes(&s), bytes(&loaded));
+    }
+
+    #[test]
+    fn classic_terrain_is_restored_exactly_and_rejects_foreign_tiles() {
+        let mut s = run(RunMode::Classic);
+        s.wave = 6;
+        s.layout_classic_floor(RouteForkKind::ServerAnomaly);
+        assert!(s.tower.has_floor());
+        assert!(s.tower.tiles.contains(&(TileKind::Gap as u8)));
+        let mut loaded = resume(&s);
+        for invalid in [255, TileKind::Pillar as u8, TileKind::Void as u8] {
+            loaded.tower.tiles[1] = invalid;
+            assert!(!loaded.save_checkpoint(&mut Vec::new()));
+        }
     }
 
     #[test]

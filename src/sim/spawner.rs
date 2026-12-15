@@ -331,6 +331,7 @@ impl Sim {
                         HazardKind::BossRing | HazardKind::Slam | HazardKind::Intercept(_)
                     ) && self.player_in_approval_zone();
                     if !self.cinematic
+                        && h.reaches(self.mobility())
                         && !shielded_by_approval
                         && d <= h.radius + self.player.radius
                     {

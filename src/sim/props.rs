@@ -187,9 +187,6 @@ impl WorldPropsState {
 impl Sim {
     /// Spawn a 3D world prop into the 128-slot fixed pool.
     pub fn spawn_prop(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) -> bool {
-        let Some(slot) = self.world_props.props.iter_mut().find(|p| !p.active) else {
-            return false;
-        };
         let (hp, radius) = match kind {
             PropKind::CubicleDesk => (Fixed::from_int(40), Fixed::from_int(26)),
             PropKind::LootServerBlue => (Fixed::from_int(60), Fixed::from_int(24)),
@@ -204,6 +201,10 @@ impl Sim {
                 (Fixed::from_int(999), Fixed::from_int(32))
             }
             PropKind::TaintedCloset => (Fixed::from_int(30), Fixed::from_int(28)),
+        };
+        let (x, y) = self.floor_drop(x, y, radius);
+        let Some(slot) = self.world_props.props.iter_mut().find(|p| !p.active) else {
+            return false;
         };
         *slot = Prop {
             active: true,
@@ -273,6 +274,7 @@ impl Sim {
         is_vault: bool,
         is_angel: bool,
     ) -> bool {
+        let (x, y) = self.floor_drop(x, y, Fixed::from_int(20));
         let Some(slot) = self.world_props.pedestals.iter_mut().find(|p| !p.active) else {
             return false;
         };
@@ -314,6 +316,7 @@ impl Sim {
         } else {
             (x, y)
         };
+        let (x, y) = self.floor_drop(x, y, Fixed::from_int(8));
         // Check cross-element fusion with any overlapping existing patch!
         let mut fused: Option<(ElementReactionKind, Fixed, Fixed)> = None;
         for p in &mut self.world_props.patches {
@@ -613,7 +616,9 @@ impl Sim {
             if !prop.destructible() {
                 continue;
             }
-            if dist(x, y, prop.x, prop.y) <= r + prop.radius {
+            if dist(x, y, prop.x, prop.y) <= r + prop.radius
+                && self.tower.shot_path_clear(x, y, prop.x, prop.y)
+            {
                 if self.spare_switch(prop) {
                     continue;
                 }
@@ -1027,8 +1032,7 @@ impl Sim {
         self.world_props.player_cryo_skate = false;
         self.world_props.player_steam_dodge = false;
         self.world_props.player_iced_americano = false;
-        let flying = self.has_transformation(TransformTag::MemeCat)
-            || self.tainted_kind() == Some(super::tainted::TaintedKind::ZeroMarginIntern);
+        let flying = self.mobility() != super::Mobility::Ground;
 
         for pi in 0..MAX_PATCHES {
             if !self.world_props.patches[pi].active {
@@ -1061,7 +1065,9 @@ impl Sim {
             if self.world_props.patches[pi].tick_cd <= Fixed::ZERO {
                 self.world_props.patches[pi].tick_cd = Fixed::from_ratio(2, 5);
                 for ei in 0..self.enemies.len() {
-                    if !self.enemies[ei].targetable() {
+                    if !self.enemies[ei].targetable()
+                        || self.enemies[ei].mobility() != super::Mobility::Ground
+                    {
                         continue;
                     }
                     if dist(patch.x, patch.y, self.enemies[ei].x, self.enemies[ei].y)

@@ -531,6 +531,21 @@ fn hud_top(game: model!(Game)) -> Entity {
     }
 }
 
+fn flight_label(hud: &crate::model::HudView) -> &'static str {
+    use crate::sim::Mobility;
+    if hud.flight_tenths > 0 && hud.flight_tenths <= 15 {
+        i18n::FLIGHT_LANDING.get()
+    } else if hud.mobility == Mobility::Flight {
+        i18n::FLIGHT_ACTIVE.get()
+    } else if hud.flight_charge == Some(true) {
+        i18n::FLIGHT_READY.get()
+    } else if hud.mobility == Mobility::Hover {
+        i18n::HOVER_ACTIVE.get()
+    } else {
+        i18n::FLIGHT_SPENT.get()
+    }
+}
+
 /// Health over experience, each a caption row plus a bar. The wide layout sets
 /// the read-outs at body size and the bars thicker, so they carry at a glance.
 #[compose]
@@ -579,6 +594,27 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_HP,
                 value: ${ ratio(game.hud().hp, game.hud().max_hp) }
             )
+            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center,
+                visible: ${ game.hud().mobility!=crate::sim::Mobility::Ground || game.hud().flight_charge.is_some() }
+            ) [IgnoreHitTest] {
+                Text (
+                    style: CAPTION_START,
+                    grow: 1,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ if (1..=15).contains(&game.hud().flight_tenths) {ColorToken::Error} else {ColorToken::Tertiary} },
+                    text: ${ flight_label(&game.hud()) }
+                )
+                Text (
+                    visible: ${ game.hud().flight_tenths>0 },
+                    style: CAPTION,
+                    shrink: 0,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ${ if game.hud().flight_tenths<=15 {ColorToken::Error} else {ColorToken::Success} },
+                    text: ${ format_args!("{}.{}s",game.hud().flight_tenths/10,game.hud().flight_tenths%10) },
+                    capacity: 8
+                )
+            }
             // Blue Slack Shield meter (absorbs damage before real HP; label hidden on compact mobile to stay <= 50px).
             View (
                 width: Dimension::FULL,

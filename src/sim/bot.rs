@@ -82,7 +82,7 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
     }
     // Step cleanly out of telegraphing damaging hazards (Laugh, BossRing, Slam).
     for h in &sim.hazards {
-        if h.damage <= Fixed::ZERO {
+        if h.damage <= Fixed::ZERO || !h.reaches(sim.mobility()) {
             continue;
         }
         let avoid = h.radius + Fixed::from_int(26);
@@ -296,7 +296,9 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
     let gap = hero.radius + speed / 4;
     let edge = !sim.tower.active
         && (hero.x < gap || hero.x > ARENA_W - gap || hero.y < gap || hero.y > ARENA_H - gap);
-    let tight = sim.tower.active_combat_room.is_some() || edge;
+    let tight = sim.tower.active_combat_room.is_some()
+        || edge
+        || (!sim.tower.active && sim.tower.has_floor());
     let check_shots = hero.invuln <= Fixed::ZERO && !sim.projectiles.is_empty();
     if !tight && !check_shots {
         return wanted;
@@ -333,39 +335,75 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
         }
         true
     };
-    if clear(wanted) {
+    let crowded = tight
+        && sim.enemies.iter().any(|e| {
+            e.targetable()
+                && (e.x - hero.x).abs() < Fixed::from_int(132)
+                && (e.y - hero.y).abs() < Fixed::from_int(132)
+        });
+    if !crowded && clear(wanted) {
         return wanted;
     }
-    let (x, y) = if wanted.x.is_zero() && wanted.y.is_zero() {
+    let idle = wanted.x.is_zero() && wanted.y.is_zero();
+    let (x, y) = if idle {
         (Fixed::ONE, Fixed::ZERO)
     } else {
         (wanted.x, wanted.y)
     };
     let k = Fixed::from_ratio(181, 256);
-    for (x, y) in [
+    // If a pack pins us against an obstacle, the first legal step may go
+    // straight back into the pack on the following tick. Compare both
+    // exits by predicted body clearance while favouring the original course.
+    let mut best = None;
+    for (i, (dx, dy)) in [
+        (x, y),
         ((x - y) * k, (x + y) * k),
         ((x + y) * k, (y - x) * k),
         (-y, x),
         (y, -x),
-    ] {
-        let turn = MoveInput { x, y };
-        if clear(turn) {
+        ((-x - y) * k, (x - y) * k),
+        ((y - x) * k, (-x - y) * k),
+        (-x, -y),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // An idle bot has no preferred heading. Its synthetic x axis is
+        // only a basis for turns, never a reason to run ahead of a shot.
+        if i == 0 && idle && !crowded {
+            continue;
+        }
+        if !tight && i >= 5 {
+            break;
+        }
+        let turn = MoveInput { x: dx, y: dy };
+        if !clear(turn) {
+            continue;
+        }
+        if !crowded {
             return turn;
         }
-    }
-    if tight {
-        for (x, y) in [
-            ((-x - y) * k, (x - y) * k),
-            ((y - x) * k, (-y - x) * k),
-            (-x, -y),
-        ] {
-            let turn = MoveInput { x, y };
-            if clear(turn) {
-                return turn;
+        let (tx, ty) = (hero.x + dx * speed / 4, hero.y + dy * speed / 4);
+        let mut gap = Fixed::from_int(88);
+        for e in &sim.enemies {
+            if !e.targetable()
+                || (e.x - tx).abs() > Fixed::from_int(210)
+                || (e.y - ty).abs() > Fixed::from_int(210)
+            {
+                continue;
             }
+            let d = dist(tx, ty, e.x + e.vx / 4, e.y + e.vy / 4) - e.radius - hero.radius;
+            gap = gap.min(d);
+        }
+        // A short commitment to the previous stride prevents the two
+        // equally safe exits from trading places on every simulation tick.
+        let momentum = (dx * hero.vx + dy * hero.vy).clamp(-speed, speed) / speed;
+        let score = gap + (dx * x + dy * y) * 16 + momentum * 32;
+        if best.is_none_or(|(old, _)| score > old) {
+            best = Some((score, turn));
         }
     }
-    wanted
+    best.map_or(wanted, |(_, v)| v)
 }
 
 // A sidestep into a desk or a closed door turns into standing still.
@@ -375,15 +413,16 @@ fn walkable_turn(sim: &Sim, vx: Fixed, vy: Fixed) -> bool {
     let p = &sim.player;
     if !sim.tower.active {
         let (x, y) = (p.x + vx / 4, p.y + vy / 4);
-        return x >= p.radius
-            && x <= ARENA_W - p.radius
-            && y >= p.radius
-            && y <= ARENA_H - p.radius;
+        if x < p.radius || x > ARENA_W - p.radius || y < p.radius || y > ARENA_H - p.radius {
+            return false;
+        }
+        if !sim.tower.has_floor() {
+            return true;
+        }
     }
     for step in [8, 4] {
         let (x, y) = (p.x + vx / step, p.y + vy / step);
-        let (col, row) = super::TowerState::world_to_tile(x, y);
-        if !sim.tower.tile(col, row).walkable() {
+        if !sim.tower.fits(x, y, p.radius, sim.mobility()) {
             return false;
         }
         let blocked = |cx: Fixed, cy: Fixed, r: Fixed| {

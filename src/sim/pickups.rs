@@ -53,6 +53,17 @@ pub struct Hazard {
     pub palm: bool,
 }
 
+impl Hazard {
+    /// Slam also carries falling objects, overhead sweeps and a palm strike.
+    /// Only a wave which travels along the floor can pass underneath a flier.
+    pub(super) fn reaches(&self, mode: super::Mobility) -> bool {
+        mode == super::Mobility::Ground
+            || self.kind != HazardKind::Slam
+            || self.sky.is_some()
+            || self.palm
+    }
+}
+
 impl Sim {
     pub(crate) fn update_pickups(&mut self, dt: Fixed) {
         let (px, py) = (self.player.x, self.player.y);
@@ -77,6 +88,21 @@ impl Sim {
                 (self.pickups[i].x + self.pickups[i].vx * dt).clamp(Fixed::ZERO, bw);
             self.pickups[i].y =
                 (self.pickups[i].y + self.pickups[i].vy * dt).clamp(Fixed::ZERO, bh);
+            // A magnet can pull loot through the air. Loose drops always
+            // settle on dry land, including those left by airborne foes.
+            if !self.tower.fits(
+                self.pickups[i].x,
+                self.pickups[i].y,
+                Fixed::from_int(4),
+                super::Mobility::Ground,
+            ) && (!self.pickups[i].magnet || !self.tower.shot_path_clear(x, y, px, py))
+            {
+                let (sx, sy) = self.floor_drop(x, y, Fixed::from_int(4));
+                self.pickups[i].x = sx;
+                self.pickups[i].y = sy;
+                self.pickups[i].vx = Fixed::ZERO;
+                self.pickups[i].vy = Fixed::ZERO;
+            }
             let nd = dist(self.pickups[i].x, self.pickups[i].y, px, py);
             if nd < self.player.radius + Fixed::from_int(10) {
                 let kind = self.pickups[i].kind;
@@ -128,6 +154,7 @@ impl Sim {
         }
         let ang = self.rng.range(Fixed::ZERO, Fixed::PI * 2);
         let spd = self.rng.range(Fixed::from_int(30), Fixed::from_int(90));
+        let (x, y) = self.floor_drop(x, y, Fixed::from_int(6));
         self.pickups.push(Pickup {
             x,
             y,

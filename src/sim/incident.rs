@@ -405,6 +405,9 @@ impl Sim {
     }
 
     pub(super) fn in_judgement(&self, parity: u8) -> bool {
+        if self.mobility() != super::Mobility::Ground {
+            return false;
+        }
         let (x0, y0, w, h) = self.boss_arena_rect();
         let col = (((self.player.x - x0) * 4 / w.max(Fixed::ONE)).to_int()).clamp(0, 3) as u8;
         let row = (((self.player.y - y0) * 3 / h.max(Fixed::ONE)).to_int()).clamp(0, 2) as u8;

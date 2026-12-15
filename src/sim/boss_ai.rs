@@ -402,7 +402,14 @@ impl Sim {
             } else {
                 (px - Fixed::from_int(220)).max(Fixed::from_int(80))
             };
-            (x, py.clamp(Fixed::from_int(80), bh - Fixed::from_int(80)))
+            let y = py.clamp(Fixed::from_int(80), bh - Fixed::from_int(80));
+            if self.tower.fits(x, y, radius, super::Mobility::Ground) {
+                (x, y)
+            } else if let Some(entry) = self.collector_entry(radius) {
+                entry
+            } else {
+                return 0;
+            }
         };
         let uid = self.next_uid;
         self.next_uid += 1;
@@ -449,8 +456,21 @@ impl Sim {
         } else {
             Fixed::from_int(120)
         };
+        if self.tower.active {
+            // The entire footprint lands simultaneously. Clear only the
+            // ordinary panes accepted by collector_entry, even if one pane
+            // would occlude another from a point blast at the centre.
+            let (left, top) = super::TowerState::world_to_tile(sx - radius, sy - radius);
+            let (right, bottom) = super::TowerState::world_to_tile(sx + radius, sy + radius);
+            for row in top..=bottom {
+                for col in left..=right {
+                    if self.tower.tile(col, row) == super::TileKind::WallGlass {
+                        self.tower.set_tile(col, row, super::TileKind::Floor);
+                    }
+                }
+            }
+        }
         self.hit_world_prop_opts(sx, sy, impact, Fixed::from_int(90), true, false);
-        self.damage_tower_wall(sx, sy, impact, Fixed::from_int(90), true);
         self.emit(SimEvent::Explosion {
             x: sx,
             y: sy,
@@ -917,7 +937,14 @@ impl Sim {
 
     pub(super) fn spawn_boss_node(&mut self, node: BossNode) {
         if let Some(i) = self.boss_arena.nodes.iter().position(|n| !n.active) {
-            self.boss_arena.nodes[i] = self.claim_column(node);
+            let mut placed = self.claim_column(node);
+            // A counter target has to remain reachable when a boss chooses
+            // an offset that would put it in a shaft or a structural pier.
+            let footprint = placed
+                .radius
+                .clamp(Fixed::from_int(10), Fixed::from_int(32));
+            (placed.x, placed.y) = self.floor_drop(placed.x, placed.y, footprint);
+            self.boss_arena.nodes[i] = placed;
         }
     }
 
@@ -1475,7 +1502,11 @@ impl Sim {
     /// Damage shootable Boss arena nodes (AlarmNode, StickyNote, GoldStickyNote,
     /// BugEgg, CryoCooler, BillDrone). Returns `true` if a node absorbed the hit!
     pub(crate) fn hit_boss_node(&mut self, x: Fixed, y: Fixed, r: Fixed, dmg: Fixed) -> bool {
-        let hit = |n: &BossNode| n.shootable() && dist(x, y, n.x, n.y) <= r + n.radius;
+        let hit = |n: &BossNode| {
+            n.shootable()
+                && dist(x, y, n.x, n.y) <= r + n.radius
+                && self.tower.shot_path_clear(x, y, n.x, n.y)
+        };
         let preferred = self.focus.and_then(|m| match m.target {
             super::focus::Target::Node(i, _, _, _)
                 if self.boss_arena.nodes.get(i).is_some_and(hit) && self.focus_spot().is_some() =>
@@ -1586,7 +1617,7 @@ impl Sim {
     }
 
     /// Compute the distance along a ray from `(ox, oy)` at `angle` until blocked
-    /// by the nearest `StonePillar` (returns `max_len` if unobstructed).
+    /// by a partition, a structural pier or destructible stone cover.
     pub fn laser_occluded_length(
         &self,
         ox: Fixed,
@@ -1595,7 +1626,7 @@ impl Sim {
         max_len: Fixed,
     ) -> Fixed {
         let (dx, dy) = (Fixed::cos_rad(angle), Fixed::sin_rad(angle));
-        let mut best = max_len;
+        let mut best = self.tower.ray_limit(ox, oy, dx, dy, max_len);
         for (x, y, radius) in self.laser_cover() {
             let rx = x - ox;
             let ry = y - oy;

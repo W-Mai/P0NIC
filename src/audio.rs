@@ -297,6 +297,8 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::ShopRerolled => SHOP_REROLL,
         SimEvent::PlayerHit { .. } => PLAYER_HURT,
         SimEvent::PlayerDied => PLAYER_DEATH,
+        SimEvent::FlightStarted => GRAZE_B,
+        SimEvent::LandingSoon => GRAZE_D,
         SimEvent::BossSpawned { .. } if !cine_recent(0, now_ms) => BOSS_SPAWN,
         SimEvent::AchievementUnlocked { .. } => {
             ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);

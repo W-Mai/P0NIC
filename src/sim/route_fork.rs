@@ -195,6 +195,7 @@ impl Sim {
             bounty_timer: self.wave_len.min(Fixed::from_int(BOUNTY_SECONDS)),
             ..Default::default()
         };
+        self.layout_classic_floor(chosen);
         let (cx, cy) = (ARENA_W * Fixed::HALF, ARENA_H * Fixed::HALF);
         match chosen {
             RouteForkKind::StandardSprint | RouteForkKind::CapitalGamble => {

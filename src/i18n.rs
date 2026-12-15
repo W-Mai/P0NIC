@@ -571,6 +571,11 @@ pub const RING_INSPECT_CAST_HINT: Phrase = Phrase::new(
     "发现同阶武器：点右上强行硬合，+20%债升阶随机武器。",
 );
 pub const DASH_LABEL: Phrase = Phrase::new("Dash", "闪避");
+pub const FLIGHT_READY: Phrase = Phrase::new("Lift ready", "飞行就绪");
+pub const FLIGHT_SPENT: Phrase = Phrase::new("Lift used", "飞行已用");
+pub const FLIGHT_ACTIVE: Phrase = Phrase::new("Flight", "飞行");
+pub const FLIGHT_LANDING: Phrase = Phrase::new("Land", "落地");
+pub const HOVER_ACTIVE: Phrase = Phrase::new("Hover", "悬浮");
 pub const ACTIVE_LABEL: Phrase = Phrase::new("Active", "主动");
 pub const MACRO_LABEL: Phrase = Phrase::new("Macro", "宏");
 pub const AIM_AUTO: Phrase = Phrase::new("Auto", "自动");
@@ -622,6 +627,14 @@ pub const FORK_DOUBLE_DESC: Phrase = Phrase::new("2 Boss -> 2x T4", "双Boss掉2
 
 pub const MAP_TITLE: Phrase = Phrase::new("Floor Blueprint", "楼层蓝图");
 pub const MAP_HINT: Phrase = Phrase::new("Tap or M to close", "点击或按 M 关闭");
+pub const MAP_TERRAIN: Phrase = Phrase::new(
+    "Fly over gaps  ·  Hover over vents  ·  Pillars and glass block shots",
+    "沟槽需飞行  ·  矮台可悬浮  ·  高柱、隔墙和玻璃挡弹",
+);
+pub const MAP_TERRAIN_SMALL: Phrase = Phrase::new(
+    "Fly gaps  ·  Hover vents  ·  Cover stops shots",
+    "飞行跨沟  ·  悬浮过台  ·  柱墙和玻璃挡弹",
+);
 pub const MAP_LEGEND: Phrase = Phrase::new(
     "Blue Atrium  Gold Vault  Violet Secret  Red Boss  Orange Elite  Green Lounge",
     "蓝:中庭  金:宝库  紫:暗室  红:Boss厅  橙:精英  绿:补给",
@@ -670,18 +683,18 @@ pub const XFORM_CAT_DESC: Phrase = Phrase::new(
 );
 pub const XFORM_AGI_NAME: Phrase = Phrase::new("AGI Singularity", "AGI 奇点");
 pub const XFORM_AGI_DESC: Phrase = Phrase::new(
-    "Global Ring Broadcast -20% CD every 5s",
-    "6环管线全局广播 · 每5秒全槽减20%冷却",
+    "Hover + Ring CD -20% every 5s",
+    "低空悬浮 · 每5秒全槽减20%冷却",
 );
 pub const XFORM_CAPY_NAME: Phrase = Phrase::new("Zen Capybara", "禅意水豚王");
 pub const XFORM_CAPY_DESC: Phrase = Phrase::new(
-    "Stand still -> +6 Shield/s & 4x bullet reflect",
-    "站立激活金钟罩 · 每秒+6蓝盾并4倍反弹敌弹",
+    "Hover + Still grants +6 Shield/s & 4x reflect",
+    "低空悬浮 · 站立每秒+6蓝盾并4倍反弹",
 );
 pub const XFORM_MECH_NAME: Phrase = Phrase::new("P0 Firefight Mech", "P0 救火机甲");
 pub const XFORM_MECH_DESC: Phrase = Phrase::new(
-    "Dash smashes walls/props + Shield break cryo nova",
-    "冲刺强拆墙体道具 + 破盾触发全屏液氮冲击",
+    "Dash breaks weak walls + Shield break cryo nova",
+    "冲刺拆脆墙道具 + 破盾触发全屏液氮冲击",
 );
 pub const XFORM_REAPER_NAME: Phrase = Phrase::new("Capital Reaper", "资本收割者");
 pub const XFORM_REAPER_DESC: Phrase = Phrase::new(

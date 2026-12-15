@@ -76,6 +76,11 @@ pub(crate) fn enemy_height(e: &crate::sim::Enemy) -> Fixed {
     Fixed::from_int(i32::from(m.layers))
         * Fixed::from_ratio(m.stack.spacing_q8(), 256)
         * enemy_scale(e)
+        + if e.kind.flies() {
+            Fixed::from_int(8)
+        } else {
+            Fixed::ZERO
+        }
 }
 
 pub use props::{EntryKind, Prop, entry_prop, offer_prop, unknown_prop, visual};

@@ -158,7 +158,7 @@ pub struct PointerArc {
     pub y1: Fixed,
 }
 
-/// Derive base AST flags and affinities from any of the 308 existing weapons.
+/// Derive base AST flags and affinities for a weapon.
 pub fn weapon_base_spec(id: WeaponId) -> CompiledSlot {
     let def = id.def();
     let mut s = CompiledSlot::default();
@@ -541,7 +541,7 @@ impl Sim {
             self.loadout.stance = super::Stance::Direct
         }
 
-        // 4. Recompute 5 Transformation set tag counts across ALL weapons + middlewares + 808 items.
+        // 4. Count transformation tags across weapons, middleware and items.
         let mut counts = [0u8; TransformTag::COUNT];
         for w in &self.weapons {
             let idx = weapon_transform_tag(w.def) as usize;
@@ -556,6 +556,7 @@ impl Sim {
             counts[idx] = counts[idx].saturating_add(1);
         }
         self.tag_counts = counts;
+        self.refresh_traversal();
         for tag in TransformTag::ALL {
             if counts[tag as usize] >= 3 && (self.transformations & tag.bit()) == 0 {
                 self.transformations |= tag.bit();

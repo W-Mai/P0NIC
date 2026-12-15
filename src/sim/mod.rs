@@ -7,6 +7,7 @@
 use mirui::types::{Fixed, Fixed64};
 
 pub mod active;
+mod architecture;
 pub mod boss_ai;
 pub mod bot;
 pub(crate) mod checkpoint;
@@ -33,7 +34,9 @@ pub mod spawner;
 pub mod stats;
 pub mod synergy;
 pub mod tainted;
+mod terrain;
 pub mod tower;
+pub use terrain::{FLIGHT_DURATION, LANDING_WARNING, Mobility};
 pub mod upgrades;
 pub mod weapons;
 
@@ -41,6 +44,7 @@ pub mod danmaku;
 mod meme;
 mod merge;
 pub mod meta;
+mod navigation;
 
 #[cfg(test)]
 mod tests;
@@ -340,7 +344,9 @@ pub struct Sim {
     pub mode: RunMode,
     /// 128-slot 3D destructible props, 32-slot elemental surfaces, and 16-slot glowing pedestals.
     pub world_props: WorldPropsState,
-    /// 48x32 fixed zero-alloc Tower of Crunch floor grid & room state.
+    pub(crate) traversal: terrain::Traversal,
+    routes: Box<navigation::Routes>,
+    /// Fixed zero-alloc Tower of Crunch floor grid & room state.
     pub tower: TowerState,
     /// Classic 20-Wave Arena next-wave 3-choice Route Fork state.
     pub route_fork: RouteForkState,
@@ -500,6 +506,8 @@ impl Sim {
             tower: TowerState::default(),
             route_fork: RouteForkState::default(),
             tainted: false,
+            traversal: Default::default(),
+            routes: Default::default(),
             tainted_glitch_epoch: 0,
             tainted_cycle_timer: Fixed::ZERO,
             blueprint_frags: 0,
@@ -581,6 +589,7 @@ impl Sim {
         } else {
             dt
         };
+        self.tick_flight(dt);
         self.update_player(dt, input);
         self.flashover();
         self.update_world_props(dt);
@@ -1231,7 +1240,7 @@ impl Sim {
             .clamp(self.player.radius, bw - self.player.radius);
         self.player.y = (self.player.y + self.player.vy * dt)
             .clamp(self.player.radius, bh - self.player.radius);
-        self.clamp_player_to_tower(old_x, old_y);
+        self.move_player_on_floor(old_x, old_y, true);
         if !self.cinematic {
             if self.player.x == old_x && self.player.y == old_y {
                 self.feats.still += dt;
@@ -1288,7 +1297,11 @@ impl Sim {
             }
             let d = dist(self.enemies[i].x, self.enemies[i].y, x, y);
             let reach = r + self.enemies[i].radius;
-            if d <= reach {
+            if d <= reach
+                && self
+                    .tower
+                    .shot_path_clear(x, y, self.enemies[i].x, self.enemies[i].y)
+            {
                 let falloff =
                     Fixed::ONE - (d / reach.max(Fixed::ONE)).min(Fixed::ONE) * Fixed::HALF;
                 self.damage_from(i, damage * falloff, false, weapon, Some([x, y]));

@@ -1,4 +1,4 @@
-//! Tight-Knit Open Office Floor (`48 x 32` fixed zero-alloc tile grid),
+//! Tight-Knit Open Office Floor (`64 x 44` fixed zero-alloc tile grid),
 //! deterministic floor generator (1F..4F + hidden 5F/B2/404 + Victory Lap),
 //! natural bomb-free wall breaching, 3-path Vault Door opening (Pay / +15% Debt /
 //! Blast -> 10s Security Lockdown), and seamless room combat lockouts.
@@ -9,7 +9,7 @@ use super::props::{PropKind, SurfaceKind};
 use super::rng::Rng;
 use super::shop::OfferKind;
 use super::{Phase, Sim, SimEvent};
-use crate::data::{ActiveArtifactId, EnemyId, ItemPool, MiddlewareId, TransformTag};
+use crate::data::{ActiveArtifactId, EnemyId, ItemId, ItemPool, MiddlewareId, WeaponId};
 
 pub const TOWER_TILE: i32 = 80;
 pub const TOWER_COLS: usize = 64;
@@ -28,7 +28,7 @@ pub enum RunMode {
     Tower,
 }
 
-/// 1-byte tile encoding for the 48x32 fixed floor grid (1,536 bytes total).
+/// Stable one-byte checkpoint tags. Interior holes are distinct from outer void.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
 pub enum TileKind {
@@ -41,6 +41,11 @@ pub enum TileKind {
     DoorOpen = 5,
     DoorLaser = 6,
     DoorVault = 7,
+    Gap = 8,
+    Pillar = 9,
+    Bulkhead = 10,
+    ArmoredGlass = 11,
+    Plinth = 12,
 }
 
 impl TileKind {
@@ -53,12 +58,17 @@ impl TileKind {
             5 => Self::DoorOpen,
             6 => Self::DoorLaser,
             7 => Self::DoorVault,
+            8 => Self::Gap,
+            9 => Self::Pillar,
+            10 => Self::Bulkhead,
+            11 => Self::ArmoredGlass,
+            12 => Self::Plinth,
             _ => Self::Void,
         }
     }
 
     pub const fn walkable(self) -> bool {
-        matches!(self, Self::Floor | Self::DoorOpen)
+        self.admits(super::Mobility::Ground)
     }
 
     pub const fn blocks_shot(self) -> bool {
@@ -69,7 +79,36 @@ impl TileKind {
                 | Self::WallCracked
                 | Self::DoorLaser
                 | Self::DoorVault
+                | Self::Pillar
+                | Self::Bulkhead
+                | Self::ArmoredGlass
         )
+    }
+
+    pub const fn is_structure(self) -> bool {
+        matches!(
+            self,
+            Self::Gap | Self::Pillar | Self::Bulkhead | Self::ArmoredGlass | Self::Plinth
+        )
+    }
+
+    pub const fn admits(self, mode: super::Mobility) -> bool {
+        match self {
+            Self::Floor | Self::DoorOpen => true,
+            Self::Plinth => !matches!(mode, super::Mobility::Ground),
+            Self::Gap => matches!(mode, super::Mobility::Flight),
+            _ => false,
+        }
+    }
+
+    /// Opaque height shared by actor culling, silhouettes and terrain drawing.
+    pub const fn opaque_height(self) -> i32 {
+        match self {
+            Self::Pillar => 152,
+            Self::Bulkhead => 80,
+            Self::WallSolid | Self::WallCracked => 44,
+            _ => 0,
+        }
     }
 }
 
@@ -131,7 +170,7 @@ pub struct TowerState {
     pub floor: u8,
     /// Victory Lap count (`0` = first ascent, `1+` = endless Victory Lap!).
     pub lap: u8,
-    /// 48x32 tile map stored as compact `u8` (`TileKind`).
+    /// Fixed tile map stored as compact `u8` (`TileKind`).
     pub tiles: [u8; TOWER_CELLS],
     /// Accumulated breach damage per tile (for natural wall/glass/vault-door destruction).
     pub tile_hp: [u8; TOWER_CELLS],
@@ -245,44 +284,7 @@ impl TowerState {
         (c, r)
     }
 
-    /// Test the exact tiles crossed by a ground-level shot. Cross-products
-    /// avoid rounding shallow angles into the wrong tile near a corner.
-    pub(super) fn shot_path_clear(&self, x: Fixed, y: Fixed, tx: Fixed, ty: Fixed) -> bool {
-        if !self.active {
-            return true;
-        }
-        let (mut col, mut row) = Self::world_to_tile(x, y);
-        let (end_col, end_row) = Self::world_to_tile(tx, ty);
-        let tile = i64::from(Fixed::from_int(TOWER_TILE).to_bits());
-        let axis = |cell: usize, from: Fixed, to: Fixed| {
-            let origin = i64::from(from.to_bits());
-            let delta = i64::from(to.to_bits()) - origin;
-            let edge = (cell as i64 + i64::from(delta > 0)) * tile;
-            (delta.signum() as isize, (edge - origin).abs(), delta.abs())
-        };
-        let (sx, mut left_x, dx) = axis(col, x, tx);
-        let (sy, mut left_y, dy) = axis(row, y, ty);
-        loop {
-            if self.tile(col, row).blocks_shot() {
-                return false;
-            }
-            if (col, row) == (end_col, end_row) {
-                return true;
-            }
-            let cross_x = col != end_col && (row == end_row || left_x * dy <= left_y * dx);
-            let cross_y = row != end_row && (col == end_col || left_y * dx <= left_x * dy);
-            if cross_x {
-                col = col.saturating_add_signed(sx);
-                left_x += tile;
-            }
-            if cross_y {
-                row = row.saturating_add_signed(sy);
-                left_y += tile;
-            }
-        }
-    }
-
-    /// Deterministically generate a tight-knit 7-zone office floor (`48x32`)
+    /// Deterministically generate a tight-knit 7-zone office floor (`64x44`)
     /// from 6 curated architectural layouts × horizontal mirror (`12` distinct
     /// silhouettes) with zero empty corridors, guaranteed glass wall between
     /// Atrium & Vault, cracked secret wall abutting a combat zone, and 2-tile
@@ -638,6 +640,9 @@ impl TowerState {
             }
         }
 
+        for ri in 0..total_rooms {
+            t.furnish_structure(t.rooms[ri]);
+        }
         // Elevator spawns at BossHall center.
         let (ex, ey) = t.rooms[6].center_world();
         t.elevator_x = ex;
@@ -818,8 +823,23 @@ impl Sim {
                     // Atrium Shopkeeper Workbench (south-center, clear of Vault Laser Gate!)
                     // + 2 affordable/debt-eligible 3D shop pedestals flanking left & right.
                     self.spawn_prop(PropKind::Shopkeeper, cx, cy + Fixed::from_int(75), room.id);
-                    let w = self.meta_pick_weapon();
-                    let it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    let mut w = self.meta_pick_weapon();
+                    let mut it = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+                    // One paid traversal option before the cable trenches,
+                    // the other at the broken bridges. Keep both normal rolls
+                    // so that this substitution never shifts later loot.
+                    if matches!(floor, 2 | 6)
+                        && !self.flight_equipped()
+                        && self.mobility() != super::Mobility::Flight
+                        && w != WeaponId::LevitationStone
+                        && it != ItemId::SkyCity
+                    {
+                        if self.config.seed.is_multiple_of(2) == (floor == 2) {
+                            w = WeaponId::LevitationStone;
+                        } else {
+                            it = ItemId::SkyCity;
+                        }
+                    }
                     let tier = (floor.clamp(1, 3) + self.tower.lap).clamp(1, 4);
                     let wp = w.def().price[(tier - 1) as usize];
                     let ip = it.def().price[(tier - 1) as usize];
@@ -1016,33 +1036,30 @@ impl Sim {
                     );
                 }
                 RoomKind::EliteTrial => {
-                    // High-risk trial arena: twin cover pillars + explosive combo barrels.
+                    // Retain breakable cover opposite the structural pier.
+                    let sign = if ri == 8 { -1 } else { 1 };
                     self.spawn_prop(
                         PropKind::StonePillar,
-                        cx - Fixed::from_int(120),
-                        cy - Fixed::from_int(70),
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::StonePillar,
-                        cx + Fixed::from_int(120),
-                        cy + Fixed::from_int(70),
+                        cx + Fixed::from_int(120 * sign),
+                        cy + Fixed::from_int(70 * sign),
                         room.id,
                     );
                     self.spawn_prop(PropKind::ExplosiveBattery, cx, cy, room.id);
                     self.spawn_prop(
                         PropKind::OilDrum,
-                        cx + Fixed::from_int(95),
+                        cx - Fixed::from_int(95 * sign),
                         cy - Fixed::from_int(60),
                         room.id,
                     );
                 }
                 RoomKind::ServerRack => {
                     // High-yield datacenter demolition aisle: 3 blue shield servers + cryo/battery chain!
+                    let side = if ri == 7 { -1 } else { 1 };
+                    let bank = Fixed::from_int(i32::from(room.h) * TOWER_TILE / 2 - 140);
                     self.spawn_prop(
                         PropKind::LootServerBlue,
-                        cx - Fixed::from_int(110),
-                        cy - Fixed::from_int(50),
+                        cx + Fixed::from_int(125 * side),
+                        cy + bank,
                         room.id,
                     );
                     self.spawn_prop(
@@ -1053,20 +1070,20 @@ impl Sim {
                     );
                     self.spawn_prop(
                         PropKind::LootServerBlue,
-                        cx + Fixed::from_int(110),
+                        cx - Fixed::from_int(110 * side),
                         cy - Fixed::from_int(50),
                         room.id,
                     );
                     self.spawn_prop(
                         PropKind::CryoTank,
-                        cx - Fixed::from_int(70),
-                        cy + Fixed::from_int(60),
+                        cx + Fixed::from_int(6 * side),
+                        cy + bank,
                         room.id,
                     );
                     self.spawn_prop(
                         PropKind::ExplosiveBattery,
-                        cx + Fixed::from_int(70),
-                        cy + Fixed::from_int(60),
+                        cx - Fixed::from_int(115 * side),
+                        cy + bank,
                         room.id,
                     );
                 }
@@ -1323,48 +1340,23 @@ impl Sim {
         true
     }
 
-    /// Clamp a displaced actor position `(nx, ny)` so knockback, bowling, or
-    /// black-hole pulls can NEVER shove an enemy through Tower walls or into Void.
-    pub(crate) fn clamp_pos_to_tower_walkable(
-        &self,
-        from_x: Fixed,
-        from_y: Fixed,
-        nx: Fixed,
-        ny: Fixed,
-    ) -> (Fixed, Fixed) {
-        if !self.tower.active {
-            return (nx, ny);
-        }
-        let (tc, tr) = TowerState::world_to_tile(nx, ny);
-        if self.tower.tile(tc, tr).walkable() {
-            return (nx, ny);
-        }
-        let (cx, ry) = TowerState::world_to_tile(nx, from_y);
-        if self.tower.tile(cx, ry).walkable() {
-            return (nx, from_y);
-        }
-        let (ox, cy) = TowerState::world_to_tile(from_x, ny);
-        if self.tower.tile(ox, cy).walkable() {
-            return (from_x, ny);
-        }
-        let (fc, fr) = TowerState::world_to_tile(from_x, from_y);
-        if self.tower.tile(fc, fr).walkable() {
-            return (from_x, from_y);
-        }
-        let ri = usize::from(
-            self.tower
-                .active_combat_room
-                .unwrap_or(self.tower.current_room),
-        )
-        .min(usize::from(self.tower.room_count).saturating_sub(1));
-        self.tower.rooms[ri].center_world()
-    }
-
     /// Snap an enemy spawn point `(x, y)` onto a guaranteed walkable tile inside
     /// the active locked combat room (or the player's current room) in Tower mode.
     pub(crate) fn snap_spawn_to_tower_room(&self, x: Fixed, y: Fixed) -> (Fixed, Fixed) {
-        if !self.tower.active {
+        self.spawn_position(x, y, Fixed::from_int(24))
+    }
+
+    pub(super) fn spawn_position(&self, x: Fixed, y: Fixed, radius: Fixed) -> (Fixed, Fixed) {
+        if !self.tower.has_floor() {
             return (x, y);
+        }
+        let mode = super::Mobility::Ground;
+        if !self.tower.active {
+            return if self.tower.fits(x, y, radius, mode) {
+                (x, y)
+            } else {
+                self.safe_floor_near(x, y, radius, mode, false)
+            };
         }
         let room_idx = self
             .tower
@@ -1373,17 +1365,17 @@ impl Sim {
             .unwrap_or_else(|| usize::from(self.tower.current_room))
             .min(usize::from(self.tower.room_count).saturating_sub(1));
         let room = self.tower.rooms[room_idx];
-        let min_x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE + 24);
-        let max_x = Fixed::from_int((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 24);
-        let min_y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 24);
-        let max_y = Fixed::from_int((i32::from(room.y0 + room.h) - 1) * TOWER_TILE - 24);
+        let pad = radius.max(Fixed::from_int(24));
+        let min_x = Fixed::from_int((i32::from(room.x0) + 1) * TOWER_TILE) + pad;
+        let max_x = Fixed::from_int((i32::from(room.x0 + room.w) - 1) * TOWER_TILE) - pad;
+        let min_y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE) + pad;
+        let max_y = Fixed::from_int((i32::from(room.y0 + room.h) - 1) * TOWER_TILE) - pad;
         let cx = x.clamp(min_x, max_x.max(min_x));
         let cy = y.clamp(min_y, max_y.max(min_y));
-        let (tc, tr) = TowerState::world_to_tile(cx, cy);
-        if self.tower.tile(tc, tr).walkable() {
+        if self.tower.fits(cx, cy, radius, mode) {
             (cx, cy)
         } else {
-            room.center_world()
+            self.safe_floor_near(cx, cy, radius, mode, false)
         }
     }
 
@@ -1408,11 +1400,18 @@ impl Sim {
             let offset = i32::from(i == last) - i32::from(i == first);
             Fixed::from_int(i as i32 * TOWER_TILE + offset * (TOWER_TILE - radius.to_int() - 2))
         };
+        let (bw, bh) = self.world_bounds();
         let mut best = None;
         for row in top..=bottom {
             let y = coordinate(row, top, bottom);
+            if y + radius > bh {
+                continue;
+            }
             'candidate: for col in left..=right {
                 let x = coordinate(col, left, right);
+                if x + radius > bw {
+                    continue;
+                }
                 let d = super::dist(x, y, self.player.x, self.player.y);
                 if d <= radius + self.player.radius {
                     continue;
@@ -1469,7 +1468,7 @@ impl Sim {
                 continue;
             }
             let d = super::dist(px, py, prop.x, prop.y);
-            if d <= best_d {
+            if d <= best_d && self.tower.shot_path_clear(px, py, prop.x, prop.y) {
                 best_d = d;
                 best = Some((prop.x, prop.y));
             }
@@ -1485,7 +1484,12 @@ impl Sim {
                     let tx = Fixed::from_int(c as i32 * TOWER_TILE + TOWER_TILE / 2);
                     let ty = Fixed::from_int(r as i32 * TOWER_TILE + TOWER_TILE / 2);
                     let d = super::dist(px, py, tx, ty);
-                    if d <= best_d {
+                    if d <= best_d
+                        && self
+                            .tower
+                            .first_cover(px, py, tx, ty)
+                            .is_some_and(|h| (h.col, h.row) == (c, r))
+                    {
                         best_d = d;
                         best = Some((tx, ty));
                     }
@@ -1563,6 +1567,17 @@ impl Sim {
                 ) {
                     continue;
                 }
+                let (tx, ty) = (
+                    super::terrain::tile_center(c),
+                    super::terrain::tile_center(r),
+                );
+                if self
+                    .tower
+                    .first_cover(x, y, tx, ty)
+                    .is_some_and(|h| (h.col, h.row) != (c, r))
+                {
+                    continue;
+                }
                 let idx = r * TOWER_COLS + c;
                 self.tower.tile_hp[idx] = self.tower.tile_hp[idx].saturating_sub(eff);
                 if self.tower.tile_hp[idx] == 0 {
@@ -1613,63 +1628,6 @@ impl Sim {
         }
 
         broke_any
-    }
-
-    /// Resolve player collision against solid/locked tiles in Tower mode.
-    pub(crate) fn clamp_player_to_tower(&mut self, old_x: Fixed, old_y: Fixed) {
-        if !self.tower.active {
-            return;
-        }
-        let dash_breach = self.dash.timer > Fixed::ZERO
-            && (self.has_transformation(TransformTag::HardwareOps)
-                || self.active.root_mode_timer > Fixed::ZERO);
-        let walk_mech_breach = self.has_transformation(TransformTag::HardwareOps)
-            && (self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO);
-        let (nx, ny) = (self.player.x, self.player.y);
-        let (c, r) = TowerState::world_to_tile(nx, ny);
-        let tk = self.tower.tile(c, r);
-        if !tk.walkable() {
-            let can_smash = (dash_breach
-                && matches!(
-                    tk,
-                    TileKind::WallCracked | TileKind::WallGlass | TileKind::DoorVault
-                ))
-                || (walk_mech_breach && matches!(tk, TileKind::WallCracked | TileKind::WallGlass));
-            if can_smash {
-                if self.damage_tower_wall(nx, ny, Fixed::from_int(48), Fixed::from_int(120), true)
-                    && self.has_transformation(TransformTag::HardwareOps)
-                {
-                    self.emit(SimEvent::TransformPulse {
-                        tag: TransformTag::HardwareOps,
-                        x: nx,
-                        y: ny,
-                    });
-                }
-            } else {
-                // Slide along X or Y independently so doorways feel silky smooth!
-                let (cx, ry) = TowerState::world_to_tile(nx, old_y);
-                let (ox, cy) = TowerState::world_to_tile(old_x, ny);
-                if self.tower.tile(cx, ry).walkable() {
-                    self.player.y = old_y;
-                } else if self.tower.tile(ox, cy).walkable() {
-                    self.player.x = old_x;
-                } else {
-                    let (oc, or) = TowerState::world_to_tile(old_x, old_y);
-                    if self.tower.tile(oc, or).walkable() {
-                        self.player.x = old_x;
-                        self.player.y = old_y;
-                    } else {
-                        // Safety unstuck: if a door/prop ever overlapped the player,
-                        // pull smoothly onto the current room's walkable floor center.
-                        let ri = usize::from(self.tower.current_room)
-                            .min(usize::from(self.tower.room_count).saturating_sub(1));
-                        let (rx, ry) = self.tower.rooms[ri].center_world();
-                        self.player.x = rx;
-                        self.player.y = ry;
-                    }
-                }
-            }
-        }
     }
 
     /// Rehearse in the next unvisited room. On a cleared floor replay an
@@ -1768,15 +1726,16 @@ impl Sim {
             let max_x = Fixed::from_int((i32::from(room.x0 + room.w) - 1) * TOWER_TILE - 16);
             let min_y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 16);
             let max_y = Fixed::from_int((i32::from(room.y0 + room.h) - 1) * TOWER_TILE - 16);
-            for e in &mut self.enemies {
+            for i in 0..self.enemies.len() {
+                let e = &self.enemies[i];
                 if !e.alive {
                     continue;
                 }
-                let (ec, er) = TowerState::world_to_tile(e.x, e.y);
                 let out_of_room = e.x < min_x || e.x > max_x || e.y < min_y || e.y > max_y;
-                if out_of_room || !self.tower.tile(ec, er).walkable() {
-                    e.x = e.x.clamp(min_x, max_x.max(min_x));
-                    e.y = e.y.clamp(min_y, max_y.max(min_y));
+                if out_of_room || !self.tower.fits(e.x, e.y, e.radius, e.mobility()) {
+                    let (sx, sy) = self.spawn_position(e.x, e.y, e.radius);
+                    self.enemies[i].x = sx;
+                    self.enemies[i].y = sy;
                 }
             }
             // Kinetic wave reinforcement on 2F+: trigger the next wave smoothly as
@@ -1891,7 +1850,12 @@ impl Sim {
         }
         let f = Fixed::from_int;
         let mut best = None;
-        let mut score = Fixed::MAX;
+        let mut score = (true, Fixed::MAX);
+        // Aim a fixed diagonal through the open bridge without ever
+        // retargeting at the player. Safety and spawn clearance come first.
+        let bridge = self.tower.floor == 6
+            && room.kind == RoomKind::CombatCubicles
+            && kind == EnemyId::SkewClock;
         for r in room.y0 + 1..room.y0 + room.h - 1 {
             for c in room.x0 + 1..room.x0 + room.w - 1 {
                 if self.tower.tile(c.into(), r.into()) != TileKind::Floor {
@@ -1899,8 +1863,11 @@ impl Sim {
                 }
                 let x = f(i32::from(c) * TOWER_TILE + TOWER_TILE / 2);
                 let y = f(i32::from(r) * TOWER_TILE + TOWER_TILE / 2);
-                let d = super::dist(seed.0, seed.1, x, y);
-                if d >= score
+                let dx = c.abs_diff(room.x0 + room.w / 2);
+                let dy = r.abs_diff(room.y0 + room.h / 2);
+                let off_bridge = bridge && (dy == 0 || dx.abs_diff(dy) > 1);
+                let rank = (off_bridge, super::dist(seed.0, seed.1, x, y));
+                if rank >= score
                     || super::dist(self.player.x, self.player.y, x, y) < f(160)
                     || self
                         .world_props
@@ -1918,7 +1885,7 @@ impl Sim {
                 {
                     continue;
                 }
-                score = d;
+                score = rank;
                 best = Some((x, y));
             }
         }
@@ -2009,6 +1976,7 @@ impl Sim {
                 EnemyId::Exploder,
                 EnemyId::Tank,
                 EnemyId::Hakimi,
+                EnemyId::Swarm,
             ],
             3 => &[
                 EnemyId::HeavyChaser,

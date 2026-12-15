@@ -180,6 +180,20 @@ pub fn paint_minimap(
     for r in (min_r.max(0) as usize)..(max_r.min(TOWER_ROWS as i32) as usize) {
         for c in (min_c.max(0) as usize)..(max_c.min(TOWER_COLS as i32) as usize) {
             let color = match tower.tile(c, r) {
+                tk if tk.is_structure()
+                    && canvas.full
+                    && tower
+                        .rooms
+                        .iter()
+                        .any(|rm| rm.discovered && rm.contains_tile(c, r)) =>
+                {
+                    match tk {
+                        TileKind::Pillar | TileKind::Bulkhead => Color::rgb(231, 145, 62),
+                        TileKind::Gap => Color::rgb(6, 10, 21),
+                        TileKind::Plinth => Color::rgb(153, 163, 195),
+                        _ => Color::rgb(119, 234, 252),
+                    }
+                }
                 TileKind::DoorOpen if canvas.full => Color::rgba(202, 236, 255, 215),
                 TileKind::DoorVault => Color::rgba(255, 210, 74, 240),
                 TileKind::DoorLaser => Color::rgba(248, 84, 92, 245),
@@ -391,7 +405,11 @@ fn minimap_content(game: model!(Game)) -> Entity {
                 }
                 View (
                     width: Dimension::FULL,
-                    height: @width { Dimension::px(pick(width, 190, 320)) }
+                    // Reserve the complete legend inside the safe area even
+                    // on short landscape layouts with a home indicator.
+                    height: ${ Dimension::px((crate::ui::safe_area::current().content_height()-pick(
+                        Fixed::from_int(crate::ui::safe_area::current().content_width()),142,180
+                    )).clamp(64,320)) }
                 ) [
                     MinimapCanvas { game: game.clone(), full: true },
                     IgnoreHitTest,
@@ -401,6 +419,13 @@ fn minimap_content(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ i18n::MAP_LEGEND }
+                )
+                Text (
+                    style: CAPTION,
+                    font_size: theme::TEXT_CAPTION,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text_color: ColorToken::Tertiary,
+                    text: ${ if crate::ui::safe_area::current().content_width()<500 {i18n::MAP_TERRAIN_SMALL} else {i18n::MAP_TERRAIN} }
                 )
                 Text (
                     style: CAPTION,

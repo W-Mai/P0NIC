@@ -313,7 +313,7 @@ impl Sim {
                 continue;
             }
             let d = dist(px, py, e.x, e.y);
-            if d <= range + e.radius && d < best_d {
+            if d <= range + e.radius && d < best_d && self.tower.shot_path_clear(px, py, e.x, e.y) {
                 best_d = d;
                 best = Some(i);
             }
@@ -403,8 +403,9 @@ impl Sim {
         let mut crit_dmg = Fixed::ZERO;
         let (shock_mult, thermal_bonus) = self.spend_charges(rslot);
         // Melee sweeps also damage shootable Boss Arena Nodes, destructible 3D props, and cracked walls!
-        let sweep_x = px + cos * (range * Fixed::HALF);
-        let sweep_y = py + sin * (range * Fixed::HALF);
+        let offset = self.tower.ray_limit(px, py, cos, sin, range * Fixed::HALF);
+        let sweep_x = px + cos * offset;
+        let sweep_y = py + sin * offset;
         self.hit_boss_node(sweep_x, sweep_y, range * Fixed::HALF, base);
         let breach = spec.flags.contains(AstFlags::BREACH_FORCE);
         let manual_aim = self.active.aim_mode == AimMode::Manual;
@@ -436,7 +437,7 @@ impl Sim {
                 let ang = Fixed::atan2(ey - py, ex - px);
                 angle_diff(ang, aim).abs() <= half_arc
             };
-            if !hit {
+            if !hit || !self.tower.shot_path_clear(px, py, ex, ey) {
                 continue;
             }
             let (mut dmg, crit) =
@@ -591,11 +592,15 @@ impl Sim {
             } else {
                 Fixed::ZERO
             };
+            let (ux, uy) = (Fixed::cos_rad(a), Fixed::sin_rad(a));
+            // The usual launch offset extends past a small hero's footprint.
+            // Keep a point-blank shot on our side of cover until it advances.
+            let muzzle = self.tower.ray_limit(px, py, ux, uy, Fixed::from_int(20));
             self.projectiles.push(Projectile {
-                x: px + Fixed::cos_rad(a) * Fixed::from_int(20),
-                y: py + Fixed::sin_rad(a) * Fixed::from_int(20),
-                vx: Fixed::cos_rad(a) * speed,
-                vy: Fixed::sin_rad(a) * speed,
+                x: px + ux * muzzle,
+                y: py + uy * muzzle,
+                vx: ux * speed,
+                vy: uy * speed,
                 radius: def.proj_radius,
                 damage: dmg,
                 crit,
@@ -782,7 +787,7 @@ impl Sim {
                     continue;
                 }
                 let d = dist(x, y, e.x, e.y);
-                if d < best_d {
+                if d < best_d && self.tower.shot_path_clear(x, y, e.x, e.y) {
                     best_d = d;
                     best = j;
                 }
@@ -834,7 +839,7 @@ impl Sim {
                     continue;
                 }
                 let d = dist(cx, cy, e.x, e.y);
-                if d < best_d {
+                if d < best_d && self.tower.shot_path_clear(cx, cy, e.x, e.y) {
                     best_d = d;
                     best = j;
                 }

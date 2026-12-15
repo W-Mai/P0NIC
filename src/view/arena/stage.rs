@@ -152,6 +152,7 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         let half = visible_half(zoom_cam, rect).map(|extent| extent * inset);
         let dt_ms = g.last_step_ms.clamp(1, 50);
         let (bw, bh) = g.sim.world_bounds();
+        g.fx.airborne = g.sim.mobility() != crate::sim::Mobility::Ground;
         g.fx.follow(
             target,
             [half[0] * free * cine_relax, half[1] * free * cine_relax],
@@ -529,6 +530,9 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         pulse.map_or((e.anim, [Fixed::ZERO; 2], Fixed::ZERO), |p| p.pose(e.anim));
     let (mut bob, mut roll, _, sy) =
         gait(kind, cycle, squash, e.state == crate::sim::AiState::Laugh);
+    if e.kind.flies() {
+        bob += Fixed::from_int(6) + Fixed::sin_rad(cycle) * 2;
+    }
     let elite = e.elite && !e.kind.def().boss && role == crate::sim::BossRole::Standard;
     let scale = models::enemy_scale(e) * sy;
     // The 404 morph has no hit event. Keep its own short flash.
@@ -806,6 +810,36 @@ impl HeroFrame {
             facing = -Fixed::PI * Fixed::HALF + sway;
         }
         let mut motion = hero_motion(look.gait, player.walk_cycle, pop, flash);
+        if game.sim.mobility() != crate::sim::Mobility::Ground {
+            let air = hero_motion(
+                Gait::Float,
+                Fixed::from_int((game.clock_ms % 3200) as i32) * Fixed::PI / 800,
+                pop,
+                flash,
+            );
+            let remaining = game.sim.flight_left();
+            let amount = if remaining > Fixed::ZERO {
+                ((crate::sim::FLIGHT_DURATION - remaining) * 4)
+                    .min(remaining * 3)
+                    .clamp(Fixed::ZERO, Fixed::ONE)
+            } else {
+                Fixed::ONE
+            };
+            let extra = if game.sim.mobility() == crate::sim::Mobility::Flight {
+                Fixed::from_int(12)
+            } else {
+                Fixed::ZERO
+            };
+            // A timed lift starts and ends at hover height if the hero owns
+            // both types of gear. Never dip to the walking gait mid-air.
+            if game.sim.base_mobility() == crate::sim::Mobility::Hover {
+                motion.bob = air.bob;
+                motion.roll = air.roll;
+            }
+            motion.bob += (air.bob + extra - motion.bob) * amount;
+            motion.hover = motion.bob;
+            motion.roll += (air.roll - motion.roll) * amount;
+        }
         if game.aftermath.falling() {
             // Keep the full loadout together through the impact, then let the
             // silhouette fold in before the last pixels leave the ground.

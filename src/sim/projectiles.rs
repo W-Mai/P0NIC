@@ -4,7 +4,6 @@ use mirui::types::Fixed;
 
 use super::props::{ElementStimulus, SurfaceKind};
 use super::synergy::{AstFlags, SignalKind};
-use super::tower::TowerState;
 use super::{AimInput, AimMode, Sim, SimEvent, dist};
 use crate::data::WeaponId;
 
@@ -261,39 +260,55 @@ impl Sim {
                 self.projectiles[i].radius,
                 self.projectiles[i].life,
             );
-            // Tower tile wall impact & natural bomb-free wall breaching!
-            let hit_tower_wall = if self.tower.active {
-                let (tc, tr) = TowerState::world_to_tile(x, y);
-                self.tower.tile(tc, tr).blocks_shot()
-                    // A diagonal step can cut through a wall corner without
-                    // ending inside it. Use the same ray as the warning.
-                    || (!self.projectiles[i].from_player
-                        && TowerState::world_to_tile(old_x, old_y) != (tc, tr)
-                        && !self.tower.shot_path_clear(old_x, old_y, x, y))
-            } else {
-                false
-            };
+            let impact = self.tower.first_cover(old_x, old_y, x, y);
             let out = x < -Fixed::from_int(60)
                 || x > bw + Fixed::from_int(60)
                 || y < -Fixed::from_int(60)
                 || y > bh + Fixed::from_int(60);
-            if life <= Fixed::ZERO || out || hit_tower_wall {
+            if life <= Fixed::ZERO || out || impact.is_some() {
                 let from_player = self.projectiles[i].from_player;
                 let explosion = self.projectiles[i].explosion;
                 let ast = self.projectiles[i].ast;
                 let damage = self.projectiles[i].damage;
                 let weapon = self.projectiles[i].weapon;
-                if hit_tower_wall && from_player {
-                    let breach = explosion > Fixed::ZERO
-                        || ast.contains(AstFlags::BREACH_FORCE)
-                        || ast.contains(AstFlags::OIL_IGNITE);
-                    self.damage_tower_wall(x, y, radius + Fixed::from_int(10), damage, breach);
-                }
+                let (fx, fy) = if let Some(hit) = impact {
+                    if from_player {
+                        let breach = explosion > Fixed::ZERO
+                            || ast.contains(AstFlags::BREACH_FORCE)
+                            || ast.contains(AstFlags::OIL_IGNITE);
+                        // A fast shot may end a full cell behind the barrier.
+                        // Only the first surface receives a direct hit.
+                        self.damage_tower_wall(
+                            super::terrain::tile_center(hit.col),
+                            super::terrain::tile_center(hit.row),
+                            Fixed::ONE,
+                            damage,
+                            breach,
+                        );
+                    }
+                    let fx = old_x + hit.before(x - old_x);
+                    let fy = old_y + hit.before(y - old_y);
+                    let tile = self.tower.tile(hit.col, hit.row);
+                    // Preserve space for damage, loot and encounter events in a dense volley.
+                    if tile.is_structure()
+                        && explosion <= Fixed::ZERO
+                        && self.events.len() < super::MAX_EVENTS / 2
+                    {
+                        self.emit(SimEvent::CoverImpact {
+                            x: fx,
+                            y: fy,
+                            glass: tile == super::TileKind::ArmoredGlass,
+                        });
+                    }
+                    (fx, fy)
+                } else {
+                    (x, y)
+                };
                 if from_player && explosion > Fixed::ZERO {
-                    self.explode(x, y, explosion, damage * Fixed::from_ratio(3, 5), weapon);
+                    self.explode(fx, fy, explosion, damage * Fixed::from_ratio(3, 5), weapon);
                 }
                 if from_player && ast.contains(AstFlags::GC_SINGULARITY) {
-                    self.spawn_black_hole(x, y, damage);
+                    self.spawn_black_hole(fx, fy, damage);
                 }
                 self.projectiles.swap_remove(i);
                 continue;

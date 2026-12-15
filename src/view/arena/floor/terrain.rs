@@ -86,7 +86,7 @@ impl View {
         self,
         p: &mut ArenaPainter<'_, '_>,
         placement: (Point, Fixed, Fixed),
-        map: Option<(&Map, &Map)>,
+        map: Option<(&Map, &[u8])>,
         optics: Option<&OpticsField>,
         cast: impl FnOnce(&mut [u8]) -> Range<usize>,
     ) {

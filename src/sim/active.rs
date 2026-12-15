@@ -443,13 +443,10 @@ impl Sim {
                         .unwrap_or_default()
                 };
                 if snap.valid {
-                    let allow_pos = if self.tower.active {
-                        let (sc, sr) = super::tower::TowerState::world_to_tile(snap.x, snap.y);
-                        self.tower.active_combat_room.is_none()
-                            && self.tower.tile(sc, sr).walkable()
-                    } else {
-                        true
-                    };
+                    let allow_pos = self.tower.active_combat_room.is_none()
+                        && self
+                            .tower
+                            .fits(snap.x, snap.y, self.player.radius, self.mobility());
                     if allow_pos {
                         self.player.x = snap.x;
                         self.player.y = snap.y;

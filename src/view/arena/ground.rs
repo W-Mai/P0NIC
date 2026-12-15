@@ -61,7 +61,7 @@ pub fn paint_ground(
             view,
             game.fx.rig.blend(),
             [bw, bh],
-            game.sim.tower.active.then_some(&game.sim.tower),
+            game.sim.tower.has_floor().then_some(&game.sim.tower),
             game.clock_ms,
             Some(&optics),
         );
@@ -87,7 +87,7 @@ pub fn paint_ground(
             view,
             aw,
             ah,
-            game.sim.tower.active.then_some(&game.sim.tower),
+            game.sim.tower.has_floor().then_some(&game.sim.tower),
             game.clock_ms,
             Some(&optics),
         );
@@ -388,14 +388,21 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
             }
             continue;
         }
-        let (x, y, radius, head) = if uid == crate::view::arena::stage::PLAYER_UID {
+        let (x, y, radius, head) = if matches!(
+            uid,
+            crate::view::arena::stage::PLAYER_UID | crate::view::arena::stage::MUTATED_UID
+        ) {
             let model = crate::view::models::model(crate::view::models::ModelKind::Player(
                 game.sim.config.character,
             ));
             (
                 game.sim.player.x,
                 game.sim.player.y,
-                game.sim.player.radius,
+                if game.sim.mobility() == crate::sim::Mobility::Ground {
+                    game.sim.player.radius
+                } else {
+                    game.sim.player.radius * Fixed::from_ratio(3, 4)
+                },
                 Fixed::from_int(i32::from(model.layers))
                     * Fixed::from_ratio(model.stack.spacing_q8(), 256),
             )
@@ -411,7 +418,11 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
         {
             continue;
         }
-        shadow(p, cam, view, x, y, radius);
+        if !game.sim.tower.has_floor()
+            || game.sim.tower.tile_world(x, y) != crate::sim::TileKind::Gap
+        {
+            shadow(p, cam, view, x, y, radius);
+        }
     }
 
     // Ground-plane FX strictly below the 3D voxel stage: spent bouncing shell
@@ -719,7 +730,14 @@ fn tower_floor_overlay(
                         };
                         p.fill(tile_rect, wash_col, Fixed::ZERO);
                     }
-                    TileKind::Void | TileKind::WallSolid | TileKind::WallCracked => {}
+                    TileKind::Void
+                    | TileKind::WallSolid
+                    | TileKind::WallCracked
+                    | TileKind::Pillar
+                    | TileKind::Bulkhead
+                    | TileKind::ArmoredGlass
+                    | TileKind::Gap
+                    | TileKind::Plinth => {}
                 }
             } else if tk == TileKind::DoorOpen
                 && let Some(f) = proj_frame
@@ -1024,6 +1042,7 @@ fn tower_floor_overlay(
             cam,
             view,
             tower,
+            [player_pos.0, Fixed::from_int(12), player_pos.1],
             cast,
             &r_order[..r_len],
             &c_order[..c_len],
@@ -1063,7 +1082,41 @@ fn tower_floor_overlay(
             let wx1 = Fixed::from_int((c as i32 + 1) * TOWER_TILE);
 
             match tk {
-                TileKind::WallSolid | TileKind::WallCracked => {
+                TileKind::Pillar | TileKind::Bulkhead | TileKind::ArmoredGlass if blueprint_2d => {
+                    let kit = floor::structures::kit(tower.floor);
+                    let (height, face, cap) = match tk {
+                        TileKind::Pillar => (54, &kit.pier, &kit.cap),
+                        TileKind::ArmoredGlass => (27, &kit.glass, &kit.window),
+                        _ => (32, &kit.brace, &kit.cap),
+                    };
+                    let height = Fixed::from_int(height);
+                    let (Some(x0), Some(x1), Some(yb), Some(top), Some(north)) = (
+                        snap_x(c),
+                        snap_x(c + 1),
+                        snap_y(r, Fixed::ZERO),
+                        snap_y(r, height),
+                        snap_y(r + 1, height),
+                    ) else {
+                        continue;
+                    };
+                    if x1 <= view.x
+                        || x0 >= view.x + view.w
+                        || yb <= view.y
+                        || north >= view.y + view.h
+                    {
+                        continue;
+                    }
+                    if let Some(tex) = face.face() {
+                        p.blit(rect_from(x0, top, x1, yb), &tex);
+                    }
+                    if let Some(tex) = cap.face() {
+                        p.blit(rect_from(x0, north, x1, top), &tex);
+                    }
+                }
+                TileKind::WallSolid
+                | TileKind::WallCracked
+                | TileKind::Pillar
+                | TileKind::Bulkhead => {
                     let cracked = tk == TileKind::WallCracked;
                     let south_open = r == 0 || !is_solid_wall(c, r - 1);
                     let north_open = r + 1 >= TOWER_ROWS || !is_solid_wall(c, r + 1);
@@ -1649,7 +1702,7 @@ fn tower_floor_overlay(
                         }
                     }
                 }
-                TileKind::WallGlass => {
+                TileKind::WallGlass | TileKind::ArmoredGlass => {
                     // Extruded translucent cyan glass wall partition: Vault pedestals glow right through!
                     if let Some((yb_s, yt_s, yt_n, _)) = flat_y {
                         let (Some(x0), Some(x1)) = (snap_x(c), snap_x(c + 1)) else {
@@ -1924,7 +1977,11 @@ fn tower_floor_overlay(
                         }
                     }
                 }
-                TileKind::Void | TileKind::Floor | TileKind::DoorOpen => {}
+                TileKind::Void
+                | TileKind::Floor
+                | TileKind::DoorOpen
+                | TileKind::Gap
+                | TileKind::Plinth => {}
             }
         }
     }

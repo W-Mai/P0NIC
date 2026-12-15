@@ -401,6 +401,7 @@ pub struct Fx {
     spawn_head: usize,
     decals: [Decal; DECALS],
     decal_head: usize,
+    pub(super) airborne: bool,
     dusts: [DustPuff; DUSTS],
     dust_head: usize,
     casings: [ShellCasing; CASINGS],
@@ -473,6 +474,7 @@ impl Default for Fx {
             spawn_head: 0,
             decals: [DECAL; DECALS],
             decal_head: 0,
+            airborne: false,
             dusts: [DUST_PUFF; DUSTS],
             dust_head: 0,
             casings: [SHELL_CASING; CASINGS],
@@ -662,7 +664,7 @@ impl Fx {
         let arriving = self.floor_pan.is_some_and(|pan| pan.elapsed_ms == 0);
         let teleported = arriving || dx.abs() + dz.abs() > Fixed::from_int(160);
         if self.cam_ready && dt_ms > 0 && dt_ms <= 200 {
-            if !teleported {
+            if !teleported && !self.airborne {
                 let dt_s = Fixed::from_ratio(dt_ms as i32, 1000).max(Fixed::from_ratio(1, 240));
                 let vx = dx / dt_s;
                 let vz = dz / dt_s;
@@ -1099,6 +1101,16 @@ impl Fx {
 
     pub(crate) fn ingest_contact(&mut self, event: &SimEvent, contact: Option<Contact>) {
         match *event {
+            SimEvent::CoverImpact { x, y, glass } => {
+                let (x, y) = (fixed(x), fixed(y));
+                let c = if glass {
+                    Color::rgb(113, 224, 255)
+                } else {
+                    Color::rgb(251, 164, 66)
+                };
+                self.spark(x, y, Color::rgb(254, 247, 207), fixed(34.0));
+                self.burst(x, y, c, 4, fixed(80.0));
+            }
             SimEvent::EnemyHit {
                 uid,
                 x,

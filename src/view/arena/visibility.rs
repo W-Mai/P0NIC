@@ -6,7 +6,7 @@ use mirui_sprite_stack::Camera;
 
 use crate::sim::{TOWER_COLS, TOWER_ROWS, TOWER_TILE, TileKind, TowerState};
 
-pub(super) const WALL_HEIGHT: i32 = 44;
+pub(super) const WALL_HEIGHT: i32 = TileKind::WallSolid.opaque_height();
 
 #[derive(Clone, Copy)]
 pub(super) struct Sight<'a> {
@@ -35,7 +35,7 @@ impl<'a> Sight<'a> {
     pub(super) fn blocked(self, point: [Fixed; 3]) -> bool {
         let [x, y, z] = point.map(Fixed::to_f32);
         let [ex, ey, ez] = self.eye;
-        let height = WALL_HEIGHT as f32;
+        let height = TileKind::Pillar.opaque_height() as f32;
         if y >= height && ey >= height {
             return false;
         }
@@ -59,22 +59,24 @@ impl<'a> Sight<'a> {
         };
         let (mut col, sx, mut tx, dx) = axis(x, ex - x);
         let (mut row, sz, mut tz, dz) = axis(z, ez - z);
+        let mut entry = 0.0_f32;
         for _ in 0..=TOWER_COLS + TOWER_ROWS {
             if col < 0 || row < 0 || col >= TOWER_COLS as i32 || row >= TOWER_ROWS as i32 {
                 break;
             }
             let next = tx.min(tz);
-            if next > 0.
-                && matches!(
-                    self.tower.tile(col as usize, row as usize),
-                    TileKind::WallSolid | TileKind::WallCracked
-                )
+            let kind = self.tower.tile(col as usize, row as usize);
+            let roof = kind.opaque_height();
+            if roof > 0
+                && next > entry
+                && y + (ey - y) * if ey >= y { entry } else { next.min(1.) } < roof as f32
             {
                 return true;
             }
             if next >= end {
                 break;
             }
+            entry = next;
             if tx == next {
                 col += sx;
                 tx += dx;
@@ -120,6 +122,35 @@ mod tests {
                 eye: [120., 110., 360.],
             };
             assert_eq!(reverse.blocked([120, 8, 120].map(Fixed::from_int)), opaque);
+        }
+    }
+
+    #[test]
+    fn a_high_ray_clears_the_partition_but_still_hits_the_structural_pier() {
+        let mut tower = TowerState {
+            active: true,
+            ..Default::default()
+        };
+        let point = [120, 72, 280].map(Fixed::from_int);
+        for (k, blocks) in [
+            (TileKind::WallSolid, false),
+            (TileKind::Bulkhead, false),
+            (TileKind::Pillar, true),
+            (TileKind::ArmoredGlass, false),
+            (TileKind::Gap, false),
+            (TileKind::Plinth, false),
+        ] {
+            tower.set_tile(1, 2, k);
+            let sight = Sight {
+                tower: &tower,
+                eye: [120., 184., 40.],
+            };
+            assert_eq!(sight.blocked(point), blocks, "{k:?}");
+            assert_eq!(
+                sight.blocked([120, 4, 280].map(Fixed::from_int)),
+                k.opaque_height() > 0,
+                "{k:?}"
+            );
         }
     }
 

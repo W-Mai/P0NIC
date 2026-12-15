@@ -108,7 +108,7 @@ impl Sim {
             if dist(px, py, e.x, e.y) > range + e.radius {
                 continue;
             }
-            if e.hp > best_hp {
+            if e.hp > best_hp && self.tower.shot_path_clear(px, py, e.x, e.y) {
                 best_hp = e.hp;
                 best = Some(i);
             }
@@ -401,6 +401,8 @@ impl Sim {
     }
 
     pub(crate) fn meme_on_wave_start(&mut self) {
+        self.traversal.spent = false;
+        self.traversal.remaining = Fixed::ZERO;
         self.dropdb_done = false;
         self.breakpoint_mask = 0;
         self.cardcheck_done = false;

@@ -107,6 +107,8 @@ pub enum SimEvent {
     },
     PlayerDied,
     PlayerRevived,
+    FlightStarted,
+    LandingSoon,
     MeleeSwing {
         slot: u8,
         weapon: WeaponId,
@@ -126,6 +128,11 @@ pub enum SimEvent {
     EnemyShot {
         x: Fixed,
         y: Fixed,
+    },
+    CoverImpact {
+        x: Fixed,
+        y: Fixed,
+        glass: bool,
     },
     Explosion {
         x: Fixed,

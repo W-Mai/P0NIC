@@ -176,6 +176,7 @@ pub(super) fn prepare(game: &mut Game) {
 /// Tiny scenes and single-threaded hosts keep the direct path.
 pub(in crate::view::arena) struct ActorPass<'a> {
     actors: &'a [Actor],
+    ids: &'a [u32],
     cam: Camera,
     pixels: [u16; 2],
     #[cfg(not(target_arch = "wasm32"))]
@@ -200,10 +201,20 @@ impl<'a> ActorPass<'a> {
         };
         Self {
             actors,
+            ids: &game.fx.visible[..game.fx.visible_count],
             cam,
             pixels,
             #[cfg(not(target_arch = "wasm32"))]
             pending,
+        }
+    }
+
+    /// Restore only the hero and orbiters after clipping the covered cast.
+    pub(in crate::view::arena) fn draw_hero(&self, tile: &mut SceneCanvas<'_, '_>) {
+        for (actor, &uid) in self.actors.iter().zip(self.ids) {
+            if uid >= PART_UID_BASE {
+                draw_batch(core::slice::from_ref(actor), self.cam, self.pixels, tile);
+            }
         }
     }
 
