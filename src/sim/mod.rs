@@ -19,6 +19,7 @@ pub mod enemies;
 pub mod events;
 mod feats;
 mod incident;
+mod interiors;
 pub use incident::{Injury, Rehearsal, Threat};
 mod loadout;
 pub mod rooms;

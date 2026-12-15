@@ -611,39 +611,7 @@ impl TowerState {
         // 4. Cracked Secret Wall between host combat room and Secret Room (4).
         t.carve_shared_edge(bp.secret_host, 4, TileKind::WallCracked, 3);
 
-        // 5. Escalating interior tactical architecture on deeper floors (3F+ or Victory Lap):
-        //    Carve symmetric breakable frosted-glass partitions inside spacious combat rooms
-        //    while strictly keeping room centers and 2-tile perimeter doorway lanes open.
-        if floor >= 3 || lap > 0 {
-            for ri in 0..total_rooms {
-                let rm = t.rooms[ri];
-                let is_combat = matches!(
-                    rm.kind,
-                    RoomKind::CombatPantry
-                        | RoomKind::CombatMeeting
-                        | RoomKind::CombatCubicles
-                        | RoomKind::ServerRack
-                        | RoomKind::EliteTrial
-                );
-                if !is_combat || rm.w < 9 || rm.h < 6 {
-                    continue;
-                }
-                let cx = usize::from(rm.x0) + usize::from(rm.w) / 2;
-                let cy = usize::from(rm.y0) + usize::from(rm.h) / 2;
-                let offset = if rm.w >= 14 { 3 } else { 2 };
-                // Leave a wide central corridor around `(cx, cy)` and >= 1 walkable lane from walls.
-                for side in [-1isize, 1isize] {
-                    let gx = (cx as isize + side * offset) as usize;
-                    if gx >= usize::from(rm.x0) + 2 && gx + 2 < usize::from(rm.x0 + rm.w) {
-                        t.set_tile(gx, cy, TileKind::WallGlass);
-                        if (floor >= 4 || lap > 0) && rm.h >= 7 && cy >= usize::from(rm.y0) + 3 {
-                            t.set_tile(gx, cy - 1, TileKind::WallGlass);
-                        }
-                    }
-                }
-            }
-        }
-
+        // 5. Each room owns its partitions, firing lanes and machinery.
         for ri in 0..total_rooms {
             t.furnish_structure(t.rooms[ri]);
         }
@@ -946,31 +914,26 @@ impl Sim {
                     self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(78));
                 }
                 RoomKind::CombatMeeting => {
-                    self.spawn_prop(
-                        PropKind::CubicleDesk,
-                        cx - Fixed::from_int(85),
-                        cy - Fixed::from_int(55),
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::CubicleDesk,
-                        cx + Fixed::from_int(85),
-                        cy + Fixed::from_int(55),
-                        room.id,
-                    );
-                    self.spawn_prop(PropKind::ExplosiveBattery, cx, cy, room.id);
-                    self.spawn_prop(
-                        PropKind::OilDrum,
-                        cx + Fixed::from_int(90),
-                        cy - Fixed::from_int(55),
-                        room.id,
-                    );
-                    // Deeper expansion wings earn an extra Loot Server reward.
-                    if ri >= 7 {
+                    // The training tables, interview desks and side lectern
+                    // leave the middle open, including the 4F mini-boss spawn.
+                    use PropKind::{
+                        CubicleDesk as Desk, ExplosiveBattery as Power, OilDrum as Oil,
+                    };
+                    let layout = match self.tower.interior_variant(room) {
+                        0 => [Desk, Desk, Power, Oil],
+                        1 => [Power, Desk, Desk, Oil],
+                        _ => [Desk, Oil, Power, Desk],
+                    };
+                    let left = if room.w.is_multiple_of(2) { -52 } else { -88 };
+                    for (kind, (dx, dy)) in
+                        layout
+                            .into_iter()
+                            .zip([(left, 62), (88, 62), (left, -62), (88, -62)])
+                    {
                         self.spawn_prop(
-                            PropKind::LootServerBlue,
-                            cx - Fixed::from_int(85),
-                            cy + Fixed::from_int(55),
+                            kind,
+                            cx + Fixed::from_int(dx),
+                            cy + Fixed::from_int(dy),
                             room.id,
                         );
                     }
@@ -1040,7 +1003,12 @@ impl Sim {
                         cy + Fixed::from_int(70 * sign),
                         room.id,
                     );
-                    self.spawn_prop(PropKind::ExplosiveBattery, cx, cy, room.id);
+                    self.spawn_prop(
+                        PropKind::ExplosiveBattery,
+                        cx - Fixed::from_int(74 * sign),
+                        cy + Fixed::from_int(64),
+                        room.id,
+                    );
                     self.spawn_prop(
                         PropKind::OilDrum,
                         cx - Fixed::from_int(95 * sign),
@@ -1134,6 +1102,7 @@ impl Sim {
                 }
             }
         }
+        self.dress_rooms();
     }
 
     /// True while the player stands close to the unlocked Boss Hall Elevator Portal.
@@ -1416,9 +1385,9 @@ impl Sim {
         best.map(|(_, position)| position)
     }
 
-    /// Find the nearest destructible loot/hazard prop or `WallCracked` tile within
-    /// `max_range` in Tower mode so default Auto-Aim can naturally breach secret
-    /// walls and smash office props when no enemies are alive.
+    /// Auto-fire can collect ordinary loot or uncover a seam in a quiet
+    /// room. Leave cover, volatile containers and interaction points alone
+    /// unless the player deliberately attacks them.
     pub(crate) fn nearest_tower_auto_target(&self, max_range: Fixed) -> Option<(Fixed, Fixed)> {
         if !self.tower.active {
             return None;
@@ -1428,9 +1397,12 @@ impl Sim {
         let mut best_d = max_range;
         for prop in &self.world_props.props {
             if !prop.destructible()
+                || !matches!(
+                    prop.kind,
+                    PropKind::LootServerBlue | PropKind::CoffeeMachine | PropKind::CryoTank
+                )
                 || !self.tower.live_at(prop.x, prop.y)
                 || self.is_switch(prop)
-                || matches!(prop.kind, PropKind::Shopkeeper | PropKind::StonePillar)
             {
                 continue;
             }

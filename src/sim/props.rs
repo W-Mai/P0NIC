@@ -34,6 +34,32 @@ pub enum PropKind {
     GlitchRift = 9,
     ElevatorPortal = 10,
     TaintedCloset = 11,
+    Planter = 12,
+    TaskChair = 13,
+    Whiteboard = 14,
+    Archive = 15,
+    TeaCart = 16,
+    CableReel = 17,
+    Couch = 18,
+    Bollard = 19,
+}
+
+impl PropKind {
+    /// Furnishings obey collisions and manual fire. Automatic weapons
+    /// leave them in place so they remain useful as cover.
+    pub const fn furnishing(self) -> bool {
+        matches!(
+            self,
+            Self::Planter
+                | Self::TaskChair
+                | Self::Whiteboard
+                | Self::Archive
+                | Self::TeaCart
+                | Self::CableReel
+                | Self::Couch
+                | Self::Bollard
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -54,34 +80,23 @@ pub struct Prop {
 impl Prop {
     pub const fn blocks_actor(self) -> bool {
         self.active
-            && matches!(
-                self.kind,
-                PropKind::CubicleDesk
-                    | PropKind::LootServerBlue
-                    | PropKind::ExplosiveBattery
-                    | PropKind::CoffeeMachine
-                    | PropKind::OilDrum
-                    | PropKind::CryoTank
-                    | PropKind::StonePillar
-                    | PropKind::VendingShredder
-            )
+            && (self.kind.furnishing()
+                || matches!(
+                    self.kind,
+                    PropKind::CubicleDesk
+                        | PropKind::LootServerBlue
+                        | PropKind::ExplosiveBattery
+                        | PropKind::CoffeeMachine
+                        | PropKind::OilDrum
+                        | PropKind::CryoTank
+                        | PropKind::StonePillar
+                        | PropKind::VendingShredder
+                ))
     }
 
     pub const fn destructible(self) -> bool {
-        self.active
-            && matches!(
-                self.kind,
-                PropKind::CubicleDesk
-                    | PropKind::LootServerBlue
-                    | PropKind::ExplosiveBattery
-                    | PropKind::CoffeeMachine
-                    | PropKind::OilDrum
-                    | PropKind::CryoTank
-                    | PropKind::StonePillar
-                    | PropKind::VendingShredder
-                    | PropKind::Shopkeeper
-                    | PropKind::TaintedCloset
-            )
+        self.blocks_actor()
+            || self.active && matches!(self.kind, PropKind::Shopkeeper | PropKind::TaintedCloset)
     }
 }
 
@@ -187,21 +202,7 @@ impl WorldPropsState {
 impl Sim {
     /// Spawn a 3D world prop into the 128-slot fixed pool.
     pub fn spawn_prop(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) -> bool {
-        let (hp, radius) = match kind {
-            PropKind::CubicleDesk => (Fixed::from_int(40), Fixed::from_int(26)),
-            PropKind::LootServerBlue => (Fixed::from_int(60), Fixed::from_int(24)),
-            PropKind::ExplosiveBattery => (Fixed::from_int(25), Fixed::from_int(20)),
-            PropKind::CoffeeMachine => (Fixed::from_int(35), Fixed::from_int(20)),
-            PropKind::OilDrum => (Fixed::from_int(35), Fixed::from_int(20)),
-            PropKind::CryoTank => (Fixed::from_int(35), Fixed::from_int(20)),
-            PropKind::StonePillar => (Fixed::from_int(180), Fixed::from_int(30)),
-            PropKind::VendingShredder => (Fixed::from_int(50), Fixed::from_int(24)),
-            PropKind::Shopkeeper => (Fixed::from_int(999), Fixed::from_int(26)),
-            PropKind::GlitchRift | PropKind::ElevatorPortal => {
-                (Fixed::from_int(999), Fixed::from_int(32))
-            }
-            PropKind::TaintedCloset => (Fixed::from_int(30), Fixed::from_int(28)),
-        };
+        let (hp, radius) = Self::prop_size(kind);
         let (x, y) = self.floor_drop(x, y, radius);
         let Some(slot) = self.world_props.props.iter_mut().find(|p| !p.active) else {
             return false;
@@ -219,6 +220,32 @@ impl Sim {
             hits: 0,
         };
         true
+    }
+
+    pub(super) const fn prop_size(kind: PropKind) -> (Fixed, Fixed) {
+        match kind {
+            PropKind::CubicleDesk => (Fixed::from_int(40), Fixed::from_int(26)),
+            PropKind::LootServerBlue => (Fixed::from_int(60), Fixed::from_int(24)),
+            PropKind::ExplosiveBattery => (Fixed::from_int(25), Fixed::from_int(20)),
+            PropKind::CoffeeMachine => (Fixed::from_int(35), Fixed::from_int(20)),
+            PropKind::OilDrum => (Fixed::from_int(35), Fixed::from_int(20)),
+            PropKind::CryoTank => (Fixed::from_int(35), Fixed::from_int(20)),
+            PropKind::StonePillar => (Fixed::from_int(180), Fixed::from_int(30)),
+            PropKind::VendingShredder => (Fixed::from_int(50), Fixed::from_int(24)),
+            PropKind::Shopkeeper => (Fixed::from_int(999), Fixed::from_int(26)),
+            PropKind::GlitchRift | PropKind::ElevatorPortal => {
+                (Fixed::from_int(999), Fixed::from_int(32))
+            }
+            PropKind::TaintedCloset => (Fixed::from_int(30), Fixed::from_int(28)),
+            PropKind::Planter => (Fixed::from_int(12), Fixed::from_int(14)),
+            PropKind::TaskChair => (Fixed::from_int(10), Fixed::from_int(14)),
+            PropKind::Whiteboard => (Fixed::from_int(24), Fixed::from_int(23)),
+            PropKind::Archive => (Fixed::from_int(54), Fixed::from_int(21)),
+            PropKind::TeaCart => (Fixed::from_int(20), Fixed::from_int(18)),
+            PropKind::CableReel => (Fixed::from_int(32), Fixed::from_int(18)),
+            PropKind::Couch => (Fixed::from_int(40), Fixed::from_int(25)),
+            PropKind::Bollard => (Fixed::from_int(46), Fixed::from_int(14)),
+        }
     }
 
     /// Draw three props from spaced anchors without replacement. At most
@@ -733,6 +760,9 @@ impl Sim {
                     Fixed::from_int(48) * self.environment_multiplier(),
                     None,
                 );
+            }
+            PropKind::TeaCart => {
+                self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(45));
             }
             PropKind::CoffeeMachine => {
                 self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(78));

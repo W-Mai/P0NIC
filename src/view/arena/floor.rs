@@ -28,6 +28,7 @@ use crate::view::arena::camera::{
 use crate::view::arena::ground::{TILE, cell_hash, slab_color, theme};
 use crate::view::arena::paint::ArenaPainter;
 
+mod inlays;
 mod section;
 pub(super) mod structures;
 mod terrain;
@@ -1228,7 +1229,9 @@ pub(super) fn rasterize_textured_floor(
         const NO_FLOOR: u8 = 1 << 7;
         // The second plane is part of the terrain cache key. A stationary
         // camera still needs a fresh raster while light spreads through a room.
-        let mut cell_meta = [0u8; TOWER_CELLS * 2];
+        // The last plane holds one small prefiltered room marking per cell.
+        let sheets = inlays::sheets();
+        let mut cell_meta = [0u8; TOWER_CELLS * 3];
         cell_meta[..TOWER_CELLS].fill(NO_FLOOR);
         for r in 0..TOWER_ROWS {
             for c in 0..TOWER_COLS {
@@ -1264,6 +1267,7 @@ pub(super) fn rasterize_textured_floor(
             if !rm.active {
                 continue;
             }
+            let plan = inlays::Plan::new(t, *rm);
             let code = match rm.kind {
                 RoomKind::Atrium => 1u8,
                 RoomKind::Vault => 2u8,
@@ -1280,6 +1284,9 @@ pub(super) fn rasterize_textured_floor(
                     let idx = r * TOWER_COLS + c;
                     let exposure = t.room_exposure(*rm, c, r);
                     cell_meta[TOWER_CELLS + idx] = exposure.light();
+                    if exposure.light() != 0 && exposure != crate::sim::Exposure::Threshold {
+                        cell_meta[TOWER_CELLS * 2 + idx] = plan.stamp(t, c, r);
+                    }
                     // A dark threshold never tells you which room is beyond.
                     cell_meta[idx] = (cell_meta[idx] & !0x07)
                         | if exposure == crate::sim::Exposure::Threshold {
@@ -1382,7 +1389,15 @@ pub(super) fn rasterize_textured_floor(
                                 TileKind::Gap | TileKind::Plinth => {
                                     recess.sample(t, fittings, (ix, iz), (fx, fz), filter)
                                 }
-                                _ => filter.sample(&tiles[variant], fx, 65535 - fz),
+                                _ => {
+                                    let texel = filter.sample(&tiles[variant], fx, 65535 - fz);
+                                    let id = cell_meta[TOWER_CELLS * 2 + cell_idx];
+                                    if id == 0 {
+                                        texel
+                                    } else {
+                                        inlays::over(sheets, id, (fx, fz), filter, texel)
+                                    }
+                                }
                             };
                             let mut r = i32::from(src[0]);
                             let mut g = i32::from(src[1]);

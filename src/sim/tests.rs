@@ -15,6 +15,7 @@ mod discovery;
 mod encounters;
 mod feats;
 mod incidents;
+mod interiors;
 mod rooms;
 mod traversal;
 mod vault;
@@ -2122,13 +2123,24 @@ fn shop_robbery_and_hidden_floor_endings_work() {
     let debt_before = sim.debt.pct;
     // Indirect AoE (`allow_shopkeeper = false`) & `explode()` must never touch the Shopkeeper.
     sim.explode(sk.x, sk.y, Fixed::from_int(120), Fixed::from_int(50), None);
-    assert!(!sim.hit_world_prop_opts(
+    // The blast may now hit nearby waiting-room furniture. Check the
+    // counter itself and its full hit state after both indirect hits.
+    sim.hit_world_prop_opts(
         sk.x,
         sk.y,
         Fixed::from_int(400),
         Fixed::from_int(80),
         true,
         false,
+    );
+    assert!(sim.world_props.props.contains(&sk));
+    assert!(!sim.hit_world_prop_opts(
+        sk.x,
+        sk.y,
+        Fixed::from_int(30),
+        Fixed::from_int(80),
+        true,
+        false
     ));
     assert!(!sim.world_props.shop_robbed);
     // Single-frame rapid hits (e.g. a piercing projectile crossing 3 frames) are throttled by 0.45s i-frames!

@@ -13,7 +13,9 @@ pub(super) const CLASSIC_ROWS: u8 =
 
 impl TowerState {
     pub(super) fn furnish_structure(&mut self, room: RoomDef) {
-        use TileKind::{ArmoredGlass, Bulkhead, Floor, Gap, Pillar, Plinth};
+        use TileKind::{ArmoredGlass, Bulkhead, Gap, Pillar, Plinth, WallGlass};
+        let plan = self.interior_variant(room);
+        let deep = self.floor >= 3 || self.lap > 0;
         let floor = self.floor;
         let (w, h) = (room.w, room.h);
         if w < 9 || h < 6 {
@@ -25,11 +27,41 @@ impl TowerState {
                 return;
             }
             let (c, r) = (usize::from(room.x0 + x), usize::from(room.y0 + y));
-            if matches!(self.tile(c, r), TileKind::Floor | TileKind::WallGlass) {
+            if self.tile(c, r) == TileKind::Floor {
                 self.set_tile(c, r, k);
             }
         };
         match room.kind {
+            RoomKind::CombatPantry => {
+                // A low serving island offers a shooting lane across the spill.
+                // Later kitchens gain an opposing breakable sneeze guard.
+                let (bar, screen) = if plan == 0 {
+                    (cx + 2, cx - 2)
+                } else {
+                    (cx - 2, cx + 2)
+                };
+                put(bar, cy, if plan == 2 && deep { WallGlass } else { Plinth });
+                if deep {
+                    put(screen, cy, WallGlass);
+                    if floor >= 4 && h >= 7 {
+                        put(screen, cy - 1, WallGlass);
+                    }
+                } else if h >= 9 {
+                    put(bar, cy - 1, Plinth);
+                }
+            }
+            RoomKind::CombatMeeting => {
+                // Offset the two screens for a cross-aisle. The lab's window
+                // on 3F is permanent; the speaker can be flanked on the right.
+                let (a, b) = (cx - 2, cx + 2);
+                put(a, cy, if floor == 3 { ArmoredGlass } else { WallGlass });
+                if deep || plan == 1 {
+                    put(b, if plan == 0 { cy } else { cy - 1 }, WallGlass);
+                }
+                if h >= 8 && plan == 2 {
+                    put(a, cy + 1, Plinth);
+                }
+            }
             RoomKind::ServerRack => {
                 // Cable drops line up with the server banks, outside the
                 // central discharge lane. The second annex has a return duct.
@@ -39,12 +71,12 @@ impl TowerState {
                     put(x, cy - 1, Gap);
                 } else if h == 6 && w >= 11 {
                     put(x - 1, cy, Gap);
-                } else if floor >= 4 {
-                    put(x, cy - 1, Floor);
                 }
+                let side = if x < cx { cx + 2 } else { cx - 2 };
                 if floor == 7 {
-                    let side = if x < cx { cx + 2 } else { cx - 2 };
                     put(side, cy, Bulkhead);
+                } else if deep {
+                    put(side, cy, if plan == 1 { Plinth } else { WallGlass });
                 }
             }
             RoomKind::EliteTrial => {
@@ -52,8 +84,6 @@ impl TowerState {
                 // neighbouring pane. The other piece of cover can still break.
                 let east = room.id == 8;
                 let side = if east { cx + 2 } else { cx - 2 };
-                put(side, cy, Floor);
-                put(side, cy - 1, Floor);
                 let column = if east && w.is_multiple_of(2) {
                     cx + 1
                 } else {
@@ -61,11 +91,6 @@ impl TowerState {
                 };
                 let row = if east { cy } else { cy - 1 };
                 put(column, row, Pillar);
-            }
-            RoomKind::CombatMeeting if floor == 3 => {
-                // The speaker is visible behind the lab window. The other
-                // side is still ordinary, destructible meeting-room glass.
-                put(cx - 2, cy, ArmoredGlass);
             }
             RoomKind::CombatCubicles => {
                 let reach = if w >= 19 {
@@ -76,13 +101,7 @@ impl TowerState {
                     2
                 };
                 let (a, b) = (cx - reach, cx + reach);
-                // These rooms use service islands instead of the generic
-                // symmetric partitions. A wider office gets longer runs.
-                let old = if w >= 14 { 3 } else { 2 };
-                for x in [cx - old, cx + old] {
-                    put(x, cy, Floor);
-                    put(x, cy - 1, Floor);
-                }
+                // A wider office gets longer runs of service islands.
                 match floor {
                     1 => {
                         put(a, cy, Bulkhead);
@@ -131,7 +150,7 @@ impl TowerState {
                 // spawn, the exit, and reward pedestals. The two wings afford
                 // different escape routes against each floor's signature move.
                 let (left, right) = match floor {
-                    1 => (Plinth, Floor),
+                    1 => (Plinth, TileKind::Floor),
                     2 => (Gap, Plinth),
                     3 => (ArmoredGlass, Plinth),
                     4 => (Pillar, Gap),

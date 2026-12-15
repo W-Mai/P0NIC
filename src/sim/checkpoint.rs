@@ -380,6 +380,14 @@ tags!(PropKind {
     GlitchRift = 9,
     ElevatorPortal = 10,
     TaintedCloset = 11,
+    Planter=12,
+    TaskChair=13,
+    Whiteboard=14,
+    Archive=15,
+    TeaCart=16,
+    CableReel=17,
+    Couch=18,
+    Bollard=19,
 });
 
 tags!(RoomKind {

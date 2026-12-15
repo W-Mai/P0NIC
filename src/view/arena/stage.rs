@@ -601,6 +601,27 @@ fn world_prop_visual(game: &Game, slot: usize) -> Actor {
     let mut flash = Fixed::ZERO;
 
     match prop.kind {
+        k if game.sim.tower.active && (k.furnishing() || k == PropKind::CubicleDesk) => {
+            // Turn furniture into its aisle, including on mirrored wings.
+            let room = game
+                .sim
+                .tower
+                .rooms
+                .get(usize::from(prop.room_id))
+                .copied()
+                .unwrap_or_default();
+            let (cx, cy) = room.center_world();
+            let dx = prop.x - cx;
+            let dy = prop.y - cy;
+            let side = dx.abs() * i32::from(room.h) > dy.abs() * i32::from(room.w);
+            yaw = Fixed::from_int(if side {
+                if dx > Fixed::ZERO { 90 } else { -90 }
+            } else if dy < Fixed::ZERO {
+                180
+            } else {
+                0
+            });
+        }
         PropKind::ExplosiveBattery if prop.timer > Fixed::ZERO => {
             // Primed lithium battery rattles and flashes brightly before blast!
             let phase = (game.clock_ms / 55) as i32;

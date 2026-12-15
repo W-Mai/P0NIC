@@ -3524,7 +3524,11 @@ fn main() {
             }
         }
         "survey_start" | "survey_map" | "survey_memory" | "survey_memory_3d" | "vault_gate"
-        | "vault_gate_3d" | "vault_gate_touch" | "vault_rewards" => {
+        | "vault_gate_3d" | "vault_gate_touch" | "vault_rewards" | "vault_chip"
+        | "vault_chip_3d" | "office_atrium" | "office_atrium_3d" | "office_meeting"
+        | "office_meeting_3d" | "office_pantry" | "office_pantry_3d" | "office_server"
+        | "office_server_3d" | "office_cubicles" | "office_lounge" | "office_trial"
+        | "office_boss" => {
             use p0nic::sim::TOWER_TILE;
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
@@ -3533,7 +3537,32 @@ fn main() {
                 g.skip_cine();
                 g.sim.enter_tower_floor(4, 0);
                 let s = &mut g.sim;
-                if scene.starts_with("vault_") {
+                if scene.starts_with("office_") {
+                    let id = match scene.trim_end_matches("_3d") {
+                        "office_atrium" => 0,
+                        "office_meeting" => 3,
+                        "office_pantry" => 2,
+                        "office_cubicles" => 5,
+                        "office_server" => 7,
+                        "office_trial" => 8,
+                        "office_lounge" => 9,
+                        _ => 6,
+                    };
+                    let room = &mut s.tower.rooms[id];
+                    room.cleared = true;
+                    room.discovered = true;
+                    room.entered = true;
+                    room.combat_waves_left = 0;
+                    (s.player.x, s.player.y) = room.center_world();
+                    s.tower.current_room = id as u8;
+                    for weapon in &mut s.weapons {
+                        weapon.cooldown = Fixed::from_int(8);
+                    }
+                    if scene.ends_with("_3d") {
+                        s.player.y -= Fixed::from_int(70);
+                        s.player.facing = Fixed::PI / 2;
+                    }
+                } else if scene.starts_with("vault_") {
                     let (host, gate, approach) = s.tower.vault_entrance().unwrap();
                     let room = &mut s.tower.rooms[usize::from(host)];
                     room.cleared = true;
@@ -3543,6 +3572,17 @@ fn main() {
                     let tile = |v: usize| Fixed::from_int(v as i32 * TOWER_TILE + TOWER_TILE / 2);
                     (s.player.x, s.player.y) = (tile(approach.0), tile(approach.1));
                     s.tower.current_room = host;
+                    if scene.starts_with("vault_chip") {
+                        s.active.aim_mode = p0nic::sim::AimMode::Manual;
+                        s.damage_tower_wall(
+                            tile(gate.0),
+                            tile(gate.1),
+                            Fixed::ONE,
+                            Fixed::from_int(93),
+                            false,
+                        );
+                        s.active.aim_mode = p0nic::sim::AimMode::Auto;
+                    }
                     if scene == "vault_rewards" {
                         s.unlock_vault_doors();
                         (s.player.x, s.player.y) = s.tower.rooms[1].center_world();

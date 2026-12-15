@@ -20,6 +20,8 @@ use super::sculpt::{
 use crate::data::Palette;
 use crate::sim::props::PropKind;
 
+mod office;
+
 /// CubicleDesk: wooden/slate office desk with 4 legs, cyan glowing monitor,
 /// keyboard deck, and tiny coffee mug on the corner.
 const fn cubicle_desk() -> Scratch {
@@ -467,6 +469,14 @@ pub fn prop_model(kind: PropKind) -> &'static VoxelModel {
         PropKind::GlitchRift => &GLITCH_RIFT,
         PropKind::ElevatorPortal => &ELEVATOR_PORTAL,
         PropKind::TaintedCloset => &TAINTED_CLOSET,
+        PropKind::Planter => &office::PLANTER,
+        PropKind::TaskChair => &office::TASK_CHAIR,
+        PropKind::Whiteboard => &office::WHITEBOARD,
+        PropKind::Archive => &office::ARCHIVE,
+        PropKind::TeaCart => &office::TEA_CART,
+        PropKind::CableReel => &office::CABLE_REEL,
+        PropKind::Couch => &office::COUCH,
+        PropKind::Bollard => &office::BOLLARD,
     }
 }
 
@@ -482,7 +492,7 @@ pub fn tower_wall_model() -> &'static VoxelModel {
 
 /// All furniture models, for unit-test invariant verification.
 #[cfg(test)]
-pub fn all_furniture() -> [&'static VoxelModel; 14] {
+pub fn all_furniture() -> [&'static VoxelModel; 22] {
     [
         &CUBICLE_DESK,
         &LOOT_SERVER_BLUE,
@@ -498,6 +508,14 @@ pub fn all_furniture() -> [&'static VoxelModel; 14] {
         &GLITCH_RIFT,
         &TAINTED_CLOSET,
         &TOWER_WALL_BLOCK,
+        &office::PLANTER,
+        &office::TASK_CHAIR,
+        &office::WHITEBOARD,
+        &office::ARCHIVE,
+        &office::TEA_CART,
+        &office::CABLE_REEL,
+        &office::COUCH,
+        &office::BOLLARD,
     ]
 }
 
