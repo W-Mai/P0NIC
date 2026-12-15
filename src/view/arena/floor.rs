@@ -863,6 +863,31 @@ pub(super) fn rasterize_tower_walls_3d(
             Fixed::from(pixels[1]) * sy,
         );
         p.blit(dst, &tex);
+        // A small hollow chevron gives the player their bearings. Never
+        // repaint the covered body, weapons or another actor over the wall.
+        if let Some(sight) = p.sight
+            && cam.focal_distance.is_some()
+            && let Some(mid) = cast.hero_midpoint()
+            && section.covers_hero(&wcam, sight, mid)
+            && let Some(at) = super::camera::project(cam, view, mid)
+        {
+            let f = Fixed::from_int;
+            for (ink, w) in [(Color::rgb(9, 22, 41), 6), (Color::rgb(87, 255, 214), 2)] {
+                for sign in [-1, 1] {
+                    p.line(
+                        Point::new(at.x + f(8 * sign), at.y - f(10)),
+                        Point::new(at.x, at.y - f(3)),
+                        ink,
+                        f(w),
+                    );
+                }
+            }
+            p.fill(
+                Rect::new(at.x - f(2), at.y + f(2), f(4), f(4)),
+                Color::rgb(87, 255, 214),
+                Fixed::ZERO,
+            );
+        }
         true
     })
 }

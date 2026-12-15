@@ -93,6 +93,43 @@ impl Section {
             .unwrap_or(f64::from(full))
     }
 
+    /// Use the existing voxel depth for foreground furniture. A few central
+    /// samples have to be well in front of the body, so orbiting parts or a
+    /// single thin upright crossing the character don't flash the marker.
+    pub(super) fn covers_hero(
+        &self,
+        cam: &WallCam<'_>,
+        sight: crate::view::arena::visibility::Sight<'_>,
+        hero: [Fixed; 3],
+    ) -> bool {
+        if sight.blocked_at_height(hero, |c, r, h| self.height(c, r, h) as f32) {
+            return true;
+        }
+        let at = cam.to_cam_vert(hero.map(|v| f64::from(v.to_f32())), 0., 0.);
+        if at.depth < cam.near_depth {
+            return false;
+        }
+        let pixel = cam.project(at);
+        let step = (pixel.inv_w * cam.sc * 6.).max(1.).round() as i32;
+        let mut closer = 0;
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let x = pixel.x.floor() as i32 + dx * step;
+                let y = pixel.y.floor() as i32 + dy * step;
+                if (0..cam.fw as i32).contains(&x)
+                    && (0..cam.fh as i32).contains(&y)
+                    && cam
+                        .actor_depth
+                        .get(y as usize * cam.fw + x as usize)
+                        .is_some_and(|z| f64::from(z.to_f32()) + 26. < at.depth)
+                {
+                    closer += 1;
+                }
+            }
+        }
+        closer >= 6
+    }
+
     /// Reconstruct the eye ray at each occupied sample. Depth is measured
     /// from the focal plane, so the end of the ray is depth + eye distance.
     /// Clip before the wall pass to leave the actual floor and back walls

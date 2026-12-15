@@ -754,6 +754,7 @@ fn tower_roof_clips_the_hero_progressively() {
         let pixels = frame.read_pixels().unwrap();
         // The starting character wears warm gold against the blue steel roof.
         let mut gold = 0;
+        let mut locator = 0;
         for y in foot.y.to_int() - 54..foot.y.to_int() + 4 {
             for x in foot.x.to_int() - 32..foot.x.to_int() + 32 {
                 let i = (y * 640 + x) as usize * 4;
@@ -761,16 +762,48 @@ fn tower_roof_clips_the_hero_progressively() {
                 if rgb[0] > 125 && rgb[0].saturating_sub(rgb[2]) > 40 {
                     gold += 1;
                 }
+                if rgb == [87, 255, 214] {
+                    locator += 1;
+                }
             }
         }
-        gold
+        (gold, locator)
     };
-    let hidden = visible(21, TileKind::WallSolid, TileKind::Floor);
-    let cracked = visible(21, TileKind::WallCracked, TileKind::Floor);
-    let glass = visible(21, TileKind::WallGlass, TileKind::Floor);
-    let partial = visible(60, TileKind::WallSolid, TileKind::Floor);
-    let clear = visible(60, TileKind::Floor, TileKind::Floor);
-    let rear = visible(60, TileKind::Floor, TileKind::WallSolid);
+    let (hidden, pin) = visible(21, TileKind::WallSolid, TileKind::Floor);
+    let (cracked, pin_cracked) = visible(21, TileKind::WallCracked, TileKind::Floor);
+    let (glass, pin_glass) = visible(21, TileKind::WallGlass, TileKind::Floor);
+    let (partial, _) = visible(60, TileKind::WallSolid, TileKind::Floor);
+    let (clear, pin_clear) = visible(60, TileKind::Floor, TileKind::Floor);
+    let (_, pin_cut) = visible(21, TileKind::Pillar, TileKind::Floor);
+    let (rear, pin_rear) = visible(60, TileKind::Floor, TileKind::WallSolid);
+    // A server is in the actor depth buffer, not in the tile map.
+    game.update(|g| {
+        let room = g.sim.tower.rooms[0];
+        let x = room.center_world().0 - Fixed::from_int(32);
+        let y = Fixed::from_int((i32::from(room.y0) + 1) * TOWER_TILE + 140);
+        assert!(
+            g.sim
+                .spawn_prop(sim::PropKind::LootServerBlue, x, y, room.id)
+        );
+    });
+    let (_, pin_rack) = visible(190, TileKind::Floor, TileKind::Floor);
+    assert!(
+        pin_rack > 0,
+        "foreground cabinet should leave a position cue"
+    );
+    assert_eq!(
+        pin_cut, 0,
+        "cut supports already give the player a clear view"
+    );
+    assert!(
+        pin > 0 && pin_cracked > 0,
+        "hidden actor needs a position cue"
+    );
+    assert_eq!(
+        (pin_glass, pin_clear, pin_rear),
+        (0, 0, 0),
+        "unobstructed actor"
+    );
     assert!(glass > 0, "glass must not hide the whole actor");
     assert!(rear > partial, "a wall behind the hero obscured its body");
     assert_eq!((hidden, cracked), (0, 0));

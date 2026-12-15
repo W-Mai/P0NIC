@@ -33,6 +33,16 @@ impl<'a> Sight<'a> {
     }
 
     pub(super) fn blocked(self, point: [Fixed; 3]) -> bool {
+        self.blocked_at_height(point, |_, _, height| height as f32)
+    }
+
+    /// Only the player's locator uses the visible height of a cut support.
+    /// Enemy cues and pickups must always test against the uncut roof.
+    pub(super) fn blocked_at_height(
+        self,
+        point: [Fixed; 3],
+        roof_height: impl Fn(usize, usize, i32) -> f32,
+    ) -> bool {
         let [x, y, z] = point.map(Fixed::to_f32);
         let [ex, ey, ez] = self.eye;
         let height = TileKind::Pillar.opaque_height() as f32;
@@ -70,7 +80,8 @@ impl<'a> Sight<'a> {
             if roof > 0
                 && self.tower.exposure(col as usize, row as usize) != crate::sim::Exposure::Hidden
                 && next > entry
-                && y + (ey - y) * if ey >= y { entry } else { next.min(1.) } < roof as f32
+                && y + (ey - y) * if ey >= y { entry } else { next.min(1.) }
+                    < roof_height(col as usize, row as usize, roof)
             {
                 return true;
             }

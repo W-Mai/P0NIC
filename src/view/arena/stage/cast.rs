@@ -209,6 +209,19 @@ impl<'a> ActorPass<'a> {
         }
     }
 
+    /// The first actor is the live or transformed hero, if present. Sample
+    /// their actual vertical pose so hovering over cover drops the locator.
+    pub(in crate::view::arena) fn hero_midpoint(&self) -> Option<[Fixed; 3]> {
+        if !matches!(self.ids.first().copied(), Some(PLAYER_UID | MUTATED_UID)) {
+            return None;
+        }
+        let a = self.actors.first()?;
+        let [x, y, z] = a.pose.position;
+        let height =
+            Fixed::from(a.stack.extent()[2]) * Fixed::from_ratio(a.stack.spacing_q8(), 256);
+        Some([x, y + height / 2, z])
+    }
+
     /// Restore only the hero and orbiters after clipping the covered cast.
     pub(in crate::view::arena) fn draw_hero(&self, tile: &mut SceneCanvas<'_, '_>) {
         for (actor, &uid) in self.actors.iter().zip(self.ids) {
