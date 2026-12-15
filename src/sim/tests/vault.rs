@@ -59,6 +59,96 @@ fn vault_sites_are_optional_and_accessible_on_every_wing_and_seed() {
 }
 
 #[test]
+fn the_gate_never_discloses_a_prize_and_only_the_first_entry_chimes() {
+    let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let (_, (c, r), (a, b)) = s.tower.vault_entrance().unwrap();
+    let prizes = |s: &Sim| {
+        s.world_props
+            .pedestals
+            .iter()
+            .filter(|p| p.active && p.is_vault)
+            .map(|p| p.kind)
+            .collect::<Vec<_>>()
+    };
+    let chimes = |s: &mut Sim| {
+        s.drain_events()
+            .filter(|e| matches!(e, SimEvent::VaultEntered))
+            .count()
+    };
+    let visible = |s: &Sim| {
+        s.world_props
+            .pedestals
+            .iter()
+            .filter(|p| p.is_vault && s.pedestal_visible(p))
+            .count()
+    };
+    let rolled = prizes(&s);
+    assert_eq!(rolled.len(), 2);
+    approach(&mut s);
+    assert_eq!(visible(&s), 0);
+    assert!(s.open_vault_debt());
+    let from = (tile_center(a), tile_center(b));
+    let step = (tile_center(c) - from.0, tile_center(r) - from.1);
+    // The payment, both door tiles, and the camera see no reward.
+    for d in 0..=2 {
+        (s.player.x, s.player.y) = (from.0 + step.0 * d, from.1 + step.1 * d);
+        s.update_tower(FIXED_DT);
+        assert_eq!(visible(&s), 0);
+        assert_eq!(chimes(&mut s), 0);
+        assert!(!s.tower.rooms[1].discovered);
+        assert!(s.nearest_pedestal().is_none());
+    }
+    (s.player.x, s.player.y) = (from.0 + step.0 * 3, from.1 + step.1 * 3);
+    s.update_tower(FIXED_DT);
+    assert_eq!(chimes(&mut s), 1);
+    assert!(s.tower.survey.remaining > Fixed::ZERO);
+    let mut bytes = Vec::new();
+    assert!(s.save_checkpoint(&mut bytes));
+    let mut s = Sim::load_checkpoint(&bytes).unwrap();
+    s.update_tower(REVEAL_TIME);
+    assert_eq!(visible(&s), 2);
+    (s.player.x, s.player.y) = from;
+    s.update_tower(FIXED_DT);
+    assert_eq!(visible(&s), 0);
+    (s.player.x, s.player.y) = s.tower.rooms[1].center_world();
+    s.update_tower(FIXED_DT);
+    assert_eq!(visible(&s), 2);
+    assert_eq!(chimes(&mut s), 0);
+    assert_eq!(prizes(&s), rolled);
+}
+
+#[test]
+fn vault_pair_varies_without_consuming_extra_combat_or_shop_draws() {
+    use crate::data::{ItemPool, MiddlewareId};
+    let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    let mut seen = [false; 4];
+    for seed in 0..64 {
+        s.config.seed = seed;
+        let mut reference = s.fork_run();
+        let mw = reference.rng.below(MiddlewareId::COUNT as u32);
+        let item = reference.meta_pick_item_pool(ItemPool::RuleBreaker);
+        let pair = s.vault_pair();
+        assert_eq!(s.rng, reference.rng);
+        assert_eq!(s.meta_rng, reference.meta_rng);
+        let i = pair
+            .iter()
+            .position(|&p| p == OfferKind::Middleware(MiddlewareId::ALL[mw as usize], 2))
+            .unwrap();
+        match pair[1 - i] {
+            OfferKind::ActiveArtifact(id) => {
+                assert_ne!(s.active.artifact, Some(id));
+                seen[i + 2] = true;
+            }
+            other => {
+                assert_eq!(other, OfferKind::Item(item, 2));
+                seen[i] = true;
+            }
+        }
+    }
+    assert!(seen.into_iter().all(|b| b));
+}
+
+#[test]
 fn no_partial_credit_or_remote_access_and_only_one_choice_even_with_void() {
     for pick in 0..3 {
         let mut s = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);

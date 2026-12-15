@@ -381,7 +381,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     let mut ped_cands = [(0usize, Fixed::MAX); MAX_PEDESTALS];
     let mut ped_n = 0;
     for (idx, ped) in game.sim.world_props.pedestals.iter().enumerate() {
-        if !ped.active || !game.sim.tower.live_at(ped.x, ped.y) {
+        if !game.sim.pedestal_visible(ped) {
             continue;
         }
         let ex = fixed(ped.x);

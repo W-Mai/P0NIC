@@ -325,6 +325,8 @@ pub enum SimEvent {
         x: Fixed,
         y: Fixed,
     },
+    /// The first step inside a vault begins its light sweep.
+    VaultEntered,
     /// A locked Vault Laser Gate was blasted open, starting the 10s Security Lockdown!
     VaultBreached {
         x: Fixed,

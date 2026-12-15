@@ -830,27 +830,17 @@ impl Sim {
                 }
                 RoomKind::Vault => {
                     // Roll once per floor. Keep both offers private until the player enters.
-                    let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
-                    let tier = (floor + 1).clamp(2, 4);
-                    self.spawn_pedestal(
-                        OfferKind::Middleware(mw, tier),
-                        cx - Fixed::from_int(70),
-                        cy,
-                        0,
-                        room.id,
-                        true,
-                        false,
-                    );
-                    let rb = self.meta_pick_item_pool(ItemPool::RuleBreaker);
-                    self.spawn_pedestal(
-                        OfferKind::Item(rb, tier),
-                        cx + Fixed::from_int(70),
-                        cy,
-                        0,
-                        room.id,
-                        true,
-                        false,
-                    );
+                    for (dx, offer) in [-70, 70].into_iter().zip(self.vault_pair()) {
+                        self.spawn_pedestal(
+                            offer,
+                            cx + Fixed::from_int(dx),
+                            cy,
+                            0,
+                            room.id,
+                            true,
+                            false,
+                        );
+                    }
                     self.spawn_prop(
                         PropKind::VendingShredder,
                         cx,
@@ -1625,8 +1615,15 @@ impl Sim {
         }
 
         let decision = self.advance_room_task(dt);
-        // Enter only after the full threshold and the short light sweep.
-        if let Some(ri) = self.tower.visit(self.player.x, self.player.y, dt)
+        // The reveal belongs to the first step inside, never to payment
+        // or a camera pass. Discovery also survives a mid-sweep save.
+        let unseen_vault = self.tower.vault_unlocked && !self.tower.rooms[1].discovered;
+        let visit = self.tower.visit(self.player.x, self.player.y, dt);
+        if unseen_vault && self.tower.rooms[1].discovered {
+            self.emit(SimEvent::VaultEntered);
+        }
+        // Enter combat only after the full threshold and the short light sweep.
+        if let Some(ri) = visit
             && self.tower.active_combat_room.is_none()
             && !self.tower.rooms[ri].cleared
             && !self.tower.rooms[ri].entered

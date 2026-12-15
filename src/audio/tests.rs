@@ -220,7 +220,7 @@ fn level(cue: CueId) -> f64 {
     dba(&first_pass(cue))
 }
 
-const ONE_SHOTS: usize = 65;
+const ONE_SHOTS: usize = 66;
 
 fn effects() -> impl Iterator<Item = &'static AudioCue> {
     synth_bank().cues().iter().filter(|cue| {

@@ -623,7 +623,7 @@ fn world_props_ground_fx(
     // Rarity pixel floor pads, vertical backdrop light column, and focus bracket for 3D Pedestals.
     let nearest = sim.nearest_pedestal();
     for (pi, ped) in sim.world_props.pedestals.iter().enumerate() {
-        if !ped.active || !sim.tower.live_at(ped.x, ped.y) {
+        if !sim.pedestal_visible(ped) {
             continue;
         }
         let base = [fixed(ped.x), Fixed::from_int(2), fixed(ped.y)];

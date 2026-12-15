@@ -19,7 +19,8 @@ use super::{
     HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, LEVEL_UP, LOW_HP,
     MELEE_HIT, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT,
     RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL,
-    SHOP_SELL, STAGGER, STAMP, SWING, UI_CONFIRM, UI_MOVE, VICTORY, WAVE_START, WEAKPOINT,
+    SHOP_SELL, STAGGER, STAMP, SWING, UI_CONFIRM, UI_MOVE, VAULT_ENTER, VICTORY, WAVE_START,
+    WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -115,6 +116,19 @@ static STAMP_NOTES: [NoteEvent; 6] = [
     note(56, 20, 57, 91, Waveform::Triangle),
     note(76, 34, 46, 84, Waveform::Triangle),
     note(110, 40, 42, 49, Waveform::Sine),
+];
+
+// A two-part latch, a breath, then the glass note at the end of
+// the quarter-second reveal. The tail shares no loop with achievements.
+static VAULT_ENTER_NOTES: [NoteEvent; 8] = [
+    note(0, 10, 69, 48, Waveform::Noise),
+    note(10, 25, 52, 56, Waveform::Triangle),
+    note(68, 9, 94, 34, Waveform::Noise),
+    note(77, 43, 71, 43, Waveform::Triangle),
+    note(145, 49, 78, 34, Waveform::Sine),
+    note(194, 56, 81, 32, Waveform::Triangle),
+    note(250, 150, 88, 38, Waveform::Sine),
+    note(400, 96, 83, 12, Waveform::Sine),
 ];
 
 static STAGGER_NOTES: [NoteEvent; 7] = [
@@ -635,6 +649,7 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
     AudioCue::new(STAGGER, Score::new(MS, 278, false, &STAGGER_NOTES)),
     AudioCue::new(STAMP, Score::new(MS, 150, false, &STAMP_NOTES)),
     AudioCue::new(CLEAR, Score::new(MS, 442, false, &CLEAR_NOTES)),
+    AudioCue::new(VAULT_ENTER, Score::new(MS, 496, false, &VAULT_ENTER_NOTES)),
     AudioCue::new(MELEE_HIT, Score::new(MS, 120, false, &MELEE_HIT_NOTES)),
     AudioCue::new(RANGED_SHOT, Score::new(MS, 124, false, &RANGED_SHOT_NOTES)),
     AudioCue::new(ENEMY_DEATH, Score::new(MS, 260, false, &ENEMY_DEATH_NOTES)),
@@ -879,6 +894,7 @@ variant_bank! {
     stagger: STAGGER, STAGGER_NOTES;
     stamp: STAMP, STAMP_NOTES;
     clear: CLEAR, CLEAR_NOTES;
+    vault_enter: VAULT_ENTER, VAULT_ENTER_NOTES;
     melee_hit: MELEE_HIT, MELEE_HIT_NOTES;
     ranged_shot: RANGED_SHOT, RANGED_SHOT_NOTES;
     enemy_death: ENEMY_DEATH, ENEMY_DEATH_NOTES;

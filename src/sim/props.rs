@@ -864,12 +864,22 @@ impl Sim {
         count
     }
 
-    pub(super) fn can_take_pedestal(&self, ped: Pedestal) -> bool {
+    /// The models, their floor light and the prompt all use the same reveal.
+    /// An open gate alone never lets a player preview or absorb a reward.
+    pub(crate) fn pedestal_visible(&self, ped: &Pedestal) -> bool {
         ped.active
+            && self.tower.live_at(ped.x, ped.y)
             && (!ped.is_vault
                 || (self.tower.active
                     && self.tower.vault_unlocked
                     && self.tower.vault_lockdown_timer <= Fixed::ZERO
+                    && self.tower.current_room == ped.room_id))
+    }
+
+    pub(super) fn can_take_pedestal(&self, ped: Pedestal) -> bool {
+        ped.active
+            && (!ped.is_vault
+                || (self.pedestal_visible(&ped)
                     && self.tower.room_at(self.player.x, self.player.y)
                         == Some(usize::from(ped.room_id))))
     }

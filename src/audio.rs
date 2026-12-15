@@ -125,6 +125,7 @@ pub const WEAKPOINT: CueId = CueId::new(251);
 pub const STAGGER: CueId = CueId::new(252);
 pub const STAMP: CueId = CueId::new(253);
 pub const CLEAR: CueId = CueId::new(254);
+pub const VAULT_ENTER: CueId = CueId::new(255);
 
 /// What a camera beat asks the music to do.
 // `Warn` is for the warning beat `Cine` does not have yet.
@@ -328,6 +329,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::PropDestroyed { .. } => MELEE_HIT,
         SimEvent::PedestalClaimed { .. } => SHOP_BUY,
         SimEvent::FloorEntered { .. } => WAVE_START,
+        SimEvent::VaultEntered => VAULT_ENTER,
         SimEvent::SecretWallBreached { .. } | SimEvent::TaintedUnlocked { .. } => {
             ACHIEVEMENT_STOP_AT.set(now_ms + ACHIEVEMENT_STOP_MS);
             ACHIEVEMENT
@@ -369,7 +371,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=254) {
+    if !matches!(cue.get(), 1..=17 | 19 | 60..=99 | 244..=255) {
         return cue;
     }
     match sfx_step() {

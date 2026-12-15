@@ -1,6 +1,7 @@
 //! One sealed, optional branch, with a choice of price and a choice of loot.
+use super::OfferKind;
 use super::{Phase, RoomKind, Sim, TOWER_COLS, TOWER_ROWS, TowerState, rng::Rng};
-use crate::data::EnemyId;
+use crate::data::{ActiveArtifactId, EnemyId, ItemPool, MiddlewareId};
 use mirui::types::Fixed;
 
 type Tile = (usize, usize);
@@ -95,6 +96,39 @@ impl TowerState {
 }
 
 impl Sim {
+    /// Keep the two ordinary draws (and their streams) stable. A private
+    /// roll varies the pairing and which side it lands on, independently of
+    /// the room layout, combat draws and the method used to get in.
+    pub(super) fn vault_pair(&mut self) -> [OfferKind; 2] {
+        let t = &self.tower;
+        let tier = (t.floor + 1).clamp(2, 4);
+        let mut rng = Rng::new(
+            self.config.seed
+                ^ 0x4341_4348_4500_0000
+                ^ (u64::from(t.lap) << 32)
+                ^ u64::from(t.floor),
+        );
+        let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
+        let item = self.meta_pick_item_pool(ItemPool::RuleBreaker);
+        let mut pair = [OfferKind::Middleware(mw, tier), OfferKind::Item(item, tier)];
+        // An occasional alternate offer, never a second reward. One of
+        // the two stays usable even when the execution ring is full.
+        if rng.next_fixed() < Fixed::from_ratio(1, 4) {
+            let equipped = self.active.artifact;
+            let mut choices = ActiveArtifactId::ALL
+                .into_iter()
+                .filter(|&id| Some(id) != equipped);
+            let pick = rng.below(choices.clone().count() as u32);
+            if let Some(id) = choices.nth(pick as usize) {
+                pair[1] = OfferKind::ActiveArtifact(id);
+            }
+        }
+        if rng.below(2) != 0 {
+            pair.swap(0, 1);
+        }
+        pair
+    }
+
     pub fn vault_pay_cost(&self) -> i32 {
         85 + 25 * i32::from(self.tower.floor)
             + 45 * i32::from(self.tower.lap)
