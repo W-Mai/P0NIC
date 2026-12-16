@@ -407,10 +407,15 @@ impl Sim {
         }
     }
 
-    /// Use the actual marginal payout, including rounding in half-pay rooms.
+    /// Use the actual marginal payout, including rounding in partial-pay rooms.
+    /// Tower clears pay 1/3 per combat room (plus 100% at the floor elevator) so
+    /// multi-room floors don't print 4x wave economy.
     pub(super) fn with_interest(&mut self, base: i32, half: bool) -> i32 {
+        let tower_room = half && self.tower.active;
         let payout = |gross: i32| {
-            if half && gross > 0 {
+            if tower_room && gross > 0 {
+                (gross + 1) / 3
+            } else if half && gross > 0 {
                 (gross + 1) / 2
             } else {
                 gross.max(0)
@@ -429,15 +434,21 @@ impl Sim {
 
     /// Dual-mode Tower settlement for wave-triggered economy items (`Interest`,
     /// `HarvestBonus`, `Overtime`, `CyberRecon`, plus `Stat::Harvest`):
-    /// `half = true` pays 50% on clearing a combat room; `half = false` pays 100% on floor elevator!
+    /// `half = true` pays a partial room share on clearing a combat room;
+    /// `half = false` pays 100% on floor elevator / Classic wave end!
     pub(crate) fn settle_wave_economy(&mut self, half: bool) {
         let mut income = self.stat(crate::data::Stat::Harvest);
+        let tier_scale = if self.tower.active {
+            i32::from(self.tower.floor) * 2
+        } else {
+            self.wave as i32
+        };
         if self.has_effect(ItemEffect::HarvestBonus) {
-            income += 5 + self.wave as i32;
+            income += 5 + tier_scale;
         }
 
         if self.has_effect(ItemEffect::Overtime) {
-            income += 3 + self.wave as i32;
+            income += 3 + tier_scale;
         }
         let income = self.with_interest(income, half);
         if income > 0 {

@@ -807,8 +807,8 @@ impl Sim {
                         }
                     }
                     let tier = (floor.clamp(1, 3) + self.tower.lap).clamp(1, 4);
-                    let wp = w.def().price[(tier - 1) as usize];
-                    let ip = it.def().price[(tier - 1) as usize];
+                    let wp = self.inflate_price(w.def().price[(tier - 1) as usize]);
+                    let ip = self.inflate_price(it.def().price[(tier - 1) as usize]);
                     self.spawn_pedestal(
                         OfferKind::Weapon(w, tier),
                         cx - Fixed::from_int(140),
@@ -1068,7 +1068,7 @@ impl Sim {
                     let half_price = if self.tower.lap > 0 {
                         0
                     } else {
-                        (item.def().price[(tier - 1) as usize] / 2).max(12)
+                        (self.inflate_price(item.def().price[(tier - 1) as usize]) / 2).max(14)
                     };
                     self.spawn_pedestal(
                         OfferKind::Item(item, tier),
@@ -1194,7 +1194,8 @@ impl Sim {
             let tier = if k == 0 { 3 } else { 4 };
             let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
             let px = rx + Fixed::from_int(if k == 0 { -56 } else { 56 });
-            let price = if tier >= 4 { 115 } else { 80 };
+            let base_price = if tier >= 4 { 115 } else { 80 };
+            let price = self.inflate_price(base_price);
             self.spawn_pedestal(
                 OfferKind::Middleware(mw, tier),
                 px,
@@ -1693,7 +1694,7 @@ impl Sim {
                     self.tower.active_combat_room = None;
                     self.tower.set_room_doors_locked(ri, false);
                     self.gain_active_charge(1);
-                    self.gain_materials(18 + i32::from(self.tower.floor) * 6);
+                    self.gain_materials(6 + i32::from(self.tower.floor) * 2);
                     self.settle_wave_economy(true);
                     self.tainted_wave_or_room_hook();
                     if self.tower.rooms[ri].kind == RoomKind::BossHall {
@@ -1720,7 +1721,7 @@ impl Sim {
                                 false,
                                 false,
                             );
-                            self.gain_materials(30);
+                            self.gain_materials(15);
                             self.emit(SimEvent::Explosion {
                                 x: rcx,
                                 y: rcy,

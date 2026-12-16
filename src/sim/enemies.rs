@@ -137,7 +137,36 @@ impl Sim {
             Fixed::ONE
         };
         let lap_hp = if self.tower.active && self.tower.lap > 0 {
-            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(35, 100)
+            Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(48, 100)
+        } else {
+            Fixed::ONE
+        };
+        // Tower floor scaling keeps 1F fair for starter kits while preventing
+        // mid/late floors (3F–B2) from melting instantly to compounded builds.
+        let tower_mob_hp = if self.tower.active {
+            match self.tower.floor {
+                0 | 1 => Fixed::ONE,
+                2 => Fixed::from_ratio(124, 100),
+                3 => Fixed::from_ratio(155, 100),
+                4 => Fixed::from_ratio(190, 100),
+                5 => Fixed::from_ratio(225, 100),
+                6 => Fixed::from_ratio(245, 100),
+                _ => Fixed::from_ratio(260, 100),
+            }
+        } else {
+            Fixed::ONE
+        };
+        // Standard floor bosses already climb strongly in base `def.hp` (960 -> 7800),
+        // so apply a measured floor curve that pairs with `boss_gear_factor()` (up to 1.75x)
+        // without turning 4F Tyrant into a bullet sponge for low-item runs.
+        let tower_boss_hp = if self.tower.active {
+            match self.tower.floor {
+                0 | 1 => Fixed::ONE,
+                2 => Fixed::from_ratio(112, 100),
+                3 => Fixed::from_ratio(122, 100),
+                4 => Fixed::from_ratio(125, 100),
+                _ => Fixed::from_ratio(135, 100),
+            }
         } else {
             Fixed::ONE
         };
@@ -145,7 +174,7 @@ impl Sim {
             // A late Classic encounter draws a different loadout from the
             // same boss guarding the very first tower floor.
             let classic = if self.tower.active {
-                Fixed::ONE
+                tower_boss_hp
             } else {
                 match kind {
                     EnemyId::TheDeadline => Fixed::from_ratio(3, 2),
@@ -164,6 +193,7 @@ impl Sim {
         } else {
             def.hp
                 * wdef.hp_mult
+                * tower_mob_hp
                 * lap_hp
                 * gamble_hp
                 * (Fixed::ONE + danger * Fixed::from_ratio(1, 4))
@@ -240,8 +270,20 @@ impl Sim {
         } else {
             Fixed::ONE
         };
+        let tower_dmg = if self.tower.active {
+            match self.tower.floor {
+                0 | 1 => Fixed::ONE,
+                2 => Fixed::from_ratio(108, 100),
+                3 => Fixed::from_ratio(118, 100),
+                4 => Fixed::from_ratio(128, 100),
+                _ => Fixed::from_ratio(138, 100),
+            }
+        } else {
+            Fixed::ONE
+        };
         def.damage
             * wdef.dmg_mult
+            * tower_dmg
             * lap_dmg
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(1, 5))
             * if e.elite {
@@ -1689,7 +1731,20 @@ impl Sim {
 
     fn drop_loot(&mut self, kind: EnemyId, x: Fixed, y: Fixed, elite: bool) {
         let def = kind.def();
-        let total = def.drop as i32 * if elite { 2 } else { 1 };
+        let raw_total = def.drop as i32 * if elite { 2 } else { 1 };
+        // Tower floors pack 6+ multi-wave combat rooms (~4x Classic kills per floor),
+        // so scale per-mob drops down progressively by floor to prevent cash overflow by 3F.
+        let total = if self.tower.active {
+            let pct = match self.tower.floor {
+                0 | 1 => 80,
+                2 => 62,
+                3 => 50,
+                _ => 42,
+            };
+            ((raw_total * pct + 50) / 100).max(1)
+        } else {
+            raw_total
+        };
         let count = total.clamp(1, 8);
         let each = (total / count).max(1);
         for _ in 0..count {

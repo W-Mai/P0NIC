@@ -172,7 +172,7 @@ impl Sim {
             self.room_task.passes = self.room_task.passes.saturating_add(1);
             self.room_task.beat = Break;
             self.tower.set_room_doors_locked(ri, false);
-            self.gain_materials(i32::from(self.room_task.passes) * 6);
+            self.gain_materials(i32::from(self.room_task.passes) * 3);
             self.projectiles.retain(|p| p.from_player);
             self.hazards.clear();
             return true;
@@ -417,7 +417,7 @@ impl Sim {
             ) {
                 self.room_feedback(Salvage);
             } else {
-                self.gain_materials(20);
+                self.gain_materials(10);
                 self.room_task = RoomTask::default();
             }
         } else if matches!(self.room_task.beat, Circuit | Shorted | Trial | Powered) {

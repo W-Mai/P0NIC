@@ -396,3 +396,46 @@ fn repeated_status_hits_and_damage_over_time_share_the_phase_boundary() {
     assert_eq!(s.enemies[0].stagger_count, 0);
     assert!(s.enemies[0].posture > Fixed::ZERO);
 }
+
+#[test]
+fn tower_economy_inflation_and_late_floor_scaling_stay_tight() {
+    let mut s = Sim::new(cfg(WeaponId::ShortClub));
+    s.enter_tower_floor(1, 0);
+    assert_eq!(s.price_inflation_pct(), 100);
+    let p1 = s.inflate_price(40);
+    let r1 = s.reroll_cost();
+    let uid1 = s.spawn_enemy(EnemyId::Tank, s.player.x, s.player.y, false);
+    let hp1 = s.enemies.iter().find(|e| e.uid == uid1).unwrap().max_hp;
+    let dmg1 = s.enemy_damage(s.enemies.iter().find(|e| e.uid == uid1).unwrap());
+
+    s.enter_tower_floor(3, 0);
+    assert!(s.price_inflation_pct() >= 150);
+    assert!(s.inflate_price(40) > p1);
+    assert!(s.reroll_cost() > r1);
+    let uid3 = s.spawn_enemy(EnemyId::Tank, s.player.x, s.player.y, false);
+    let hp3 = s.enemies.iter().find(|e| e.uid == uid3).unwrap().max_hp;
+    let dmg3 = s.enemy_damage(s.enemies.iter().find(|e| e.uid == uid3).unwrap());
+    assert!(
+        hp3 > hp1 * Fixed::from_int(2),
+        "3F Tank HP ({hp3}) should be >2x 1F ({hp1})"
+    );
+    assert!(dmg3 > dmg1, "3F damage ({dmg3}) should exceed 1F ({dmg1})");
+
+    s.enter_tower_floor(5, 0);
+    let uid5 = s.spawn_enemy(EnemyId::Tank, s.player.x, s.player.y, false);
+    let hp5 = s.enemies.iter().find(|e| e.uid == uid5).unwrap().max_hp;
+    assert!(
+        hp5 > hp3 * Fixed::from_ratio(3, 2),
+        "5F Tank HP ({hp5}) should keep climbing past 3F ({hp3})"
+    );
+
+    // Boss gear factor responds to both passive item stacks and unlocked sets up to 1.75x.
+    let base_gear = s.boss_gear_factor();
+    for _ in 0..20 {
+        s.grant_item(ItemId::LifeStone, 2);
+    }
+    s.transformations |= TransformTag::VoidKernel.bit() | TransformTag::CrunchOverdrive.bit();
+    let stacked_gear = s.boss_gear_factor();
+    assert!(stacked_gear > base_gear);
+    assert!(stacked_gear <= Fixed::from_ratio(175, 100));
+}

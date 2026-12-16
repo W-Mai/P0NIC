@@ -106,14 +106,38 @@ impl Sim {
         }
     }
 
+    /// Progressive shop & pedestal price multiplier (in percent) so mid/late
+    /// Tower floors keep purchasing decisions meaningful instead of infinite cash.
+    pub(crate) fn price_inflation_pct(&self) -> i32 {
+        if self.tower.active {
+            let floor_pct = match self.tower.floor {
+                0 | 1 => 100,
+                2 => 125,
+                3 => 155,
+                4 => 185,
+                _ => 215,
+            };
+            floor_pct + i32::from(self.tower.lap) * 30
+        } else if self.wave <= 5 {
+            100
+        } else {
+            100 + (self.wave.saturating_sub(5).min(15) as i32) * 3
+        }
+    }
+
+    pub(crate) fn inflate_price(&self, base: i32) -> i32 {
+        ((base * self.price_inflation_pct() + 50) / 100).max(1)
+    }
+
     fn stock_price(&self, kind: OfferKind) -> i32 {
         let i = usize::from(offer_effective_tier(kind) - 1);
-        self.apply_shop_discount(match kind {
+        let base = match kind {
             OfferKind::Weapon(id, _) => id.def().price[i],
             OfferKind::Item(id, _) => id.def().price[i],
             OfferKind::Middleware(id, _) => id.def().price[i],
             OfferKind::ActiveArtifact(id) => id.def().price,
-        })
+        };
+        self.apply_shop_discount(self.inflate_price(base))
     }
 
     fn roll_offer(&mut self) -> (OfferKind, i32) {
@@ -522,7 +546,14 @@ impl Sim {
     /// The first box gets the shop discount. Subsequent draws add a fixed
     /// premium so selling or recycling the result cannot finance a loop.
     pub fn clearance_box_cost(&self) -> i32 {
-        self.apply_shop_discount(15) + 15 * i32::from(self.clearance_draws)
+        let (base, step) = if self.tower.active {
+            let f = i32::from(self.tower.floor.saturating_sub(1));
+            let lap = i32::from(self.tower.lap);
+            (15 + f * 10 + lap * 15, 15 + f * 8 + lap * 10)
+        } else {
+            (15, 15)
+        };
+        self.apply_shop_discount(base) + step * i32::from(self.clearance_draws)
     }
 
     /// Buy a Clearance Blind Box: grants a random T1/T2 `CatalogMicro`
@@ -598,8 +629,14 @@ impl Sim {
         if self.has_effect(crate::data::ItemEffect::FreeReroll) && !self.free_reroll_used {
             return 0;
         }
-        let base = 3 + self.wave as i32;
-        base + self.reroll_count as i32 * base
+        if self.tower.active {
+            let base = 6 + i32::from(self.tower.floor) * 5 + i32::from(self.tower.lap) * 10;
+            let extra = self.reroll_count.saturating_sub(2) as i32 * (base / 2);
+            base + self.reroll_count as i32 * base + extra
+        } else {
+            let base = 3 + self.wave as i32;
+            base + self.reroll_count as i32 * base
+        }
     }
 
     pub fn reroll(&mut self) -> bool {

@@ -349,8 +349,9 @@ impl Sim {
         }
     }
 
-    /// Gear-aware boss HP factor clamped strictly in `[0.90, 1.45]` so high-tier
-    /// loadouts still feel meaningfully stronger without deleting bosses in 2s.
+    /// Gear-aware boss HP factor clamped strictly in `[0.90, 1.75]` so high-tier
+    /// loadouts, large passive stacks, and 3-piece transformations still feel
+    /// meaningfully stronger without deleting late bosses in 2 seconds.
     pub(crate) fn boss_gear_factor(&self) -> Fixed {
         let mut total_tiers = 0i32;
         for w in &self.weapons {
@@ -359,8 +360,10 @@ impl Sim {
         for m in self.middlewares.iter().flatten() {
             total_tiers += i32::from(m.tier.max(1));
         }
-        // Baseline ~4 tiers = 1.00; 24 tiers (six T4s) = 1.45.
-        let pct = (90 + total_tiers * 23 / 10).clamp(90, 145);
+        let item_score = (self.items.len() as i32 / 2).min(18);
+        let xform_score = self.transformations.count_ones() as i32 * 4;
+        // Baseline ~4 tiers = 1.00; full late-game T4 ring + 24 items + 2 sets -> 1.75.
+        let pct = (90 + (total_tiers + item_score + xform_score) * 21 / 10).clamp(90, 175);
         Fixed::from_ratio(pct, 100)
     }
 
@@ -552,7 +555,7 @@ impl Sim {
         }
         let lap_mult =
             Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
-        let hp = Fixed::from_int(5200)
+        let hp = Fixed::from_int(7200)
             * lap_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
             * self.boss_gear_factor();
@@ -620,7 +623,7 @@ impl Sim {
         }
         let lap_mult =
             Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
-        let hp = Fixed::from_int(6000)
+        let hp = Fixed::from_int(8200)
             * lap_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
             * self.boss_gear_factor();
@@ -684,7 +687,7 @@ impl Sim {
         }
         let lap_mult =
             Fixed::ONE + Fixed::from_int(i32::from(self.tower.lap)) * Fixed::from_ratio(4, 5);
-        let hp = Fixed::from_int(5600)
+        let hp = Fixed::from_int(7600)
             * lap_mult
             * (Fixed::ONE + self.danger() * Fixed::from_ratio(22, 100))
             * self.boss_gear_factor();
@@ -2851,7 +2854,7 @@ impl Sim {
             });
         } else if role == BossRole::NasdaqBehemoth {
             self.tower.nasdaq_5f_defeated = true;
-            self.gain_materials(250);
+            self.gain_materials(120);
             for _ in 0..2 {
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                 self.grant_item(reward, 4);
@@ -2859,7 +2862,7 @@ impl Sim {
             self.boss_arena.defeated_mask |= 1u16 << 10;
         } else if role == BossRole::Undefined404 {
             self.tower.void_404_defeated = true;
-            self.gain_materials(404);
+            self.gain_materials(180);
             for _ in 0..2 {
                 let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
                 self.grant_item(reward, 4);
@@ -2867,7 +2870,7 @@ impl Sim {
             self.boss_arena.defeated_mask |= 1u16 << 11;
         } else if role == BossRole::LegacyMonolith {
             self.tower.prod_b2_defeated = true;
-            self.gain_materials(320);
+            self.gain_materials(150);
             let reward = self.meta_pick_item_pool(ItemPool::RuleBreaker);
             self.grant_item(reward, 4);
             let mw = MiddlewareId::ALL[self.rng.below(MiddlewareId::COUNT as u32) as usize];
