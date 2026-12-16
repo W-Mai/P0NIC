@@ -1703,7 +1703,7 @@ fn audit_countdown_and_receipt_track_the_real_encounter_on_both_layouts() {
         }
         assert!(visible(
             &app,
-            if width < 500 { "Audit" } else { "Seal rain" }
+            if width < 500 { "Audit" } else { "Seal Rain" }
         ));
         game.update(|g| {
             g.sim.boss_arena.locked_ring_slot = Some(0);
