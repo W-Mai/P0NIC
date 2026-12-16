@@ -390,7 +390,7 @@ pub const CINE_TAG_COLLECTOR: Phrase = Phrase::new(
 );
 pub const CINE_TAG_NASDAQ: Phrase = Phrase::new(
     "Valuation bubble critical. Bell tower breaches.",
-    "估值泡沫失控，纳斯达克巨兽降临。",
+    "估值泡沫失控，估值泡沫巨兽降临。",
 );
 pub const CINE_TAG_404: Phrase = Phrase::new(
     "Runtime collapsed. Undefined behavior manifests.",

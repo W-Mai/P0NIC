@@ -1354,6 +1354,51 @@ pub(super) fn paint_player_auras(
             clock_ms,
         );
     }
+    // TheBurnout arena overheat warning halo around player feet (`>= 60%` slow,
+    // pulsing crimson alarm `>= 85%` when outside an Iced Americano CoolZone).
+    if sim.boss_arena.heat_pct >= Fixed::from_int(60) && !sim.boss_arena.player_in_cool_zone {
+        let crit = sim.boss_arena.heat_pct >= Fixed::from_int(85);
+        let flash = if crit {
+            ((clock_ms / 90) & 1) == 0
+        } else {
+            ((clock_ms / 180) & 1) == 0
+        };
+        let cx = f64::from(px.to_f32());
+        let cz = f64::from(py.to_f32());
+        let r_w = if crit { 34.0 } else { 29.0 };
+        let inv_r_t = 1.0 / (r_w * TEX_PER_WORLD);
+        let spin = (clock_ms as f64) * if crit { 0.0055 } else { 0.0032 };
+        let (hi, lo) = if crit && flash {
+            ([255, 224, 142, 244], [255, 58, 38, 220])
+        } else if crit {
+            ([255, 112, 54, 238], [214, 34, 32, 196])
+        } else {
+            ([255, 186, 74, 214], [238, 92, 36, 168])
+        };
+        shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 5.0, 2.0, |wx, wz| {
+            let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+            let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+            let sx = f64::from(tx) + 0.5;
+            let sz = f64::from(tz) + 0.5;
+            let rn = (sx * sx + sz * sz).sqrt() * inv_r_t;
+            if !(0.76..=1.10).contains(&rn) {
+                return [0, 0, 0, 0];
+            }
+            let ang = sz.atan2(sx);
+            let seg = (((ang + spin) * 6.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.66;
+            if !seg {
+                return [0, 0, 0, 0];
+            }
+            if rn > 1.01 || rn < 0.82 {
+                [38, 12, 10, 222]
+            } else if rn > 0.91 {
+                hi
+            } else {
+                let bayer = bayer_at(tx, tz);
+                if bayer < 10 { lo } else { [0, 0, 0, 0] }
+            }
+        });
+    }
     if sim.tainted {
         let cx = f64::from(px.to_f32());
         let cz = f64::from(py.to_f32());

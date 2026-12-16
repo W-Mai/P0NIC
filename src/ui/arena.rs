@@ -981,7 +981,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface, text: ${
                         let width = boss_strip_width(&game);
-                        if game.hud().branch_hp.is_some() && width <154 { active_card_name(&game) }
+                        if game.hud().branch_hp.is_some() && width < 154 { active_tactical_phrase(&game) }
                         else if game.hud().boss_is_collector && width < 212 {
                             if game.hud().lock_pct > 0 && width < 154 { HIT_DRONE }
                             else { Phrase::new("Audit", "审计官") }
@@ -994,7 +994,7 @@ fn boss_strip(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
                     text: ${
-                        if !game.hud().boss_staggered { active_card_name(&game) }
+                        if !game.hud().boss_staggered { compact_card_or_cue(&game) }
                         else if boss_strip_width(&game) < 154 { Phrase::new("x1.6","x1.6") }
                         else { i18n::BSOD_STAGGER }
                     },
@@ -1081,7 +1081,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             style: CARD_NAME,
                             grow: 1,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ active_card_name(&game) },
+                            text: ${ active_spell_name(&game) },
                             capacity: 32
                         )
                         Row (visible: @width { width >= Fixed::from_int(360) }, gap: 4, shrink: 0, align: AlignItems::Center) {
@@ -1103,6 +1103,8 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         }
                     }
                     // Gold builds toward a break. Cyan drains until the boss recovers.
+                    // Right side carries the live counterplay / multi-charge / objective chip
+                    // without overwriting the active spell card name above!
                     Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                         Text (
                             style: CAPTION,
@@ -1130,6 +1132,40 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             track_color: theme::TRACK,
                             fill_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
                             value: ${ ratio(game.hud().boss_posture_pct, 100) }
+                        )
+                        Text (
+                            visible: ${ has_boss_tactical_cue(&game) },
+                            style: CAPTION,
+                            shrink: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${ boss_tactical_color(&game) },
+                            text: ${ boss_tactical_text(&game) },
+                            capacity: 40
+                        )
+                    }
+                    // TheBurnout arena Heat Gauge (`0..=100%`): warns at >=60% slow, pulses red >=85%,
+                    // flips icy cyan while cooling inside an Iced Americano CoolZone!
+                    Row (
+                        visible: ${ is_burnout_hud(&game) },
+                        width: Dimension::FULL,
+                        gap: theme::GAP_XS,
+                        align: AlignItems::Center
+                    ) {
+                        Text (
+                            style: CAPTION,
+                            shrink: 0,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${ burnout_heat_color(&game) },
+                            text: ${ burnout_heat_text(&game) },
+                            capacity: 24
+                        )
+                        ProgressBar (
+                            grow: 1,
+                            style: METER_BAR,
+                            height: Dimension::px(theme::METER_H_THIN),
+                            track_color: theme::TRACK,
+                            fill_color: ${ burnout_heat_color(&game) },
+                            value: ${ ratio(i32::from(game.hud().boss_heat_pct), 100) }
                         )
                     }
                 }
@@ -1361,15 +1397,13 @@ fn threshold_pct(card: &SpellCard) -> u8 {
         .clamp(0, 100) as u8
 }
 
-/// The boss on the field, if any.
-fn boss_kind(game: &crate::model::GameHandle) -> Option<EnemyId> {
-    game.hud().boss_name
-}
-
 /// How many segments the bar has: one per spell card, or one for a boss that
 /// has none.
 fn boss_segments(game: &crate::model::GameHandle) -> usize {
-    boss_kind(game).map_or(1, |kind| boss_cards(kind).1.max(1))
+    let hud = game.hud();
+    hud.boss_name.map_or(1, |kind| {
+        crate::sim::encounter_card_count(hud.boss_role, kind)
+    })
 }
 
 struct PhaseBadge(usize, usize, i32);
@@ -1378,7 +1412,7 @@ impl core::fmt::Display for PhaseBadge {
         if self.2 > 0 {
             write!(f, "{}s", self.2)
         } else {
-            write!(f, "{}/{}", self.0, self.1)
+            write!(f, "P{}/{}", self.0, self.1)
         }
     }
 }
@@ -1398,17 +1432,17 @@ fn meter_segments(game: &crate::model::GameHandle) -> usize {
 }
 
 /// The health band segment `slot` covers, as percentages: `(top, bottom)`.
-fn segment_band(kind: Option<EnemyId>, slot: usize) -> (u8, u8) {
+fn segment_band(role: crate::sim::BossRole, kind: Option<EnemyId>, slot: usize) -> (u8, u8) {
     let Some(kind) = kind else {
         return (100, 0);
     };
-    let (cards, count) = boss_cards(kind);
-    if count == 0 {
+    let count = crate::sim::encounter_card_count(role, kind);
+    if count <= 1 {
         return (100, 0);
     }
-    let top = cards[slot].map_or(100, threshold_pct);
+    let top = crate::sim::encounter_card(role, kind, slot as u8).map_or(100, threshold_pct);
     let bottom = if slot + 1 < count {
-        cards[slot + 1].map_or(0, threshold_pct)
+        crate::sim::encounter_card(role, kind, (slot + 1) as u8).map_or(0, threshold_pct)
     } else {
         0
     };
@@ -1422,27 +1456,29 @@ fn segment_fill(game: &crate::model::GameHandle, slot: usize) -> f32 {
     if let Some(hp) = game.hud().branch_hp {
         return ratio(hp.get(slot).copied().unwrap_or_default(), 100);
     }
+    let hud = game.hud();
     let count = boss_segments(game);
     let card_slot = count.saturating_sub(1).saturating_sub(slot);
-    let (top, bottom) = segment_band(boss_kind(game), card_slot);
+    let (top, bottom) = segment_band(hud.boss_role, hud.boss_name, card_slot);
     let span = f32::from(top.saturating_sub(bottom)).max(1.0);
-    (game.hud().boss_hp_pct as f32 - f32::from(bottom)).clamp(0.0, span) / span
+    (hud.boss_hp_pct as f32 - f32::from(bottom)).clamp(0.0, span) / span
 }
 
 /// The phase the fight is in: reads the authoritative sim `boss_phase` when
 /// available so HUD and sim never disagree on percentage rounding boundaries.
 fn active_segment(game: &crate::model::GameHandle) -> usize {
-    let Some(kind) = boss_kind(game) else {
+    let hud = game.hud();
+    let Some(kind) = hud.boss_name else {
         return 0;
     };
-    let (cards, count) = boss_cards(kind);
-    let hud = game.hud();
+    let count = crate::sim::encounter_card_count(hud.boss_role, kind);
     if hud.boss_phase > 0 && count > 0 {
         return usize::from(hud.boss_phase - 1).min(count - 1);
     }
+    let (cards, std_count) = boss_cards(kind);
     let hp = hud.boss_hp_pct;
     let mut active = 0;
-    for (slot, card) in cards.iter().enumerate().take(count) {
+    for (slot, card) in cards.iter().enumerate().take(std_count) {
         if card.is_some_and(|card| hp <= i32::from(threshold_pct(card))) {
             active = slot;
         }
@@ -1452,9 +1488,18 @@ fn active_segment(game: &crate::model::GameHandle) -> usize {
 
 const HIT_DRONE: Phrase = Phrase::new("Hit drone", "击破无人机");
 
-/// The name of the spell card the fight is in, or nothing for a boss without
-/// cards.
-fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
+/// Always returns the boss's actual current Spell Card name (never erased by
+/// tactical counter hints).
+fn active_spell_name(game: &crate::model::GameHandle) -> Phrase {
+    let hud = game.hud();
+    let Some(kind) = hud.boss_name else {
+        return Phrase::new("", "");
+    };
+    crate::sim::encounter_card(hud.boss_role, kind, hud.boss_phase.saturating_sub(1))
+        .map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
+}
+
+fn active_tactical_phrase(game: &crate::model::GameHandle) -> Phrase {
     let hud = game.hud();
     if let Some(hp) = hud.branch_hp {
         return if hp[0] == 0 {
@@ -1465,12 +1510,8 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
             Phrase::new("Sync 5s", "五秒同步")
         };
     }
-    if hud.boss_is_collector {
-        return if hud.lock_pct > 0 {
-            HIT_DRONE
-        } else {
-            i18n::phrase(crate::data::audit_card(hud.boss_phase.saturating_sub(1)).name)
-        };
+    if hud.lock_pct > 0 {
+        return HIT_DRONE;
     }
     if let Some(hint) = hud.counter {
         use crate::sim::CounterHint::*;
@@ -1489,11 +1530,176 @@ fn active_card_name(game: &crate::model::GameHandle) -> Phrase {
             PayRaise => Phrase::new("Grab raise", "吃加薪包"),
         };
     }
-    let Some(kind) = boss_kind(game) else {
-        return Phrase::new("", "");
-    };
-    crate::sim::encounter_card(hud.boss_role, kind, hud.boss_phase.saturating_sub(1))
-        .map_or(Phrase::new("", ""), |card| i18n::phrase(card.name))
+    Phrase::new("", "")
+}
+
+/// Phone boss strip shares a single caption slot: prioritize urgent tactical
+/// cues (twin sync, drone lock, active counter) and fall back to the spell card.
+fn compact_card_or_cue(game: &crate::model::GameHandle) -> Phrase {
+    let cue = active_tactical_phrase(game);
+    if !cue.en.is_empty() {
+        cue
+    } else {
+        active_spell_name(game)
+    }
+}
+
+fn has_boss_tactical_cue(game: &crate::model::GameHandle) -> bool {
+    let hud = game.hud();
+    hud.boss_charge_total > 1
+        || hud.branch_hp.is_some()
+        || hud.lock_pct > 0
+        || hud.counter.is_some()
+        || hud.boss_sticky_count > 0
+        || hud.boss_armor_shred > 0
+}
+
+fn boss_tactical_color(game: &crate::model::GameHandle) -> ColorToken {
+    let hud = game.hud();
+    if hud.boss_charge_total > 1 || hud.lock_pct > 0 {
+        return ColorToken::Error;
+    }
+    if hud.branch_hp.is_some() {
+        return theme::METER_SHIELD;
+    }
+    if let Some(hint) = hud.counter {
+        use crate::sim::CounterHint::*;
+        return match hint {
+            Dodge | Drone | Alarm => ColorToken::Error,
+            Shelter | Shard => ColorToken::Success,
+            Cover | Steam => theme::METER_SHIELD,
+            _ => theme::COIN,
+        };
+    }
+    if hud.boss_armor_shred > 0 {
+        return ColorToken::Success;
+    }
+    theme::COIN
+}
+
+fn boss_tactical_text(game: &crate::model::GameHandle) -> String {
+    let hud = game.hud();
+    let zh = game.lang() == Lang::Zh;
+    // Live multi-charge combo readout (e.g. Butcher P2 "连冲 2/3" / "RUSH 2/3")!
+    if hud.boss_charge_total > 1 {
+        return if zh {
+            format!("连冲 {}/{}", hud.boss_charge_step, hud.boss_charge_total)
+        } else {
+            format!("RUSH {}/{}", hud.boss_charge_step, hud.boss_charge_total)
+        };
+    }
+    if let Some(hp) = hud.branch_hp {
+        let p = if hp[0] == 0 {
+            Phrase::new("Hit blue", "打蓝色")
+        } else if hp[1] == 0 {
+            Phrase::new("Hit red", "打红色")
+        } else {
+            Phrase::new("Sync 5s", "五秒同步")
+        };
+        return if zh { p.zh } else { p.en }.to_string();
+    }
+    if hud.lock_pct > 0 {
+        return if zh { HIT_DRONE.zh } else { HIT_DRONE.en }.to_string();
+    }
+    if let Some(hint) = hud.counter {
+        use crate::sim::CounterHint::*;
+        return match hint {
+            Pillar if hud.boss_obj_max > 0 => {
+                if zh {
+                    format!("诱撞黄柱 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                } else {
+                    format!("Pillars {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                }
+            }
+            Alarm if hud.boss_obj_max > 0 => {
+                if zh {
+                    format!("打闹钟 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                } else {
+                    format!("Clocks {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                }
+            }
+            Repair if hud.boss_obj_max > 0 => {
+                if zh {
+                    format!("机柜 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                } else {
+                    format!("Racks {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                }
+            }
+            Shard if hud.boss_obj_max > 0 => {
+                if zh {
+                    format!("打碎晶柱 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                } else {
+                    format!("Shards {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                }
+            }
+            Egg if hud.boss_obj_cur > 0 => {
+                if zh {
+                    format!("引爆虫卵 x{}", hud.boss_obj_cur)
+                } else {
+                    format!("Eggs x{}", hud.boss_obj_cur)
+                }
+            }
+            _ => {
+                let p = active_tactical_phrase(game);
+                if zh { p.zh } else { p.en }.to_string()
+            }
+        };
+    }
+    if hud.boss_sticky_count > 0 {
+        return if zh {
+            format!("便签护甲 x{}", hud.boss_sticky_count)
+        } else {
+            format!("Notes x{}", hud.boss_sticky_count)
+        };
+    }
+    if hud.boss_armor_shred > 0 {
+        return if zh {
+            format!("破甲 -{}", hud.boss_armor_shred)
+        } else {
+            format!("Shred -{}", hud.boss_armor_shred)
+        };
+    }
+    String::new()
+}
+
+fn is_burnout_hud(game: &crate::model::GameHandle) -> bool {
+    let hud = game.hud();
+    hud.boss_role == crate::sim::BossRole::Standard && hud.boss_name == Some(EnemyId::TheBurnout)
+}
+
+fn burnout_heat_color(game: &crate::model::GameHandle) -> ColorToken {
+    let hud = game.hud();
+    if hud.boss_in_cool_zone {
+        theme::METER_SHIELD
+    } else if hud.boss_heat_pct >= 85 {
+        ColorToken::Error
+    } else if hud.boss_heat_pct >= 60 {
+        theme::COIN
+    } else {
+        ColorToken::Primary
+    }
+}
+
+fn burnout_heat_text(game: &crate::model::GameHandle) -> String {
+    let hud = game.hud();
+    let zh = game.lang() == Lang::Zh;
+    if hud.boss_in_cool_zone {
+        if zh {
+            format!("冷却 {}%", hud.boss_heat_pct)
+        } else {
+            format!("COOL {}%", hud.boss_heat_pct)
+        }
+    } else if hud.boss_heat_pct >= 60 {
+        if zh {
+            format!("过热 {}%", hud.boss_heat_pct)
+        } else {
+            format!("HOT {}%", hud.boss_heat_pct)
+        }
+    } else if zh {
+        format!("红温 {}%", hud.boss_heat_pct)
+    } else {
+        format!("HEAT {}%", hud.boss_heat_pct)
+    }
 }
 
 /// Bottom strip: the 6-slot Execution Ring (weapons + middlewares) on the left,

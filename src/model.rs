@@ -431,6 +431,20 @@ pub struct HudView {
     /// True when the live boss is the 100% Tech Debt Overflow Debt Collector.
     pub boss_is_collector: bool,
     pub boss_role: crate::sim::BossRole,
+    /// Burnout arena heat gauge (`0..=100`, strictly populated during `TheBurnout`).
+    pub boss_heat_pct: u8,
+    /// True while hero stands inside a Burnout cooling zone (`CoolZone`).
+    pub boss_in_cool_zone: bool,
+    /// Live chained boss rush step (`1..=3`) and total (`3` for Butcher P2+).
+    pub boss_charge_step: u8,
+    pub boss_charge_total: u8,
+    /// Live boss arena objective progress `(current, total)` (pillars, alarms, racks, shards, eggs).
+    pub boss_obj_cur: u8,
+    pub boss_obj_max: u8,
+    /// Active ScopeCreep `StickyNote` armor-buff stack count.
+    pub boss_sticky_count: u8,
+    /// Active Brood flat armor-shred stacks from popped `BugEgg`s.
+    pub boss_armor_shred: u8,
     pub enemy_count: u32,
     pub kills: u32,
     /// True when the active run is today's fixed-seed Daily Tower Challenge.
@@ -503,6 +517,14 @@ impl Default for HudView {
             boss_staggered: false,
             boss_is_collector: false,
             boss_role: crate::sim::BossRole::Standard,
+            boss_heat_pct: 0,
+            boss_in_cool_zone: false,
+            boss_charge_step: 0,
+            boss_charge_total: 0,
+            boss_obj_cur: 0,
+            boss_obj_max: 0,
+            boss_sticky_count: 0,
+            boss_armor_shred: 0,
             enemy_count: 0,
             kills: 0,
             daily_run: false,
@@ -765,6 +787,9 @@ pub struct Game {
     /// The camera's story beat, if one is playing.
     #[observe]
     pub cine: Cine,
+    /// Encounter role captured when `cine` began, keeping special/co-boss callouts accurate.
+    #[observe]
+    pub cine_role: Option<crate::sim::BossRole>,
     #[observe]
     pub audit_reward: Option<AuditReward>,
     /// How long the beat has run, and how long it lasts, in milliseconds.
@@ -1101,6 +1126,7 @@ impl Game {
             tainted_unlock_char: None,
             danger,
             cine: Cine::None,
+            cine_role: None,
             audit_reward: None,
             cine_ms: 0,
             cine_len_ms: 0,
@@ -1296,6 +1322,7 @@ impl Game {
             {
                 self.boss_warned_wave = self.sim.wave;
                 self.cine_target = Some([hx, hy]);
+                self.cine_role = Some(crate::sim::BossRole::Standard);
                 self.start_cine(Cine::BossWarn { boss }, 2_200);
             }
             self.sim.cinematic = self.blocks_sim_cine();
@@ -1303,10 +1330,11 @@ impl Game {
 
             let fighting = self.sim.phase == Phase::Arena;
             let locked_room = self.sim.tower.active_combat_room;
+            let prev_boss_role = self.hud.boss_role;
             let mut hp_damaged = false;
             let mut trig_intro: Option<EnemyId> = None;
             let mut trig_phase: Option<(EnemyId, u8)> = None;
-            let mut trig_death: Option<(EnemyId, Fixed, Fixed)> = None;
+            let mut trig_death: Option<(EnemyId, crate::sim::BossRole, Fixed, Fixed)> = None;
             let mut audit = None;
             let mut player_hit = false;
             let mut shield_broke = false;
@@ -1474,7 +1502,9 @@ impl Game {
                                 // spawn owns the main HP bar until it dies.
                                 trig_intro.get_or_insert(kind);
                             }
-                            SimEvent::BossPhase { kind, phase } => trig_phase = Some((kind, phase)),
+                            SimEvent::BossPhase { kind, phase } => {
+                                trig_phase = Some((kind, phase));
+                            }
                             SimEvent::CollectorDefeated {
                                 x,
                                 y,
@@ -1495,7 +1525,16 @@ impl Game {
                                 x,
                                 y,
                                 ..
-                            } => trig_death = Some((kind, x, y)),
+                            } => {
+                                let role = if prev_boss_role != crate::sim::BossRole::Standard
+                                    && prev_boss_role != crate::sim::BossRole::DebtCollector
+                                {
+                                    prev_boss_role
+                                } else {
+                                    crate::sim::BossRole::Standard
+                                };
+                                trig_death = Some((kind, role, x, y));
+                            }
                             SimEvent::CleanArchitectureReward {
                                 reward_item,
                                 debt_refactored,
@@ -1565,6 +1604,7 @@ impl Game {
                 // The collector uses the Tyrant hull. Keep the encounter role
                 // from the event, since the live HP bar may now name a twin.
                 self.audit_reward = Some(payout);
+                self.cine_role = Some(crate::sim::BossRole::DebtCollector);
                 self.cine_target = Some([x, y]);
                 self.start_cine(
                     Cine::BossDeath {
@@ -1572,11 +1612,31 @@ impl Game {
                     },
                     2_600,
                 );
-            } else if let Some((kind, x, y)) = trig_death {
+            } else if let Some((kind, role, x, y)) = trig_death {
                 self.audit_reward = None;
+                self.cine_role = Some(role);
                 self.cine_target = Some([x, y]);
                 self.start_cine(Cine::BossDeath { boss: kind }, 2_600);
             } else if let Some(kind) = trig_intro {
+                let role = self
+                    .sim
+                    .boss_uid
+                    .and_then(|uid| {
+                        self.sim
+                            .enemies
+                            .iter()
+                            .find(|e| e.uid == uid && e.kind == kind)
+                    })
+                    .or_else(|| {
+                        self.sim
+                            .enemies
+                            .iter()
+                            .rev()
+                            .find(|e| e.alive && e.kind == kind)
+                    })
+                    .map(|e| e.boss_role)
+                    .unwrap_or(crate::sim::BossRole::Standard);
+                self.cine_role = Some(role);
                 self.cine_target = None;
                 let major = self.sim.tower.active || matches!(self.sim.wave, 5 | 10 | 15 | 20);
                 self.start_cine(
@@ -1586,7 +1646,25 @@ impl Game {
             } else if let Some((kind, phase)) = trig_phase {
                 // `SimEvent::BossPhase` uses 0-based phase (1 = Phase 2, 2 = Phase 3);
                 // `Cine::PhaseBeat` uses 1-based phase (2 or 3) to match audio cues.
+                let role = self
+                    .sim
+                    .boss_uid
+                    .and_then(|uid| {
+                        self.sim
+                            .enemies
+                            .iter()
+                            .find(|e| e.uid == uid && e.kind == kind)
+                    })
+                    .or_else(|| {
+                        self.sim
+                            .enemies
+                            .iter()
+                            .find(|e| e.alive && e.kind == kind && e.phase == phase)
+                    })
+                    .map(|e| e.boss_role)
+                    .unwrap_or(crate::sim::BossRole::Standard);
                 let beat_phase = phase.saturating_add(1);
+                self.cine_role = Some(role);
                 self.start_cine(
                     Cine::PhaseBeat {
                         boss: kind,
@@ -4089,6 +4167,7 @@ impl Game {
         );
         let was_transform = matches!(self.cine, Cine::Transform { .. });
         self.cine = Cine::None;
+        self.cine_role = None;
         self.audit_reward = None;
         self.cine_ms = 0;
         self.cine_len_ms = 0;
@@ -5123,6 +5202,104 @@ impl Game {
             boss_role: boss
                 .map(|b| b.boss_role)
                 .unwrap_or(crate::sim::BossRole::Standard),
+            boss_heat_pct: if boss.is_some_and(|b| {
+                b.boss_role == crate::sim::BossRole::Standard && b.kind == EnemyId::TheBurnout
+            }) {
+                self.sim.boss_arena.heat_pct.round().to_int().clamp(0, 100) as u8
+            } else {
+                0
+            },
+            boss_in_cool_zone: self.sim.boss_arena.player_in_cool_zone,
+            boss_charge_step: boss.and_then(|b| b.charge_step()).map_or(0, |(s, _)| s),
+            boss_charge_total: boss.and_then(|b| b.charge_step()).map_or(0, |(_, t)| t),
+            boss_obj_cur: {
+                use crate::sim::{BossNodeKind, BossRole};
+                match boss.map(|b| (b.boss_role, b.kind)) {
+                    Some((BossRole::Standard, EnemyId::Butcher)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::SupportPillar)
+                            .count() as u8
+                    }
+                    Some((BossRole::Standard, EnemyId::TheDeadline)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::AlarmNode)
+                            .count() as u8
+                    }
+                    Some((BossRole::Standard, EnemyId::ProdOutage)) => self
+                        .sim
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .filter(|n| {
+                            n.active && n.kind == BossNodeKind::ServerRack && n.aux >= Fixed::ONE
+                        })
+                        .count()
+                        as u8,
+                    Some((BossRole::LegacyMonolith, _)) => self
+                        .sim
+                        .boss_arena
+                        .nodes
+                        .iter()
+                        .filter(|n| n.active && n.kind == BossNodeKind::DbShard)
+                        .count() as u8,
+                    Some((BossRole::Standard, EnemyId::Brood)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::BugEgg)
+                            .count() as u8
+                    }
+                    _ => 0,
+                }
+            },
+            boss_obj_max: {
+                use crate::sim::{BossNodeKind, BossRole};
+                match boss.map(|b| (b.boss_role, b.kind)) {
+                    Some((BossRole::Standard, EnemyId::Butcher)) => 4,
+                    Some((BossRole::Standard, EnemyId::TheDeadline))
+                    | Some((BossRole::LegacyMonolith, _)) => 3,
+                    Some((BossRole::Standard, EnemyId::ProdOutage)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::ServerRack)
+                            .count() as u8
+                    }
+                    _ => 0,
+                }
+            },
+            boss_sticky_count: if boss.is_some_and(|b| {
+                b.boss_role == crate::sim::BossRole::Standard && b.kind == EnemyId::ScopeCreep
+            }) {
+                self.sim
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == crate::sim::BossNodeKind::StickyNote)
+                    .count() as u8
+            } else {
+                0
+            },
+            boss_armor_shred: if boss.is_some_and(|b| {
+                b.boss_role == crate::sim::BossRole::Standard && b.kind == EnemyId::Brood
+            }) {
+                self.sim
+                    .boss_arena
+                    .armor_shred
+                    .round()
+                    .to_int()
+                    .clamp(0, 99) as u8
+            } else {
+                0
+            },
             enemy_count: self.sim.enemies.len() as u32,
             kills: self.battle_kills(),
             daily_run: self.sim.daily_run,

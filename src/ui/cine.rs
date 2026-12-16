@@ -119,6 +119,10 @@ fn boss_of(cine: Cine) -> Option<EnemyId> {
     }
 }
 
+fn role_of(game: &crate::model::GameHandle) -> BossRole {
+    game.cine_role().unwrap_or_else(|| game.hud().boss_role)
+}
+
 fn locale_of(lang: Lang) -> Locale {
     if lang == Lang::Zh {
         Locale::ZhCn
@@ -445,7 +449,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurface,
-                        text: ${ typed_of(game.cine(), game.hud().boss_role, game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        text: ${ typed_of(game.cine(), role_of(&game), game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
                     )
                 }
@@ -476,7 +480,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Error,
-                        text: ${ warn_text(game.cine(), game.hud().boss_role, game.lang()) },
+                        text: ${ warn_text(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
                     )
                 }
@@ -509,7 +513,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         text_color: ColorToken::Primary,
                         text: ${
                             match game.cine() {
-                                Cine::BossIntro { boss, major } => act_badge_for_boss(boss, game.hud().boss_role, major),
+                                Cine::BossIntro { boss, major } => act_badge_for_boss(boss, role_of(&game), major),
                                 _ => i18n::ACT_MID_BADGE,
                             }
                         }
@@ -518,7 +522,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY))) },
                         text_color: ColorToken::OnSurface,
-                        text: ${ name_of(game.cine(), game.hud().boss_role, game.lang()) },
+                        text: ${ name_of(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
                     )
                     Text (
@@ -526,7 +530,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurfaceVariant,
-                        text: ${ typed_of(game.cine(), game.hud().boss_role, game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        text: ${ typed_of(game.cine(), role_of(&game), game.cine_ms(), game.cine_len_ms(), game.lang()) },
                         capacity: 160
                     )
                     Text (
@@ -564,7 +568,7 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
                         text_color: ColorToken::Primary,
-                        text: ${ card_name_of(game.cine(), game.hud().boss_role, game.lang()) },
+                        text: ${ card_name_of(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
                     )
                 }

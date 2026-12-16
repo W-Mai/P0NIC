@@ -187,10 +187,13 @@ fn loss(g: &GameHandle) -> bool {
 fn reason(t: Threat) -> Phrase {
     use Phrase as P;
     match t {
-        Threat::Body(e) if e.boss_role == crate::sim::BossRole::DebtCollector => {
-            P::new("Debt Collector", "追债官")
-        }
-        Threat::Body(e) => i18n::phrase(e.kind.def().name),
+        Threat::Body(e) => match e.boss_role {
+            crate::sim::BossRole::DebtCollector => i18n::DEBT_COLLECTOR,
+            crate::sim::BossRole::NasdaqBehemoth => i18n::NASDAQ_BEHEMOTH,
+            crate::sim::BossRole::LegacyMonolith => i18n::LEGACY_MONOLITH,
+            crate::sim::BossRole::Undefined404 => i18n::UNDEFINED_404,
+            _ => i18n::phrase(e.kind.def().name),
+        },
         Threat::Shot(p) => match p.style {
             ProjStyle::InterestChain => P::new("Interest chain", "利息锁链"),
             ProjStyle::Laser | ProjStyle::CurveLaser => P::new("Beam shot", "激光弹"),
@@ -233,10 +236,25 @@ fn advice(g: &GameHandle) -> Phrase {
         return NOTHING;
     };
     match hit.threat {
-        Threat::Body(e) if e.kind == crate::data::EnemyId::Butcher => P::new(
-            "Step aside and lead the charge into a striped pillar.",
-            "横移让开冲锋路线，把屠夫引向带警示条的柱子。",
-        ),
+        Threat::Body(e)
+            if e.kind == crate::data::EnemyId::Butcher
+                && e.boss_role == crate::sim::BossRole::Standard
+                && e.phase >= 1 =>
+        {
+            P::new(
+                "Step aside and lead the charge into a striped pillar.",
+                "横移让开冲锋路线，把屠夫引向带警示条的柱子。",
+            )
+        }
+        Threat::Body(e)
+            if e.kind == crate::data::EnemyId::Butcher
+                && e.boss_role == crate::sim::BossRole::Standard =>
+        {
+            P::new(
+                "Sidestep the crimson charge lane before Butcher launches.",
+                "在屠夫起冲前横移让开红道冲锋路线。",
+            )
+        }
         Threat::Body(_) => P::new(
             "Cross the approach at an angle. A short sideways dash opens a gap.",
             "斜着横移拉开身位，快接触时向侧面闪避。",
