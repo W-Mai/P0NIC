@@ -1567,6 +1567,23 @@ impl Sim {
                 {
                     self.spawn_black_hole(x, y, Fixed::from_int(18));
                 }
+                if self.has_transformation(crate::data::TransformTag::VoidKernel) {
+                    self.void_kill_counter = self.void_kill_counter.saturating_add(1);
+                    if self.void_kill_counter >= 6 {
+                        self.void_kill_counter = 0;
+                        self.spawn_black_hole(x, y, Fixed::from_int(22));
+                        self.emit(SimEvent::TransformPulse {
+                            tag: crate::data::TransformTag::VoidKernel,
+                            x,
+                            y,
+                        });
+                    }
+                }
+                if (elite || def.boss)
+                    && self.has_transformation(crate::data::TransformTag::CrunchOverdrive)
+                {
+                    self.overdrive_timer = Fixed::from_ratio(5, 2);
+                }
                 if elite || def.boss || kspec.event_loop_kill_back {
                     self.emit_ring_signal(kslot, super::synergy::SignalKind::Kill);
                 }

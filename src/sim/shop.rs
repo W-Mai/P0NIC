@@ -57,13 +57,14 @@ pub fn offer_effective_tier(kind: OfferKind) -> u8 {
     }
 }
 
-/// Three-piece Transformation lineage contributed by any shop offer or 3D pedestal.
-pub fn offer_transform_tag(kind: OfferKind) -> TransformTag {
+/// Three-piece Transformation lineage contributed by any curated shop offer or
+/// 3D pedestal (`None` for neutral stat items and plain catalog weapons).
+pub fn offer_transform_tag(kind: OfferKind) -> Option<TransformTag> {
     match kind {
         OfferKind::Weapon(id, _) => weapon_transform_tag(id),
         OfferKind::Item(id, _) => item_transform_tag(id),
-        OfferKind::Middleware(id, _) => id.def().tag,
-        OfferKind::ActiveArtifact(id) => id.def().tag,
+        OfferKind::Middleware(id, _) => Some(id.def().tag),
+        OfferKind::ActiveArtifact(id) => Some(id.def().tag),
     }
 }
 
@@ -334,8 +335,10 @@ impl Sim {
         let mut stat_sums = [0i32; STAT_COUNT];
         for idx in chosen {
             let it = self.remove_item(idx);
-            let tag = item_transform_tag(it.def) as usize;
-            tag_votes[tag] = tag_votes[tag].saturating_add(1);
+            if let Some(tag) = item_transform_tag(it.def) {
+                let ti = tag as usize;
+                tag_votes[ti] = tag_votes[ti].saturating_add(1);
+            }
             let tidx = (it.tier.saturating_sub(1) as usize).min(3);
             for eff in it.def.def().effects {
                 if let EffectSpec::StatAdd(s, mods) = eff {
@@ -349,13 +352,27 @@ impl Sim {
                 self.upgrade_bonus[i] += (stat_sums[i] + 1) / 2;
             }
         }
-        let dominant = TransformTag::ALL
-            .into_iter()
-            .max_by_key(|t| tag_votes[*t as usize])
-            .unwrap_or(TransformTag::AiCode);
+        let dominant = self.resolve_refactor_tag(tag_votes);
         let reward = self.meta_pick_rule_breaker_for_tag(dominant);
         self.grant_crate(reward, 3);
         true
+    }
+
+    fn resolve_refactor_tag(&self, tag_votes: [u8; TransformTag::COUNT]) -> TransformTag {
+        if let Some(tag) = TransformTag::ALL
+            .into_iter()
+            .filter(|t| tag_votes[*t as usize] > 0)
+            .max_by_key(|t| tag_votes[*t as usize])
+        {
+            return tag;
+        }
+        // When merging 3 neutral filler items, steer toward the player's closest
+        // unfinished transformation chase (or fall back to AiCode).
+        TransformTag::ALL
+            .into_iter()
+            .filter(|t| (self.transformations & t.bit()) == 0 && self.tag_counts[*t as usize] > 0)
+            .max_by_key(|t| self.tag_counts[*t as usize])
+            .unwrap_or(TransformTag::AiCode)
     }
 
     /// Number of T1/T2 items currently eligible for a 3-to-1 Refactor Merge.
@@ -394,13 +411,12 @@ impl Sim {
         }
         let mut tag_votes = [0u8; TransformTag::COUNT];
         for idx in chosen {
-            let tag = item_transform_tag(self.items[idx].def) as usize;
-            tag_votes[tag] = tag_votes[tag].saturating_add(1);
+            if let Some(tag) = item_transform_tag(self.items[idx].def) {
+                let ti = tag as usize;
+                tag_votes[ti] = tag_votes[ti].saturating_add(1);
+            }
         }
-        let dominant = TransformTag::ALL
-            .into_iter()
-            .max_by_key(|t| tag_votes[*t as usize])
-            .unwrap_or(TransformTag::AiCode);
+        let dominant = self.resolve_refactor_tag(tag_votes);
         (total_eligible, Some(dominant))
     }
 

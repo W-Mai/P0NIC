@@ -616,6 +616,9 @@ pub fn transform_color(tag: TransformTag) -> Color {
         TransformTag::SlackHeal => Color::rgb(255, 206, 84),
         TransformTag::HardwareOps => Color::rgb(255, 92, 68),
         TransformTag::CapitalDebt => Color::rgb(255, 168, 56),
+        TransformTag::ElementalAlch => Color::rgb(68, 236, 178),
+        TransformTag::VoidKernel => Color::rgb(154, 108, 255),
+        TransformTag::CrunchOverdrive => Color::rgb(255, 78, 128),
     }
 }
 

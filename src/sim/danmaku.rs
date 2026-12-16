@@ -220,6 +220,12 @@ impl Sim {
                 return;
             }
             let (cs, sn) = (Fixed::cos_rad(c.angle), Fixed::sin_rad(c.angle));
+            let void_pierce =
+                if from_player && self.has_transformation(crate::data::TransformTag::VoidKernel) {
+                    1
+                } else {
+                    0
+                };
             self.projectiles.push(Projectile {
                 x: x + cs * Fixed::from_int(14),
                 y: y + sn * Fixed::from_int(14),
@@ -228,7 +234,7 @@ impl Sim {
                 radius: c.size,
                 damage,
                 crit: false,
-                pierce_left: 0,
+                pierce_left: void_pierce,
                 life: Fixed::from_int(4),
                 from_player,
                 weapon,

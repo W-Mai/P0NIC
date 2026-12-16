@@ -512,8 +512,19 @@ impl Sim {
             }
         }
 
-        // ServerAnomaly Classic Route Fork doubles elemental chain reaction damage!
-        let elem_mult = self.environment_multiplier();
+        // ServerAnomaly Classic Route Fork doubles elemental chain reaction damage;
+        // Tri-Phase Alchemist 3-piece adds +45% reaction damage & +30% reach!
+        let alch = self.has_transformation(TransformTag::ElementalAlch);
+        let elem_mult = if alch {
+            self.environment_multiplier() * Fixed::from_ratio(145, 100)
+        } else {
+            self.environment_multiplier()
+        };
+        let reach_mult = if alch {
+            Fixed::from_ratio(130, 100)
+        } else {
+            Fixed::ONE
+        };
 
         // Apply 300% High-Voltage Coffee Shock across every chained coffee puddle!
         if shock_n > 0 {
@@ -522,7 +533,7 @@ impl Sim {
             let mut targets = [0u64; super::MAX_ENEMIES.div_ceil(64)];
             for &pi in &shock_queue[..shock_n] {
                 let p = self.world_props.patches[pi];
-                let reach = p.radius + Fixed::from_int(40);
+                let reach = (p.radius + Fixed::from_int(40)) * reach_mult;
                 for ei in 0..self.enemies.len() {
                     if !self.enemies[ei].targetable() {
                         continue;
@@ -551,15 +562,16 @@ impl Sim {
             );
         }
 
-        // Apply Cryo Ice-Shatter Burst: 6 piercing ice crystal shards!
+        // Apply Cryo Ice-Shatter Burst: 6 (8 with Tri-Phase Alchemist) piercing ice crystal shards!
         if let Some((sx, sy)) = shatter_xy {
             let shard_dmg =
                 (base_dmg * Fixed::from_ratio(3, 5)).max(Fixed::from_int(10)) * elem_mult;
-            for k in 0..6 {
+            let shard_n = if alch { 8 } else { 6 };
+            for k in 0..shard_n {
                 if self.projectiles.len() >= MAX_PROJECTILES {
                     break;
                 }
-                let a = Fixed::from_int(k) * (Fixed::PI / 3);
+                let a = Fixed::from_int(k) * (Fixed::PI * 2 / shard_n);
                 self.projectiles.push(Projectile {
                     x: sx,
                     y: sy,

@@ -1733,6 +1733,66 @@ impl Fx {
                         self.bit(x, y, Color::rgb(82, 236, 128), 3, fixed(135.0));
                         self.bit(x, y, Color::rgb(255, 78, 98), 3, fixed(135.0));
                     }
+                    TransformTag::ElementalAlch => {
+                        // Tri-Phase Alchemist emerald splash ring + coffee/oil/cryo droplets!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(76.0),
+                            Color::rgb(72, 238, 176),
+                            Fixed::from_ratio(42, 100),
+                            5,
+                        );
+                        self.bit(x, y, Color::rgb(232, 148, 64), 0, fixed(120.0));
+                        self.bit(x, y, Color::rgb(176, 98, 244), 0, fixed(120.0));
+                        self.bit(x, y, Color::rgb(96, 236, 255), 1, fixed(135.0));
+                    }
+                    TransformTag::VoidKernel => {
+                        // Void Kernel singularity collapse shockwave + violet/cyan rift shards!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(116.0),
+                            Color::rgb(156, 92, 255),
+                            Fixed::from_ratio(48, 100),
+                            5,
+                        );
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(58.0),
+                            Color::rgb(96, 244, 255),
+                            Fixed::from_ratio(30, 100),
+                            5,
+                        );
+                        for _ in 0..6 {
+                            self.bit(x, y, Color::rgb(192, 118, 255), 1, fixed(150.0));
+                        }
+                        self.add_shake(0.9);
+                    }
+                    TransformTag::CrunchOverdrive => {
+                        // 996 Overdrive crimson-gold turbo shockwave + fiery spark burst!
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(128.0),
+                            Color::rgb(255, 72, 118),
+                            Fixed::from_ratio(42, 100),
+                            5,
+                        );
+                        self.ring_kind(
+                            x,
+                            y,
+                            fixed(74.0),
+                            Color::rgb(255, 218, 82),
+                            Fixed::from_ratio(28, 100),
+                            5,
+                        );
+                        for _ in 0..8 {
+                            self.bit(x, y, Color::rgb(255, 146, 52), 0, fixed(175.0));
+                        }
+                        self.add_shake(1.0);
+                    }
                 }
             }
             SimEvent::OomFusion { x, y, .. } => {

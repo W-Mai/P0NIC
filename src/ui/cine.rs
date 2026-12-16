@@ -65,6 +65,9 @@ fn transform_name_desc(tag: TransformTag) -> (Phrase, Phrase) {
         TransformTag::SlackHeal => (i18n::XFORM_CAPY_NAME, i18n::XFORM_CAPY_DESC),
         TransformTag::HardwareOps => (i18n::XFORM_MECH_NAME, i18n::XFORM_MECH_DESC),
         TransformTag::CapitalDebt => (i18n::XFORM_REAPER_NAME, i18n::XFORM_REAPER_DESC),
+        TransformTag::ElementalAlch => (i18n::XFORM_ALCH_NAME, i18n::XFORM_ALCH_DESC),
+        TransformTag::VoidKernel => (i18n::XFORM_VOID_NAME, i18n::XFORM_VOID_DESC),
+        TransformTag::CrunchOverdrive => (i18n::XFORM_OVERDRIVE_NAME, i18n::XFORM_OVERDRIVE_DESC),
     }
 }
 

@@ -543,19 +543,43 @@ impl Sim {
             self.loadout.stance = super::Stance::Direct
         }
 
-        // 4. Count transformation tags across weapons, middleware and items.
+        // 4. Count DISTINCT transformation pieces across curated weapons,
+        //    middlewares, active artifact, and curated signature items (duplicates
+        //    of the same weapon/middleware/item never double-count toward 3/3!).
         let mut counts = [0u8; TransformTag::COUNT];
-        for w in &self.weapons {
-            let idx = weapon_transform_tag(w.def) as usize;
-            counts[idx] = counts[idx].saturating_add(1);
+        for (wi, w) in self.weapons.iter().enumerate() {
+            if self.weapons[..wi].iter().any(|prev| prev.def == w.def) {
+                continue;
+            }
+            if let Some(tag) = weapon_transform_tag(w.def) {
+                let idx = tag as usize;
+                counts[idx] = counts[idx].saturating_add(1);
+            }
         }
-        for m in self.middlewares.iter().flatten() {
+        for (mi, slot) in self.middlewares.iter().enumerate() {
+            let Some(m) = slot else { continue };
+            if self.middlewares[..mi]
+                .iter()
+                .flatten()
+                .any(|prev| prev.id == m.id)
+            {
+                continue;
+            }
             let idx = m.id.def().tag as usize;
             counts[idx] = counts[idx].saturating_add(1);
         }
-        for it in &self.items {
-            let idx = item_transform_tag(it.def) as usize;
+        if let Some(art) = self.active.artifact {
+            let idx = art.def().tag as usize;
             counts[idx] = counts[idx].saturating_add(1);
+        }
+        for (ii, it) in self.items.iter().enumerate() {
+            if self.items[..ii].iter().any(|prev| prev.def == it.def) {
+                continue;
+            }
+            if let Some(tag) = item_transform_tag(it.def) {
+                let idx = tag as usize;
+                counts[idx] = counts[idx].saturating_add(1);
+            }
         }
         self.tag_counts = counts;
         self.refresh_traversal();
@@ -565,6 +589,21 @@ impl Sim {
                 self.emit(SimEvent::TransformationUnlocked { tag });
             }
         }
+    }
+
+    /// True if acquiring `kind` adds a NEW distinct piece to its transformation set
+    /// (returns `None` for neutral offers that belong to no transformation set).
+    pub fn offer_set_progress(&self, kind: super::OfferKind) -> Option<(TransformTag, bool)> {
+        let tag = super::shop::offer_transform_tag(kind)?;
+        let owned_same = match kind {
+            super::OfferKind::Weapon(id, _) => self.weapons.iter().any(|w| w.def == id),
+            super::OfferKind::Item(id, _) => self.items.iter().any(|it| it.def == id),
+            super::OfferKind::Middleware(id, _) => {
+                self.middlewares.iter().flatten().any(|m| m.id == id)
+            }
+            super::OfferKind::ActiveArtifact(id) => self.active.artifact == Some(id),
+        };
+        Some((tag, !owned_same))
     }
 
     /// True if the player has unlocked three-piece transformation `tag` in this run.
@@ -951,6 +990,8 @@ impl Sim {
         }
 
         // 3. AGI Singularity 5-second global ring broadcast (-20% CD to all 6 slots).
+        self.alch_puddle_cd = (self.alch_puddle_cd - dt).max(Fixed::ZERO);
+        self.overdrive_timer = (self.overdrive_timer - dt).max(Fixed::ZERO);
         if self.has_transformation(TransformTag::AiCode) {
             self.agi_broadcast_timer += dt;
             if self.agi_broadcast_timer >= Fixed::from_int(5) {

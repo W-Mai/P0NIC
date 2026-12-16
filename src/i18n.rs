@@ -698,10 +698,25 @@ pub const XFORM_REAPER_DESC: Phrase = Phrase::new(
     "+8% DMG per 50 coins (max +40%) · Debt gain -25%",
     "每50币增伤8%（上限40%）· 技术债涨幅-25%",
 );
+pub const XFORM_ALCH_NAME: Phrase = Phrase::new("Tri-Phase Alchemist", "三相炼金师");
+pub const XFORM_ALCH_DESC: Phrase = Phrase::new(
+    "Every 5th hit spills Coffee/Oil/Cryo · Reactions +45% DMG",
+    "每5次命中轮泼咖啡/油污/液氮 · 元素反应+45%伤害",
+);
+pub const XFORM_VOID_NAME: Phrase = Phrase::new("Void Kernel", "虚空内核");
+pub const XFORM_VOID_DESC: Phrase = Phrase::new(
+    "Hover · Every 6 kills spawns void well · +1 pierce",
+    "低空悬浮 · 每6杀生成黑洞吸怪吞弹 · 弹幕+1穿透",
+);
+pub const XFORM_OVERDRIVE_NAME: Phrase = Phrase::new("996 Overdrive", "996 狂暴引擎");
+pub const XFORM_OVERDRIVE_DESC: Phrase = Phrase::new(
+    "Dash CD -30% · Dash shockwave + 2.5s ASPD+35% SPD+20%",
+    "冲刺冷却-30% · 冲刺冲击波并获2.5秒攻速+35%移速+20%",
+);
 pub const COMBO_SECTION: Phrase = Phrase::new("Set Combos", "套装组合");
 pub const COMBO_HINT: Phrase = Phrase::new(
-    "Collect 3 matching Weapons/Plugins/Items to unlock",
-    "同系武器/插件/道具集满3件激活蜕变",
+    "Collect 3 distinct matching pieces to unlock",
+    "同系不同武器/插件/道具集满3种激活蜕变",
 );
 pub const XFORM_INSPECT_HINT: Phrase = Phrase::new(
     "Press [Tab] anytime to inspect combos",
@@ -912,6 +927,8 @@ pub const RING_NO_TARGETS: Phrase =
     Phrase::new("No weapon on ring to buff!", "警告：6环上暂无武器可强化！");
 pub const OFFER_AUTO_MERGE: Phrase = Phrase::new("Auto-Merge", "自动升星");
 pub const OFFER_SET_COMPLETE: Phrase = Phrase::new("TRANSFORM!", "买即变身!");
+pub const OFFER_SET_DUP: Phrase = Phrase::new("Owned", "同款");
+pub const SET_NEUTRAL: Phrase = Phrase::new("Base", "通用");
 pub const OFFER_CHARGE_UNIT: Phrase = Phrase::new("Charge", "充能");
 pub const OWNED_ITEMS_LABEL: Phrase = Phrase::new("Gear", "已购道具");
 pub const DEBT_TIER_CLEAN: Phrase = Phrase::new("<30% Clean Angel", "<30% 无伤天使房");

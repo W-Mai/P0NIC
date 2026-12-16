@@ -606,6 +606,7 @@ impl Sim {
             // The usual launch offset extends past a small hero's footprint.
             // Keep a point-blank shot on our side of cover until it advances.
             let muzzle = self.tower.ray_limit(px, py, ux, uy, Fixed::from_int(20));
+            let void_pierce = u8::from(self.has_transformation(TransformTag::VoidKernel));
             self.projectiles.push(Projectile {
                 x: px + ux * muzzle,
                 y: py + uy * muzzle,
@@ -614,7 +615,7 @@ impl Sim {
                 radius: def.proj_radius,
                 damage: dmg,
                 crit,
-                pierce_left: pierce,
+                pierce_left: pierce.saturating_add(void_pierce),
                 life: life + orbit_timer,
                 from_player: true,
                 weapon: Some(id),

@@ -23,7 +23,6 @@ use crate::model::{
     ContextPrompt, Game, RingSlotKind, SURFACE_BUFF_AMERICANO, SURFACE_BUFF_COFFEE,
     SURFACE_BUFF_CRYO, SURFACE_BUFF_STEAM, Screen, ToastEntry, ToastKind,
 };
-use crate::sim::shop::offer_transform_tag;
 use crate::sim::{ElementReactionKind, OfferKind, Phase};
 use crate::theme;
 use crate::ui::circuit::{ring_slot_accent, ring_slot_phrase};
@@ -2444,7 +2443,16 @@ fn stats_panel(game: model!(Game)) -> Entity {
                         gap: 2,
                         align: AlignItems::Center
                     ) {
-                        walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
+                        walk ${ TransformTag::ALL[..4].iter().enumerate() } with entry by entry.0 {
+                            combo_tag_pill (game.clone(), *entry.1)
+                        }
+                    }
+                    Row (
+                        width: Dimension::FULL,
+                        gap: 2,
+                        align: AlignItems::Center
+                    ) {
+                        walk ${ TransformTag::ALL[4..].iter().enumerate() } with entry by entry.0 {
                             combo_tag_pill (game.clone(), *entry.1)
                         }
                     }
@@ -2671,8 +2679,26 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
     let (name, desc) = transform_meta(tag);
     ui! {
         Column (
-            // Show BOTH active (3/3) AND in-progress (1/3..2/3) set previews so players know what 3/3 unlocks!
-            visible: ${ (game.hud().transformations & bit) != 0 || game.hud().tag_counts[idx] > 0 },
+            // Show unlocked (3/3) and near-complete (2/3) rows first, plus 1/3 previews while compact.
+            visible: ${
+                let hud = game.hud();
+                let done = (hud.transformations & bit) != 0;
+                let count = hud.tag_counts[idx];
+                if done || count >= 2 {
+                    true
+                } else if count == 1 {
+                    let priority_rows = TransformTag::ALL
+                        .iter()
+                        .filter(|t| {
+                            (hud.transformations & t.bit()) != 0
+                                || hud.tag_counts[**t as usize] >= 2
+                        })
+                        .count();
+                    priority_rows < 5
+                } else {
+                    false
+                }
+            },
             width: Dimension::FULL,
             padding: Padding {
                 top: Dimension::px(3),
@@ -3674,6 +3700,9 @@ fn transform_meta(tag: TransformTag) -> (Phrase, Phrase) {
         TransformTag::SlackHeal => (i18n::XFORM_CAPY_NAME, i18n::XFORM_CAPY_DESC),
         TransformTag::HardwareOps => (i18n::XFORM_MECH_NAME, i18n::XFORM_MECH_DESC),
         TransformTag::CapitalDebt => (i18n::XFORM_REAPER_NAME, i18n::XFORM_REAPER_DESC),
+        TransformTag::ElementalAlch => (i18n::XFORM_ALCH_NAME, i18n::XFORM_ALCH_DESC),
+        TransformTag::VoidKernel => (i18n::XFORM_VOID_NAME, i18n::XFORM_VOID_DESC),
+        TransformTag::CrunchOverdrive => (i18n::XFORM_OVERDRIVE_NAME, i18n::XFORM_OVERDRIVE_DESC),
     }
 }
 
@@ -4065,18 +4094,25 @@ fn context_pedestal_synergy_badge(game: &crate::model::GameHandle) -> (String, C
             theme::COIN,
         );
     }
-    let tag = offer_transform_tag(kind);
+    let Some((tag, is_new)) = game.read(|g| g.sim.offer_set_progress(kind)) else {
+        return (String::new(), ColorToken::OnSurfaceVariant);
+    };
     let idx = tag as usize;
     let count = game.hud().tag_counts[idx];
     let done = (game.hud().transformations & tag.bit()) != 0;
     let short = i18n::phrase(tag.def().short).get();
-    if !done && count == 2 {
+    if done {
+        (format!("{short} 3/3"), theme::COIN)
+    } else if !is_new {
+        (
+            format!("{short} {count}/3 {}", i18n::OFFER_SET_DUP.get()),
+            ColorToken::OnSurfaceVariant,
+        )
+    } else if count == 2 {
         (
             format!("{short} 2/3 {}", i18n::OFFER_SET_COMPLETE.get()),
             theme::COIN,
         )
-    } else if done {
-        (format!("{short} 3/3"), theme::COIN)
     } else {
         (format!("{short} {count}/3"), theme::TIER[1])
     }
@@ -4144,13 +4180,17 @@ pub(super) fn toast_parts(
         ToastKind::ItemGained { item, tier } => {
             let def = item.def();
             let name = i18n::phrase(def.name).get();
-            let set_short = i18n::phrase(crate::data::item_transform_tag(item).def().short).get();
             let t = tier.max(1);
             let badge = match lang {
                 Lang::Zh => format!("道具 T{t}"),
                 Lang::En => format!("ITEM T{t}"),
             };
-            let title = format!("{name} ({set_short})");
+            let title = if let Some(tag) = crate::data::item_transform_tag(item) {
+                let set_short = i18n::phrase(tag.def().short).get();
+                format!("{name} ({set_short})")
+            } else {
+                name.to_string()
+            };
             let desc = i18n::phrase(def.desc).get().to_string();
             (badge, title, desc, theme::tier(tier))
         }

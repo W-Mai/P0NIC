@@ -241,6 +241,7 @@ impl Sim {
         } else if self.traversal.hover
             || self.has_transformation(TransformTag::AiCode)
             || self.has_transformation(TransformTag::SlackHeal)
+            || self.has_transformation(TransformTag::VoidKernel)
         {
             Mobility::Hover
         } else {

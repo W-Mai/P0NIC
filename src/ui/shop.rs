@@ -32,7 +32,7 @@ use crate::data::{MiddlewareScope, TransformTag, item_transform_tag};
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::model::{Game, GameHandle, OfferView, RingSlotKind, Screen};
-use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier, offer_transform_tag};
+use crate::sim::shop::{debt_cost_for_tier, offer_effective_tier};
 use crate::sim::{OfferKind, Phase, RouteForkKind};
 use crate::theme;
 use crate::ui::circuit::{
@@ -561,13 +561,20 @@ fn offer_set_badge(game: &GameHandle, index: usize) -> (String, ColorToken) {
     if let Some(receipt) = recycled_offer(game, offer) {
         return (crate::ui::arena::recycling_label(receipt), theme::COIN);
     }
-    let tag = offer_transform_tag(offer.kind);
+    let Some((tag, is_new)) = game.read(|g| g.sim.offer_set_progress(offer.kind)) else {
+        return (String::new(), ColorToken::OnSurfaceVariant);
+    };
     let idx = tag as usize;
     let count = game.hud().tag_counts[idx];
     let done = (game.hud().transformations & tag.bit()) != 0;
     let short = i18n::phrase(tag.def().short).get();
     if done {
         (format!("{short} 3/3"), theme::COIN)
+    } else if !is_new {
+        (
+            format!("{short} {count}/3 {}", i18n::OFFER_SET_DUP.get()),
+            ColorToken::OnSurfaceVariant,
+        )
     } else if count == 2 {
         (
             format!("{short} 2/3 {}", i18n::OFFER_SET_COMPLETE.get()),
@@ -905,12 +912,16 @@ fn item_header_at(game: &GameHandle, idx: usize) -> String {
         return String::new();
     };
     let def = item.def.def();
-    let tag = i18n::phrase(item_transform_tag(item.def).def().short).get();
-    format!(
-        "{} T{} [{tag}]",
-        i18n::phrase(def.name).get(),
-        item.tier.max(1)
-    )
+    if let Some(tag) = item_transform_tag(item.def) {
+        let short = i18n::phrase(tag.def().short).get();
+        format!(
+            "{} T{} [{short}]",
+            i18n::phrase(def.name).get(),
+            item.tier.max(1)
+        )
+    } else {
+        format!("{} T{}", i18n::phrase(def.name).get(), item.tier.max(1))
+    }
 }
 
 fn item_short_tag_at(game: &GameHandle, idx: usize) -> Phrase {
@@ -918,7 +929,9 @@ fn item_short_tag_at(game: &GameHandle, idx: usize) -> Phrase {
     let Some(item) = game.items().get(idx).copied() else {
         return i18n::EMPTY_SLOT;
     };
-    i18n::phrase(item_transform_tag(item.def).def().short)
+    item_transform_tag(item.def)
+        .map(|t| i18n::phrase(t.def().short))
+        .unwrap_or(i18n::SET_NEUTRAL)
 }
 
 fn item_primary_stat_at(game: &GameHandle, idx: usize) -> (String, ColorToken) {

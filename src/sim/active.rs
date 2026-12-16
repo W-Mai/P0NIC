@@ -198,6 +198,7 @@ impl Sim {
         self.active.artifact = Some(id);
         self.active.max_charge = cost;
         self.active.charge = cost;
+        self.compile_ring();
     }
 
     /// Equip a single-use Hotfix Macro.
@@ -251,6 +252,10 @@ impl Sim {
         if self.tainted_kind() == Some(super::tainted::TaintedKind::GhostAssassin) {
             cd = (cd * Fixed::from_ratio(65, 100)).max(Fixed::from_ratio(4, 10));
         }
+        let has_overdrive = self.has_transformation(TransformTag::CrunchOverdrive);
+        if has_overdrive {
+            cd = (cd * Fixed::from_ratio(70, 100)).max(Fixed::from_ratio(35, 100));
+        }
         let (ox, oy) = (self.player.x, self.player.y);
         self.focus = None;
         self.dash.cooldown = cd;
@@ -265,6 +270,28 @@ impl Sim {
         // Stamp immediate afterimage at dash origin.
         self.dash.afterimages[0] = (ox, oy, Fixed::from_ratio(3, 10));
         self.tainted_on_dash(ox, oy);
+        if has_overdrive {
+            // 996 Overdrive 3-piece: dash fires a crimson shockwave and triggers 2.5s hyper-tempo!
+            self.overdrive_timer = Fixed::from_ratio(5, 2);
+            let wave_dmg = Fixed::from_int(22)
+                + Fixed::from_int(self.stat(Stat::Damage).max(0)) * Fixed::from_ratio(2, 5);
+            let wave_r = Fixed::from_int(128);
+            for ei in 0..self.enemies.len() {
+                if !self.enemies[ei].targetable() {
+                    continue;
+                }
+                let ex = self.enemies[ei].x;
+                let ey = self.enemies[ei].y;
+                if dist(ox, oy, ex, ey) <= wave_r + self.enemies[ei].radius {
+                    self.apply_direct_damage(ei, wave_dmg, false, None);
+                }
+            }
+            self.emit(SimEvent::TransformPulse {
+                tag: TransformTag::CrunchOverdrive,
+                x: ox,
+                y: oy,
+            });
+        }
         self.emit(SimEvent::PlayerDodged { x: ox, y: oy });
         true
     }

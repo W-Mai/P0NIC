@@ -942,20 +942,28 @@ fn detail_badge(game: &GameHandle) -> String {
         0 => {
             let id = ItemId::ALL[entry];
             let def = id.def();
-            let set_short = i18n::phrase(item_transform_tag(id).def().short).get();
-            if let Some(owner) = def.owner {
-                let owner_name = i18n::phrase(owner.def().name).get();
-                match lang {
-                    Lang::Zh => {
-                        format!("T{} · 专属:{} · 套装:{}", def.rarity, owner_name, set_short)
-                    }
-                    Lang::En => format!("T{} · {} · Set:{}", def.rarity, owner_name, set_short),
+            let set_short = item_transform_tag(id).map(|t| i18n::phrase(t.def().short).get());
+            match (def.owner, set_short, lang) {
+                (Some(owner), Some(s), Lang::Zh) => {
+                    let owner_name = i18n::phrase(owner.def().name).get();
+                    format!("T{} · 专属:{} · 套装:{}", def.rarity, owner_name, s)
                 }
-            } else {
-                match lang {
-                    Lang::Zh => format!("T{} · 套装:{}", def.rarity, set_short),
-                    Lang::En => format!("T{} · Set:{}", def.rarity, set_short),
+                (Some(owner), Some(s), Lang::En) => {
+                    let owner_name = i18n::phrase(owner.def().name).get();
+                    format!("T{} · {} · Set:{}", def.rarity, owner_name, s)
                 }
+                (Some(owner), None, Lang::Zh) => {
+                    let owner_name = i18n::phrase(owner.def().name).get();
+                    format!("T{} · 专属:{}", def.rarity, owner_name)
+                }
+                (Some(owner), None, Lang::En) => {
+                    let owner_name = i18n::phrase(owner.def().name).get();
+                    format!("T{} · {}", def.rarity, owner_name)
+                }
+                (None, Some(s), Lang::Zh) => format!("T{} · 套装:{}", def.rarity, s),
+                (None, Some(s), Lang::En) => format!("T{} · Set:{}", def.rarity, s),
+                (None, None, Lang::Zh) => format!("T{} · 通用组件", def.rarity),
+                (None, None, Lang::En) => format!("T{} · Core Gear", def.rarity),
             }
         }
         1 => {
@@ -963,22 +971,20 @@ fn detail_badge(game: &GameHandle) -> String {
             let def = id.def();
             let dmg = def.damage[0].to_int();
             let cd10 = (def.cooldown[0].to_f32() * 10.0).round() as i32;
-            let set_short = i18n::phrase(weapon_transform_tag(id).def().short).get();
-            match lang {
-                Lang::Zh => format!(
+            let set_short = weapon_transform_tag(id).map(|t| i18n::phrase(t.def().short).get());
+            match (set_short, lang) {
+                (Some(s), Lang::Zh) => format!(
                     "伤 {} · 冷却 {}.{}s · 套装:{}",
                     dmg,
                     cd10 / 10,
                     cd10 % 10,
-                    set_short
+                    s
                 ),
-                Lang::En => format!(
-                    "DMG {} · CD {}.{}s · Set:{}",
-                    dmg,
-                    cd10 / 10,
-                    cd10 % 10,
-                    set_short
-                ),
+                (Some(s), Lang::En) => {
+                    format!("DMG {} · CD {}.{}s · Set:{}", dmg, cd10 / 10, cd10 % 10, s)
+                }
+                (None, Lang::Zh) => format!("伤 {} · 冷却 {}.{}s", dmg, cd10 / 10, cd10 % 10),
+                (None, Lang::En) => format!("DMG {} · CD {}.{}s", dmg, cd10 / 10, cd10 % 10),
             }
         }
         2 => {

@@ -1106,7 +1106,7 @@ impl Sim {
         let mut total = 0u32;
         for i in ItemId::ALL {
             if self.item_eligible_in_pool(i, crate::data::ItemPool::RuleBreaker)
-                && crate::data::item_transform_tag(i) == tag
+                && crate::data::item_transform_tag(i) == Some(tag)
             {
                 total += self.meta.item_weight(i);
             }
@@ -1117,7 +1117,7 @@ impl Sim {
         let mut roll = self.meta_rng.below(total);
         for i in ItemId::ALL {
             if !self.item_eligible_in_pool(i, crate::data::ItemPool::RuleBreaker)
-                || crate::data::item_transform_tag(i) != tag
+                || crate::data::item_transform_tag(i) != Some(tag)
             {
                 continue;
             }

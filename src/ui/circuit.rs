@@ -326,7 +326,9 @@ pub fn ring_slot_unsafe_cast_label(game: &GameHandle, s: usize) -> String {
 pub fn ring_slot_tag_phrase(game: &GameHandle, s: usize) -> Phrase {
     match game.ring_slots().get(s).map(|v| v.kind) {
         Some(RingSlotKind::Middleware(id)) => i18n::phrase(id.def().tag.def().short),
-        Some(RingSlotKind::Weapon(id)) => i18n::phrase(weapon_transform_tag(id).def().short),
+        Some(RingSlotKind::Weapon(id)) => weapon_transform_tag(id)
+            .map(|t| i18n::phrase(t.def().short))
+            .unwrap_or(i18n::SET_NEUTRAL),
         _ => i18n::EMPTY_SLOT,
     }
 }

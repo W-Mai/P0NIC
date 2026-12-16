@@ -334,6 +334,10 @@ pub struct Sim {
     pub tag_counts: [u8; crate::data::TransformTag::COUNT],
     pub(crate) agi_broadcast_timer: Fixed,
     pub(crate) cat_missile_cd: Fixed,
+    pub(crate) alch_hit_counter: u8,
+    pub(crate) alch_puddle_cd: Fixed,
+    pub(crate) void_kill_counter: u8,
+    pub(crate) overdrive_timer: Fixed,
     pub oom_fusions_count: u32,
     pub debt: TechDebtState,
     pub dash: DashState,
@@ -499,6 +503,10 @@ impl Sim {
             tag_counts: [0; crate::data::TransformTag::COUNT],
             agi_broadcast_timer: Fixed::ZERO,
             cat_missile_cd: Fixed::ZERO,
+            alch_hit_counter: 0,
+            alch_puddle_cd: Fixed::ZERO,
+            void_kill_counter: 0,
+            overdrive_timer: Fixed::ZERO,
             oom_fusions_count: 0,
             debt: TechDebtState::default(),
             dash: DashState::default(),
@@ -664,7 +672,15 @@ impl Sim {
     }
 
     pub fn stat(&self, stat: Stat) -> i32 {
-        self.stats.values[stat as usize]
+        let mut v = self.stats.values[stat as usize];
+        if self.overdrive_timer > Fixed::ZERO {
+            match stat {
+                Stat::AttackSpeed => v += 35,
+                Stat::Speed => v += 20,
+                _ => {}
+            }
+        }
+        v
     }
 
     pub fn wave_time_left(&self) -> Fixed {
@@ -1353,16 +1369,45 @@ impl Sim {
         }
         let dmg = amount * armor_multiplier(armor);
         let uid = self.enemies[idx].uid;
-        let dmg = if self.is_vulnerable(uid) {
+        let (ex, ey) = (self.enemies[idx].x, self.enemies[idx].y);
+        let mut dmg = if self.is_vulnerable(uid) {
             dmg * Fixed::from_ratio(5, 4)
         } else {
             dmg
         };
+        // Void Kernel 3-piece: +25% crit damage against foes near an active black hole.
+        if crit
+            && self.has_transformation(crate::data::TransformTag::VoidKernel)
+            && self
+                .black_holes
+                .iter()
+                .any(|bh| bh.active && dist(ex, ey, bh.x, bh.y) <= Fixed::from_int(135))
+        {
+            dmg = dmg * Fixed::from_ratio(5, 4);
+        }
         let dmg = self.apply_boss_damage_rules(idx, dmg, boss_ai::BossHit::Direct);
         if dmg <= Fixed::ZERO {
             return;
         }
         self.record_damage(idx, dmg, crit, weapon, source);
+        // Tri-Phase Alchemist 3-piece: every 5th hit spawns a rotating Coffee/Oil/Cryo puddle.
+        if weapon.is_some() && self.has_transformation(crate::data::TransformTag::ElementalAlch) {
+            self.alch_hit_counter = self.alch_hit_counter.wrapping_add(1);
+            if self.alch_hit_counter.is_multiple_of(5) && self.alch_puddle_cd <= Fixed::ZERO {
+                self.alch_puddle_cd = Fixed::from_ratio(45, 100);
+                let surf = match (self.alch_hit_counter / 5) % 3 {
+                    0 => SurfaceKind::Coffee,
+                    1 => SurfaceKind::Oil,
+                    _ => SurfaceKind::Cryo,
+                };
+                self.spawn_surface(surf, ex, ey, Fixed::from_int(44));
+                self.emit(SimEvent::TransformPulse {
+                    tag: crate::data::TransformTag::ElementalAlch,
+                    x: ex,
+                    y: ey,
+                });
+            }
+        }
     }
 
     /// Objective rewards and one-use effects take a scripted share of HP.

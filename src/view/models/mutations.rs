@@ -561,6 +561,159 @@ const fn kline_halo() -> Scratch {
     g
 }
 
+/// Tri-Phase Alchemist brass-and-emerald tri-lens alchemy goggles.
+const fn alch_goggles() -> Scratch {
+    let mut g = blank();
+    // Dark leather head strap & brass bridge
+    block(&mut g, [19, 21, 3], [36, 24, 5], STEEL_LO);
+    block(&mut g, [25, 19, 3], [30, 21, 5], GOLD);
+    // Left emerald lens housing + glowing cyan ocular
+    block(&mut g, [20, 18, 2], [25, 21, 7], GOLD);
+    block(&mut g, [21, 17, 3], [24, 19, 6], ACCENT);
+    put(&mut g, 22, 17, 5, EYE);
+    // Right amber lens housing + glowing catalyst ocular
+    block(&mut g, [30, 18, 2], [35, 21, 7], GOLD);
+    block(&mut g, [31, 17, 3], [34, 19, 6], BODY);
+    put(&mut g, 32, 17, 5, GLOW);
+    // Center flip-up magnifying loupe on brow
+    block(&mut g, [26, 18, 7], [29, 20, 10], TRIM);
+    put(&mut g, 27, 17, 8, GLOW);
+    g
+}
+
+/// Tri-Phase Alchemist triple glass reagent canisters strapped to the back.
+const fn alch_canisters() -> Scratch {
+    let mut g = blank();
+    // Brass manifold harness frame
+    block(&mut g, [19, 25, 3], [36, 28, 15], STEEL_LO);
+    block(&mut g, [20, 25, 5], [35, 28, 6], GOLD);
+    block(&mut g, [20, 25, 13], [35, 28, 14], GOLD);
+    // Left cryo vial (cyan), center catalyst vial (emerald glow), right coffee vial (amber)
+    block(&mut g, [20, 27, 3], [23, 30, 16], ACCENT);
+    block(&mut g, [21, 28, 4], [22, 29, 15], GLOW);
+    block(&mut g, [26, 27, 4], [29, 31, 18], BODY);
+    block(&mut g, [27, 28, 5], [28, 30, 17], BODY_HI);
+    block(&mut g, [32, 27, 3], [35, 30, 16], TRIM);
+    block(&mut g, [33, 28, 4], [34, 29, 15], TRIM_HI);
+    // Top pressure caps
+    put(&mut g, 21, 28, 17, GOLD);
+    put(&mut g, 27, 29, 19, EYE);
+    put(&mut g, 33, 28, 17, GOLD);
+    g
+}
+
+/// Tri-Phase Alchemist hovering crystalline reagent flask orbiter.
+const fn alch_flask() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 5], [4, 4, 4], 2, BODY);
+    blob(&mut g, [CX, CY, 5], [2, 2, 2], 2, GLOW);
+    block(&mut g, [26, 26, 9], [29, 29, 13], STEEL);
+    block(&mut g, [26, 26, 13], [29, 29, 14], GOLD);
+    put(&mut g, 27, 26, 6, EYE);
+    g
+}
+
+/// Void Kernel floating jagged obsidian-magenta singularity crown.
+const fn void_crown() -> Scratch {
+    let mut g = blank();
+    ring(&mut g, [CX, CY], [7, 7], [10, 10], 2, 4, BODY_LO);
+    // Four tall obsidian spires with glowing cyan event-horizon tips
+    block(&mut g, [26, 18, 4], [29, 20, 13], BODY);
+    put(&mut g, 27, 18, 14, GLOW);
+    block(&mut g, [26, 35, 4], [29, 37, 11], BODY_LO);
+    put(&mut g, 27, 36, 12, ACCENT_HI);
+    block(&mut g, [18, 26, 4], [20, 29, 11], BODY);
+    put(&mut g, 19, 27, 12, ACCENT);
+    block(&mut g, [35, 26, 4], [37, 29, 11], BODY);
+    put(&mut g, 36, 27, 12, ACCENT);
+    // Floating center singularity core orb
+    blob(&mut g, [CX, CY, 9], [3, 3, 3], 2, INK);
+    ring(&mut g, [CX, CY], [3, 3], [4, 4], 9, 9, GLOW);
+    g
+}
+
+/// Void Kernel vertical obsidian gravitational halo ring behind shoulders.
+const fn void_ring() -> Scratch {
+    let mut g = blank();
+    // Vertical glowing accretion arc (x = 16..39, z = 2..24)
+    block(&mut g, [18, 27, 6], [20, 29, 19], BODY_LO);
+    block(&mut g, [35, 27, 6], [37, 29, 19], BODY_LO);
+    block(&mut g, [20, 27, 3], [35, 29, 5], BODY);
+    block(&mut g, [20, 27, 20], [35, 29, 22], BODY);
+    // Glowing inner cyan-magenta rift rim
+    block(&mut g, [20, 27, 7], [21, 28, 18], TRIM_HI);
+    block(&mut g, [34, 27, 7], [35, 28, 18], TRIM_HI);
+    block(&mut g, [22, 27, 5], [33, 28, 6], GLOW);
+    block(&mut g, [22, 27, 19], [33, 28, 20], GLOW);
+    g
+}
+
+/// Void Kernel hovering obsidian reality-tear crystal shard orbiter.
+const fn void_shard() -> Scratch {
+    let mut g = blank();
+    cone(&mut g, [CX, CY], [3, 3], [1, 1], 7, 15, BODY);
+    cone(&mut g, [CX, CY], [1, 1], [3, 3], 1, 7, BODY_LO);
+    ring(&mut g, [CX, CY], [3, 3], [4, 4], 7, 8, GLOW);
+    put(&mut g, 27, 26, 11, EYE);
+    g
+}
+
+/// 996 Overdrive swept crimson-gold twin turbo exhaust horns.
+const fn overdrive_horns() -> Scratch {
+    let mut g = blank();
+    // Sleek racing brow visor band
+    block(&mut g, [20, 19, 2], [35, 22, 5], BODY_LO);
+    block(&mut g, [22, 18, 3], [33, 19, 4], GLOW);
+    // Swept twin crimson-gold overclock horns angling fiercely outward & back
+    limb(&mut g, [CX - 7, CY - 4, 5], [CX - 15, CY + 2, 12], 3, BODY);
+    limb(
+        &mut g,
+        [CX - 15, CY + 2, 12],
+        [CX - 19, CY + 7, 18],
+        2,
+        GOLD,
+    );
+    limb(&mut g, [CX + 7, CY - 4, 5], [CX + 15, CY + 2, 12], 3, BODY);
+    limb(
+        &mut g,
+        [CX + 15, CY + 2, 12],
+        [CX + 19, CY + 7, 18],
+        2,
+        GOLD,
+    );
+    put(&mut g, 12, 34, 18, EYE);
+    put(&mut g, 43, 34, 18, EYE);
+    g
+}
+
+/// 996 Overdrive twin jet-turbine crimson overclock thrusters on the back.
+const fn turbo_booster() -> Scratch {
+    let mut g = blank();
+    // Armored center turbine spine
+    block(&mut g, [24, 25, 5], [31, 29, 15], STEEL_LO);
+    block(&mut g, [26, 28, 7], [29, 30, 13], GOLD);
+    // Twin angled crimson jet pods
+    block(&mut g, [17, 25, 4], [23, 32, 16], BODY);
+    block(&mut g, [18, 26, 15], [22, 31, 18], STEEL);
+    block(&mut g, [32, 25, 4], [38, 32, 16], BODY);
+    block(&mut g, [33, 26, 15], [37, 31, 18], STEEL);
+    // Blazing incandescent plasma nozzles underneath each pod
+    block(&mut g, [18, 26, 1], [22, 31, 3], TRIM_HI);
+    block(&mut g, [19, 27, 0], [21, 30, 2], GLOW);
+    block(&mut g, [33, 26, 1], [37, 31, 3], TRIM_HI);
+    block(&mut g, [34, 27, 0], [36, 30, 2], GLOW);
+    g
+}
+
+/// 996 Overdrive blazing turbine spark drone orbiter.
+const fn overdrive_spark() -> Scratch {
+    let mut g = blank();
+    blob(&mut g, [CX, CY, 7], [3, 3, 3], 2, BODY);
+    ring(&mut g, [CX, CY], [4, 4], [6, 6], 6, 8, GOLD);
+    blob(&mut g, [CX, CY, 7], [2, 2, 2], 2, GLOW);
+    g
+}
+
 voxel_model!(
     HORNS,
     horns(),
@@ -817,6 +970,64 @@ voxel_model!(
     256,
     slots(Palette::new([242, 54, 68], [52, 214, 132], [255, 214, 76]))
 );
+voxel_model!(
+    ALCH_GOGGLES,
+    alch_goggles(),
+    256,
+    slots(Palette::new([64, 224, 164], [248, 158, 56], [88, 242, 255]))
+);
+voxel_model!(
+    ALCH_CANISTERS,
+    alch_canisters(),
+    256,
+    slots(Palette::new([64, 224, 164], [244, 152, 54], [84, 238, 255]))
+);
+voxel_model!(
+    ALCH_FLASK,
+    alch_flask(),
+    256,
+    slots(Palette::new(
+        [68, 236, 174],
+        [248, 174, 62],
+        [112, 250, 255]
+    ))
+);
+voxel_model!(
+    VOID_CROWN,
+    void_crown(),
+    256,
+    slots(Palette::new([68, 34, 128], [218, 66, 228], [92, 242, 255]))
+);
+voxel_model!(
+    VOID_RING,
+    void_ring(),
+    256,
+    slots(Palette::new([52, 28, 108], [216, 68, 238], [88, 244, 255]))
+);
+voxel_model!(
+    VOID_SHARD,
+    void_shard(),
+    256,
+    slots(Palette::new([98, 48, 186], [232, 74, 226], [96, 248, 255]))
+);
+voxel_model!(
+    OVERDRIVE_HORNS,
+    overdrive_horns(),
+    256,
+    slots(Palette::new([236, 48, 88], [255, 162, 46], [255, 228, 92]))
+);
+voxel_model!(
+    TURBO_BOOSTER,
+    turbo_booster(),
+    256,
+    slots(Palette::new([232, 46, 86], [255, 138, 42], [255, 232, 112]))
+);
+voxel_model!(
+    OVERDRIVE_SPARK,
+    overdrive_spark(),
+    256,
+    slots(Palette::new([244, 58, 96], [255, 168, 52], [255, 242, 136]))
+);
 
 /// The model for one wearable part.
 pub fn accessory_model(part: Accessory) -> &'static super::VoxelModel {
@@ -849,6 +1060,15 @@ pub fn accessory_model(part: Accessory) -> &'static super::VoxelModel {
         Accessory::ExecShades => &EXEC_SHADES,
         Accessory::CapitalCape => &CAPITAL_CAPE,
         Accessory::KlineHalo => &KLINE_HALO,
+        Accessory::AlchGoggles => &ALCH_GOGGLES,
+        Accessory::AlchCanisters => &ALCH_CANISTERS,
+        Accessory::AlchFlask => &ALCH_FLASK,
+        Accessory::VoidCrown => &VOID_CROWN,
+        Accessory::VoidRing => &VOID_RING,
+        Accessory::VoidShard => &VOID_SHARD,
+        Accessory::OverdriveHorns => &OVERDRIVE_HORNS,
+        Accessory::TurboBooster => &TURBO_BOOSTER,
+        Accessory::OverdriveSpark => &OVERDRIVE_SPARK,
     }
 }
 

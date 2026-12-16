@@ -2230,7 +2230,11 @@ fn shop_controls_stay_inside_windows_between_phone_and_full_desktop() {
                         .all(|r| r.y >= header.y + header.h && r.y + r.h <= next.y)
                 );
                 label("12 / 12");
-                let name = p0nic::data::item_transform_tag(ItemId::Magnet).def().name.0;
+                let name = p0nic::data::item_transform_tag(ItemId::Magnet)
+                    .expect("Magnet carries CapitalDebt set tag")
+                    .def()
+                    .name
+                    .0;
                 assert!(
                     app.world.query::<Text>().iter().any(|(e, t)| {
                         !is_hidden_in_tree(&app.world, e)

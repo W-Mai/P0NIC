@@ -47,9 +47,9 @@ const MAX_VISIBLE_PEDESTALS: usize = 8;
 /// Maximum simultaneous stage members (player + nearest enemies + the hero's parts).
 pub const CAP: usize = 128;
 /// The hero's own stage members: shadow, base head/back (non-set items),
-/// 5 layered set heads, 5 layered set backs, up to 5 orbiters, 6 aura cubes,
-/// and 4 pop sparkles (`28 <= 31`, fitting cleanly in `u32` stage & portrait masks).
-pub const HERO_PARTS: usize = 28;
+/// 8 layered set heads, 8 layered set backs, up to 5 orbiters, 6 aura cubes,
+/// and 4 pop sparkles (`34 <= 63`, fitting cleanly in `u64` portrait masks).
+pub const HERO_PARTS: usize = 34;
 /// Actors the stage shows at once, leaving room for the hero's parts inside `CAP`.
 const ACTOR_CAP: usize = CAP - HERO_PARTS;
 
@@ -57,7 +57,7 @@ const PART_SHADOW: u8 = 0;
 const PART_HEAD: u8 = 1;
 const PART_BACK: u8 = 2;
 const PART_SET_HEAD: u8 = 3;
-const SET_SLOTS: u8 = 5;
+const SET_SLOTS: u8 = crate::data::TransformTag::COUNT as u8;
 const PART_SET_BACK: u8 = PART_SET_HEAD + SET_SLOTS;
 const PART_ORBIT: u8 = PART_SET_BACK + SET_SLOTS;
 const ORBIT_SLOTS: u8 = 5;
@@ -178,7 +178,7 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
 /// The hero's parts this frame, as a bitmask over the part slots.
 /// During `Cine::Transform { tag }`, all previously worn sets stay mounted from
 /// frame 0 while ONLY `tag`'s new modules fly in across Stages 1..3!
-fn wanted_parts(game: &Game) -> u32 {
+fn wanted_parts(game: &Game) -> u64 {
     if !game.sim.player.alive && !game.aftermath.falling() {
         return 0;
     }
@@ -189,16 +189,16 @@ fn wanted_parts(game: &Game) -> u32 {
     };
     // The stage only draws the shadow the ground view has let go of.
     let mut wanted = if ground_shadows_hero(game) {
-        0
+        0u64
     } else {
-        1u32 << PART_SHADOW
+        1u64 << PART_SHADOW
     };
     if look.transformations == 0 {
         if look.head.is_some() {
-            wanted |= 1 << PART_HEAD;
+            wanted |= 1u64 << PART_HEAD;
         }
         if look.back.is_some() {
-            wanted |= 1 << PART_BACK;
+            wanted |= 1u64 << PART_BACK;
         }
     } else {
         for tag in crate::data::TransformTag::ALL {
@@ -208,12 +208,12 @@ fn wanted_parts(game: &Game) -> u32 {
             if look.set_heads[idx].is_some()
                 && (!is_new || ms >= crate::model::TRANSFORM_HEAD_START_MS)
             {
-                wanted |= 1 << (PART_SET_HEAD + idx as u8);
+                wanted |= 1u64 << (PART_SET_HEAD + idx as u8);
             }
             if look.set_backs[idx].is_some()
                 && (!is_new || ms >= crate::model::TRANSFORM_BACK_START_MS)
             {
-                wanted |= 1 << (PART_SET_BACK + idx as u8);
+                wanted |= 1u64 << (PART_SET_BACK + idx as u8);
             }
         }
     }
@@ -223,7 +223,7 @@ fn wanted_parts(game: &Game) -> u32 {
             let is_new = assembling.is_some_and(|(t, _)| look.orbit_tags[i] == Some(t));
             let ms = assembling.map_or(u32::MAX, |(_, m)| m);
             if !is_new || ms >= crate::model::TRANSFORM_ORBIT_START_MS {
-                wanted |= 1 << (PART_ORBIT + index);
+                wanted |= 1u64 << (PART_ORBIT + index);
             }
         }
     }
@@ -233,7 +233,7 @@ fn wanted_parts(game: &Game) -> u32 {
             let is_new = assembling.is_some_and(|(t, _)| look.aura_tags[i] == Some(t));
             let ms = assembling.map_or(u32::MAX, |(_, m)| m);
             if !is_new || ms >= crate::model::TRANSFORM_ORBIT_START_MS {
-                wanted |= 1 << (PART_AURA + index);
+                wanted |= 1u64 << (PART_AURA + index);
             }
         }
     }
@@ -241,7 +241,7 @@ fn wanted_parts(game: &Game) -> u32 {
         || assembling.is_some_and(|(_, ms)| transform_beat_pop(ms) > Fixed::ZERO)
     {
         for index in 0..SPARKS {
-            wanted |= 1 << (PART_SPARK + index);
+            wanted |= 1u64 << (PART_SPARK + index);
         }
     }
     wanted
@@ -472,7 +472,7 @@ pub fn visible_set(game: &Game) -> ([u32; CAP], usize) {
     if game.sim.player.alive || game.aftermath.falling() {
         let wanted = wanted_parts(game);
         for slot in 0..PART_SLOTS {
-            if wanted & (1 << slot) != 0 && count < CAP {
+            if wanted & (1u64 << slot) != 0 && count < CAP {
                 out[count] = PART_UID_BASE + u32::from(slot);
                 count += 1;
             }
@@ -1440,8 +1440,8 @@ fn hero_look(game: &Game) -> Look {
             orbit: [None; 3],
             aura: None,
             transformations: 0,
-            set_heads: [None; 5],
-            set_backs: [None; 5],
+            set_heads: [None; crate::data::TransformTag::COUNT],
+            set_backs: [None; crate::data::TransformTag::COUNT],
             orbit_ring: [None; 5],
             orbit_tags: [None; 5],
             orbit_count: 3,
@@ -1714,7 +1714,7 @@ pub struct PortraitPlate {
 }
 
 thread_local! {
-    static PORTRAIT_MOUNTED: Cell<u32> = const { Cell::new(0) };
+    static PORTRAIT_MOUNTED: Cell<u64> = const { Cell::new(0) };
     /// Where the hero has turned to, in radians, and the clock it eased on.
     static PORTRAIT_TURN: Cell<Fixed> = const { Cell::new(Fixed::ZERO) };
     static PORTRAIT_TICK: Cell<u64> = const { Cell::new(0) };
@@ -1798,7 +1798,7 @@ pub fn track_portrait(
 }
 
 /// How many members the results portrait holds this tick.
-pub fn portrait_mounted() -> u32 {
+pub fn portrait_mounted() -> u64 {
     PORTRAIT_MOUNTED.with(Cell::get)
 }
 
@@ -1861,10 +1861,10 @@ pub fn reconcile_portrait(
 ) {
     let (up, wanted) =
         game.read(|g| (g.screen == crate::model::Screen::Results, portrait_parts(g)));
-    let mut mounted = 0u32;
+    let mut mounted = 0u64;
     for (entity, member) in members {
-        if up && wanted & (1 << member.slot) != 0 {
-            mounted |= 1 << member.slot;
+        if up && wanted & (1u64 << member.slot) != 0 {
+            mounted |= 1u64 << member.slot;
         } else {
             commands.despawn(entity);
         }
@@ -1872,7 +1872,7 @@ pub fn reconcile_portrait(
     if up {
         let stage = game.portrait_stage();
         for slot in 0..=PART_SLOTS {
-            if wanted & (1 << slot) != 0 && mounted & (1 << slot) == 0 {
+            if wanted & (1u64 << slot) != 0 && mounted & (1u64 << slot) == 0 {
                 commands.stage(&stage).spawn(
                     PortraitMember { slot },
                     StackVisual::from_model(game, move |handle| {
@@ -1888,35 +1888,35 @@ pub fn reconcile_portrait(
 
 /// The portrait's members as a bitmask: the body, the shadow and every part
 /// the look carries. No sparkles: the morph pop is over by then.
-fn portrait_parts(game: &Game) -> u32 {
+fn portrait_parts(game: &Game) -> u64 {
     let look = hero_look(game);
-    let mut wanted = 1u32 << PORTRAIT_BODY | 1 << (1 + PART_SHADOW);
+    let mut wanted = 1u64 << PORTRAIT_BODY | 1u64 << (1 + PART_SHADOW);
     if look.transformations == 0 {
         if look.head.is_some() {
-            wanted |= 1 << (1 + PART_HEAD);
+            wanted |= 1u64 << (1 + PART_HEAD);
         }
         if look.back.is_some() {
-            wanted |= 1 << (1 + PART_BACK);
+            wanted |= 1u64 << (1 + PART_BACK);
         }
     } else {
         for idx in 0..SET_SLOTS {
             let i = usize::from(idx);
             if look.set_heads[i].is_some() {
-                wanted |= 1 << (1 + PART_SET_HEAD + idx);
+                wanted |= 1u64 << (1 + PART_SET_HEAD + idx);
             }
             if look.set_backs[i].is_some() {
-                wanted |= 1 << (1 + PART_SET_BACK + idx);
+                wanted |= 1u64 << (1 + PART_SET_BACK + idx);
             }
         }
     }
     for index in 0..ORBIT_SLOTS {
         if look.orbit_ring[usize::from(index)].is_some() {
-            wanted |= 1 << (1 + PART_ORBIT + index);
+            wanted |= 1u64 << (1 + PART_ORBIT + index);
         }
     }
     for index in 0..AURA_CUBES {
         if look.aura_cubes[usize::from(index)].is_some() {
-            wanted |= 1 << (1 + PART_AURA + index);
+            wanted |= 1u64 << (1 + PART_AURA + index);
         }
     }
     wanted

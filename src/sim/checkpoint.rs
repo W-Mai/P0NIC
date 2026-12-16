@@ -22,7 +22,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // v13 keeps the entrance pulse and secret hint apart from visited rooms.
 // v14 appends pendulum laser state, ScopeCreep gold-note respawn timer,
 // and chained boss rush combo counters.
-const VERSION: u16 = 14;
+// v15 expands TransformTag to 8 sets and appends Tri-Phase Alchemist,
+// Void Kernel, and 996 Overdrive runtime counters.
+const VERSION: u16 = 15;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -955,6 +957,10 @@ record!(Sim {
     injuries:[None;3],drill:None,incoming:None,
     focus: None,
     next_spawn: None,
+    alch_hit_counter: 0,
+    alch_puddle_cd: Fixed::ZERO,
+    void_kill_counter: 0,
+    overdrive_timer: Fixed::ZERO,
 });
 
 // An integrity check for truncated/torn storage, not an authentication token.
@@ -996,6 +1002,10 @@ impl Sim {
             e.charge_combo.put(out);
             e.charge_total.put(out);
         }
+        self.alch_hit_counter.put(out);
+        self.alch_puddle_cd.put(out);
+        self.void_kill_counter.put(out);
+        self.overdrive_timer.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1092,6 +1102,12 @@ impl Sim {
                 e.charge_combo = u8::get(&mut payload)?;
                 e.charge_total = u8::get(&mut payload)?;
             }
+        }
+        if version >= 15 {
+            sim.alch_hit_counter = u8::get(&mut payload)?;
+            sim.alch_puddle_cd = Fixed::get(&mut payload)?;
+            sim.void_kill_counter = u8::get(&mut payload)?;
+            sim.overdrive_timer = Fixed::get(&mut payload)?;
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1327,6 +1343,10 @@ mod tests {
             e.charge_combo.put(&mut suffix);
             e.charge_total.put(&mut suffix);
         }
+        s.alch_hit_counter.put(&mut suffix);
+        s.alch_puddle_cd.put(&mut suffix);
+        s.void_kill_counter.put(&mut suffix);
+        s.overdrive_timer.put(&mut suffix);
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);

@@ -880,15 +880,29 @@ fn stratified_item_pools_and_3_to_1_refactor_merge() {
         let picked = sim.meta_pick_item_pool(ItemPool::RuleBreaker);
         assert_eq!(item_pool(picked), ItemPool::RuleBreaker);
     }
-    // Every item maps to one of the five transformation tags.
-    for id in ItemId::ALL {
-        let _ = item_transform_tag(id);
+    // Curated scarcity: CatalogMicro items carry NO transformation tag, while
+    // every one of the 8 transformation tags has curated RuleBreaker pieces.
+    assert_eq!(item_transform_tag(ItemId::CatOkr), None);
+    for tag in TransformTag::ALL {
+        let count = ItemId::ALL
+            .into_iter()
+            .filter(|&id| item_transform_tag(id) == Some(tag))
+            .count();
+        assert!(
+            count >= 6,
+            "{tag:?} should have >= 6 curated items, got {count}"
+        );
     }
-    // 3-to-1 Refactor Merge consumes 3 T1/T2 items, preserves 50% stats, and grants a T3 RuleBreaker.
+    // 3-to-1 Refactor Merge consumes 3 neutral T1/T2 Cat* items (never triggering
+    // an accidental set!), preserves 50% stats, and grants a T3 RuleBreaker.
     sim.enter_shop();
     sim.grant_item(ItemId::CatOkr, 1);
     sim.grant_item(ItemId::CatWeeklyReport, 1);
     sim.grant_item(ItemId::CatStandup, 1);
+    assert_eq!(
+        sim.transformations, 0,
+        "neutral Cat* filler must never unlock sets"
+    );
     assert!(sim.refactor_merge_ready());
     let before_len = sim.items.len();
     assert!(sim.refactor_merge_three());
@@ -896,8 +910,51 @@ fn stratified_item_pools_and_3_to_1_refactor_merge() {
     let newest = sim.items.last().unwrap();
     assert_eq!(newest.tier, 3);
     assert_eq!(item_pool(newest.def), ItemPool::RuleBreaker);
-    // All 3 sacrificed items were CapitalDebt -> 3 pieces earlier already unlocked Capital Reaper!
+}
+
+#[test]
+fn transformation_sets_require_three_distinct_pieces_and_power_all_eight_sets() {
+    use crate::data::{ActiveArtifactId, MiddlewareId, TransformTag};
+    let mut sim = Sim::new(cfg(WeaponId::ShortClub));
+    // 1. Duplicate copies of the same set item must ONLY count once!
+    sim.grant_item(ItemId::Magnet, 1);
+    sim.grant_item(ItemId::Magnet, 1);
+    sim.grant_item(ItemId::Magnet, 1);
+    assert_eq!(sim.tag_counts[TransformTag::CapitalDebt as usize], 1);
+    assert!(!sim.has_transformation(TransformTag::CapitalDebt));
+
+    // 2. Two more DISTINCT CapitalDebt pieces unlock Capital Reaper.
+    sim.grant_item(ItemId::Interest, 1);
+    sim.grant_item(ItemId::PiePromise, 1);
+    assert_eq!(sim.tag_counts[TransformTag::CapitalDebt as usize], 3);
     assert!(sim.has_transformation(TransformTag::CapitalDebt));
+
+    // 3. Void Kernel unlocks via distinct Item + Middleware + ActiveArtifact and grants Hover!
+    sim.grant_item(ItemId::NotFound404, 2);
+    sim.grant_middleware(MiddlewareId::GcBlackHole, 2);
+    sim.equip_active_artifact(ActiveArtifactId::VoidProjector);
+    assert!(sim.has_transformation(TransformTag::VoidKernel));
+    assert_eq!(sim.mobility(), crate::sim::Mobility::Hover);
+
+    // 4. 996 Overdrive unlocks and dashing grants +35 ASPD, +20 SPD, and shockwave!
+    sim.grant_item(ItemId::Overtime, 2);
+    sim.grant_item(ItemId::Involution, 2);
+    sim.grant_item(ItemId::DodgeBlast, 2);
+    assert!(sim.has_transformation(TransformTag::CrunchOverdrive));
+    let base_aspd = sim.stat(Stat::AttackSpeed);
+    let base_spd = sim.stat(Stat::Speed);
+    assert!(sim.trigger_dash(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO
+    }));
+    assert_eq!(sim.stat(Stat::AttackSpeed), base_aspd + 35);
+    assert_eq!(sim.stat(Stat::Speed), base_spd + 20);
+
+    // 5. Tri-Phase Alchemist unlocks cleanly with 3 distinct elemental pieces.
+    sim.grant_item(ItemId::FireSeed, 2);
+    sim.grant_item(ItemId::IceSeed, 2);
+    sim.grant_item(ItemId::WorkSmell, 2);
+    assert!(sim.has_transformation(TransformTag::ElementalAlch));
 }
 
 #[test]

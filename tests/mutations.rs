@@ -452,6 +452,9 @@ fn three_piece_transformations_dress_the_hero_with_zero_allocs() {
     let mech = mutations::look_with_transformations(&[], &[], TransformTag::HardwareOps.bit());
     let capy = mutations::look_with_transformations(&[], &[], TransformTag::SlackHeal.bit());
     let reaper = mutations::look_with_transformations(&[], &[], TransformTag::CapitalDebt.bit());
+    let alch = mutations::look_with_transformations(&[], &[], TransformTag::ElementalAlch.bit());
+    let void_k = mutations::look_with_transformations(&[], &[], TransformTag::VoidKernel.bit());
+    let rush = mutations::look_with_transformations(&[], &[], TransformTag::CrunchOverdrive.bit());
     let after = ALLOCS.with(std::cell::Cell::get);
 
     assert_eq!(after, before, "transformation look must not allocate");
@@ -474,8 +477,19 @@ fn three_piece_transformations_dress_the_hero_with_zero_allocs() {
     assert_eq!(reaper.head, Some(Accessory::ExecShades));
     assert_eq!(reaper.back, Some(Accessory::CapitalCape));
     assert!(reaper.orbit.contains(&Some(Accessory::KlineHalo)));
+    assert_eq!(alch.head, Some(Accessory::AlchGoggles));
+    assert_eq!(alch.back, Some(Accessory::AlchCanisters));
+    assert!(alch.orbit.contains(&Some(Accessory::AlchFlask)));
+    assert_eq!(void_k.head, Some(Accessory::VoidCrown));
+    assert_eq!(void_k.back, Some(Accessory::VoidRing));
+    assert!(void_k.orbit.contains(&Some(Accessory::VoidShard)));
+    assert_eq!(void_k.gait, Gait::Float);
+    assert_eq!(rush.head, Some(Accessory::OverdriveHorns));
+    assert_eq!(rush.back, Some(Accessory::TurboBooster));
+    assert!(rush.orbit.contains(&Some(Accessory::OverdriveSpark)));
+    assert_eq!(rush.gait, Gait::Skitter);
 
-    // Stacking ALL 5 sets simultaneously wears EVERY head, EVERY back, and ALL 5
+    // Stacking ALL 8 sets simultaneously wears EVERY head, EVERY back, and 5
     // distinct orbiters without overwriting earlier sets, at stratified non-clashing heights!
     let all_bits = TransformTag::ALL.iter().fold(0u8, |m, t| m | t.bit());
     let before_all = ALLOCS.with(std::cell::Cell::get);
@@ -489,17 +503,17 @@ fn three_piece_transformations_dress_the_hero_with_zero_allocs() {
     let after_all = ALLOCS.with(std::cell::Cell::get);
     assert_eq!(
         after_all, before_all,
-        "5-set layered look must not allocate"
+        "8-set layered look must not allocate"
     );
     assert_eq!(stacked.transformations, all_bits);
     assert!(
         stacked.set_heads.iter().all(Option::is_some),
-        "all 5 set heads must be worn simultaneously: {:?}",
+        "all 8 set heads must be worn simultaneously: {:?}",
         stacked.set_heads
     );
     assert!(
         stacked.set_backs.iter().all(Option::is_some),
-        "all 5 set backs must be worn simultaneously: {:?}",
+        "all 8 set backs must be worn simultaneously: {:?}",
         stacked.set_backs
     );
     assert_eq!(stacked.orbit_count, 5);

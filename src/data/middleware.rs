@@ -2,13 +2,13 @@
 //! - 16 Execution-Ring Middleware plugins (`MiddlewareId`)
 //! - 6 Chargeable Active Artifacts (`ActiveArtifactId`)
 //! - 8 Hotfix Macros (`HotfixMacroId`)
-//! - 5 Three-Piece Voxel Transformations (`TransformTag`)
-//! - Stratified loot pools and deterministic transformation tags for every item and weapon.
+//! - 8 Three-Piece Voxel Transformations (`TransformTag`)
+//! - Stratified loot pools and curated transformation tags so sets feel earned.
 
-use super::{EffectSpec, ItemId, Stat, Text, WeaponId, WeaponTag};
+use super::{ItemId, Text, WeaponId};
 
-/// Which of the 5 three-piece transformation lineages a weapon, middleware, or
-/// passive item contributes to.
+/// Which of the 8 three-piece transformation lineages a curated weapon,
+/// middleware, active artifact, or signature item contributes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum TransformTag {
@@ -17,16 +17,22 @@ pub enum TransformTag {
     SlackHeal = 2,
     HardwareOps = 3,
     CapitalDebt = 4,
+    ElementalAlch = 5,
+    VoidKernel = 6,
+    CrunchOverdrive = 7,
 }
 
 impl TransformTag {
-    pub const COUNT: usize = 5;
+    pub const COUNT: usize = 8;
     pub const ALL: [Self; Self::COUNT] = [
         Self::MemeCat,
         Self::AiCode,
         Self::SlackHeal,
         Self::HardwareOps,
         Self::CapitalDebt,
+        Self::ElementalAlch,
+        Self::VoidKernel,
+        Self::CrunchOverdrive,
     ];
 
     pub const fn bit(self) -> u8 {
@@ -89,6 +95,33 @@ pub static TRANSFORMS: [TransformDef; TransformTag::COUNT] = [
         desc: (
             "+8% damage per 50 materials (max +40%). Gain 25% less Tech Debt.",
             "每 50 材料全伤 +8%（最多 +40%），技术债涨幅减免 25%。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::ElementalAlch,
+        name: ("Tri-Phase Alchemist", "三相炼金师"),
+        short: ("Alch", "三相"),
+        desc: (
+            "Every 5th hit spills Coffee/Oil/Cryo; reactions +45% dmg & +30% range.",
+            "每 5 次命中泼洒咖啡/油污/液氮，元素反应伤害 +45% 范围 +30%。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::VoidKernel,
+        name: ("Void Kernel", "虚空内核"),
+        short: ("Void", "虚空"),
+        desc: (
+            "Hover. Every 6 kills collapses a void well; +1 pierce & +25% crit dmg inside.",
+            "低空悬浮。每 6 杀生成黑洞吸怪吞弹，弹幕 +1 穿透且黑洞内暴伤 +25%。",
+        ),
+    },
+    TransformDef {
+        tag: TransformTag::CrunchOverdrive,
+        name: ("996 Overdrive", "996 狂暴引擎"),
+        short: ("Rush", "狂暴"),
+        desc: (
+            "Dash CD -30%; dashing fires a shockwave & grants +35% ASPD +20% SPD for 2.5s.",
+            "冲刺冷却 -30%，冲刺释放冲击波并获得 2.5 秒攻速 +35% 移速 +20%。",
         ),
     },
 ];
@@ -185,7 +218,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 4,
         price: [60, 88, 128, 180],
         scope: MiddlewareScope::Downstream,
-        tag: TransformTag::AiCode,
+        tag: TransformTag::VoidKernel,
     },
     MiddlewareDef {
         id: MiddlewareId::PointerBus,
@@ -198,7 +231,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 3,
         price: [50, 74, 110, 158],
         scope: MiddlewareScope::BothNeighbors,
-        tag: TransformTag::AiCode,
+        tag: TransformTag::CapitalDebt,
     },
     MiddlewareDef {
         id: MiddlewareId::GcBlackHole,
@@ -211,7 +244,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 4,
         price: [62, 90, 130, 184],
         scope: MiddlewareScope::Downstream,
-        tag: TransformTag::AiCode,
+        tag: TransformTag::VoidKernel,
     },
     MiddlewareDef {
         id: MiddlewareId::HotReloadBeam,
@@ -224,7 +257,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 4,
         price: [58, 86, 124, 176],
         scope: MiddlewareScope::Downstream,
-        tag: TransformTag::HardwareOps,
+        tag: TransformTag::SlackHeal,
     },
     MiddlewareDef {
         id: MiddlewareId::ForkThread,
@@ -250,7 +283,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 2,
         price: [36, 56, 86, 124],
         scope: MiddlewareScope::BothNeighbors,
-        tag: TransformTag::AiCode,
+        tag: TransformTag::CrunchOverdrive,
     },
     MiddlewareDef {
         id: MiddlewareId::EspressoPump,
@@ -263,7 +296,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 2,
         price: [34, 52, 80, 118],
         scope: MiddlewareScope::Downstream,
-        tag: TransformTag::SlackHeal,
+        tag: TransformTag::ElementalAlch,
     },
     MiddlewareDef {
         id: MiddlewareId::CryoPipe,
@@ -276,7 +309,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 2,
         price: [34, 52, 80, 118],
         scope: MiddlewareScope::Downstream,
-        tag: TransformTag::HardwareOps,
+        tag: TransformTag::ElementalAlch,
     },
     MiddlewareDef {
         id: MiddlewareId::OrbitMiddleware,
@@ -328,7 +361,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 3,
         price: [48, 72, 108, 154],
         scope: MiddlewareScope::Downstream,
-        tag: TransformTag::AiCode,
+        tag: TransformTag::MemeCat,
     },
     MiddlewareDef {
         id: MiddlewareId::FlameBarrel,
@@ -354,7 +387,7 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         rarity: 3,
         price: [50, 74, 110, 158],
         scope: MiddlewareScope::BothNeighbors,
-        tag: TransformTag::AiCode,
+        tag: TransformTag::CrunchOverdrive,
     },
     MiddlewareDef {
         id: MiddlewareId::ShieldProxy,
@@ -462,7 +495,7 @@ pub static ACTIVE_ARTIFACTS: [ActiveArtifactDef; ActiveArtifactId::COUNT] = [
         ),
         charge_cost: 4,
         price: 75,
-        tag: TransformTag::HardwareOps,
+        tag: TransformTag::CrunchOverdrive,
     },
     ActiveArtifactDef {
         id: ActiveArtifactId::VoidProjector,
@@ -473,7 +506,7 @@ pub static ACTIVE_ARTIFACTS: [ActiveArtifactDef; ActiveArtifactId::COUNT] = [
         ),
         charge_cost: 6,
         price: 80,
-        tag: TransformTag::CapitalDebt,
+        tag: TransformTag::VoidKernel,
     },
 ];
 
@@ -614,177 +647,183 @@ pub fn item_pool(id: ItemId) -> ItemPool {
     }
 }
 
-/// Map each item to one of the five transformation tags without allocation.
-pub fn item_transform_tag(id: ItemId) -> TransformTag {
-    let def = id.def();
-    for eff in def.effects {
-        match *eff {
-            EffectSpec::DropDb
-            | EffectSpec::IfItRuns
-            | EffectSpec::ShitMountain
-            | EffectSpec::StackOverflow
-            | EffectSpec::MemLeak
-            | EffectSpec::Deadlock
-            | EffectSpec::Breakpoint
-            | EffectSpec::LoopPierce
-            | EffectSpec::AltF4
-            | EffectSpec::LegacyBug
-            | EffectSpec::AcceptAll => return TransformTag::AiCode,
+/// Map curated signature / rule-breaker items onto one of the 8 transformation
+/// sets. Generic stat stones and all 707 `Cat*` micro-mod items return `None`,
+/// so three-piece transformations must be intentionally built rather than
+/// stumbling into multiple sets by buying random stat filler.
+pub const fn item_transform_tag(id: ItemId) -> Option<TransformTag> {
+    match id {
+        // 0. Cyber Cat God (赛博猫神)
+        ItemId::Yolo
+        | ItemId::AlreadyCrying
+        | ItemId::Goods
+        | ItemId::Graceful
+        | ItemId::BuckPass
+        | ItemId::TrackerMark
+        | ItemId::BeastTrophy
+        | ItemId::EagleEye
+        | ItemId::QuiverOfPlenty => Some(TransformTag::MemeCat),
 
-            EffectSpec::Flight
-            | EffectSpec::SlackRegen
-            | EffectSpec::LieFlat
-            | EffectSpec::Leisurely
-            | EffectSpec::MentalResign
-            | EffectSpec::OldSelf
-            | EffectSpec::Hotfix
-            | EffectSpec::Revive
-            | EffectSpec::UndoShield => return TransformTag::SlackHeal,
+        // 1. AGI Singularity (AGI 奇点)
+        ItemId::IfItRuns
+        | ItemId::ShitMountain
+        | ItemId::StackOverflow
+        | ItemId::Breakpoint
+        | ItemId::LegacyBug
+        | ItemId::AcceptAll
+        | ItemId::JackOfAll
+        | ItemId::VersatileCharm => Some(TransformTag::AiCode),
 
-            EffectSpec::P0Incident
-            | EffectSpec::BlameShield
-            | EffectSpec::Thorns
-            | EffectSpec::DodgeBlast
-            | EffectSpec::BurnOnHit
-            | EffectSpec::ChillOnHit
-            | EffectSpec::ExternalFriction
-            | EffectSpec::ExtraProjectile => return TransformTag::HardwareOps,
+        // 2. Zen Capybara (禅意水豚王)
+        ItemId::Slacking
+        | ItemId::LieFlat
+        | ItemId::Leisurely
+        | ItemId::MentalResign
+        | ItemId::OldSelf
+        | ItemId::UndoCtrlZ
+        | ItemId::Revive
+        | ItemId::HealingTouch
+        | ItemId::MercyGrace
+        | ItemId::GuardianOath
+        | ItemId::SanctuaryWard => Some(TransformTag::SlackHeal),
 
-            EffectSpec::FreeReroll
-            | EffectSpec::Disclaimer
-            | EffectSpec::Involution
-            | EffectSpec::Overtime
-            | EffectSpec::Interest
-            | EffectSpec::HarvestBonus
-            | EffectSpec::CyberRecon
-            | EffectSpec::CardCheck
-            | EffectSpec::CrateLuck
-            | EffectSpec::Magnet => return TransformTag::CapitalDebt,
+        // 3. P0 Firefight Mech (P0 救火机甲)
+        ItemId::P0Incident
+        | ItemId::BlameShield
+        | ItemId::Hotfix
+        | ItemId::ExternalFriction
+        | ItemId::Thorns
+        | ItemId::ExtraShot
+        | ItemId::IronSkin
+        | ItemId::StoneHeart
+        | ItemId::SpareParts => Some(TransformTag::HardwareOps),
 
-            EffectSpec::Confuse
-            | EffectSpec::Yolo
-            | EffectSpec::AlreadyCrying
-            | EffectSpec::Goods
-            | EffectSpec::Graceful
-            | EffectSpec::Hurried
-            | EffectSpec::Heretic
-            | EffectSpec::WorksOnMyMachine
-            | EffectSpec::WorkSmell
-            | EffectSpec::HairLoss
-            | EffectSpec::BuckPass => return TransformTag::MemeCat,
+        // 4. Capital Reaper (资本收割者)
+        ItemId::PiePromise
+        | ItemId::CyberRecon
+        | ItemId::CardCheck
+        | ItemId::Disclaimer
+        | ItemId::Interest
+        | ItemId::Magnet => Some(TransformTag::CapitalDebt),
 
-            EffectSpec::StatAdd(stat, _) | EffectSpec::StatMul(stat, _) => {
-                // Refine catalog `StatAdd` items by name keywords first so
-                // workplace/tech/zen names land in their natural thematic set.
-                if let Some(tag) = keyword_tag(def.name.0, def.name.1) {
-                    return tag;
-                }
-                return match stat {
-                    Stat::MaxHp | Stat::HpRegen | Stat::LifeSteal => TransformTag::SlackHeal,
-                    Stat::Armor | Stat::Explosion | Stat::MeleeDamage => TransformTag::HardwareOps,
-                    Stat::Harvest | Stat::Luck => TransformTag::CapitalDebt,
-                    Stat::AttackSpeed | Stat::Range | Stat::RangedDamage => TransformTag::AiCode,
-                    Stat::Damage | Stat::CritChance | Stat::Dodge | Stat::Speed => {
-                        TransformTag::MemeCat
-                    }
-                };
-            }
-            EffectSpec::None => {}
-        }
+        // 5. Tri-Phase Alchemist (三相炼金师)
+        ItemId::WorkSmell
+        | ItemId::WorksOnMyMachine
+        | ItemId::Heretic
+        | ItemId::FireSeed
+        | ItemId::IceSeed
+        | ItemId::BlastRing
+        | ItemId::ManaFont
+        | ItemId::SpellEcho
+        | ItemId::DeadlyPoison => Some(TransformTag::ElementalAlch),
+
+        // 6. Void Kernel (虚空内核)
+        ItemId::NotFound404
+        | ItemId::DropDb
+        | ItemId::MemLeak
+        | ItemId::Deadlock
+        | ItemId::AltF4
+        | ItemId::LoopHole
+        | ItemId::SkyCity
+        | ItemId::ShadowCloak => Some(TransformTag::VoidKernel),
+
+        // 7. 996 Overdrive (996 狂暴引擎)
+        ItemId::Overtime
+        | ItemId::Involution
+        | ItemId::Hurried
+        | ItemId::HairLoss
+        | ItemId::DodgeBlast
+        | ItemId::SpeedRing
+        | ItemId::WarPaint
+        | ItemId::BerserkHeart
+        | ItemId::Overclock => Some(TransformTag::CrunchOverdrive),
+
+        _ => None,
     }
-    keyword_tag(def.name.0, def.name.1).unwrap_or(TransformTag::MemeCat)
 }
 
-/// Map each weapon to one of the five transformation tags.
-pub fn weapon_transform_tag(id: WeaponId) -> TransformTag {
+/// Map curated signature weapons onto one of the 8 transformation sets.
+/// Basic starter clubs/arrows and `Cat*` catalog variants return `None`.
+pub const fn weapon_transform_tag(id: WeaponId) -> Option<TransformTag> {
     match id {
+        // 0. Cyber Cat God
+        WeaponId::TuiTuiTui
+        | WeaponId::PoDing
+        | WeaponId::ButterflyHoming
+        | WeaponId::StarOrbit
+        | WeaponId::HawkEye
+        | WeaponId::TwinFang
+        | WeaponId::BeastSnare
+        | WeaponId::TrophyRifle => Some(TransformTag::MemeCat),
+
+        // 1. AGI Singularity
         WeaponId::KeyboardWarrior
         | WeaponId::CopyPaste
-        | WeaponId::Bsod
         | WeaponId::Regex
         | WeaponId::MergeConflict
-        | WeaponId::CtrlF => return TransformTag::AiCode,
-        WeaponId::TuiTuiTui | WeaponId::PoDing => return TransformTag::MemeCat,
-        _ => {}
-    }
-    let def = id.def();
-    if let Some(tag) = keyword_tag(def.name.0, def.name.1) {
-        return tag;
-    }
-    if let Some(tag) = def.tags.first() {
-        return match tag {
-            WeaponTag::Lightning | WeaponTag::Arcane => TransformTag::AiCode,
-            WeaponTag::Explosive | WeaponTag::Fire | WeaponTag::Ice | WeaponTag::Blunt => {
-                TransformTag::HardwareOps
-            }
-            WeaponTag::Gun => TransformTag::CapitalDebt,
-            WeaponTag::Blade | WeaponTag::Bow | WeaponTag::Pierce => TransformTag::MemeCat,
-        };
-    }
-    TransformTag::MemeCat
-}
+        | WeaponId::CtrlF
+        | WeaponId::BalanceBlade
+        | WeaponId::AdaptableOrb
+        | WeaponId::FrameSpike => Some(TransformTag::AiCode),
 
-fn keyword_tag(en: &str, zh: &str) -> Option<TransformTag> {
-    if en.contains("Log")
-        || en.contains("Test")
-        || en.contains("Code")
-        || en.contains("Auto")
-        || en.contains("Bug")
-        || en.contains("Cpu")
-        || en.contains("Gpu")
-        || en.contains("Switch")
-        || en.contains("Cable")
-        || en.contains("Regression")
-        || zh.contains("代码")
-        || zh.contains("测试")
-        || zh.contains("日志")
-        || zh.contains("自动")
-    {
-        return Some(TransformTag::AiCode);
+        // 2. Zen Capybara
+        WeaponId::LightOrb
+        | WeaponId::OfudaScatter
+        | WeaponId::RiceBurst
+        | WeaponId::PrayerBead
+        | WeaponId::MercyCaduceus
+        | WeaponId::LifeBloom
+        | WeaponId::SanctuaryBell
+        | WeaponId::SqueakBolt => Some(TransformTag::SlackHeal),
+
+        // 3. P0 Firefight Mech
+        WeaponId::Burst
+        | WeaponId::BurstShell
+        | WeaponId::Missile
+        | WeaponId::HeavyClub
+        | WeaponId::LaserBeam
+        | WeaponId::BulwarkHammer
+        | WeaponId::IronWall
+        | WeaponId::AegisMace
+        | WeaponId::GearLauncher => Some(TransformTag::HardwareOps),
+
+        // 4. Capital Reaper
+        WeaponId::MultiArrow
+        | WeaponId::CrossDanmaku
+        | WeaponId::StaplerShot
+        | WeaponId::ScrapShot => Some(TransformTag::CapitalDebt),
+
+        // 5. Tri-Phase Alchemist
+        WeaponId::FireStrike
+        | WeaponId::IceStrike
+        | WeaponId::FireArrow
+        | WeaponId::IceArrow
+        | WeaponId::Fireball
+        | WeaponId::IceShard
+        | WeaponId::ArcaneBolt
+        | WeaponId::ManaNova
+        | WeaponId::EmberFlick => Some(TransformTag::ElementalAlch),
+
+        // 6. Void Kernel
+        WeaponId::Bsod
+        | WeaponId::SpiralDanmaku
+        | WeaponId::RingDanmaku
+        | WeaponId::NullDart
+        | WeaponId::LevitationStone
+        | WeaponId::ShadowDagger
+        | WeaponId::VenomKiss
+        | WeaponId::NightArrow => Some(TransformTag::VoidKernel),
+
+        // 7. 996 Overdrive
+        WeaponId::Shock
+        | WeaponId::ShockArrow
+        | WeaponId::SparkOrb
+        | WeaponId::FastClub
+        | WeaponId::Combo
+        | WeaponId::WarCleaver
+        | WeaponId::BloodAxe
+        | WeaponId::TeslaCoil => Some(TransformTag::CrunchOverdrive),
+
+        _ => None,
     }
-    if en.contains("Okr")
-        || en.contains("Report")
-        || en.contains("Standup")
-        || en.contains("Burn Rate")
-        || en.contains("Review")
-        || en.contains("Fortune")
-        || en.contains("Harvest")
-        || en.contains("Coin")
-        || en.contains("Loot")
-        || zh.contains("周报")
-        || zh.contains("绩效")
-        || zh.contains("需求")
-        || zh.contains("打卡")
-    {
-        return Some(TransformTag::CapitalDebt);
-    }
-    if en.contains("Wu Wei")
-        || en.contains("Flow")
-        || en.contains("Sunyata")
-        || en.contains("Resignation")
-        || en.contains("Vital")
-        || en.contains("Heal")
-        || en.contains("Mercy")
-        || zh.contains("无为")
-        || zh.contains("心流")
-        || zh.contains("离职")
-        || zh.contains("生命")
-    {
-        return Some(TransformTag::SlackHeal);
-    }
-    if en.contains("Mech")
-        || en.contains("Armor")
-        || en.contains("Guard")
-        || en.contains("Titan")
-        || en.contains("Shield")
-        || en.contains("Burst")
-        || en.contains("Hammer")
-        || en.contains("Cannon")
-        || zh.contains("机甲")
-        || zh.contains("护甲")
-        || zh.contains("泰坦")
-    {
-        return Some(TransformTag::HardwareOps);
-    }
-    None
 }

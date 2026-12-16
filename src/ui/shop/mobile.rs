@@ -263,9 +263,12 @@ fn set_detail(game: &GameHandle) -> String {
     } else {
         match game.ring_slots()[selected(game)].kind {
             RingSlotKind::Weapon(id) => weapon_transform_tag(id),
-            RingSlotKind::Middleware(id) => id.def().tag,
+            RingSlotKind::Middleware(id) => Some(id.def().tag),
             RingSlotKind::Empty => return String::new(),
         }
+    };
+    let Some(tag) = tag else {
+        return String::new();
     };
     let hud = game.hud();
     let count = if hud.transformations & tag.bit() != 0 {

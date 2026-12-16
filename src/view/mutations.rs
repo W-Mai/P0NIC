@@ -21,9 +21,16 @@ pub const TINT_EMBER: [u8; 3] = [250, 140, 50];
 pub const TINT_GOLD: [u8; 3] = [250, 204, 72];
 pub const TINT_HEX: [u8; 3] = [150, 96, 226];
 pub const TINT_GREY: [u8; 3] = [140, 150, 140];
+pub const TINT_EMERALD: [u8; 3] = [76, 228, 168];
 /// Every tint the fold can produce, in the order the stage's banks are built.
-pub const TINTS: [[u8; 3]; 6] = [
-    TINT_RED, TINT_ICE, TINT_EMBER, TINT_GOLD, TINT_HEX, TINT_GREY,
+pub const TINTS: [[u8; 3]; 7] = [
+    TINT_RED,
+    TINT_ICE,
+    TINT_EMBER,
+    TINT_GOLD,
+    TINT_HEX,
+    TINT_GREY,
+    TINT_EMERALD,
 ];
 
 /// Smallest and largest hero the fold will hand out.
@@ -81,6 +88,15 @@ pub enum Accessory {
     ExecShades,
     CapitalCape,
     KlineHalo,
+    AlchGoggles,
+    AlchCanisters,
+    AlchFlask,
+    VoidCrown,
+    VoidRing,
+    VoidShard,
+    OverdriveHorns,
+    TurboBooster,
+    OverdriveSpark,
 }
 
 impl Accessory {
@@ -114,6 +130,15 @@ impl Accessory {
         Accessory::ExecShades,
         Accessory::CapitalCape,
         Accessory::KlineHalo,
+        Accessory::AlchGoggles,
+        Accessory::AlchCanisters,
+        Accessory::AlchFlask,
+        Accessory::VoidCrown,
+        Accessory::VoidRing,
+        Accessory::VoidShard,
+        Accessory::OverdriveHorns,
+        Accessory::TurboBooster,
+        Accessory::OverdriveSpark,
     ];
 
     /// Total accessory variants backed by `stage`'s part variant pool.
@@ -132,7 +157,10 @@ impl Accessory {
             | Accessory::AgiVisor
             | Accessory::Tangerine
             | Accessory::MechHelm
-            | Accessory::ExecShades => Slot::Head,
+            | Accessory::ExecShades
+            | Accessory::AlchGoggles
+            | Accessory::VoidCrown
+            | Accessory::OverdriveHorns => Slot::Head,
             Accessory::FeatherWings
             | Accessory::Keyboard
             | Accessory::Database
@@ -141,7 +169,10 @@ impl Accessory {
             | Accessory::NeuralWings
             | Accessory::LotusHalo
             | Accessory::MechPauldrons
-            | Accessory::CapitalCape => Slot::Back,
+            | Accessory::CapitalCape
+            | Accessory::AlchCanisters
+            | Accessory::VoidRing
+            | Accessory::TurboBooster => Slot::Back,
             Accessory::Flies
             | Accessory::Magnet
             | Accessory::Coins
@@ -149,7 +180,10 @@ impl Accessory {
             | Accessory::LaserCat
             | Accessory::NeuralNode
             | Accessory::ZenOrb
-            | Accessory::KlineHalo => Slot::Orbit,
+            | Accessory::KlineHalo
+            | Accessory::AlchFlask
+            | Accessory::VoidShard
+            | Accessory::OverdriveSpark => Slot::Orbit,
         }
     }
 }
@@ -218,10 +252,29 @@ impl Accessory {
                     (Fixed::from_ratio(96, 100), Fixed::ZERO)
                 }
             }
+            Accessory::AlchGoggles => {
+                if multi {
+                    (Fixed::from_ratio(74, 100), Fixed::from_int(9))
+                } else {
+                    (Fixed::from_ratio(72, 100), Fixed::from_int(8))
+                }
+            }
+            Accessory::OverdriveHorns => {
+                if multi {
+                    (Fixed::from_ratio(92, 100), Fixed::from_int(4))
+                } else {
+                    (Fixed::from_ratio(88, 100), Fixed::from_int(2))
+                }
+            }
+            Accessory::VoidCrown => {
+                if multi {
+                    (Fixed::from_ratio(124, 100), Fixed::ZERO)
+                } else {
+                    (Fixed::from_ratio(104, 100), Fixed::ZERO)
+                }
+            }
             // Back zone depth-stepped front-to-back AND low-to-high so wearing
-            // 2..5 sets forms a layered mecha-seraph silhouette with zero mesh pileup:
-            // CyberTail (0.14,-12) < CapitalCape (0.26,-13) < MechPauldrons (0.48,-3)
-            // < NeuralWings (0.68,-20) < LotusHalo (1.02,-26).
+            // multiple sets forms a layered mecha-seraph silhouette with zero mesh pileup.
             Accessory::FeatherWings
             | Accessory::Keyboard
             | Accessory::Database
@@ -247,11 +300,32 @@ impl Accessory {
                     (Fixed::from_ratio(48, 100), Fixed::from_int(-9))
                 }
             }
+            Accessory::AlchCanisters => {
+                if multi {
+                    (Fixed::from_ratio(38, 100), Fixed::from_int(-11))
+                } else {
+                    (Fixed::from_ratio(46, 100), Fixed::from_int(-10))
+                }
+            }
+            Accessory::TurboBooster => {
+                if multi {
+                    (Fixed::from_ratio(56, 100), Fixed::from_int(-16))
+                } else {
+                    (Fixed::from_ratio(48, 100), Fixed::from_int(-11))
+                }
+            }
             Accessory::NeuralWings => {
                 if multi {
                     (Fixed::from_ratio(68, 100), Fixed::from_int(-20))
                 } else {
                     (Fixed::from_ratio(48, 100), Fixed::from_int(-10))
+                }
+            }
+            Accessory::VoidRing => {
+                if multi {
+                    (Fixed::from_ratio(86, 100), Fixed::from_int(-23))
+                } else {
+                    (Fixed::from_ratio(56, 100), Fixed::from_int(-12))
                 }
             }
             Accessory::LotusHalo => {
@@ -268,7 +342,10 @@ impl Accessory {
             | Accessory::LaserCat
             | Accessory::NeuralNode
             | Accessory::ZenOrb
-            | Accessory::KlineHalo => (Fixed::from_ratio(45, 100), Fixed::ZERO),
+            | Accessory::KlineHalo
+            | Accessory::AlchFlask
+            | Accessory::VoidShard
+            | Accessory::OverdriveSpark => (Fixed::from_ratio(45, 100), Fixed::ZERO),
         }
     }
 }
@@ -309,9 +386,9 @@ pub struct Look {
     /// Bitmask of visibly worn 3-piece transformations (`TransformTag::bit()`).
     pub transformations: u8,
     /// Layered per-set headgear (all active sets wear simultaneously!).
-    pub set_heads: [Option<Accessory>; 5],
+    pub set_heads: [Option<Accessory>; crate::data::TransformTag::COUNT],
     /// Layered per-set back chassis (all active sets wear simultaneously!).
-    pub set_backs: [Option<Accessory>; 5],
+    pub set_backs: [Option<Accessory>; crate::data::TransformTag::COUNT],
     /// Full orbital ring (3 for items/single-set, up to 5 when stacking 2..5 sets).
     pub orbit_ring: [Option<Accessory>; 5],
     /// Which transformation owns each `orbit_ring` entry (for additive assembly animation).
@@ -335,8 +412,8 @@ impl Default for Look {
             orbit: [None; 3],
             aura: None,
             transformations: 0,
-            set_heads: [None; 5],
-            set_backs: [None; 5],
+            set_heads: [None; crate::data::TransformTag::COUNT],
+            set_backs: [None; crate::data::TransformTag::COUNT],
             orbit_ring: [None; 5],
             orbit_tags: [None; 5],
             orbit_count: 3,
@@ -405,9 +482,9 @@ pub fn look_for_hero_layered(
         stack.add(weapon_parts(weapon.def), WEAPON_RARITY);
     }
 
-    let mut set_heads = [None; 5];
-    let mut set_backs = [None; 5];
-    let mut active_tags = [None; 5];
+    let mut set_heads = [None; TransformTag::COUNT];
+    let mut set_backs = [None; TransformTag::COUNT];
+    let mut active_tags = [None; TransformTag::COUNT];
     let mut active_n = 0usize;
 
     if transformations != 0 {
@@ -550,6 +627,39 @@ fn transformation_parts(tag: crate::data::TransformTag) -> Parts {
             head: Some(Accessory::ExecShades),
             back: Some(Accessory::CapitalCape),
             orbit: Some(Accessory::KlineHalo),
+            aura: Some(Aura::Fire),
+        },
+        // Tri-Phase Alchemist: brass tri-lens goggles, triple reagent canisters, floating alchemy flasks.
+        TransformTag::ElementalAlch => Parts {
+            grow: 1,
+            shrink: 0,
+            tint: Some(TINT_EMERALD),
+            gait: Some(Gait::Hop),
+            head: Some(Accessory::AlchGoggles),
+            back: Some(Accessory::AlchCanisters),
+            orbit: Some(Accessory::AlchFlask),
+            aura: Some(Aura::Ice),
+        },
+        // Void Kernel: obsidian singularity crown, vertical gravitational ring, reality-tear shards.
+        TransformTag::VoidKernel => Parts {
+            grow: 1,
+            shrink: 0,
+            tint: Some(TINT_HEX),
+            gait: Some(Gait::Float),
+            head: Some(Accessory::VoidCrown),
+            back: Some(Accessory::VoidRing),
+            orbit: Some(Accessory::VoidShard),
+            aura: Some(Aura::Hex),
+        },
+        // 996 Overdrive: crimson overclock horns, twin jet-turbine boosters, spark turbines.
+        TransformTag::CrunchOverdrive => Parts {
+            grow: 1,
+            shrink: 0,
+            tint: Some(TINT_RED),
+            gait: Some(Gait::Skitter),
+            head: Some(Accessory::OverdriveHorns),
+            back: Some(Accessory::TurboBooster),
+            orbit: Some(Accessory::OverdriveSpark),
             aura: Some(Aura::Fire),
         },
     }
@@ -828,8 +938,8 @@ impl Stack {
             orbit: self.orbit.map(|slot| slot.map(|(part, _)| part)),
             aura: self.aura.map(|(aura, _)| aura),
             transformations: 0,
-            set_heads: [None; 5],
-            set_backs: [None; 5],
+            set_heads: [None; crate::data::TransformTag::COUNT],
+            set_backs: [None; crate::data::TransformTag::COUNT],
             orbit_ring: [None; 5],
             orbit_tags: [None; 5],
             orbit_count: 3,

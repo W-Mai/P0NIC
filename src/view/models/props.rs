@@ -390,53 +390,83 @@ fn item_palette(id: ItemId) -> Palette {
         } else if name_en.contains("Coffee") || name_zh.contains("咖啡") {
             Palette::new([182, 112, 64], [78, 44, 28], [255, 216, 124])
         } else {
-            // Harmonized multi-material palette from the item's 3-piece Set identity!
+            // Harmonized multi-material palette from the item's 3-piece Set identity (or neutral studio palette)!
             match (item_transform_tag(id), var) {
-                (TransformTag::MemeCat, 0) => {
+                (Some(TransformTag::MemeCat), 0) => {
                     Palette::new([214, 102, 246], [76, 44, 118], [255, 206, 84])
                 }
-                (TransformTag::MemeCat, 1) => {
+                (Some(TransformTag::MemeCat), 1) => {
                     Palette::new([244, 118, 162], [86, 46, 98], [116, 244, 255])
                 }
-                (TransformTag::MemeCat, _) => {
+                (Some(TransformTag::MemeCat), _) => {
                     Palette::new([248, 158, 74], [98, 48, 96], [255, 234, 128])
                 }
-                (TransformTag::AiCode, 0) => {
+                (Some(TransformTag::AiCode), 0) => {
                     Palette::new([74, 184, 248], [40, 56, 102], [116, 252, 238])
                 }
-                (TransformTag::AiCode, 1) => {
+                (Some(TransformTag::AiCode), 1) => {
                     Palette::new([126, 118, 252], [46, 48, 104], [92, 242, 255])
                 }
-                (TransformTag::AiCode, _) => {
+                (Some(TransformTag::AiCode), _) => {
                     Palette::new([78, 218, 198], [38, 78, 96], [244, 218, 96])
                 }
-                (TransformTag::SlackHeal, 0) => {
+                (Some(TransformTag::SlackHeal), 0) => {
                     Palette::new([78, 212, 152], [42, 92, 76], [255, 224, 118])
                 }
-                (TransformTag::SlackHeal, 1) => {
+                (Some(TransformTag::SlackHeal), 1) => {
                     Palette::new([192, 132, 78], [84, 52, 36], [126, 242, 184])
                 }
-                (TransformTag::SlackHeal, _) => {
+                (Some(TransformTag::SlackHeal), _) => {
                     Palette::new([98, 206, 214], [44, 82, 98], [248, 236, 148])
                 }
-                (TransformTag::HardwareOps, 0) => {
+                (Some(TransformTag::HardwareOps), 0) => {
                     Palette::new([152, 172, 204], [58, 66, 96], [255, 148, 64])
                 }
-                (TransformTag::HardwareOps, 1) => {
+                (Some(TransformTag::HardwareOps), 1) => {
                     Palette::new([224, 96, 68], [68, 64, 86], [108, 240, 255])
                 }
-                (TransformTag::HardwareOps, _) => {
+                (Some(TransformTag::HardwareOps), _) => {
                     Palette::new([176, 146, 108], [68, 56, 62], [255, 214, 78])
                 }
-                (TransformTag::CapitalDebt, 0) => {
+                (Some(TransformTag::CapitalDebt), 0) => {
                     Palette::new([246, 194, 68], [134, 44, 58], [255, 246, 168])
                 }
-                (TransformTag::CapitalDebt, 1) => {
+                (Some(TransformTag::CapitalDebt), 1) => {
                     Palette::new([214, 78, 96], [92, 42, 62], [255, 214, 84])
                 }
-                (TransformTag::CapitalDebt, _) => {
+                (Some(TransformTag::CapitalDebt), _) => {
                     Palette::new([166, 218, 96], [58, 86, 52], [255, 224, 96])
                 }
+                (Some(TransformTag::ElementalAlch), 0) => {
+                    Palette::new([64, 222, 168], [52, 86, 92], [255, 198, 72])
+                }
+                (Some(TransformTag::ElementalAlch), 1) => {
+                    Palette::new([76, 198, 238], [56, 68, 106], [108, 252, 186])
+                }
+                (Some(TransformTag::ElementalAlch), _) => {
+                    Palette::new([236, 146, 68], [54, 88, 84], [116, 246, 255])
+                }
+                (Some(TransformTag::VoidKernel), 0) => {
+                    Palette::new([136, 78, 244], [46, 26, 86], [92, 244, 255])
+                }
+                (Some(TransformTag::VoidKernel), 1) => {
+                    Palette::new([188, 74, 228], [52, 28, 94], [122, 238, 255])
+                }
+                (Some(TransformTag::VoidKernel), _) => {
+                    Palette::new([92, 98, 232], [38, 28, 78], [244, 112, 226])
+                }
+                (Some(TransformTag::CrunchOverdrive), 0) => {
+                    Palette::new([242, 66, 104], [78, 34, 64], [255, 214, 76])
+                }
+                (Some(TransformTag::CrunchOverdrive), 1) => {
+                    Palette::new([252, 118, 56], [84, 36, 54], [255, 244, 138])
+                }
+                (Some(TransformTag::CrunchOverdrive), _) => {
+                    Palette::new([224, 58, 128], [64, 36, 72], [255, 186, 68])
+                }
+                (None, 0) => Palette::new([134, 152, 188], [56, 64, 92], [218, 232, 255]),
+                (None, 1) => Palette::new([158, 146, 182], [62, 58, 86], [246, 216, 136]),
+                (None, _) => Palette::new([124, 166, 174], [48, 68, 82], [186, 242, 232]),
             }
         }
     });
@@ -695,6 +725,18 @@ fn transform_shape_and_palette(tag: TransformTag) -> (Shape, Palette) {
         TransformTag::CapitalDebt => (
             Shape::Coin,
             Palette::new([252, 206, 74], [164, 48, 68], [255, 244, 172]),
+        ),
+        TransformTag::ElementalAlch => (
+            Shape::Potion,
+            Palette::new([68, 234, 174], [242, 152, 56], [122, 248, 255]),
+        ),
+        TransformTag::VoidKernel => (
+            Shape::Gem,
+            Palette::new([142, 74, 246], [52, 28, 102], [96, 246, 255]),
+        ),
+        TransformTag::CrunchOverdrive => (
+            Shape::Spark,
+            Palette::new([246, 62, 106], [255, 152, 48], [255, 236, 118]),
         ),
     }
 }
