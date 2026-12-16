@@ -875,29 +875,50 @@ impl OpticsField {
                     }
                 }
                 BossNodeKind::ServerRack if node.aux < Fixed::ONE => {
+                    let flicker_phase = (((clock / 55) as i32)
+                        .wrapping_add(node.x.to_int() * 3)
+                        .wrapping_add(node.y.to_int() * 5))
+                        & 7;
+                    let rad_w = Fixed::from_int(114 + (flicker_phase - 3) * 3);
+                    if let Some((cx, cy, rx, ry)) =
+                        to_buf(fixed(node.x), Fixed::ZERO, fixed(node.y), rad_w)
+                    {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 146,
+                            g: 62,
+                            b: 14,
+                            intensity: (192 + (flicker_phase - 3) * 6).clamp(165, 224) as i16,
+                        });
+                        out.push_heat(HeatZone {
+                            cx,
+                            cy: cy - ry * 58 / 100,
+                            rx: (rx * 58 / 100).max(12),
+                            ry: (ry * 82 / 100).max(14),
+                            amp: ((2 * warp_scale) / 100).max(1) as i16,
+                            phase: ((clock / 11) as i32) + cx * 7,
+                        });
+                    }
+                }
+                BossNodeKind::ServerRack => {
                     if let Some((cx, cy, rx, ry)) = to_buf(
                         fixed(node.x),
                         Fixed::ZERO,
                         fixed(node.y),
-                        Fixed::from_int(110),
+                        Fixed::from_int(76),
                     ) {
                         out.push_light(PointLight {
                             cx,
                             cy,
                             rx,
                             ry,
-                            r: 122,
-                            g: 56,
-                            b: 14,
-                            intensity: 200,
-                        });
-                        out.push_heat(HeatZone {
-                            cx,
-                            cy: cy - ry / 2,
-                            rx: (rx * 55 / 100).max(10),
-                            ry: (ry * 75 / 100).max(12),
-                            amp: ((2 * warp_scale) / 100).max(1) as i16,
-                            phase: ((clock / 13) as i32) + cx * 7,
+                            r: 18,
+                            g: 112,
+                            b: 76,
+                            intensity: 148,
                         });
                     }
                 }

@@ -726,23 +726,36 @@ fn boss_node_visual(game: &Game, slot: usize) -> Actor {
     let Some(prop_kind) = boss_node_prop_kind(node.kind) else {
         return retired_part_visual(0);
     };
-    let model = models::prop_model(prop_kind);
+    let model = match node.kind {
+        BossNodeKind::ServerRack if node.aux < Fixed::ONE => models::server_rack_burning_model(),
+        BossNodeKind::ServerRack => models::server_rack_online_model(),
+        _ => models::prop_model(prop_kind),
+    };
     let mut x = fixed(node.x);
     let mut y = Fixed::ZERO;
     let z = fixed(node.y);
     let mut flash = Fixed::ZERO;
+    let mut roll = Fixed::ZERO;
     match node.kind {
         BossNodeKind::ServerRack if node.aux < Fixed::ONE => {
-            // Burning unrepaired server rack pulses hot alert flash & subtle rattle.
-            let phase = (game.clock_ms / 90) as i32;
-            if phase % 2 == 0 {
-                flash = Fixed::from_ratio(45, 100);
+            // Subtle thermal tremor + rare short-circuit flicker so the charred
+            // molten 3D voxel chassis reads cleanly without flat white washout.
+            let tick = ((game.clock_ms / 70) as usize).wrapping_add(slot * 5);
+            if tick.is_multiple_of(7) {
+                x += if tick.is_multiple_of(2) {
+                    Fixed::from_ratio(1, 2)
+                } else {
+                    -Fixed::from_ratio(1, 2)
+                };
+                roll = if tick.is_multiple_of(14) {
+                    Fixed::from_int(2)
+                } else {
+                    -Fixed::from_int(2)
+                };
             }
-            x += if (phase / 2) % 2 == 0 {
-                Fixed::ONE
-            } else {
-                -Fixed::ONE
-            };
+            if tick.is_multiple_of(11) {
+                flash = Fixed::from_ratio(16, 100);
+            }
         }
         BossNodeKind::CryoCooler => {
             let phase = Fixed::from_int(((game.clock_ms / 14) as i32 + slot as i32 * 60) % 360);
@@ -756,7 +769,7 @@ fn boss_node_visual(game: &Game, slot: usize) -> Actor {
             position: [x, y, z],
             yaw: Fixed::ZERO,
             pitch: Fixed::ZERO,
-            roll: Fixed::ZERO,
+            roll,
         },
     )
     .with_flash(flash)

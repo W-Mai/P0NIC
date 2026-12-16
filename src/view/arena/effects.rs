@@ -1293,7 +1293,7 @@ fn boss_arena_ground_fx(
                     clock_ms,
                 );
             }
-            BossNodeKind::ServerRack if !sim.boss_arena.blackout => {
+            BossNodeKind::ServerRack => {
                 let repaired = node.aux >= Fixed::ONE;
                 let prog = (node.timer / Fixed::from_ratio(3, 2))
                     .clamp(Fixed::ZERO, Fixed::ONE)
@@ -1306,8 +1306,8 @@ fn boss_arena_ground_fx(
                         sim,
                         node.x,
                         node.y,
-                        node.radius * Fixed::from_ratio(13, 10),
-                        [96, 242, 152],
+                        Fixed::from_int(62),
+                        [96, 244, 156],
                         [46, 178, 112],
                         [10, 28, 20],
                         Some(1.0),
@@ -1315,6 +1315,9 @@ fn boss_arena_ground_fx(
                         clock_ms,
                     );
                 } else {
+                    arena_sigils::paint_rack_scorch_pad(
+                        p, cam, view, sim, node.x, node.y, clock_ms,
+                    );
                     arena_sigils::paint_zone_pad(
                         p,
                         cam,
@@ -1536,33 +1539,9 @@ fn boss_arena_airborne_fx(
                 }
             }
             BossNodeKind::ServerRack => {
-                // 3D voxel LootServerBlue sits on StackStage; show compact rollback progress above!
-                if !sim.boss_arena.blackout
-                    && node.aux < Fixed::ONE
-                    && node.timer > Fixed::ZERO
-                    && let Some(top) = project(
-                        cam,
-                        view,
-                        [fixed(node.x), Fixed::from_int(40), fixed(node.y)],
-                    )
-                {
-                    let bw = Fixed::from_int(34);
-                    let bh = Fixed::from_int(5);
-                    let frac =
-                        (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
-                    let x = (top.x.to_int() & !1) - 17;
-                    let y = (top.y.to_int() & !1) - 6;
-                    p.fill(
-                        Rect::new(Fixed::from_int(x), Fixed::from_int(y), bw, bh),
-                        Color::rgba(12, 16, 26, 225),
-                        Fixed::ZERO,
-                    );
-                    p.fill(
-                        Rect::new(Fixed::from_int(x), Fixed::from_int(y), bw * frac, bh),
-                        Color::rgba(92, 238, 152, 245),
-                        Fixed::ZERO,
-                    );
-                }
+                // Dedicated 3D voxel rack (`SERVER_RACK_BURNING` / `SERVER_RACK_ONLINE`)
+                // lives on StackStage; flames, soot smoke, arcs & rollback gauge render
+                // together in `arena_sigils::paint_server_rack_vfx` after blackout pass.
             }
             BossNodeKind::BillDrone => {
                 let sz = draw_node_sprite(p, c, r * Fixed::from_ratio(11, 10), FX_NODE_BILL_DRONE);
@@ -2094,8 +2073,9 @@ fn boss_arena_airborne_fx(
     // 4b. Airborne Boss Charge embers / sonic plow & Blink glitch dissolve / vertical tear.
     mobility::paint_airborne(p, cam, view, sim, clock_ms);
 
-    // 5. Bayer 4×4 radial ProdOutage Blackout + ServerRack beacons.
+    // 5. Bayer 4×4 radial ProdOutage Blackout + 3D-anchored ServerRack fire/smoke/arc VFX.
     arena_sigils::paint_blackout_overlay(p, cam, view, sim, clock_ms);
+    arena_sigils::paint_server_rack_vfx(p, cam, view, sim, clock_ms);
 }
 
 /// 2D Blueprint Mode passive: subtle graze-perception ring around the player's

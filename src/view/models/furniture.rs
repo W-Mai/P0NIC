@@ -90,6 +90,107 @@ const fn loot_server_blue() -> Scratch {
     g
 }
 
+/// ServerRackBurning: heavy charred ProdOutage mainframe rack with breached
+/// molten-orange blade bays, glowing side heat louvers, crimson alarm bar, and
+/// ruptured top exhaust chimney venting core embers.
+const fn server_rack_burning() -> Scratch {
+    let mut g = blank();
+    // Heavy scorched plinth + armored chassis (z = 0..26)
+    block(&mut g, [17, 17, 0], [38, 38, 2], STEEL_LO);
+    block(&mut g, [18, 18, 2], [37, 37, 26], BODY_LO);
+    block(&mut g, [19, 19, 3], [36, 36, 25], BODY);
+    // Reinforced corner steel rails with heat-reddened upper braces
+    block(&mut g, [18, 18, 2], [19, 19, 26], STEEL);
+    block(&mut g, [36, 18, 2], [37, 19, 26], STEEL);
+    block(&mut g, [18, 36, 2], [19, 37, 26], STEEL_LO);
+    block(&mut g, [36, 36, 2], [37, 37, 26], STEEL_LO);
+    block(&mut g, [18, 18, 19], [19, 19, 23], TRIM);
+    block(&mut g, [36, 18, 19], [37, 19, 23], TRIM);
+    // Side industrial ventilation louvers glowing with furnace heat inside
+    let mut sz = 6;
+    while sz <= 20 {
+        block(&mut g, [18, 22, sz], [19, 33, sz + 1], INK);
+        block(&mut g, [19, 24, sz], [19, 31, sz], EMBER);
+        block(&mut g, [36, 22, sz], [37, 33, sz + 1], INK);
+        block(&mut g, [36, 24, sz], [36, 31, sz], EMBER);
+        sz += 4;
+    }
+    // Lower front blade bay (z = 4..7): buckled cabinet with fault LEDs
+    block(&mut g, [20, 17, 4], [35, 19, 7], INK);
+    block(&mut g, [22, 17, 5], [33, 18, 6], BODY_HI);
+    put(&mut g, 21, 17, 6, TRIM_HI);
+    put(&mut g, 23, 17, 6, GOLD);
+    put(&mut g, 34, 17, 6, EMBER);
+    // Middle front bays (z = 10..17): BREACHED molten server cavity!
+    carve(&mut g, [21, 17, 10], [34, 22, 17]);
+    block(&mut g, [21, 22, 10], [34, 23, 17], EMBER);
+    block(&mut g, [23, 21, 11], [32, 22, 16], ACCENT);
+    block(&mut g, [25, 20, 12], [30, 21, 15], GLOW);
+    // Warped hanging steel frame rib + molten lip along the breach
+    block(&mut g, [26, 18, 12], [28, 19, 17], STEEL_LO);
+    put(&mut g, 22, 18, 10, EMBER);
+    put(&mut g, 33, 18, 10, EMBER);
+    put(&mut g, 24, 18, 17, TRIM_HI);
+    put(&mut g, 31, 18, 17, GOLD);
+    // Upper front bay (z = 19..23): blistered blade strip with crimson emergency bar
+    block(&mut g, [20, 17, 19], [35, 19, 23], INK);
+    block(&mut g, [21, 17, 20], [34, 18, 20], TRIM);
+    block(&mut g, [22, 17, 22], [33, 18, 22], TRIM_HI);
+    put(&mut g, 24, 17, 22, GLOW);
+    put(&mut g, 31, 17, 22, GLOW);
+    // Scorched roof + exposed copper bus bars + ruptured glowing exhaust chimney (z = 26..29)
+    block(&mut g, [18, 18, 26], [37, 37, 27], STEEL_LO);
+    block(&mut g, [20, 18, 27], [35, 19, 28], TRIM_HI);
+    block(&mut g, [21, 20, 27], [22, 34, 28], GOLD);
+    block(&mut g, [33, 20, 27], [34, 34, 28], GOLD);
+    carve(&mut g, [23, 23, 25], [32, 32, 28]);
+    ring(&mut g, [CX, CY], [5, 5], [8, 8], 27, 29, STEEL);
+    ring(&mut g, [CX, CY], [4, 4], [6, 6], 27, 28, TRIM);
+    blob(&mut g, [CX, CY, 26], [4, 4, 2], 2, EMBER);
+    blob(&mut g, [CX, CY, 27], [2, 2, 2], 2, GLOW);
+    g
+}
+
+/// ServerRackOnline: restored ProdOutage mainframe rack with clean slate-steel
+/// chassis, 5 steady emerald status blade bays, and glowing coolant fan ring.
+const fn server_rack_online() -> Scratch {
+    let mut g = blank();
+    // Matching armored plinth & chassis footprint (z = 0..26)
+    block(&mut g, [17, 17, 0], [38, 38, 2], STEEL_LO);
+    block(&mut g, [18, 18, 2], [37, 37, 26], BODY_LO);
+    block(&mut g, [19, 19, 3], [36, 36, 25], BODY);
+    // Clean brushed steel corner rails
+    block(&mut g, [18, 18, 2], [19, 19, 26], STEEL);
+    block(&mut g, [36, 18, 2], [37, 19, 26], STEEL);
+    block(&mut g, [18, 36, 2], [19, 37, 26], STEEL_LO);
+    block(&mut g, [36, 36, 2], [37, 37, 26], STEEL_LO);
+    // Side airflow grilles glowing cool emerald-teal
+    let mut sz = 6;
+    while sz <= 20 {
+        block(&mut g, [18, 22, sz], [19, 33, sz + 1], INK);
+        block(&mut g, [19, 24, sz], [19, 31, sz], TRIM_HI);
+        block(&mut g, [36, 22, sz], [37, 33, sz + 1], INK);
+        block(&mut g, [36, 24, sz], [36, 31, sz], TRIM_HI);
+        sz += 4;
+    }
+    // 5 tidy horizontal server blade arrays with emerald LED status strips
+    let mut z = 5;
+    while z <= 21 {
+        block(&mut g, [20, 17, z], [35, 19, z + 1], INK);
+        put(&mut g, 21, 17, z + 1, GLOW);
+        put(&mut g, 23, 17, z + 1, ACCENT_HI);
+        block(&mut g, [26, 17, z], [34, 17, z], ACCENT);
+        z += 4;
+    }
+    // Intact steel roof, copper bus rail, and cool emerald cooling fan ring
+    block(&mut g, [18, 18, 26], [37, 37, 27], STEEL_LO);
+    block(&mut g, [21, 18, 27], [34, 19, 27], GOLD);
+    ring(&mut g, [CX, CY], [5, 5], [8, 8], 27, 28, STEEL);
+    ring(&mut g, [CX, CY], [3, 3], [5, 5], 27, 28, ACCENT_HI);
+    blob(&mut g, [CX, CY, 27], [3, 3, 2], 2, GLOW);
+    g
+}
+
 /// ExplosiveBattery: chunky crimson/amber lithium hazard power pack with
 /// twin hazard stripes and top warning beacon.
 const fn explosive_battery() -> Scratch {
@@ -374,6 +475,18 @@ voxel_model!(
     slots(Palette::new([46, 78, 128], [34, 48, 82], [76, 224, 255]))
 );
 voxel_model!(
+    SERVER_RACK_BURNING,
+    server_rack_burning(),
+    400,
+    slots(Palette::new([48, 40, 46], [218, 56, 38], [255, 172, 44]))
+);
+voxel_model!(
+    SERVER_RACK_ONLINE,
+    server_rack_online(),
+    400,
+    slots(Palette::new([46, 62, 82], [32, 162, 118], [88, 250, 176]))
+);
+voxel_model!(
     EXPLOSIVE_BATTERY,
     explosive_battery(),
     360,
@@ -490,12 +603,24 @@ pub fn tower_wall_model() -> &'static VoxelModel {
     &TOWER_WALL_BLOCK
 }
 
+/// Compile-time 3D voxel model for a burning ProdOutage server rack.
+pub fn server_rack_burning_model() -> &'static VoxelModel {
+    &SERVER_RACK_BURNING
+}
+
+/// Compile-time 3D voxel model for a restored ProdOutage server rack.
+pub fn server_rack_online_model() -> &'static VoxelModel {
+    &SERVER_RACK_ONLINE
+}
+
 /// All furniture models, for unit-test invariant verification.
 #[cfg(test)]
-pub fn all_furniture() -> [&'static VoxelModel; 22] {
+pub fn all_furniture() -> [&'static VoxelModel; 24] {
     [
         &CUBICLE_DESK,
         &LOOT_SERVER_BLUE,
+        &SERVER_RACK_BURNING,
+        &SERVER_RACK_ONLINE,
         &EXPLOSIVE_BATTERY,
         &COFFEE_MACHINE,
         &OIL_DRUM,

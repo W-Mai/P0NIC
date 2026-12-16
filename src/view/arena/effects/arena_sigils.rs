@@ -577,9 +577,65 @@ pub(super) fn paint_boss_role_sigils(
 }
 
 /// Bayer 4×4 ordered-dithered radial ProdOutage Blackout overlay:
-/// smoothly carves circular lit pools around the player AND every active `ServerRack`
-/// beacon (completely eliminating the harsh 4-rectangle square hole!), then renders
-/// dark-outlined pixel rack beacon frames & roaring 12-frame pixel flames.
+/// World-locked charred soot & glowing ember cinder apron painted beneath a
+/// burning ProdOutage `ServerRack` strictly below the 3D voxel cabinet.
+pub(super) fn paint_rack_scorch_pad(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    cx_f: Fixed,
+    cz_f: Fixed,
+    clock_ms: u64,
+) {
+    let cx = f64::from(cx_f.to_f32());
+    let cz = f64::from(cz_f.to_f32());
+    let r_w = 34.0;
+    let r_t = r_w * TEX_PER_WORLD;
+    let inv_r_t = 1.0 / r_t;
+    let flicker = ((clock_ms / 85) as i32) & 7;
+
+    shade_floor_disc(p, cam, view, sim, cx, cz, r_w + 4.0, 2.0, |wx, wz| {
+        let tx = ((wx - cx) * TEX_PER_WORLD).floor() as i32;
+        let tz = ((wz - cz) * TEX_PER_WORLD).floor() as i32;
+        let sx = f64::from(tx) + 0.5;
+        let sz = f64::from(tz) + 0.5;
+        let dist = (sx * sx + sz * sz).sqrt();
+        let rn = dist * inv_r_t;
+        if rn > 1.08 {
+            return [0, 0, 0, 0];
+        }
+        let h = hash2(tx, tz);
+        let bayer = bayer_at(tx, tz);
+        // Jagged scorched ash perimeter dithered via Bayer 4x4.
+        let edge = 0.84 + f64::from(h & 7) * 0.03;
+        if rn > edge {
+            return [0, 0, 0, 0];
+        }
+        if rn > 0.58 {
+            let fade = ((edge - rn) / (edge - 0.58)).clamp(0.0, 1.0);
+            if f64::from(bayer) > fade * 15.0 {
+                return [0, 0, 0, 0];
+            }
+            return [16, 12, 18, 178];
+        }
+        // Inner molten slag cracks pulsing softly around the cabinet plinth.
+        let crack = ((tx ^ tz) & 7) == 0 && ((h as i32 + flicker) & 3) == 0;
+        if crack && rn > 0.24 {
+            [248, 134, 42, 215]
+        } else if (h & 3) == 0 {
+            [26, 18, 22, 205]
+        } else {
+            [18, 14, 20, 198]
+        }
+    });
+}
+
+/// World-locked Bayer 4×4 radial `ProdOutage` blackout overlay.
+///
+/// Smoothly carves circular lit pools around the player AND every active
+/// `ServerRack` so the real 3D voxel cabinet, scorched ash base, and tactical
+/// floor rollback ring remain crisp and readable inside the blackout.
 pub(super) fn paint_blackout_overlay(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -605,20 +661,21 @@ pub(super) fn paint_blackout_overlay(
     )
     .clamp(Fixed::from_int(96), Fixed::from_int(320));
 
-    // Collect up to 6 active ServerRack beacon screens so the single blackout pass punches
-    // warm circular light holes around each burning/repaired rack too!
+    // Collect up to 6 active ServerRack light pools so the single blackout pass punches
+    // generous warm circular firelight (or cool emerald) holes around each 3D rack.
     let mut beacons: [(f32, f32, f32, bool); 6] = [(0.0, 0.0, 0.0, false); 6];
     let mut beacon_n = 0usize;
     for node in &sim.boss_arena.nodes {
         if !node.active || node.kind != BossNodeKind::ServerRack || beacon_n >= 6 {
             continue;
         }
-        let base = [fixed(node.x), fixed(6.0), fixed(node.y)];
+        let base = [fixed(node.x), fixed(10.0), fixed(node.y)];
         if let Some(sc) = project(cam, view, base)
             && on_screen(view, sc)
         {
-            let br = radius_px(cam, view, base, Fixed::from_int(115))
-                .clamp(Fixed::from_int(44), Fixed::from_int(155));
+            let world_r = if node.aux >= Fixed::ONE { 112 } else { 138 };
+            let br = radius_px(cam, view, base, Fixed::from_int(world_r))
+                .clamp(Fixed::from_int(52), Fixed::from_int(184));
             beacons[beacon_n] = (
                 sc.x.to_f32(),
                 sc.y.to_f32(),
@@ -632,23 +689,21 @@ pub(super) fn paint_blackout_overlay(
     let pc_x = pc.x.to_f32();
     let pc_y = pc.y.to_f32();
     let rad_f = rad.to_f32();
-    let flicker = ((((clock_ms / 75) & 3) as f32) - 1.5) * 2.0;
+    let flicker = ((((clock_ms / 75) & 3) as f32) - 1.5) * 2.2;
 
     p.shade_grid(view, |metrics, x0, y0, x1, y1, rgba| {
         let stride = metrics.width as usize;
         let ox = metrics.origin.x.to_f32();
         let oy = metrics.origin.y.to_f32();
         let step = metrics.step as f32;
-        let inv_pr = 1.0 / (rad_f + flicker).max(32.0);
-        // Convert player & beacon centers once into grid coordinates.
         let p_gx = (pc_x - ox) / step;
         let p_gy = (pc_y - oy) / step;
         let p_gr = (rad_f + flicker) / step;
         let p_inv_r2 = 1.0 / (p_gr * p_gr).max(16.0);
-        let _ = inv_pr;
         let mut b_grid: [(f32, f32, f32, bool); 6] = [(0.0, 0.0, 0.0, false); 6];
         for (i, &(bx, by, br, rep)) in beacons[..beacon_n].iter().enumerate() {
-            let bgr = (br + flicker * 0.6) / step;
+            let b_flicker = if rep { 0.0 } else { flicker * 0.9 };
+            let bgr = (br + b_flicker) / step;
             b_grid[i] = (
                 (bx - ox) / step,
                 (by - oy) / step,
@@ -679,11 +734,11 @@ pub(super) fn paint_blackout_overlay(
                         green_rim = rep;
                     }
                 }
-                if min_d2 <= 0.56 {
+                if min_d2 <= 0.58 {
                     continue;
                 }
                 // Bayer 4×4 quantized 6-band radial falloff from 0 -> 212 darkness!
-                let t = ((min_d2 - 0.56) / 0.72).clamp(0.0, 1.0);
+                let t = ((min_d2 - 0.58) / 0.70).clamp(0.0, 1.0);
                 let bayer = bayer_at(gx, gy) as f32 / 16.0;
                 let tier = ((t * 6.0 + (bayer - 0.48) * 0.85).floor() as i32).clamp(0, 6);
                 if tier == 0 {
@@ -691,9 +746,9 @@ pub(super) fn paint_blackout_overlay(
                 }
                 let alpha = (tier * 35).min(212) as u8;
                 let tint = if tier <= 2 && warm_rim {
-                    [28, 12, 10, alpha]
+                    [34, 14, 10, alpha]
                 } else if tier <= 2 && green_rim {
-                    [8, 22, 18, alpha]
+                    [8, 24, 18, alpha]
                 } else {
                     [6, 7, 16, alpha]
                 };
@@ -701,128 +756,357 @@ pub(super) fn paint_blackout_overlay(
             }
         }
     });
+}
 
-    // Crisp pixel-art ServerRack status beacons + repair gauge + roaring 12-frame flames.
-    let pad_squash = Fixed::sin_deg(cam.pitch).max(Fixed::from_ratio(34, 100));
-    let f_base = (clock_ms / 36) as usize;
-    for node in &sim.boss_arena.nodes {
-        if !node.active || node.kind != BossNodeKind::ServerRack {
+/// Cohesive 3D-projected pixel-art fire, rising soot smoke, short-circuit arcs,
+/// hot embers, and diegetic rollback gauge mounted directly onto the real 3D
+/// voxel `ServerRack` cabinet (runs both during and outside `ProdOutage` blackout).
+pub(super) fn paint_server_rack_vfx(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    sim: &Sim,
+    clock_ms: u64,
+) {
+    let f_base = (clock_ms / 34) as usize;
+    for (slot, node) in sim.boss_arena.nodes.iter().enumerate() {
+        if !node.active
+            || node.kind != BossNodeKind::ServerRack
+            || !sim.tower.live_at(node.x, node.y)
+        {
             continue;
         }
+        let anchor = [fixed(node.x), Fixed::from_int(18), fixed(node.y)];
+        if p.occluded(anchor) {
+            continue;
+        }
+        let Some(mid_sc) = project(cam, view, anchor) else {
+            continue;
+        };
+        if !on_screen(view, mid_sc) {
+            continue;
+        }
+        let sr = (radius_px(cam, view, anchor, Fixed::from_int(22)).to_int() & !1).clamp(12, 42);
+        let seed = ((node.x.to_int().wrapping_mul(17) ^ node.y.to_int().wrapping_mul(31)) as u64)
+            .wrapping_add(slot as u64 * 97);
         let repaired = node.aux >= Fixed::ONE;
-        let prog = (node.timer / Fixed::from_ratio(3, 2))
-            .clamp(Fixed::ZERO, Fixed::ONE)
-            .to_f32() as f64;
+
         if repaired {
-            paint_zone_pad(
-                p,
-                cam,
-                view,
-                sim,
-                node.x,
-                node.y,
-                Fixed::from_int(62),
-                [96, 244, 156],
-                [46, 178, 112],
-                [10, 28, 20],
-                Some(1.0),
-                false,
-                clock_ms,
-            );
-        } else {
-            paint_zone_pad(
-                p,
-                cam,
-                view,
-                sim,
-                node.x,
-                node.y,
-                Fixed::from_int(84),
-                [255, 204, 84],
-                [238, 108, 46],
-                [30, 12, 16],
-                Some(prog),
-                false,
-                clock_ms,
-            );
-        }
-        let base = [fixed(node.x), fixed(14.0), fixed(node.y)];
-        let Some(sc) = project(cam, view, base) else {
-            continue;
-        };
-        if !on_screen(view, sc) {
-            continue;
-        }
-        let sr = (radius_px(cam, view, base, fixed(node.radius)).to_int() & !1).clamp(12, 32);
-        let cx = sc.x.to_int() & !1;
-        let cy = sc.y.to_int() & !1;
-        let bw = (sr * 3 / 2) & !1;
-        let bh = (sr * 2) & !1;
-        // Dark-outlined pixel server rack beacon indicator (LED rails + status strip).
-        p.fill(
-            Rect::new(
-                Fixed::from_int(cx - bw / 2 - 2),
-                Fixed::from_int(cy - bh / 2 - 2),
-                Fixed::from_int(bw + 4),
-                Fixed::from_int(bh + 4),
-            ),
-            Color::rgba(14, 12, 24, 236),
-            Fixed::ZERO,
-        );
-        p.fill(
-            Rect::new(
-                Fixed::from_int(cx - bw / 2),
-                Fixed::from_int(cy - bh / 2),
-                Fixed::from_int(bw),
-                Fixed::from_int(bh),
-            ),
-            if repaired {
-                Color::rgba(28, 76, 58, 235)
-            } else {
-                Color::rgba(74, 28, 24, 235)
-            },
-            Fixed::ZERO,
-        );
-        // Horizontal blinking server rack LED blades.
-        let led_col = if repaired {
-            Color::rgba(104, 250, 162, 250)
-        } else if ((clock_ms / 110) & 1) == 0 {
-            Color::rgba(255, 212, 92, 252)
-        } else {
-            Color::rgba(255, 92, 54, 248)
-        };
-        for row in 0..3i32 {
-            let ry = cy - bh / 2 + 4 + row * ((bh - 8) / 3).max(4);
-            p.fill(
-                Rect::new(
-                    Fixed::from_int(cx - bw / 2 + 2),
-                    Fixed::from_int(ry),
-                    Fixed::from_int((bw - 4).max(4)),
-                    Fixed::from_int(2),
-                ),
-                led_col,
-                Fixed::ZERO,
-            );
-        }
-        if !repaired {
-            for (fi, dx) in [(-6i32, 0usize), (6, 5)].iter().enumerate() {
-                let fx = cx + dx.0;
-                let fy = cy - bh / 2;
-                let f_idx = (f_base + dx.1 + fi) % FX_FLAME_FRAMES;
-                with_pixel_fx(FX_FLAME_BASE + f_idx, |tex| {
-                    p.blit(
+            // Calm emerald coolant vapor / telemetry motes rising from the restored top fan.
+            for k in 0..4u64 {
+                let life = ((clock_ms / 18 + seed + k * 23) % 92) as i32;
+                let y_w = 28 + life * 24 / 92;
+                let drift = (((life + k as i32 * 11) % 16) - 8) / 2;
+                let wx = node.x + Fixed::from_int(drift);
+                let wz = node.y + Fixed::from_int(((k as i32) - 2) * 3);
+                if let Some(pt) = project(cam, view, [fixed(wx), Fixed::from_int(y_w), fixed(wz)]) {
+                    let alpha = (210 - life * 2).clamp(32, 210) as u8;
+                    let px = pt.x.to_int() & !1;
+                    let py = pt.y.to_int() & !1;
+                    p.fill(
                         Rect::new(
-                            Fixed::from_int(fx - 10),
-                            Fixed::from_int(fy - 22),
-                            Fixed::from_int(20),
-                            Fixed::from_int(26),
+                            Fixed::from_int(px),
+                            Fixed::from_int(py),
+                            Fixed::from_int(2),
+                            Fixed::from_int(2),
+                        ),
+                        Color::rgba(116, 252, 186, alpha),
+                        Fixed::ZERO,
+                    );
+                }
+            }
+            // Crisp pulsing emerald top beacon glint on the fan grille.
+            if let Some(top_pt) = project(
+                cam,
+                view,
+                [fixed(node.x), Fixed::from_int(30), fixed(node.y)],
+            ) {
+                let tx = top_pt.x.to_int() & !1;
+                let ty = top_pt.y.to_int() & !1;
+                let pulse = ((clock_ms / 180 + slot as u64) & 3) == 0;
+                let arm = if pulse { 6 } else { 4 };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(tx - arm),
+                        Fixed::from_int(ty),
+                        Fixed::from_int(arm * 2 + 2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(128, 255, 196, 220),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(tx),
+                        Fixed::from_int(ty - arm),
+                        Fixed::from_int(2),
+                        Fixed::from_int(arm * 2 + 2),
+                    ),
+                    Color::rgba(128, 255, 196, 220),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(tx),
+                        Fixed::from_int(ty),
+                        Fixed::from_int(2),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(242, 255, 248, 248),
+                    Fixed::ZERO,
+                );
+            }
+            continue;
+        }
+
+        // 1. Rising 2-tone stepped pixel soot smoke column erupting above the ruptured roof fan.
+        for k in 0..6u64 {
+            let phase = ((clock_ms / 22 + seed * 3 + k * 16) % 96) as i32;
+            let t = Fixed::from_ratio(phase, 96);
+            let y_w = Fixed::from_int(32) + Fixed::from_int(40) * t;
+            let sway = Fixed::sin_deg(Fixed::from_int((phase * 4 + k as i32 * 60) % 360))
+                * Fixed::from_int(8);
+            let wx = node.x + sway + Fixed::from_int(((k as i32) - 2) * 3);
+            let wz = node.y - Fixed::from_int(2) + Fixed::from_int(phase / 12);
+            if let Some(sp) = project(cam, view, [fixed(wx), y_w, fixed(wz)]) {
+                let sz = (((sr * (36 + phase / 3) / 100) + 1) & !1).clamp(8, 20);
+                let sx = sp.x.to_int() & !1;
+                let sy = sp.y.to_int() & !1;
+                let fade = (100 - phase).clamp(0, 100);
+                let alpha = (fade * 218 / 100).clamp(0, 218) as u8;
+                if alpha > 18 {
+                    // Underside lit warm amber-charcoal near the flames, cooling to dark soot higher up.
+                    let warm = (44 - phase).clamp(0, 44);
+                    let lit_col = Color::rgba(
+                        (56 + warm * 2).min(176) as u8,
+                        (46 + warm).min(98) as u8,
+                        (58 + warm / 3).min(80) as u8,
+                        alpha,
+                    );
+                    let dark_col = Color::rgba(16, 12, 22, (u16::from(alpha) * 90 / 100) as u8);
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - sz / 2 + 2),
+                            Fixed::from_int(sy - sz / 2 + 2),
+                            Fixed::from_int(sz),
+                            Fixed::from_int((sz - 2).max(4)),
+                        ),
+                        dark_col,
+                        Fixed::ZERO,
+                    );
+                    p.fill(
+                        Rect::new(
+                            Fixed::from_int(sx - sz / 2),
+                            Fixed::from_int(sy - sz / 2),
+                            Fixed::from_int((sz - 2).max(4)),
+                            Fixed::from_int((sz - 4).max(4)),
+                        ),
+                        lit_col,
+                        Fixed::ZERO,
+                    );
+                }
+            }
+        }
+
+        // 2. Three staggered 3D-projected 12-frame pixel flame plumes licking from
+        //    the breached front blade bay, glowing right heat louver, and ruptured top chimney!
+        let flames: [([i32; 3], i32, i32, usize); 3] = [
+            // Breached front-left blade cavity
+            ([-8, 17, -7], 94, 122, 4),
+            // Overheated right louver vent
+            ([8, 21, 3], 86, 112, 8),
+            // Main top chimney exhaust inferno
+            ([0, 27, 0], 142, 188, 0),
+        ];
+        for (fi, &([ox, oy, oz], wp, hp, f_off)) in flames.iter().enumerate() {
+            let world_pt = [
+                fixed(node.x + Fixed::from_int(ox)),
+                Fixed::from_int(oy),
+                fixed(node.y + Fixed::from_int(oz)),
+            ];
+            let Some(fp) = project(cam, view, world_pt) else {
+                continue;
+            };
+            let fw = (((sr * wp) / 100) & !1).clamp(12, 54);
+            let fh = (((sr * hp) / 100) & !1).clamp(16, 72);
+            let fx = (fp.x.to_int() & !1) - fw / 2;
+            let fy = (fp.y.to_int() & !1) - fh + (fh / 6);
+            let f_idx = (f_base + f_off + slot * 3 + fi) % FX_FLAME_FRAMES;
+            with_pixel_fx(FX_FLAME_BASE + f_idx, |tex| {
+                p.blit(
+                    Rect::new(
+                        Fixed::from_int(fx),
+                        Fixed::from_int(fy),
+                        Fixed::from_int(fw),
+                        Fixed::from_int(fh),
+                    ),
+                    tex,
+                );
+            });
+        }
+
+        // 3. Intermittent crackling short-circuit pixel lightning arc + breach spark burst!
+        let arc_cycle = ((clock_ms / 45).wrapping_add(seed)) % 13;
+        if arc_cycle < 3
+            && let (Some(a0), Some(a1)) = (
+                project(
+                    cam,
+                    view,
+                    [
+                        fixed(node.x - Fixed::from_int(10)),
+                        Fixed::from_int(15 + (arc_cycle as i32) * 3),
+                        fixed(node.y - Fixed::from_int(9)),
+                    ],
+                ),
+                project(
+                    cam,
+                    view,
+                    [
+                        fixed(node.x + Fixed::from_int(10)),
+                        Fixed::from_int(23 - (arc_cycle as i32) * 2),
+                        fixed(node.y - Fixed::from_int(8)),
+                    ],
+                ),
+            )
+        {
+            let jitter = if (arc_cycle & 1) == 0 {
+                Fixed::from_int(6)
+            } else {
+                Fixed::from_int(-6)
+            };
+            let mid = Point::new(
+                Fixed::from_int(((a0.x + a1.x) / 2).to_int() & !1),
+                Fixed::from_int((((a0.y + a1.y) / 2) + jitter).to_int() & !1),
+            );
+            for seg in [(a0, mid), (mid, a1)] {
+                p.line(
+                    seg.0,
+                    seg.1,
+                    Color::rgba(255, 168, 52, 165),
+                    Fixed::from_int(4),
+                );
+                p.line(
+                    seg.0,
+                    seg.1,
+                    Color::rgba(148, 244, 255, 240),
+                    Fixed::from_int(2),
+                );
+                p.line(seg.0, seg.1, Color::rgba(255, 255, 246, 252), Fixed::ONE);
+            }
+            if arc_cycle == 0 {
+                let sf = ((clock_ms / 28) as usize + slot) % crate::materials::FX_IMPACT_FRAMES;
+                let ssz = (sr & !1).clamp(14, 26);
+                let sx = (mid.x.to_int() & !1) - ssz / 2;
+                let sy = (mid.y.to_int() & !1) - ssz / 2;
+                crate::materials::with_impact_fx(false, sf, |tex| {
+                    p.blit_alpha(
+                        Rect::new(
+                            Fixed::from_int(sx),
+                            Fixed::from_int(sy),
+                            Fixed::from_int(ssz),
+                            Fixed::from_int(ssz),
                         ),
                         tex,
+                        230,
                     );
                 });
             }
         }
-        let _ = pad_squash;
+
+        // 4. Six rising incandescent pixel embers spiraling up through the heat draft.
+        for k in 0..6u64 {
+            let phase = ((clock_ms / 16 + seed * 5 + k * 17) % 72) as i32;
+            let ang = Fixed::from_int((phase * 7 + k as i32 * 60) % 360);
+            let rad_e = Fixed::from_int(5 + (phase / 10));
+            let wx = node.x + Fixed::cos_deg(ang) * rad_e;
+            let wz = node.y + Fixed::sin_deg(ang) * rad_e * Fixed::from_ratio(7, 10);
+            let wy = Fixed::from_int(14 + phase * 46 / 72);
+            if let Some(ep) = project(cam, view, [fixed(wx), wy, fixed(wz)]) {
+                let ex = ep.x.to_int() & !1;
+                let ey = ep.y.to_int() & !1;
+                let col = if phase < 18 {
+                    Color::rgba(255, 252, 214, 248)
+                } else if phase < 38 {
+                    Color::rgba(255, 198, 62, 232)
+                } else if phase < 56 {
+                    Color::rgba(255, 108, 38, 196)
+                } else {
+                    Color::rgba(196, 46, 36, 130)
+                };
+                let ew = if phase < 26 && (k & 1) == 0 { 4 } else { 2 };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(ex),
+                        Fixed::from_int(ey),
+                        Fixed::from_int(ew),
+                        Fixed::from_int(2),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+
+        // 5. Crisp beveled pixel rollback progress bar floating above the chimney when repairing.
+        if node.timer > Fixed::ZERO
+            && let Some(top) = project(
+                cam,
+                view,
+                [fixed(node.x), Fixed::from_int(54), fixed(node.y)],
+            )
+        {
+            let bw = 38i32;
+            let bh = 6i32;
+            let frac = (node.timer / Fixed::from_ratio(3, 2)).clamp(Fixed::ZERO, Fixed::ONE);
+            let bx = (top.x.to_int() & !1) - bw / 2;
+            let by = (top.y.to_int() & !1) - 8;
+            // 2px dark obsidian bezel
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(bx - 2),
+                    Fixed::from_int(by - 2),
+                    Fixed::from_int(bw + 4),
+                    Fixed::from_int(bh + 4),
+                ),
+                Color::rgba(10, 12, 20, 240),
+                Fixed::ZERO,
+            );
+            // Recessed dark track
+            p.fill(
+                Rect::new(
+                    Fixed::from_int(bx),
+                    Fixed::from_int(by),
+                    Fixed::from_int(bw),
+                    Fixed::from_int(bh),
+                ),
+                Color::rgba(28, 22, 32, 235),
+                Fixed::ZERO,
+            );
+            let fill_w = ((Fixed::from_int(bw) * frac).to_int() & !1).clamp(0, bw);
+            if fill_w > 0 {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(bx),
+                        Fixed::from_int(by),
+                        Fixed::from_int(fill_w),
+                        Fixed::from_int(bh),
+                    ),
+                    Color::rgba(62, 234, 146, 248),
+                    Fixed::ZERO,
+                );
+                // Top 2px sunlit mint specular edge
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(bx),
+                        Fixed::from_int(by),
+                        Fixed::from_int(fill_w),
+                        Fixed::from_int(2),
+                    ),
+                    Color::rgba(196, 255, 224, 245),
+                    Fixed::ZERO,
+                );
+            }
+        }
     }
 }
 

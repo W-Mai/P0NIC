@@ -1935,14 +1935,15 @@ fn main() {
                 });
             }
         }
-        "prod_outage_blackout" => {
+        "prod_outage_blackout" | "prod_outage_blackout_3d" => {
+            game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);
             game.update(|g| {
                 g.sim.player.max_hp = Fixed::from_int(9999);
                 g.sim.player.hp = Fixed::from_int(9999);
                 g.sim.add_shield(Fixed::from_int(20));
                 g.sim.enemies.clear();
-                let (bx, by) = (Fixed::from_int(860), Fixed::from_int(440));
+                let (bx, by) = (Fixed::from_int(860), Fixed::from_int(520));
                 let uid = 9001u32;
                 g.sim.enemies.push(sim::Enemy {
                     uid,
@@ -1982,19 +1983,19 @@ fn main() {
                 let racks = [
                     (
                         Fixed::from_int(600),
-                        Fixed::from_int(480),
-                        Fixed::from_ratio(4, 5),
+                        Fixed::from_int(560),
+                        Fixed::from_ratio(9, 10),
                         Fixed::ZERO,
                     ),
                     (
-                        Fixed::from_int(980),
-                        Fixed::from_int(380),
+                        Fixed::from_int(760),
+                        Fixed::from_int(580),
                         Fixed::ZERO,
                         Fixed::ZERO,
                     ),
                     (
-                        Fixed::from_int(740),
-                        Fixed::from_int(640),
+                        Fixed::from_int(920),
+                        Fixed::from_int(560),
                         Fixed::from_ratio(3, 2),
                         Fixed::ONE,
                     ),
@@ -2012,10 +2013,14 @@ fn main() {
                         aux,
                     };
                 }
-                g.sim.player.x = Fixed::from_int(642);
-                g.sim.player.y = Fixed::from_int(504);
+                g.sim.player.x = Fixed::from_int(740);
+                g.sim.player.y = Fixed::from_int(430);
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
                 g.skip_cine();
             });
+            if scene == "prod_outage_blackout_3d" {
+                game.toggle_camera();
+            }
             for step in 0..24 {
                 mock::advance_ms(24);
                 app.tick();
