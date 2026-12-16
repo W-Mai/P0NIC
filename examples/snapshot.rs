@@ -881,6 +881,30 @@ fn main() {
                 });
             }
         }
+        "xform_new_sets_3d" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = Fixed::PI * Fixed::HALF;
+                g.sim.transformations = p0nic::data::TransformTag::ElementalAlch.bit()
+                    | p0nic::data::TransformTag::VoidKernel.bit()
+                    | p0nic::data::TransformTag::CrunchOverdrive.bit();
+                g.transform_banner_tag = None;
+                g.sim.enemies.clear();
+            });
+            game.toggle_camera();
+            for _ in 0..20 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.transform_banner_tag = None;
+                });
+            }
+        }
         "elements_3d" | "pause_ring" => {
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

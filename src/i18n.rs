@@ -700,18 +700,18 @@ pub const XFORM_REAPER_DESC: Phrase = Phrase::new(
 );
 pub const XFORM_ALCH_NAME: Phrase = Phrase::new("Tri-Phase Alchemist", "三相炼金师");
 pub const XFORM_ALCH_DESC: Phrase = Phrase::new(
-    "Every 5th hit spills Coffee/Oil/Cryo · Reactions +45% DMG",
-    "每5次命中轮泼咖啡/油污/液氮 · 元素反应+45%伤害",
+    "5th hit spills puddle · Reactions +45% DMG",
+    "每5次命中轮泼元素滩 · 元素反应+45%伤害",
 );
 pub const XFORM_VOID_NAME: Phrase = Phrase::new("Void Kernel", "虚空内核");
 pub const XFORM_VOID_DESC: Phrase = Phrase::new(
-    "Hover · Every 6 kills spawns void well · +1 pierce",
-    "低空悬浮 · 每6杀生成黑洞吸怪吞弹 · 弹幕+1穿透",
+    "Hover · 6 kills spawn void well · +1 pierce",
+    "低空悬浮 · 每6杀生成黑洞吞弹 · 弹幕+1穿透",
 );
 pub const XFORM_OVERDRIVE_NAME: Phrase = Phrase::new("996 Overdrive", "996 狂暴引擎");
 pub const XFORM_OVERDRIVE_DESC: Phrase = Phrase::new(
-    "Dash CD -30% · Dash shockwave + 2.5s ASPD+35% SPD+20%",
-    "冲刺冷却-30% · 冲刺冲击波并获2.5秒攻速+35%移速+20%",
+    "Dash CD -30% · Shockwave + 2.5s ASPD/SPD+",
+    "冲刺冷却-30% · 冲击波 + 2.5秒攻速+35%移速+20%",
 );
 pub const COMBO_SECTION: Phrase = Phrase::new("Set Combos", "套装组合");
 pub const COMBO_HINT: Phrase = Phrase::new(
@@ -999,8 +999,8 @@ pub const BUFF_CRYO: Phrase = Phrase::new("Cryo +25% Spd", "液氮 +25%移速");
 pub const BUFF_STEAM: Phrase = Phrase::new("Steam +25% Dodge", "蒸汽 +25%闪避");
 pub const BUFF_AMERICANO: Phrase = Phrase::new("Iced Americano!", "冰美式 极速散热");
 pub const CAMERA_3D_BONUS: Phrase = Phrase::new(
-    "3D View Bonus: +30% Front Range · +1 Pierce · 3x Boss Stagger",
-    "3D视角加成：正面+30%射程 · +1穿透 · 3倍首领破防",
+    "3D: +30% Range · +1 Pierce · 3x Stagger",
+    "3D加成：+30%射程 · +1穿透 · 3倍首领破防",
 );
 pub const PEDESTAL_RING_FULL: Phrase = Phrase::new("6-Ring Full", "6环已满");
 

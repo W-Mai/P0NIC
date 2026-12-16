@@ -2417,6 +2417,128 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 capacity: 18
                             )
                         }
+                        Row (
+                            visible: ${ game.hud().ring_closed_loop },
+                            width: Dimension::FULL,
+                            padding: Padding {
+                                top: Dimension::px(3),
+                                right: Dimension::px(8),
+                                bottom: Dimension::px(3),
+                                left: Dimension::px(10),
+                            },
+                            align: AlignItems::Center
+                        ) [
+                            Surface { skin: Skin::Well, accent: theme::COIN },
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                position: Position::Absolute,
+                                top: 2,
+                                left: 2,
+                                width: Dimension::px(3),
+                                height: Dimension::px(16),
+                                bg_color: theme::COIN
+                            ) [IgnoreHitTest]
+                            Text (
+                                style: CAPTION_START,
+                                grow: 1,
+                                min_width: 0,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::COIN,
+                                text: ${ i18n::COMBO_CLOSED_LOOP }
+                            )
+                        }
+                        Row (
+                            visible: ${ game.hud().oom_disaster_resonance },
+                            width: Dimension::FULL,
+                            padding: Padding {
+                                top: Dimension::px(3),
+                                right: Dimension::px(8),
+                                bottom: Dimension::px(3),
+                                left: Dimension::px(10),
+                            },
+                            align: AlignItems::Center
+                        ) [
+                            Surface { skin: Skin::Well, accent: theme::TIER[2] },
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                position: Position::Absolute,
+                                top: 2,
+                                left: 2,
+                                width: Dimension::px(3),
+                                height: Dimension::px(16),
+                                bg_color: theme::TIER[2]
+                            ) [IgnoreHitTest]
+                            Text (
+                                style: CAPTION_START,
+                                grow: 1,
+                                min_width: 0,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: theme::TIER[2],
+                                text: ${ i18n::COMBO_OOM_RESONANCE }
+                            )
+                        }
+                        // Clear Tech Debt threshold & 3D Camera tactical bonus rules right inside Stats!
+                        Row (
+                            width: Dimension::FULL,
+                            padding: Padding {
+                                top: Dimension::px(3),
+                                right: Dimension::px(8),
+                                bottom: Dimension::px(3),
+                                left: Dimension::px(10),
+                            },
+                            align: AlignItems::Center
+                        ) [
+                            Surface { skin: Skin::Well, accent: theme::METER_DEBT },
+                            IgnoreHitTest,
+                        ] {
+                            View (
+                                position: Position::Absolute,
+                                top: 2,
+                                left: 2,
+                                width: Dimension::px(3),
+                                height: Dimension::px(16),
+                                bg_color: ${
+                                    let d = game.hud().debt_pct;
+                                    if d >= 70 { ColorToken::Error }
+                                    else if d >= 30 { theme::METER_DEBT }
+                                    else { ColorToken::Success }
+                                }
+                            ) [IgnoreHitTest]
+                            Text (
+                                style: CAPTION_START,
+                                grow: 1,
+                                min_width: 0,
+                                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                                text_color: ${
+                                    let d = game.hud().debt_pct;
+                                    if d >= 70 { ColorToken::Error }
+                                    else if d >= 30 { theme::METER_DEBT }
+                                    else { ColorToken::Success }
+                                },
+                                text: ${
+                                    let d = game.hud().debt_pct;
+                                    let tier = if d >= 100 {
+                                        i18n::DEBT_TIER_MAX.get()
+                                    } else if d >= 70 {
+                                        i18n::DEBT_TIER_HOT.get()
+                                    } else if d >= 30 {
+                                        i18n::DEBT_TIER_WARN.get()
+                                    } else {
+                                        i18n::DEBT_TIER_CLEAN.get()
+                                    };
+                                    format!("{} {}%: {tier}", i18n::TECH_DEBT.get(), d)
+                                },
+                                capacity: 48
+                            )
+                        }
+                        Text (
+                            style: CAPTION_START,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ColorToken::Secondary,
+                            text: ${ i18n::CAMERA_3D_BONUS }
+                        )
                     }
                 }
                 // Vertical separator between Stats pane and Set Combos pane.
@@ -2428,8 +2550,8 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 Column (
                     grow: 1,
                     min_width: 0,
-                    row_gap: theme::GAP_XS,
-                    column_gap: theme::GAP_XS,
+                    row_gap: 2,
+                    column_gap: 2,
                     align: AlignItems::Stretch
                 ) {
                     Text (
@@ -2459,137 +2581,13 @@ fn stats_panel(game: model!(Game)) -> Entity {
                     walk ${ TransformTag::ALL.iter().enumerate() } with entry by entry.0 {
                         active_combo_row (game.clone(), *entry.1)
                     }
-                    Row (
-                        visible: ${ game.hud().ring_closed_loop },
-                        width: Dimension::FULL,
-                        padding: Padding {
-                            top: Dimension::px(3),
-                            right: Dimension::px(8),
-                            bottom: Dimension::px(3),
-                            left: Dimension::px(10),
-                        },
-                        align: AlignItems::Center
-                    ) [
-                        Surface { skin: Skin::Well, accent: theme::COIN },
-                        IgnoreHitTest,
-                    ] {
-                        View (
-                            position: Position::Absolute,
-                            top: 2,
-                            left: 2,
-                            width: Dimension::px(3),
-                            height: Dimension::px(16),
-                            bg_color: theme::COIN
-                        ) [IgnoreHitTest]
-                        Text (
-                            style: CAPTION_START,
-                            grow: 1,
-                            min_width: 0,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: theme::COIN,
-                            text: ${ i18n::COMBO_CLOSED_LOOP }
-                        )
-                    }
-                    Row (
-                        visible: ${ game.hud().oom_disaster_resonance },
-                        width: Dimension::FULL,
-                        padding: Padding {
-                            top: Dimension::px(3),
-                            right: Dimension::px(8),
-                            bottom: Dimension::px(3),
-                            left: Dimension::px(10),
-                        },
-                        align: AlignItems::Center
-                    ) [
-                        Surface { skin: Skin::Well, accent: theme::TIER[2] },
-                        IgnoreHitTest,
-                    ] {
-                        View (
-                            position: Position::Absolute,
-                            top: 2,
-                            left: 2,
-                            width: Dimension::px(3),
-                            height: Dimension::px(16),
-                            bg_color: theme::TIER[2]
-                        ) [IgnoreHitTest]
-                        Text (
-                            style: CAPTION_START,
-                            grow: 1,
-                            min_width: 0,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: theme::TIER[2],
-                            text: ${ i18n::COMBO_OOM_RESONANCE }
-                        )
-                    }
                     Text (
                         visible: ${ game.hud().transformations == 0
-                            && !game.hud().ring_closed_loop
-                            && !game.hud().oom_disaster_resonance
                             && game.hud().tag_counts.iter().all(|&c| c == 0) },
                         style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ i18n::COMBO_HINT }
-                    )
-                    // Clear Tech Debt threshold & 3D Camera tactical bonus rules right inside Stats!
-                    Row (
-                        width: Dimension::FULL,
-                        padding: Padding {
-                            top: Dimension::px(3),
-                            right: Dimension::px(8),
-                            bottom: Dimension::px(3),
-                            left: Dimension::px(10),
-                        },
-                        align: AlignItems::Center
-                    ) [
-                        Surface { skin: Skin::Well, accent: theme::METER_DEBT },
-                        IgnoreHitTest,
-                    ] {
-                        View (
-                            position: Position::Absolute,
-                            top: 2,
-                            left: 2,
-                            width: Dimension::px(3),
-                            height: Dimension::px(16),
-                            bg_color: ${
-                                let d = game.hud().debt_pct;
-                                if d >= 70 { ColorToken::Error }
-                                else if d >= 30 { theme::METER_DEBT }
-                                else { ColorToken::Success }
-                            }
-                        ) [IgnoreHitTest]
-                        Text (
-                            style: CAPTION_START,
-                            grow: 1,
-                            min_width: 0,
-                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${
-                                let d = game.hud().debt_pct;
-                                if d >= 70 { ColorToken::Error }
-                                else if d >= 30 { theme::METER_DEBT }
-                                else { ColorToken::Success }
-                            },
-                            text: ${
-                                let d = game.hud().debt_pct;
-                                let tier = if d >= 100 {
-                                    i18n::DEBT_TIER_MAX.get()
-                                } else if d >= 70 {
-                                    i18n::DEBT_TIER_HOT.get()
-                                } else if d >= 30 {
-                                    i18n::DEBT_TIER_WARN.get()
-                                } else {
-                                    i18n::DEBT_TIER_CLEAN.get()
-                                };
-                                format!("{} {}%: {tier}", i18n::TECH_DEBT.get(), d)
-                            },
-                            capacity: 48
-                        )
-                    }
-                    Text (
-                        style: CAPTION_START,
-                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ColorToken::Secondary,
-                        text: ${ i18n::CAMERA_3D_BONUS }
                     )
                 }
             }
@@ -2701,13 +2699,13 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
             },
             width: Dimension::FULL,
             padding: Padding {
-                top: Dimension::px(3),
+                top: Dimension::px(2),
                 right: Dimension::px(8),
-                bottom: Dimension::px(3),
+                bottom: Dimension::px(2),
                 left: Dimension::px(10),
             },
-            row_gap: 1,
-            column_gap: 1,
+            row_gap: 0,
+            column_gap: 0,
             border_width: 1,
             border_color: ${
                 if (game.hud().transformations & bit) != 0 {

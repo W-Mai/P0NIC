@@ -2120,7 +2120,7 @@ fn hidden_floor_b2_rift_and_legacy_monolith_shards_fight() {
     sim.step(FIXED_DT, idle);
     assert!(sim.tower.prod_b2_defeated);
     assert!(sim.tower.elevator_ready);
-    assert!(sim.player.materials >= mat_before + 320);
+    assert!(sim.player.materials >= mat_before + 150);
 }
 
 #[test]

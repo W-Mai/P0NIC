@@ -1402,7 +1402,8 @@ mod tests {
         assert_eq!(tower.clearance_box_cost(), 30);
         assert!(tower.next_wave());
         tower.enter_tower_floor(2, 0);
-        assert_eq!(tower.clearance_box_cost(), 15);
+        // 2F resets `clearance_draws` to 0 and applies Tower 2F base price (15 + 10 = 25).
+        assert_eq!(tower.clearance_box_cost(), 25);
     }
 
     fn v7(sim: &Sim) -> Vec<u8> {
