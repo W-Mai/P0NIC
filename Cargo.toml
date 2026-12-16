@@ -92,8 +92,8 @@ opt-level = 2
 opt-level = 2
 
 # Headless UI and multi-seed simulation tests render full 1280x720 frames.
-# Keeping debug assertions and overflow checks active while optimizing test
-# binaries prevents 60s+ UI test stalls in local runs and CI.
+# opt-level = 1 + line-tables-only keeps debug assertions and overflow checks
+# active while compiling faster and preventing 60s+ UI test stalls in CI.
 [profile.test]
-opt-level = 2
+opt-level = 1
 debug = "line-tables-only"
