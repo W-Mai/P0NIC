@@ -28,12 +28,10 @@ use crate::data::ACH_COUNT;
 use crate::i18n::{self, Lang};
 use crate::input::InputMode;
 use crate::materials;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::model::TITLE_FOCUS_QUIT;
 use crate::model::{
     Game, GameHandle, Screen, TITLE_FOCUS_ACH, TITLE_FOCUS_CODEX, TITLE_FOCUS_DAILY,
-    TITLE_FOCUS_MODE, TITLE_FOCUS_QUICK, TITLE_FOCUS_RECORDS, TITLE_FOCUS_SETTINGS,
-    TITLE_FOCUS_START, logo_lift_at,
+    TITLE_FOCUS_MODE, TITLE_FOCUS_QUICK, TITLE_FOCUS_QUIT, TITLE_FOCUS_RECORDS,
+    TITLE_FOCUS_SETTINGS, TITLE_FOCUS_START, logo_lift_at,
 };
 use crate::sim::RunMode;
 use crate::theme;
@@ -186,26 +184,104 @@ const PANIC_MARK_INDEX: usize = 1;
 #[component]
 pub struct TitleMenuItem {
     pub slot: u8,
+    pub compact: bool,
+}
+
+/// Tag component marking an individual Mode selector card so hovering highlights
+/// that exact card without hijacking focus or falsely pulsing the other mode.
+#[component]
+pub struct TitleModeCard {
+    pub mode: RunMode,
+    pub portrait: bool,
 }
 
 thread_local! {
     static LAST_HOVER_POS: RefCell<[Fixed; 2]> = const { RefCell::new([Fixed::ZERO; 2]) };
+    static HOVER_DRIVEN_QUIT: RefCell<bool> = const { RefCell::new(false) };
+    static TITLE_MODE_HOVER: Signal<Option<RunMode>> = Signal::new(None);
+    static TITLE_ROW_SLIDE: Signal<[Fixed; 9]> = Signal::new([Fixed::ZERO; 9]);
+}
+
+fn title_mode_hover() -> Option<RunMode> {
+    TITLE_MODE_HOVER.with(Signal::get)
+}
+
+fn set_title_mode_hover(mode: Option<RunMode>) {
+    TITLE_MODE_HOVER.with(|s| {
+        if s.get_untracked() != mode {
+            s.set(mode);
+        }
+    });
+}
+
+fn title_row_slide(slot: u8) -> Fixed {
+    TITLE_ROW_SLIDE.with(|s| s.get()[usize::from(slot.min(8))])
+}
+
+/// Clear Title mouse-hover state when keyboard or gamepad takes over navigation.
+pub fn clear_title_hover() {
+    set_title_mode_hover(None);
+    HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = false);
 }
 
 /// Syncs mouse hover over Title menu items into `Game::focus_index` only when
-/// the pointer actually moves, so a stationary cursor never fights keyboard
-/// arrow keys or gamepad D-pad navigation.
+/// the pointer actually moves, smoothly eases vertical focus slide, and tracks
+/// per-card Mode hover so hovering the unselected mode highlights that exact card.
 #[system(order = Normal)]
 pub fn sync_title_hover(
     game: model!(Game),
     cursor: res!(PointerCursor),
     items: query!(TitleMenuItem, ComputedRect),
+    mode_cards: query!(TitleModeCard, ComputedRect),
 ) {
-    if !cursor.present {
+    let overlay_open = meta_ui().get().open || settings_ui().get().open;
+    let active =
+        !overlay_open && game.pending_run_change().is_none() && game.screen() == Screen::Title;
+    if !active {
+        if cursor.present {
+            LAST_HOVER_POS.with(|last| *last.borrow_mut() = [cursor.x, cursor.y]);
+        }
+        clear_title_hover();
+        TITLE_ROW_SLIDE.with(|s| {
+            let cur = s.get_untracked();
+            if cur.iter().any(|v| !v.is_zero()) {
+                s.set([Fixed::ZERO; 9]);
+            }
+        });
         return;
     }
-    let overlay_open = meta_ui().get().open || settings_ui().get().open;
-    if overlay_open || game.pending_run_change().is_some() || game.screen() != Screen::Title {
+
+    // Smoothly ease each vertical row's focus nudge (0 <-> 4px) so hovering or
+    // stepping with arrows glides instead of snapping 6px in a single frame.
+    let focus_slot = usize::from(game.focus_index().min(8));
+    let show_nudge = game.input_mode() != InputMode::Touch;
+    TITLE_ROW_SLIDE.with(|s| {
+        let cur = s.get_untracked();
+        let mut next = cur;
+        let mut changed = false;
+        for (slot, val) in next.iter_mut().enumerate() {
+            let target =
+                if show_nudge && slot != usize::from(TITLE_FOCUS_MODE) && slot == focus_slot {
+                    Fixed::from_int(4)
+                } else {
+                    Fixed::ZERO
+                };
+            let diff = target - *val;
+            if !diff.is_zero() {
+                *val = if diff.abs() <= Fixed::from_ratio(1, 5) {
+                    target
+                } else {
+                    *val + diff * Fixed::from_ratio(35, 100)
+                };
+                changed = true;
+            }
+        }
+        if changed {
+            s.set(next);
+        }
+    });
+
+    if !cursor.present {
         return;
     }
     let pos = [cursor.x, cursor.y];
@@ -222,7 +298,18 @@ pub fn sync_title_hover(
     if !moved {
         return;
     }
-    for (item, rect) in items {
+
+    let safe_w = Fixed::from_int(crate::ui::safe_area::current().content_width());
+    let portrait = is_portrait();
+    let compact_layout = is_compact(safe_w);
+
+    // 1. Check individual Mode selector cards first so hovering the unselected
+    //    card highlights that card cleanly without trapping Enter on Mode toggle.
+    let mut hovered_mode = None;
+    for (card, rect) in mode_cards {
+        if card.portrait != portrait || (!portrait && compact_layout) {
+            continue;
+        }
         let r = rect.0;
         if r.w > Fixed::ZERO
             && r.h > Fixed::ZERO
@@ -231,9 +318,54 @@ pub fn sync_title_hover(
             && pos[1] >= r.y
             && pos[1] <= r.y + r.h
         {
-            game.set_title_focus(item.slot);
+            hovered_mode = Some(card.mode);
             break;
         }
+    }
+    set_title_mode_hover(hovered_mode);
+    if hovered_mode.is_some() {
+        HOVER_DRIVEN_QUIT.with(|flag| {
+            if *flag.borrow() && game.focus_index() == TITLE_FOCUS_QUIT {
+                game.reset_title_focus_to_default();
+                *flag.borrow_mut() = false;
+            }
+        });
+        return;
+    }
+
+    // 2. Check active-layout vertical menu rows using unshifted left bounds so
+    //    the subtle focus glide never shifts a row out from under the cursor.
+    let slides = TITLE_ROW_SLIDE.with(Signal::get_untracked);
+    let mut hit_slot = None;
+    for (item, rect) in items {
+        if item.compact != compact_layout || portrait {
+            continue;
+        }
+        let r = rect.0;
+        let slide = slides[usize::from(item.slot.min(8))];
+        if r.w > Fixed::ZERO
+            && r.h > Fixed::ZERO
+            && pos[0] >= r.x - slide - Fixed::from_int(2)
+            && pos[0] <= r.x + r.w
+            && pos[1] >= r.y
+            && pos[1] <= r.y + r.h
+        {
+            hit_slot = Some(item.slot);
+            break;
+        }
+    }
+    if let Some(slot) = hit_slot {
+        game.set_title_focus(slot);
+        HOVER_DRIVEN_QUIT.with(|flag| *flag.borrow_mut() = slot == TITLE_FOCUS_QUIT);
+    } else {
+        // Leaving the menu column after grazing Quit restores default focus so
+        // pressing Enter never unexpectedly exits the game.
+        HOVER_DRIVEN_QUIT.with(|flag| {
+            if *flag.borrow() && game.focus_index() == TITLE_FOCUS_QUIT {
+                game.reset_title_focus_to_default();
+                *flag.borrow_mut() = false;
+            }
+        });
     }
 }
 
@@ -528,8 +660,8 @@ pub fn paint_panic_mark(
     }
 }
 
-/// Staggered left slide-in + active focus right-nudge offset in logical pixels.
-fn row_shift_x(clock_ms: u64, screen_ms: u64, order: u64, focused: bool) -> Fixed {
+/// Staggered left slide-in + smoothly damped focus glide in logical pixels.
+fn row_shift_x(clock_ms: u64, screen_ms: u64, order: u64, slot: u8) -> Fixed {
     let since = clock_ms.saturating_sub(screen_ms);
     let delay = order * 35;
     let entrance = if since < delay {
@@ -541,10 +673,10 @@ fn row_shift_x(clock_ms: u64, screen_ms: u64, order: u64, focused: bool) -> Fixe
     } else {
         Fixed::ZERO
     };
-    let nudge = if focused {
-        Fixed::from_int(6)
-    } else {
+    let nudge = if slot == TITLE_FOCUS_MODE {
         Fixed::ZERO
+    } else {
+        title_row_slide(slot)
     };
     entrance + nudge
 }
@@ -827,7 +959,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        TitleMenuItem { slot: TITLE_FOCUS_DAILY },
+                        TitleMenuItem { slot: TITLE_FOCUS_DAILY, compact: true },
                         Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
                         InteractionFeedback,
                     ] on Tap { game.request_run_change(crate::model::RunChange::Daily); } {
@@ -1343,14 +1475,12 @@ fn mode_selector_wide(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             gap: 8,
             align: AlignItems::Stretch,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 0, game.focus_index() == TITLE_FOCUS_MODE) }
-        ) [
-            TitleMenuItem { slot: TITLE_FOCUS_MODE },
-        ] {
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 0, TITLE_FOCUS_MODE) }
+        ) {
             // Card 1: Tower of Crunch (featured 2.0 mode).
-            mode_card (game.clone(), tower, t_title, t_sub, secondary, true)
+            mode_card (game.clone(), tower, t_title, t_sub, secondary, true, false)
             // Card 2: Classic 20-Wave Arena.
-            mode_card (game.clone(), classic, c_title, c_sub, primary, false)
+            mode_card (game.clone(), classic, c_title, c_sub, primary, false, false)
         }
     }
 }
@@ -1363,6 +1493,7 @@ fn mode_card(
     subtitle: Phrase,
     accent: ColorToken,
     featured: bool,
+    portrait: bool,
 ) -> Entity {
     ui! {
         Column (
@@ -1374,12 +1505,24 @@ fn mode_card(
             row_gap: 3,
             column_gap: 3
         ) [
+            TitleModeCard { mode, portrait },
             Surface { skin: Skin::Quiet, accent },
             InteractionFeedback,
         ] on Tap {
-            game.set_title_focus(TITLE_FOCUS_MODE);
             game.set_mode(mode);
+            game.reset_title_focus_to_default();
         } {
+            View (
+                visible: ${ game.selected_mode() != mode && title_mode_hover() == Some(mode) },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface { skin: Skin::Card, accent },
+                IgnoreHitTest,
+            ]
             View (
                 visible: ${ game.selected_mode() == mode },
                 position: Position::Absolute,
@@ -1392,7 +1535,7 @@ fn mode_card(
                 IgnoreHitTest,
             ]
             View (
-                visible: ${ game.focus_index() == TITLE_FOCUS_MODE && game.selected_mode() == mode && game.input_mode() != InputMode::Touch },
+                visible: ${ game.focus_index() == TITLE_FOCUS_MODE && game.selected_mode() == mode && title_mode_hover().is_none() && game.input_mode() != InputMode::Touch },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
@@ -1413,7 +1556,7 @@ fn mode_card(
                     style: MODE_TITLE,
                     height: Dimension::px(line_box(theme::TEXT_BODY)),
                     text_color: ${
-                        if game.selected_mode() == mode {
+                        if game.selected_mode() == mode || title_mode_hover() == Some(mode) {
                             ColorToken::OnSurface
                         } else {
                             ColorToken::OnSurfaceVariant
@@ -1496,7 +1639,10 @@ fn compact_mode_tab(
         ) [
             Surface { skin: Skin::Quiet, accent },
             InteractionFeedback,
-        ] on Tap { game.set_mode(mode); } {
+        ] on Tap {
+            game.set_mode(mode);
+            game.reset_title_focus_to_default();
+        } {
             View (
                 visible: ${ game.selected_mode() == mode },
                 position: Position::Absolute,
@@ -1534,9 +1680,9 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
             },
             align: AlignItems::Center,
             justify: JustifyContent::SpaceBetween,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 1, game.focus_index() == TITLE_FOCUS_QUICK) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 1, TITLE_FOCUS_QUICK) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_QUICK },
+            TitleMenuItem { slot: TITLE_FOCUS_QUICK, compact: false },
             Surface { skin: Skin::Primary, accent: ColorToken::Primary },
             Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
             Glint { game: game.clone(), period_ms: 3400 },
@@ -1613,9 +1759,9 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 2, game.focus_index() == TITLE_FOCUS_START) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 2, TITLE_FOCUS_START) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_START },
+            TitleMenuItem { slot: TITLE_FOCUS_START, compact: false },
             Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
             InteractionFeedback,
         ] on Tap {
@@ -1655,7 +1801,27 @@ fn start_or_loadout_row(game: model!(Game)) -> Entity {
                 gap: 8
             ) [IgnoreHitTest] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
-                    focus_chevron (game.clone(), TITLE_FOCUS_START)
+                    View (
+                        width: Dimension::px(10),
+                        height: Dimension::px(12),
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [IgnoreHitTest] {
+                        Text (
+                            visible: ${ game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch },
+                            style: LABEL,
+                            font_size: theme::TEXT_CAPTION,
+                            height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                            text_color: ${
+                                if returning_player(&game) {
+                                    ColorToken::Primary
+                                } else {
+                                    ColorToken::OnPrimary
+                                }
+                            },
+                            text: ">"
+                        )
+                    }
                     Text (
                         style: PRIMARY_TITLE,
                         font_size: ${
@@ -1702,9 +1868,9 @@ fn nav_row_records(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 3, game.focus_index() == TITLE_FOCUS_RECORDS) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 3, TITLE_FOCUS_RECORDS) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_RECORDS },
+            TitleMenuItem { slot: TITLE_FOCUS_RECORDS, compact: false },
             Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
             InteractionFeedback,
         ] on Tap {
@@ -1763,9 +1929,9 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 4, game.focus_index() == TITLE_FOCUS_CODEX) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 4, TITLE_FOCUS_CODEX) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_CODEX },
+            TitleMenuItem { slot: TITLE_FOCUS_CODEX, compact: false },
             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
             InteractionFeedback,
         ] on Tap {
@@ -1815,9 +1981,9 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 5, game.focus_index() == TITLE_FOCUS_ACH) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 5, TITLE_FOCUS_ACH) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_ACH },
+            TitleMenuItem { slot: TITLE_FOCUS_ACH, compact: false },
             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
             InteractionFeedback,
         ] on Tap {
@@ -1867,9 +2033,9 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 6, game.focus_index() == TITLE_FOCUS_SETTINGS) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 6, TITLE_FOCUS_SETTINGS) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_SETTINGS },
+            TitleMenuItem { slot: TITLE_FOCUS_SETTINGS, compact: false },
             Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
             InteractionFeedback,
         ] on Tap {
@@ -1909,9 +2075,9 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, game.focus_index() == TITLE_FOCUS_DAILY) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, TITLE_FOCUS_DAILY) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_DAILY },
+            TitleMenuItem { slot: TITLE_FOCUS_DAILY, compact: false },
             Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
             InteractionFeedback,
         ] on Tap {
@@ -1986,9 +2152,9 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
             padding: (Dimension::px(14), Dimension::px(0)),
             align: AlignItems::Center,
             justify: JustifyContent::Center,
-            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, game.focus_index() == TITLE_FOCUS_QUIT) }
+            translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, TITLE_FOCUS_QUIT) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_QUIT },
+            TitleMenuItem { slot: TITLE_FOCUS_QUIT, compact: false },
             Surface { skin: Skin::Quiet, accent: ColorToken::Error },
             InteractionFeedback,
         ] on Tap {
@@ -2198,8 +2364,8 @@ fn mode_selector_portrait(game: model!(Game)) -> Entity {
     let primary = ColorToken::Primary;
     ui! {
         Row (width: Dimension::FULL, gap: 8, align: AlignItems::Stretch) {
-            mode_card (game.clone(), tower, t_title, t_sub, secondary, true)
-            mode_card (game.clone(), classic, c_title, c_sub, primary, false)
+            mode_card (game.clone(), tower, t_title, t_sub, secondary, true, true)
+            mode_card (game.clone(), classic, c_title, c_sub, primary, false, true)
         }
     }
 }

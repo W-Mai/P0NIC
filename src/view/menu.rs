@@ -480,59 +480,12 @@ fn reconcile(
             let down = cursor.down;
 
             if down && !c.prev_down && in_stage {
-                // Check distance to hero pedestal first for 360° spin drag.
-                let [hx, hz] = ground_of(
-                    SLOT_HERO,
-                    stage_tick(clock_ms),
-                    c.compact,
-                    c.portrait,
-                    c.depth_fit,
-                );
-                let hero_pt = project_title(c.camera, rect, [hx, Fixed::from_int(18), hz]);
-                let near_hero = hero_pt.is_some_and(|p| {
-                    let dx = cursor.x - p.x;
-                    let dy = cursor.y - p.y;
-                    dx * dx + dy * dy <= Fixed::from_int(74 * 74)
-                });
-                if near_hero {
-                    c.dragging_hero = true;
-                    c.drag_start = [cursor.x, cursor.y];
-                    c.drag_last_x = cursor.x;
-                    c.drag_moved = false;
-                } else {
-                    // Find closest cast member within 58px for instant banter hop!
-                    let mut best: Option<(usize, Fixed)> = None;
-                    for (slot, &wanted) in desired.iter().enumerate().take(SLOT_WEAPON).skip(1) {
-                        if !wanted {
-                            continue;
-                        }
-                        let [sx, sz] = ground_of(
-                            slot,
-                            stage_tick(clock_ms),
-                            c.compact,
-                            c.portrait,
-                            c.depth_fit,
-                        );
-                        if let Some(p) =
-                            project_title(c.camera, rect, [sx, Fixed::from_int(12), sz])
-                        {
-                            let dx = cursor.x - p.x;
-                            let dy = cursor.y - p.y;
-                            let d2 = dx * dx + dy * dy;
-                            if d2 <= Fixed::from_int(58 * 58)
-                                && best.is_none_or(|(_, bd2)| d2 < bd2)
-                            {
-                                best = Some((slot, d2));
-                            }
-                        }
-                    }
-                    if let Some((hit, _)) = best {
-                        c.slot_hop_ms[hit] = clock_ms;
-                        c.pinned_bubble_slot = Some(hit as u8);
-                        c.pinned_bubble_ms = clock_ms;
-                        clicked_slot = Some(hit);
-                    }
-                }
+                // Allow horizontal hero-spin dragging from anywhere in the 3D stage;
+                // short taps without dragging still hop & banter the clicked cast member.
+                c.dragging_hero = true;
+                c.drag_start = [cursor.x, cursor.y];
+                c.drag_last_x = cursor.x;
+                c.drag_moved = false;
             } else if down && c.dragging_hero {
                 let dx = cursor.x - c.drag_last_x;
                 c.drag_last_x = cursor.x;
@@ -544,10 +497,58 @@ fn reconcile(
                 }
             } else if !down && c.prev_down && c.dragging_hero {
                 if !c.drag_moved {
-                    c.slot_hop_ms[SLOT_HERO] = clock_ms;
-                    c.pinned_bubble_slot = Some(SLOT_HERO as u8);
-                    c.pinned_bubble_ms = clock_ms;
-                    clicked_slot = Some(SLOT_HERO);
+                    let [hx, hz] = ground_of(
+                        SLOT_HERO,
+                        stage_tick(clock_ms),
+                        c.compact,
+                        c.portrait,
+                        c.depth_fit,
+                    );
+                    let hero_pt = project_title(c.camera, rect, [hx, Fixed::from_int(18), hz]);
+                    let near_hero = hero_pt.is_some_and(|p| {
+                        let dx = cursor.x - p.x;
+                        let dy = cursor.y - p.y;
+                        dx * dx + dy * dy <= Fixed::from_int(74 * 74)
+                    });
+                    if near_hero {
+                        c.slot_hop_ms[SLOT_HERO] = clock_ms;
+                        c.pinned_bubble_slot = Some(SLOT_HERO as u8);
+                        c.pinned_bubble_ms = clock_ms;
+                        clicked_slot = Some(SLOT_HERO);
+                    } else {
+                        let mut best: Option<(usize, Fixed)> = None;
+                        for (slot, &wanted) in desired.iter().enumerate().take(SLOT_WEAPON).skip(1)
+                        {
+                            if !wanted {
+                                continue;
+                            }
+                            let [sx, sz] = ground_of(
+                                slot,
+                                stage_tick(clock_ms),
+                                c.compact,
+                                c.portrait,
+                                c.depth_fit,
+                            );
+                            if let Some(p) =
+                                project_title(c.camera, rect, [sx, Fixed::from_int(12), sz])
+                            {
+                                let dx = cursor.x - p.x;
+                                let dy = cursor.y - p.y;
+                                let d2 = dx * dx + dy * dy;
+                                if d2 <= Fixed::from_int(58 * 58)
+                                    && best.is_none_or(|(_, bd2)| d2 < bd2)
+                                {
+                                    best = Some((slot, d2));
+                                }
+                            }
+                        }
+                        if let Some((hit, _)) = best {
+                            c.slot_hop_ms[hit] = clock_ms;
+                            c.pinned_bubble_slot = Some(hit as u8);
+                            c.pinned_bubble_ms = clock_ms;
+                            clicked_slot = Some(hit);
+                        }
+                    }
                 }
                 c.dragging_hero = false;
             }

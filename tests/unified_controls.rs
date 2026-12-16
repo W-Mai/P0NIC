@@ -306,10 +306,10 @@ fn shop_supports_r_reroll_and_directional_focus() {
         "R key rerolls shop and deducts cost"
     );
 
-    // WASD does not hijack Shop focus; Pause+Unpause restores focus to Next Wave (5).
+    // WASD does not hijack Shop focus; Pause (P) + Esc unpause restores focus to Next Wave (5).
     press(&mut app, PhysicalKey::KeyW);
     assert_eq!(game.focus_index(), 5, "WASD does not hijack Shop focus");
-    press(&mut app, PhysicalKey::Escape);
+    press(&mut app, PhysicalKey::KeyP);
     assert!(game.paused());
     press(&mut app, PhysicalKey::Escape);
     assert!(!game.paused());
@@ -349,6 +349,94 @@ fn shop_supports_r_reroll_and_directional_focus() {
 }
 
 #[test]
+fn esc_exits_shop_and_overlays_before_opening_pause_menu() {
+    let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let game = install(&mut app);
+    app.add_system(sim_input_system::system());
+    game.set_mode(RunMode::Tower);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.phase = Phase::Shop;
+    });
+    mock::advance_ms(32);
+    app.tick();
+
+    // 1. Tower Shop (Market tab): Esc exits Shop back to the floor without pausing.
+    assert_eq!(game.hud().phase, Phase::Shop);
+    press(&mut app, PhysicalKey::Escape);
+    assert_eq!(
+        game.hud().phase,
+        Phase::Arena,
+        "Esc in Tower Shop exits Shop cleanly"
+    );
+    assert!(
+        !game.paused(),
+        "Esc exiting Shop must never open Pause menu"
+    );
+
+    // 2. Tower Shop (Loadout tab): Keyboard Esc also exits Shop directly without pausing.
+    game.update(|g| g.sim.phase = Phase::Shop);
+    mock::advance_ms(32);
+    app.tick();
+    game.switch_shop_tab(1);
+    assert_eq!(p0nic::ui::shop::shop_tab(), 1);
+    press(&mut app, PhysicalKey::Escape);
+    assert_eq!(
+        game.hud().phase,
+        Phase::Arena,
+        "Keyboard Esc on Loadout tab exits Shop directly"
+    );
+    assert!(!game.paused());
+
+    // 3. Arena overlays peel off one by one before Esc opens Pause menu.
+    press(&mut app, PhysicalKey::Tab);
+    assert!(game.stats_panel());
+    press(&mut app, PhysicalKey::Escape);
+    assert!(
+        !game.stats_panel() && !game.paused(),
+        "Esc closes Stats panel before opening Pause"
+    );
+
+    press(&mut app, PhysicalKey::KeyM);
+    assert!(game.full_map_open());
+    press(&mut app, PhysicalKey::Escape);
+    assert!(
+        !game.full_map_open() && !game.paused(),
+        "Esc closes Full Map before opening Pause"
+    );
+
+    // 4. LevelUp overlay: Esc closes stats if open, never pops Pause over LevelUp.
+    game.update(|g| {
+        g.sim.phase = Phase::LevelUp;
+        g.stats_panel = true;
+    });
+    mock::advance_ms(32);
+    app.tick();
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!game.stats_panel() && !game.paused());
+    press(&mut app, PhysicalKey::Escape);
+    assert!(
+        !game.paused(),
+        "Esc never opens Pause menu while LevelUp overlay is active"
+    );
+
+    // 5. With nothing open in Arena, Esc opens Pause menu and second Esc resumes.
+    game.update(|g| g.sim.phase = Phase::Arena);
+    mock::advance_ms(32);
+    app.tick();
+    press(&mut app, PhysicalKey::Escape);
+    assert!(
+        game.paused(),
+        "Esc opens Pause menu when no overlay or Shop is open"
+    );
+    press(&mut app, PhysicalKey::Escape);
+    assert!(!game.paused(), "Esc closes Pause menu to resume");
+}
+
+#[test]
 fn enter_always_triggers_primary_button_on_title_and_results() {
     let mut app = App::new(FramebufSurface::with_scale(1280, 720, Fixed::ONE, FLUSH));
     let _clock = mock::install();
@@ -362,11 +450,40 @@ fn enter_always_triggers_primary_button_on_title_and_results() {
     assert_eq!(game.focus_index(), TITLE_FOCUS_START);
     assert_eq!(game.selected_mode(), RunMode::Tower);
 
-    // ArrowUp steps to Mode Selector (TITLE_FOCUS_MODE); Right/Left toggles Classic/Tower.
-    press(&mut app, PhysicalKey::ArrowUp);
-    assert_eq!(game.focus_index(), TITLE_FOCUS_MODE);
+    // Left/Right switches Classic/Tower from any row on Title (matching the footer hint).
     press(&mut app, PhysicalKey::ArrowRight);
     assert_eq!(game.selected_mode(), RunMode::Classic);
+    press(&mut app, PhysicalKey::ArrowLeft);
+    assert_eq!(game.selected_mode(), RunMode::Tower);
+
+    // ArrowUp steps to Mode Selector (TITLE_FOCUS_MODE) and clamps at the top
+    // instead of wrapping around to Quit Game; Enter on Mode starts instead of flipping mode.
+    press(&mut app, PhysicalKey::ArrowUp);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_MODE);
+    press(&mut app, PhysicalKey::ArrowUp);
+    assert_eq!(
+        game.focus_index(),
+        TITLE_FOCUS_MODE,
+        "Up at the top of Title clamps instead of wrapping into Quit"
+    );
+    press(&mut app, PhysicalKey::ArrowRight);
+    assert_eq!(game.selected_mode(), RunMode::Classic);
+    press(&mut app, PhysicalKey::Enter);
+    assert_eq!(
+        game.screen(),
+        Screen::CharSelect,
+        "Enter on Mode Selector enters CharSelect without toggling mode back"
+    );
+    assert_eq!(game.selected_mode(), RunMode::Classic);
+    press(&mut app, PhysicalKey::Escape);
+    assert_eq!(game.screen(), Screen::Title);
+    assert_eq!(
+        game.focus_index(),
+        TITLE_FOCUS_START,
+        "Backing out of CharSelect restores Title focus to the primary Play row"
+    );
+    press(&mut app, PhysicalKey::ArrowUp);
+    assert_eq!(game.focus_index(), TITLE_FOCUS_MODE);
     press(&mut app, PhysicalKey::ArrowLeft);
     assert_eq!(game.selected_mode(), RunMode::Tower);
 

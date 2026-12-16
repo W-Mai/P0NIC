@@ -1247,6 +1247,7 @@ impl Game {
             self.phase_ms = now_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             if self.sim.phase == Phase::Shop {
+                self.stats_panel = false;
                 crate::ui::shop::set_shop_tab(0);
                 crate::ui::shop::clear_shop_hover();
                 self.last_market_focus = 0;
@@ -2054,19 +2055,30 @@ impl Game {
                             self.step_title_focus(-1);
                         }
                         NavDir::Left => {
-                            if self.focus_index == TITLE_FOCUS_MODE {
-                                self.set_mode(RunMode::Tower);
-                            }
+                            crate::ui::title::clear_title_hover();
+                            self.set_mode(RunMode::Tower);
                         }
                         NavDir::Right => {
-                            if self.focus_index == TITLE_FOCUS_MODE {
-                                self.set_mode(RunMode::Classic);
-                            }
+                            crate::ui::title::clear_title_hover();
+                            self.set_mode(RunMode::Classic);
                         }
                     }
                     true
                 }
-                UiAction::PrimaryConfirm | UiAction::Confirm => {
+                UiAction::PrimaryConfirm => {
+                    if self.focus_index == TITLE_FOCUS_MODE {
+                        if self.has_quick_deploy() {
+                            self.quick_deploy();
+                        } else {
+                            self.confirm();
+                            self.cues.push(crate::audio::UI_CONFIRM);
+                        }
+                    } else {
+                        self.activate_title_focus();
+                    }
+                    true
+                }
+                UiAction::Confirm => {
                     self.activate_title_focus();
                     true
                 }
@@ -2108,6 +2120,7 @@ impl Game {
                 }
                 UiAction::Back => {
                     self.screen = Screen::Title;
+                    self.focus_index = self.default_title_focus();
                     self.cues.push(crate::audio::UI_MOVE);
                     true
                 }
@@ -2329,7 +2342,14 @@ impl Game {
                             self.skip_upgrade();
                             true
                         }
-                        UiAction::Pause | UiAction::Back => {
+                        UiAction::Back => {
+                            if self.stats_panel {
+                                self.stats_panel = false;
+                                self.cues.push(crate::audio::UI_MOVE);
+                            }
+                            true
+                        }
+                        UiAction::Pause => {
                             self.toggle_pause();
                             true
                         }
@@ -2407,6 +2427,11 @@ impl Game {
                         UiAction::CycleTarget => crate::input::target::select(self, None),
                         UiAction::ToggleAim => {
                             self.toggle_aim();
+                            true
+                        }
+                        UiAction::Back if self.stats_panel => {
+                            self.stats_panel = false;
+                            self.cues.push(crate::audio::UI_MOVE);
                             true
                         }
                         UiAction::Pause | UiAction::Back => {
@@ -2848,10 +2873,10 @@ impl Game {
                 true
             }
             UiAction::Back => {
-                if tab == 1 {
+                if tab == 1 && self.input_mode == InputMode::Gamepad {
                     self.switch_shop_tab(0);
                 } else {
-                    self.toggle_pause();
+                    self.request_next_wave();
                 }
                 true
             }
@@ -4597,12 +4622,13 @@ impl Game {
     }
 
     fn step_title_focus(&mut self, delta: isize) {
+        crate::ui::title::clear_title_hover();
         let (slots, len) = self.title_focus_slots();
         let pos = slots[..len]
             .iter()
             .position(|&s| s == self.focus_index)
             .unwrap_or(0);
-        let next = (pos as isize + delta).rem_euclid(len as isize) as usize;
+        let next = (pos as isize + delta).clamp(0, len.saturating_sub(1) as isize) as usize;
         if slots[next] != self.focus_index {
             self.focus_index = slots[next];
             self.cues.push(crate::audio::UI_MOVE);
@@ -4618,6 +4644,14 @@ impl Game {
         if slots[..len].contains(&slot) && self.focus_index != slot {
             self.focus_index = slot;
             self.cues.push(crate::audio::UI_MOVE);
+        }
+    }
+
+    /// Silently restore Title focus to the primary Play / Continue row (e.g.
+    /// after clicking a mode card so pressing Enter starts immediately).
+    pub fn reset_title_focus_to_default(&mut self) {
+        if self.screen == Screen::Title {
+            self.focus_index = self.default_title_focus();
         }
     }
 
@@ -4760,7 +4794,10 @@ impl Game {
 
     pub fn back(&mut self) {
         match self.screen {
-            Screen::CharSelect => self.screen = Screen::Title,
+            Screen::CharSelect => {
+                self.screen = Screen::Title;
+                self.focus_index = self.default_title_focus();
+            }
             Screen::WeaponSelect => self.screen = Screen::CharSelect,
             Screen::Results => self.back_to_title(),
             _ => {}
@@ -5018,6 +5055,7 @@ impl Game {
             self.phase_ms = self.clock_ms;
             self.focus_index = if self.sim.phase == Phase::Shop { 5 } else { 0 };
             if self.sim.phase == Phase::Shop {
+                self.stats_panel = false;
                 crate::ui::shop::set_shop_tab(0);
                 crate::ui::shop::clear_shop_hover();
                 self.last_market_focus = 0;

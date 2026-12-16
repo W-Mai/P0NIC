@@ -1064,34 +1064,34 @@ pub const SHOP_SET_IDLE_HINT: Phrase = Phrase::new(
 pub const SHOP_BUILD_OK_LINK: Phrase = Phrase::new("Tune 6-Ring ->", "整理 6环 ->");
 pub const FREE_PRICE: Phrase = Phrase::new("FREE", "免费");
 pub const SHOP_HINT_OFFER_KB: Phrase = Phrase::new(
-    "1-4/Space Buy · B Try · L Lock · R Reroll · Tab Loadout",
-    "1-4/Space 买 · B 试装 · L 锁 · R 刷 · Tab 构型",
+    "1-4/Space Buy · B Try · L Lock · R Reroll · Tab Loadout · Esc Exit",
+    "1-4/Space 买 · B 试装 · L 锁 · R 刷 · Tab 构型 · Esc 退出",
 );
 pub const SHOP_HINT_OFFER_PAD: Phrase = Phrase::new(
-    "A Buy · L3 Try · Y Lock · X Reroll · RB Loadout",
-    "A 买/挂账 · L3 试装 · Y 锁 · X 刷 · RB 构型",
+    "A Buy · L3 Try · Y Lock · X Reroll · RB Loadout · B Exit",
+    "A 买/挂账 · L3 试装 · Y 锁 · X 刷 · RB 构型 · B 退出",
 );
 pub const SHOP_HINT_RING_KB: Phrase = Phrase::new(
-    "←/→ Slot · Q/E Shift · Space Swap · R Cast · L Sell · Tab Market",
-    "←/→ 选槽 · Q/E 移位 · Space 换 · R 硬合 · L 售 · Tab 货架",
+    "←/→ Slot · Q/E Shift · Space Swap · R Cast · L Sell · Esc Exit",
+    "←/→ 选槽 · Q/E 移位 · Space 换 · R 硬合 · L 售 · Esc 退出",
 );
 pub const SHOP_HINT_RING_PAD: Phrase = Phrase::new(
     "D-Pad Slot · LB/RB Shift · A Swap · X Cast · Y Sell · B Market",
     "方向键选槽 · LB/RB 移 · A 换 · X 硬合 · Y 售 · B 货架",
 );
 pub const SHOP_HINT_ITEM_KB: Phrase = Phrase::new(
-    "Arrows Grid · Q/E Page · R Melt · L Sell · Tab Market",
-    "方向键选道具 · Q/E 翻页 · R 拆解 · L 出售 · Tab 货架",
+    "Arrows Grid · Q/E Page · R Melt · L Sell · Tab Market · Esc Exit",
+    "方向键选道具 · Q/E 翻页 · R 拆解 · L 出售 · Tab 货架 · Esc 退出",
 );
 pub const SHOP_HINT_ITEM_PAD: Phrase = Phrase::new(
     "D-Pad Grid · LT/RT Page · X Melt · Y Sell · B Market",
     "方向键道具 · LT/RT 翻页 · X 拆解 · Y 售 · B 货架",
 );
 pub const SHOP_HINT_WB_KB: Phrase = Phrase::new(
-    "←/→ Service · Space Execute · R Reroll · Tab Loadout",
-    "←/→ 选工坊服务 · Space 执行 · R 刷新 · Tab 构型",
+    "←/→ Service · Space Execute · R Reroll · Tab Loadout · Esc Exit",
+    "←/→ 选工坊服务 · Space 执行 · R 刷新 · Tab 构型 · Esc 退出",
 );
 pub const SHOP_HINT_WB_PAD: Phrase = Phrase::new(
-    "D-Pad Service · A Execute · X Reroll · RB Loadout",
-    "方向键工坊 · A 执行 · X 刷新 · RB 构型",
+    "D-Pad Service · A Execute · X Reroll · RB Loadout · B Exit",
+    "方向键工坊 · A 执行 · X 刷新 · RB 构型 · B 退出",
 );
