@@ -3830,6 +3830,499 @@ fn main() {
                 app.tick();
             }
         }
+        "vfx_boss_butcher_p2" => {
+            use p0nic::data::EnemyId;
+            use p0nic::sim::{
+                AiState, BossNode, BossNodeKind, BossRole, Enemy, Hazard, HazardKind, SkyKind,
+            };
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                s.boss_arena.clear_arena();
+                let f = Fixed::from_int;
+                s.player.x = f(830);
+                s.player.y = f(470);
+                s.player.invuln = f(5);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                let mut butcher = Enemy {
+                    uid: 9101,
+                    kind: EnemyId::Butcher,
+                    x: f(520),
+                    y: f(440),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: f(1180),
+                    max_hp: f(2000),
+                    radius: EnemyId::Butcher.def().radius,
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: AiState::Windup,
+                    state_time: Fixed::from_ratio(1, 4),
+                    attack_cd: f(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::from_ratio(96, 100),
+                    dash_y: Fixed::from_ratio(28, 100),
+                    alive: true,
+                    boss_role: BossRole::Standard,
+                    posture: f(58),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 2,
+                    charge_total: 3,
+                };
+                butcher.facing = Fixed::atan2(butcher.dash_y, butcher.dash_x);
+                s.enemies.push(butcher);
+                s.boss_uid = Some(9101);
+                for (i, (px, py)) in [(690, 495), (960, 350), (640, 620), (980, 610)]
+                    .into_iter()
+                    .enumerate()
+                {
+                    s.boss_arena.nodes[i] = BossNode {
+                        active: true,
+                        kind: BossNodeKind::SupportPillar,
+                        x: f(px),
+                        y: f(py),
+                        radius: f(30),
+                        hp: f(999),
+                        max_hp: f(999),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    };
+                }
+                for (ox, oy) in [(0, -80), (0, 80), (-80, 0), (80, 0)] {
+                    s.hazards.push(Hazard {
+                        x: s.player.x + f(ox),
+                        y: s.player.y + f(oy),
+                        radius: f(36),
+                        delay: Fixed::from_ratio(35, 100),
+                        total: Fixed::ONE,
+                        damage: Fixed::ZERO,
+                        kind: HazardKind::Slam,
+                        sky: Some(SkyKind::Cleaver),
+                        palm: false,
+                    });
+                }
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "vfx_tyrant_field_2d" | "vfx_tyrant_field_3d" => {
+            use p0nic::data::EnemyId;
+            use p0nic::sim::{
+                AiState, BossCheckerboard, BossNode, BossNodeKind, BossRole, Enemy, FieldEvent,
+                Hazard, HazardKind,
+            };
+            let is_3d = scene == "vfx_tyrant_field_3d";
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            if is_3d {
+                game.toggle_camera();
+            }
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                s.boss_arena.clear_arena();
+                let f = Fixed::from_int;
+                s.player.x = f(760);
+                s.player.y = if is_3d { f(620) } else { f(490) };
+                s.player.vx = Fixed::ZERO;
+                s.player.vy = Fixed::ZERO;
+                s.player.facing = -Fixed::PI * Fixed::HALF;
+                s.player.invuln = f(5);
+                s.transformations |= p0nic::data::TransformTag::SlackHeal.bit();
+                g.save.update(|s| s.transform_cine = false);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                s.enemies.push(Enemy {
+                    uid: 9102,
+                    kind: EnemyId::Tyrant,
+                    x: f(760),
+                    y: f(360),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: f(1100),
+                    max_hp: f(2000),
+                    radius: EnemyId::Tyrant.def().radius,
+                    facing: Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: f(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: BossRole::Standard,
+                    posture: f(44),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                });
+                s.boss_uid = Some(9102);
+                s.boss_arena.board = BossCheckerboard {
+                    active: true,
+                    parity: 0,
+                    warn_timer: Fixed::from_ratio(28, 100),
+                    fire_flash: Fixed::from_ratio(18, 100),
+                };
+                s.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::ApprovalZone,
+                    x: f(620),
+                    y: f(470),
+                    radius: f(68),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: f(4),
+                    aux: Fixed::ONE,
+                };
+                s.hazards.push(Hazard {
+                    x: f(760),
+                    y: f(540),
+                    radius: f(54),
+                    delay: Fixed::from_ratio(5, 10),
+                    total: Fixed::from_ratio(14, 10),
+                    damage: Fixed::ZERO,
+                    kind: HazardKind::Field(FieldEvent::Row(f(480), f(1040))),
+                    sky: None,
+                    palm: false,
+                });
+                s.hazards.push(Hazard {
+                    x: f(940),
+                    y: f(440),
+                    radius: f(48),
+                    delay: Fixed::from_ratio(6, 10),
+                    total: Fixed::from_ratio(14, 10),
+                    damage: Fixed::ZERO,
+                    kind: HazardKind::Field(FieldEvent::Carrier(0)),
+                    sky: None,
+                    palm: false,
+                });
+                s.hazards.push(Hazard {
+                    x: f(880),
+                    y: f(550),
+                    radius: f(42),
+                    delay: Fixed::from_ratio(4, 10),
+                    total: Fixed::ONE,
+                    damage: Fixed::ZERO,
+                    kind: HazardKind::Field(FieldEvent::Echo),
+                    sky: None,
+                    palm: false,
+                });
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "vfx_blackout_outage" => {
+            use p0nic::data::EnemyId;
+            use p0nic::sim::{AiState, BossNode, BossNodeKind, BossRole, Enemy};
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                s.boss_arena.clear_arena();
+                let f = Fixed::from_int;
+                s.player.x = f(735);
+                s.player.y = f(515);
+                s.player.invuln = f(5);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                s.enemies.push(Enemy {
+                    uid: 9103,
+                    kind: EnemyId::ProdOutage,
+                    x: f(880),
+                    y: f(395),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: f(1020),
+                    max_hp: f(2000),
+                    radius: EnemyId::ProdOutage.def().radius,
+                    facing: Fixed::ZERO,
+                    elite: false,
+                    state: AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: f(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: BossRole::Standard,
+                    posture: f(32),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                });
+                s.boss_uid = Some(9103);
+                s.boss_arena.blackout = true;
+                let racks = [
+                    (535, 445, Fixed::ONE, Fixed::ZERO),
+                    (740, 345, Fixed::ZERO, Fixed::from_ratio(9, 10)),
+                    (970, 520, Fixed::ZERO, Fixed::ZERO),
+                ];
+                for (i, (rx, ry, aux, timer)) in racks.into_iter().enumerate() {
+                    s.boss_arena.nodes[i] = BossNode {
+                        active: true,
+                        kind: BossNodeKind::ServerRack,
+                        x: f(rx),
+                        y: f(ry),
+                        radius: f(26),
+                        hp: f(999),
+                        max_hp: f(999),
+                        timer,
+                        aux,
+                    };
+                }
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "vfx_burnout_hud" => {
+            use p0nic::data::EnemyId;
+            use p0nic::sim::{AiState, BossNode, BossNodeKind, BossRole, Enemy};
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                s.boss_arena.clear_arena();
+                let f = Fixed::from_int;
+                s.player.x = f(640);
+                s.player.y = f(490);
+                s.player.invuln = f(5);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                s.enemies.push(Enemy {
+                    uid: 9104,
+                    kind: EnemyId::TheBurnout,
+                    x: f(860),
+                    y: f(440),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: f(520),
+                    max_hp: f(2000),
+                    radius: EnemyId::TheBurnout.def().radius,
+                    facing: Fixed::PI,
+                    elite: false,
+                    state: AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: f(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 2,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: BossRole::Standard,
+                    posture: f(68),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                });
+                s.boss_uid = Some(9104);
+                s.boss_arena.heat_pct = f(88);
+                s.boss_arena.player_in_cool_zone = false;
+                s.boss_arena.nodes[0] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::CoolZone,
+                    x: f(860),
+                    y: f(580),
+                    radius: f(68),
+                    hp: Fixed::ONE,
+                    max_hp: Fixed::ONE,
+                    timer: f(10),
+                    aux: Fixed::HALF,
+                };
+                s.boss_arena.nodes[1] = BossNode {
+                    active: true,
+                    kind: BossNodeKind::CryoCooler,
+                    x: f(980),
+                    y: f(420),
+                    radius: f(24),
+                    hp: f(60),
+                    max_hp: f(60),
+                    timer: Fixed::ZERO,
+                    aux: Fixed::ZERO,
+                };
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "vfx_golem_laser_3d" => {
+            use p0nic::data::EnemyId;
+            use p0nic::sim::{AiState, BossLaser, BossNode, BossNodeKind, BossRole, Enemy};
+            game.set_mode(p0nic::sim::RunMode::Classic);
+            enter_arena(&game);
+            game.toggle_camera();
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
+            game.update(|g| {
+                let s = &mut g.sim;
+                s.enemies.clear();
+                s.projectiles.clear();
+                s.hazards.clear();
+                s.boss_arena.clear_arena();
+                let f = Fixed::from_int;
+                s.player.x = f(760);
+                s.player.y = f(640);
+                s.player.facing = -Fixed::PI * Fixed::HALF;
+                s.player.invuln = f(5);
+                for w in &mut s.weapons {
+                    w.cooldown = f(9);
+                }
+                s.enemies.push(Enemy {
+                    uid: 9105,
+                    kind: EnemyId::Golem,
+                    x: f(760),
+                    y: f(360),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: f(1150),
+                    max_hp: f(2000),
+                    radius: EnemyId::Golem.def().radius,
+                    facing: Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: f(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 1,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: BossRole::Standard,
+                    posture: f(40),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                });
+                s.boss_uid = Some(9105);
+                for (i, (px, py)) in [(650, 480), (880, 490), (760, 520)].into_iter().enumerate() {
+                    s.boss_arena.nodes[i] = BossNode {
+                        active: true,
+                        kind: BossNodeKind::StonePillar,
+                        x: f(px),
+                        y: f(py),
+                        radius: f(34),
+                        hp: f(999),
+                        max_hp: f(999),
+                        timer: Fixed::ZERO,
+                        aux: Fixed::ZERO,
+                    };
+                }
+                s.boss_arena.laser_uid = Some(9105);
+                s.boss_arena.laser = BossLaser {
+                    active: true,
+                    origin_x: f(760),
+                    origin_y: f(360),
+                    angle: Fixed::from_ratio(115, 100),
+                    angular_vel: Fixed::from_ratio(7, 5),
+                    charge_timer: Fixed::ZERO,
+                    active_timer: f(4),
+                    length: f(950),
+                    width: f(22),
+                    tick_cd: f(5),
+                    oscillate: false,
+                    half_time: Fixed::ZERO,
+                };
+            });
+            for _ in 0..2 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "sky_drops" | "sky_drops_3d" => {
             use p0nic::sim::{Hazard, HazardKind, SkyKind};
             game.set_mode(p0nic::sim::RunMode::Classic);

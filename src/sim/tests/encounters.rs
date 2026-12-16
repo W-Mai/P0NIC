@@ -744,3 +744,353 @@ fn boss_blink_telegraphs_safe_rift_warps_and_roundtrips_checkpoint() {
         "blink arrival should fire a follow-up volley"
     );
 }
+
+#[test]
+fn butcher_p2_executes_real_three_hit_charge_combo_pillar_cancel_and_p3_cross_cleaver() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.weapons.clear();
+    s.player.x = f(920);
+    s.player.y = f(500);
+    s.player.invuln = f(30);
+    let uid = s.spawn_enemy(EnemyId::Butcher, f(500), f(500), false);
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+    s.enemies[bi].phase = 1;
+    s.on_boss_phase_enter(bi, 1);
+    // Clear support pillars for the open-floor 3-hit combo endurance test.
+    for n in &mut s.boss_arena.nodes {
+        n.active = false;
+    }
+    s.enemies[bi].state = AiState::Chase;
+    s.enemies[bi].attack_cd = Fixed::ZERO;
+    s.spell_cd[bi] = f(30);
+
+    let mut charge_events = 0u32;
+    let mut saw_step_1 = false;
+    let mut saw_step_2 = false;
+    let mut saw_step_3 = false;
+    let mut checkpoint_verified = false;
+    for _ in 0..320 {
+        s.update_enemies(FIXED_DT);
+        if let Some((step, total)) = s.enemies[0].charge_step() {
+            assert_eq!(total, 3);
+            match step {
+                1 => saw_step_1 = true,
+                2 => {
+                    saw_step_2 = true;
+                    if !checkpoint_verified {
+                        let mut save = Vec::new();
+                        assert!(s.save_checkpoint(&mut save));
+                        let loaded = Sim::load_checkpoint(&save).expect("v14 combo checkpoint");
+                        assert_eq!(loaded.enemies[0].charge_step(), Some((2, 3)));
+                        checkpoint_verified = true;
+                    }
+                }
+                3 => saw_step_3 = true,
+                _ => panic!("unexpected charge step {step}"),
+            }
+        }
+        let mut charged_now = false;
+        for ev in s.drain_events() {
+            if matches!(ev, SimEvent::BossCharge { .. }) {
+                charge_events += 1;
+                charged_now = true;
+            }
+        }
+        if charged_now {
+            // Keep player within aggro distance for the next re-aim pivot.
+            s.player.x = (s.enemies[0].x + f(240)).clamp(f(120), f(1480));
+            s.player.y = (s.enemies[0].y + f(120)).clamp(f(120), f(880));
+        }
+        if charge_events >= 3 && s.enemies[0].state == AiState::Recover {
+            break;
+        }
+    }
+    assert_eq!(
+        charge_events, 3,
+        "Butcher P2 Pillar Rampage must chain 3 consecutive charges"
+    );
+    assert!(saw_step_1 && saw_step_2 && saw_step_3 && checkpoint_verified);
+    assert_eq!(s.enemies[0].charge_combo, 0);
+    assert_eq!(s.enemies[0].charge_total, 0);
+
+    // Crashing into a yellow SupportPillar mid-combo cancels remaining dashes and staggers Butcher.
+    s.enemies[0].x = f(500);
+    s.enemies[0].y = f(500);
+    s.enemies[0].state = AiState::Dash;
+    s.enemies[0].state_time = Fixed::from_ratio(1, 10);
+    s.enemies[0].dash_x = Fixed::ONE;
+    s.enemies[0].dash_y = Fixed::ZERO;
+    s.enemies[0].charge_total = 3;
+    s.enemies[0].charge_combo = 3;
+    s.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::SupportPillar,
+        x: f(540),
+        y: f(500),
+        radius: f(30),
+        hp: f(999),
+        max_hp: f(999),
+        timer: Fixed::ZERO,
+        aux: Fixed::ZERO,
+    });
+    s.update_boss_arena(FIXED_DT);
+    assert!(s.enemies[0].stagger_timer > Fixed::ZERO);
+    assert_eq!(s.enemies[0].charge_combo, 0);
+    assert_eq!(s.enemies[0].charge_total, 0);
+
+    // P3 Cross Cleaver casts CrossSlash(Cleaver): 13 intersecting hazards across 2 arms.
+    s.enemies[0].phase = 2;
+    s.enemies[0].stagger_timer = Fixed::ZERO;
+    s.hazards.clear();
+    s.spell_cd[0] = Fixed::ZERO;
+    s.boss_spell(0);
+    assert_eq!(s.hazards.len(), 13);
+    assert!(s.hazards.iter().all(|h| h.sky == Some(SkyKind::Cleaver)));
+}
+
+#[test]
+fn prod_outage_p2_and_p3_clear_repaired_racks_and_never_softlock_blackout() {
+    let f = Fixed::from_int;
+    let mut s = Sim::new(cfg(WeaponId::Missile));
+    let uid = s.spawn_enemy(EnemyId::ProdOutage, f(700), f(500), false);
+    let bi = s.enemies.iter().position(|e| e.uid == uid).unwrap();
+    // P1 blackout racks spawn and get repaired.
+    s.boss_arena.gimmick_timer = Fixed::ZERO;
+    s.update_boss_arena(FIXED_DT);
+    assert!(s.boss_arena.blackout);
+    assert_eq!(s.counter_hint(), Some(CounterHint::Repair));
+    for n in &mut s.boss_arena.nodes {
+        if n.active && n.kind == BossNodeKind::ServerRack {
+            n.aux = Fixed::ONE;
+        }
+    }
+    s.boss_arena.blackout = false;
+    assert_eq!(
+        s.counter_hint(),
+        None,
+        "fully repaired racks must clear the Repair HUD hint"
+    );
+
+    // Entering P2 must clear repaired racks, spawn 3 fresh burning racks, and restore counterplay!
+    s.enemies[bi].phase = 1;
+    s.on_boss_phase_enter(bi, 1);
+    assert!(s.boss_arena.blackout);
+    let unfixed_p2 = s
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::ServerRack && n.aux < Fixed::ONE)
+        .count();
+    assert_eq!(unfixed_p2, 3, "P2 must always provide 3 repairable racks");
+    assert_eq!(s.counter_hint(), Some(CounterHint::Repair));
+
+    // Mark P2 racks repaired, then enter P3 Cascade Meltdown -> fresh racks + cascade rings!
+    for n in &mut s.boss_arena.nodes {
+        if n.active && n.kind == BossNodeKind::ServerRack {
+            n.aux = Fixed::ONE;
+        }
+    }
+    s.boss_arena.blackout = false;
+    s.hazards.clear();
+    s.enemies[bi].phase = 2;
+    s.on_boss_phase_enter(bi, 2);
+    assert!(s.boss_arena.blackout);
+    let unfixed_p3 = s
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::ServerRack && n.aux < Fixed::ONE)
+        .count();
+    assert_eq!(unfixed_p3, 3, "P3 Cascade Meltdown must re-ignite 3 racks");
+    assert!(
+        s.hazards
+            .iter()
+            .filter(|h| h.kind == HazardKind::BossRing)
+            .count()
+            >= 3,
+        "P3 Cascade Meltdown must emit cascade shockwave rings"
+    );
+}
+
+#[test]
+fn golem_core_laser_sweeps_360_and_deadline_pendulum_oscillates_with_alarm_priority() {
+    // 1. Golem P2 Core Meltdown laser sweeps >= 360° (2π) and P3 immediately shatters boulders.
+    let mut g = boss_room(EnemyId::Golem);
+    assert!(g.boss_arena.laser.active);
+    let sweep_rad = g.boss_arena.laser.angular_vel * g.boss_arena.laser.active_timer;
+    assert!(
+        sweep_rad >= Fixed::PI * 2,
+        "Golem Core Meltdown must sweep full 360°, got {sweep_rad:?} rad"
+    );
+    g.hazards.clear();
+    g.enemies[0].phase = 2;
+    g.on_boss_phase_enter(0, 2);
+    assert!(
+        g.hazards.iter().any(|h| h.kind == HazardKind::Slam),
+        "Golem P3 Shatter Quake must burst boulder shatter shockwaves on entry"
+    );
+    let fresh_pillars = g
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::StonePillar)
+        .count();
+    assert_eq!(fresh_pillars, 3, "Golem P3 must respawn fresh stone cover");
+
+    // 2. TheDeadline P2 Midnight Clock oscillates mid-sweep & AlarmNode outranks ApprovalZone cue!
+    let mut d = boss_room(EnemyId::TheDeadline);
+    d.boss_arena.gimmick_timer = Fixed::ZERO;
+    d.update_boss_arena(FIXED_DT);
+    assert!(d.boss_arena.laser.active && d.boss_arena.laser.oscillate);
+    assert_eq!(
+        d.counter_hint(),
+        Some(CounterHint::Alarm),
+        "AlarmNode must outrank ApprovalZone on TheDeadline HUD"
+    );
+    let v0 = d.boss_arena.laser.angular_vel;
+    let total_to_mid =
+        d.boss_arena.laser.charge_timer + d.boss_arena.laser.half_time + FIXED_DT * 4;
+    let steps = (total_to_mid / FIXED_DT).ceil().to_int();
+    for _ in 0..steps {
+        d.update_boss_arena(FIXED_DT);
+    }
+    assert_eq!(
+        d.boss_arena.laser.angular_vel, -v0,
+        "Midnight Clock pendulum laser must reverse direction at midpoint"
+    );
+}
+
+#[test]
+fn burnout_heat_and_coolzones_and_all_special_boss_cards_match_mechanics() {
+    let f = Fixed::from_int;
+    // 1. TheBurnout P1 CoolZone expires, P1 spell drops Embers, P3 heats faster than P1.
+    let mut b = Sim::new(cfg(WeaponId::Missile));
+    let uid = b.spawn_enemy(EnemyId::TheBurnout, f(700), f(500), false);
+    let bi = b.enemies.iter().position(|e| e.uid == uid).unwrap();
+    b.player.x = f(200);
+    b.player.y = f(200);
+    b.boss_spell(bi);
+    assert!(b.hazards.iter().all(|h| h.sky == Some(SkyKind::Ember)));
+    b.spawn_boss_node(BossNode {
+        active: true,
+        kind: BossNodeKind::CoolZone,
+        x: f(900),
+        y: f(500),
+        radius: f(68),
+        hp: Fixed::ONE,
+        max_hp: Fixed::ONE,
+        timer: Fixed::from_ratio(1, 2),
+        aux: Fixed::ZERO,
+    });
+    for _ in 0..40 {
+        b.update_boss_arena(FIXED_DT);
+    }
+    assert!(
+        !b.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::CoolZone),
+        "P1 CoolZone must expire and relocate instead of staying permanent"
+    );
+    b.boss_arena.heat_pct = Fixed::ZERO;
+    b.update_boss_arena(Fixed::ONE);
+    let p1_heat = b.boss_arena.heat_pct;
+    b.enemies[bi].phase = 2;
+    b.boss_arena.heat_pct = Fixed::ZERO;
+    b.update_boss_arena(Fixed::ONE);
+    assert!(
+        b.boss_arena.heat_pct > p1_heat,
+        "TheBurnout P3 Thermal Runaway must build heat faster than P1"
+    );
+
+    // 2. Every special boss role has 3 dedicated spell cards distinct from standard bosses.
+    for phase in 0..3u8 {
+        let nasdaq = crate::sim::encounter_card(BossRole::NasdaqBehemoth, EnemyId::Tyrant, phase)
+            .expect("Nasdaq card");
+        let tyrant = crate::sim::encounter_card(BossRole::Standard, EnemyId::Tyrant, phase)
+            .expect("Tyrant card");
+        assert_ne!(nasdaq.name.0, tyrant.name.0);
+
+        let mono = crate::sim::encounter_card(BossRole::LegacyMonolith, EnemyId::Golem, phase)
+            .expect("Monolith card");
+        let golem = crate::sim::encounter_card(BossRole::Standard, EnemyId::Golem, phase)
+            .expect("Golem card");
+        assert_ne!(mono.name.0, golem.name.0);
+
+        let v404 = crate::sim::encounter_card(BossRole::Undefined404, EnemyId::ProdOutage, phase)
+            .expect("404 card");
+        let outage = crate::sim::encounter_card(BossRole::Standard, EnemyId::ProdOutage, phase)
+            .expect("Outage card");
+        assert_ne!(v404.name.0, outage.name.0);
+    }
+
+    // 3. NasdaqBehemoth owns its BillDrone, fires InterestChains in P2, and unlocks cleanly.
+    let mut nq = Sim::new(cfg(WeaponId::Missile));
+    nq.spawn_nasdaq_behemoth(f(800), f(500));
+    nq.enemies[0].phase = 1;
+    nq.on_boss_phase_enter(0, 1);
+    assert!(
+        nq.projectiles
+            .iter()
+            .any(|p| !p.from_player && p.style == ProjStyle::InterestChain),
+        "Nasdaq P2 Margin Call must fire InterestChain projectiles"
+    );
+    nq.interest_chain_hit();
+    assert!(nq.boss_arena.locked_ring_slot.is_some());
+    assert_eq!(nq.counter_hint(), Some(CounterHint::Drone));
+    let drone = nq
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::BillDrone)
+        .copied()
+        .expect("Nasdaq owns a BillDrone");
+    nq.hit_boss_node(drone.x, drone.y, f(30), f(200));
+    assert!(nq.boss_arena.locked_ring_slot.is_none());
+    assert!(nq.enemies[0].posture > Fixed::ZERO);
+
+    // 4. LegacyMonolith Shard hint outranks Cover even while sweeping laser!
+    let mut lm = Sim::new(cfg(WeaponId::Missile));
+    lm.spawn_legacy_monolith(f(800), f(500));
+    lm.enemies[0].phase = 1;
+    lm.on_boss_phase_enter(0, 1);
+    assert!(lm.boss_arena.laser.active);
+    assert_eq!(lm.counter_hint(), Some(CounterHint::Shard));
+
+    // 5. ScopeCreep P2+ respawns a fresh Golden P0 Urgent note after cooldown!
+    let mut sc = boss_room(EnemyId::ScopeCreep);
+    for n in &mut sc.boss_arena.nodes {
+        if n.kind == BossNodeKind::GoldStickyNote {
+            n.active = false;
+        }
+    }
+    sc.boss_arena.gold_note_cd = Fixed::from_ratio(1, 5);
+    sc.update_boss_arena(Fixed::HALF);
+    assert!(
+        sc.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::GoldStickyNote),
+        "ScopeCreep P2+ must periodically respawn Golden P0 Urgent notes"
+    );
+
+    // 6. Undefined404 P3 immediately spawns glitch safe zone + 3 CodeBlock void stamps.
+    let mut u4 = Sim::new(cfg(WeaponId::Missile));
+    u4.spawn_undefined_404(f(800), f(500));
+    u4.enemies[0].phase = 2;
+    u4.on_boss_phase_enter(0, 2);
+    assert!(
+        u4.boss_arena
+            .nodes
+            .iter()
+            .any(|n| n.active && n.kind == BossNodeKind::ApprovalZone)
+    );
+    assert_eq!(
+        u4.hazards
+            .iter()
+            .filter(|h| h.sky == Some(SkyKind::CodeBlock))
+            .count(),
+        3
+    );
+}

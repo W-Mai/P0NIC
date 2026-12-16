@@ -1107,7 +1107,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                     // without overwriting the active spell card name above!
                     Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                         Text (
-                            style: CAPTION,
+                            style: CAPTION_START,
                             shrink: 0,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ${
@@ -1127,6 +1127,8 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         )
                         ProgressBar (
                             grow: 1,
+                            width: Dimension::Auto,
+                            min_width: 0,
                             style: METER_BAR,
                             height: Dimension::px(theme::METER_H_THIN),
                             track_color: theme::TRACK,
@@ -1152,7 +1154,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         align: AlignItems::Center
                     ) {
                         Text (
-                            style: CAPTION,
+                            style: CAPTION_START,
                             shrink: 0,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ${ burnout_heat_color(&game) },
@@ -1161,6 +1163,8 @@ fn boss_plate(game: model!(Game)) -> Entity {
                         )
                         ProgressBar (
                             grow: 1,
+                            width: Dimension::Auto,
+                            min_width: 0,
                             style: METER_BAR,
                             height: Dimension::px(theme::METER_H_THIN),
                             track_color: theme::TRACK,
@@ -1309,6 +1313,23 @@ pub fn paint_boss_arrow(
         y - uy * Fixed::from_int(ARROW_NOTCH),
     );
     let mut painter = ArenaPainter::new(paint);
+    let outline = Color::rgba(14, 10, 22, 240);
+    let pad = Fixed::from_int(2);
+    painter.quad(
+        [
+            Point::new(tip.x + ux * pad, tip.y + uy * pad),
+            Point::new(
+                back.x + side_x - ux * pad + uy * pad,
+                back.y - side_y - uy * pad - ux * pad,
+            ),
+            Point::new(notch.x - ux * pad, notch.y - uy * pad),
+            Point::new(
+                back.x - side_x - ux * pad - uy * pad,
+                back.y + side_y - uy * pad + ux * pad,
+            ),
+        ],
+        outline,
+    );
     painter.quad(
         [
             tip,

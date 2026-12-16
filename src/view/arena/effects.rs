@@ -1260,19 +1260,38 @@ fn boss_arena_ground_fx(
                 );
             }
             BossNodeKind::StonePillar => {
-                let pr = r * Fixed::from_ratio(11, 10);
-                pixel_floor_pad(
+                arena_sigils::paint_zone_pad(
                     p,
-                    c,
-                    pr,
-                    pr * pad_squash,
-                    Color::rgba(101, 212, 255, 220),
-                    2,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(115, 100),
+                    [118, 224, 255],
+                    [58, 138, 194],
+                    [14, 22, 34],
+                    None,
+                    false,
+                    clock_ms,
                 );
             }
             BossNodeKind::CryoCooler => {
-                let pr = r * Fixed::from_ratio(12, 10);
-                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(92, 228, 255, 215), 2);
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(125, 100),
+                    [128, 244, 255],
+                    [56, 178, 232],
+                    [12, 24, 38],
+                    None,
+                    true,
+                    clock_ms,
+                );
             }
             BossNodeKind::ServerRack if !sim.boss_arena.blackout => {
                 let repaired = node.aux >= Fixed::ONE;
