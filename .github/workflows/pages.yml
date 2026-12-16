@@ -19,6 +19,7 @@ jobs:
   check:
     name: Format, Clippy & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Install SDL2 dev packages
@@ -33,6 +34,9 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
       - name: Run unit & integration tests
+        env:
+          P0NIC_SILENT: "1"
+          SDL_AUDIODRIVER: dummy
         run: cargo test --lib --tests --no-fail-fast
 
   web:

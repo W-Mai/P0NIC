@@ -81,6 +81,19 @@ required-features = ["desktop"]
 name = "desktop"
 required-features = ["desktop"]
 
-# The voxel rasterizer is the frame budget in debug builds.
+# The software rasterizer and voxel renderer dominate debug/test frame budgets.
+[profile.dev.package.mirui]
+opt-level = 2
+
 [profile.dev.package.mirui-sprite-stack]
 opt-level = 2
+
+[profile.dev.package.mirx]
+opt-level = 2
+
+# Headless UI and multi-seed simulation tests render full 1280x720 frames.
+# Keeping debug assertions and overflow checks active while optimizing test
+# binaries prevents 60s+ UI test stalls in local runs and CI.
+[profile.test]
+opt-level = 2
+debug = "line-tables-only"
