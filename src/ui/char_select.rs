@@ -670,11 +670,100 @@ fn character_detail(game: model!(Game)) -> Entity {
                     }
                 }
             }
+            Column (
+                align: AlignItems::FlexStart,
+                row_gap: 2,
+                column_gap: 2,
+                visible: @width { !is_compact(width) }
+            ) {
+                Text (
+                    style: CAPTION_START,
+                    height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    text: ${ i18n::CAREER_STAMPS }
+                )
+                career_stamps_row (game.clone())
+            }
             Row (gap: theme::GAP_SM, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
                 walk ${ 0..4usize } with slot by slot {
                     stat_chip (game.clone(), slot)
                 }
             }
+        }
+    }
+}
+
+#[compose]
+fn career_stamps_row(game: model!(Game)) -> Entity {
+    let b0 = crate::sim::meta::STAMP_TOWER_4F;
+    let b1 = crate::sim::meta::STAMP_5F_NASDAQ;
+    let b2 = crate::sim::meta::STAMP_404_VOID;
+    let b3 = crate::sim::meta::STAMP_B2_DROP_DB;
+    let b4 = crate::sim::meta::STAMP_DANGER_4;
+    let b5 = crate::sim::meta::STAMP_CLEAN_ARCH;
+    let b6 = crate::sim::meta::STAMP_BOSS_RUSH;
+    let p0 = Phrase::new("4F", "4F");
+    let p1 = Phrase::new("5F", "5F");
+    let p2 = Phrase::new("404", "404");
+    let p3 = Phrase::new("B2", "B2");
+    let p4 = Phrase::new("D4+", "D4+");
+    let p5 = i18n::STAMP_FLAWLESS;
+    let p6 = i18n::STAMP_RUSH;
+    let c0 = Color::rgb(96, 212, 248);
+    let c1 = Color::rgb(250, 204, 21);
+    let c2 = Color::rgb(192, 132, 252);
+    let c3 = Color::rgb(74, 222, 128);
+    let c4 = Color::rgb(248, 113, 113);
+    let c5 = Color::rgb(52, 211, 153);
+    let c6 = Color::rgb(251, 146, 60);
+    ui! {
+        Row (gap: 4, align: AlignItems::Center) {
+            stamp_badge (game.clone(), b0, p0, c0)
+            stamp_badge (game.clone(), b1, p1, c1)
+            stamp_badge (game.clone(), b2, p2, c2)
+            stamp_badge (game.clone(), b3, p3, c3)
+            stamp_badge (game.clone(), b4, p4, c4)
+            stamp_badge (game.clone(), b5, p5, c5)
+            stamp_badge (game.clone(), b6, p6, c6)
+        }
+    }
+}
+
+/// One crisp pixel ink stamp on the selected hero's Career Stamp Card ("大厂履历印章纸").
+#[compose]
+fn stamp_badge(game: model!(Game), bit: u8, label: Phrase, ink: Color) -> Entity {
+    ui! {
+        View (
+            height: Dimension::px(20),
+            padding: Padding::hv_px(5, 0),
+            border_width: 1,
+            border_color: ${
+                let _ = game.revision();
+                if (game.read(|g| g.char_stamps(g.selected_character)) & bit) != 0 {
+                    ink
+                } else {
+                    Color::rgba(66, 78, 112, 140)
+                }
+            },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ${
+                    let _ = game.revision();
+                    if (game.read(|g| g.char_stamps(g.selected_character)) & bit) != 0 {
+                        ink
+                    } else {
+                        Color::rgba(118, 128, 158, 140)
+                    }
+                },
+                text: ${ label }
+            )
         }
     }
 }

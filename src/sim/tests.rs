@@ -4496,3 +4496,63 @@ fn explosive_battery_chain_reacts_nearby_batteries_and_cryo_dispensers() {
         "chained battery must detonate after staggered fuse"
     );
 }
+
+#[test]
+fn boss_rush_gauntlet_and_career_stamp_card_roundtrip() {
+    let mut sim = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::BossRush);
+    assert_eq!(sim.wave, 1);
+    assert!(sim.player.materials >= 220);
+    assert!(sim.player.shield > Fixed::ZERO);
+    assert!(sim.weapons.len() >= 2);
+    assert!(sim.active.artifact.is_some());
+    assert!(sim.boss_pending);
+
+    // Step 1.2s so Wave 1 boss spawns cleanly.
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+    for _ in 0..80 {
+        sim.step(FIXED_DT, idle);
+        sim.drain_events().for_each(drop);
+    }
+    assert!(
+        sim.enemies
+            .iter()
+            .any(|e| e.alive && e.kind == EnemyId::TheDeadline),
+        "Boss Rush Wave 1 must spawn TheDeadline"
+    );
+    // Kill Wave 1 boss and step past 2s -> immediately clears into Shop!
+    for e in &mut sim.enemies {
+        e.hp = Fixed::ZERO;
+    }
+    for _ in 0..60 {
+        if sim.phase != Phase::Arena {
+            break;
+        }
+        sim.step(FIXED_DT, idle);
+        sim.drain_events().for_each(drop);
+    }
+    assert!(matches!(sim.phase, Phase::Shop | Phase::LevelUp));
+    while sim.phase == Phase::LevelUp {
+        sim.choose_upgrade(0);
+    }
+    assert!(sim.next_wave());
+    assert_eq!(sim.wave, 2);
+
+    // Wave 6 clear wins Boss Rush and stamps STAMP_BOSS_RUSH in v14 MetaState!
+    sim.wave = super::tower::BOSS_RUSH_WAVES;
+    sim.end_wave();
+    assert_eq!(sim.phase, Phase::Victory);
+    sim.settle_meta();
+    assert_ne!(
+        sim.meta.char_stamps(sim.config.character) & meta::STAMP_BOSS_RUSH,
+        0
+    );
+    let encoded = sim.meta.encode();
+    let decoded = MetaState::decode(&encoded).expect("v14 MetaState roundtrip");
+    assert_eq!(
+        decoded.char_stamps(sim.config.character),
+        sim.meta.char_stamps(sim.config.character)
+    );
+}

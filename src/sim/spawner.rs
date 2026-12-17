@@ -25,7 +25,40 @@ impl Sim {
             return;
         }
         if self.boss_pending {
-            if let Some(boss) = wdef.boss {
+            if self.mode == super::RunMode::BossRush {
+                let lineup: &[EnemyId] = match self.wave {
+                    1 => &[EnemyId::TheDeadline],
+                    2 => &[EnemyId::Butcher],
+                    3 => &[EnemyId::ScopeCreep],
+                    4 => &[EnemyId::Brood],
+                    5 => &[EnemyId::TheBurnout],
+                    _ => &[EnemyId::ProdOutage, EnemyId::Golem],
+                };
+                for (bi, &boss) in lineup.iter().enumerate() {
+                    let bx = if lineup.len() > 1 {
+                        if bi == 0 {
+                            ARENA_W * Fixed::from_ratio(1, 4)
+                        } else {
+                            ARENA_W * Fixed::from_ratio(3, 4)
+                        }
+                    } else {
+                        ARENA_W * Fixed::HALF
+                    };
+                    let by = Fixed::from_int(180);
+                    let r = boss.def().radius;
+                    self.add_hazard(Hazard {
+                        x: bx,
+                        y: by,
+                        radius: r,
+                        delay: Fixed::ONE,
+                        total: Fixed::ONE,
+                        damage: Fixed::ZERO,
+                        kind: HazardKind::Spawn(boss, false),
+                        sky: None,
+                        palm: false,
+                    });
+                }
+            } else if let Some(boss) = wdef.boss {
                 let (x, y) = self.edge_point();
                 let r = boss.def().radius;
                 self.add_hazard(Hazard {
@@ -81,7 +114,10 @@ impl Sim {
         } else {
             Fixed::ONE
         };
-        let eff_rate = wdef.budget * wave_mult * danger_mult * climax_mult * drought_mult;
+        let mut eff_rate = wdef.budget * wave_mult * danger_mult * climax_mult * drought_mult;
+        if self.mode == super::RunMode::BossRush {
+            eff_rate = eff_rate * Fixed::from_ratio(35, 100);
+        }
         let budget = Fixed64::from_fixed(eff_rate) * Fixed64::from_fixed(dt) + self.spawn_frac;
         let whole = budget.to_fixed();
         self.spawn_frac = budget - Fixed64::from_fixed(whole);

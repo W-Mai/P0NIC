@@ -600,6 +600,7 @@ pub const POSTURE_LABEL: Phrase = Phrase::new("BSOD", "过载");
 // Dual-mode entry, Classic Route Forks, Tower Minimap & 3D Context Hover Cards.
 pub const MODE_CLASSIC: Phrase = Phrase::new("Classic 20W", "经典20波");
 pub const MODE_TOWER: Phrase = Phrase::new("Tower of Crunch", "大厂爬塔");
+pub const MODE_BOSS_RUSH: Phrase = Phrase::new("Boss Rush", "述职答辩");
 pub const MODE_HINT_CLASSIC: Phrase =
     Phrase::new("20-wave arena + Route Forks", "20波极速爽局 + 三选一路线");
 pub const MODE_HINT_TOWER: Phrase =
@@ -851,6 +852,10 @@ pub const QUIT_GAME: Phrase = Phrase::new("Quit Game", "退出游戏");
 pub const MODE_BADGE_MAIN: Phrase = Phrase::new("2.0", "主推");
 pub const MODE_TOWER_SHORT: Phrase = Phrase::new("7 Floors · 6-Ring · B2", "箱庭探索 · 6环构筑");
 pub const MODE_CLASSIC_SHORT: Phrase = Phrase::new("20 Waves · Fast Clear", "20波爽局 · 极速清屏");
+pub const MODE_BOSS_RUSH_SHORT: Phrase = Phrase::new("6 Bosses · Fast Build", "6连首领 · 极速构筑");
+pub const CAREER_STAMPS: Phrase = Phrase::new("Career Stamps", "履历印章");
+pub const STAMP_FLAWLESS: Phrase = Phrase::new("Clean", "无伤");
+pub const STAMP_RUSH: Phrase = Phrase::new("Rush", "答辩");
 pub const TOWER_BEST: Phrase = Phrase::new("Tower Best", "爬塔最高");
 pub const BEST_WAVE_SHORT: Phrase = Phrase::new("Best Wave", "最高波次");
 pub const ENDING_SEALS: Phrase = Phrase::new("Ending Seals", "终局印章");

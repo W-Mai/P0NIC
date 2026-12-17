@@ -42,6 +42,15 @@ pub const HIST_FLAG_CLOCK_OUT: u8 = 1 << 4;
 pub const HIST_FLAG_SURVIVED: u8 = 1 << 5;
 pub const OT_CAP: usize = 5;
 
+/// Career Stamp Card ("大厂履历印章纸") completion bits per hero.
+pub const STAMP_TOWER_4F: u8 = 1 << 0;
+pub const STAMP_5F_NASDAQ: u8 = 1 << 1;
+pub const STAMP_404_VOID: u8 = 1 << 2;
+pub const STAMP_B2_DROP_DB: u8 = 1 << 3;
+pub const STAMP_DANGER_4: u8 = 1 << 4;
+pub const STAMP_CLEAN_ARCH: u8 = 1 << 5;
+pub const STAMP_BOSS_RUSH: u8 = 1 << 6;
+
 /// Compact zero-heap record of one finished run (newest lives at index 0).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RunHistoryEntry {
@@ -185,6 +194,8 @@ pub struct MetaState {
     pub overtime: [u32; OT_CAP],
     pub history_len: u8,
     pub history: [RunHistoryEntry; HISTORY_CAP],
+    /// Codec v14 per-character Career Stamp Card bitmasks (`STAMP_*`).
+    pub char_stamps: [u8; CharacterId::COUNT],
 }
 
 impl Default for MetaState {
@@ -234,6 +245,7 @@ impl Default for MetaState {
             overtime: [0; OT_CAP],
             history_len: 0,
             history: [RunHistoryEntry::default(); HISTORY_CAP],
+            char_stamps: [0; CharacterId::COUNT],
         }
     }
 }
@@ -253,6 +265,14 @@ impl MetaState {
 
     pub const fn has_tainted(&self, character: CharacterId) -> bool {
         (self.tainted_unlocked & (1u32 << (character as u32))) != 0
+    }
+
+    pub const fn char_stamps(&self, character: CharacterId) -> u8 {
+        self.char_stamps[character as usize]
+    }
+
+    pub fn record_stamps(&mut self, character: CharacterId, mask: u8) {
+        self.char_stamps[character as usize] |= mask;
     }
 
     pub fn unlock_tainted(&mut self, character: CharacterId) -> bool {
@@ -719,9 +739,11 @@ impl MetaState {
             || self.item_last_run[LEGACY_ITEMS] != 0;
         let a = ItemId::SkyCity as usize;
         let b = WeaponId::LevitationStone as usize;
-        let survey = (ItemId::VaultScanner as usize..ItemId::COUNT).any(|i| {
-            self.item_count[i] != 0 || self.item_max_level[i] != 0 || self.item_last_run[i] != 0
-        });
+        let has_stamps = self.char_stamps.iter().any(|&s| s != 0);
+        let survey = has_stamps
+            || (ItemId::VaultScanner as usize..ItemId::COUNT).any(|i| {
+                self.item_count[i] != 0 || self.item_max_level[i] != 0 || self.item_last_run[i] != 0
+            });
         let airborne = survey
             || self.item_count[a] != 0
             || self.item_max_level[a] != 0
@@ -734,7 +756,9 @@ impl MetaState {
                 .any(|i| self.enemy_seen[i] != 0 || self.enemy_kills[i] != 0);
         let shifts = new_enemies || self.overtime[0] > 0;
         let records = shifts || self.materials_earned > 0 || self.run_best.iter().any(|&n| n > 0);
-        v.push(if survey {
+        v.push(if has_stamps {
+            14
+        } else if survey {
             13
         } else if airborne {
             12
@@ -863,13 +887,17 @@ impl MetaState {
                 v.extend_from_slice(&self.item_last_run[i].to_le_bytes());
             }
         }
+        if has_stamps {
+            v.push(CharacterId::COUNT as u8);
+            v.extend_from_slice(&self.char_stamps);
+        }
         v
     }
 
     #[allow(clippy::field_reassign_with_default)]
     pub fn decode(b: &[u8]) -> Option<Self> {
         let ver = *b.first()?;
-        if !(1..=13).contains(&ver) {
+        if !(1..=14).contains(&ver) {
             return None;
         }
         let cn = if ver == 1 { 10 } else { CharacterId::COUNT };
@@ -1014,6 +1042,15 @@ impl MetaState {
                 m.item_count[i] = cur.u16()?;
                 m.item_max_level[i] = cur.u8()?;
                 m.item_last_run[i] = cur.u32()?;
+            }
+        }
+        if ver >= 14 {
+            let count = usize::from(cur.u8()?);
+            if count > CharacterId::COUNT {
+                return None;
+            }
+            for s in m.char_stamps.iter_mut().take(count) {
+                *s = cur.u8()?;
             }
         }
         Some(m)
@@ -1219,6 +1256,38 @@ impl Sim {
         let ending = self.evaluate_ending();
         self.meta.record_ending(ending);
         let victory = self.phase == Phase::Victory;
+        // Stamp Career Stamp Card milestones on the active character.
+        let mut stamps = 0u8;
+        if self.tower.active && self.tower.floor >= 5 {
+            stamps |= STAMP_TOWER_4F;
+        }
+        if self.debt.clean_reward_claimed || self.meta.no_dmg_waves > self.meta_start.no_dmg_waves {
+            stamps |= STAMP_CLEAN_ARCH;
+        }
+        if victory {
+            if self.mode == super::RunMode::BossRush {
+                stamps |= STAMP_BOSS_RUSH;
+            } else if self.tower.active {
+                if self.tower.floor >= 4 {
+                    stamps |= STAMP_TOWER_4F;
+                }
+                if self.tower.nasdaq_5f_defeated || self.tower.floor == 5 {
+                    stamps |= STAMP_5F_NASDAQ;
+                }
+                if self.tower.void_404_defeated || self.tower.floor == 6 {
+                    stamps |= STAMP_404_VOID;
+                }
+                if self.tower.prod_b2_defeated || self.tower.floor == 7 {
+                    stamps |= STAMP_B2_DROP_DB;
+                }
+            }
+            if self.config.danger >= 4 {
+                stamps |= STAMP_DANGER_4;
+            }
+        }
+        if stamps != 0 {
+            self.meta.record_stamps(self.config.character, stamps);
+        }
         let mut mode_flags = 0u8;
         if self.tower.active {
             mode_flags |= HIST_FLAG_TOWER;

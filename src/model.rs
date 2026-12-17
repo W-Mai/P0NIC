@@ -1057,6 +1057,7 @@ impl Game {
             sim.set_meta(meta);
             selected_mode = match meta.last_mode {
                 1 => RunMode::Classic,
+                3 => RunMode::BossRush,
                 _ => RunMode::Tower,
             };
             if let Some(&c) = CharacterId::ALL.get(usize::from(meta.last_character))
@@ -2072,11 +2073,19 @@ impl Game {
                     true
                 }
                 UiAction::TabPrev => {
-                    self.set_mode(RunMode::Tower);
+                    let prev = match self.selected_mode {
+                        RunMode::BossRush => RunMode::Classic,
+                        RunMode::Classic | RunMode::Tower => RunMode::Tower,
+                    };
+                    self.set_mode(prev);
                     true
                 }
                 UiAction::TabNext => {
-                    self.set_mode(RunMode::Classic);
+                    let next = match self.selected_mode {
+                        RunMode::Tower => RunMode::Classic,
+                        RunMode::Classic | RunMode::BossRush => RunMode::BossRush,
+                    };
+                    self.set_mode(next);
                     true
                 }
                 UiAction::Nav(dir) => {
@@ -2089,11 +2098,19 @@ impl Game {
                         }
                         NavDir::Left => {
                             crate::ui::title::clear_title_hover();
-                            self.set_mode(RunMode::Tower);
+                            let prev = match self.selected_mode {
+                                RunMode::BossRush => RunMode::Classic,
+                                RunMode::Classic | RunMode::Tower => RunMode::Tower,
+                            };
+                            self.set_mode(prev);
                         }
                         NavDir::Right => {
                             crate::ui::title::clear_title_hover();
-                            self.set_mode(RunMode::Classic);
+                            let next = match self.selected_mode {
+                                RunMode::Tower => RunMode::Classic,
+                                RunMode::Classic | RunMode::BossRush => RunMode::BossRush,
+                            };
+                            self.set_mode(next);
                         }
                     }
                     true
@@ -3269,6 +3286,7 @@ impl Game {
         meta.last_mode = match self.selected_mode {
             RunMode::Classic => 1,
             RunMode::Tower => 2,
+            RunMode::BossRush => 3,
         };
         meta.last_character = self.selected_character as u8;
         meta.last_weapon = self.selected_weapon as u8;
@@ -3810,10 +3828,16 @@ impl Game {
 
     pub fn toggle_mode(&mut self) {
         let next = match self.selected_mode {
-            RunMode::Classic => RunMode::Tower,
             RunMode::Tower => RunMode::Classic,
+            RunMode::Classic => RunMode::BossRush,
+            RunMode::BossRush => RunMode::Tower,
         };
         self.set_mode(next);
+    }
+
+    #[model(local)]
+    pub fn char_stamps(&self, character: CharacterId) -> u8 {
+        self.sim.meta.char_stamps(character)
     }
 
     pub fn set_tainted(&mut self, tainted: bool) {
@@ -5008,6 +5032,8 @@ impl Game {
                 self.selected_mode = RunMode::Classic;
             } else if meta.last_mode == 2 {
                 self.selected_mode = RunMode::Tower;
+            } else if meta.last_mode == 3 {
+                self.selected_mode = RunMode::BossRush;
             }
             if let Some(&c) = CharacterId::ALL.get(usize::from(meta.last_character))
                 && meta.char_unlocked(c)

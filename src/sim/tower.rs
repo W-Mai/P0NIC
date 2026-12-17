@@ -21,12 +21,16 @@ pub const MAX_ROOMS: usize = 14;
 pub(crate) const GATE_HP: u8 = 120;
 pub const TOWER_LAYOUT_COUNT: usize = 6;
 
-/// Game mode selector: classic 20-wave arena or seamless Tower of Crunch dungeon.
+/// Number of curated boss rounds in Boss Rush ("终极述职答辩").
+pub const BOSS_RUSH_WAVES: u32 = 6;
+
+/// Game mode selector: classic 20-wave arena, Tower of Crunch dungeon, or 6-round Boss Rush.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RunMode {
     #[default]
     Classic,
     Tower,
+    BossRush,
 }
 
 /// Stable one-byte checkpoint tags. Interior holes are distinct from outer void.

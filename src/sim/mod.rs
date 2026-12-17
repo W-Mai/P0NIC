@@ -573,8 +573,39 @@ impl Sim {
         }
         if mode == RunMode::Tower {
             sim.enter_tower_floor(1, 0);
+        } else if mode == RunMode::BossRush {
+            sim.init_boss_rush();
         }
         sim
+    }
+
+    /// Configure a 6-round curated Boss Rush ("终极述职答辩"): generous
+    /// starter kit (materials, bonus T2 weapon, T3 middleware, active artifact,
+    /// full blue shield) on the Executive War Room floorplan.
+    fn init_boss_rush(&mut self) {
+        self.player.materials = self.player.materials.saturating_add(220);
+        self.add_shield(Fixed::from_int(20));
+        let starters = self.config.character.def().start_weapons;
+        let extra_w = starters
+            .iter()
+            .copied()
+            .find(|&w| w != self.config.weapon)
+            .unwrap_or(self.config.weapon);
+        let _ = self.grant_weapon(extra_w, 2);
+        let mw_idx = self.rng.below(crate::data::MiddlewareId::COUNT as u32) as usize;
+        let _ = self.grant_middleware(crate::data::MiddlewareId::ALL[mw_idx], 3);
+        let arts = [
+            crate::data::ActiveArtifactId::CtrlZDice,
+            crate::data::ActiveArtifactId::GitRevertHourglass,
+            crate::data::ActiveArtifactId::VoidProjector,
+        ];
+        let art = arts[self.rng.below(arts.len() as u32) as usize];
+        self.equip_active_artifact(art);
+        self.wave = 1;
+        self.wave_time = Fixed::ZERO;
+        self.wave_len = Fixed::from_int(75);
+        self.boss_pending = true;
+        self.dress_classic_office_campus(true);
     }
 
     pub fn step(&mut self, dt: Fixed, input: MoveInput) {
@@ -638,10 +669,18 @@ impl Sim {
         }
         self.update_route_fork(dt);
         self.check_player_death();
+        let boss_rush_done = self.mode == RunMode::BossRush
+            && !self.boss_pending
+            && self.wave_time >= Fixed::from_int(2)
+            && self.enemies.iter().all(|e| !e.alive || !e.kind.def().boss)
+            && !self
+                .hazards
+                .iter()
+                .any(|h| matches!(h.kind, pickups::HazardKind::Spawn(k, _) if k.def().boss));
         if self.phase == Phase::Arena
             && !self.cinematic
             && !self.tower.active
-            && (self.clocked_out || self.wave_time >= self.wave_len)
+            && (self.clocked_out || self.wave_time >= self.wave_len || boss_rush_done)
         {
             self.end_wave();
         }
@@ -1544,12 +1583,23 @@ impl Sim {
             self.earn_wave_income(income);
         }
         self.apply_active_route_fork_reward();
+        if self.mode == RunMode::BossRush {
+            self.earn_wave_income(140);
+        }
         self.emit(SimEvent::WaveCleared { wave: self.wave });
-        if self.wave >= WAVE_COUNT {
+        let final_wave = if self.mode == RunMode::BossRush {
+            tower::BOSS_RUSH_WAVES
+        } else {
+            WAVE_COUNT
+        };
+        if self.wave >= final_wave {
             self.projectiles.clear();
             self.phase = Phase::Victory;
         } else {
-            if !self.tower.active && self.config.danger <= 2 && self.player.alive {
+            if !self.tower.active
+                && (self.config.danger <= 2 || self.mode == RunMode::BossRush)
+                && self.player.alive
+            {
                 self.player.hp = self.player.max_hp;
             }
             if self.pending_levelups > 0 {
@@ -1566,7 +1616,7 @@ impl Sim {
         self.phase = Phase::Shop;
         self.reroll_count = 0;
         self.gen_offers();
-        if !self.tower.active {
+        if !self.tower.active && self.mode != RunMode::BossRush {
             self.roll_route_forks();
         }
     }

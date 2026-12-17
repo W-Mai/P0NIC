@@ -1459,21 +1459,25 @@ fn title_controls(game: model!(Game)) -> Entity {
     }
 }
 
-/// Wide dual-mode selector cards (Tower of Crunch vs Classic 20-Wave).
+/// Wide tri-mode selector cards (Tower of Crunch, Classic 20-Wave, Boss Rush).
 #[compose]
 fn mode_selector_wide(game: model!(Game)) -> Entity {
     let tower = RunMode::Tower;
     let classic = RunMode::Classic;
+    let rush = RunMode::BossRush;
     let t_title = i18n::MODE_TOWER;
     let t_sub = i18n::MODE_TOWER_SHORT;
     let c_title = i18n::MODE_CLASSIC;
     let c_sub = i18n::MODE_CLASSIC_SHORT;
+    let r_title = i18n::MODE_BOSS_RUSH;
+    let r_sub = i18n::MODE_BOSS_RUSH_SHORT;
     let secondary = ColorToken::Secondary;
     let primary = ColorToken::Primary;
+    let tertiary = ColorToken::Tertiary;
     ui! {
         Row (
             width: Dimension::FULL,
-            gap: 8,
+            gap: 6,
             align: AlignItems::Stretch,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 0, TITLE_FOCUS_MODE) }
         ) {
@@ -1481,6 +1485,8 @@ fn mode_selector_wide(game: model!(Game)) -> Entity {
             mode_card (game.clone(), tower, t_title, t_sub, secondary, true, false)
             // Card 2: Classic 20-Wave Arena.
             mode_card (game.clone(), classic, c_title, c_sub, primary, false, false)
+            // Card 3: 6-Round Boss Rush Gauntlet.
+            mode_card (game.clone(), rush, r_title, r_sub, tertiary, false, false)
         }
     }
 }
@@ -1604,10 +1610,13 @@ fn mode_card(
 fn mode_selector_compact(game: model!(Game)) -> Entity {
     let tower = RunMode::Tower;
     let classic = RunMode::Classic;
+    let rush = RunMode::BossRush;
     let t_title = i18n::MODE_TOWER;
     let c_title = i18n::MODE_CLASSIC;
+    let r_title = i18n::MODE_BOSS_RUSH;
     let secondary = ColorToken::Secondary;
     let primary = ColorToken::Primary;
+    let tertiary = ColorToken::Tertiary;
     ui! {
         Row (
             width: Dimension::FULL,
@@ -1619,6 +1628,7 @@ fn mode_selector_compact(game: model!(Game)) -> Entity {
         ] {
             compact_mode_tab (game.clone(), tower, t_title, secondary)
             compact_mode_tab (game.clone(), classic, c_title, primary)
+            compact_mode_tab (game.clone(), rush, r_title, tertiary)
         }
     }
 }
@@ -1717,10 +1727,10 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
                                 }
                                 let ch = i18n::phrase(g.selected_character.def().name).get();
                                 let wp = i18n::phrase(g.selected_weapon.def().name).get();
-                                let mode = if g.selected_mode == RunMode::Tower {
-                                    i18n::MODE_TOWER.get()
-                                } else {
-                                    i18n::MODE_CLASSIC.get()
+                                let mode = match g.selected_mode {
+                                    RunMode::Tower => i18n::MODE_TOWER.get(),
+                                    RunMode::Classic => i18n::MODE_CLASSIC.get(),
+                                    RunMode::BossRush => i18n::MODE_BOSS_RUSH.get(),
                                 };
                                 let d = g.danger;
                                 if g.selected_tainted {
@@ -2356,16 +2366,21 @@ pub fn title_key(key: &Key) -> bool {
 fn mode_selector_portrait(game: model!(Game)) -> Entity {
     let tower = RunMode::Tower;
     let classic = RunMode::Classic;
+    let rush = RunMode::BossRush;
     let t_title = i18n::MODE_TOWER;
     let t_sub = i18n::MODE_TOWER_SHORT;
     let c_title = i18n::MODE_CLASSIC;
     let c_sub = i18n::MODE_CLASSIC_SHORT;
+    let r_title = i18n::MODE_BOSS_RUSH;
+    let r_sub = i18n::MODE_BOSS_RUSH_SHORT;
     let secondary = ColorToken::Secondary;
     let primary = ColorToken::Primary;
+    let tertiary = ColorToken::Tertiary;
     ui! {
-        Row (width: Dimension::FULL, gap: 8, align: AlignItems::Stretch) {
+        Row (width: Dimension::FULL, gap: 6, align: AlignItems::Stretch) {
             mode_card (game.clone(), tower, t_title, t_sub, secondary, true, true)
             mode_card (game.clone(), classic, c_title, c_sub, primary, false, true)
+            mode_card (game.clone(), rush, r_title, r_sub, tertiary, false, true)
         }
     }
 }

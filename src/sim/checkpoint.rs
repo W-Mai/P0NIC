@@ -419,6 +419,7 @@ tags!(RoomKind {
 tags!(RunMode {
     Classic = 0,
     Tower = 1,
+    BossRush = 2,
 });
 
 tags!(SignalKind {

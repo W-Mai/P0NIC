@@ -9,9 +9,7 @@ use super::projectiles::{ProjStyle, Projectile};
 use super::shop::{OfferKind, debt_cost_for_tier, offer_effective_tier};
 use super::synergy::AstFlags;
 use super::{MAX_PROJECTILES, Sim, SimEvent, dist};
-use crate::data::{
-    ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag, WeaponId,
-};
+use crate::data::{ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag};
 
 pub const MAX_PROPS: usize = 256;
 pub const MAX_PATCHES: usize = 32;
@@ -291,7 +289,11 @@ impl Sim {
         }
         let f = Fixed::from_int;
         let (cx, cy) = (super::ARENA_W * Fixed::HALF, super::ARENA_H * Fixed::HALF);
-        let act = ((self.wave.saturating_sub(1)) / 5).min(3) as u8;
+        let act = if self.mode == super::RunMode::BossRush {
+            3
+        } else {
+            ((self.wave.saturating_sub(1)) / 5).min(3) as u8
+        };
         let in_act = (self.wave.saturating_sub(1)) % 5;
         // Deterministic seed-shuffled archetype (`0..3`) + H/V mirroring so consecutive
         // waves feel architecturally coherent yet never repeat identically.
@@ -1494,14 +1496,14 @@ impl Sim {
         }
     }
 
-    /// Secondary blasts can break glass and cracked walls, never a vault.
+    #[cfg(test)]
     pub(crate) fn explode_with_breach(
         &mut self,
         x: Fixed,
         y: Fixed,
         radius: Fixed,
         damage: Fixed,
-        weapon: Option<WeaponId>,
+        weapon: Option<crate::data::WeaponId>,
     ) {
         self.explode(x, y, radius, damage, weapon);
         self.hit_world_prop_opts(x, y, radius, damage, true, false);

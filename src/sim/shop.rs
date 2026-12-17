@@ -703,13 +703,34 @@ impl Sim {
             self.phase = Phase::Arena;
             return true;
         }
-        if self.wave >= WAVE_COUNT {
+        let cap = if self.mode == super::RunMode::BossRush {
+            super::tower::BOSS_RUSH_WAVES
+        } else {
+            WAVE_COUNT
+        };
+        if self.wave >= cap {
             return false;
         }
         self.begin_encounter();
         self.wave += 1;
         self.clearance_draws = 0;
         self.wave_time = Fixed::ZERO;
+        if self.mode == super::RunMode::BossRush {
+            self.wave_len = Fixed::from_int(75);
+            self.spawn_accum = Fixed::ZERO;
+            self.spawn_frac = Fixed64::ZERO;
+            self.boss_pending = true;
+            self.early_meme_done = false;
+            self.undo_used = false;
+            self.free_reroll_used = false;
+            self.meme_on_wave_start();
+            self.dress_classic_office_campus(true);
+            self.tainted_wave_or_room_hook();
+            self.next_spawn = None;
+            self.phase = Phase::Arena;
+            self.emit(SimEvent::WaveStarted { wave: self.wave });
+            return true;
+        }
         self.wave_len = WAVES[(self.wave - 1) as usize].duration;
         self.spawn_accum = Fixed::ZERO;
         self.spawn_frac = Fixed64::ZERO;
