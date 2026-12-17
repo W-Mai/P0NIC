@@ -28,7 +28,7 @@ cp "$root/assets/icons/ios_1024.png" \
     "$root/platforms/ios/Assets.xcassets/AppIcon.appiconset/AppIcon-1024.png"
 
 app_ver="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' "$root/Cargo.toml")"
-app_ver="${app_ver:-0.16.1}"
+app_ver="${app_ver:-1.0.0}"
 
 if ! command -v xcodegen >/dev/null 2>&1; then
     echo "xcodegen not found; install with: brew install xcodegen" >&2

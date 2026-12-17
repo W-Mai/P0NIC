@@ -59,17 +59,18 @@ Short on cash for a game-breaking relic? **Put it on Tech Debt!**
 - **Wreck the Office**: Smash coffee machines to flood the floor with espresso, zap it with lightning for **300% Electro-Charge**, detonate batteries to ignite oil pools, or flash-freeze hot spills into stealth steam!
 - **8 Stackable 3D Transformations + Piece-by-Piece Assembly Cinematics**: Collect 3 distinct matching set pieces to trigger a dramatic 3D gear-assembly showcase (skippable anytime)—morph into the hovering **Cyber Cat God**, sprout neural wings as **AGI Singularity**, meditate into the **Zen Capybara**, plow straight through walls as the **P0 Firefight Mech**, rain gold as the **Capital Reaper**, spill rotating elemental pools as the **Tri-Phase Alchemist**, collapse bullet-eating wells as the **Void Kernel**, or unleash dash shockwaves as **996 Overdrive**! Stack multiple sets simultaneously to wear EVERY transformation at once!
 
-### Two Modes, 18 Office Survivors & Hidden Tainted Forms
-- **Tower Ascent**: Raid 7 handcrafted floors from 1F cubicles up to **5F Nasdaq**, the **404 Void**, and the secret **B2 Core Prod Database**, facing 9 multi-phase bosses and 8 wild endings.
-- **Classic 20 Waves + `2x` Turbo Speed**: High-octane survival with escalating late-game swarms, high-stakes 3-way route forks every 4 waves, Victory Lap scaling, and on-demand **`1x / 2x` speed mode (`T`)**!
+### Three Modes, 18 Office Survivors & Hidden Tainted Forms
+- **Tower Ascent**: Raid 7 densely furnished corporate floors—cubicle banks, pantries, meme-plastered corridors, and server alleys—up to **5F Nasdaq**, the **404 Void**, and the secret **B2 Core Prod Database**, facing 9 multi-phase bosses and 8 wild endings.
+- **Classic 20 Waves + `2x` Turbo Speed**: Four themed office campuses with escalating late-game swarms, high-stakes 3-way route forks every 4 waves, Victory Lap scaling, and on-demand **`1x / 2x` speed mode (`T`)**!
+- **Boss Rush + Career Stamp Card**: Dive straight into a 6-round Boss gauntlet to stress-test your builds, and collect per-hero completion & flawless seals across all 18 survivors.
 - **18 Playable Heroes + Dark Tainted Forms + Bespoke Voices**: 300 absurd weapons, 800 handcrafted multi-material 3D voxel relics, and 18 distinct per-hero hurt voices. Breach secret rooms to awaken rule-rewriting **Tainted** variants—1-HP infinite-shield runners, blueprint crafters, decoy-spawning shadow assassins, and kill-triggered black-hole reapers!
 
 ---
 
 ## Play Now
 
-### 1. Play in Your Browser (No Download)
-Jump straight in on desktop or mobile: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
+### 1. Play in Your Browser / Offline PWA (No Download)
+Jump straight in on desktop or mobile—or install to your Home Screen for offline play: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
 
 On phones, start with **Auto** for both render resolution and frame rate in **Settings**. The battlefield fills the screen while the HUD, menus and touch controls stay clear of cutouts and gesture areas. Auto follows browser refresh on touch devices. Optional frame caps are **30, 60 and 120 fps**.
 
@@ -77,8 +78,8 @@ On phones, start with **Auto** for both render resolution and frame rate in **Se
 
 Desktop Auto renders the battlefield at up to 1280×720. The **720p, 540p and 360p** presets fix the short edge. The long edge follows the window aspect up to 2.5 times the short edge. Toggle desktop fullscreen with **F11** or **Alt+Enter**, or launch with `--fullscreen`. **Alt+Enter** also works in desktop browsers that support fullscreen.
 
-### 2. Portable Desktop Bundles (Recommended)
-Grab a self-contained bundle from **[GitHub Releases](https://github.com/W-Mai/P0NIC/releases)**—unzip and play with full keyboard, mouse, touch, and gamepad support:
+### 2. Native Bundles for Desktop & Mobile (Recommended)
+Grab a self-contained build from **[GitHub Releases](https://github.com/W-Mai/P0NIC/releases)** with full keyboard, mouse, touch, and gamepad support:
 - **macOS (Apple Silicon & Intel)**: Unzip to get **`P0NIC.app`**.
   > If macOS Gatekeeper flags the downloaded bundle on first launch, clear the browser quarantine flag with:
   > ```bash
@@ -86,6 +87,9 @@ Grab a self-contained bundle from **[GitHub Releases](https://github.com/W-Mai/P
   > ```
 - **Windows**: Unzip and double-click **`P0NIC.exe`**.
 - **Linux**: Extract and run **`./P0NIC/P0NIC`**.
+- **Android (`arm64-v8a`)**: Install **`P0NIC-android-arm64.apk`** directly (also runs on HarmonyOS 4 and earlier).
+- **iOS (`arm64`)**: Sideload **`P0NIC-ios-arm64-unsigned.ipa`** via AltStore / SideStore / TrollStore, or add the web version to your Home Screen in Safari as an offline PWA.
+- **HarmonyOS NEXT**: Open **`P0NIC-harmony-h1-project.zip`** in DevEco Studio to sign and build an offline `.hap`.
 
 ### 3. One-Line Terminal Install
 ```bash
