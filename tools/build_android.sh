@@ -30,7 +30,7 @@ fi
 jni_dir="$root/platforms/android/app/src/main/jniLibs"
 mkdir -p "$jni_dir"
 
-cargo ndk -t arm64-v8a -p 26 -o "$jni_dir" \
+cargo ndk -t arm64-v8a --platform 26 -o "$jni_dir" \
     build --release --lib --no-default-features --features android
 
 # Sync latest approved W1 Adaptive Icons into Android mipmap resources.

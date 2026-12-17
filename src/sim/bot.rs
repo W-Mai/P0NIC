@@ -339,9 +339,17 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
     let gap = hero.radius + speed / 4;
     let edge = !sim.tower.active
         && (hero.x < gap || hero.x > ARENA_W - gap || hero.y < gap || hero.y > ARENA_H - gap);
+    let has_blocking_props = sim.world_props.props.iter().any(|v| v.blocks_actor())
+        || sim.boss_arena.nodes.iter().any(|n| {
+            n.active
+                && matches!(
+                    n.kind,
+                    BossNodeKind::StonePillar | BossNodeKind::SupportPillar
+                )
+        });
     let tight = sim.tower.active_combat_room.is_some()
         || edge
-        || (!sim.tower.active && sim.tower.has_floor());
+        || (!sim.tower.active && (sim.tower.has_floor() || has_blocking_props));
     let check_shots = hero.invuln <= Fixed::ZERO && !sim.projectiles.is_empty();
     if !tight && !check_shots {
         return wanted;
@@ -459,13 +467,10 @@ fn walkable_turn(sim: &Sim, vx: Fixed, vy: Fixed) -> bool {
         if x < p.radius || x > ARENA_W - p.radius || y < p.radius || y > ARENA_H - p.radius {
             return false;
         }
-        if !sim.tower.has_floor() {
-            return true;
-        }
     }
     for step in [8, 4] {
         let (x, y) = (p.x + vx / step, p.y + vy / step);
-        if !sim.tower.fits(x, y, p.radius, sim.mobility()) {
+        if sim.tower.has_floor() && !sim.tower.fits(x, y, p.radius, sim.mobility()) {
             return false;
         }
         let blocked = |cx: Fixed, cy: Fixed, r: Fixed| {
