@@ -27,20 +27,21 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: host.benign.p0nic
         INFOPLIST_FILE: Sources/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        LIBRARY_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(PROJECT_DIR)/../../target/aarch64-apple-ios/release"
-          - "$(PROJECT_DIR)/../../target/aarch64-apple-ios-sim/release"
+        P0NIC_STATIC_LIB: "$(PROJECT_DIR)/../../target/aarch64-apple-ios/release/libp0nic.a"
         OTHER_LDFLAGS:
           - "$(inherited)"
-          - "-lp0nic"
+          - "$(P0NIC_STATIC_LIB)"
           - "-ObjC"
     dependencies:
       - sdk: UIKit.framework
       - sdk: Foundation.framework
+      - sdk: CoreFoundation.framework
       - sdk: Metal.framework
       - sdk: QuartzCore.framework
       - sdk: CoreGraphics.framework
+      - sdk: CoreImage.framework
+      - sdk: IOSurface.framework
+      - sdk: Security.framework
       - sdk: AudioToolbox.framework
       - sdk: AVFoundation.framework
       - sdk: CoreAudio.framework
