@@ -922,6 +922,63 @@ impl OpticsField {
                         });
                     }
                 }
+                BossNodeKind::GoldenBall => {
+                    if let Some((cx, cy, rx, ry)) = to_buf(
+                        fixed(node.x),
+                        Fixed::ZERO,
+                        fixed(node.y),
+                        Fixed::from_int(86),
+                    ) {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 162,
+                            g: 96,
+                            b: 22,
+                            intensity: 186,
+                        });
+                    }
+                }
+                BossNodeKind::FrogTotem => {
+                    if let Some((cx, cy, rx, ry)) = to_buf(
+                        fixed(node.x),
+                        Fixed::ZERO,
+                        fixed(node.y),
+                        Fixed::from_int(92),
+                    ) {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 166,
+                            g: 138,
+                            b: 28,
+                            intensity: 182,
+                        });
+                    }
+                }
+                BossNodeKind::PieSlice => {
+                    if let Some((cx, cy, rx, ry)) = to_buf(
+                        fixed(node.x),
+                        Fixed::ZERO,
+                        fixed(node.y),
+                        Fixed::from_int(88),
+                    ) {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 68,
+                            g: 148,
+                            b: 168,
+                            intensity: 178,
+                        });
+                    }
+                }
                 _ => {}
             }
         }

@@ -1786,6 +1786,9 @@ fn active_tactical_phrase(game: &crate::model::GameHandle) -> Phrase {
             Repair => Phrase::new("Fix racks", "靠近机柜"),
             Shard => Phrase::new("Hit shards", "打碎晶柱"),
             PayRaise => Phrase::new("Grab raise", "吃加薪包"),
+            GoldenBall => Phrase::new("Dunk ball", "打爆金球"),
+            FrogTotem => Phrase::new("Hit totems", "打碎蛙碑"),
+            PieSlice => Phrase::new("Pop pies", "戳破大饼"),
         };
     }
     Phrase::new("", "")
@@ -1895,6 +1898,20 @@ fn boss_tactical_text(game: &crate::model::GameHandle) -> String {
                     format!("引爆虫卵 x{}", hud.boss_obj_cur)
                 } else {
                     format!("Eggs x{}", hud.boss_obj_cur)
+                }
+            }
+            FrogTotem if hud.boss_obj_max > 0 => {
+                if zh {
+                    format!("打碎蛙碑 {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                } else {
+                    format!("Totems {}/{}", hud.boss_obj_cur, hud.boss_obj_max)
+                }
+            }
+            PieSlice if hud.boss_obj_cur > 0 => {
+                if zh {
+                    format!("戳破大饼 x{}", hud.boss_obj_cur)
+                } else {
+                    format!("Pies x{}", hud.boss_obj_cur)
                 }
             }
             _ => {

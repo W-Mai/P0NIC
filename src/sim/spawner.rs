@@ -26,13 +26,44 @@ impl Sim {
         }
         if self.boss_pending {
             if self.mode == super::RunMode::BossRush {
+                let alt = (self.config.seed & 1) == 1;
                 let lineup: &[EnemyId] = match self.wave {
                     1 => &[EnemyId::TheDeadline],
-                    2 => &[EnemyId::Butcher],
-                    3 => &[EnemyId::ScopeCreep],
-                    4 => &[EnemyId::Brood],
-                    5 => &[EnemyId::TheBurnout],
-                    _ => &[EnemyId::ProdOutage, EnemyId::Golem],
+                    2 => {
+                        if alt {
+                            &[EnemyId::KunIdol]
+                        } else {
+                            &[EnemyId::Butcher]
+                        }
+                    }
+                    3 => {
+                        if alt {
+                            &[EnemyId::ScopeCreep]
+                        } else {
+                            &[EnemyId::MilkFrogKing]
+                        }
+                    }
+                    4 => {
+                        if alt {
+                            &[EnemyId::MilkFrogKing]
+                        } else {
+                            &[EnemyId::Brood]
+                        }
+                    }
+                    5 => {
+                        if alt {
+                            &[EnemyId::TheBurnout]
+                        } else {
+                            &[EnemyId::PieChartOverlord]
+                        }
+                    }
+                    _ => {
+                        if alt {
+                            &[EnemyId::PieChartOverlord, EnemyId::ProdOutage]
+                        } else {
+                            &[EnemyId::ProdOutage, EnemyId::Golem]
+                        }
+                    }
                 };
                 for (bi, &boss) in lineup.iter().enumerate() {
                     let bx = if lineup.len() > 1 {

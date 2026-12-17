@@ -19,6 +19,9 @@ pub enum SkyKind {
     CodeBlock,
     Pager,
     AuditStamp,
+    Basketball,
+    FrogCrown,
+    PieSlice,
 }
 
 /// The large-area move a spell card casts. All of them resolve into circular
@@ -69,7 +72,7 @@ macro_rules! card {
     };
 }
 
-pub const SPELL_CARD_COUNT: usize = 27;
+pub const SPELL_CARD_COUNT: usize = 36;
 pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
     // Butcher (14) — Redline Cleave + 3-Hit Pillar Rampage + Cross Cleaver
     card!(
@@ -233,6 +236,66 @@ pub static SPELL_CARDS: [SpellCard; SPELL_CARD_COUNT] = [
         "雪崩级联故障",
         33,
         MoveKind::MultiRing
+    ),
+    // KunIdol (305) — Spinning Layup + Iron Shoulder + 2.5 Encore
+    card!(
+        305,
+        "Spinning Layup",
+        "唱跳篮球阵",
+        100,
+        MoveKind::SkyFall(SkyKind::Basketball)
+    ),
+    card!(
+        305,
+        "Iron Shoulder",
+        "宗师铁山靠",
+        66,
+        MoveKind::CrossSlash(SkyKind::Basketball)
+    ),
+    card!(
+        305,
+        "2.5 Encore",
+        "两年半终演",
+        33,
+        MoveKind::BoxTrap(SkyKind::Basketball)
+    ),
+    // MilkFrogKing (306) — Frog Kung-Fu + Belly Laugh Quake + Crawling Stampede
+    card!(306, "Frog Kung-Fu", "奶蛙功夫掌", 100, MoveKind::Palm),
+    card!(
+        306,
+        "Belly Laugh Quake",
+        "捧腹震全场",
+        66,
+        MoveKind::ExpandRings
+    ),
+    card!(
+        306,
+        "Frog Stampede",
+        "全员趴地狂奔",
+        33,
+        MoveKind::SweepLine(SkyKind::FrogCrown)
+    ),
+    // PieChartOverlord (307) — Q4 Roadmap + Laser Pointer + All-Hands Sync
+    card!(
+        307,
+        "Q4 Roadmap",
+        "下季度大饼图",
+        100,
+        MoveKind::SkyFall(SkyKind::PieSlice)
+    ),
+    card!(
+        307,
+        "Laser Pointer",
+        "PPT指点江山",
+        66,
+        MoveKind::LaserSweep(SkyKind::PieSlice)
+    ),
+    card!(
+        307,
+        "All-Hands Sync",
+        "全员对齐大闭环",
+        33,
+        MoveKind::BoxTrap(SkyKind::PieSlice)
     ),
 ];
 

@@ -28,7 +28,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // and appends extended prop slots + explicit prop facing bytes.
 // v17 expands MAX_PROPS from 256 to 512 for full clustered office floors and
 // appends FloorZone carpet/mosaic/cold-aisle rectangles.
-const VERSION: u16 = 17;
+// v18 adds 3 meme Bosses (KunIdol, MilkFrogKing, PieChartOverlord), 3 SkyKinds,
+// 3 BossNodeKinds, and appends 4 BossArenaState runtime cycle fields.
+const VERSION: u16 = 18;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -293,6 +295,9 @@ tags!(BossNodeKind {
     PayRaisePack = 11,
     BillDrone = 12,
     DbShard = 13,
+    GoldenBall = 14,
+    FrogTotem = 15,
+    PieSlice = 16,
 });
 
 tags!(BossRole {
@@ -444,6 +449,9 @@ tags!(SkyKind {
     CodeBlock = 7,
     Pager = 8,
     AuditStamp = 9,
+    Basketball = 10,
+    FrogCrown = 11,
+    PieSlice = 12,
 });
 
 tags!(SurfaceKind {
@@ -508,7 +516,14 @@ record!(BossArenaState {
     player_in_cool_zone,
     coupling_tick_cd,
     weakpoint_cd,
-} reset { laser_uid: None, gold_note_cd: Fixed::ZERO });
+} reset {
+    laser_uid: None,
+    gold_note_cd: Fixed::ZERO,
+    nasdaq_bull: true,
+    tether_cd: Fixed::ZERO,
+    pie_angle: Fixed::ZERO,
+    step_tick_cd: Fixed::ZERO,
+});
 record!(BossCheckerboard {
     active,
     parity,
@@ -1073,6 +1088,10 @@ impl Sim {
             prop.facing.put(out);
         }
         self.world_props.zones.put(out);
+        self.boss_arena.nasdaq_bull.put(out);
+        self.boss_arena.tether_cd.put(out);
+        self.boss_arena.pie_angle.put(out);
+        self.boss_arena.step_tick_cd.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1190,6 +1209,12 @@ impl Sim {
                 prop.facing = u8::get(&mut payload)?;
             }
             sim.world_props.zones = Wire::get(&mut payload)?;
+        }
+        if version >= 18 {
+            sim.boss_arena.nasdaq_bull = bool::get(&mut payload)?;
+            sim.boss_arena.tether_cd = Fixed::get(&mut payload)?;
+            sim.boss_arena.pie_angle = Fixed::get(&mut payload)?;
+            sim.boss_arena.step_tick_cd = Fixed::get(&mut payload)?;
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1448,6 +1473,10 @@ mod tests {
             prop.facing.put(&mut suffix);
         }
         s.world_props.zones.put(&mut suffix);
+        s.boss_arena.nasdaq_bull.put(&mut suffix);
+        s.boss_arena.tether_cd.put(&mut suffix);
+        s.boss_arena.pie_angle.put(&mut suffix);
+        s.boss_arena.step_tick_cd.put(&mut suffix);
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2057,6 +2086,10 @@ mod tests {
             prop.facing.put(&mut v17_tail);
         }
         s16.world_props.zones.put(&mut v17_tail);
+        s16.boss_arena.nasdaq_bull.put(&mut v17_tail);
+        s16.boss_arena.tether_cd.put(&mut v17_tail);
+        s16.boss_arena.pie_angle.put(&mut v17_tail);
+        s16.boss_arena.step_tick_cd.put(&mut v17_tail);
         saved.truncate(saved.len() - v17_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&16u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2064,5 +2097,94 @@ mod tests {
         assert!(from_v16.world_props.props[200].active);
         assert_eq!(from_v16.world_props.props[200].facing, 3);
         assert!(!from_v16.world_props.zones[0].active);
+    }
+
+    #[test]
+    fn v18_roundtrips_meme_bosses_nodes_and_loads_v17_checkpoints() {
+        let mut s = run(RunMode::Classic);
+        s.spawn_enemy(
+            EnemyId::KunIdol,
+            Fixed::from_int(500),
+            Fixed::from_int(400),
+            false,
+        );
+        s.spawn_enemy(
+            EnemyId::MilkFrogKing,
+            Fixed::from_int(700),
+            Fixed::from_int(400),
+            false,
+        );
+        s.spawn_enemy(
+            EnemyId::PieChartOverlord,
+            Fixed::from_int(900),
+            Fixed::from_int(400),
+            false,
+        );
+        s.boss_arena.nodes[0] = BossNode {
+            active: true,
+            kind: BossNodeKind::GoldenBall,
+            x: Fixed::from_int(520),
+            y: Fixed::from_int(420),
+            radius: Fixed::from_int(22),
+            hp: Fixed::from_int(30),
+            max_hp: Fixed::from_int(42),
+            timer: Fixed::from_int(9),
+            aux: Fixed::from_ratio(3, 2),
+        };
+        s.boss_arena.nodes[1] = BossNode {
+            active: true,
+            kind: BossNodeKind::FrogTotem,
+            x: Fixed::from_int(720),
+            y: Fixed::from_int(420),
+            radius: Fixed::from_int(24),
+            hp: Fixed::from_int(52),
+            max_hp: Fixed::from_int(52),
+            timer: Fixed::ZERO,
+            aux: Fixed::ONE,
+        };
+        s.boss_arena.nodes[2] = BossNode {
+            active: true,
+            kind: BossNodeKind::PieSlice,
+            x: Fixed::from_int(920),
+            y: Fixed::from_int(420),
+            radius: Fixed::from_int(23),
+            hp: Fixed::from_int(46),
+            max_hp: Fixed::from_int(46),
+            timer: Fixed::from_int(3),
+            aux: Fixed::from_int(2),
+        };
+        s.boss_arena.nasdaq_bull = false;
+        s.boss_arena.tether_cd = Fixed::from_ratio(1, 2);
+        s.boss_arena.pie_angle = Fixed::from_ratio(5, 4);
+        s.boss_arena.step_tick_cd = Fixed::from_ratio(3, 4);
+
+        let loaded = resume(&s);
+        assert_eq!(loaded.enemies[0].kind, EnemyId::KunIdol);
+        assert_eq!(loaded.enemies[1].kind, EnemyId::MilkFrogKing);
+        assert_eq!(loaded.enemies[2].kind, EnemyId::PieChartOverlord);
+        assert_eq!(loaded.boss_arena.nodes[0].kind, BossNodeKind::GoldenBall);
+        assert_eq!(loaded.boss_arena.nodes[1].kind, BossNodeKind::FrogTotem);
+        assert_eq!(loaded.boss_arena.nodes[2].kind, BossNodeKind::PieSlice);
+        assert!(!loaded.boss_arena.nasdaq_bull);
+        assert_eq!(loaded.boss_arena.tether_cd, Fixed::from_ratio(1, 2));
+        assert_eq!(loaded.boss_arena.pie_angle, Fixed::from_ratio(5, 4));
+        assert_eq!(loaded.boss_arena.step_tick_cd, Fixed::from_ratio(3, 4));
+
+        // Verify v17 backward compatibility by stripping the 13-byte v18 tail.
+        let mut s17 = run(RunMode::Classic);
+        let mut saved = bytes(&s17);
+        let mut v18_tail = Vec::new();
+        s17.boss_arena.nasdaq_bull.put(&mut v18_tail);
+        s17.boss_arena.tether_cd.put(&mut v18_tail);
+        s17.boss_arena.pie_angle.put(&mut v18_tail);
+        s17.boss_arena.step_tick_cd.put(&mut v18_tail);
+        saved.truncate(saved.len() - v18_tail.len() - 8);
+        saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&17u16.to_le_bytes());
+        checksum(&saved).put(&mut saved);
+        let from_v17 = Sim::load_checkpoint(&saved).expect("v17 checkpoint must load");
+        assert!(from_v17.boss_arena.nasdaq_bull);
+        assert_eq!(from_v17.boss_arena.pie_angle, Fixed::ZERO);
+        s17.boss_arena.nasdaq_bull = true;
+        assert_eq!(bytes(&from_v17), bytes(&s17));
     }
 }

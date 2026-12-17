@@ -266,10 +266,13 @@ impl Sim {
                 let pool = [
                     EnemyId::TheDeadline,
                     EnemyId::Butcher,
+                    EnemyId::KunIdol,
                     EnemyId::ScopeCreep,
                     EnemyId::Brood,
+                    EnemyId::MilkFrogKing,
                     EnemyId::TheBurnout,
                     EnemyId::Golem,
+                    EnemyId::PieChartOverlord,
                 ];
                 let a = (self.rng.below(pool.len() as u32) as usize) % pool.len();
                 let b = (a + 1 + (self.rng.below((pool.len() - 1) as u32) as usize)) % pool.len();

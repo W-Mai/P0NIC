@@ -439,7 +439,7 @@ pub static ROSTER_MOBS: [RosterEnemyDef; ROSTER_MOB_COUNT] = [
     ),
 ];
 
-pub const ROSTER_BOSS_COUNT: usize = 5;
+pub const ROSTER_BOSS_COUNT: usize = 8;
 pub static ROSTER_BOSSES: [RosterEnemyDef; ROSTER_BOSS_COUNT] = [
     rfoe!(
         300,
@@ -499,6 +499,42 @@ pub static ROSTER_BOSSES: [RosterEnemyDef; ROSTER_BOSS_COUNT] = [
         50,
         30,
         40,
+        true
+    ),
+    rfoe!(
+        305,
+        "Trainee 2.5",
+        "两年半练习生",
+        "Silver-parted stage idol in white suspenders spinning a glowing basketball.",
+        "银发中分、白背带裤，手转炽热篮球的铁山靠宗师。",
+        600,
+        62,
+        24,
+        34,
+        true
+    ),
+    rfoe!(
+        306,
+        "Grand MilkFrog",
+        "终极奶蛙王",
+        "Colossal crowned butter-yellow MilkFrog clutching its round belly mid-laugh.",
+        "头戴金冠、捧腹狂笑的巨型圆滚滚奶蛙尊者。",
+        760,
+        52,
+        26,
+        38,
+        true
+    ),
+    rfoe!(
+        307,
+        "PPT Overlord",
+        "画饼总监",
+        "Holographic executive mech built of a spinning 3-color pie chart and laser pointer.",
+        "三色大饼图机身、悬浮甘特图双翼的 PPT 架构魔尊。",
+        840,
+        54,
+        28,
+        38,
         true
     ),
 ];

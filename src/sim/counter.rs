@@ -25,6 +25,9 @@ pub enum CounterHint {
     Repair,
     Shard,
     PayRaise,
+    GoldenBall,
+    FrogTotem,
+    PieSlice,
 }
 
 impl Sim {
@@ -221,6 +224,12 @@ impl Sim {
             Some(CounterHint::Shelter)
         } else if live(Node::PayRaisePack) {
             Some(CounterHint::PayRaise)
+        } else if live(Node::GoldenBall) {
+            Some(CounterHint::GoldenBall)
+        } else if live(Node::FrogTotem) {
+            Some(CounterHint::FrogTotem)
+        } else if live(Node::PieSlice) {
+            Some(CounterHint::PieSlice)
         } else {
             None
         }

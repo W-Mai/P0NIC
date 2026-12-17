@@ -186,6 +186,9 @@ pub fn model(kind: ModelKind) -> &'static VoxelModel {
             EnemyId::TheBurnout => roster_stack(302),
             EnemyId::MergeHell => roster_stack(303),
             EnemyId::ProdOutage => roster_stack(304),
+            EnemyId::KunIdol => roster_stack(305),
+            EnemyId::MilkFrogKing => roster_stack(306),
+            EnemyId::PieChartOverlord => roster_stack(307),
         },
     }
 }

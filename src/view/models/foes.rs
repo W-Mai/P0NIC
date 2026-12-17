@@ -84,6 +84,9 @@ pub(super) const fn look(id: EnemyId) -> EnemyLook {
         EnemyId::ProdOutage => EnemyLook::Butcher,
         EnemyId::CrossClock => EnemyLook::CrossClock,
         EnemyId::SkewClock => EnemyLook::SkewClock,
+        EnemyId::KunIdol => EnemyLook::Butcher,
+        EnemyId::MilkFrogKing => EnemyLook::MilkFrog,
+        EnemyId::PieChartOverlord => EnemyLook::Tyrant,
     }
 }
 

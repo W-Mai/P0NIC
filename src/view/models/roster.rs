@@ -942,6 +942,12 @@ type BurnoutBossGrid = [[[u8; 64]; 30]; 30];
 type MergeHellGrid = [[[u8; 64]; 34]; 30];
 /// Resampled boss grid: 64x30x31 cells at one world unit per cell.
 type ProdOutageGrid = [[[u8; 64]; 30]; 31];
+/// Resampled boss grid: 64x32x31 cells at one world unit per cell.
+type KunIdolGrid = [[[u8; 64]; 32]; 31];
+/// Resampled boss grid: 64x34x31 cells at one world unit per cell.
+type MilkFrogKingGrid = [[[u8; 64]; 34]; 31];
+/// Resampled boss grid: 64x32x31 cells at one world unit per cell.
+type PieOverlordGrid = [[[u8; 64]; 32]; 31];
 
 /// The Deadline: a clock-face titan, calendar pages for wings and a scythe for
 /// each hand.
@@ -1208,6 +1214,234 @@ const fn prod_outage_sculpt() -> Scratch {
 const fn prod_outage() -> ProdOutageGrid {
     let src = prod_outage_sculpt();
     resample::<56, 56, 32, 64, 30, 31>(&src, window(&src))
+}
+
+/// Trainee 2.5 (两年半练习生): iconic middle-parted silver-grey curtain hair,
+/// rosy-cheeked golden idol head, obsidian black top with crisp white
+/// Y-suspenders, wide-stance grey trousers, and a glowing ribbed orange
+/// basketball tucked boldly at the hip.
+const fn kun_idol_sculpt() -> Scratch {
+    let mut g = blank();
+    // Wide power-stance grey trousers & crisp stage sneakers.
+    limb(&mut g, [CX - 10, CY, 16], [CX - 18, CY - 2, 3], 6, TRIM);
+    limb(&mut g, [CX + 10, CY, 16], [CX + 18, CY - 2, 3], 6, TRIM);
+    blob(&mut g, [CX - 19, CY - 6, 3], [6, 8, 3], 2, EYE);
+    blob(&mut g, [CX + 19, CY - 6, 3], [6, 8, 3], 2, EYE);
+    block(&mut g, [14, 22, 1], [23, 25, 2], INK);
+    block(&mut g, [33, 22, 1], [42, 25, 2], INK);
+    // Pelvis / waistband in grey trousers with dark belt line.
+    blob(&mut g, [CX, CY, 17], [18, 13, 6], 2, TRIM);
+    // Sleek obsidian black stage sweater torso & broad dancer shoulders.
+    blob(&mut g, [CX, CY, 30], [20, 14, 13], 2, BODY);
+    bands(&mut g, BODY, BODY_HI, BODY_LO, 20, 4);
+    // Left arm striking dynamic shoulder-check pose; right arm cradling basketball.
+    limb(&mut g, [CX - 20, CY, 36], [CX - 30, CY - 6, 24], 5, BODY);
+    blob(&mut g, [CX - 31, CY - 8, 22], [5, 5, 4], 2, GOLD);
+    limb(&mut g, [CX + 20, CY, 36], [CX + 26, CY - 8, 26], 5, BODY);
+    // Crisp white Y-suspenders on BOTH front chest straps and iconic back Y-clasp!
+    paint_front(&mut g, 20, 22, 10, 21, 2, EYE);
+    paint_front(&mut g, 33, 35, 10, 21, 2, EYE);
+    paint_front(&mut g, 23, 32, 17, 18, 2, STEEL);
+    paint_front(&mut g, 27, 28, 14, 16, 2, GOLD);
+    // Back Y-suspenders so rotation & rear views show the classic silhouette too.
+    block(&mut g, [22, 33, 15], [24, 36, 21], EYE);
+    block(&mut g, [31, 33, 15], [33, 36, 21], EYE);
+    block(&mut g, [26, 34, 10], [29, 36, 16], EYE);
+    block(&mut g, [26, 35, 15], [29, 36, 16], GOLD);
+    // Cute round sunny-gold chick idol head.
+    blob(&mut g, [CX, CY - 2, 48], [15, 14, 11], 2, GOLD);
+    // Big wide glossy white eyes, pupils, rosy red blushes, and orange beak grin.
+    paint_front(&mut g, 22, 26, 22, 25, 2, EYE);
+    paint_front(&mut g, 29, 33, 22, 25, 2, EYE);
+    paint_front(&mut g, 24, 25, 23, 24, 3, PUPIL);
+    paint_front(&mut g, 30, 31, 23, 24, 3, PUPIL);
+    put(&mut g, 23, 20, 25, EYE);
+    put(&mut g, 30, 20, 25, EYE);
+    paint_front(&mut g, 20, 22, 20, 21, 2, EMBER);
+    paint_front(&mut g, 33, 35, 20, 21, 2, EMBER);
+    paint_front(&mut g, 26, 29, 20, 21, 2, ACCENT);
+    paint_front(&mut g, 27, 28, 19, 19, 2, INK);
+    // Iconic middle-parted silver-grey curtain hair cascading left & right with sharp bangs!
+    blob(&mut g, [CX - 11, CY - 1, 56], [10, 14, 6], 2, STEEL);
+    blob(&mut g, [CX + 11, CY - 1, 56], [10, 14, 6], 2, STEEL);
+    blob(&mut g, [CX, CY + 5, 57], [15, 10, 5], 2, TRIM_HI);
+    // Side curtain hair locks framing the cheeks.
+    limb(
+        &mut g,
+        [CX - 16, CY - 6, 54],
+        [CX - 19, CY - 10, 42],
+        4,
+        STEEL,
+    );
+    limb(
+        &mut g,
+        [CX + 16, CY - 6, 54],
+        [CX + 19, CY - 10, 42],
+        4,
+        STEEL,
+    );
+    // Crisp dark center parting cleft right on top & brow.
+    carve(&mut g, [27, 18, 25], [28, 26, 31]);
+    paint_front(&mut g, 26, 26, 26, 28, 1, INK);
+    paint_front(&mut g, 29, 29, 26, 28, 1, INK);
+    // Large vibrant orange ribbed basketball tucked boldly on the right hip!
+    blob(&mut g, [CX + 32, CY - 10, 24], [11, 11, 11], 2, ACCENT);
+    blob(&mut g, [CX + 30, CY - 14, 28], [4, 4, 4], 2, ACCENT_HI);
+    // Crisp black basketball seam lines crossing the ball.
+    block(&mut g, [38, 17, 12], [50, 27, 12], INK);
+    block(&mut g, [44, 17, 7], [44, 27, 17], INK);
+    g
+}
+
+/// Resampled to 64x32x31 cells at one world unit per cell.
+const fn kun_idol() -> KunIdolGrid {
+    let src = kun_idol_sculpt();
+    resample::<56, 56, 32, 64, 32, 31>(&src, window(&src))
+}
+
+/// Grand MilkFrog (终极奶蛙王): colossal butter-yellow pear-shaped MilkFrog
+/// clutching its giant cream belly mid-belly-laugh, crowned with a tilted
+/// golden royal crown, bulging mint-green-rimmed eyes, wide grinning mouth
+/// with pink tongue, dark olive-brown hands & webbed Kung-Fu feet, and a
+/// royal red capelet fluttering behind.
+const fn milk_frog_king_sculpt() -> Scratch {
+    let mut g = blank();
+    // Colossal chubby pear silhouette (ZERO horns, ZERO tail!).
+    blob(&mut g, [CX, CY + 1, 16], [22, 19, 13], 2, BODY);
+    blob(&mut g, [CX, CY, 30], [18, 16, 12], 2, BODY);
+    blob(&mut g, [CX, CY - 1, 42], [14, 13, 9], 2, BODY);
+    // Soft rounded lower rump + royal crimson capelet fluttering behind.
+    blob(&mut g, [CX, CY + 13, 14], [14, 9, 9], 2, BODY_LO);
+    block(&mut g, [16, 37, 6], [39, 41, 20], EMBER);
+    block(&mut g, [16, 37, 6], [39, 41, 7], GOLD);
+    block(&mut g, [16, 37, 19], [39, 41, 20], GOLD);
+    bands(&mut g, BODY, BODY_HI, BODY_LO, 22, 3);
+    // Wide Kung-Fu stance legs & flat dark olive-brown webbed frog feet.
+    blob(&mut g, [CX - 12, CY, 5], [7, 6, 5], 2, BODY);
+    blob(&mut g, [CX + 12, CY, 5], [7, 6, 5], 2, BODY);
+    blob(&mut g, [CX - 14, CY - 8, 2], [7, 8, 2], 2, STEEL_LO);
+    blob(&mut g, [CX + 14, CY - 8, 2], [7, 8, 2], 2, STEEL_LO);
+    paint_front(&mut g, 16, 24, 0, 1, 1, INK);
+    paint_front(&mut g, 31, 39, 0, 1, 1, INK);
+    // Giant smooth pale cream-beige oval belly.
+    paint_front(&mut g, 17, 38, 6, 15, 1, TRIM);
+    paint_front(&mut g, 19, 36, 15, 21, 1, TRIM);
+    paint_front(&mut g, 22, 33, 21, 23, 1, TRIM);
+    // Chubby yellow arms sweeping across to clutch its laughing belly with olive-brown hands!
+    limb(
+        &mut g,
+        [CX - 20, CY - 2, 28],
+        [CX - 8, CY - 18, 17],
+        5,
+        BODY,
+    );
+    limb(
+        &mut g,
+        [CX + 20, CY - 2, 28],
+        [CX + 8, CY - 18, 17],
+        5,
+        BODY,
+    );
+    blob(&mut g, [CX - 7, CY - 20, 16], [5, 4, 4], 2, STEEL_LO);
+    blob(&mut g, [CX + 7, CY - 20, 16], [5, 4, 4], 2, STEEL_LO);
+    put(&mut g, 23, 16, 8, INK);
+    put(&mut g, 32, 16, 8, INK);
+    // Giant wide-set bulging mint-green-rimmed frog eyes + glossy pupils.
+    blob(&mut g, [CX - 10, CY - 12, 43], [5, 4, 5], 2, ACCENT);
+    blob(&mut g, [CX + 10, CY - 12, 43], [5, 4, 5], 2, ACCENT);
+    paint_front(&mut g, 19, 23, 20, 23, 2, EYE);
+    paint_front(&mut g, 32, 36, 20, 23, 2, EYE);
+    paint_front(&mut g, 20, 22, 21, 22, 3, PUPIL);
+    paint_front(&mut g, 33, 35, 21, 22, 3, PUPIL);
+    put(&mut g, 20, 16, 23, EYE);
+    put(&mut g, 33, 16, 23, EYE);
+    // Huge roaring belly-laugh mouth with gleaming teeth and bright coral-pink tongue!
+    paint_front(&mut g, 22, 33, 15, 19, 2, INK);
+    paint_front(&mut g, 23, 32, 19, 19, 3, EYE);
+    paint_front(&mut g, 25, 30, 15, 17, 3, EMBER);
+    // Jaunty Royal Golden Crown atop the dome head with 5 spires & glowing emerald gem!
+    ring(&mut g, [CX, CY - 1], [8, 8], [13, 13], 25, 28, GOLD);
+    block(&mut g, [21, 22, 29], [23, 24, 31], GOLD);
+    block(&mut g, [27, 21, 29], [28, 23, 31], GOLD);
+    block(&mut g, [32, 22, 29], [34, 24, 31], GOLD);
+    block(&mut g, [23, 31, 29], [25, 33, 30], GOLD);
+    block(&mut g, [30, 31, 29], [32, 33, 30], GOLD);
+    paint_front(&mut g, 27, 28, 26, 27, 2, GLOW);
+    paint_front(&mut g, 27, 27, 27, 27, 3, EYE);
+    g
+}
+
+/// Resampled to 64x34x31 cells at one world unit per cell.
+const fn milk_frog_king() -> MilkFrogKingGrid {
+    let src = milk_frog_king_sculpt();
+    resample::<56, 56, 32, 64, 34, 31>(&src, window(&src))
+}
+
+/// PPT Overlord (画饼总监): hovering executive mech built around a colossal
+/// 3-color holographic Pie-Chart core (gold / cyan / magenta) with a floating
+/// exploded wedge, PPT slide-monitor head, flanking Gantt-bar wings, and a
+/// blazing crimson laser-pointer scepter.
+const fn pie_overlord_sculpt() -> Scratch {
+    let mut g = blank();
+    // Hovering executive thruster podium base.
+    ring(&mut g, [CX, CY], [0, 0], [20, 16], 1, 3, STEEL_LO);
+    ring(&mut g, [CX, CY], [12, 10], [18, 14], 0, 1, ACCENT);
+    cyl(&mut g, 2, [CX, CY], 10, 3, 7, BODY_LO);
+    // Colossal 3D Pie-Chart Torso Disc facing the camera.
+    blob(&mut g, [CX, CY + 2, 28], [22, 11, 20], 2, BODY);
+    bands(&mut g, BODY, BODY_HI, BODY_LO, 18, 4);
+    // Paint three unmistakable Pie-Chart wedges across the front disc face:
+    // Top-left GOLD slice, Top-right CYAN slice, Bottom MAGENTA slice!
+    paint_front(&mut g, 17, 27, 14, 23, 2, GOLD);
+    paint_front(&mut g, 28, 38, 14, 23, 2, ACCENT);
+    paint_front(&mut g, 18, 37, 7, 13, 2, TRIM);
+    // Crisp dark divider spokes + luminous hub center dot.
+    paint_front(&mut g, 27, 28, 14, 23, 2, INK);
+    paint_front(&mut g, 17, 38, 13, 14, 2, INK);
+    paint_front(&mut g, 26, 29, 13, 16, 3, EYE);
+    // Exploded 3D golden wedge jutting proudly forward from the top-left slice!
+    block(&mut g, [19, 17, 15], [26, 22, 21], GOLD);
+    block(&mut g, [20, 16, 16], [25, 17, 20], EYE);
+    // Executive PPT-slide monitor head crowned on top.
+    block(&mut g, [19, 21, 23], [36, 33, 31], BODY);
+    block(&mut g, [20, 20, 24], [35, 22, 30], EYE);
+    // Glowing KPI upward bar-chart eyes on the slide face!
+    block(&mut g, [22, 19, 25], [24, 20, 27], ACCENT);
+    block(&mut g, [26, 19, 25], [28, 20, 28], GOLD);
+    block(&mut g, [30, 19, 25], [32, 20, 29], EMBER);
+    // Red presenter header bar across top of the monitor visor.
+    block(&mut g, [19, 20, 30], [36, 33, 31], EMBER);
+    // Floating Gantt-bar wings flanking left & right (clean silhouette gaps).
+    block(&mut g, [2, 26, 21], [14, 30, 24], GOLD);
+    block(&mut g, [4, 27, 15], [15, 31, 18], ACCENT);
+    block(&mut g, [1, 28, 9], [12, 32, 12], TRIM);
+    block(&mut g, [41, 26, 21], [53, 30, 24], ACCENT);
+    block(&mut g, [40, 27, 15], [51, 31, 18], TRIM);
+    block(&mut g, [43, 28, 9], [54, 32, 12], GOLD);
+    // Right presenter arm holding a glowing crimson laser-pointer scepter!
+    limb(
+        &mut g,
+        [CX + 22, CY - 4, 24],
+        [CX + 30, CY - 14, 22],
+        4,
+        STEEL_LO,
+    );
+    limb(
+        &mut g,
+        [CX + 30, CY - 14, 12],
+        [CX + 32, CY - 20, 38],
+        2,
+        STEEL,
+    );
+    blob(&mut g, [CX + 32, CY - 20, 42], [4, 4, 4], 2, EMBER);
+    put(&mut g, 44, 18, 22, EYE);
+    g
+}
+
+/// Resampled to 64x32x31 cells at one world unit per cell.
+const fn pie_overlord() -> PieOverlordGrid {
+    let src = pie_overlord_sculpt();
+    resample::<56, 56, 32, 64, 32, 31>(&src, window(&src))
 }
 
 // ------------------------------------------------------------- the bakes ---
@@ -1485,6 +1719,31 @@ voxel_model!(
     slots(Palette::new([80, 84, 96], [50, 54, 64], [250, 60, 50])),
     ProdOutageGrid,
 );
+voxel_model!(
+    KUN_IDOL,
+    kun_idol(),
+    256,
+    slots(Palette::new([46, 48, 60], [156, 152, 148], [246, 134, 40])),
+    KunIdolGrid,
+);
+voxel_model!(
+    MILK_FROG_KING,
+    milk_frog_king(),
+    256,
+    slots(Palette::new(
+        [246, 206, 56],
+        [238, 220, 186],
+        [108, 198, 102]
+    )),
+    MilkFrogKingGrid,
+);
+voxel_model!(
+    PIE_OVERLORD,
+    pie_overlord(),
+    256,
+    slots(Palette::new([52, 60, 92], [236, 78, 134], [52, 222, 232])),
+    PieOverlordGrid,
+);
 
 /// The model for a roster id from `crate::data::roster`, or `None` for an id
 /// the roster does not define. O(1), no allocation, a reference to a
@@ -1528,6 +1787,9 @@ pub fn roster_model(id: u16) -> Option<&'static super::VoxelModel> {
         302 => &BURNOUT_BOSS,
         303 => &MERGE_HELL,
         304 => &PROD_OUTAGE,
+        305 => &KUN_IDOL,
+        306 => &MILK_FROG_KING,
+        307 => &PIE_OVERLORD,
         _ => return None,
     })
 }

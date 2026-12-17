@@ -150,6 +150,9 @@ fn tagline(boss: EnemyId, role: BossRole) -> Phrase {
         EnemyId::ScopeCreep => i18n::CINE_TAG_SCOPE,
         EnemyId::TheBurnout => i18n::CINE_TAG_BURNOUT,
         EnemyId::MergeHell => i18n::CINE_TAG_MERGE,
+        EnemyId::KunIdol => i18n::CINE_TAG_KUN,
+        EnemyId::MilkFrogKing => i18n::CINE_TAG_FROGK,
+        EnemyId::PieChartOverlord => i18n::CINE_TAG_PIE,
         _ => i18n::CINE_TAG_OUTAGE,
     }
 }

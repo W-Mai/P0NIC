@@ -384,6 +384,18 @@ pub const CINE_TAG_MERGE: Phrase =
     Phrase::new("Resolve this if you can.", "九百个冲突等你手动解决。");
 pub const CINE_TAG_OUTAGE: Phrase =
     Phrase::new("Somebody is getting paged.", "线上报警响彻整栋写字楼。");
+pub const CINE_TAG_KUN: Phrase = Phrase::new(
+    "Two and a half years of training.",
+    "练习时长两年半，铁山靠起手！",
+);
+pub const CINE_TAG_FROGK: Phrase = Phrase::new(
+    "Clutching its belly before you even miss.",
+    "还没出手，尊者已经捧腹大笑了。",
+);
+pub const CINE_TAG_PIE: Phrase = Phrase::new(
+    "Next quarter's raise is on slide 48.",
+    "下季度加薪已经画在第 48 页 PPT 里了。",
+);
 pub const CINE_TAG_COLLECTOR: Phrase = Phrase::new(
     "Shoot or dash into the drone.",
     "射击或冲撞账单无人机可解锁。",

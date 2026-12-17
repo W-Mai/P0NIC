@@ -1774,24 +1774,21 @@ impl Sim {
                 return;
             }
             let boss = match self.tower.floor {
-                1 => {
-                    if self.rng.below(2) == 0 {
-                        EnemyId::TheDeadline
-                    } else {
-                        EnemyId::Butcher
-                    }
-                }
-                2 => {
-                    if self.rng.below(2) == 0 {
-                        EnemyId::ScopeCreep
-                    } else {
-                        EnemyId::Brood
-                    }
-                }
-                3 => match self.rng.below(3) {
+                1 => match self.rng.below(3) {
+                    0 => EnemyId::TheDeadline,
+                    1 => EnemyId::Butcher,
+                    _ => EnemyId::KunIdol,
+                },
+                2 => match self.rng.below(3) {
+                    0 => EnemyId::ScopeCreep,
+                    1 => EnemyId::Brood,
+                    _ => EnemyId::MilkFrogKing,
+                },
+                3 => match self.rng.below(4) {
                     0 => EnemyId::TheBurnout,
                     1 => EnemyId::MergeHell,
-                    _ => EnemyId::Golem,
+                    2 => EnemyId::Golem,
+                    _ => EnemyId::PieChartOverlord,
                 },
                 _ => EnemyId::Tyrant,
             };

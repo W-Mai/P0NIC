@@ -125,6 +125,12 @@ pub enum BossNodeKind {
     BillDrone,
     /// LegacyMonolith (B2): linked DB Shard pylon; shatter all 3 to break armor & 4s BSOD Stagger!
     DbShard,
+    /// KunIdol (P2+): orbiting Golden Basketball; shoot to Dunk-Counter (-8% HP & +50 posture)!
+    GoldenBall,
+    /// MilkFrogKing (P2+): 3 golden resonance Frog Totems; shatter all 3 for instant BSOD Stagger!
+    FrogTotem,
+    /// PieChartOverlord (P1+): gleaming Empty Promise Pie Slice; shoot to backfire (-7% HP + coins) before it explodes!
+    PieSlice,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -157,6 +163,9 @@ impl BossNodeKind {
                 EnemyId::Golem => self == StonePillar,
                 EnemyId::ProdOutage => self == ServerRack,
                 EnemyId::Tyrant => matches!(self, ApprovalZone | PayRaisePack),
+                EnemyId::KunIdol => self == GoldenBall,
+                EnemyId::MilkFrogKing => self == FrogTotem,
+                EnemyId::PieChartOverlord => self == PieSlice,
                 _ => false,
             },
             BossRole::DebtCollector => self == BillDrone,
@@ -180,6 +189,9 @@ impl BossNode {
                     | BossNodeKind::CryoCooler
                     | BossNodeKind::BillDrone
                     | BossNodeKind::DbShard
+                    | BossNodeKind::GoldenBall
+                    | BossNodeKind::FrogTotem
+                    | BossNodeKind::PieSlice
             )
     }
 }
@@ -250,6 +262,14 @@ pub struct BossArenaState {
     pub weakpoint_cd: Fixed,
     /// ScopeCreep P2+ periodic respawn timer for a fresh Golden P0 Urgent note.
     pub gold_note_cd: Fixed,
+    /// NasdaqBehemoth active market cycle (`true` = Bull/green, `false` = Bear/red).
+    pub nasdaq_bull: bool,
+    /// Cooldown between MergeHell Git Conflict Laser Tether damage ticks.
+    pub tether_cd: Fixed,
+    /// Rotating holographic sector angle for PieChartOverlord (radians).
+    pub pie_angle: Fixed,
+    /// Shared beat/cycle timer for rhythmic bosses (TheDeadline tick-tock / Nasdaq 6s cycle).
+    pub step_tick_cd: Fixed,
 }
 
 impl Default for BossArenaState {
@@ -275,6 +295,10 @@ impl Default for BossArenaState {
             coupling_tick_cd: Fixed::ZERO,
             weakpoint_cd: Fixed::ZERO,
             gold_note_cd: Fixed::ZERO,
+            nasdaq_bull: true,
+            tether_cd: Fixed::ZERO,
+            pie_angle: Fixed::ZERO,
+            step_tick_cd: Fixed::ZERO,
         }
     }
 }
@@ -298,6 +322,10 @@ impl BossArenaState {
         self.coupling_tick_cd = Fixed::ZERO;
         self.weakpoint_cd = Fixed::ZERO;
         self.gold_note_cd = Fixed::ZERO;
+        self.nasdaq_bull = true;
+        self.tether_cd = Fixed::ZERO;
+        self.pie_angle = Fixed::ZERO;
+        self.step_tick_cd = Fixed::ZERO;
     }
 }
 
@@ -1414,6 +1442,61 @@ impl Sim {
                     self.spawn_boss_phantom(pkind, px, rcy);
                 }
             }
+            (EnemyId::KunIdol, 1) => {
+                // Phase 2: launch orbiting Golden Basketball for Dunk-Counterplay!
+                self.spawn_golden_ball(bx, by, Fixed::ZERO);
+            }
+            (EnemyId::KunIdol, 2) => {
+                // Phase 3 (2.5 Encore): twin orbiting Golden Basketballs + court shockwave!
+                self.spawn_golden_ball(bx, by, Fixed::ZERO);
+                self.spawn_golden_ball(bx, by, Fixed::PI);
+                self.emit(SimEvent::Explosion {
+                    x: bx,
+                    y: by,
+                    radius: Fixed::from_int(135),
+                });
+            }
+            (EnemyId::MilkFrogKing, 1) => {
+                // Phase 2: erect 3 Golden Frog Resonance Totems linked to the King!
+                self.spawn_frog_totems(rcx, rcy, rx0, ry0, rw, rh, pad);
+            }
+            (EnemyId::MilkFrogKing, 2) => {
+                // Phase 3: refresh Frog Totems if shattered + roaring Belly-Laugh shockwave!
+                let live_totems = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::FrogTotem)
+                    .count();
+                if live_totems == 0 {
+                    self.spawn_frog_totems(rcx, rcy, rx0, ry0, rw, rh, pad);
+                }
+                let dmg = self.enemy_damage(&self.enemies[idx]);
+                self.add_hazard(Hazard {
+                    x: bx,
+                    y: by,
+                    radius: Fixed::from_int(180),
+                    delay: Fixed::from_ratio(7, 10),
+                    total: Fixed::from_ratio(7, 10),
+                    damage: dmg * Fixed::from_ratio(2, 3),
+                    kind: HazardKind::Laugh,
+                    sky: None,
+                    palm: false,
+                });
+            }
+            (EnemyId::PieChartOverlord, 1) => {
+                // Phase 2: pitch 2 gleaming Empty Promise Pie Slices!
+                self.spawn_pie_slices(bx, by, 2, rx0, ry0, rw, rh, pad);
+            }
+            (EnemyId::PieChartOverlord, 2) => {
+                // Phase 3: pitch 3 Empty Promise Pie Slices + executive presentation flash!
+                self.spawn_pie_slices(bx, by, 3, rx0, ry0, rw, rh, pad);
+                self.emit(SimEvent::Explosion {
+                    x: bx,
+                    y: by,
+                    radius: Fixed::from_int(145),
+                });
+            }
             _ => {}
         }
     }
@@ -1754,10 +1837,28 @@ impl Sim {
             EnemyId::Golem,
             EnemyId::ProdOutage,
             EnemyId::Tyrant,
+            EnemyId::KunIdol,
+            EnemyId::MilkFrogKing,
+            EnemyId::PieChartOverlord,
         ];
-        let mut pool = [EnemyId::Tyrant; 9];
+        let mut pool = [EnemyId::Tyrant; 12];
         let mut pn = 0usize;
-        for (bit, &f) in forms.iter().enumerate() {
+        for &f in &forms {
+            let bit = match f {
+                EnemyId::TheDeadline => 0,
+                EnemyId::Butcher => 1,
+                EnemyId::ScopeCreep => 2,
+                EnemyId::Brood => 3,
+                EnemyId::TheBurnout => 4,
+                EnemyId::MergeHell => 5,
+                EnemyId::Golem => 6,
+                EnemyId::ProdOutage => 7,
+                EnemyId::Tyrant => 8,
+                EnemyId::KunIdol => 13,
+                EnemyId::MilkFrogKing => 14,
+                EnemyId::PieChartOverlord => 15,
+                _ => continue,
+            };
             if (self.boss_arena.defeated_mask & (1u16 << bit)) != 0 {
                 pool[pn] = f;
                 pn += 1;
@@ -2051,6 +2152,49 @@ impl Sim {
                     } else {
                         self.add_boss_posture(bi, Fixed::from_int(35));
                     }
+                }
+            }
+            BossNodeKind::GoldenBall => {
+                // Dunk-Counter! Popping KunIdol's orbiting Golden Basketball chunks
+                // -8% HP and slams +50 posture straight into the idol!
+                if let Some(bi) = boss_idx {
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(8, 100);
+                    self.counter_damage(bi, chunk);
+                    self.add_boss_posture(bi, Fixed::from_int(50));
+                }
+                self.spawn_pickup(super::PickupKind::Material, nx, ny, 6);
+            }
+            BossNodeKind::FrogTotem => {
+                // Shattering a Frog Totem interrupts the King's resonance (-4% HP + 35 posture);
+                // breaking all 3 triggers an instant BSOD Stagger + extra -6% HP chunk!
+                let remaining = self
+                    .boss_arena
+                    .nodes
+                    .iter()
+                    .filter(|n| n.active && n.kind == BossNodeKind::FrogTotem)
+                    .count();
+                if let Some(bi) = boss_idx {
+                    let pct = if remaining == 0 { 10 } else { 4 };
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(pct, 100);
+                    self.counter_damage(bi, chunk);
+                    if remaining == 0 {
+                        self.trigger_boss_stagger(bi, BOSS_STAGGER_DURATION);
+                    } else {
+                        self.add_boss_posture(bi, Fixed::from_int(35));
+                    }
+                }
+            }
+            BossNodeKind::PieSlice => {
+                // Calling the PPT Overlord's bluff: popping an Empty Promise Pie Slice
+                // backfires (-7% HP, +35 posture) and rains real gold coins!
+                if let Some(bi) = boss_idx {
+                    let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(7, 100);
+                    self.counter_damage(bi, chunk);
+                    self.add_boss_posture(bi, Fixed::from_int(35));
+                }
+                for k in 0..3i32 {
+                    let ox = Fixed::from_int((k - 1) * 18);
+                    self.spawn_pickup(super::PickupKind::Material, nx + ox, ny, 4);
                 }
             }
             _ => {}
@@ -2480,6 +2624,56 @@ impl Sim {
                             aux: Fixed::ZERO,
                         });
                     }
+                    EnemyId::KunIdol => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(7);
+                        let live_balls = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::GoldenBall)
+                            .count();
+                        let cap = if phase >= 2 { 2 } else { 1 };
+                        if live_balls < cap {
+                            self.spawn_golden_ball(
+                                bx,
+                                by,
+                                Fixed::from_int(live_balls as i32) * Fixed::PI,
+                            );
+                        }
+                    }
+                    EnemyId::MilkFrogKing => {
+                        self.boss_arena.gimmick_timer = Fixed::from_int(8);
+                        let live_totems = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::FrogTotem)
+                            .count();
+                        if phase >= 1 && live_totems == 0 {
+                            self.spawn_frog_totems(rcx, rcy, rx0, ry0, rw, rh, pad);
+                        }
+                    }
+                    EnemyId::PieChartOverlord => {
+                        self.boss_arena.gimmick_timer = Fixed::from_ratio(13, 2);
+                        let live_pies = self
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::PieSlice)
+                            .count();
+                        if live_pies < 3 {
+                            self.spawn_pie_slices(
+                                bx,
+                                by,
+                                if phase >= 1 { 2 } else { 1 },
+                                rx0,
+                                ry0,
+                                rw,
+                                rh,
+                                pad,
+                            );
+                        }
+                    }
                     _ => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(5);
                     }
@@ -2614,6 +2808,45 @@ impl Sim {
                     let (nx, ny) = (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
                     self.boss_arena.nodes[ni].active = false;
                     self.on_boss_node_destroyed(BossNodeKind::AlarmNode, nx, ny);
+                }
+                BossNodeKind::GoldenBall => {
+                    // Orbits KunIdol in a brisk court arc!
+                    if let Some(ki) = self.boss_node_owner(BossNodeKind::GoldenBall) {
+                        let (kx, ky) = (self.enemies[ki].x, self.enemies[ki].y);
+                        let (bw, bh) = self.world_bounds();
+                        self.boss_arena.nodes[ni].aux += Fixed::from_ratio(17, 10) * dt;
+                        let a = self.boss_arena.nodes[ni].aux;
+                        self.boss_arena.nodes[ni].x = (kx
+                            + Fixed::cos_rad(a) * Fixed::from_int(155))
+                        .clamp(Fixed::from_int(56), bw - Fixed::from_int(56));
+                        self.boss_arena.nodes[ni].y = (ky
+                            + Fixed::sin_rad(a) * Fixed::from_int(120))
+                        .clamp(Fixed::from_int(56), bh - Fixed::from_int(56));
+                    }
+                    self.boss_arena.nodes[ni].timer -= dt;
+                    if self.boss_arena.nodes[ni].timer <= Fixed::ZERO {
+                        self.boss_arena.nodes[ni].active = false;
+                    }
+                }
+                BossNodeKind::PieSlice => {
+                    // Untouched Empty Promise Pie Slices expire into a golden-magenta
+                    // hype blast after 4.5s — shoot them first to backfire onto the Overlord!
+                    self.boss_arena.nodes[ni].timer -= dt;
+                    if self.boss_arena.nodes[ni].timer <= Fixed::ZERO {
+                        let (sx, sy) = (self.boss_arena.nodes[ni].x, self.boss_arena.nodes[ni].y);
+                        self.boss_arena.nodes[ni].active = false;
+                        self.add_hazard(Hazard {
+                            x: sx,
+                            y: sy,
+                            radius: Fixed::from_int(92),
+                            delay: Fixed::from_ratio(1, 3),
+                            total: Fixed::from_ratio(1, 3),
+                            damage: Fixed::from_int(14),
+                            kind: HazardKind::Explosion,
+                            sky: None,
+                            palm: false,
+                        });
+                    }
                 }
                 _ => {}
             }
@@ -2890,6 +3123,9 @@ impl Sim {
                 EnemyId::Golem => 6,
                 EnemyId::ProdOutage => 7,
                 EnemyId::Tyrant => 8,
+                EnemyId::KunIdol => 13,
+                EnemyId::MilkFrogKing => 14,
+                EnemyId::PieChartOverlord => 15,
                 _ => 9,
             };
             self.boss_arena.defeated_mask |= 1u16 << bit;
@@ -2953,5 +3189,90 @@ impl Sim {
             sky: Some(sky),
             palm: false,
         });
+    }
+
+    fn spawn_golden_ball(&mut self, bx: Fixed, by: Fixed, angle: Fixed) {
+        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+        let pad = Fixed::from_int(68);
+        let gx =
+            (bx + Fixed::cos_rad(angle) * Fixed::from_int(155)).clamp(rx0 + pad, rx0 + rw - pad);
+        let gy =
+            (by + Fixed::sin_rad(angle) * Fixed::from_int(120)).clamp(ry0 + pad, ry0 + rh - pad);
+        self.spawn_boss_node(BossNode {
+            active: true,
+            kind: BossNodeKind::GoldenBall,
+            x: gx,
+            y: gy,
+            radius: Fixed::from_int(22),
+            hp: Fixed::from_int(42),
+            max_hp: Fixed::from_int(42),
+            timer: Fixed::from_int(12),
+            aux: angle,
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_frog_totems(
+        &mut self,
+        rcx: Fixed,
+        rcy: Fixed,
+        rx0: Fixed,
+        ry0: Fixed,
+        rw: Fixed,
+        rh: Fixed,
+        pad: Fixed,
+    ) {
+        for k in 0..3i32 {
+            let a = Fixed::from_int(k * 2) * Fixed::PI / 3 + Fixed::from_ratio(1, 3);
+            let tx =
+                (rcx + Fixed::cos_rad(a) * Fixed::from_int(205)).clamp(rx0 + pad, rx0 + rw - pad);
+            let ty =
+                (rcy + Fixed::sin_rad(a) * Fixed::from_int(155)).clamp(ry0 + pad, ry0 + rh - pad);
+            self.spawn_boss_node(BossNode {
+                active: true,
+                kind: BossNodeKind::FrogTotem,
+                x: tx,
+                y: ty,
+                radius: Fixed::from_int(24),
+                hp: Fixed::from_int(52),
+                max_hp: Fixed::from_int(52),
+                timer: Fixed::ZERO,
+                aux: Fixed::from_int(k),
+            });
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_pie_slices(
+        &mut self,
+        bx: Fixed,
+        by: Fixed,
+        count: usize,
+        rx0: Fixed,
+        ry0: Fixed,
+        rw: Fixed,
+        rh: Fixed,
+        pad: Fixed,
+    ) {
+        for k in 0..count {
+            let a = self.boss_arena.pie_angle
+                + Fixed::from_int(k as i32 * 2) * Fixed::PI / Fixed::from_int(count.max(1) as i32)
+                + self.rng.range(Fixed::ZERO, Fixed::HALF);
+            let sx =
+                (bx + Fixed::cos_rad(a) * Fixed::from_int(175)).clamp(rx0 + pad, rx0 + rw - pad);
+            let sy =
+                (by + Fixed::sin_rad(a) * Fixed::from_int(135)).clamp(ry0 + pad, ry0 + rh - pad);
+            self.spawn_boss_node(BossNode {
+                active: true,
+                kind: BossNodeKind::PieSlice,
+                x: sx,
+                y: sy,
+                radius: Fixed::from_int(23),
+                hp: Fixed::from_int(46),
+                max_hp: Fixed::from_int(46),
+                timer: Fixed::from_ratio(9, 2),
+                aux: Fixed::from_int((k % 3) as i32),
+            });
+        }
     }
 }

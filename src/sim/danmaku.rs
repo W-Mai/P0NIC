@@ -465,6 +465,9 @@ impl Sim {
                 EnemyId::TheBurnout => SkyKind::Ember,
                 EnemyId::MergeHell => SkyKind::CodeBlock,
                 EnemyId::ProdOutage => SkyKind::Pager,
+                EnemyId::KunIdol => SkyKind::Basketball,
+                EnemyId::MilkFrogKing => SkyKind::FrogCrown,
+                EnemyId::PieChartOverlord => SkyKind::PieSlice,
                 _ => return,
             },
         };

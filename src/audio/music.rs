@@ -1317,6 +1317,9 @@ pub(super) fn boss_variant(kind: EnemyId) -> u8 {
         EnemyId::TheBurnout => 6,
         EnemyId::MergeHell => 7,
         EnemyId::ProdOutage => 8,
+        EnemyId::KunIdol => 5,
+        EnemyId::MilkFrogKing => 6,
+        EnemyId::PieChartOverlord => 7,
         _ => 0,
     }
 }

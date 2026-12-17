@@ -1335,6 +1335,47 @@ fn boss_arena_ground_fx(
                     );
                 }
             }
+            BossNodeKind::GoldenBall => {
+                let pr = r * Fixed::from_ratio(115, 100) + bob_px;
+                pixel_floor_pad(p, c, pr, pr * pad_squash, Color::rgba(255, 168, 56, 225), 2);
+            }
+            BossNodeKind::FrogTotem => {
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(13, 10),
+                    [255, 226, 96],
+                    [218, 164, 38],
+                    [34, 24, 12],
+                    None,
+                    false,
+                    clock_ms,
+                );
+            }
+            BossNodeKind::PieSlice => {
+                let fuse = (Fixed::ONE - (node.timer / Fixed::from_ratio(9, 2)))
+                    .clamp(Fixed::ZERO, Fixed::ONE)
+                    .to_f32() as f64;
+                arena_sigils::paint_zone_pad(
+                    p,
+                    cam,
+                    view,
+                    sim,
+                    node.x,
+                    node.y,
+                    node.radius * Fixed::from_ratio(135, 100),
+                    [102, 242, 255],
+                    [236, 84, 146],
+                    [24, 16, 38],
+                    Some(fuse),
+                    true,
+                    clock_ms,
+                );
+            }
             _ => {}
         }
     }
@@ -1713,6 +1754,167 @@ fn boss_arena_airborne_fx(
                         Fixed::ZERO,
                     );
                 }
+            }
+            BossNodeKind::GoldenBall => {
+                // Orbiting Golden Basketball tethered to KunIdol with warm court glow!
+                let top = project(cam, view, [fixed(node.x), fixed(22.0), fixed(node.y)])
+                    .unwrap_or(Point::new(c.x, c.y - Fixed::from_int(14)));
+                if let Some(boss) = sim.boss_node_owner(node.kind).map(|i| &sim.enemies[i])
+                    && let Some(bc) =
+                        project(cam, view, [fixed(boss.x), fixed(22.0), fixed(boss.y)])
+                {
+                    energy_tether(
+                        p,
+                        top,
+                        bc,
+                        Color::rgba(255, 152, 48, 155),
+                        Color::rgba(255, 238, 184, 235),
+                        clock_ms,
+                        51,
+                    );
+                }
+                sky::sky_shape(
+                    p,
+                    top,
+                    (r * Fixed::from_ratio(14, 10)).clamp(Fixed::from_int(26), Fixed::from_int(56)),
+                    crate::sim::SkyKind::Basketball,
+                    Fixed::ZERO,
+                    Fixed::from_int((clock_ms / 140) as i32),
+                    clock_ms,
+                );
+                p.soft_ring(
+                    top,
+                    (r * Fixed::from_ratio(95, 100))
+                        .clamp(Fixed::from_int(12), Fixed::from_int(26)),
+                    Color::rgba(255, 214, 72, 200),
+                    Fixed::from_int(2),
+                );
+                draw_hp_bar(
+                    p,
+                    Point::new(top.x, top.y - Fixed::from_int(18)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(255, 174, 58, 250),
+                );
+            }
+            BossNodeKind::FrogTotem => {
+                // Golden MilkFrog resonance totem linked to MilkFrogKing!
+                let top = project(cam, view, [fixed(node.x), fixed(34.0), fixed(node.y)])
+                    .unwrap_or(Point::new(c.x, c.y - r * Fixed::from_ratio(14, 10)));
+                if let Some(boss) = sim.boss_node_owner(node.kind).map(|i| &sim.enemies[i])
+                    && let Some(bc) =
+                        project(cam, view, [fixed(boss.x), fixed(26.0), fixed(boss.y)])
+                {
+                    energy_tether(
+                        p,
+                        top,
+                        bc,
+                        Color::rgba(255, 212, 64, 170),
+                        Color::rgba(255, 248, 198, 245),
+                        clock_ms,
+                        (node.x.to_int().unsigned_abs() ^ node.y.to_int().unsigned_abs())
+                            .wrapping_add(73),
+                    );
+                }
+                let w =
+                    (r * Fixed::from_ratio(44, 100)).clamp(Fixed::from_int(6), Fixed::from_int(14));
+                let wo = w + Fixed::from_int(2);
+                p.quad(
+                    [
+                        Point::new(c.x - wo, c.y + Fixed::from_int(2)),
+                        Point::new(c.x + wo, c.y + Fixed::from_int(2)),
+                        Point::new(top.x + wo, top.y - Fixed::from_int(2)),
+                        Point::new(top.x - wo, top.y - Fixed::from_int(2)),
+                    ],
+                    Color::rgba(36, 24, 12, 245),
+                );
+                p.quad(
+                    [
+                        Point::new(c.x - w, c.y),
+                        Point::new(c.x, c.y),
+                        Point::new(top.x, top.y),
+                        Point::new(top.x - w, top.y),
+                    ],
+                    Color::rgba(248, 210, 68, 245),
+                );
+                p.quad(
+                    [
+                        Point::new(c.x, c.y),
+                        Point::new(c.x + w, c.y),
+                        Point::new(top.x + w, top.y),
+                        Point::new(top.x, top.y),
+                    ],
+                    Color::rgba(184, 134, 34, 245),
+                );
+                // Glowing mint-green MilkFrog eyes painted right onto the golden totem!
+                p.fill(
+                    Rect::new(
+                        top.x - w * Fixed::from_ratio(65, 100),
+                        top.y + Fixed::from_int(4),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(116, 224, 126, 250),
+                    Fixed::ZERO,
+                );
+                p.fill(
+                    Rect::new(
+                        top.x + w * Fixed::from_ratio(25, 100),
+                        top.y + Fixed::from_int(4),
+                        Fixed::from_int(4),
+                        Fixed::from_int(4),
+                    ),
+                    Color::rgba(116, 224, 126, 250),
+                    Fixed::ZERO,
+                );
+                sky::sky_shape(
+                    p,
+                    Point::new(top.x, top.y - Fixed::from_int(8)),
+                    Fixed::from_int(32),
+                    crate::sim::SkyKind::FrogCrown,
+                    Fixed::ZERO,
+                    Fixed::ZERO,
+                    clock_ms,
+                );
+                draw_hp_bar(
+                    p,
+                    Point::new(top.x, top.y - Fixed::from_int(24)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(255, 222, 82, 250),
+                );
+            }
+            BossNodeKind::PieSlice => {
+                // Floating holographic Empty Promise Pie Slice pulsing faster as detonation nears!
+                let top = project(cam, view, [fixed(node.x), fixed(20.0), fixed(node.y)])
+                    .unwrap_or(Point::new(c.x, c.y - Fixed::from_int(12)));
+                let urgent = node.timer < Fixed::from_ratio(3, 2);
+                sky::sky_shape(
+                    p,
+                    top,
+                    (r * Fixed::from_ratio(145, 100))
+                        .clamp(Fixed::from_int(28), Fixed::from_int(58)),
+                    crate::sim::SkyKind::PieSlice,
+                    Fixed::ZERO,
+                    Fixed::from_int(if urgent { (clock_ms / 90) as i32 } else { 0 }),
+                    clock_ms,
+                );
+                if urgent && ((clock_ms / 80) & 1) == 0 {
+                    p.soft_ring(
+                        top,
+                        (r * Fixed::from_ratio(11, 10))
+                            .clamp(Fixed::from_int(14), Fixed::from_int(30)),
+                        Color::rgba(255, 86, 138, 220),
+                        Fixed::from_int(2),
+                    );
+                }
+                draw_hp_bar(
+                    p,
+                    Point::new(top.x, top.y - Fixed::from_int(20)),
+                    node.hp,
+                    node.max_hp,
+                    Color::rgba(86, 236, 255, 250),
+                );
             }
             BossNodeKind::None => {}
         }

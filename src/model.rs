@@ -103,6 +103,21 @@ fn boss_palette(boss: EnemyId) -> [mirui::prelude::Color; 3] {
             Color::rgba(60, 100, 160, 255),
             Color::rgba(170, 210, 250, 255),
         ],
+        EnemyId::KunIdol => [
+            Color::rgba(245, 145, 52, 255),
+            Color::rgba(165, 86, 26, 255),
+            Color::rgba(255, 215, 130, 255),
+        ],
+        EnemyId::MilkFrogKing => [
+            Color::rgba(248, 216, 76, 255),
+            Color::rgba(176, 146, 36, 255),
+            Color::rgba(146, 240, 128, 255),
+        ],
+        EnemyId::PieChartOverlord => [
+            Color::rgba(242, 108, 178, 255),
+            Color::rgba(68, 198, 236, 255),
+            Color::rgba(252, 214, 96, 255),
+        ],
         _ => [
             Color::rgba(230, 90, 90, 255),
             Color::rgba(150, 50, 50, 255),
@@ -5359,6 +5374,30 @@ impl Game {
                             .filter(|n| n.active && n.kind == BossNodeKind::BugEgg)
                             .count() as u8
                     }
+                    Some((BossRole::Standard, EnemyId::KunIdol)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::GoldenBall)
+                            .count() as u8
+                    }
+                    Some((BossRole::Standard, EnemyId::MilkFrogKing)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::FrogTotem)
+                            .count() as u8
+                    }
+                    Some((BossRole::Standard, EnemyId::PieChartOverlord)) => {
+                        self.sim
+                            .boss_arena
+                            .nodes
+                            .iter()
+                            .filter(|n| n.active && n.kind == BossNodeKind::PieSlice)
+                            .count() as u8
+                    }
                     _ => 0,
                 }
             },
@@ -5367,6 +5406,7 @@ impl Game {
                 match boss.map(|b| (b.boss_role, b.kind)) {
                     Some((BossRole::Standard, EnemyId::Butcher)) => 4,
                     Some((BossRole::Standard, EnemyId::TheDeadline))
+                    | Some((BossRole::Standard, EnemyId::MilkFrogKing))
                     | Some((BossRole::LegacyMonolith, _)) => 3,
                     Some((BossRole::Standard, EnemyId::ProdOutage)) => {
                         self.sim

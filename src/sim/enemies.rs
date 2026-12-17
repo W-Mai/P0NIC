@@ -810,7 +810,10 @@ impl Sim {
                             self.enemies[i].attack_cd = Fixed::from_int(4);
                         }
                     }
-                    EnemyBehavior::BossButcher => {
+                    EnemyBehavior::BossButcher
+                    | EnemyBehavior::BossDeadline
+                    | EnemyBehavior::BossOutage
+                    | EnemyBehavior::BossKunIdol => {
                         contact = true;
                         self.advance_boss_phase(i);
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -843,7 +846,7 @@ impl Sim {
                             vy = self.enemies[i].vy;
                         }
                     }
-                    EnemyBehavior::BossBrood => {
+                    EnemyBehavior::BossBrood | EnemyBehavior::BossScopeCreep => {
                         contact = true;
                         self.advance_boss_phase(i);
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -885,7 +888,9 @@ impl Sim {
                             }
                         }
                     }
-                    EnemyBehavior::BossGolem => {
+                    EnemyBehavior::BossGolem
+                    | EnemyBehavior::BossBurnout
+                    | EnemyBehavior::BossMilkFrog => {
                         contact = true;
                         self.advance_boss_phase(i);
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
@@ -943,7 +948,9 @@ impl Sim {
                             }
                         }
                     }
-                    EnemyBehavior::BossTyrant => {
+                    EnemyBehavior::BossTyrant
+                    | EnemyBehavior::BossMergeHell
+                    | EnemyBehavior::BossPieOverlord => {
                         contact = true;
                         self.advance_boss_phase(i);
                         if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {

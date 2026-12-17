@@ -360,9 +360,9 @@ impl Sim {
     }
 
     /// Populate a Classic 20-Wave / Boss Rush arena with the full 4-Act × 4-blueprint
-    /// architectural office floorplan (clustered layouts + aligned `FloorZone` carpets
-    /// + Frame-1 inner-viewport framing),
-    /// preserving the open `122u` center spawn sanctuary and `192u×176u` cross-highways.
+    /// architectural office floorplan (clustered layouts, aligned `FloorZone` carpets,
+    /// and Frame-1 inner-viewport framing), preserving the open `122u` center spawn
+    /// sanctuary and `192u×176u` cross-highways.
     pub(crate) fn spawn_classic_wave_props(&mut self) {
         self.dress_classic_office_campus(true);
     }

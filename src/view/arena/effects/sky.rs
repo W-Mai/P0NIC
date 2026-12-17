@@ -467,6 +467,69 @@ const PALM_GRID: &[&[u8]] = &[
     b"......kkkkkkkkkkkkk.....",
 ];
 
+/// Spinning ribbed glowing orange basketball plunging onto the court. (18×18)
+const BASKETBALL_GRID: &[&[u8]] = &[
+    b".....kkkkkkkk.....",
+    b"...kkhllllllokk...",
+    b"..khwlllkllloook..",
+    b".khllkllklllkoook.",
+    b".kllklllkllllkssk.",
+    b"kllkllllklllllkssk",
+    b"kllkllllklllllkssk",
+    b"kllkllllklllllkssk",
+    b"kkkkkkkkkkkkkkkkkk",
+    b"koolklllkllllkssdk",
+    b"koolklllkllllkssdk",
+    b"koooklllklllksdddk",
+    b".kooklllkllksdddk.",
+    b".koookllkllksdddk.",
+    b"..koossskssssddk..",
+    b"...kkssssssddkk...",
+    b".....kkkkkkkk.....",
+];
+
+/// Heavy royal golden MilkFrog crown studded with a central emerald jewel. (20×16)
+const FROG_CROWN_GRID: &[&[u8]] = &[
+    b"........kkkk........",
+    b".kkk...khwwhk...kkk.",
+    b"khwhk..khgghk..khwhk",
+    b"kghgk.khhgghhk.kghgk",
+    b".kggk.kggggggk.kggk.",
+    b".kggkkhgggggghkkggk.",
+    b".kggghhgggggghhgggk.",
+    b".kggggggkkkkggggssk.",
+    b".kggkkggkmmkggkkssk.",
+    b".kgkrkggkeekggkrksk.",
+    b".kggkkggkkkkggkkssk.",
+    b".kgggggggggggggsssk.",
+    b".khhhhhhhhhhhhhhssk.",
+    b".kssssssssssssssddk.",
+    b"..kkkkkkkkkkkkkkkk..",
+    b"....................",
+];
+
+/// Giant holographic 3D Pie-Chart wedge ("画大饼") slicing down from the sky. (20×18)
+const PIE_SLICE_GRID: &[&[u8]] = &[
+    b"........kkk.........",
+    b"......kkwwyk........",
+    b".....kwyyyggkk......",
+    b"....kwyyggggggkk....",
+    b"...kyyggggggggggkk..",
+    b"..kyygggggggggggggk.",
+    b".kyyggggggggggcccck.",
+    b".kggggggggggcccccck.",
+    b".kggggggggccccccmmk.",
+    b".kmmmmggccccccmmmmk.",
+    b".kmmmmmmccccmmmmddk.",
+    b"..kmmmmmmmmmmmmddk..",
+    b"...kkmmmmmmmmdddk...",
+    b".....kkmmmmddddk....",
+    b".......kkmmdddk.....",
+    b".........kkddk......",
+    b"...........kk.......",
+    b"....................",
+];
+
 /// Crisp pixel-art falling payloads with dark hue-shifted outlines, bevel
 /// shading, animated gleams, and vertical descent speed-streaks.
 pub(super) fn sky_shape(
@@ -825,6 +888,95 @@ pub(super) fn sky_shape(
                 Fixed::ZERO,
             );
         }
+        SkyKind::Basketball => {
+            drop_streaks(
+                p,
+                c,
+                8 * step,
+                9 * step,
+                left,
+                Color::rgb(255, 166, 72),
+                clock_ms,
+            );
+            draw_grid(p, c, step, BASKETBALL_GRID, flip, |ch| {
+                Some(match ch {
+                    b'k' => Color::rgb(28, 14, 18),
+                    b'w' => {
+                        if glint_on {
+                            Color::rgb(255, 252, 232)
+                        } else {
+                            Color::rgb(255, 214, 138)
+                        }
+                    }
+                    b'h' => Color::rgb(255, 198, 108),
+                    b'l' => Color::rgb(252, 152, 54),
+                    b'o' => Color::rgb(236, 114, 34),
+                    b's' => Color::rgb(174, 68, 26),
+                    b'd' => Color::rgb(104, 34, 22),
+                    _ => return None,
+                })
+            });
+        }
+        SkyKind::FrogCrown => {
+            drop_streaks(
+                p,
+                c,
+                9 * step,
+                8 * step,
+                left,
+                Color::rgb(255, 226, 98),
+                clock_ms,
+            );
+            draw_grid(p, c, step, FROG_CROWN_GRID, false, |ch| {
+                Some(match ch {
+                    b'k' => Color::rgb(34, 22, 14),
+                    b'w' => Color::rgb(255, 254, 228),
+                    b'h' => Color::rgb(255, 232, 116),
+                    b'g' => Color::rgb(244, 192, 48),
+                    b's' => Color::rgb(184, 126, 28),
+                    b'd' => Color::rgb(112, 70, 20),
+                    b'm' => {
+                        if beat {
+                            Color::rgb(186, 255, 198)
+                        } else {
+                            Color::rgb(118, 242, 146)
+                        }
+                    }
+                    b'e' => Color::rgb(52, 198, 96),
+                    b'r' => Color::rgb(246, 78, 92),
+                    _ => return None,
+                })
+            });
+        }
+        SkyKind::PieSlice => {
+            drop_streaks(
+                p,
+                c,
+                9 * step,
+                9 * step,
+                left,
+                Color::rgb(118, 242, 255),
+                clock_ms,
+            );
+            draw_grid(p, c, step, PIE_SLICE_GRID, flip, |ch| {
+                Some(match ch {
+                    b'k' => Color::rgb(22, 18, 38),
+                    b'w' => Color::rgb(255, 252, 232),
+                    b'y' => Color::rgb(255, 226, 108),
+                    b'g' => Color::rgb(248, 188, 56),
+                    b'c' => {
+                        if beat {
+                            Color::rgb(112, 246, 255)
+                        } else {
+                            Color::rgb(58, 212, 236)
+                        }
+                    }
+                    b'm' => Color::rgb(236, 78, 142),
+                    b'd' => Color::rgb(142, 34, 86),
+                    _ => return None,
+                })
+            });
+        }
         SkyKind::AuditStamp => unreachable!(),
     }
 }
@@ -839,6 +991,9 @@ pub(super) fn sky_color(kind: SkyKind) -> Color {
         SkyKind::CodeBlock => Color::rgb(120, 200, 255),
         SkyKind::Pager => Color::rgb(150, 220, 140),
         SkyKind::AuditStamp => Color::rgb(255, 70, 86),
+        SkyKind::Basketball => Color::rgb(252, 148, 48),
+        SkyKind::FrogCrown => Color::rgb(252, 216, 72),
+        SkyKind::PieSlice => Color::rgb(96, 232, 248),
     }
 }
 
