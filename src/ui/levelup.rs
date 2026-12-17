@@ -156,7 +156,9 @@ pub fn levelup(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) [HitTarget] {
+        ) [
+            HitTarget,
+        ] {
             levelup_content (game.clone())
         }
     }
@@ -177,7 +179,7 @@ fn levelup_content(game: model!(Game)) -> Entity {
             container: true
         ) {
             Column (
-                width: @width { Dimension::px((width.to_int()-16).clamp(1,PANEL_W_WIDE)) },
+                width: @width { Dimension::px((width.to_int() - 16).clamp(1, PANEL_W_WIDE)) },
                 min_width: 0,
                 padding: @width { pad(width, theme::GAP_SM, theme::GAP_LG) },
                 row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_MD) },
@@ -185,8 +187,14 @@ fn levelup_content(game: model!(Game)) -> Entity {
                 align: AlignItems::Stretch,
                 container: true
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-                Glint { game: game.clone(), period_ms: PANEL_GLINT_MS },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Primary,
+                },
+                Glint {
+                    game: game.clone(),
+                    period_ms: PANEL_GLINT_MS,
+                },
             ] {
                 Row (
                     width: Dimension::FULL,
@@ -208,18 +216,22 @@ fn levelup_content(game: model!(Game)) -> Entity {
                     View (
                         width: 110,
                         height: ${ if super::safe_area::current().content_height() < 300 { 32 } else { 40 } },
-                        justify: JustifyContent::Center, align: AlignItems::Center
+                        justify: JustifyContent::Center,
+                        align: AlignItems::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::OnSurfaceVariant },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::OnSurfaceVariant,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.skip_upgrade(); } {
+                    ] {
                         Text (
                             style: CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::OnSurface,
                             text: ${ pass_label(game.input_mode()) }
                         )
-                    }
+                    } on Tap { game.skip_upgrade(); }
                 }
                 Row (
                     width: Dimension::FULL,
@@ -234,7 +246,11 @@ fn levelup_content(game: model!(Game)) -> Entity {
                         choice_card (game.clone(), index)
                     }
                 }
-                View (width: Dimension::FULL, align: AlignItems::Center, visible: @width { !is_compact(width) }) {
+                View (
+                    width: Dimension::FULL,
+                    align: AlignItems::Center,
+                    visible: @width { !is_compact(width) }
+                ) {
                     Row (
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
@@ -269,8 +285,14 @@ fn choice_card(game: model!(Game), index: usize) -> Entity {
             scale_x: ${ deal_scale(&game, index) },
             scale_y: ${ deal_scale(&game, index) }
         ) [
-            CardSlot { slot: index as u8, live: levelup_live },
-            CardEntry { slot: index as u8, resolve: choice_slot },
+            CardSlot {
+                slot: index as u8,
+                live: levelup_live,
+            },
+            CardEntry {
+                slot: index as u8,
+                resolve: choice_slot,
+            },
         ] {
             View (
                 visible: ${ game.choices()[index].tier <= 1 },
@@ -361,7 +383,9 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
             row_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
             column_gap: @width { gap(width, theme::GAP_XS, theme::GAP_SM) },
             align: AlignItems::Stretch
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
                 width: Dimension::FULL,
                 align: AlignItems::Center,
@@ -395,7 +419,13 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
             Text (
                 style: CARD_NAME,
                 font_size: ${ if card_height() < 100 { theme::TEXT_CAPTION } else { theme::TEXT_BODY } },
-                height: ${ Dimension::px(line_box(if card_height() < 100 { theme::TEXT_CAPTION } else { theme::TEXT_BODY })) },
+                height: ${
+                    Dimension::px(
+                        line_box(
+                            if card_height() < 100 { theme::TEXT_CAPTION } else { theme::TEXT_BODY },
+                        ),
+                    )
+                },
                 visible: ${ card_height() >= 80 },
                 text: ${ choice_phrase(game.choices()[index]) }
             )
@@ -403,13 +433,15 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 style: FIGURE,
                 visible: ${ choice_is_stat(game.choices()[index]) },
                 height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                text: ${ format_args!("{}", choice_grant(game.choices()[index])) },
+                text: ${ format_args!("{}", choice_grant(game.choices() [index])) },
                 capacity: 12
             )
             Row (
                 width: Dimension::FULL,
                 height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                align: AlignItems::Center, justify: JustifyContent::Center, gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                gap: theme::GAP_XS,
                 visible: ${ !choice_is_stat(game.choices()[index]) }
             ) {
                 Text (
@@ -420,7 +452,7 @@ fn choice_body(game: model!(Game), index: usize) -> Entity {
                 Text (
                     style: FIGURE,
                     height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                    text: ${ format_args!("{}", weapon_damage_of(&game, index)) },
+                    text: ${ format_args!("{}", weapon_damage_of(& game, index)) },
                     capacity: 8
                 )
             }

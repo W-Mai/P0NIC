@@ -658,7 +658,10 @@ pub fn digit_cap(digit: u8) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (style: KEYCAP_TEXT, text: ${ format_args!("{digit}") }, capacity: 4)
@@ -677,7 +680,10 @@ pub fn key_cap(label: &'static str) -> Entity {
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (style: KEYCAP_TEXT, text: label, shrink: 0)
@@ -803,7 +809,10 @@ pub fn prompt_cap(game: model!(Game), kind: PromptKind) -> Entity {
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (
@@ -829,7 +838,10 @@ pub fn prompt_cap_on_primary(game: model!(Game), kind: PromptKind) -> Entity {
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::KeyOnPrimary, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::KeyOnPrimary,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (
@@ -853,7 +865,10 @@ pub fn key_cap_on_primary(label: &'static str) -> Entity {
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::KeyOnPrimary, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::KeyOnPrimary,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (style: KEYCAP_TEXT_ON_PRIMARY, text: label, shrink: 0)
@@ -865,7 +880,9 @@ pub fn key_cap_on_primary(label: &'static str) -> Entity {
 #[compose]
 pub fn key_hint(key: &'static str, label: prop!(Phrase)) -> Entity {
     ui! {
-        Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (gap: theme::GAP_XS, align: AlignItems::Center) [
+            IgnoreHitTest,
+        ] {
             key_cap (key)
             Text (style: HINT_LABEL, text: ${ label })
         }
@@ -876,7 +893,9 @@ pub fn key_hint(key: &'static str, label: prop!(Phrase)) -> Entity {
 #[compose]
 pub fn digit_hint(label: prop!(Phrase)) -> Entity {
     ui! {
-        Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (gap: theme::GAP_XS, align: AlignItems::Center) [
+            IgnoreHitTest,
+        ] {
             digit_cap (1)
             digit_cap (2)
             digit_cap (3)
@@ -891,13 +910,13 @@ pub fn digit_hint(label: prop!(Phrase)) -> Entity {
 #[compose]
 pub fn tier_pips(tier: prop!(u8)) -> Entity {
     ui! {
-        Row (gap: 2, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (gap: 2, align: AlignItems::Center) [
+            IgnoreHitTest,
+        ] {
             walk ${ 0..4u8 } with pip by pip {
                 View (
                     style: PIP,
-                    bg_color: ${
-                        if pip < tier.get() { theme::tier(tier.get()) } else { theme::EDGE_SOFT }
-                    }
+                    bg_color: ${ if pip < tier.get() { theme::tier(tier.get()) } else { theme::EDGE_SOFT } }
                 )
             }
         }
@@ -909,7 +928,9 @@ pub fn tier_pips(tier: prop!(u8)) -> Entity {
 #[compose]
 pub fn swatch(palette: prop!(Palette)) -> Entity {
     ui! {
-        Row (gap: 2, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (gap: 2, align: AlignItems::Center) [
+            IgnoreHitTest,
+        ] {
             View (style: SWATCH, bg_color: ${ rgb(palette.get().primary) })
             View (style: SWATCH, bg_color: ${ rgb(palette.get().secondary) })
             View (style: SWATCH, bg_color: ${ rgb(palette.get().accent) })

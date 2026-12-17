@@ -310,24 +310,32 @@ fn shallow_map(game: &crate::model::GameHandle) -> bool {
 pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
     ui! {
         View (
-            visible: ${ game.hud().tower_active && game.hud().phase == Phase::Arena
-                && beside_status == (game.input_mode() == crate::input::InputMode::Touch
-                    && crate::ui::safe_area::current().map_beside_timer()) },
-            direction: ${ if shallow_map(&game) {
-                mirui::ui::layout::FlexDirection::Row
-            } else {
-                mirui::ui::layout::FlexDirection::Column
-            } },
+            visible: ${
+                game.hud().tower_active && game.hud().phase == Phase::Arena
+                    && beside_status
+                        == (game.input_mode() == crate::input::InputMode::Touch
+                            && crate::ui::safe_area::current().map_beside_timer())
+            },
+            direction: ${
+                if shallow_map(&game) {
+                    mirui::ui::layout::FlexDirection::Row
+                } else {
+                    mirui::ui::layout::FlexDirection::Column
+                }
+            },
             width: @width { Dimension::px(pick(width, 82, 124)) },
             padding: Padding::px(4),
             row_gap: 2,
             column_gap: 2,
             align: AlignItems::Stretch
         ) [
-            Surface { skin: Skin::Plate, accent: ColorToken::Secondary },
+            Surface {
+                skin: Skin::Plate,
+                accent: ColorToken::Secondary,
+            },
             CombatButton,
             InteractionFeedback,
-        ] on Tap { game.toggle_full_map(); } {
+        ] {
             Row (
                 width: ${ if shallow_map(&game) { Dimension::Auto } else { Dimension::FULL } },
                 justify: JustifyContent::SpaceBetween,
@@ -351,11 +359,7 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
                             game.input_mode(),
                             crate::ui::widgets::PromptKind::Map,
                         );
-                        if key.is_empty() {
-                            String::new()
-                        } else {
-                            format!("[{key}]")
-                        }
+                        if key.is_empty() { String::new() } else { format!("[{key}]") }
                     },
                     capacity: 8
                 )
@@ -363,14 +367,27 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
             View (
                 width: ${ if shallow_map(&game) { Dimension::Auto } else { Dimension::FULL } },
                 grow: 1,
-                height: ${ Dimension::px(if shallow_map(&game) { 36 } else {
-                    pick(Fixed::from_int(crate::ui::safe_area::current().content_width()), 48, 76)
-                }) }
+                height: ${
+                    Dimension::px(
+                        if shallow_map(&game) {
+                            36
+                        } else {
+                            pick(
+                                Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                                48,
+                                76,
+                            )
+                        },
+                    )
+                }
             ) [
-                MinimapCanvas { game: game.clone(), full: false },
+                MinimapCanvas {
+                    game: game.clone(),
+                    full: false,
+                },
                 IgnoreHitTest,
             ]
-        }
+        } on Tap { game.toggle_full_map(); }
     }
 }
 
@@ -379,10 +396,10 @@ pub fn tower_minimap(game: model!(Game), beside_status: bool) -> Entity {
 pub fn full_floor_map(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Arena
-                && game.hud().tower_active
-                && game.full_map_open()
-                && game.hud().phase == Phase::Arena },
+            visible: ${
+                game.screen() == Screen::Arena && game.hud().tower_active && game.full_map_open()
+                    && game.hud().phase == Phase::Arena
+            },
             position: Position::Absolute,
             top: 0,
             left: 0,
@@ -390,9 +407,9 @@ pub fn full_floor_map(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) on Tap { game.toggle_full_map(); } {
+        ) {
             minimap_content (game.clone())
-        }
+        } on Tap { game.toggle_full_map(); }
     }
 }
 
@@ -417,7 +434,10 @@ fn minimap_content(game: model!(Game)) -> Entity {
                 column_gap: theme::GAP_SM,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Secondary },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Secondary,
+                },
             ] {
                 Row (
                     width: Dimension::FULL,
@@ -443,11 +463,22 @@ fn minimap_content(game: model!(Game)) -> Entity {
                     width: Dimension::FULL,
                     // Reserve the complete legend inside the safe area even
                     // on short landscape layouts with a home indicator.
-                    height: ${ Dimension::px((crate::ui::safe_area::current().content_height()-pick(
-                        Fixed::from_int(crate::ui::safe_area::current().content_width()),142,180
-                    )).clamp(64,320)) }
+                    height: ${
+                        Dimension::px(
+                            (crate::ui::safe_area::current().content_height()
+                                - pick(
+                                    Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                                    142,
+                                    180,
+                                ))
+                                .clamp(64, 320),
+                        )
+                    }
                 ) [
-                    MinimapCanvas { game: game.clone(), full: true },
+                    MinimapCanvas {
+                        game: game.clone(),
+                        full: true,
+                    },
                     IgnoreHitTest,
                 ]
                 Text (
@@ -461,7 +492,13 @@ fn minimap_content(game: model!(Game)) -> Entity {
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::Tertiary,
-                    text: ${ if crate::ui::safe_area::current().content_width()<500 {i18n::MAP_TERRAIN_SMALL} else {i18n::MAP_TERRAIN} }
+                    text: ${
+                        if crate::ui::safe_area::current().content_width() < 500 {
+                            i18n::MAP_TERRAIN_SMALL
+                        } else {
+                            i18n::MAP_TERRAIN
+                        }
+                    }
                 )
                 Text (
                     style: CAPTION,

@@ -697,7 +697,10 @@ pub fn title(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true, game: game.clone() },
+                Backdrop {
+                    glow: true,
+                    game: game.clone(),
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -706,7 +709,9 @@ pub fn title(game: model!(Game)) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 menu_stage (game.clone())
             }
             View (
@@ -719,7 +724,6 @@ pub fn title(game: model!(Game)) -> Entity {
                 TitleScrim { game: game.clone() },
                 IgnoreHitTest,
             ]
-
             title_controls (game.clone())
         }
     }
@@ -736,7 +740,9 @@ fn title_controls(game: model!(Game)) -> Entity {
             width: ${ crate::ui::safe_area::current().width() },
             height: ${ crate::ui::safe_area::current().height() },
             container: true
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             // 2. Wide Desktop Left Menu Column (38% safe band).
             Column (
                 visible: @width { !is_compact(width) },
@@ -762,15 +768,15 @@ fn title_controls(game: model!(Game)) -> Entity {
                         height: Dimension::px(LOGO_H_WIDE + LOGO_HEADROOM),
                         align: AlignItems::FlexStart,
                         justify: JustifyContent::Center
-                    ) on Tap {
-                        audio::queue_ui(&game, audio::UI_MOVE);
-                        game.kick_logo();
-                    } {
+                    ) {
                         Row (gap: 8, align: AlignItems::FlexStart) {
                             walk ${ 0..LOGO.len() } with index by index {
                                 logo_letter (game.clone(), index)
                             }
                         }
+                    } on Tap {
+                        audio::queue_ui(&game, audio::UI_MOVE);
+                        game.kick_logo();
                     }
                     Row (gap: 8, align: AlignItems::Center) {
                         Text (
@@ -783,19 +789,17 @@ fn title_controls(game: model!(Game)) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Key,
+                                accent: ColorToken::Primary,
+                            },
                             IgnoreHitTest,
                         ] {
                             Text (
                                 style: CAPTION,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: concat!(
-                                    "v",
-                                    env!("CARGO_PKG_VERSION_MAJOR"),
-                                    ".",
-                                    env!("CARGO_PKG_VERSION_MINOR")
-                                )
+                                text: concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"))
                             )
                         }
                     }
@@ -846,15 +850,15 @@ fn title_controls(game: model!(Game)) -> Entity {
                     height: Dimension::px(LOGO_H_COMPACT + 6),
                     align: AlignItems::FlexStart,
                     justify: JustifyContent::Center
-                ) on Tap {
-                    audio::queue_ui(&game, audio::UI_MOVE);
-                    game.kick_logo();
-                } {
+                ) {
                     Row (gap: 4, align: AlignItems::FlexStart) {
                         walk ${ 0..LOGO.len() } with index by index {
                             logo_letter (game.clone(), index)
                         }
                     }
+                } on Tap {
+                    audio::queue_ui(&game, audio::UI_MOVE);
+                    game.kick_logo();
                 }
                 mode_selector_compact (game.clone())
                 View (
@@ -864,9 +868,12 @@ fn title_controls(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Primary,
+                        accent: ColorToken::Primary,
+                    },
                     InteractionFeedback,
-                ] on Tap { game.quick_deploy(); } {
+                ] {
                     View (
                         position: Position::Absolute,
                         top: 0,
@@ -875,7 +882,11 @@ fn title_controls(game: model!(Game)) -> Entity {
                         height: Dimension::FULL,
                         visible: ${ game.focus_index() == TITLE_FOCUS_QUICK && game.input_mode() != InputMode::Touch }
                     ) [
-                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                        Pulse {
+                            game: game.clone(),
+                            accent: ColorToken::Primary,
+                            period_ms: 1400,
+                        },
                         IgnoreHitTest,
                     ]
                     Text (
@@ -887,22 +898,30 @@ fn title_controls(game: model!(Game)) -> Entity {
                             let _ = (game.screen(), game.can_resume());
                             let lang = game.lang();
                             game.read(|g| match g.checkpoints.preview {
-                                Some(run) => format!("{} · {} · Lv.{}", i18n::CONTINUE_RUN.get(), saved_stage(run, lang), run.level),
+                                Some(run) => {
+                                    format!(
+                                        "{} · {} · Lv.{}", i18n::CONTINUE_RUN.get(), saved_stage(run, lang),
+                                        run.level
+                                    )
+                                }
                                 None => i18n::QUICK_DEPLOY.get().to_string(),
                             })
                         },
                         capacity: 48
                     )
-                }
+                } on Tap { game.quick_deploy(); }
                 View (
                     height: Dimension::px(28),
                     padding: (Dimension::px(10), Dimension::px(0)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Secondary,
+                        accent: ColorToken::Primary,
+                    },
                     InteractionFeedback,
-                ] on Tap { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); } {
+                ] {
                     View (
                         visible: ${ !returning_player(&game) },
                         position: Position::Absolute,
@@ -911,7 +930,10 @@ fn title_controls(game: model!(Game)) -> Entity {
                         width: Dimension::FULL,
                         height: Dimension::FULL
                     ) [
-                        Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Primary,
+                            accent: ColorToken::Primary,
+                        },
                         IgnoreHitTest,
                     ]
                     View (
@@ -922,28 +944,23 @@ fn title_controls(game: model!(Game)) -> Entity {
                         height: Dimension::FULL,
                         visible: ${ game.focus_index() == TITLE_FOCUS_START && game.input_mode() != InputMode::Touch }
                     ) [
-                        Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                        Pulse {
+                            game: game.clone(),
+                            accent: ColorToken::Primary,
+                            period_ms: 1400,
+                        },
                         IgnoreHitTest,
                     ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if returning_player(&game) {
-                                ColorToken::OnSurface
-                            } else {
-                                ColorToken::OnPrimary
-                            }
-                        },
-                        text: ${
-                            if returning_player(&game) {
-                                i18n::NEW_LOADOUT
-                            } else {
-                                i18n::START_GAME
-                            }
-                        }
+                        text_color: ${ if returning_player(&game) { ColorToken::OnSurface } else { ColorToken::OnPrimary } },
+                        text: ${ if returning_player(&game) { i18n::NEW_LOADOUT } else { i18n::START_GAME } }
                     )
+                } on Tap {
+                    audio::queue_ui(&game, audio::UI_CONFIRM);
+                    game.confirm();
                 }
                 Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
                     compact_util_btn (game.clone(), RECORDS_ENTRY, 0)
@@ -959,10 +976,16 @@ fn title_controls(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        TitleMenuItem { slot: TITLE_FOCUS_DAILY, compact: true },
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+                        TitleMenuItem {
+                            slot: TITLE_FOCUS_DAILY,
+                            compact: true,
+                        },
+                        Surface {
+                            skin: Skin::Secondary,
+                            accent: ColorToken::Tertiary,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.request_run_change(crate::model::RunChange::Daily); } {
+                    ] {
                         row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, daily_color)
                         Text (
                             style: LABEL,
@@ -971,7 +994,7 @@ fn title_controls(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ i18n::DAILY_TOWER }
                         )
-                    }
+                    } on Tap { game.request_run_change(crate::model::RunChange::Daily); }
                 }
             }
 
@@ -994,20 +1017,26 @@ fn title_controls(game: model!(Game)) -> Entity {
                 },
                 row_gap: 6,
                 column_gap: 6
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 // Top Header: utility bar (career badge + language toggle) & centered P⊗NIC logo.
                 Column (
                     width: Dimension::FULL,
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     Row (
                         width: Dimension::FULL,
                         align: AlignItems::Center,
                         justify: JustifyContent::SpaceBetween,
                         gap: 8
-                    ) [IgnoreHitTest] {
+                    ) [
+                        IgnoreHitTest,
+                    ] {
                         View (
                             visible: ${ game.revision() > 0 && returning_player(&game) },
                             height: Dimension::px(30),
@@ -1015,12 +1044,12 @@ fn title_controls(game: model!(Game)) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Stat, accent: ColorToken::Secondary },
+                            Surface {
+                                skin: Skin::Stat,
+                                accent: ColorToken::Secondary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            audio::queue_ui(&game, audio::UI_MOVE);
-                            meta_ui().update(|s| s.show_records());
-                        } {
+                        ] {
                             Text (
                                 style: CAPTION,
                                 font_size: theme::TEXT_CAPTION,
@@ -1040,25 +1069,32 @@ fn title_controls(game: model!(Game)) -> Entity {
                                 },
                                 capacity: 32
                             )
+                        } on Tap {
+                            audio::queue_ui(&game, audio::UI_MOVE);
+                            meta_ui().update(|s| s.show_records());
                         }
-                        View (grow: 1, height: Dimension::px(1)) [IgnoreHitTest]
+                        View (grow: 1, height: Dimension::px(1)) [
+                            IgnoreHitTest,
+                        ]
                         language_switch (game.clone())
                     }
                     View (
                         height: Dimension::px(LOGO_H_PORTRAIT + LOGO_HEADROOM),
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
-                    ) on Tap {
-                        audio::queue_ui(&game, audio::UI_MOVE);
-                        game.kick_logo();
-                    } {
+                    ) {
                         Row (gap: 6, align: AlignItems::FlexStart) {
                             walk ${ 0..LOGO.len() } with index by index {
                                 logo_letter_portrait (game.clone(), index)
                             }
                         }
+                    } on Tap {
+                        audio::queue_ui(&game, audio::UI_MOVE);
+                        game.kick_logo();
                     }
-                    Row (gap: 8, align: AlignItems::Center, justify: JustifyContent::Center) [IgnoreHitTest] {
+                    Row (gap: 8, align: AlignItems::Center, justify: JustifyContent::Center) [
+                        IgnoreHitTest,
+                    ] {
                         Text (
                             style: CAPTION,
                             font_size: theme::TEXT_CAPTION,
@@ -1070,26 +1106,26 @@ fn title_controls(game: model!(Game)) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Key,
+                                accent: ColorToken::Primary,
+                            },
                             IgnoreHitTest,
                         ] {
                             Text (
                                 style: CAPTION,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                                text: concat!(
-                                    "v",
-                                    env!("CARGO_PKG_VERSION_MAJOR"),
-                                    ".",
-                                    env!("CARGO_PKG_VERSION_MINOR")
-                                )
+                                text: concat!("v", env!("CARGO_PKG_VERSION_MAJOR"), ".", env!("CARGO_PKG_VERSION_MINOR"))
                             )
                         }
                     }
                 }
 
                 // Unobstructed center 3D hero showcase window.
-                View (grow: 1, width: Dimension::FULL) [IgnoreHitTest]
+                View (grow: 1, width: Dimension::FULL) [
+                    IgnoreHitTest,
+                ]
 
                 // Bottom Centered Thumb-Friendly Action Deck.
                 Column (
@@ -1311,7 +1347,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                 gap: 10,
                 justify: JustifyContent::FlexEnd,
                 align: AlignItems::Center
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 View (
                     visible: ${ game.revision() > 0 && returning_player(&game) },
                     height: Dimension::px(34),
@@ -1319,12 +1357,12 @@ fn title_controls(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Stat, accent: ColorToken::Secondary },
+                    Surface {
+                        skin: Skin::Stat,
+                        accent: ColorToken::Secondary,
+                    },
                     InteractionFeedback,
-                ] on Tap {
-                    audio::queue_ui(&game, audio::UI_MOVE);
-                    meta_ui().update(|s| s.show_records());
-                } {
+                ] {
                     Text (
                         style: CAPTION,
                         font_size: theme::TEXT_CAPTION,
@@ -1344,6 +1382,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                         },
                         capacity: 32
                     )
+                } on Tap {
+                    audio::queue_ui(&game, audio::UI_MOVE);
+                    meta_ui().update(|s| s.show_records());
                 }
                 language_switch (game.clone())
             }
@@ -1356,7 +1397,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 View (
                     visible: ${ stage_bubble().get().visible },
                     position: Position::Absolute,
@@ -1368,7 +1411,10 @@ fn title_controls(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -1399,7 +1445,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                 },
                 align: AlignItems::FlexEnd,
                 justify: JustifyContent::FlexEnd
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: FOOTER_RIGHT,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1429,7 +1477,9 @@ fn title_controls(game: model!(Game)) -> Entity {
                 },
                 align: AlignItems::Stretch,
                 justify: JustifyContent::FlexEnd
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (
                     width: Dimension::FULL,
                     align: AlignItems::Center,
@@ -1512,12 +1562,12 @@ fn mode_card(
             column_gap: 3
         ) [
             TitleModeCard { mode, portrait },
-            Surface { skin: Skin::Quiet, accent },
+            Surface {
+                skin: Skin::Quiet,
+                accent,
+            },
             InteractionFeedback,
-        ] on Tap {
-            game.set_mode(mode);
-            game.reset_title_focus_to_default();
-        } {
+        ] {
             View (
                 visible: ${ game.selected_mode() != mode && title_mode_hover() == Some(mode) },
                 position: Position::Absolute,
@@ -1526,7 +1576,10 @@ fn mode_card(
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Card, accent },
+                Surface {
+                    skin: Skin::Card,
+                    accent,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -1537,18 +1590,28 @@ fn mode_card(
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Secondary, accent },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent,
+                },
                 IgnoreHitTest,
             ]
             View (
-                visible: ${ game.focus_index() == TITLE_FOCUS_MODE && game.selected_mode() == mode && title_mode_hover().is_none() && game.input_mode() != InputMode::Touch },
+                visible: ${
+                    game.focus_index() == TITLE_FOCUS_MODE && game.selected_mode() == mode
+                        && title_mode_hover().is_none() && game.input_mode() != InputMode::Touch
+                },
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Pulse { game: game.clone(), accent, period_ms: 1700 },
+                Pulse {
+                    game: game.clone(),
+                    accent,
+                    period_ms: 1700,
+                },
                 IgnoreHitTest,
             ]
             Row (
@@ -1556,7 +1619,9 @@ fn mode_card(
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 4
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     grow: 1,
                     style: MODE_TITLE,
@@ -1578,20 +1643,17 @@ fn mode_card(
                     justify: JustifyContent::Center,
                     shrink: 0
                 ) [
-                    Surface { skin: Skin::Badge, accent },
+                    Surface {
+                        skin: Skin::Badge,
+                        accent,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
                         style: CAPTION,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.selected_mode() == mode {
-                                accent
-                            } else {
-                                ColorToken::OnSurfaceVariant
-                            }
-                        },
+                        text_color: ${ if game.selected_mode() == mode { accent } else { ColorToken::OnSurfaceVariant } },
                         text: ${ i18n::MODE_BADGE_MAIN },
                         shrink: 0
                     )
@@ -1602,6 +1664,9 @@ fn mode_card(
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ subtitle }
             )
+        } on Tap {
+            game.set_mode(mode);
+            game.reset_title_focus_to_default();
         }
     }
 }
@@ -1624,7 +1689,10 @@ fn mode_selector_compact(game: model!(Game)) -> Entity {
             padding: Padding::px(2),
             align: AlignItems::Center
         ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Secondary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Secondary,
+            },
         ] {
             compact_mode_tab (game.clone(), tower, t_title, secondary)
             compact_mode_tab (game.clone(), classic, c_title, primary)
@@ -1647,12 +1715,12 @@ fn compact_mode_tab(
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent },
+            Surface {
+                skin: Skin::Quiet,
+                accent,
+            },
             InteractionFeedback,
-        ] on Tap {
-            game.set_mode(mode);
-            game.reset_title_focus_to_default();
-        } {
+        ] {
             View (
                 visible: ${ game.selected_mode() == mode },
                 position: Position::Absolute,
@@ -1661,7 +1729,10 @@ fn compact_mode_tab(
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Secondary, accent },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent,
+                },
                 IgnoreHitTest,
             ]
             Text (
@@ -1670,6 +1741,9 @@ fn compact_mode_tab(
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ label }
             )
+        } on Tap {
+            game.set_mode(mode);
+            game.reset_title_focus_to_default();
         }
     }
 }
@@ -1692,19 +1766,34 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
             justify: JustifyContent::SpaceBetween,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 1, TITLE_FOCUS_QUICK) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_QUICK, compact: false },
-            Surface { skin: Skin::Primary, accent: ColorToken::Primary },
-            Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 2200 },
-            Glint { game: game.clone(), period_ms: 3400 },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_QUICK,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Primary,
+                accent: ColorToken::Primary,
+            },
+            Pulse {
+                game: game.clone(),
+                accent: ColorToken::Primary,
+                period_ms: 2200,
+            },
+            Glint {
+                game: game.clone(),
+                period_ms: 3400,
+            },
             InteractionFeedback,
-        ] on Tap { game.quick_deploy(); } {
+        ] {
             Row (
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (grow: 1, row_gap: 2, column_gap: 2, align: AlignItems::FlexStart) {
                     Row (gap: 6, align: AlignItems::Center) {
                         focus_chevron_primary (game.clone(), TITLE_FOCUS_QUICK)
@@ -1749,7 +1838,7 @@ fn quick_deploy_row(game: model!(Game)) -> Entity {
                     prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                 }
             }
-        }
+        } on Tap { game.quick_deploy(); }
     }
 }
 
@@ -1880,13 +1969,16 @@ fn nav_row_records(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 3, TITLE_FOCUS_RECORDS) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_RECORDS, compact: false },
-            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_RECORDS,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Secondary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.show_records());
-        } {
+        ] {
             row_focus_chrome (game.clone(), TITLE_FOCUS_RECORDS, accent)
             Row (
                 width: Dimension::FULL,
@@ -1894,7 +1986,9 @@ fn nav_row_records(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
                     focus_chevron (game.clone(), TITLE_FOCUS_RECORDS)
                     Text (
@@ -1925,6 +2019,9 @@ fn nav_row_records(game: model!(Game)) -> Entity {
                     key_hint_pill (game.clone(), "R")
                 }
             }
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|s| s.show_records());
         }
     }
 }
@@ -1941,13 +2038,16 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 4, TITLE_FOCUS_CODEX) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_CODEX, compact: false },
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_CODEX,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.show(false));
-        } {
+        ] {
             row_focus_chrome (game.clone(), TITLE_FOCUS_CODEX, accent)
             Row (
                 width: Dimension::FULL,
@@ -1955,7 +2055,9 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
                     focus_chevron (game.clone(), TITLE_FOCUS_CODEX)
                     Text (
@@ -1970,13 +2072,16 @@ fn nav_row_codex(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${
                             let _ = game.revision();
-                            format!("{}%", game.read(|g| g.sim.meta.codex_pct()))
+                            format!("{}%", game.read(| g | g.sim.meta.codex_pct()))
                         },
                         capacity: 8
                     )
                     key_hint_pill (game.clone(), "C")
                 }
             }
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|s| s.show(false));
         }
     }
 }
@@ -1993,13 +2098,16 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 5, TITLE_FOCUS_ACH) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_ACH, compact: false },
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_ACH,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.show(true));
-        } {
+        ] {
             row_focus_chrome (game.clone(), TITLE_FOCUS_ACH, accent)
             Row (
                 width: Dimension::FULL,
@@ -2007,7 +2115,9 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
                     focus_chevron (game.clone(), TITLE_FOCUS_ACH)
                     Text (
@@ -2022,13 +2132,16 @@ fn nav_row_achievements(game: model!(Game)) -> Entity {
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text: ${
                             let _ = game.revision();
-                            format!("{}/{ACH_COUNT}", game.read(|g| g.sim.meta.ach_done_count()))
+                            format!("{}/{ACH_COUNT}", game.read(| g | g.sim.meta.ach_done_count()))
                         },
                         capacity: 12
                     )
                     key_hint_pill (game.clone(), "A")
                 }
             }
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|s| s.show(true));
         }
     }
 }
@@ -2045,14 +2158,16 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 6, TITLE_FOCUS_SETTINGS) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_SETTINGS, compact: false },
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_SETTINGS,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            game.set_focus_index(0);
-            settings_ui().update(|s| s.open = true);
-        } {
+        ] {
             row_focus_chrome (game.clone(), TITLE_FOCUS_SETTINGS, accent)
             Row (
                 width: Dimension::FULL,
@@ -2060,7 +2175,9 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
                     focus_chevron (game.clone(), TITLE_FOCUS_SETTINGS)
                     Text (
@@ -2071,6 +2188,10 @@ fn nav_row_settings(game: model!(Game)) -> Entity {
                 }
                 key_hint_pill (game.clone(), "S")
             }
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            game.set_focus_index(0);
+            settings_ui().update(|s| s.open = true);
         }
     }
 }
@@ -2087,12 +2208,16 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 7, TITLE_FOCUS_DAILY) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_DAILY, compact: false },
-            Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_DAILY,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Secondary,
+                accent: ColorToken::Tertiary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            game.request_run_change(crate::model::RunChange::Daily);
-        } {
+        ] {
             row_focus_chrome (game.clone(), TITLE_FOCUS_DAILY, accent)
             Row (
                 width: Dimension::FULL,
@@ -2100,7 +2225,9 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
                     focus_chevron (game.clone(), TITLE_FOCUS_DAILY)
                     Text (
@@ -2128,12 +2255,8 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
                             let day = crate::sim::daily_day_code();
                             let spec = crate::sim::daily_challenge_spec(day);
                             let hero = i18n::phrase(spec.character.def().name).get();
-                            let (cleared, best) = game.read(|g| {
-                                (
-                                    g.sim.meta.daily_cleared_on(day),
-                                    g.sim.meta.daily_best_on(day),
-                                )
-                            });
+                            let (cleared, best) = game
+                                .read(|g| { (g.sim.meta.daily_cleared_on(day), g.sim.meta.daily_best_on(day)) });
                             if cleared {
                                 format!("{} · {}", i18n::DAILY_CLEARED.get(), best)
                             } else if best > 0 {
@@ -2147,7 +2270,7 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
                     key_hint_pill (game.clone(), "D")
                 }
             }
-        }
+        } on Tap { game.request_run_change(crate::model::RunChange::Daily); }
     }
 }
 
@@ -2164,13 +2287,16 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             translate_x: ${ row_shift_x(game.clock_ms(), game.screen_ms(), 8, TITLE_FOCUS_QUIT) }
         ) [
-            TitleMenuItem { slot: TITLE_FOCUS_QUIT, compact: false },
-            Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+            TitleMenuItem {
+                slot: TITLE_FOCUS_QUIT,
+                compact: false,
+            },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Error,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            game.request_quit();
-        } {
+        ] {
             row_focus_chrome (game.clone(), TITLE_FOCUS_QUIT, accent)
             Row (
                 width: Dimension::FULL,
@@ -2178,7 +2304,9 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::SpaceBetween,
                 gap: 8
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (grow: 1, gap: 6, align: AlignItems::Center) {
                     focus_chevron (game.clone(), TITLE_FOCUS_QUIT)
                     Text (
@@ -2195,6 +2323,9 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
                     )
                 }
             }
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            game.request_quit();
         }
     }
 }
@@ -2202,7 +2333,9 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
 #[cfg(target_arch = "wasm32")]
 #[compose]
 fn nav_row_quit(_game: model!(Game)) -> Entity {
-    ui! { View (visible: ${ false }, width: Dimension::px(0), height: Dimension::px(0)) {} }
+    ui! {
+        View (visible: ${ false }, width: Dimension::px(0), height: Dimension::px(0))
+    }
 }
 
 /// Active highlight backing + pulse border shared by secondary vertical rows.
@@ -2217,8 +2350,15 @@ fn row_focus_chrome(game: model!(Game), slot: u8, accent: ColorToken) -> Entity 
             width: Dimension::FULL,
             height: Dimension::FULL
         ) [
-            Surface { skin: Skin::Secondary, accent },
-            Pulse { game: game.clone(), accent, period_ms: 1700 },
+            Surface {
+                skin: Skin::Secondary,
+                accent,
+            },
+            Pulse {
+                game: game.clone(),
+                accent,
+                period_ms: 1700,
+            },
             IgnoreHitTest,
         ]
     }
@@ -2233,7 +2373,9 @@ fn focus_chevron(game: model!(Game), slot: u8) -> Entity {
             height: Dimension::px(12),
             align: AlignItems::Center,
             justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Text (
                 visible: ${ game.focus_index() == slot && game.input_mode() != InputMode::Touch },
                 style: LABEL,
@@ -2254,7 +2396,9 @@ fn focus_chevron_primary(game: model!(Game), slot: u8) -> Entity {
             height: Dimension::px(12),
             align: AlignItems::Center,
             justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Text (
                 visible: ${ game.focus_index() == slot && game.input_mode() != InputMode::Touch },
                 style: LABEL,
@@ -2278,7 +2422,10 @@ fn key_hint_pill(game: model!(Game), key: &'static str) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (
@@ -2306,9 +2453,34 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
+        ] {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                visible: ${ game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch }
+            ) [
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1400,
+                },
+                IgnoreHitTest,
+            ]
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text: ${ label }
+            )
+        } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
             match kind {
                 0 => meta_ui().update(|s| s.show_records()),
@@ -2319,24 +2491,6 @@ fn compact_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
                     settings_ui().update(|s| s.open = true);
                 }
             }
-        } {
-            View (
-                position: Position::Absolute,
-                top: 0,
-                left: 0,
-                width: Dimension::FULL,
-                height: Dimension::FULL,
-                visible: ${ game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch }
-            ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
-                IgnoreHitTest,
-            ]
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ label }
-            )
         }
     }
 }
@@ -2394,9 +2548,21 @@ fn portrait_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_BODY,
+                height: Dimension::px(line_box(theme::TEXT_BODY)),
+                text: ${ label }
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
             match kind {
                 0 => meta_ui().update(|s| s.show_records()),
@@ -2407,13 +2573,6 @@ fn portrait_util_btn(game: model!(Game), label: Phrase, kind: u8) -> Entity {
                     settings_ui().update(|s| s.open = true);
                 }
             }
-        } {
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_BODY,
-                height: Dimension::px(line_box(theme::TEXT_BODY)),
-                text: ${ label }
-            ) [IgnoreHitTest]
         }
     }
 }
@@ -2436,7 +2595,10 @@ fn logo_letter_portrait(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::px(w_portrait),
                 height: Dimension::px(LOGO_H_PORTRAIT)
             ) [
-                LogoGlyph { game: game.clone(), index },
+                LogoGlyph {
+                    game: game.clone(),
+                    index,
+                },
                 IgnoreHitTest,
             ]
         }
@@ -2463,7 +2625,10 @@ fn logo_letter(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::px(w_wide),
                 height: Dimension::px(LOGO_H_WIDE)
             ) [
-                LogoGlyph { game: game.clone(), index },
+                LogoGlyph {
+                    game: game.clone(),
+                    index,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -2471,7 +2636,10 @@ fn logo_letter(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::px(w_compact),
                 height: Dimension::px(LOGO_H_COMPACT)
             ) [
-                LogoGlyph { game: game.clone(), index },
+                LogoGlyph {
+                    game: game.clone(),
+                    index,
+                },
                 IgnoreHitTest,
             ]
         }
@@ -2483,7 +2651,10 @@ fn logo_letter(game: model!(Game), index: usize) -> Entity {
 fn language_switch(game: model!(Game)) -> Entity {
     ui! {
         View (padding: Padding::px(3)) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             View (
                 width: Dimension::px(SEGMENT_W * 2 + SEGMENT_GAP),
@@ -2500,7 +2671,10 @@ fn language_switch(game: model!(Game)) -> Entity {
                     width: Dimension::px(SEGMENT_W),
                     height: Dimension::px(26)
                 ) [
-                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Primary,
+                        accent: ColorToken::Primary,
+                    },
                     IgnoreHitTest,
                 ]
                 Row (
@@ -2510,7 +2684,9 @@ fn language_switch(game: model!(Game)) -> Entity {
                     width: Dimension::FULL,
                     height: Dimension::FULL,
                     gap: SEGMENT_GAP
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     segment_label (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
                     segment_label (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
                 }
@@ -2523,9 +2699,15 @@ fn language_switch(game: model!(Game)) -> Entity {
 fn segment(game: model!(Game), lang: prop!(Lang)) -> Entity {
     ui! {
         View (width: Dimension::px(SEGMENT_W), height: Dimension::px(26)) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap { audio::queue_ui(&game, audio::UI_MOVE); game.set_lang(lang.get()); } {}
+        ] on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            game.set_lang(lang.get());
+        }
     }
 }
 

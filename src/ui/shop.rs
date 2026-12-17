@@ -1053,9 +1053,12 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.buy_clearance_box(); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -1070,7 +1073,7 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                     text: ${ format_args!("{} ({})", i18n::CLEARANCE_BOX.get(), game.hud().clearance_cost) },
                     capacity: 24
                 )
-            }
+            } on Tap { game.buy_clearance_box(); }
             View (
                 visible: ${ game.hud().debt_pct > 0 },
                 height: ${ Dimension::px(mobile::metrics().workbench) },
@@ -1078,9 +1081,12 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Secondary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.refactor_debt(); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -1095,7 +1101,7 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                     text: ${ format_args!("{} ({})", i18n::REFACTOR_DEBT.get(), game.hud().refactor_cost) },
                     capacity: 28
                 )
-            }
+            } on Tap { game.refactor_debt(); }
             View (
                 visible: ${ game.hud().refactor_merge_ready },
                 height: ${ Dimension::px(mobile::metrics().workbench) },
@@ -1103,9 +1109,12 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.refactor_merge_three(); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -1114,7 +1123,7 @@ fn compact_refactor_bar(game: model!(Game)) -> Entity {
                     text: ${ merge_bench_label(&game) },
                     capacity: 28
                 )
-            }
+            } on Tap { game.refactor_merge_three(); }
         }
     }
 }
@@ -1136,9 +1145,12 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: ColorToken::Primary,
+                    },
                     InteractionFeedback,
-                ] on Tap { game.switch_shop_tab(0); } {
+                ] {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1146,16 +1158,19 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                         text_color: ${ if shop_tab_signal().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                         text: ${ i18n::SHOP_TAB_MARKET }
                     )
-                }
+                } on Tap { game.switch_shop_tab(0); }
                 View (
                     height: ${ Dimension::px(mobile::metrics().header) },
                     padding: Padding::hv_px(8, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: ColorToken::Primary,
+                    },
                     InteractionFeedback,
-                ] on Tap { game.switch_shop_tab(1); } {
+                ] {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1163,7 +1178,7 @@ fn compact_shop_tabs(game: model!(Game)) -> Entity {
                         text_color: ${ if shop_tab_signal().get() == 1 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                         text: ${ i18n::SHOP_TAB_LOADOUT }
                     )
-                }
+                } on Tap { game.switch_shop_tab(1); }
             }
             Text (
                 style: LABEL,
@@ -1189,7 +1204,9 @@ pub fn shop(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) [HitTarget] {
+        ) [
+            HitTarget,
+        ] {
             shop_content (game.clone())
             route_picker (game.clone())
             planner (game.clone())
@@ -1221,8 +1238,14 @@ fn shop_content(game: model!(Game)) -> Entity {
                 align: AlignItems::Stretch,
                 container: true
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-                Glint { game: game.clone(), period_ms: GLINT_MS },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Primary,
+                },
+                Glint {
+                    game: game.clone(),
+                    period_ms: GLINT_MS,
+                },
             ] {
                 // Band 1: Shared Desktop Top Bar — Segmented Tab Switcher | Hoverable Debt Pill + Purse.
                 desktop_shop_header (game.clone())
@@ -1352,7 +1375,9 @@ fn shop_content(game: model!(Game)) -> Entity {
                             back_to_market_button (game.clone())
                         }
                     }
-                    View (visible: ${ !compact() }) [IgnoreHitTest] {
+                    View (visible: ${ !compact() }) [
+                        IgnoreHitTest,
+                    ] {
                         Text (
                             visible: ${ game.input_mode() != InputMode::Touch },
                             style: CAPTION,
@@ -1555,12 +1580,18 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                     text: ${ i18n::SHOP_DISCOUNT }
                 )
             }
-
             Text (
                 visible: ${ game.hud().route.is_some() },
-                style: CAPTION, grow: 1, min_width: 0, height: 20,
+                style: CAPTION,
+                grow: 1,
+                min_width: 0,
+                height: 20,
                 text_color: ${ route::color(game.hud()) },
-                text: ${ format_args!("W{}   {}", game.hud().wave, route::Label(game.hud().route, game.lang(), true)) },
+                text: ${
+                    format_args!(
+                        "W{}   {}", game.hud().wave, route::Label(game.hud().route, game.lang(), true)
+                    )
+                },
                 capacity: 80
             )
             Row (gap: theme::GAP_MD, align: AlignItems::Center) {
@@ -1573,8 +1604,13 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                     border_color: ${ debt_tier_caption(game.hud().debt_pct).1 },
                     align: AlignItems::Center
                 ) [
-                    ShopHoverTarget { focus: SHOP_FOCUS_DEBT_INFO },
-                    Surface { skin: Skin::Well, accent: theme::METER_DEBT },
+                    ShopHoverTarget {
+                        focus: SHOP_FOCUS_DEBT_INFO,
+                    },
+                    Surface {
+                        skin: Skin::Well,
+                        accent: theme::METER_DEBT,
+                    },
                 ] {
                     View (
                         position: Position::Absolute,
@@ -1583,7 +1619,9 @@ fn desktop_shop_header(game: model!(Game)) -> Entity {
                         width: Dimension::px(3),
                         height: Dimension::px(20),
                         bg_color: ${ debt_tier_caption(game.hud().debt_pct).1 }
-                    ) [IgnoreHitTest]
+                    ) [
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1620,7 +1658,10 @@ fn market_build_ribbon(game: model!(Game)) -> Entity {
             border_width: 1,
             border_color: theme::EDGE_SOFT
         ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             Row (gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
                 Text (
@@ -1730,7 +1771,10 @@ fn market_route_band(game: model!(Game)) -> Entity {
                 border_width: 1,
                 border_color: theme::EDGE_SOFT
             ) [
-                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
                 IgnoreHitTest,
             ] {
                 Text (
@@ -1765,7 +1809,10 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
             border_width: 1,
             border_color: theme::EDGE
         ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             // Header: Owned count + spacious `< 1 / N >` pagination controls.
             Row (
@@ -1779,7 +1826,7 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
                         style: SECTION_LABEL,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurface,
-                        text: ${ format_args!("{} ({})", i18n::OWNED_ITEMS_LABEL.get(), item_count(&game)) },
+                        text: ${ format_args!("{} ({})", i18n::OWNED_ITEMS_LABEL.get(), item_count(& game)) },
                         capacity: 32
                     )
                 }
@@ -1794,16 +1841,19 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.step_item_page(-1, ITEMS_PER_PAGE_WIDE); } {
+                    ] {
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: "<"
                         )
-                    }
+                    } on Tap { game.step_item_page(-1, ITEMS_PER_PAGE_WIDE); }
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -1821,16 +1871,19 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.step_item_page(1, ITEMS_PER_PAGE_WIDE); } {
+                    ] {
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ">"
                         )
-                    }
+                    } on Tap { game.step_item_page(1, ITEMS_PER_PAGE_WIDE); }
                 }
             }
 
@@ -1844,7 +1897,10 @@ fn owned_items_grid_studio(game: model!(Game)) -> Entity {
                 border_width: 1,
                 border_color: theme::EDGE_SOFT
             ) [
-                Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::CardMuted,
+                    accent: ColorToken::Primary,
+                },
                 IgnoreHitTest,
             ] {
                 Text (
@@ -1908,7 +1964,10 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                 border_width: 1,
                 border_color: theme::EDGE_SOFT
             ) [
-                Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::CardMuted,
+                    accent: ColorToken::Primary,
+                },
                 IgnoreHitTest,
             ]
 
@@ -1929,7 +1988,8 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                 border_width: ${
                     if shop_hover().get() == Some(focus_slot)
                         || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                        || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some_and(|i| game.selected_item_index() == Some(i))
+                        || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                            .is_some_and(|i| game.selected_item_index() == Some(i))
                     {
                         2
                     } else {
@@ -1941,7 +2001,8 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                         if game.selected_item_index() == Some(i) {
                             theme::COIN
                         } else if shop_hover().get() == Some(focus_slot)
-                            || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
+                            || (game.focus_index() == focus_slot
+                                && game.input_mode() != InputMode::Touch)
                         {
                             ColorToken::Primary
                         } else {
@@ -1952,8 +2013,13 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     }
                 }
             ) [
-                ShopHoverTarget { focus: focus_slot },
-                Surface { skin: Skin::Slot, accent: ColorToken::Primary },
+                ShopHoverTarget {
+                    focus: focus_slot,
+                },
+                Surface {
+                    skin: Skin::Slot,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 // Top 3px tier rarity LED rail.
                 View (
@@ -1973,7 +2039,9 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                             theme::EDGE_SOFT
                         }
                     }
-                ) [IgnoreHitTest]
+                ) [
+                    IgnoreHitTest,
+                ]
 
                 // Focus / hover / selected pulse halo.
                 View (
@@ -1985,13 +2053,17 @@ fn owned_item_tile_studio(game: model!(Game), slot: usize) -> Entity {
                     visible: ${
                         shop_hover().get() == Some(focus_slot)
                             || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
-                            || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE).is_some_and(|i| game.selected_item_index() == Some(i))
+                            || visible_item_index(&game, slot, ITEMS_PER_PAGE_WIDE)
+                                .is_some_and(|i| game.selected_item_index() == Some(i))
                     }
                 ) [
-                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                    Pulse {
+                        game: game.clone(),
+                        accent: ColorToken::Primary,
+                        period_ms: 1400,
+                    },
                     IgnoreHitTest,
                 ]
-
                 Column (
                     width: Dimension::FULL,
                     height: Dimension::FULL,
@@ -2171,7 +2243,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
             border_color: ${ inspector_accent(&game) }
         ) [
             ShopInspectorZone { tab },
-            Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::CardMuted,
+                accent: ColorToken::Primary,
+            },
         ] {
             // Left vertical LED accent bar tracking current inspected category.
             View (
@@ -2181,7 +2256,9 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                 width: Dimension::px(3),
                 height: Dimension::px(INSPECTOR_H_WIDE - 8),
                 bg_color: ${ inspector_accent(&game) }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
 
             // Mode 1: Idle calm prompt (left-aligned to match every active mode).
             Column (
@@ -2196,7 +2273,9 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                 row_gap: 4,
                 column_gap: 4,
                 align: AlignItems::FlexStart
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -2263,7 +2342,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             justify: JustifyContent::Center,
                             shrink: 0
                         ) [
-                            Surface { skin: Skin::Badge, accent: theme::COIN },
+                            Surface {
+                                skin: Skin::Badge,
+                                accent: theme::COIN,
+                            },
                             IgnoreHitTest,
                         ] {
                             Text (
@@ -2292,7 +2374,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             style: CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::OnSurfaceVariant,
-                            text: ${ inspected_ring_index(&game).map_or_else(String::new, |s| ring_slot_core_stats(&game, s)) },
+                            text: ${
+                                inspected_ring_index(&game)
+                                    .map_or_else(String::new, |s| ring_slot_core_stats(&game, s))
+                            },
                             capacity: 48
                         )
                     }
@@ -2307,19 +2392,22 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Primary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(s) = inspected_ring_index(&game) {
-                                game.move_ring_slot_at(s, -1);
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ i18n::RING_MOVE_LEFT }
                             )
+                        } on Tap {
+                            if let Some(s) = inspected_ring_index(&game) {
+                                game.move_ring_slot_at(s, -1);
+                            }
                         }
                         View (
                             height: Dimension::px(26),
@@ -2327,26 +2415,30 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Primary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(s) = inspected_ring_index(&game) {
-                                game.move_ring_slot_at(s, 1);
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ i18n::RING_MOVE_RIGHT }
                             )
+                        } on Tap {
+                            if let Some(s) = inspected_ring_index(&game) {
+                                game.move_ring_slot_at(s, 1);
+                            }
                         }
                         View (
                             height: Dimension::px(26),
                             padding: Padding::hv_px(10, 0),
                             border_width: ${
                                 if game.ring_swap_armed()
-                                    && inspected_ring_index(&game).is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
+                                    && inspected_ring_index(&game)
+                                        .is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
                                 {
                                     1
                                 } else {
@@ -2357,20 +2449,20 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Secondary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(s) = inspected_ring_index(&game) {
-                                game.arm_ring_swap_at(s);
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ${
                                     if game.ring_swap_armed()
-                                        && inspected_ring_index(&game).is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
+                                        && inspected_ring_index(&game)
+                                            .is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
                                     {
                                         theme::COIN
                                     } else {
@@ -2379,7 +2471,8 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                                 },
                                 text: ${
                                     if game.ring_swap_armed()
-                                        && inspected_ring_index(&game).is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
+                                        && inspected_ring_index(&game)
+                                            .is_some_and(|s| game.selected_ring_slot() == Some(s as u8))
                                     {
                                         i18n::RING_SWAP_ARMED
                                     } else {
@@ -2387,6 +2480,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                                     }
                                 }
                             )
+                        } on Tap {
+                            if let Some(s) = inspected_ring_index(&game) {
+                                game.arm_ring_swap_at(s);
+                            }
                         }
                         View (
                             visible: ${ inspected_ring_index(&game).is_some_and(|s| ring_slot_can_unsafe_cast(&game, s)) },
@@ -2395,21 +2492,27 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Primary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(s) = inspected_ring_index(&game) {
-                                game.unsafe_cast_ring_slot(s);
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: theme::COIN,
-                                text: ${ inspected_ring_index(&game).map_or_else(String::new, |s| ring_slot_unsafe_cast_label(&game, s)) },
+                                text: ${
+                                    inspected_ring_index(&game)
+                                        .map_or_else(String::new, |s| ring_slot_unsafe_cast_label(&game, s))
+                                },
                                 capacity: 48
                             )
+                        } on Tap {
+                            if let Some(s) = inspected_ring_index(&game) {
+                                game.unsafe_cast_ring_slot(s);
+                            }
                         }
                         View (
                             visible: ${ inspected_ring_index(&game).is_some_and(|s| ring_slot_can_sell(&game, s)) },
@@ -2418,22 +2521,28 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Error,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(s) = inspected_ring_index(&game) {
-                                game.sell_ring_slot(s);
-                                clear_shop_hover();
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ColorToken::Error,
-                                text: ${ inspected_ring_index(&game).map_or_else(String::new, |s| ring_slot_sell_label(&game, s)) },
+                                text: ${
+                                    inspected_ring_index(&game)
+                                        .map_or_else(String::new, |s| ring_slot_sell_label(&game, s))
+                                },
                                 capacity: 32
                             )
+                        } on Tap {
+                            if let Some(s) = inspected_ring_index(&game) {
+                                game.sell_ring_slot(s);
+                                clear_shop_hover();
+                            }
                         }
                     }
                 }
@@ -2474,7 +2583,9 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                     justify: JustifyContent::SpaceBetween
                 ) {
                     Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-                        tier_pips (${ inspected_item_index(&game).map_or(1, |i| item_tier_at(&game, i)) })
+                        tier_pips (
+                            ${ inspected_item_index(&game).map_or(1, |i| item_tier_at(&game, i)) }
+                        )
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_BODY,
@@ -2492,21 +2603,27 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Secondary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Secondary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(i) = inspected_item_index(&game) {
-                                game.melt_item_at(i);
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ColorToken::Secondary,
-                                text: ${ inspected_item_index(&game).map_or_else(String::new, |i| item_melt_label_at(&game, i)) },
+                                text: ${
+                                    inspected_item_index(&game)
+                                        .map_or_else(String::new, |i| item_melt_label_at(&game, i))
+                                },
                                 capacity: 40
                             )
+                        } on Tap {
+                            if let Some(i) = inspected_item_index(&game) {
+                                game.melt_item_at(i);
+                            }
                         }
                         View (
                             height: Dimension::px(26),
@@ -2514,21 +2631,27 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Error,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            if let Some(i) = inspected_item_index(&game) {
-                                game.sell_item_at(i);
-                            }
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ColorToken::Error,
-                                text: ${ inspected_item_index(&game).map_or_else(String::new, |i| item_sell_label_at(&game, i)) },
+                                text: ${
+                                    inspected_item_index(&game)
+                                        .map_or_else(String::new, |i| item_sell_label_at(&game, i))
+                                },
                                 capacity: 32
                             )
+                        } on Tap {
+                            if let Some(i) = inspected_item_index(&game) {
+                                game.sell_item_at(i);
+                            }
                         }
                     }
                 }
@@ -2537,7 +2660,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                     style: CAPTION_START,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface,
-                    text: ${ inspected_item_index(&game).map_or_else(String::new, |i| item_stats_line_at(&game, i)) },
+                    text: ${
+                        inspected_item_index(&game)
+                            .map_or_else(String::new, |i| item_stats_line_at(&game, i))
+                    },
                     capacity: 320
                 )
             }
@@ -2586,13 +2712,12 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Secondary,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap {
-                        if let Some(wb) = inspected_workbench(&game) {
-                            execute_workbench(&game, wb);
-                        }
-                    } {
+                    ] {
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
@@ -2600,6 +2725,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             text_color: theme::COIN,
                             text: ${ i18n::WB_EXEC_BTN }
                         )
+                    } on Tap {
+                        if let Some(wb) = inspected_workbench(&game) {
+                            execute_workbench(&game, wb);
+                        }
                     }
                 }
                 Text (
@@ -2625,7 +2754,9 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                 row_gap: 5,
                 column_gap: 5,
                 align: AlignItems::Stretch
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (
                     width: Dimension::FULL,
                     gap: theme::GAP_SM,
@@ -2633,16 +2764,18 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                     justify: JustifyContent::SpaceBetween
                 ) {
                     Row (gap: theme::GAP_XS, align: AlignItems::Center) {
-                        tier_pips (${
-                            inspected_offer_index(&game)
-                                .map_or(1, |i| offer_tier(game.offers()[i]))
-                        })
+                        tier_pips (
+                            ${ inspected_offer_index(&game).map_or(1, |i| offer_tier(game.offers()[i])) }
+                        )
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_BODY,
                             height: Dimension::px(line_box(theme::TEXT_BODY)),
                             text_color: ColorToken::OnSurface,
-                            text: ${ inspected_offer_index(&game).map_or_else(String::new, |i| offer_inspect_title(&game, i)) },
+                            text: ${
+                                inspected_offer_index(&game)
+                                    .map_or_else(String::new, |i| offer_inspect_title(&game, i))
+                            },
                             capacity: 48
                         )
                         Text (
@@ -2653,11 +2786,17 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                                 inspected_offer_index(&game)
                                     .map_or(ColorToken::OnSurfaceVariant, |i| offer_set_badge(&game, i).1)
                             },
-                            text: ${ inspected_offer_index(&game).map_or_else(String::new, |i| offer_set_badge(&game, i).0) },
+                            text: ${
+                                inspected_offer_index(&game)
+                                    .map_or_else(String::new, |i| offer_set_badge(&game, i).0)
+                            },
                             capacity: 40
                         )
                         Text (
-                            visible: ${ inspected_offer_index(&game).is_some_and(|i| !offer_meta_badge(&game, i).0.is_empty()) },
+                            visible: ${
+                                inspected_offer_index(&game)
+                                    .is_some_and(|i| !offer_meta_badge(&game, i).0.is_empty())
+                            },
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -2665,7 +2804,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                                 inspected_offer_index(&game)
                                     .map_or(ColorToken::OnSurfaceVariant, |i| offer_meta_badge(&game, i).1)
                             },
-                            text: ${ inspected_offer_index(&game).map_or_else(String::new, |i| offer_meta_badge(&game, i).0) },
+                            text: ${
+                                inspected_offer_index(&game)
+                                    .map_or_else(String::new, |i| offer_meta_badge(&game, i).0)
+                            },
                             capacity: 40
                         )
                     }
@@ -2677,7 +2819,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                             inspected_offer_index(&game)
                                 .map_or(ColorToken::OnSurfaceVariant, |i| offer_inspect_status(&game, i).1)
                         },
-                        text: ${ inspected_offer_index(&game).map_or_else(String::new, |i| offer_inspect_status(&game, i).0) },
+                        text: ${
+                            inspected_offer_index(&game)
+                                .map_or_else(String::new, |i| offer_inspect_status(&game, i).0)
+                        },
                         capacity: 32
                     )
                 }
@@ -2686,7 +2831,10 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                     style: CAPTION_START,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ColorToken::OnSurface,
-                    text: ${ inspected_offer_index(&game).map_or_else(String::new, |i| offer_inspect_detail(&game, i)) },
+                    text: ${
+                        inspected_offer_index(&game)
+                            .map_or_else(String::new, |i| offer_inspect_detail(&game, i))
+                    },
                     capacity: 320
                 )
             }
@@ -2704,7 +2852,9 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                 row_gap: 5,
                 column_gap: 5,
                 align: AlignItems::Stretch
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                     Text (
                         style: SECTION_LABEL,
@@ -2750,7 +2900,9 @@ fn unified_inspector_dock(game: model!(Game), tab: u8) -> Entity {
                 row_gap: 5,
                 column_gap: 5,
                 align: AlignItems::Stretch
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (gap: theme::GAP_SM, align: AlignItems::Center) {
                     Text (
                         style: LABEL,
@@ -2846,9 +2998,12 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
             }
         ) [
             ShopHoverTarget { focus: wb },
-            Surface { skin: Skin::Quiet, accent },
+            Surface {
+                skin: Skin::Quiet,
+                accent,
+            },
             InteractionFeedback,
-        ] on Tap { execute_workbench(&game, wb); } {
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -2862,7 +3017,9 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                         theme::EDGE_SOFT
                     }
                 }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -2874,7 +3031,11 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                         || shop_hover().get() == Some(wb)
                 }
             ) [
-                Pulse { game: game.clone(), accent, period_ms: 1400 },
+                Pulse {
+                    game: game.clone(),
+                    accent,
+                    period_ms: 1400,
+                },
                 IgnoreHitTest,
             ]
             Column (
@@ -2882,7 +3043,9 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                 height: Dimension::FULL,
                 justify: JustifyContent::SpaceBetween,
                 align: AlignItems::Stretch
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (
                     width: Dimension::FULL,
                     gap: theme::GAP_XS,
@@ -2920,7 +3083,7 @@ fn workbench_card_wide(game: model!(Game), wb: u8) -> Entity {
                     capacity: 64
                 )
             }
-        }
+        } on Tap { execute_workbench(&game, wb); }
     }
 }
 
@@ -2934,8 +3097,11 @@ fn purse(game: model!(Game)) -> Entity {
             font_size: ${ choose(theme::TEXT_CAPTION, theme::TEXT_HEADLINE) },
             height: ${ Dimension::px(line_box(choose(theme::TEXT_CAPTION, theme::TEXT_HEADLINE))) },
             text: ${
-                if mobile::narrow() { format!("$ {}",game.hud().materials) }
-                else { format!("{} {}", i18n::MATERIALS.get(), game.hud().materials) }
+                if mobile::narrow() {
+                    format!("$ {}", game.hud().materials)
+                } else {
+                    format!("{} {}", i18n::MATERIALS.get(), game.hud().materials)
+                }
             },
             capacity: 48
         )
@@ -2954,9 +3120,17 @@ fn offer_card(game: model!(Game), index: usize, small: bool) -> Entity {
             scale_x: ${ deal_scale(&game, index) },
             scale_y: ${ deal_scale(&game, index) }
         ) [
-            ShopHoverTarget { focus: focus_slot },
-            CardSlot { slot: index as u8, live: shop_live },
-            CardEntry { slot: index as u8, resolve: offer_slot },
+            ShopHoverTarget {
+                focus: focus_slot,
+            },
+            CardSlot {
+                slot: index as u8,
+                live: shop_live,
+            },
+            CardEntry {
+                slot: index as u8,
+                resolve: offer_slot,
+            },
         ] {
             // Keep buy and lock in the same positions for every offer.
             View (
@@ -3115,7 +3289,11 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                 align: AlignItems::Center,
                 visible: ${ compact() }
             ) {
-                View (width: Dimension::px(SLOT_COMPACT), visible: ${ !mobile::large_art() }, shrink: 0)
+                View (
+                    width: Dimension::px(SLOT_COMPACT),
+                    visible: ${ !mobile::large_art() },
+                    shrink: 0
+                )
                 Text (
                     grow: 1,
                     min_width: 0,
@@ -3128,23 +3306,35 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
             }
             View (
                 visible: ${ compact() && mobile::large_art() },
-                height: ${ Dimension::px(mobile::offer_frame()[0]) }, shrink: 0
-            ) [IgnoreHitTest]
+                height: ${ Dimension::px(mobile::offer_frame()[0]) },
+                shrink: 0
+            ) [
+                IgnoreHitTest,
+            ]
             Column (
                 visible: ${ compact() && mobile::metrics().card >= 74 && !game.offers()[index].sold },
-                width: Dimension::FULL, grow: 1, min_height: 0,
-                gap: 2, align: AlignItems::Stretch, justify: JustifyContent::Center
+                width: Dimension::FULL,
+                grow: 1,
+                min_height: 0,
+                gap: 2,
+                align: AlignItems::Stretch,
+                justify: JustifyContent::Center
             ) {
                 Text (
                     visible: ${ mobile::metrics().card >= 114 },
-                    style: OFFER_ACTION, text_color: ${ offer_set_badge(&game, index).1 },
-                    height: 16, shrink: 0,
-                    text: ${ mobile::offer_tags(&game, index) }, capacity: 128
+                    style: OFFER_ACTION,
+                    text_color: ${ offer_set_badge(&game, index).1 },
+                    height: 16,
+                    shrink: 0,
+                    text: ${ mobile::offer_tags(&game, index) },
+                    capacity: 128
                 )
                 Text (
-                    style: OFFER_NOTE_3LINE, width: Dimension::FULL,
+                    style: OFFER_NOTE_3LINE,
+                    width: Dimension::FULL,
                     min_height: 0,
-                    text: ${ offer_inspect_detail(&game, index) }, capacity: 512
+                    text: ${ offer_inspect_detail(&game, index) },
+                    capacity: 512
                 )
             }
             Text (
@@ -3184,7 +3374,10 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
             ) {
                 price (game.clone(), index)
             }
-            View (grow: 1, visible: ${ !compact() || mobile::metrics().card < 74 || game.offers()[index].sold })
+            View (
+                grow: 1,
+                visible: ${ !compact() || mobile::metrics().card < 74 || game.offers()[index].sold }
+            )
             Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) {
                 View (
                     grow: 1,
@@ -3193,9 +3386,12 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: ColorToken::Primary,
+                    },
                     InteractionFeedback,
-                ] on Tap { game.smart_buy(index); } {
+                ] {
                     Text (
                         style: OFFER_ACTION,
                         font_size: theme::TEXT_CAPTION,
@@ -3220,23 +3416,34 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                                 let dc = offer_mitigated_debt_cost(&game, o);
                                 format!("{}+{}%", i18n::FORCE_SHIP.get(), dc)
                             } else if let Some(receipt) = recycled_offer(&game, o) {
-                                format!("{}+{}",i18n::RECYCLED.get(),receipt.materials)
+                                format!("{}+{}", i18n::RECYCLED.get(), receipt.materials)
                             } else {
                                 i18n::BUY.get().to_string()
                             }
                         },
                         capacity: 32
                     )
-                }
+                } on Tap { game.smart_buy(index); }
                 View (
                     visible: ${ compact() && can_preview(&game, index) },
-                    width: ${ Dimension::px(if mobile::narrow(){36} else {48}) },
-                    height: ${ Dimension::px(mobile::metrics().action) }, shrink: 0,
-                    align: AlignItems::Center, justify: JustifyContent::Center
-                ) [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback]
-                on Tap {game.update(|g|g.plan_open(Some(index)));} {
-                    Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,text:${ Phrase::new("Try", "试装") })
-                }
+                    width: ${ Dimension::px(if mobile::narrow() { 36 } else { 48 }) },
+                    height: ${ Dimension::px(mobile::metrics().action) },
+                    shrink: 0,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::METER_SHIELD,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: OFFER_ACTION,
+                        text_color: theme::METER_SHIELD,
+                        text: ${ Phrase::new("Try", "试装") }
+                    )
+                } on Tap { game.update(|g| g.plan_open(Some(index))); }
                 View (
                     grow: 1,
                     min_width: 0,
@@ -3254,10 +3461,16 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                            Glint { game: game.clone(), period_ms: GLINT_MS },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Primary,
+                            },
+                            Glint {
+                                game: game.clone(),
+                                period_ms: GLINT_MS,
+                            },
                             InteractionFeedback,
-                        ] on Tap { game.toggle_lock(index); } {
+                        ] {
                             Row (gap: 4, align: AlignItems::Center) {
                                 Text (
                                     style: OFFER_ACTION,
@@ -3265,11 +3478,13 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                     text: ${ i18n::LOCKED }
                                 )
-                                View (visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }) {
+                                View (
+                                    visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
+                                ) {
                                     prompt_cap (game.clone(), lock_prompt)
                                 }
                             }
-                        }
+                        } on Tap { game.toggle_lock(index); }
                         View (
                             visible: ${ compact() },
                             width: Dimension::FULL,
@@ -3277,16 +3492,19 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                             align: AlignItems::Center,
                             justify: JustifyContent::Center
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Primary,
+                            },
                             InteractionFeedback,
-                        ] on Tap { game.toggle_lock(index); } {
+                        ] {
                             Text (
                                 style: OFFER_ACTION,
                                 font_size: theme::TEXT_CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text: ${ i18n::LOCKED }
                             )
-                        }
+                        } on Tap { game.toggle_lock(index); }
                     }
                     View (
                         visible: ${ !game.offers()[index].locked },
@@ -3295,9 +3513,12 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.toggle_lock(index); } {
+                    ] {
                         Row (gap: 4, align: AlignItems::Center) {
                             Text (
                                 style: OFFER_ACTION,
@@ -3306,12 +3527,14 @@ fn offer_body(game: model!(Game), index: usize) -> Entity {
                                 text: ${ i18n::LOCK }
                             )
                             View (visible: ${ !compact() }) {
-                                View (visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }) {
+                                View (
+                                    visible: ${ game.focus_index() == index as u8 && game.input_mode() != InputMode::Touch }
+                                ) {
                                     prompt_cap (game.clone(), lock_prompt)
                                 }
                             }
                         }
-                    }
+                    } on Tap { game.toggle_lock(index); }
                 }
             }
         }
@@ -3339,7 +3562,13 @@ fn grant_row(game: model!(Game), index: usize, row: usize) -> Entity {
                     let offer = game.offers()[index];
                     if matches!(offer.kind, OfferKind::Item(_, _)) {
                         let v = offer_grant_value(offer, row);
-                        if v > 0 { ColorToken::Success } else if v < 0 { ColorToken::Error } else { ColorToken::OnSurface }
+                        if v > 0 {
+                            ColorToken::Success
+                        } else if v < 0 {
+                            ColorToken::Error
+                        } else {
+                            ColorToken::OnSurface
+                        }
                     } else {
                         ColorToken::OnSurface
                     }
@@ -3370,10 +3599,15 @@ fn price(game: model!(Game), index: usize) -> Entity {
             font_size: ${ choose(theme::TEXT_CAPTION, theme::TEXT_BODY) },
             height: ${ Dimension::px(line_box(choose(theme::TEXT_CAPTION, theme::TEXT_BODY))) },
             text_color: ${
-                if game.offers()[index].sold { theme::EDGE }
-                else if game.offers()[index].price == 0 { ColorToken::Success }
-                else if game.hud().materials < game.offers()[index].price { ColorToken::Error }
-                else { theme::COIN }
+                if game.offers()[index].sold {
+                    theme::EDGE
+                } else if game.offers()[index].price == 0 {
+                    ColorToken::Success
+                } else if game.hud().materials < game.offers()[index].price {
+                    ColorToken::Error
+                } else {
+                    theme::COIN
+                }
             },
             text: ${
                 let o = game.offers()[index];
@@ -3403,7 +3637,11 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 visible: ${ game.focus_index() == 4 && game.input_mode() != InputMode::Touch }
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1800,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -3413,11 +3651,14 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.smart_reroll(); } {
+            ] {
                 reroll_label (game.clone())
-            }
+            } on Tap { game.smart_reroll(); }
             View (
                 visible: ${ game.hud().materials < game.reroll_cost() },
                 width: Dimension::FULL,
@@ -3425,11 +3666,14 @@ fn reroll_button(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Error },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Error,
+                },
                 InteractionFeedback,
-            ] on Tap { game.smart_reroll(); } {
+            ] {
                 reroll_label (game.clone())
-            }
+            } on Tap { game.smart_reroll(); }
         }
     }
 }
@@ -3444,9 +3688,12 @@ fn back_to_market_button(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Secondary,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap { game.switch_shop_tab(0); } {
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -3455,7 +3702,11 @@ fn back_to_market_button(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 visible: ${ game.focus_index() == 4 && game.input_mode() != InputMode::Touch }
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1800,
+                },
                 IgnoreHitTest,
             ]
             Row (gap: theme::GAP_SM, align: AlignItems::Center) {
@@ -3465,9 +3716,9 @@ fn back_to_market_button(game: model!(Game)) -> Entity {
                     height: ${ Dimension::px(line_box(choose(theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                     text: ${ i18n::SHOP_BACK_MARKET }
                 )
-                View (
-                    visible: ${ !compact() }
-                ) [IgnoreHitTest] {
+                View (visible: ${ !compact() }) [
+                    IgnoreHitTest,
+                ] {
                     View (
                         visible: ${ game.input_mode() != InputMode::Touch },
                         height: Dimension::px(18),
@@ -3475,7 +3726,10 @@ fn back_to_market_button(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                     ] {
                         Text (
                             style: LABEL,
@@ -3487,7 +3741,7 @@ fn back_to_market_button(game: model!(Game)) -> Entity {
                     }
                 }
             }
-        }
+        } on Tap { game.switch_shop_tab(0); }
     }
 }
 
@@ -3699,22 +3953,43 @@ fn route_fork_strip_compact(game: model!(Game)) -> Entity {
     ui! {
         Row (
             visible: ${ !game.hud().tower_active || compact_toast(&game) },
-            width: Dimension::FULL, height: ${ Dimension::px(mobile::metrics().route) }, align: AlignItems::Stretch
+            width: Dimension::FULL,
+            height: ${ Dimension::px(mobile::metrics().route) },
+            align: AlignItems::Stretch
         ) {
             Row (
                 visible: ${ show_compact_message(&game) },
-                width: Dimension::FULL, height: Dimension::FULL,
-                align: AlignItems::Center, justify: JustifyContent::Center
-            ) [Surface {skin: Skin::Well, accent: ColorToken::Primary}, IgnoreHitTest] {
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
+                IgnoreHitTest,
+            ] {
                 Text (
-                    style: OFFER_ACTION, height: 18, width: Dimension::FULL,
+                    style: OFFER_ACTION,
+                    height: 18,
+                    width: Dimension::FULL,
                     text_color: ${ if compact_toast(&game) { theme::COIN } else { route::color(game.hud()) } },
-                    text: ${ compact_label(&game) }, capacity: 512
+                    text: ${ compact_label(&game) },
+                    capacity: 512
                 )
             }
             Row (
-                visible: ${ !show_compact_message(&game) && crate::sim::route_fork::offers_routes(game.hud().tower_active,game.hud().wave) },
-                width: Dimension::FULL, height: Dimension::FULL, gap: theme::GAP_XS,
+                visible: ${
+                    !show_compact_message(&game)
+                        && crate::sim::route_fork::offers_routes(
+                            game.hud().tower_active,
+                            game.hud().wave,
+                        )
+                },
+                width: Dimension::FULL,
+                height: Dimension::FULL,
+                gap: theme::GAP_XS,
                 align: AlignItems::Stretch
             ) {
                 walk ${ 0..3usize } with idx by idx {
@@ -3737,10 +4012,15 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            ShopHoverTarget { focus: focus_slot },
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            ShopHoverTarget {
+                focus: focus_slot,
+            },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap { game.select_route_fork(idx); } {
+        ] {
             View (
                 visible: ${ usize::from(game.selected_fork()) == idx },
                 position: Position::Absolute,
@@ -3749,7 +4029,10 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Secondary },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Secondary,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -3763,7 +4046,11 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1400,
+                },
                 IgnoreHitTest,
             ]
             Column (
@@ -3772,7 +4059,9 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
                 justify: JustifyContent::Center,
                 row_gap: 2,
                 column_gap: 2
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: CARD_NAME,
                     font_size: ${ choose(theme::TEXT_CAPTION, theme::TEXT_BODY) },
@@ -3794,6 +4083,6 @@ fn route_fork_card(game: model!(Game), idx: usize) -> Entity {
                     text: ${ fork_meta(game.route_forks()[idx]).1 }
                 )
             }
-        }
+        } on Tap { game.select_route_fork(idx); }
     }
 }

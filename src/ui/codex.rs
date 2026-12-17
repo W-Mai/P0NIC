@@ -1118,7 +1118,10 @@ fn detail_body_text(game: &GameHandle) -> String {
 pub fn codex(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && !meta_ui().get().achievements && !meta_ui().get().records },
+            visible: ${
+                game.screen() == Screen::Title && meta_ui().get().open
+                    && !meta_ui().get().achievements && !meta_ui().get().records
+            },
             width: Dimension::FULL,
             height: Dimension::FULL
         ) {
@@ -1129,7 +1132,10 @@ pub fn codex(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true, game: game.clone() },
+                Backdrop {
+                    glow: true,
+                    game: game.clone(),
+                },
             ]
             Column (
                 position: Position::Absolute,
@@ -1151,7 +1157,10 @@ pub fn codex(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     container: true
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
                 ] {
                     codex_head (game.clone())
                     codex_filters (game.clone())
@@ -1211,7 +1220,9 @@ fn codex_head(game: model!(Game)) -> Entity {
                     width: Dimension::px(200),
                     height: Dimension::px(8),
                     align: AlignItems::Stretch
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     ProgressBar (
                         style: METER_BAR,
                         height: Dimension::px(8),
@@ -1256,25 +1267,14 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             border_width: ${ if meta_ui().get().tab == index as u8 { 2 } else { 1 } },
-            border_color: ${
-                if meta_ui().get().tab == index as u8 {
-                    theme::COIN
-                } else {
-                    theme::EDGE_SOFT
-                }
-            }
+            border_color: ${ if meta_ui().get().tab == index as u8 { theme::COIN } else { theme::EDGE_SOFT } }
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|state| {
-                state.tab = index as u8;
-                state.page = 0;
-                state.page_compact = 0;
-                state.cursor = 0;
-            });
-        } {
+        ] {
             View (
                 visible: ${ meta_ui().get().tab == index as u8 },
                 position: Position::Absolute,
@@ -1283,7 +1283,9 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::px(2),
                 bg_color: theme::COIN
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -1297,6 +1299,15 @@ fn codex_tab(game: model!(Game), index: usize) -> Entity {
                 },
                 text: ${ label }
             )
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui()
+                .update(|state| {
+                    state.tab = index as u8;
+                    state.page = 0;
+                    state.page_compact = 0;
+                    state.cursor = 0;
+                });
         }
     }
 }
@@ -1384,17 +1395,12 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
                 }
             }
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|state| {
-                state.rarity = tier as u8;
-                state.page = 0;
-                state.page_compact = 0;
-                state.cursor = 0;
-            });
-        } {
+        ] {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -1408,6 +1414,15 @@ fn rarity_chip(game: model!(Game), tier: usize) -> Entity {
                 },
                 text: ${ TIER_CHIP[tier] }
             )
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui()
+                .update(|state| {
+                    state.rarity = tier as u8;
+                    state.page = 0;
+                    state.page_compact = 0;
+                    state.cursor = 0;
+                });
         }
     }
 }
@@ -1422,38 +1437,30 @@ fn exclusive_chip(game: model!(Game)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             border_width: 1,
-            border_color: ${
-                if meta_ui().get().exclusive {
-                    theme::COIN
-                } else {
-                    theme::EDGE_SOFT
-                }
-            }
+            border_color: ${ if meta_ui().get().exclusive { theme::COIN } else { theme::EDGE_SOFT } }
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|state| {
-                state.exclusive = !state.exclusive;
-                state.page = 0;
-                state.page_compact = 0;
-                state.cursor = 0;
-            });
-        } {
+        ] {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if meta_ui().get().exclusive {
-                        theme::COIN
-                    } else {
-                        ColorToken::OnSurfaceVariant
-                    }
-                },
+                text_color: ${ if meta_ui().get().exclusive { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                 text: ${ EXCLUSIVE }
             )
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui()
+                .update(|state| {
+                    state.exclusive = !state.exclusive;
+                    state.page = 0;
+                    state.page_compact = 0;
+                    state.cursor = 0;
+                });
         }
     }
 }
@@ -1466,19 +1473,16 @@ fn codex_detail(game: model!(Game)) -> Entity {
         Column (
             width: Dimension::FULL,
             height: @width { Dimension::px(if is_compact(width) { 20 } else { 48 }) },
-            padding: @width {
-                if is_compact(width) {
-                    Padding::hv_px(6, 2)
-                } else {
-                    Padding::hv_px(10, 5)
-                }
-            },
+            padding: @width { if is_compact(width) { Padding::hv_px(6, 2) } else { Padding::hv_px(10, 5) } },
             row_gap: 4,
             column_gap: 4,
             align: AlignItems::Stretch,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             Row (
                 width: Dimension::FULL,
@@ -1595,7 +1599,7 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 left: Dimension::px(8 + WIDE_SLOT + 6),
                 right: Dimension::px(8),
                 top: Dimension::px(6),
-                bottom: Dimension::px(4)
+                bottom: Dimension::px(4),
             },
             align: AlignItems::Stretch,
             justify: JustifyContent::SpaceBetween,
@@ -1604,11 +1608,12 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
             border_width: ${ if card_emphasized(&game, index, slot) { 2 } else { 1 } },
             border_color: ${ card_border(&game, index, slot) }
         ) [
-            Surface { skin: Skin::Card, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Card,
+                accent: ColorToken::Primary,
+            },
             CardSlot { slot, live: codex_live },
-        ] on Tap {
-            pin_card(slot);
-        } {
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -1616,7 +1621,9 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::px(2),
                 bg_color: ${ card_border(&game, index, slot) }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             card_model (game.clone(), slot, WIDE_SLOT, 8, (WIDE_CARD_H - WIDE_SLOT) / 2)
             Row (
                 width: Dimension::FULL,
@@ -1660,9 +1667,8 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                     visible: ${ figure_c(&game, index).is_some() },
                     text: ${
                         format_args!(
-                            "{} {}",
-                            figure_c(&game, index).map_or(BEST, |figure| figure.0).get(),
-                            figure_c(&game, index).map_or(0, |figure| figure.1)
+                            "{} {}", figure_c(& game, index).map_or(BEST, | figure | figure.0).get(),
+                            figure_c(& game, index).map_or(0, | figure | figure.1)
                         )
                     },
                     capacity: 24
@@ -1675,12 +1681,11 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 visible: ${ entry_met(&game, index) && !is_tech_tab() },
                 text: ${
                     format_args!(
-                        "{} {} · {} {}{}",
-                        figure_a(&game, index).map_or(ACQUIRED, |figure| figure.0).get(),
-                        figure_a(&game, index).map_or(0, |figure| figure.1),
-                        figure_b(&game, index).map_or(LEVEL, |figure| figure.0).get(),
-                        figure_b(&game, index).map_or(0, |figure| figure.1),
-                        if entry_exclusive(&game, index) { " ★" } else { "" }
+                        "{} {} · {} {}{}", figure_a(& game, index).map_or(ACQUIRED, | figure | figure.0)
+                        .get(), figure_a(& game, index).map_or(0, | figure | figure.1), figure_b(& game,
+                        index).map_or(LEVEL, | figure | figure.0).get(), figure_b(& game, index)
+                        .map_or(0, | figure | figure.1), if entry_exclusive(& game, index) { " ★" }
+                        else { "" }
                     )
                 },
                 capacity: 48
@@ -1690,16 +1695,10 @@ fn codex_card_wide(game: model!(Game), index: usize) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ${ entry_accent(&game, index) },
                 visible: ${ entry_met(&game, index) && is_tech_tab() },
-                text: ${
-                    format_args!(
-                        "{} · {}",
-                        tech_badges(index).0.get(),
-                        tech_badges(index).1.get()
-                    )
-                },
+                text: ${ format_args!("{} · {}", tech_badges(index).0.get(), tech_badges(index).1.get()) },
                 capacity: 48
             )
-        }
+        } on Tap { pin_card(slot); }
     }
 }
 
@@ -1715,7 +1714,7 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                 left: Dimension::px(6 + COMPACT_SLOT + 4),
                 right: Dimension::px(6),
                 top: Dimension::px(2),
-                bottom: Dimension::px(2)
+                bottom: Dimension::px(2),
             },
             align: AlignItems::Stretch,
             justify: JustifyContent::Center,
@@ -1724,11 +1723,12 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
             border_width: 1,
             border_color: ${ card_border(&game, index, slot) }
         ) [
-            Surface { skin: Skin::Card, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Card,
+                accent: ColorToken::Primary,
+            },
             CardSlot { slot, live: codex_live },
-        ] on Tap {
-            pin_card(slot);
-        } {
+        ] {
             card_model (game.clone(), slot, COMPACT_SLOT, 6, (COMPACT_CARD_H - COMPACT_SLOT) / 2)
             Row (
                 width: Dimension::FULL,
@@ -1772,15 +1772,14 @@ fn codex_card_compact(game: model!(Game), index: usize) -> Entity {
                     visible: ${ figure_c(&game, index).is_some() },
                     text: ${
                         format_args!(
-                            "{} {}",
-                            figure_c(&game, index).map_or(BEST, |figure| figure.0).get(),
-                            figure_c(&game, index).map_or(0, |figure| figure.1)
+                            "{} {}", figure_c(& game, index).map_or(BEST, | figure | figure.0).get(),
+                            figure_c(& game, index).map_or(0, | figure | figure.1)
                         )
                     },
                     capacity: 24
                 )
             }
-        }
+        } on Tap { pin_card(slot); }
     }
 }
 
@@ -1801,20 +1800,28 @@ fn codex_foot(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center,
                 gap: theme::GAP_XS
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| { state.open = false; });
-            } {
+            ] {
                 prompt_cap (game.clone(), PROMPT_BACK)
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ BACK }
                 )
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                meta_ui()
+                    .update(|state| {
+                        state.open = false;
+                    });
             }
-            View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+            View (visible: @width { !is_compact(width) }) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     visible: ${ game.input_mode() != InputMode::Touch },
                     style: CAPTION,
@@ -1838,10 +1845,8 @@ fn codex_foot(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
                         format_args!(
-                            "{} {}/{}",
-                            PAGE.get(),
-                            page_label(&game, WIDE_PER_PAGE).0,
-                            page_label(&game, WIDE_PER_PAGE).1
+                            "{} {}/{}", PAGE.get(), page_label(& game, WIDE_PER_PAGE).0, page_label(& game,
+                            WIDE_PER_PAGE).1
                         )
                     },
                     capacity: 32
@@ -1852,10 +1857,8 @@ fn codex_foot(game: model!(Game)) -> Entity {
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
                         format_args!(
-                            "{} {}/{}",
-                            PAGE.get(),
-                            page_label(&game, COMPACT_PER_PAGE).0,
-                            page_label(&game, COMPACT_PER_PAGE).1
+                            "{} {}/{}", PAGE.get(), page_label(& game, COMPACT_PER_PAGE).0, page_label(&
+                            game, COMPACT_PER_PAGE).1
                         )
                     },
                     capacity: 32
@@ -1877,9 +1880,20 @@ fn codex_jump_btn(game: model!(Game), delta: i32) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
+        ] {
+            Text (
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
+                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                text_color: ColorToken::OnSurfaceVariant,
+                text: ${ if delta > 0 { ">>" } else { "<<" } }
+            )
+        } on Tap {
             audio::queue_ui(&game, audio::UI_MOVE);
             let total = visible_len(&game, usize::from(meta_ui().get().tab));
             jump_page(
@@ -1888,14 +1902,6 @@ fn codex_jump_btn(game: model!(Game), delta: i32) -> Entity {
                 last_page_of(total, COMPACT_PER_PAGE) as u8,
             );
             meta_ui().update(|s| s.cursor = 0);
-        } {
-            Text (
-                style: LABEL,
-                font_size: theme::TEXT_CAPTION,
-                height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ColorToken::OnSurfaceVariant,
-                text: ${ if delta > 0 { ">>" } else { "<<" } }
-            )
         }
     }
 }
@@ -1910,18 +1916,12 @@ fn page_arrow(game: model!(Game), forward: bool) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            let total = visible_len(&game, usize::from(meta_ui().get().tab));
-            turn_page(
-                forward,
-                last_page_of(total, WIDE_PER_PAGE) as u8,
-                last_page_of(total, COMPACT_PER_PAGE) as u8,
-            );
-            meta_ui().update(|s| s.cursor = 0);
-        } {
+        ] {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -1933,6 +1933,15 @@ fn page_arrow(game: model!(Game), forward: bool) -> Entity {
                 },
                 text: ${ if forward { ">" } else { "<" } }
             )
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            let total = visible_len(&game, usize::from(meta_ui().get().tab));
+            turn_page(
+                forward,
+                last_page_of(total, WIDE_PER_PAGE) as u8,
+                last_page_of(total, COMPACT_PER_PAGE) as u8,
+            );
+            meta_ui().update(|s| s.cursor = 0);
         }
     }
 }

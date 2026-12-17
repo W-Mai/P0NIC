@@ -395,7 +395,9 @@ pub fn menu_stage(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             visible: ${ game.screen() == Screen::Title && !meta_ui().get().open }
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -1374,7 +1376,11 @@ pub(crate) fn card_model_fitted(
             width: ${ Dimension::px(frame.get()[0]) },
             height: ${ Dimension::px(frame.get()[0]) }
         ) [
-            CardGlow { slot, game: game.clone(), resolve },
+            CardGlow {
+                slot,
+                game: game.clone(),
+                resolve,
+            },
             IgnoreHitTest,
         ] {
             StackViewport (
@@ -1386,7 +1392,9 @@ pub(crate) fn card_model_fitted(
                 stage: ${ card_stage(slot) },
                 camera: ${ card_camera_entry(&game, slot, resolve, frame.get()[0]) },
                 resolution: mirui_sprite_stack::Resolution::Native
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
         }
     }
 }
@@ -1411,7 +1419,11 @@ pub fn card_model_wide(
             width: Dimension::px(size),
             height: Dimension::px(size)
         ) [
-            CardGlow { slot, game: game.clone(), resolve },
+            CardGlow {
+                slot,
+                game: game.clone(),
+                resolve,
+            },
             IgnoreHitTest,
         ] {
             StackViewport (
@@ -1423,7 +1435,9 @@ pub fn card_model_wide(
                 stage: ${ card_stage(slot) },
                 camera: ${ card_camera_entry(&game, slot, resolve, size) },
                 resolution: mirui_sprite_stack::Resolution::Native
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
         }
     }
 }
@@ -1447,7 +1461,11 @@ pub fn card_model_compact(
             width: Dimension::px(size),
             height: Dimension::px(size)
         ) [
-            CardGlow { slot, game: game.clone(), resolve },
+            CardGlow {
+                slot,
+                game: game.clone(),
+                resolve,
+            },
             IgnoreHitTest,
         ] {
             StackViewport (
@@ -1459,7 +1477,9 @@ pub fn card_model_compact(
                 stage: ${ card_stage(slot) },
                 camera: ${ card_camera_entry(&game, slot, resolve, size) },
                 resolution: mirui_sprite_stack::Resolution::Native
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
         }
     }
 }

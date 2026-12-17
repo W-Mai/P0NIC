@@ -184,7 +184,9 @@ pub fn settings(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) [HitTarget] {
+        ) [
+            HitTarget,
+        ] {
             settings_content (game.clone())
         }
     }
@@ -211,13 +213,22 @@ fn settings_content(game: model!(Game)) -> Entity {
                 column_gap: @width { gap(width, 2, 4) },
                 align: AlignItems::Stretch
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 Row (style: PANEL_HEAD) {
                     Text (
                         style: TITLE,
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                        height: @width { pick(width, Dimension::px(line_box(theme::TEXT_BODY)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
+                        height: @width {
+                            pick(
+                                width,
+                                Dimension::px(line_box(theme::TEXT_BODY)),
+                                Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                            )
+                        },
                         text: ${ i18n::SETTINGS }
                     )
                     View (
@@ -227,12 +238,12 @@ fn settings_content(game: model!(Game)) -> Entity {
                         justify: JustifyContent::Center,
                         gap: theme::GAP_XS
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap {
-                        audio::queue_ui(&game, audio::UI_MOVE);
-                        settings_ui().update(|state| state.open = false);
-                    } {
+                    ] {
                         prompt_cap (game.clone(), PROMPT_BACK)
                         Text (
                             style: LABEL,
@@ -240,16 +251,49 @@ fn settings_content(game: model!(Game)) -> Entity {
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text: ${ i18n::BACK }
                         )
+                    } on Tap {
+                        audio::queue_ui(&game, audio::UI_MOVE);
+                        settings_ui().update(|state| state.open = false);
                     }
                 }
                 rule ()
                 heading (${ i18n::SECTION_AUDIO })
-                level_row (game.clone(), 0, ${ i18n::MUSIC }, ${ game.read(|g| g.save.music()) }, true)
-                level_row (game.clone(), 1, ${ i18n::SFX }, ${ game.read(|g| g.save.sfx()) }, false)
+                level_row (
+                    game.clone(),
+                    0,
+                    ${ i18n::MUSIC },
+                    ${ game.read(|g| g.save.music()) },
+                    true
+                )
+                level_row (
+                    game.clone(),
+                    1,
+                    ${ i18n::SFX },
+                    ${ game.read(|g| g.save.sfx()) },
+                    false
+                )
                 heading (${ i18n::SECTION_DISPLAY })
-                toggle_row (game.clone(), 2, ${ i18n::SCREEN_SHAKE }, ${ game.read(|g| g.save.shake()) }, 0)
-                toggle_row (game.clone(), 3, ${ i18n::DAMAGE_NUMBERS }, ${ game.read(|g| g.save.dmg_numbers()) }, 1)
-                toggle_row (game.clone(), 4, ${ i18n::TRANSFORM_CINE }, ${ game.read(|g| g.save.transform_cine()) }, 2)
+                toggle_row (
+                    game.clone(),
+                    2,
+                    ${ i18n::SCREEN_SHAKE },
+                    ${ game.read(|g| g.save.shake()) },
+                    0
+                )
+                toggle_row (
+                    game.clone(),
+                    3,
+                    ${ i18n::DAMAGE_NUMBERS },
+                    ${ game.read(|g| g.save.dmg_numbers()) },
+                    1
+                )
+                toggle_row (
+                    game.clone(),
+                    4,
+                    ${ i18n::TRANSFORM_CINE },
+                    ${ game.read(|g| g.save.transform_cine()) },
+                    2
+                )
                 fps_row (game.clone(), 5, ${ game.read(|g| g.save.fps_cap()) })
                 res_row (game.clone(), 6, ${ game.read(|g| g.save.render_res()) })
                 rule ()
@@ -277,7 +321,9 @@ fn rule() -> Entity {
             height: Dimension::px(1),
             bg_color: theme::EDGE_SOFT,
             visible: @width { !is_compact(width) }
-        ) [IgnoreHitTest]
+        ) [
+            IgnoreHitTest,
+        ]
     }
 }
 
@@ -292,7 +338,9 @@ fn heading(label: prop!(Phrase)) -> Entity {
             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
             text: ${ label },
             visible: @width { !is_compact(width) }
-        ) [IgnoreHitTest]
+        ) [
+            IgnoreHitTest,
+        ]
     }
 }
 
@@ -307,13 +355,12 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
             justify: JustifyContent::Center,
             gap: theme::GAP_XS
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            game.set_focus_index(0);
-            settings_ui().update(|state| state.open = true);
-        } {
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -322,7 +369,11 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
                 height: Dimension::FULL,
                 visible: ${ game.focus_index() == 3 && game.input_mode() != InputMode::Touch }
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1800,
+                },
                 IgnoreHitTest,
             ]
             Text (
@@ -332,6 +383,10 @@ pub fn settings_entry(game: model!(Game)) -> Entity {
                 text: ${ i18n::SETTINGS }
             )
             prompt_cap (game.clone(), PROMPT_SETTINGS)
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            game.set_focus_index(0);
+            settings_ui().update(|state| state.open = true);
         }
     }
 }
@@ -387,9 +442,17 @@ fn row_label(label: prop!(Phrase)) -> Entity {
         Text (
             style: ROW_LABEL,
             font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-            height: @width { pick(width, Dimension::px(line_box(theme::TEXT_CAPTION)), Dimension::px(line_box(theme::TEXT_BODY))) },
+            height: @width {
+                pick(
+                    width,
+                    Dimension::px(line_box(theme::TEXT_CAPTION)),
+                    Dimension::px(line_box(theme::TEXT_BODY)),
+                )
+            },
             text: ${ label }
-        ) [IgnoreHitTest]
+        ) [
+            IgnoreHitTest,
+        ]
     }
 }
 
@@ -403,16 +466,19 @@ fn step(game: model!(Game), action: prop!(Action), up: prop!(bool)) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap { apply_action(&game, action.get()); } {
+        ] {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ if up.get() { "+" } else { "-" } }
             )
-        }
+        } on Tap { apply_action(&game, action.get()); }
     }
 }
 
@@ -427,7 +493,9 @@ fn segment(game: model!(Game), action: prop!(Action), lit: prop!(bool)) -> Entit
             border_width: 1,
             border_color: ${ if lit.get() { theme::COIN } else { theme::EDGE_SOFT } },
             bg_color: ${ if lit.get() { ColorToken::Primary } else { theme::TRACK } }
-        ) [InteractionFeedback] on Tap { apply_action(&game, action.get()); } {
+        ) [
+            InteractionFeedback,
+        ] {
             View (
                 visible: ${ lit.get() },
                 position: Position::Absolute,
@@ -436,8 +504,10 @@ fn segment(game: model!(Game), action: prop!(Action), lit: prop!(bool)) -> Entit
                 width: Dimension::FULL,
                 height: Dimension::px(2),
                 bg_color: theme::COIN
-            ) [IgnoreHitTest]
-        }
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap { apply_action(&game, action.get()); }
     }
 }
 
@@ -482,10 +552,23 @@ fn toggle_row(
         ) {
             row_label (${ label })
             Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
-                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
             ] {
-                chip (game.clone(), ${ toggle_action(kind.get(), true) }, ${ i18n::ON }, ${ on.get() })
-                chip (game.clone(), ${ toggle_action(kind.get(), false) }, ${ i18n::OFF }, ${ !on.get() })
+                chip (
+                    game.clone(),
+                    ${ toggle_action(kind.get(), true) },
+                    ${ i18n::ON },
+                    ${ on.get() }
+                )
+                chip (
+                    game.clone(),
+                    ${ toggle_action(kind.get(), false) },
+                    ${ i18n::OFF },
+                    ${ !on.get() }
+                )
             }
         }
     }
@@ -514,7 +597,10 @@ fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
         ) {
             row_label (${ i18n::FPS_CAP })
             Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
-                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 walk ${ settings::FPS_CAPS.iter().enumerate() } with entry by entry.0 {
                     chip (
@@ -555,7 +641,10 @@ fn res_row(game: model!(Game), row: u8, index: prop!(u8)) -> Entity {
         ) {
             row_label (${ i18n::RENDER_RES })
             Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
-                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 walk ${ res_offered(index.get()).iter().enumerate() } with entry by entry.0 {
                     chip (
@@ -607,10 +696,23 @@ fn lang_row(game: model!(Game), row: u8, lang: prop!(Lang)) -> Entity {
         ) {
             row_label (${ i18n::LANGUAGE })
             Row (padding: Padding::px(2), gap: 2, align: AlignItems::Center) [
-                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
             ] {
-                chip (game.clone(), ${ Action::Lang(Lang::Zh) }, ${ i18n::LANG_ZH }, ${ lang.get() == Lang::Zh })
-                chip (game.clone(), ${ Action::Lang(Lang::En) }, ${ i18n::LANG_EN }, ${ lang.get() == Lang::En })
+                chip (
+                    game.clone(),
+                    ${ Action::Lang(Lang::Zh) },
+                    ${ i18n::LANG_ZH },
+                    ${ lang.get() == Lang::Zh }
+                )
+                chip (
+                    game.clone(),
+                    ${ Action::Lang(Lang::En) },
+                    ${ i18n::LANG_EN },
+                    ${ lang.get() == Lang::En }
+                )
             }
         }
     }
@@ -633,9 +735,12 @@ fn chip(
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap { apply_action(&game, action.get()); } {
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -644,22 +749,19 @@ fn chip(
                 height: Dimension::FULL,
                 visible: ${ selected.get() }
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
                 IgnoreHitTest,
             ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if selected.get() {
-                        ColorToken::OnPrimary
-                    } else {
-                        ColorToken::OnSurfaceVariant
-                    }
-                },
+                text_color: ${ if selected.get() { ColorToken::OnPrimary } else { ColorToken::OnSurfaceVariant } },
                 text: ${ label }
             )
-        }
+        } on Tap { apply_action(&game, action.get()); }
     }
 }

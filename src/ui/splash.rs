@@ -527,9 +527,7 @@ pub fn splash(game: model!(Game)) -> Entity {
             visible: ${ game.screen() == Screen::Splash },
             width: Dimension::FULL,
             height: Dimension::FULL
-        ) on Tap {
-            game.skip_splash();
-        } {
+        ) {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -541,7 +539,7 @@ pub fn splash(game: model!(Game)) -> Entity {
                 IgnoreHitTest,
             ]
             splash_labels (game.clone())
-        }
+        } on Tap { game.skip_splash(); }
     }
 }
 
@@ -555,7 +553,9 @@ fn splash_labels(game: model!(Game)) -> Entity {
             width: ${ crate::ui::safe_area::current().width() },
             height: ${ crate::ui::safe_area::current().height() },
             container: true
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             // Subtle "POWERED BY MIRUI" subtitle below the lockup once the wordmark lands.
             Column (
                 position: Position::Absolute,
@@ -577,7 +577,9 @@ fn splash_labels(game: model!(Game)) -> Entity {
                     let elapsed = game.clock_ms().saturating_sub(game.screen_ms());
                     (2_550..3_650).contains(&elapsed)
                 }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: CAPTION_STYLE,
                     font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
@@ -601,10 +603,10 @@ fn splash_labels(game: model!(Game)) -> Entity {
                 align: AlignItems::FlexEnd,
                 justify: JustifyContent::FlexEnd,
                 visible: @width { !is_compact(width) }
-            ) [IgnoreHitTest] {
-                View (
-                    visible: ${ game.clock_ms().saturating_sub(game.screen_ms()) >= 550 }
-                ) {
+            ) [
+                IgnoreHitTest,
+            ] {
+                View (visible: ${ game.clock_ms().saturating_sub(game.screen_ms()) >= 550 }) {
                     Text (
                         style: SKIP_STYLE,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),

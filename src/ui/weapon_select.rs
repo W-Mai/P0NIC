@@ -144,7 +144,10 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true, game: game.clone() },
+                Backdrop {
+                    glow: true,
+                    game: game.clone(),
+                },
             ]
             Column (
                 position: Position::Absolute,
@@ -176,9 +179,7 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
                         style: SUBTITLE,
                         visible: @width { !is_compact(width) || is_portrait() },
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                        height: @width {
-                            Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
-                        },
+                        height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                         text: ${ i18n::phrase(game.selected_character().def().name) }
                     )
                 }
@@ -217,18 +218,20 @@ pub fn weapon_select(game: model!(Game)) -> Entity {
 fn weapon_card(game: model!(Game), slot: usize) -> Entity {
     ui! {
         View (
-            width: @width {
-                card_width(inner_width(width), pick(width, PER_ROW_COMPACT, PER_ROW_WIDE))
-            },
+            width: @width { card_width(inner_width(width), pick(width, PER_ROW_COMPACT, PER_ROW_WIDE)) },
             height: @width { Dimension::px(weapon_card_h(width)) },
-            translate_y: ${
-                Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot as u8))
-            },
+            translate_y: ${ Fixed::from_int(DEAL_RISE) * (Fixed::ONE - deal_progress(&game, slot as u8)) },
             scale_x: ${ deal_scale(&game, slot as u8) },
             scale_y: ${ deal_scale(&game, slot as u8) }
         ) [
-            CardSlot { slot: slot as u8, live: weapon_select_live },
-            CardEntry { slot: slot as u8, resolve: starter_slot },
+            CardSlot {
+                slot: slot as u8,
+                live: weapon_select_live,
+            },
+            CardEntry {
+                slot: slot as u8,
+                resolve: starter_slot,
+            },
         ] {
             View (
                 visible: ${ game.selected_weapon() == slot_weapon(&game, slot) },
@@ -278,7 +281,9 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
             align: AlignItems::Stretch,
             row_gap: @width { gap(width, 2, 4) },
             column_gap: @width { gap(width, 2, 4) }
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
                 width: Dimension::FULL,
                 height: Dimension::px(20),
@@ -303,11 +308,15 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
                     }
                 },
                 height: @width {
-                    Dimension::px(line_box(if !is_compact(width) || is_portrait() {
-                        theme::TEXT_BODY
-                    } else {
-                        theme::TEXT_CAPTION
-                    }))
+                    Dimension::px(
+                        line_box(
+                            if !is_compact(width) || is_portrait() {
+                                theme::TEXT_BODY
+                            } else {
+                                theme::TEXT_CAPTION
+                            },
+                        ),
+                    )
                 },
                 text: ${ i18n::phrase(slot_weapon(&game, slot).def().name) }
             )
@@ -326,7 +335,7 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
                 Text (
                     style: STAT_VALUE,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{}", weapon_damage(slot_weapon(&game, slot), STARTER_TIER)) },
+                    text: ${ format_args!("{}", weapon_damage(slot_weapon(& game, slot), STARTER_TIER)) },
                     capacity: 8
                 )
             }
@@ -343,7 +352,7 @@ fn weapon_card_body(game: model!(Game), slot: usize) -> Entity {
                 Text (
                     style: STAT_VALUE,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{}", weapon_range(slot_weapon(&game, slot))) },
+                    text: ${ format_args!("{}", weapon_range(slot_weapon(& game, slot))) },
                     capacity: 8
                 )
             }

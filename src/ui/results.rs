@@ -313,7 +313,7 @@ pub fn results(game: model!(Game)) -> Entity {
             container: true
         ) {
             results_content (game.clone())
-            exercise_page(game.clone())
+            exercise_page (game.clone())
         }
     }
 }
@@ -321,7 +321,8 @@ pub fn results(game: model!(Game)) -> Entity {
 #[compose]
 fn results_content(game: model!(Game)) -> Entity {
     ui! {
-        Column (visible:${!game.review_open()},
+        Column (
+            visible: ${ !game.review_open() },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top },
             left: ${ crate::ui::safe_area::current().left },
@@ -352,7 +353,11 @@ fn results_content(game: model!(Game)) -> Entity {
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ format_args!("{} {}", metric(&game,0,false).0.get(), figure(&game,0,false,false)) },
+                        text: ${
+                            format_args!(
+                                "{} {}", metric(& game, 0, false).0.get(), figure(& game, 0, false, false)
+                            )
+                        },
                         capacity: 32
                     )
                     award (game.clone())
@@ -367,7 +372,9 @@ fn results_content(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 visible: ${ game.summary().map(|s| s.victory).unwrap_or(false) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 walk ${ 0..24usize } with index by index {
                     confetti_bit (game.clone(), index)
                 }
@@ -390,7 +397,10 @@ fn panel(game: model!(Game)) -> Entity {
             column_gap: @width { gap(width, 3, 6) },
             align: AlignItems::Center
         ) [
-            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Panel,
+                accent: ColorToken::Primary,
+            },
         ] {
                 receipt(game.clone(),false)
                 Column (
@@ -630,7 +640,10 @@ fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Hero, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Hero,
+                    accent: ColorToken::Primary,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -641,7 +654,10 @@ fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Hero, accent: ColorToken::Error },
+                Surface {
+                    skin: Skin::Hero,
+                    accent: ColorToken::Error,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -651,7 +667,10 @@ fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
                 width: Dimension::px(size - inset * 2),
                 height: Dimension::px(size - inset * 2)
             ) [
-                Surface { skin: Skin::Well, accent: theme::EDGE_SOFT },
+                Surface {
+                    skin: Skin::Well,
+                    accent: theme::EDGE_SOFT,
+                },
                 IgnoreHitTest,
             ]
             StackViewport (
@@ -663,7 +682,9 @@ fn portrait(game: model!(Game), size: i32, wide: bool) -> Entity {
                 stage: ${ portrait_stage(&game) },
                 camera: ${ portrait_camera(&game, size) },
                 resolution: Resolution::Native
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
         }
     }
 }
@@ -683,7 +704,11 @@ fn collected(game: model!(Game)) -> Entity {
                 visible: @width { !is_compact(width) },
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ format_args!("{} {}/{}", i18n::RING_CIRCUIT.get(), results_ring_count(&game), WEAPON_SLOTS) },
+                text: ${
+                    format_args!(
+                        "{} {}/{}", i18n::RING_CIRCUIT.get(), results_ring_count(& game), WEAPON_SLOTS
+                    )
+                },
                 capacity: 32
             )
             Row (
@@ -718,16 +743,21 @@ fn collected(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.step_item_page(-1, ITEM_SLOTS); } {
+                    ] {
                         Text (
                             style: CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::OnSurface,
                             text: "<"
-                        ) [IgnoreHitTest]
-                    }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.step_item_page(-1, ITEM_SLOTS); }
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -745,16 +775,21 @@ fn collected(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
                         InteractionFeedback,
-                    ] on Tap { game.step_item_page(1, ITEM_SLOTS); } {
+                    ] {
                         Text (
                             style: CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                             text_color: ColorToken::OnSurface,
                             text: ">"
-                        ) [IgnoreHitTest]
-                    }
+                        ) [
+                            IgnoreHitTest,
+                        ]
+                    } on Tap { game.step_item_page(1, ITEM_SLOTS); }
                 }
             }
             Row (
@@ -856,19 +891,35 @@ pub(crate) fn paint_results_cell(
 fn cell_at(game: model!(Game), slot: usize, size: prop!(i32)) -> Entity {
     ui! {
         View (width: ${ size.get() }, height: ${ size.get() }) [
-            CardSlot { slot: slot as u8, live: results_live },
-            CardEntry { slot: slot as u8, resolve: results_slot },
-        ] on Tap {
-            pin_card(slot as u8);
-        } {
+            CardSlot {
+                slot: slot as u8,
+                live: results_live,
+            },
+            CardEntry {
+                slot: slot as u8,
+                resolve: results_slot,
+            },
+        ] {
             View (
                 position: Position::Absolute,
-                top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
             ) [
-                ResultsCell { game: game.clone(), slot, pips: false },
+                ResultsCell {
+                    game: game.clone(),
+                    slot,
+                    pips: false,
+                },
                 IgnoreHitTest,
             ]
-            card_model_fitted (game.clone(), slot as u8, Some(results_slot), ${ [size.get(), 0, 0] })
+            card_model_fitted (
+                game.clone(),
+                slot as u8,
+                Some(results_slot),
+                ${ [size.get(), 0, 0] }
+            )
             View (
                 visible: ${ slot < WEAPON_SLOTS },
                 position: Position::Absolute,
@@ -886,9 +937,16 @@ fn cell_at(game: model!(Game), slot: usize, size: prop!(i32)) -> Entity {
             ]
             View (
                 position: Position::Absolute,
-                top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
             ) [
-                ResultsCell { game: game.clone(), slot, pips: true },
+                ResultsCell {
+                    game: game.clone(),
+                    slot,
+                    pips: true,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -899,10 +957,14 @@ fn cell_at(game: model!(Game), slot: usize, size: prop!(i32)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1400 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1400,
+                },
                 IgnoreHitTest,
             ]
-        }
+        } on Tap { pin_card(slot as u8); }
     }
 }
 
@@ -1054,15 +1116,31 @@ fn award(game: model!(Game)) -> Entity {
     ui! {
         Row (
             visible: ${ crate::ui::achievements::results_unlock(&game).is_some() },
-            width: Dimension::FULL, height: 24, gap: 6, padding: Padding::hv_px(6, 0),
-            justify: JustifyContent::Center, align: AlignItems::Center
-        ) [Surface { skin: Skin::Well, accent: theme::COIN }, IgnoreHitTest] {
+            width: Dimension::FULL,
+            height: 24,
+            gap: 6,
+            padding: Padding::hv_px(6, 0),
+            justify: JustifyContent::Center,
+            align: AlignItems::Center
+        ) [
+            Surface {
+                skin: Skin::Well,
+                accent: theme::COIN,
+            },
+            IgnoreHitTest,
+        ] {
             Text (
-                style: CAPTION, height: 18, shrink: 0, text_color: theme::COIN,
+                style: CAPTION,
+                height: 18,
+                shrink: 0,
+                text_color: theme::COIN,
                 text: ${ Phrase::new("Achievement", "成就达成") }
             )
             Text (
-                style: CAPTION, height: 18, min_width: 0, text_color: ColorToken::OnSurface,
+                style: CAPTION,
+                height: 18,
+                min_width: 0,
+                text_color: ColorToken::OnSurface,
                 text: ${ crate::ui::achievements::results_unlock(&game).unwrap_or(NOTHING) }
             )
         }
@@ -1117,20 +1195,23 @@ fn stat_tile(game: model!(Game), index: usize) -> Entity {
             row_gap: 2,
             column_gap: 2
         ) [
-            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Stat,
+                accent: ColorToken::Primary,
+            },
         ] {
             Text (
                 style: FIGURE,
                 font_size: theme::TEXT_HEADLINE,
                 height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                 text_color: ${ if index == 3 { theme::COIN } else { ColorToken::Primary } },
-                text: ${ format_args!("{}", figure(&game, index, false, true)) },
+                text: ${ format_args!("{}", figure(& game, index, false, true)) },
                 capacity: 16
             )
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ metric(&game,index,false).0 }
+                text: ${ metric(&game, index, false).0 }
             )
         }
     }
@@ -1182,7 +1263,11 @@ fn confetti_bit(game: model!(Game), index: usize) -> Entity {
         View (
             position: Position::Absolute,
             left: ${ Dimension::Percent(confetti_x(seed)) },
-            top: ${ Dimension::Percent(confetti_y(game.clock_ms().saturating_sub(game.screen_ms()), seed)) },
+            top: ${
+                Dimension::Percent(
+                    confetti_y(game.clock_ms().saturating_sub(game.screen_ms()), seed),
+                )
+            },
             width: Dimension::px(size),
             height: Dimension::px(size),
             border_radius: 0,

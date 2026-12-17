@@ -307,21 +307,22 @@ pub(super) fn mobile_studio(game: model!(Game)) -> Entity {
         Row (
             width: Dimension::FULL,
             height: ${ Dimension::px(metrics().studio) },
-            direction: ${
-                if side_by_side() {
-                    FlexDirection::Row
-                } else {
-                    FlexDirection::Column
-                }
-            },
-            gap: 6, align: AlignItems::Stretch
+            direction: ${ if side_by_side() { FlexDirection::Row } else { FlexDirection::Column } },
+            gap: 6,
+            align: AlignItems::Stretch
         ) {
             Column (grow: 1, min_width: 0, min_height: 0, gap: 4, align: AlignItems::Stretch) {
                 board_header (game.clone())
                 walk ${ 0..3usize } with row by row {
-                    Row (width: Dimension::FULL, grow: 1, min_height: 0, gap: 4, align: AlignItems::Stretch) {
-                        module_card (game.clone(), row*2)
-                        module_card (game.clone(), row*2+1)
+                    Row (
+                        width: Dimension::FULL,
+                        grow: 1,
+                        min_height: 0,
+                        gap: 4,
+                        align: AlignItems::Stretch
+                    ) {
+                        module_card (game.clone(), row * 2)
+                        module_card (game.clone(), row * 2 + 1)
                     }
                 }
             }
@@ -333,29 +334,96 @@ pub(super) fn mobile_studio(game: model!(Game)) -> Entity {
 #[compose]
 fn board_header(game: model!(Game)) -> Entity {
     ui! {
-        Row (height: Dimension::px(26), width: Dimension::FULL, gap: 4, shrink: 0, align: AlignItems::Stretch) {
-            View (width:Dimension::px(46),justify:JustifyContent::Center,align:AlignItems::Center)
-            [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback] on Tap {game.update(|g|g.plan_open(None));} {
-                Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,text:${Phrase::new("Try","试排")})
-            }
-            View (width:Dimension::px(40),visible:${game.undo_order().is_some()},justify:JustifyContent::Center,align:AlignItems::Center)
-            [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback] on Tap {game.update(Game::undo_swap);} {
-                Text (style:OFFER_ACTION,text_color:theme::COIN,text:${Phrase::new("Undo","撤销")})
-            }
-            View (grow: 1, min_width: 0, justify: JustifyContent::Center, align: AlignItems::Center,
-                border_width: 1, border_color: ${ if item(&game).is_none(){theme::METER_SHIELD}else{theme::EDGE_SOFT} }
-            ) [Surface {skin: Skin::Quiet, accent: theme::METER_SHIELD}, InteractionFeedback]
-            on Tap { tab(&game, false); } {
-                Text (style: OFFER_ACTION, text_color: ${ if item(&game).is_none(){theme::METER_SHIELD}else{ColorToken::OnSurfaceVariant} },
-                    text: ${format!("{} {}/6",i18n::RING_CIRCUIT.get(),occupied_ring_count(&game))}, capacity: 40)
-            }
-            View (grow: 1, min_width: 0, justify: JustifyContent::Center, align: AlignItems::Center,
-                border_width: 1, border_color: ${ if item(&game).is_some(){theme::COIN}else{theme::EDGE_SOFT} }
-            ) [Surface {skin: Skin::Quiet, accent: theme::COIN}, InteractionFeedback]
-            on Tap { tab(&game, true); } {
-                Text (style: OFFER_ACTION, text_color: ${if item(&game).is_some(){theme::COIN}else{ColorToken::OnSurfaceVariant}},
-                    text: ${format!("{} {}", i18n::OWNED_ITEMS_LABEL.get(),item_count(&game))}, capacity: 36)
-            }
+        Row (
+            height: Dimension::px(26),
+            width: Dimension::FULL,
+            gap: 4,
+            shrink: 0,
+            align: AlignItems::Stretch
+        ) {
+            View (
+                width: Dimension::px(46),
+                justify: JustifyContent::Center,
+                align: AlignItems::Center
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: theme::METER_SHIELD,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: OFFER_ACTION,
+                    text_color: theme::METER_SHIELD,
+                    text: ${ Phrase::new("Try", "试排") }
+                )
+            } on Tap { game.update(|g| g.plan_open(None)); }
+            View (
+                width: Dimension::px(40),
+                visible: ${ game.undo_order().is_some() },
+                justify: JustifyContent::Center,
+                align: AlignItems::Center
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: theme::COIN,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: OFFER_ACTION,
+                    text_color: theme::COIN,
+                    text: ${ Phrase::new("Undo", "撤销") }
+                )
+            } on Tap { game.update(Game::undo_swap); }
+            View (
+                grow: 1,
+                min_width: 0,
+                justify: JustifyContent::Center,
+                align: AlignItems::Center,
+                border_width: 1,
+                border_color: ${ if item(&game).is_none() { theme::METER_SHIELD } else { theme::EDGE_SOFT } }
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: theme::METER_SHIELD,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: OFFER_ACTION,
+                    text_color: ${
+                        if item(&game).is_none() {
+                            theme::METER_SHIELD
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
+                    text: ${ format!("{} {}/6", i18n::RING_CIRCUIT.get(), occupied_ring_count(& game)) },
+                    capacity: 40
+                )
+            } on Tap { tab(&game, false); }
+            View (
+                grow: 1,
+                min_width: 0,
+                justify: JustifyContent::Center,
+                align: AlignItems::Center,
+                border_width: 1,
+                border_color: ${ if item(&game).is_some() { theme::COIN } else { theme::EDGE_SOFT } }
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: theme::COIN,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: OFFER_ACTION,
+                    text_color: ${ if item(&game).is_some() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text: ${ format!("{} {}", i18n::OWNED_ITEMS_LABEL.get(), item_count(& game)) },
+                    capacity: 36
+                )
+            } on Tap { tab(&game, true); }
         }
     }
 }
@@ -406,41 +474,113 @@ fn readout(game: &GameHandle, s: usize) -> (String, ColorToken) {
 fn module_card(game: model!(Game), slot: usize) -> Entity {
     ui! {
         Row (
-            grow: 1, min_width: 0, min_height: 0, padding: 3,
+            grow: 1,
+            min_width: 0,
+            min_height: 0,
+            padding: 3,
             direction: ${ if tile_width() < 116 { FlexDirection::Column } else { FlexDirection::Row } },
-            align: AlignItems::Center, justify:JustifyContent::Center, gap: 2,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
+            gap: 2
         ) [
-            Surface {skin: Skin::Card, accent: ColorToken::Primary},
-            CardSlot {slot: slot as u8, live: art_live},
-            CardEntry {slot:slot as u8, resolve:art},
+            Surface {
+                skin: Skin::Card,
+                accent: ColorToken::Primary,
+            },
+            CardSlot {
+                slot: slot as u8,
+                live: art_live,
+            },
+            CardEntry {
+                slot: slot as u8,
+                resolve: art,
+            },
             InteractionFeedback,
-            RingCell {board: Board::Cards, slot: slot as u8},
-        ] on DragStart(drag::begin::callback(game.clone()))
-        on DragMove(drag::preview::callback(game.clone()))
-        on DragEnd(drag::drop_slot::callback(game.clone()))
-        on DragCancel { game.update(|g| g.ring_drag = None); }
-        on Tap {
-            if let Some(i)=gear_index(&game,slot){game.select_owned_item(i);}
-            else if item(&game).is_none(){game.tap_ring_slot(slot);}
-        } {
-            View (visible:${is_selected(&game,slot)},position: Position::Absolute, left:0,top:0,width:Dimension::FULL,height:Dimension::FULL)
-                [Surface {skin:Skin::CardSelected,accent:theme::COIN},IgnoreHitTest]
-            View (visible:${tile_width() >= 116},width:Dimension::px(3),height:Dimension::FULL,shrink:0,bg_color:${accent(&game,slot)}) [IgnoreHitTest]
-            View (width: ${Dimension::px(tile_art())}, height: ${Dimension::px(tile_art())},shrink:0,
-                visible: ${gear_index(&game,slot).is_some() || (item(&game).is_none() && ring_slot_occupied(&game,slot))}
-            ) [IgnoreHitTest] {
-                card_model_fitted (game.clone(),slot as u8,Some(art),${ [tile_art(),0,0] })
+            RingCell {
+                board: Board::Cards,
+                slot: slot as u8,
+            },
+        ] {
+            View (
+                visible: ${ is_selected(&game, slot) },
+                position: Position::Absolute,
+                left: 0,
+                top: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface {
+                    skin: Skin::CardSelected,
+                    accent: theme::COIN,
+                },
+                IgnoreHitTest,
+            ]
+            View (
+                visible: ${ tile_width() >= 116 },
+                width: Dimension::px(3),
+                height: Dimension::FULL,
+                shrink: 0,
+                bg_color: ${ accent(&game, slot) }
+            ) [
+                IgnoreHitTest,
+            ]
+            View (
+                width: ${ Dimension::px(tile_art()) },
+                height: ${ Dimension::px(tile_art()) },
+                shrink: 0,
+                visible: ${
+                    gear_index(&game, slot).is_some()
+                        || (item(&game).is_none() && ring_slot_occupied(&game, slot))
+                }
+            ) [
+                IgnoreHitTest,
+            ] {
+                card_model_fitted (game.clone(), slot as u8, Some(art), ${ [tile_art(), 0, 0] })
             }
-            Text (visible:${tile_width() < 116}, style: OFFER_ACTION, width: Dimension::FULL, height: 16, text: ${title(&game,slot)}, capacity: 128)
-            Column (visible:${tile_width() >= 116}, grow: 1, min_width: 0, justify: JustifyContent::Center, align: AlignItems::Stretch) [IgnoreHitTest] {
-                Text (style: OFFER_ACTION, height: Dimension::px(16), text: ${title(&game,slot)}, capacity: 128)
+            Text (
+                visible: ${ tile_width() < 116 },
+                style: OFFER_ACTION,
+                width: Dimension::FULL,
+                height: 16,
+                text: ${ title(&game, slot) },
+                capacity: 128
+            )
+            Column (
+                visible: ${ tile_width() >= 116 },
+                grow: 1,
+                min_width: 0,
+                justify: JustifyContent::Center,
+                align: AlignItems::Stretch
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
-                    style: OFFER_NOTE_3LINE, height: ${ Dimension::px(((tile_height() - 24) / 16).clamp(1,3) * 16) },
-                    text_color: ${readout(&game,slot).1}, text: ${readout(&game,slot).0}, capacity: 512
+                    style: OFFER_ACTION,
+                    height: Dimension::px(16),
+                    text: ${ title(&game, slot) },
+                    capacity: 128
+                )
+                Text (
+                    style: OFFER_NOTE_3LINE,
+                    height: ${ Dimension::px(((tile_height() - 24) / 16).clamp(1, 3) * 16) },
+                    text_color: ${ readout(&game, slot).1 },
+                    text: ${ readout(&game, slot).0 },
+                    capacity: 512
                 )
             }
             drag_outline (game.clone(), slot, true)
         }
+            on DragStart(drag::begin::callback(game.clone()))
+            on DragMove(drag::preview::callback(game.clone()))
+            on DragEnd(drag::drop_slot::callback(game.clone()))
+            on DragCancel { game.update(|g| g.ring_drag = None); }
+            on Tap {
+                if let Some(i) = gear_index(&game, slot) {
+                    game.select_owned_item(i);
+                } else if item(&game).is_none() {
+                    game.tap_ring_slot(slot);
+                }
+            }
     }
 }
 
@@ -455,73 +595,250 @@ fn heading(game: &GameHandle) -> String {
 #[compose]
 fn inspector(game: model!(Game)) -> Entity {
     ui! {
-        Column (grow: 1, min_width: 0, min_height: 0, padding: 6, gap: 3, align: AlignItems::Stretch, container: true)
-        [Surface { skin: Skin::Card, accent: theme::METER_SHIELD }] {
-            Row (height: Dimension::px(24), shrink: 0, gap: 4, align: AlignItems::Center, justify: JustifyContent::Center,
-                visible: ${ item(&game).is_some() && item_page_count(&game,ITEMS_PER_PAGE_COMPACT)>1 }
+        Column (
+            grow: 1,
+            min_width: 0,
+            min_height: 0,
+            padding: 6,
+            gap: 3,
+            align: AlignItems::Stretch,
+            container: true
+        ) [
+            Surface {
+                skin: Skin::Card,
+                accent: theme::METER_SHIELD,
+            },
+        ] {
+            Row (
+                height: Dimension::px(24),
+                shrink: 0,
+                gap: 4,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center,
+                visible: ${ item(&game).is_some() && item_page_count(&game, ITEMS_PER_PAGE_COMPACT) > 1 }
             ) {
-                View (width: Dimension::px(42), height: Dimension::FULL, justify: JustifyContent::Center, align: AlignItems::Center)
-                [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback] on Tap { step_page(&game,false); } {
+                View (
+                    width: Dimension::px(42),
+                    height: Dimension::FULL,
+                    justify: JustifyContent::Center,
+                    align: AlignItems::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] {
                     Text (style: OFFER_ACTION, text: "<")
-                }
-                Text (style: OFFER_ACTION, text_color: theme::COIN, text: ${ format!("{} / {}",item(&game).unwrap_or(0)/ITEMS_PER_PAGE_COMPACT+1,item_page_count(&game,ITEMS_PER_PAGE_COMPACT)) }, capacity:20)
-                View (width: Dimension::px(42), height: Dimension::FULL, justify: JustifyContent::Center, align: AlignItems::Center)
-                [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback] on Tap { step_page(&game,true); } {
+                } on Tap { step_page(&game, false); }
+                Text (
+                    style: OFFER_ACTION,
+                    text_color: theme::COIN,
+                    text: ${
+                        format!(
+                            "{} / {}", item(& game).unwrap_or(0) / ITEMS_PER_PAGE_COMPACT + 1,
+                            item_page_count(& game, ITEMS_PER_PAGE_COMPACT)
+                        )
+                    },
+                    capacity: 20
+                )
+                View (
+                    width: Dimension::px(42),
+                    height: Dimension::FULL,
+                    justify: JustifyContent::Center,
+                    align: AlignItems::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] {
                     Text (style: OFFER_ACTION, text: ">")
+                } on Tap { step_page(&game, true); }
+            }
+            Scroll (grow: 1, min_height: 0, width: Dimension::FULL, clip_children: true) {
+                Column (
+                    width: Dimension::FULL,
+                    height: Dimension::Content,
+                    gap: 2,
+                    align: AlignItems::Stretch,
+                    shrink: 0
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        font_size: theme::TEXT_BODY,
+                        text_color: theme::COIN,
+                        text: ${ heading(&game) },
+                        capacity: 192
+                    )
+                    Text (
+                        style: CAPTION_START,
+                        visible: ${ item(&game).is_none() && ring_slot_occupied(&game, selected(&game)) },
+                        text_color: ColorToken::OnSurface,
+                        text: ${ stats(&game) },
+                        capacity: 256
+                    )
+                    View (
+                        width: Dimension::FULL,
+                        height: Dimension::px(1),
+                        bg_color: theme::EDGE_SOFT
+                    )
+                    Text (
+                        style: DETAIL,
+                        visible: ${ crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms()) },
+                        text_color: ColorToken::Success,
+                        text: ${ toast(&game) },
+                        capacity: 512
+                    )
+                    Text (
+                        style: DETAIL,
+                        text_color: ${
+                            if item(&game).is_some() {
+                                ColorToken::OnSurface
+                            } else {
+                                ring_slot_signal_flow(&game, selected(&game)).1
+                            }
+                        },
+                        text: ${ flow(&game) },
+                        capacity: 1536
+                    )
+                    View (
+                        width: Dimension::FULL,
+                        height: Dimension::px(1),
+                        bg_color: theme::EDGE_SOFT
+                    )
+                    Text (
+                        style: DETAIL,
+                        text_color: theme::COIN,
+                        text: ${ links(&game) },
+                        capacity: 768
+                    )
+                    Text (
+                        style: DETAIL,
+                        text_color: theme::METER_SHIELD,
+                        text: ${ set_detail(&game) },
+                        capacity: 512
+                    )
+                    Text (
+                        style: CAPTION_START,
+                        visible: ${ game.ring_swap_armed() },
+                        text_color: theme::COIN,
+                        text: ${ i18n::RING_SWAP_ARMED }
+                    )
                 }
             }
-            Scroll (grow: 1, min_height: 0, width: Dimension::FULL, clip_children:true) {
-                Column (width:Dimension::FULL, height: Dimension::Content, gap: 2, align: AlignItems::Stretch, shrink: 0) {
-                    Text (style: CAPTION_START,font_size: theme::TEXT_BODY, text_color:theme::COIN,
-                        text: ${heading(&game)}, capacity: 192)
-                    Text (style: CAPTION_START, visible: ${item(&game).is_none() && ring_slot_occupied(&game,selected(&game))},
-                        text_color: ColorToken::OnSurface, text: ${stats(&game)},capacity:256)
-                    View (width:Dimension::FULL,height:Dimension::px(1),bg_color:theme::EDGE_SOFT)
-                    Text (style: DETAIL, visible: ${crate::ui::arena::toast_live(game.toasts()[0], game.clock_ms())},
-                        text_color:ColorToken::Success,text:${toast(&game)},capacity:512)
-                    Text (style: DETAIL,
-                        text_color: ${ if item(&game).is_some(){ ColorToken::OnSurface }else{ring_slot_signal_flow(&game,selected(&game)).1} },
-                        text: ${flow(&game)},
-                        capacity: 1536)
-                    View (width:Dimension::FULL,height:Dimension::px(1),bg_color:theme::EDGE_SOFT)
-                    Text (style: DETAIL, text_color: theme::COIN, text: ${links(&game)}, capacity: 768)
-                    Text (style: DETAIL, text_color: theme::METER_SHIELD, text: ${set_detail(&game)}, capacity: 512)
-                    Text (style: CAPTION_START, visible: ${game.ring_swap_armed()}, text_color: theme::COIN, text: ${i18n::RING_SWAP_ARMED})
-                }
-            }
-            View (visible:${ item(&game).is_none() && ring_slot_can_unsafe_cast(&game,selected(&game)) },
-                width:Dimension::FULL,height:Dimension::px(26),shrink:0,align:AlignItems::Center,justify:JustifyContent::Center)
-            [Surface {skin:Skin::Quiet,accent:ColorToken::Error},InteractionFeedback]
-            on Tap { game.unsafe_cast_ring_slot(selected(&game)); } {
-                Text (style: OFFER_ACTION, text_color: ColorToken::Error, text: ${ring_slot_unsafe_cast_label(&game,selected(&game))},capacity:128)
-            }
-            Row (visible:${ item(&game).is_none() && ring_slot_occupied(&game,selected(&game)) },
-                height:Dimension::px(28),width:Dimension::FULL,shrink:0,gap:3,align:AlignItems::Stretch) {
+            View (
+                visible: ${ item(&game).is_none() && ring_slot_can_unsafe_cast(&game, selected(&game)) },
+                width: Dimension::FULL,
+                height: Dimension::px(26),
+                shrink: 0,
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Error,
+                },
+                InteractionFeedback,
+            ] {
+                Text (
+                    style: OFFER_ACTION,
+                    text_color: ColorToken::Error,
+                    text: ${ ring_slot_unsafe_cast_label(&game, selected(&game)) },
+                    capacity: 128
+                )
+            } on Tap { game.unsafe_cast_ring_slot(selected(&game)); }
+            Row (
+                visible: ${ item(&game).is_none() && ring_slot_occupied(&game, selected(&game)) },
+                height: Dimension::px(28),
+                width: Dimension::FULL,
+                shrink: 0,
+                gap: 3,
+                align: AlignItems::Stretch
+            ) {
                 walk ${ 0..2usize } with i by i {
-                    View (grow:1,min_width:0,align:AlignItems::Center,justify:JustifyContent::Center)
-                    [Surface {skin:Skin::Quiet,accent:ColorToken::Primary},InteractionFeedback]
-                    on Tap {game.move_ring_slot_at(selected(&game),if i==0 {-1}else{1});} {
-                        Text (style: OFFER_ACTION, visible: @width { width < Fixed::from_int(216) },
-                            text: ${ if i == 0 { "<" } else { ">" } })
-                        Text (style: OFFER_ACTION, visible: @width { width >= Fixed::from_int(216) },
-                            text: ${ if i == 0 { i18n::RING_MOVE_LEFT } else { i18n::RING_MOVE_RIGHT } })
-                    }
+                    View (
+                        grow: 1,
+                        min_width: 0,
+                        align: AlignItems::Center,
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: ColorToken::Primary,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: OFFER_ACTION,
+                            visible: @width { width < Fixed::from_int(216) },
+                            text: ${ if i == 0 { "<" } else { ">" } }
+                        )
+                        Text (
+                            style: OFFER_ACTION,
+                            visible: @width { width >= Fixed::from_int(216) },
+                            text: ${ if i == 0 { i18n::RING_MOVE_LEFT } else { i18n::RING_MOVE_RIGHT } }
+                        )
+                    } on Tap { game.move_ring_slot_at(selected(&game), if i == 0 { -1 } else { 1 }); }
                 }
-                View (grow:1,min_width:36,align:AlignItems::Center,justify:JustifyContent::Center)
-                [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback]
-                on Tap {game.arm_ring_swap_at(selected(&game));} {
-                    Text (style: OFFER_ACTION, text_color: theme::COIN, text: ${if game.ring_swap_armed() && small_inspector(){Phrase::new("X","取消")}else if game.ring_swap_armed(){Phrase::new("Cancel","取消")}else{i18n::RING_SWAP_BTN}})
-                }
-                sell (game.clone(),false)
+                View (
+                    grow: 1,
+                    min_width: 36,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: OFFER_ACTION,
+                        text_color: theme::COIN,
+                        text: ${
+                            if game.ring_swap_armed() && small_inspector() {
+                                Phrase::new("X", "取消")
+                            } else if game.ring_swap_armed() {
+                                Phrase::new("Cancel", "取消")
+                            } else {
+                                i18n::RING_SWAP_BTN
+                            }
+                        }
+                    )
+                } on Tap { game.arm_ring_swap_at(selected(&game)); }
+                sell (game.clone(), false)
             }
-            Row (visible:${ item(&game).is_some() },height:Dimension::px(28),width:Dimension::FULL,shrink:0,gap:4,align:AlignItems::Stretch) {
-                View (visible:${game.hud().debt_pct>0},grow:2,min_width:0,align:AlignItems::Center,justify:JustifyContent::Center)
-                [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback]
-                on Tap {game.melt_selected_item();} {
-                    Text (style: OFFER_ACTION,text_color: theme::METER_SHIELD,
-                        text: ${item(&game).map_or_else(String::new,|i|item_melt_label_at(&game,i))},capacity:80)
-                }
-                sell (game.clone(),true)
+            Row (
+                visible: ${ item(&game).is_some() },
+                height: Dimension::px(28),
+                width: Dimension::FULL,
+                shrink: 0,
+                gap: 4,
+                align: AlignItems::Stretch
+            ) {
+                View (
+                    visible: ${ game.hud().debt_pct > 0 },
+                    grow: 2,
+                    min_width: 0,
+                    align: AlignItems::Center,
+                    justify: JustifyContent::Center
+                ) [
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::METER_SHIELD,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: OFFER_ACTION,
+                        text_color: theme::METER_SHIELD,
+                        text: ${ item(&game).map_or_else(String::new, |i| item_melt_label_at(&game, i)) },
+                        capacity: 80
+                    )
+                } on Tap { game.melt_selected_item(); }
+                sell (game.clone(), true)
             }
         }
     }
@@ -530,13 +847,31 @@ fn inspector(game: model!(Game)) -> Entity {
 #[compose]
 fn sell(game: model!(Game), gear: bool) -> Entity {
     ui! {
-        View (visible: ${gear || ring_slot_can_sell(&game,selected(&game))},
-              width:${Dimension::px(if small_inspector(){54}else{69})},shrink:0,align:AlignItems::Center,justify:JustifyContent::Center)
-        [Surface {skin:Skin::Quiet,accent:ColorToken::Error},InteractionFeedback]
-        on Tap { sell_current(&game,gear); } {
-            Text (style: OFFER_ACTION,text_color: ColorToken::Error,
-                text: ${if gear {item(&game).map_or_else(String::new,|i|item_sell_label_at(&game,i))} else {ring_slot_sell_label(&game,selected(&game))}},
-                capacity:64)
-        }
+        View (
+            visible: ${ gear || ring_slot_can_sell(&game, selected(&game)) },
+            width: ${ Dimension::px(if small_inspector() { 54 } else { 69 }) },
+            shrink: 0,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Error,
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: OFFER_ACTION,
+                text_color: ColorToken::Error,
+                text: ${
+                    if gear {
+                        item(&game).map_or_else(String::new, |i| item_sell_label_at(&game, i))
+                    } else {
+                        ring_slot_sell_label(&game, selected(&game))
+                    }
+                },
+                capacity: 64
+            )
+        } on Tap { sell_current(&game, gear); }
     }
 }

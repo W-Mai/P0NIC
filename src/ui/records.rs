@@ -101,7 +101,10 @@ pub fn records(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true, game: game.clone() },
+                Backdrop {
+                    glow: true,
+                    game: game.clone(),
+                },
             ]
             Column (
                 position: Position::Absolute,
@@ -122,7 +125,10 @@ pub fn records(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     container: true
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
                 ] {
                     // Header row: Title + Back button.
                     Row (
@@ -143,15 +149,12 @@ pub fn records(game: model!(Game)) -> Entity {
                             justify: JustifyContent::Center,
                             gap: theme::GAP_XS
                         ) [
-                            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                            Surface {
+                                skin: Skin::Quiet,
+                                accent: ColorToken::Primary,
+                            },
                             InteractionFeedback,
-                        ] on Tap {
-                            audio::queue_ui(&game, audio::UI_MOVE);
-                            meta_ui().update(|s| {
-                                s.open = false;
-                                s.records = false;
-                            });
-                        } {
+                        ] {
                             Text (
                                 style: LABEL,
                                 font_size: theme::TEXT_CAPTION,
@@ -159,6 +162,13 @@ pub fn records(game: model!(Game)) -> Entity {
                                 text: ${ i18n::BACK }
                             )
                             prompt_cap (game.clone(), PROMPT_BACK)
+                        } on Tap {
+                            audio::queue_ui(&game, audio::UI_MOVE);
+                            meta_ui()
+                                .update(|s| {
+                                    s.open = false;
+                                    s.records = false;
+                                });
                         }
                     }
 
@@ -169,20 +179,55 @@ pub fn records(game: model!(Game)) -> Entity {
                         column_gap: @width { gap(width, 4, 8) },
                         align: AlignItems::Stretch
                     ) {
-                        stat_box (${ let _ = game.revision(); format!("{}", game.read(|g| g.save.runs().max(g.sim.meta.runs))) }, ${ i18n::RUNS }, primary)
-                        stat_box (${ let _ = game.revision(); format!("{}", game.read(|g| g.save.victories().max(g.sim.meta.wins))) }, ${ i18n::VICTORY }, secondary)
-                        stat_box (${ let _ = game.revision(); format!("{}", game.read(|g| g.save.total_kills())) }, ${ i18n::TOTAL_KILLS }, primary)
+                        stat_box (
+                            ${
+                                let _ = game.revision();
+                                format!("{}", game.read(| g | g.save.runs().max(g.sim.meta.runs)))
+                            },
+                            ${ i18n::RUNS },
+                            primary
+                        )
+                        stat_box (
+                            ${
+                                let _ = game.revision();
+                                format!("{}", game.read(| g | g.save.victories().max(g.sim.meta.wins)))
+                            },
+                            ${ i18n::VICTORY },
+                            secondary
+                        )
+                        stat_box (
+                            ${
+                                let _ = game.revision();
+                                format!("{}", game.read(| g | g.save.total_kills()))
+                            },
+                            ${ i18n::TOTAL_KILLS },
+                            primary
+                        )
                         View (
                             grow: 1,
                             visible: @width { !is_compact(width) }
                         ) {
-                            stat_box (${ let _ = game.revision(); tower_floor_badge(game.read(|g| g.sim.meta.tower_best_floor)).to_string() }, ${ i18n::TOWER_BEST }, secondary)
+                            stat_box (
+                                ${
+                                    let _ = game.revision();
+                                    tower_floor_badge(game.read(|g| g.sim.meta.tower_best_floor)).to_string()
+                                },
+                                ${ i18n::TOWER_BEST },
+                                secondary
+                            )
                         }
                         View (
                             grow: 1,
                             visible: @width { !is_compact(width) }
                         ) {
-                            stat_box (${ let _ = game.revision(); format!("{}/{}", game.read(|g| g.sim.meta.tainted_count()), CharacterId::COUNT) }, ${ i18n::TAINTED_AWAKENED }, tertiary)
+                            stat_box (
+                                ${
+                                    let _ = game.revision();
+                                    format!("{}/{}", game.read(| g | g.sim.meta.tainted_count()), CharacterId::COUNT)
+                                },
+                                ${ i18n::TAINTED_AWAKENED },
+                                tertiary
+                            )
                         }
                     }
 
@@ -212,7 +257,11 @@ pub fn records(game: model!(Game)) -> Entity {
                                 capacity: 64
                             )
                         }
-                        Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
+                        Row (
+                            width: Dimension::FULL,
+                            gap: theme::GAP_SM,
+                            align: AlignItems::Stretch
+                        ) {
                             ending_seal (game.clone(), end_takeover, lbl_takeover, primary)
                             ending_seal (game.clone(), end_drop_db, lbl_drop_db, secondary)
                             ending_seal (game.clone(), end_void, lbl_void, tertiary)
@@ -301,7 +350,10 @@ pub fn records(game: model!(Game)) -> Entity {
                                 align: AlignItems::Center,
                                 justify: JustifyContent::Center
                             ) [
-                                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                                Surface {
+                                    skin: Skin::Well,
+                                    accent: ColorToken::Primary,
+                                },
                             ] {
                                 Text (
                                     style: CAPTION,
@@ -322,7 +374,11 @@ pub fn records(game: model!(Game)) -> Entity {
                                     align: AlignItems::Stretch
                                 ) {
                                     walk ${ 0..5usize } with r by r {
-                                        Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Stretch) {
+                                        Row (
+                                            width: Dimension::FULL,
+                                            gap: theme::GAP_SM,
+                                            align: AlignItems::Stretch
+                                        ) {
                                             history_run_card (game.clone(), r * 2)
                                             history_run_card (game.clone(), r * 2 + 1)
                                         }
@@ -358,7 +414,10 @@ fn stat_box(value: prop!(String), label: prop!(Phrase), accent: ColorToken) -> E
             row_gap: 2,
             column_gap: 2
         ) [
-            Surface { skin: Skin::Stat, accent },
+            Surface {
+                skin: Skin::Stat,
+                accent,
+            },
         ] {
             Text (
                 style: FIGURE,
@@ -386,7 +445,10 @@ fn ending_seal(game: model!(Game), ending: EndingId, title: Phrase, accent: Colo
             justify: JustifyContent::SpaceBetween,
             gap: theme::GAP_SM
         ) [
-            Surface { skin: Skin::Stat, accent },
+            Surface {
+                skin: Skin::Stat,
+                accent,
+            },
         ] {
             Column (grow: 1, row_gap: 2, column_gap: 2, align: AlignItems::FlexStart) {
                 Text (
@@ -430,7 +492,9 @@ fn ending_seal(game: model!(Game), ending: EndingId, title: Phrase, accent: Colo
                         ColorToken::Outline
                     }
                 }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
         }
     }
 }
@@ -455,7 +519,10 @@ fn hero_record_tile(game: model!(Game), character: CharacterId) -> Entity {
             row_gap: 3,
             column_gap: 3
         ) [
-            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Stat,
+                accent: ColorToken::Primary,
+            },
         ] {
             Row (
                 width: Dimension::FULL,
@@ -474,7 +541,9 @@ fn hero_record_tile(game: model!(Game), character: CharacterId) -> Entity {
                     width: Dimension::px(6),
                     height: Dimension::px(6),
                     bg_color: ColorToken::Tertiary
-                ) [IgnoreHitTest]
+                ) [
+                    IgnoreHitTest,
+                ]
             }
             Row (
                 width: Dimension::FULL,
@@ -484,21 +553,18 @@ fn hero_record_tile(game: model!(Game), character: CharacterId) -> Entity {
                 Text (
                     style: TILE_SUB,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("W{}", best_wave_of(&game, character)) },
+                    text: ${ format_args!("W{}", best_wave_of(& game, character)) },
                     capacity: 8
                 )
                 Text (
                     style: TILE_SUB,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        let (runs, wins) = game.read(|g| {
-                            (g.sim.meta.char_runs(character), g.sim.meta.char_wins(character))
-                        });
-                        if runs > 0 {
-                            format!("{wins}/{runs}")
-                        } else {
-                            String::from("--")
-                        }
+                        let (runs, wins) = game
+                            .read(|g| {
+                                (g.sim.meta.char_runs(character), g.sim.meta.char_wins(character))
+                            });
+                        if runs > 0 { format!("{wins}/{runs}") } else { String::from("--") }
                     },
                     capacity: 12
                 )
@@ -524,7 +590,10 @@ fn compact_hero_slot(game: model!(Game), slot: usize) -> Entity {
             row_gap: 2,
             column_gap: 2
         ) [
-            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Stat,
+                accent: ColorToken::Primary,
+            },
         ] {
             Text (
                 style: TILE_NAME,
@@ -541,7 +610,7 @@ fn compact_hero_slot(game: model!(Game), slot: usize) -> Entity {
                 text: ${
                     let idx = usize::from(meta_ui().get().page_compact) * COMPACT_PER_PAGE + slot;
                     let ch = CharacterId::ALL[idx.min(CharacterId::COUNT - 1)];
-                    format!("W{}", best_wave_of(&game, ch))
+                    format!("W{}", best_wave_of(& game, ch))
                 },
                 capacity: 8
             )
@@ -569,24 +638,28 @@ fn pager_btn(game: model!(Game), label: &'static str, delta: i8) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| {
-                if delta > 0 {
-                    s.page_compact = (s.page_compact + 1).min(2);
-                } else {
-                    s.page_compact = s.page_compact.saturating_sub(1);
-                }
-            });
-        } {
+        ] {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${ label }
             )
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui()
+                .update(|s| {
+                    if delta > 0 {
+                        s.page_compact = (s.page_compact + 1).min(2);
+                    } else {
+                        s.page_compact = s.page_compact.saturating_sub(1);
+                    }
+                });
         }
     }
 }
@@ -692,12 +765,12 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.records_tab = tab);
-        } {
+        ] {
             View (
                 visible: ${ meta_ui().get().records_tab == tab },
                 position: Position::Absolute,
@@ -706,7 +779,10 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Primary,
+                },
                 IgnoreHitTest,
             ]
             Text (
@@ -721,7 +797,12 @@ fn records_tab_chip(game: model!(Game), tab: u8, label: Phrase) -> Entity {
                     }
                 },
                 text: ${ label }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|s| s.records_tab = tab);
         }
     }
 }
@@ -736,7 +817,10 @@ fn history_run_card(game: model!(Game), idx: usize) -> Entity {
             justify: JustifyContent::SpaceBetween,
             gap: theme::GAP_SM
         ) [
-            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Stat,
+                accent: ColorToken::Primary,
+            },
         ] {
             Column (
                 visible: ${ history_entry_at(&game, idx).is_some() },
@@ -748,21 +832,13 @@ fn history_run_card(game: model!(Game), idx: usize) -> Entity {
                 Text (
                     style: TILE_NAME,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${
-                        history_entry_at(&game, idx)
-                            .map(history_headline)
-                            .unwrap_or_default()
-                    },
+                    text: ${ history_entry_at(&game, idx).map(history_headline).unwrap_or_default() },
                     capacity: 48
                 )
                 Text (
                     style: TILE_SUB,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${
-                        history_entry_at(&game, idx)
-                            .map(history_subline)
-                            .unwrap_or_default()
-                    },
+                    text: ${ history_entry_at(&game, idx).map(history_subline).unwrap_or_default() },
                     capacity: 40
                 )
             }
@@ -780,12 +856,16 @@ fn history_run_card(game: model!(Game), idx: usize) -> Entity {
                     }
                 },
                 text: ${
-                    let flags=history_entry_at(&game,idx).map_or(0,|e|e.mode_flags);
-                    if flags & crate::sim::meta::HIST_FLAG_CLOCK_OUT!=0 {
-                        Phrase::new("Clocked","打卡")
-                    }else if flags & crate::sim::meta::HIST_FLAG_SURVIVED!=0 {
-                        Phrase::new("Survived","生存")
-                    }else if flags & HIST_FLAG_VICTORY != 0 {i18n::VICTORY}else{i18n::DEFEAT}
+                    let flags = history_entry_at(&game, idx).map_or(0, |e| e.mode_flags);
+                    if flags & crate::sim::meta::HIST_FLAG_CLOCK_OUT != 0 {
+                        Phrase::new("Clocked", "打卡")
+                    } else if flags & crate::sim::meta::HIST_FLAG_SURVIVED != 0 {
+                        Phrase::new("Survived", "生存")
+                    } else if flags & HIST_FLAG_VICTORY != 0 {
+                        i18n::VICTORY
+                    } else {
+                        i18n::DEFEAT
+                    }
                 },
                 shrink: 0
             )

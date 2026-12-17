@@ -221,34 +221,45 @@ fn wave_banner(game: model!(Game)) -> Entity {
             width: ${ Dimension::px(banner_layout(&game).width) },
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            visible: ${ game.hud().phase == Phase::Arena
-                && game.hud().boss_name.is_none() && game.hud().room_cue.is_none()
-                && game.hud().field_cue.is_none() && game.practice().is_none()
-                && game.cine() == crate::model::Cine::None
-                && entry_age(&game) < BANNER_MS
-                && banner_has_room(&game) }
-        ) [IgnoreHitTest] {
-            View (padding: Padding::hv_px(8, 3), align: AlignItems::Center) [IgnoreHitTest] {
+            visible: ${
+                game.hud().phase == Phase::Arena && game.hud().boss_name.is_none()
+                    && game.hud().room_cue.is_none() && game.hud().field_cue.is_none()
+                    && game.practice().is_none() && game.cine() == crate::model::Cine::None
+                    && entry_age(&game) < BANNER_MS && banner_has_room(&game)
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
+            View (padding: Padding::hv_px(8, 3), align: AlignItems::Center) [
+                IgnoreHitTest,
+            ] {
                 View (
-                    position: Position::Absolute, top: 0, left: 0,
-                    width: Dimension::FULL, height: Dimension::FULL,
+                    position: Position::Absolute,
+                    top: 0,
+                    left: 0,
+                    width: Dimension::FULL,
+                    height: Dimension::FULL,
                     visible: ${ game.hud().tower_active },
                     bg_color: theme::PLATE,
                     opacity: ${ banner_alpha(entry_age(&game)) }
-                ) [IgnoreHitTest]
+                ) [
+                    IgnoreHitTest,
+                ]
                 Text (
                     style: TITLE,
                     opacity: ${ banner_alpha(entry_age(&game)) },
                     font_size: ${ FontSize::pixels(banner_layout(&game).size) },
                     height: ${ Dimension::px(banner_layout(&game).text_height()) },
-                    text: ${ wave_banner_text(
-                        game.lang(),
-                        game.hud().wave,
-                        game.hud().tower_active,
-                        game.hud().tower_floor,
-                        game.hud().tower_lap,
-                        banner_layout(&game).stacked,
-                    ) },
+                    text: ${
+                        wave_banner_text(
+                            game.lang(),
+                            game.hud().wave,
+                            game.hud().tower_active,
+                            game.hud().tower_floor,
+                            game.hud().tower_lap,
+                            banner_layout(&game).stacked,
+                        )
+                    },
                     capacity: 36
                 )
             }
@@ -268,8 +279,16 @@ pub fn arena(game: model!(Game)) -> Entity {
             container: true
         ) {
             layers (game.clone())
-            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL) [
-                ArenaReadouts { game: game.clone() },
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                ArenaReadouts {
+                    game: game.clone(),
+                },
                 IgnoreHitTest,
             ]
             low_health_vignette (game.clone())
@@ -295,7 +314,9 @@ fn combat_hud(game: model!(Game)) -> Entity {
             width: ${ crate::ui::safe_area::current().width() },
             height: ${ crate::ui::safe_area::current().height() },
             container: true
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             // Top HUD (vitals, stats inspector, run state & minimap) anchored to top edge.
             Column (
                 visible: ${ !game.cine().hides_hud() },
@@ -307,7 +328,9 @@ fn combat_hud(game: model!(Game)) -> Entity {
                 row_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_SM) },
                 column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_SM) },
                 container: true
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 hud_top (game.clone())
             }
             // Bottom HUD (context interact card, weapon bar & controls) pinned
@@ -325,7 +348,9 @@ fn combat_hud(game: model!(Game)) -> Entity {
                 column_gap: @width { pick(width, theme::GAP_XS, theme::GAP_SM) },
                 justify: JustifyContent::FlexEnd,
                 container: true
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 context_hover_card (game.clone())
                 hud_bottom (game.clone())
             }
@@ -363,11 +388,15 @@ fn hud_top(game: model!(Game)) -> Entity {
             align: AlignItems::FlexStart,
             justify: JustifyContent::SpaceBetween,
             shrink: 0
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (
                 gap: theme::GAP_SM,
                 align: AlignItems::FlexStart
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 View (
                     width: @width { Dimension::px(header_pick(width, 124, 304)) },
                     padding: @width {
@@ -381,7 +410,10 @@ fn hud_top(game: model!(Game)) -> Entity {
                     column_gap: @width { header_pick(width, theme::GAP_XS, theme::GAP_LG) },
                     align: AlignItems::Center
                 ) [
-                    Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Plate,
+                        accent: ColorToken::Primary,
+                    },
                 ] {
                     View (
                         position: Position::Absolute,
@@ -391,7 +423,11 @@ fn hud_top(game: model!(Game)) -> Entity {
                         height: Dimension::FULL,
                         visible: ${ game.hud().max_hp > 0 && game.hud().hp * 10 < game.hud().max_hp * 3 }
                     ) [
-                        Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 700 },
+                        Pulse {
+                            game: game.clone(),
+                            accent: ColorToken::Error,
+                            period_ms: 700,
+                        },
                         IgnoreHitTest,
                     ]
                     vitals (game.clone())
@@ -403,11 +439,15 @@ fn hud_top(game: model!(Game)) -> Entity {
                 stats_panel (game.clone())
             }
             Column (
-                visible: ${ plate_visible(&game) && boss_strip_width(&game)==0 },
-                grow: 1, min_width: 0,
-                padding: (Dimension::px(theme::GAP_SM),Dimension::px(0)),
-                align: AlignItems::Center, container: true
-            ) [IgnoreHitTest] {
+                visible: ${ plate_visible(&game) && boss_strip_width(&game) == 0 },
+                grow: 1,
+                min_width: 0,
+                padding: (Dimension::px(theme::GAP_SM), Dimension::px(0)),
+                align: AlignItems::Center,
+                container: true
+            ) [
+                IgnoreHitTest,
+            ] {
                 boss_plate (game.clone())
             }
             Column (gap: theme::GAP_XS, align: AlignItems::FlexEnd) {
@@ -531,7 +571,9 @@ fn hud_top(game: model!(Game)) -> Entity {
                 View (
                     visible: ${ !game.hud().tower_active && game.hud().combo_tier > 0 },
                     height: Dimension::px(22)
-                ) [IgnoreHitTest]
+                ) [
+                    IgnoreHitTest,
+                ]
                 // Combo Heat pixel kill-streak badge (appears cleanly at >= 5 rapid kills)
                 Row (
                     visible: ${ game.hud().combo_tier > 0 },
@@ -549,7 +591,10 @@ fn hud_top(game: model!(Game)) -> Entity {
                     gap: 6,
                     align: AlignItems::Center
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: ColorToken::Primary,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -608,13 +653,19 @@ fn flight_label(hud: &crate::model::HudView) -> &'static str {
 #[compose]
 fn vitals(game: model!(Game)) -> Entity {
     ui! {
-        Column (style: METER, width: @width { header_pick(width, 108, 280) }) [IgnoreHitTest] {
+        Column (style: METER, width: @width { header_pick(width, 108, 280) }) [
+            IgnoreHitTest,
+        ] {
             Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
                     font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
+                    height: @width {
+                        Dimension::px(
+                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
+                        )
+                    },
                     text: ${ i18n::HP }
                 )
                 Text (
@@ -639,7 +690,11 @@ fn vitals(game: model!(Game)) -> Entity {
                     style: LABEL,
                     shrink: 0,
                     font_size: @width { header_pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
+                    height: @width {
+                        Dimension::px(
+                            header_pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY)),
+                        )
+                    },
                     text: ${ format_args!("{}/{}", game.hud().hp, game.hud().max_hp) },
                     capacity: 24
                 )
@@ -651,24 +706,38 @@ fn vitals(game: model!(Game)) -> Entity {
                 fill_color: theme::METER_HP,
                 value: ${ ratio(game.hud().hp, game.hud().max_hp) }
             )
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center,
-                visible: ${ game.hud().mobility!=crate::sim::Mobility::Ground || game.hud().flight_charge.is_some() }
-            ) [IgnoreHitTest] {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                visible: ${
+                    game.hud().mobility != crate::sim::Mobility::Ground
+                        || game.hud().flight_charge.is_some()
+                }
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if (1..=15).contains(&game.hud().flight_tenths) {ColorToken::Error} else {ColorToken::Tertiary} },
+                    text_color: ${
+                        if (1..=15).contains(&game.hud().flight_tenths) {
+                            ColorToken::Error
+                        } else {
+                            ColorToken::Tertiary
+                        }
+                    },
                     text: ${ flight_label(&game.hud()) }
                 )
                 Text (
-                    visible: ${ game.hud().flight_tenths>0 },
+                    visible: ${ game.hud().flight_tenths > 0 },
                     style: CAPTION,
                     shrink: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if game.hud().flight_tenths<=15 {ColorToken::Error} else {ColorToken::Success} },
-                    text: ${ format_args!("{}.{}s",game.hud().flight_tenths/10,game.hud().flight_tenths%10) },
+                    text_color: ${ if game.hud().flight_tenths <= 15 { ColorToken::Error } else { ColorToken::Success } },
+                    text: ${ format_args!("{}.{}s", game.hud().flight_tenths / 10, game.hud().flight_tenths % 10) },
                     capacity: 8
                 )
             }
@@ -677,7 +746,9 @@ fn vitals(game: model!(Game)) -> Entity {
                 gap: theme::GAP_XS,
                 align: AlignItems::Center,
                 visible: ${ game.hud().resign_tenths > 0 }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: CAPTION_START,
                     grow: 1,
@@ -699,7 +770,9 @@ fn vitals(game: model!(Game)) -> Entity {
             View (
                 width: Dimension::FULL,
                 visible: @width { !compact_header(width) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (
                     width: Dimension::FULL,
                     align: AlignItems::Center,
@@ -735,9 +808,15 @@ fn vitals(game: model!(Game)) -> Entity {
             // This also works when the purchase happened in a different scene.
             View (
                 width: Dimension::FULL,
-                visible: ${ game.hud().collector_eta.is_some()
-                    || !compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) }
-            ) [IgnoreHitTest] {
+                visible: ${
+                    game.hud().collector_eta.is_some()
+                        || !compact_header(
+                            Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                        )
+                }
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (
                     width: Dimension::FULL,
                     align: AlignItems::Center,
@@ -747,23 +826,22 @@ fn vitals(game: model!(Game)) -> Entity {
                         style: CAPTION_START,
                         grow: 1,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
+                        text_color: ${ if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT } },
+                        text: ${
+                            match game.hud().collector_eta {
+                                Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
+                                Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
+                                None => i18n::TECH_DEBT.get().to_string(),
+                            }
                         },
-                        text: ${ match game.hud().collector_eta {
-                            Some(0) => Phrase::new("Incoming", "审计待命").get().to_string(),
-                            Some(n) => format!("{} {n}s", Phrase::new("Audit", "审计").get()),
-                            None => i18n::TECH_DEBT.get().to_string(),
-                        } }, capacity: 40
+                        capacity: 40
                     )
                     Text (
                         style: LABEL,
                         shrink: 0,
                         font_size: theme::TEXT_CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${
-                            if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT }
-                        },
+                        text_color: ${ if game.hud().debt_pct >= 70 { ColorToken::Error } else { theme::METER_DEBT } },
                         text: ${ format_args!("{}%", game.hud().debt_pct) },
                         capacity: 8
                     )
@@ -781,7 +859,9 @@ fn vitals(game: model!(Game)) -> Entity {
             View (
                 width: Dimension::FULL,
                 visible: @width { !compact_header(width) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Row (
                     visible: ${ game.hud().transformations != 0 },
                     width: Dimension::FULL,
@@ -839,11 +919,27 @@ fn vitals(game: model!(Game)) -> Entity {
     }
 }
 
+fn run_state_materials(game: &crate::model::GameHandle) -> i64 {
+    let compact = compact_header(Fixed::from_int(
+        crate::ui::safe_area::current().content_width(),
+    ));
+    if game.practice().is_some() && compact {
+        i64::from(game.hud().kills)
+    } else {
+        i64::from(game.hud().materials)
+    }
+}
+
 /// Wave and timer as the large read-outs, with materials and tallies after.
 #[compose]
 fn run_state(game: model!(Game)) -> Entity {
     ui! {
-        Row (column_gap: @width { header_pick(width, 6, theme::GAP_SM) }, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (
+            column_gap: @width { header_pick(width, 6, theme::GAP_SM) },
+            align: AlignItems::Center
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (gap: 0, align: AlignItems::Center) {
                 Text (
                     style: CAPTION,
@@ -853,7 +949,11 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: FIGURE,
                     font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    height: @width {
+                        Dimension::px(
+                            header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                        )
+                    },
                     text: ${ format_args!("{}", game.hud().wave) },
                     capacity: 8
                 )
@@ -863,8 +963,12 @@ fn run_state(game: model!(Game)) -> Entity {
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${
-                        if game.practice()==Some(crate::model::Exercise::Retry){Phrase::new("Dodge","重练")}else if game.practice()==Some(crate::model::Exercise::Overtime) {Phrase::new("OT","加班")} else if game.practice().is_some() {
-                            Phrase::new("Try","试打")
+                        if game.practice() == Some(crate::model::Exercise::Retry) {
+                            Phrase::new("Dodge", "重练")
+                        } else if game.practice() == Some(crate::model::Exercise::Overtime) {
+                            Phrase::new("OT", "加班")
+                        } else if game.practice().is_some() {
+                            Phrase::new("Try", "试打")
                         } else if game.hud().tower_active && game.hud().tower_lockdown_secs > 0 {
                             i18n::LOCKDOWN_BADGE
                         } else {
@@ -875,7 +979,11 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: FIGURE,
                     font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    height: @width {
+                        Dimension::px(
+                            header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                        )
+                    },
                     text_color: ${
                         if game.hud().tower_lockdown_secs > 0 {
                             ColorToken::Error
@@ -884,17 +992,28 @@ fn run_state(game: model!(Game)) -> Entity {
                         }
                     },
                     text: ${
-                        if game.practice()==Some(crate::model::Exercise::Retry){
-                            let _=game.revision();
-                            game.read(|g|{let d=g.sim.drill.unwrap_or(crate::sim::Rehearsal{remaining:Fixed::ZERO,lead:Fixed::ZERO,avoided:None});
-                                match d.avoided{
-                                    Some(true)=>Phrase::new("OK","躲开").get().into(),
-                                    Some(false)=>Phrase::new("Hit","命中").get().into(),
-                                    None=>{let t=(d.remaining*10).ceil().to_int();format!("{}.{}",t/10,t%10)}
+                        if game.practice() == Some(crate::model::Exercise::Retry) {
+                            let _ = game.revision();
+                            game.read(|g| {
+                                let d = g
+                                    .sim
+                                    .drill
+                                    .unwrap_or(crate::sim::Rehearsal {
+                                        remaining: Fixed::ZERO,
+                                        lead: Fixed::ZERO,
+                                        avoided: None,
+                                    });
+                                match d.avoided {
+                                    Some(true) => Phrase::new("OK", "躲开").get().into(),
+                                    Some(false) => Phrase::new("Hit", "命中").get().into(),
+                                    None => {
+                                        let t = (d.remaining * 10).ceil().to_int();
+                                        format!("{}.{}", t / 10, t % 10)
+                                    }
                                 }
                             })
-                        }else if game.practice().is_some() {
-                            format!("{}s",game.practice_seconds())
+                        } else if game.practice().is_some() {
+                            format!("{}s", game.practice_seconds())
                         } else if game.hud().tower_active {
                             if game.hud().tower_lockdown_secs > 0 {
                                 format!("{}s", game.hud().tower_lockdown_secs)
@@ -914,9 +1033,7 @@ fn run_state(game: model!(Game)) -> Entity {
                             }
                         } else {
                             format!(
-                                "{}.{}",
-                                game.hud().time_left_tenths / 10,
-                                game.hud().time_left_tenths % 10
+                                "{}.{}", game.hud().time_left_tenths / 10, game.hud().time_left_tenths % 10
                             )
                         }
                     },
@@ -927,19 +1044,30 @@ fn run_state(game: model!(Game)) -> Entity {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ if game.practice().is_some() && compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {i18n::KILLS}
-                    else if crate::ui::safe_area::current().content_width() < 560 {
-                        Phrase::new("Mats", "材料")
-                    } else { i18n::MATERIALS } }
+                    text: ${
+                        if game.practice().is_some()
+                            && compact_header(
+                                Fixed::from_int(crate::ui::safe_area::current().content_width()),
+                            )
+                        {
+                            i18n::KILLS
+                        } else if crate::ui::safe_area::current().content_width() < 560 {
+                            Phrase::new("Mats", "材料")
+                        } else {
+                            i18n::MATERIALS
+                        }
+                    }
                 )
                 Text (
                     style: FIGURE,
                     font_size: @width { header_pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                    height: @width { Dimension::px(header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                    height: @width {
+                        Dimension::px(
+                            header_pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                        )
+                    },
                     text_color: theme::COIN,
-                    text: ${ format_args!("{}",if game.practice().is_some() && compact_header(Fixed::from_int(crate::ui::safe_area::current().content_width())) {
-                        i64::from(game.hud().kills)
-                    }else{i64::from(game.hud().materials)}) },
+                    text: ${ format_args!("{}", run_state_materials(& game)) },
                     capacity: 12
                 )
             }
@@ -1024,53 +1152,81 @@ fn boss_strip(game: model!(Game)) -> Entity {
             position: Position::Absolute,
             left: 136,
             top: ${ if boss_below_timer() { 60 } else { 6 } },
-            width: ${ Dimension::px(boss_strip_width(&game)) }, height: Dimension::px(40),
+            width: ${ Dimension::px(boss_strip_width(&game)) },
+            height: Dimension::px(40),
             padding: Padding::px(4),
-            gap: 1, align: AlignItems::Stretch
-        ) [Surface { skin: Skin::Plate, accent: ColorToken::Primary }, IgnoreHitTest] {
+            gap: 1,
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Plate,
+                accent: ColorToken::Primary,
+            },
+            IgnoreHitTest,
+        ] {
             Row (width: Dimension::FULL, gap: 4, align: AlignItems::Center) {
                 Text (
                     visible: ${ !game.hud().boss_staggered },
-                    style: CARD_NAME, grow: 1, min_width: 0,
+                    style: CARD_NAME,
+                    grow: 1,
+                    min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ColorToken::OnSurface, text: ${
+                    text_color: ColorToken::OnSurface,
+                    text: ${
                         let width = boss_strip_width(&game);
-                        if game.hud().branch_hp.is_some() && width < 154 { active_tactical_phrase(&game) }
-                        else if game.hud().boss_is_collector && width < 212 {
-                            if game.hud().lock_pct > 0 && width < 154 { HIT_DRONE }
-                            else { Phrase::new("Audit", "审计官") }
-                        } else { boss_title(&game) }
-                    }, capacity: 48
+                        if game.hud().branch_hp.is_some() && width < 154 {
+                            active_tactical_phrase(&game)
+                        } else if game.hud().boss_is_collector && width < 212 {
+                            if game.hud().lock_pct > 0 && width < 154 {
+                                HIT_DRONE
+                            } else {
+                                Phrase::new("Audit", "审计官")
+                            }
+                        } else {
+                            boss_title(&game)
+                        }
+                    },
+                    capacity: 48
                 )
                 Text (
                     visible: ${ game.hud().boss_staggered || boss_strip_width(&game) >= 154 },
-                    style: CARD_NAME, grow: 1, min_width: 0,
+                    style: CARD_NAME,
+                    grow: 1,
+                    min_width: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
                     text: ${
-                        if !game.hud().boss_staggered { compact_card_or_cue(&game) }
-                        else if boss_strip_width(&game) < 154 { Phrase::new("x1.6","x1.6") }
-                        else { i18n::BSOD_STAGGER }
+                        if !game.hud().boss_staggered {
+                            compact_card_or_cue(&game)
+                        } else if boss_strip_width(&game) < 154 {
+                            Phrase::new("x1.6", "x1.6")
+                        } else {
+                            i18n::BSOD_STAGGER
+                        }
                     },
                     capacity: 64
                 )
                 Text (
                     visible: ${ boss_strip_width(&game) >= 112 || !game.hud().boss_is_collector },
-                    style: CAPTION, shrink: 0,
+                    style: CAPTION,
+                    shrink: 0,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text: ${ format_args!("{}", phase_badge(&game)) }, capacity: 8
+                    text: ${ format_args!("{}", phase_badge(& game)) },
+                    capacity: 8
                 )
             }
             Row (width: Dimension::FULL, gap: 2) {
                 walk ${ 0..meter_segments(&game) } with slot by slot {
-                    boss_segment (game.clone(),slot)
+                    boss_segment (game.clone(), slot)
                 }
             }
             ProgressBar (
-                width: Dimension::FULL, style: METER_BAR, height: Dimension::px(theme::METER_H_THIN),
+                width: Dimension::FULL,
+                style: METER_BAR,
+                height: Dimension::px(theme::METER_H_THIN),
                 track_color: theme::TRACK,
                 fill_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
-                value: ${ ratio(game.hud().boss_posture_pct,100) }
+                value: ${ ratio(game.hud().boss_posture_pct, 100) }
             )
         }
     }
@@ -1088,14 +1244,22 @@ fn boss_plate(game: model!(Game)) -> Entity {
             visible: ${ plate_visible(&game) },
             shrink: 0,
             padding: (Dimension::px(theme::GAP_MD), Dimension::px(theme::GAP_SM)),
-            width: Dimension::FULL, max_width: 500
+            width: Dimension::FULL,
+            max_width: 500
         ) [
-            Surface { skin: Skin::Plate, accent: ColorToken::Primary },
-            Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 900 },
+            Surface {
+                skin: Skin::Plate,
+                accent: ColorToken::Primary,
+            },
+            Pulse {
+                game: game.clone(),
+                accent: ColorToken::Error,
+                period_ms: 900,
+            },
             IgnoreHitTest,
         ] {
             Row (width: Dimension::FULL, gap: theme::GAP_SM, align: AlignItems::Center) {
-                View (visible: @width { width >= Fixed::from_int(320) },shrink:0) {
+                View (visible: @width { width >= Fixed::from_int(320) }, shrink: 0) {
                     boss_portrait (game.clone())
                 }
                 Column (
@@ -1126,9 +1290,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                                 }
                             },
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${
-                                boss_title(&game)
-                            },
+                            text: ${ boss_title(&game) },
                             capacity: 32
                         )
                         Text (
@@ -1138,7 +1300,12 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             text: ${ active_spell_name(&game) },
                             capacity: 32
                         )
-                        Row (visible: @width { width >= Fixed::from_int(360) }, gap: 4, shrink: 0, align: AlignItems::Center) {
+                        Row (
+                            visible: @width { width >= Fixed::from_int(360) },
+                            gap: 4,
+                            shrink: 0,
+                            align: AlignItems::Center
+                        ) {
                             walk ${ 0..boss_segments(&game) } with slot by slot {
                                 phase_diamond (game.clone(), slot)
                             }
@@ -1147,7 +1314,7 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             style: CAPTION,
                             shrink: 0,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text: ${ format_args!("{}", phase_badge(&game)) },
+                            text: ${ format_args!("{}", phase_badge(& game)) },
                             capacity: 8
                         )
                     }
@@ -1164,20 +1331,8 @@ fn boss_plate(game: model!(Game)) -> Entity {
                             style: CAPTION_START,
                             shrink: 0,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${
-                                if game.hud().boss_staggered {
-                                    theme::METER_SHIELD
-                                } else {
-                                    theme::COIN
-                                }
-                            },
-                            text: ${
-                                if game.hud().boss_staggered {
-                                    i18n::BSOD_STAGGER
-                                } else {
-                                    i18n::POSTURE_LABEL
-                                }
-                            }
+                            text_color: ${ if game.hud().boss_staggered { theme::METER_SHIELD } else { theme::COIN } },
+                            text: ${ if game.hud().boss_staggered { i18n::BSOD_STAGGER } else { i18n::POSTURE_LABEL } }
                         )
                         ProgressBar (
                             grow: 1,
@@ -1253,8 +1408,14 @@ fn boss_portrait(game: model!(Game)) -> Entity {
             height: Dimension::px(PORTRAIT),
             shrink: 0
         ) [
-            CardSlot { slot: BOSS_SLOT, live: plate_live },
-            CardEntry { slot: BOSS_SLOT, resolve: boss_slot },
+            CardSlot {
+                slot: BOSS_SLOT,
+                live: plate_live,
+            },
+            CardEntry {
+                slot: BOSS_SLOT,
+                resolve: boss_slot,
+            },
             IgnoreHitTest,
         ] {
             card_model_entry (game.clone(), BOSS_SLOT, Some(boss_slot), PORTRAIT, 0, 0)
@@ -1292,14 +1453,14 @@ fn phase_diamond(game: model!(Game), slot: usize) -> Entity {
                 height: Dimension::FULL,
                 rotate: 45,
                 bg_color: theme::METER_BOSS
-            ) {}
+            )
             View (
                 visible: ${ slot > active_segment(&game) },
                 width: Dimension::FULL,
                 height: Dimension::FULL,
                 rotate: 45,
                 bg_color: theme::TRACK
-            ) {}
+            )
         }
     }
 }
@@ -1427,7 +1588,7 @@ fn boss_arrow(game: model!(Game)) -> Entity {
         ) [
             BossArrow { game: game.clone() },
             IgnoreHitTest,
-        ] {}
+        ]
     }
 }
 
@@ -1442,7 +1603,13 @@ fn boss_segment(game: model!(Game), slot: usize) -> Entity {
             grow: 1,
             width: Dimension::Auto,
             track_color: theme::TRACK,
-            fill_color: ${ if slot==1 && game.hud().branch_hp.is_some(){theme::METER_SHIELD}else{theme::METER_BOSS} },
+            fill_color: ${
+                if slot == 1 && game.hud().branch_hp.is_some() {
+                    theme::METER_SHIELD
+                } else {
+                    theme::METER_BOSS
+                }
+            },
             value: ${ segment_fill(&game, slot) }
         )
     }
@@ -1809,7 +1976,9 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                 column_gap: @width { pick(width, theme::GAP_XS, 0) },
                 align: AlignItems::Center,
                 shrink: 0
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 walk ${ 0..6usize } with slot by slot {
                     weapon_ring_node (game.clone(), slot)
                 }
@@ -1823,7 +1992,9 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                         bottom: Dimension::px(0),
                         left: Dimension::px(4),
                     }
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     View (
                         visible: ${ game.hud().ring_closed_loop },
                         shrink: 0,
@@ -1832,8 +2003,14 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                         align: AlignItems::Center,
                         justify: JustifyContent::Center
                     ) [
-                        Surface { skin: Skin::Badge, accent: theme::COIN },
-                        Glint { game: game.clone(), period_ms: 2400 },
+                        Surface {
+                            skin: Skin::Badge,
+                            accent: theme::COIN,
+                        },
+                        Glint {
+                            game: game.clone(),
+                            period_ms: 2400,
+                        },
                         IgnoreHitTest,
                     ] {
                         Text (
@@ -1846,7 +2023,9 @@ fn hud_bottom(game: model!(Game)) -> Entity {
                     }
                 }
             }
-            View (visible: ${ !context_docked(&game) }, grow: 1) [IgnoreHitTest]
+            View (visible: ${ !context_docked(&game) }, grow: 1) [
+                IgnoreHitTest,
+            ]
             // Right-aligned 2-row tactical dock matching the 6-Ring height (~54px).
             Column (
                 row_gap: 4,
@@ -2031,13 +2210,20 @@ fn camera_toggle(game: model!(Game)) -> Entity {
         Row (gap: theme::GAP_XS, align: AlignItems::Center, shrink: 0) {
             View (visible: @width { !is_compact(width) }, shrink: 0) {
                 Text (
-                    visible: ${ { let _ = game.revision(); game.input_mode() != InputMode::Touch && game.read(|g| g.fx.rig.third_person) } },
+                    visible: ${
+                        {
+                            let _ = game.revision();
+                            game.input_mode() != InputMode::Touch && game.read(|g| g.fx.rig.third_person)
+                        }
+                    },
                     style: CAPTION,
                     text: ${ prompt_text(game.input_mode(), PromptKind::Turn) },
                     capacity: 8,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     shrink: 0
-                ) [IgnoreHitTest]
+                ) [
+                    IgnoreHitTest,
+                ]
             }
             View (
                 height: @width { pick(width, 22, 24) },
@@ -2046,24 +2232,41 @@ fn camera_toggle(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center,
                 shrink: 0
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
-                Glint { game: game.clone(), period_ms: 2600 },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
+                Glint {
+                    game: game.clone(),
+                    period_ms: 2600,
+                },
                 InteractionFeedback,
                 CombatButton,
-            ] on Tap { game.toggle_camera(); } {
-                Row (gap: 4, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+            ] {
+                Row (gap: 4, align: AlignItems::Center, shrink: 0) [
+                    IgnoreHitTest,
+                ] {
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurface,
-                        text: ${ { let _ = game.revision(); if game.read(|g| g.fx.rig.third_person) { i18n::THIRD_PERSON } else { i18n::TOP_DOWN } } },
+                        text: ${
+                            {
+                                let _ = game.revision();
+                                if game.read(|g| g.fx.rig.third_person) {
+                                    i18n::THIRD_PERSON
+                                } else {
+                                    i18n::TOP_DOWN
+                                }
+                            }
+                        },
                         shrink: 0
                     )
                     View (visible: @width { !is_compact(width) }, shrink: 0) {
                         prompt_cap (game.clone(), PROMPT_CAMERA)
                     }
                 }
-            }
+            } on Tap { game.toggle_camera(); }
         }
     }
 }
@@ -2077,20 +2280,24 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
             visible: ${ game.ring_slots()[slot].kind != RingSlotKind::Empty },
             align: AlignItems::Center,
             gap: 0
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             weapon_slot (game.clone(), slot)
             // Live neon electric pulse marquee bridge between adjacent occupied slots.
-            View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+            View (visible: @width { !is_compact(width) }) [
+                IgnoreHitTest,
+            ] {
                 Row (
-                    visible: ${
-                        slot < 5 && game.ring_slots()[slot + 1].kind != RingSlotKind::Empty
-                    },
+                    visible: ${ slot < 5 && game.ring_slots()[slot + 1].kind != RingSlotKind::Empty },
                     width: Dimension::px(12),
                     height: Dimension::px(12),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
                     gap: 1
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     View (
                         width: Dimension::px(3),
                         height: Dimension::px(2),
@@ -2101,11 +2308,7 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
                             if s.pulsed {
                                 Color::rgb(255, 244, 156)
                             } else if (s.linked_next || closed) && phase == 0 {
-                                if closed {
-                                    Color::rgb(255, 214, 78)
-                                } else {
-                                    Color::rgb(112, 248, 255)
-                                }
+                                if closed { Color::rgb(255, 214, 78) } else { Color::rgb(112, 248, 255) }
                             } else if s.linked_next || closed {
                                 Color::rgb(52, 148, 178)
                             } else {
@@ -2124,11 +2327,7 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
                             if s.pulsed {
                                 Color::rgb(255, 252, 206)
                             } else if (s.linked_next || closed) && phase == 1 {
-                                if closed {
-                                    Color::rgb(255, 232, 118)
-                                } else {
-                                    Color::rgb(162, 252, 255)
-                                }
+                                if closed { Color::rgb(255, 232, 118) } else { Color::rgb(162, 252, 255) }
                             } else if s.linked_next || closed {
                                 Color::rgb(78, 198, 224)
                             } else {
@@ -2146,11 +2345,7 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
                             if s.pulsed {
                                 Color::rgb(255, 244, 156)
                             } else if (s.linked_next || closed) && phase == 2 {
-                                if closed {
-                                    Color::rgb(255, 214, 78)
-                                } else {
-                                    Color::rgb(112, 248, 255)
-                                }
+                                if closed { Color::rgb(255, 214, 78) } else { Color::rgb(112, 248, 255) }
                             } else if s.linked_next || closed {
                                 Color::rgb(52, 148, 178)
                             } else {
@@ -2203,7 +2398,10 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 }
             }
         ) [
-            Surface { skin: Skin::Slot, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Slot,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             // Top 2px cyber LED strip matching the Shop/Pause PCB module aesthetic.
@@ -2223,7 +2421,9 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                         ring_slot_accent(s)
                     }
                 }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -2232,7 +2432,11 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 height: Dimension::FULL,
                 visible: ${ game.ring_slots()[slot].locked }
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 480 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Error,
+                    period_ms: 480,
+                },
                 IgnoreHitTest,
             ]
             View (
@@ -2241,15 +2445,23 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL,
-                visible: ${ !game.ring_slots()[slot].locked
-                    && (game.ring_slots()[slot].pulsed || game.ring_slots()[slot].cooldown_pct > 0) }
+                visible: ${
+                    !game.ring_slots()[slot].locked
+                        && (game.ring_slots()[slot].pulsed || game.ring_slots()[slot].cooldown_pct > 0)
+                }
             ) [
-                Glint { game: game.clone(), period_ms: 1800 },
+                Glint {
+                    game: game.clone(),
+                    period_ms: 1800,
+                },
                 IgnoreHitTest,
             ]
             Row (width: Dimension::FULL, gap: 3, align: AlignItems::Center) {
                 View (
-                    visible: ${ !game.ring_slots()[slot].locked && matches!(game.ring_slots()[slot].kind, RingSlotKind::Middleware(_)) },
+                    visible: ${
+                        !game.ring_slots()[slot].locked
+                            && matches!(game.ring_slots() [slot].kind, RingSlotKind::Middleware(_))
+                    },
                     width: @width { Dimension::px(pick(width, 12, 16)) },
                     height: @width { Dimension::px(pick(width, 12, 16)) },
                     shrink: 0
@@ -2276,9 +2488,13 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                             ColorToken::OnSurface
                         }
                     },
-                    text: ${ if game.ring_slots()[slot].locked {
-                        i18n::RING_SLOT_LOCKED
-                    } else { ring_slot_phrase(game.ring_slots()[slot]) } }
+                    text: ${
+                        if game.ring_slots()[slot].locked {
+                            i18n::RING_SLOT_LOCKED
+                        } else {
+                            ring_slot_phrase(game.ring_slots()[slot])
+                        }
+                    }
                 )
             }
             tier_pips (${ game.ring_slots()[slot].tier })
@@ -2286,13 +2502,7 @@ fn weapon_slot(game: model!(Game), slot: usize) -> Entity {
                 style: METER_BAR,
                 height: Dimension::px(theme::METER_H_THIN),
                 track_color: theme::TRACK,
-                fill_color: ${
-                    if game.ring_slots()[slot].locked {
-                        ColorToken::Error
-                    } else {
-                        theme::METER_CHARGE
-                    }
-                },
+                fill_color: ${ if game.ring_slots()[slot].locked { ColorToken::Error } else { theme::METER_CHARGE } },
                 value: ${
                     let s = game.ring_slots()[slot];
                     if s.locked {
@@ -2380,7 +2590,10 @@ fn stats_panel(game: model!(Game)) -> Entity {
             column_gap: @width { pick(width, 4, theme::GAP_SM) },
             align: AlignItems::Stretch
         ) [
-            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Panel,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             // Header: title + active hero name on left, [Tab] dismiss cap on right.
@@ -2391,7 +2604,11 @@ fn stats_panel(game: model!(Game)) -> Entity {
                 justify: JustifyContent::SpaceBetween
             ) {
                 Row (
-                    visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
+                    visible: ${
+                        !matches!(
+                            game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None
+                        )
+                    },
                     gap: theme::GAP_SM,
                     align: AlignItems::Center
                 ) {
@@ -2510,7 +2727,7 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 style: CAPTION,
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: theme::TIER[1],
-                                text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(|g| g.sim.items.len())) },
+                                text: ${ format_args!("{} {}", i18n::ITEM.get(), game.read(| g | g.sim.items.len())) },
                                 capacity: 18
                             )
                         }
@@ -2525,7 +2742,10 @@ fn stats_panel(game: model!(Game)) -> Entity {
                             },
                             align: AlignItems::Center
                         ) [
-                            Surface { skin: Skin::Well, accent: theme::COIN },
+                            Surface {
+                                skin: Skin::Well,
+                                accent: theme::COIN,
+                            },
                             IgnoreHitTest,
                         ] {
                             View (
@@ -2535,7 +2755,9 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 width: Dimension::px(3),
                                 height: Dimension::px(16),
                                 bg_color: theme::COIN
-                            ) [IgnoreHitTest]
+                            ) [
+                                IgnoreHitTest,
+                            ]
                             Text (
                                 style: CAPTION_START,
                                 grow: 1,
@@ -2556,7 +2778,10 @@ fn stats_panel(game: model!(Game)) -> Entity {
                             },
                             align: AlignItems::Center
                         ) [
-                            Surface { skin: Skin::Well, accent: theme::TIER[2] },
+                            Surface {
+                                skin: Skin::Well,
+                                accent: theme::TIER[2],
+                            },
                             IgnoreHitTest,
                         ] {
                             View (
@@ -2566,7 +2791,9 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 width: Dimension::px(3),
                                 height: Dimension::px(16),
                                 bg_color: theme::TIER[2]
-                            ) [IgnoreHitTest]
+                            ) [
+                                IgnoreHitTest,
+                            ]
                             Text (
                                 style: CAPTION_START,
                                 grow: 1,
@@ -2587,7 +2814,10 @@ fn stats_panel(game: model!(Game)) -> Entity {
                             },
                             align: AlignItems::Center
                         ) [
-                            Surface { skin: Skin::Well, accent: theme::METER_DEBT },
+                            Surface {
+                                skin: Skin::Well,
+                                accent: theme::METER_DEBT,
+                            },
                             IgnoreHitTest,
                         ] {
                             View (
@@ -2598,11 +2828,17 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 height: Dimension::px(16),
                                 bg_color: ${
                                     let d = game.hud().debt_pct;
-                                    if d >= 70 { ColorToken::Error }
-                                    else if d >= 30 { theme::METER_DEBT }
-                                    else { ColorToken::Success }
+                                    if d >= 70 {
+                                        ColorToken::Error
+                                    } else if d >= 30 {
+                                        theme::METER_DEBT
+                                    } else {
+                                        ColorToken::Success
+                                    }
                                 }
-                            ) [IgnoreHitTest]
+                            ) [
+                                IgnoreHitTest,
+                            ]
                             Text (
                                 style: CAPTION_START,
                                 grow: 1,
@@ -2610,9 +2846,13 @@ fn stats_panel(game: model!(Game)) -> Entity {
                                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                                 text_color: ${
                                     let d = game.hud().debt_pct;
-                                    if d >= 70 { ColorToken::Error }
-                                    else if d >= 30 { theme::METER_DEBT }
-                                    else { ColorToken::Success }
+                                    if d >= 70 {
+                                        ColorToken::Error
+                                    } else if d >= 30 {
+                                        theme::METER_DEBT
+                                    } else {
+                                        ColorToken::Success
+                                    }
                                 },
                                 text: ${
                                     let d = game.hud().debt_pct;
@@ -2679,8 +2919,7 @@ fn stats_panel(game: model!(Game)) -> Entity {
                         active_combo_row (game.clone(), *entry.1)
                     }
                     Text (
-                        visible: ${ game.hud().transformations == 0
-                            && game.hud().tag_counts.iter().all(|&c| c == 0) },
+                        visible: ${ game.hud().transformations == 0 && game.hud().tag_counts.iter().all(|&c| c == 0) },
                         style: CAPTION_START,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                         text_color: ColorToken::OnSurfaceVariant,
@@ -2729,7 +2968,10 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             View (
@@ -2739,14 +2981,10 @@ fn combo_tag_pill(game: model!(Game), tag: TransformTag) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::px(2),
                 visible: ${ (game.hud().transformations & bit) != 0 || game.hud().tag_counts[idx] > 0 },
-                bg_color: ${
-                    if (game.hud().transformations & bit) != 0 {
-                        theme::COIN
-                    } else {
-                        theme::TIER[1]
-                    }
-                }
-            ) [IgnoreHitTest]
+                bg_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } }
+            ) [
+                IgnoreHitTest,
+            ]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -2785,8 +3023,7 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
                     let priority_rows = TransformTag::ALL
                         .iter()
                         .filter(|t| {
-                            (hud.transformations & t.bit()) != 0
-                                || hud.tag_counts[**t as usize] >= 2
+                            (hud.transformations & t.bit()) != 0 || hud.tag_counts[**t as usize] >= 2
                         })
                         .count();
                     priority_rows < 5
@@ -2804,16 +3041,13 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
             row_gap: 0,
             column_gap: 0,
             border_width: 1,
-            border_color: ${
-                if (game.hud().transformations & bit) != 0 {
-                    theme::COIN
-                } else {
-                    theme::EDGE_SOFT
-                }
-            },
+            border_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::EDGE_SOFT } },
             align: AlignItems::Stretch
         ) [
-            Surface { skin: Skin::Well, accent: theme::COIN },
+            Surface {
+                skin: Skin::Well,
+                accent: theme::COIN,
+            },
             IgnoreHitTest,
         ] {
             View (
@@ -2822,24 +3056,14 @@ fn active_combo_row(game: model!(Game), tag: TransformTag) -> Entity {
                 left: 2,
                 width: Dimension::px(3),
                 height: Dimension::px(28),
-                bg_color: ${
-                    if (game.hud().transformations & bit) != 0 {
-                        theme::COIN
-                    } else {
-                        theme::TIER[1]
-                    }
-                }
-            ) [IgnoreHitTest]
+                bg_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } }
+            ) [
+                IgnoreHitTest,
+            ]
             Text (
                 style: CAPTION_START,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if (game.hud().transformations & bit) != 0 {
-                        theme::COIN
-                    } else {
-                        theme::TIER[1]
-                    }
-                },
+                text_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } },
                 text: ${ format_args!("{} ({}/3)", name.get(), game.hud().tag_counts[idx].min(3)) },
                 capacity: 32
             )
@@ -2872,7 +3096,9 @@ fn stat_row(game: model!(Game), stat: Stat, row: usize) -> Entity {
                 border_radius: theme::RADIUS_CHIP,
                 bg_color: ColorToken::SurfaceVariant,
                 align: AlignItems::Center
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 stat_row_inner (game.clone(), stat, meta.name)
             }
         }
@@ -2883,7 +3109,9 @@ fn stat_row(game: model!(Game), stat: Stat, row: usize) -> Entity {
                 gap: theme::GAP_XS,
                 padding: (Dimension::px(5), Dimension::px(2)),
                 align: AlignItems::Center
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 stat_row_inner (game.clone(), stat, meta.name)
             }
         }
@@ -2893,7 +3121,9 @@ fn stat_row(game: model!(Game), stat: Stat, row: usize) -> Entity {
 #[compose]
 fn stat_row_inner(game: model!(Game), stat: Stat, name: crate::data::Text) -> Entity {
     ui! {
-        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center) [
+            IgnoreHitTest,
+        ] {
             Text (
                 style: CAPTION_START,
                 grow: 1,
@@ -3129,13 +3359,48 @@ fn low_health_vignette(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${ { sync_feedback(&game); low_health(&game) } },
+            visible: ${
+                {
+                    sync_feedback(&game);
+                    low_health(&game)
+                }
+            },
             opacity: ${ vignette_alpha(game.clock_ms()) }
-        ) [IgnoreHitTest] {
-            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::percent(7), bg_color: theme::VIGNETTE)
-            View (position: Position::Absolute, top: Dimension::percent(93), left: 0, width: Dimension::FULL, height: Dimension::percent(7), bg_color: theme::VIGNETTE)
-            View (position: Position::Absolute, top: Dimension::percent(7), left: 0, width: Dimension::percent(6), height: Dimension::percent(86), bg_color: theme::VIGNETTE)
-            View (position: Position::Absolute, top: Dimension::percent(7), left: Dimension::percent(94), width: Dimension::percent(6), height: Dimension::percent(86), bg_color: theme::VIGNETTE)
+        ) [
+            IgnoreHitTest,
+        ] {
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::percent(7),
+                bg_color: theme::VIGNETTE
+            )
+            View (
+                position: Position::Absolute,
+                top: Dimension::percent(93),
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::percent(7),
+                bg_color: theme::VIGNETTE
+            )
+            View (
+                position: Position::Absolute,
+                top: Dimension::percent(7),
+                left: 0,
+                width: Dimension::percent(6),
+                height: Dimension::percent(86),
+                bg_color: theme::VIGNETTE
+            )
+            View (
+                position: Position::Absolute,
+                top: Dimension::percent(7),
+                left: Dimension::percent(94),
+                width: Dimension::percent(6),
+                height: Dimension::percent(86),
+                bg_color: theme::VIGNETTE
+            )
         }
     }
 }
@@ -3150,9 +3415,16 @@ fn hit_indicator(game: model!(Game)) -> Entity {
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
-            visible: ${ { sync_feedback(&game); hit_fade(game.clock_ms()) > 0 } },
+            visible: ${
+                {
+                    sync_feedback(&game);
+                    hit_fade(game.clock_ms()) > 0
+                }
+            },
             opacity: ${ hit_fade(game.clock_ms()) }
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             View (
                 position: Position::Absolute,
                 left: ${ Dimension::percent(hit_percent(feedback().hit_deg).0) },
@@ -3180,10 +3452,13 @@ fn wave_feedback(game: model!(Game)) -> Entity {
             align: AlignItems::FlexEnd,
             row_gap: 2,
             column_gap: 2,
-            visible: ${ game.hud().phase == Phase::Arena
-                && !game.hud().tower_active
-                && !game.cine().hides_hud() }
-        ) [IgnoreHitTest] {
+            visible: ${
+                game.hud().phase == Phase::Arena && !game.hud().tower_active
+                    && !game.cine().hides_hud()
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
             View (width: @width { pick(width, 104, 268) }) {
                 ProgressBar (
                     style: METER_BAR,
@@ -3194,10 +3469,21 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                 )
             }
             Text (
-                visible: ${ { sync_feedback(&game); combo_now(game.clock_ms()) > 0 && game.hud().combo_tier == 0 } },
+                visible: ${
+                    {
+                        sync_feedback(&game);
+                        combo_now(game.clock_ms()) > 0 && game.hud().combo_tier == 0
+                    }
+                },
                 style: TITLE,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                height: @width { pick(width, Dimension::px(line_box(theme::TEXT_CAPTION)), Dimension::px(line_box(theme::TEXT_BODY))) },
+                height: @width {
+                    pick(
+                        width,
+                        Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        Dimension::px(line_box(theme::TEXT_BODY)),
+                    )
+                },
                 text_color: ColorToken::Primary,
                 text: ${ kill_popup_text(game.lang(), combo_now(game.clock_ms())) },
                 capacity: 24
@@ -3478,13 +3764,57 @@ const fn dock_paragraph() -> ParagraphStyle {
 #[compose]
 fn vault_seal() -> Entity {
     ui! {
-        View (width: 14, height: 16, shrink: 0) [IgnoreHitTest] {
-            View (position: Position::Absolute, left: 4, top: 0, width: 6, height: 2, bg_color: theme::COIN)
-            View (position: Position::Absolute, left: 2, top: 2, width: 2, height: 4, bg_color: theme::COIN)
-            View (position: Position::Absolute, left: 10, top: 2, width: 2, height: 4, bg_color: theme::COIN)
-            View (position: Position::Absolute, left: 0, top: 6, width: 14, height: 10, bg_color: theme::COIN)
-            View (position: Position::Absolute, left: 2, top: 6, width: 8, height: 2, bg_color: ColorToken::OnSurface)
-            View (position: Position::Absolute, left: 6, top: 9, width: 2, height: 5, bg_color: theme::TRACK)
+        View (width: 14, height: 16, shrink: 0) [
+            IgnoreHitTest,
+        ] {
+            View (
+                position: Position::Absolute,
+                left: 4,
+                top: 0,
+                width: 6,
+                height: 2,
+                bg_color: theme::COIN
+            )
+            View (
+                position: Position::Absolute,
+                left: 2,
+                top: 2,
+                width: 2,
+                height: 4,
+                bg_color: theme::COIN
+            )
+            View (
+                position: Position::Absolute,
+                left: 10,
+                top: 2,
+                width: 2,
+                height: 4,
+                bg_color: theme::COIN
+            )
+            View (
+                position: Position::Absolute,
+                left: 0,
+                top: 6,
+                width: 14,
+                height: 10,
+                bg_color: theme::COIN
+            )
+            View (
+                position: Position::Absolute,
+                left: 2,
+                top: 6,
+                width: 8,
+                height: 2,
+                bg_color: ColorToken::OnSurface
+            )
+            View (
+                position: Position::Absolute,
+                left: 6,
+                top: 9,
+                width: 2,
+                height: 5,
+                bg_color: theme::TRACK
+            )
         }
     }
 }
@@ -3498,28 +3828,52 @@ fn context_dock(game: model!(Game)) -> Entity {
     ui! {
         Row (
             visible: ${ context_docked(&game) },
-            grow: 1, min_width: 0, height: 46, justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+            grow: 1,
+            min_width: 0,
+            height: 46,
+            justify: JustifyContent::Center
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
-                width: Dimension::FULL, height: Dimension::FULL,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
                 max_width: ${ if gate_prompt(&game) { Dimension::px(252) } else { Dimension::FULL } },
-                padding: Padding::hv_px(9, 5), gap: 6, align: AlignItems::Center
-            ) [Surface { skin: Skin::Panel, accent: theme::COIN }] {
+                padding: Padding::hv_px(9, 5),
+                gap: 6,
+                align: AlignItems::Center
+            ) [
+                Surface {
+                    skin: Skin::Panel,
+                    accent: theme::COIN,
+                },
+            ] {
                 View (visible: ${ gate_prompt(&game) && !narrow_dock(&game) }, shrink: 0) {
                     vault_seal ()
                 }
                 Scroll (grow: 1, min_width: 0, height: Dimension::FULL, clip_children: true) {
                     Column (
-                        width: Dimension::FULL, height: Dimension::Content, min_height: 36,
-                        shrink: 0, align: AlignItems::Stretch, justify: JustifyContent::Center
+                        width: Dimension::FULL,
+                        height: Dimension::Content,
+                        min_height: 36,
+                        shrink: 0,
+                        align: AlignItems::Stretch,
+                        justify: JustifyContent::Center
                     ) {
-                        Text (style: CAPTION_START, paragraph: dock_paragraph(),
+                        Text (
+                            style: CAPTION_START,
+                            paragraph: dock_paragraph(),
                             text_color: ${ context_accent(game.hud().context_prompt) },
-                            text: ${ dock_title(&game) }, capacity: 256)
-                        Text (style: CAPTION_START, paragraph: dock_paragraph(),
+                            text: ${ dock_title(&game) },
+                            capacity: 256
+                        )
+                        Text (
+                            style: CAPTION_START,
+                            paragraph: dock_paragraph(),
                             visible: ${ context_subtitle(game.hud().context_prompt).is_some() },
                             text_color: ColorToken::OnSurface,
-                            text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) })
+                            text: ${ context_subtitle(game.hud().context_prompt).unwrap_or(Phrase::new("", "")) }
+                        )
                     }
                 }
                 context_actions (game.clone(), true)
@@ -3536,14 +3890,21 @@ fn context_hover_card(game: model!(Game)) -> Entity {
             visible: ${ show_context(&game) && !context_docked(&game) },
             // Use the gap between the two docks for the single shop action.
             // Above both docks it hides the player on short chase screens.
-            translate_y: ${ if game.hud().context_prompt == ContextPrompt::ShopBench
-                && crate::ui::safe_area::current().short_landscape() {
-                Fixed::from_int(30)
-            } else { Fixed::ZERO } },
+            translate_y: ${
+                if game.hud().context_prompt == ContextPrompt::ShopBench
+                    && crate::ui::safe_area::current().short_landscape()
+                {
+                    Fixed::from_int(30)
+                } else {
+                    Fixed::ZERO
+                }
+            },
             width: Dimension::FULL,
             justify: JustifyContent::Center,
             shrink: 0
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (
                 padding: @width { pad(width, 4, 12) },
                 max_width: @width { Dimension::px(pick(width, 350, 580)) },
@@ -3551,14 +3912,20 @@ fn context_hover_card(game: model!(Game)) -> Entity {
                 column_gap: 6,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: theme::COIN },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: theme::COIN,
+                },
             ] {
                 Row (
                     // On short screens the button already says "Open shop".
                     // A second label here would cover the hero in chase view.
-                    visible: ${ game.hud().context_prompt != ContextPrompt::ShopBench
-                        || !crate::ui::widgets::viewport_is_short() },
-                    gap: theme::GAP_XS, align: AlignItems::Center
+                    visible: ${
+                        game.hud().context_prompt != ContextPrompt::ShopBench
+                            || !crate::ui::widgets::viewport_is_short()
+                    },
+                    gap: theme::GAP_XS,
+                    align: AlignItems::Center
                 ) {
                     View (visible: ${ gate_prompt(&game) }, shrink: 0) {
                         vault_seal ()
@@ -3696,11 +4063,24 @@ fn locked_gate_slot(game: model!(Game), docked: bool, index: u8) -> Entity {
         View (
             visible: ${ gate_slot_locked(game.hud().context_prompt, index) },
             width: ${ gate_slot_width(game.hud().context_prompt, index, docked) },
-            height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
-            align: AlignItems::Center, justify: JustifyContent::Center
-        ) [Surface { skin: Skin::CardMuted, accent: theme::EDGE_SOFT }, CombatButton, IgnoreHitTest] {
+            height: ${
+                Dimension::px(
+                    if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) },
+                )
+            },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::CardMuted,
+                accent: theme::EDGE_SOFT,
+            },
+            CombatButton,
+            IgnoreHitTest,
+        ] {
             Text (
-                style: LABEL, font_size: theme::TEXT_CAPTION,
+                style: LABEL,
+                font_size: theme::TEXT_CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text_color: ColorToken::OnSurfaceVariant,
                 text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), index, docked) },
@@ -3715,23 +4095,35 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
     let button_padding = Padding::hv_px(if docked { 5 } else { 10 }, 0);
     ui! {
         Row (
-            visible: ${ !matches!(game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None) },
-            shrink: 0, gap: if docked { 4 } else { theme::GAP_SM },
+            visible: ${
+                !matches!(
+                    game.hud().context_prompt, ContextPrompt::ShopBenchRobbed | ContextPrompt::None
+                )
+            },
+            shrink: 0,
+            gap: if docked { 4 } else { theme::GAP_SM },
             align: AlignItems::Center
         ) {
             locked_gate_slot (game.clone(), docked, 0)
             View (
                 visible: ${ !gate_slot_locked(game.hud().context_prompt, 0) },
                 width: ${ gate_slot_width(game.hud().context_prompt, 0, docked) },
-                height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+                height: ${
+                    Dimension::px(
+                        if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) },
+                    )
+                },
                 padding: button_padding,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
                 CombatButton,
-            ] on Tap { game.interact_primary(); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -3740,20 +4132,27 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 0, docked) },
                     capacity: 32
                 )
-            }
+            } on Tap { game.interact_primary(); }
             locked_gate_slot (game.clone(), docked, 1)
             View (
                 visible: ${ context_has_secondary(game.hud().context_prompt) },
                 width: ${ gate_slot_width(game.hud().context_prompt, 1, docked) },
-                height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+                height: ${
+                    Dimension::px(
+                        if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) },
+                    )
+                },
                 padding: button_padding,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Error },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Error,
+                },
                 InteractionFeedback,
                 CombatButton,
-            ] on Tap { game.interact_secondary(); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -3761,18 +4160,25 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 1, docked) },
                     capacity: 32
                 )
-            }
+            } on Tap { game.interact_secondary(); }
             View (
                 visible: ${ context_has_tertiary(game.hud().context_prompt) },
-                height: ${ Dimension::px(if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) }) },
+                height: ${
+                    Dimension::px(
+                        if docked { 36 } else { pick(game.read(|g| g.input.viewport[0]), 22, 28) },
+                    )
+                },
                 padding: button_padding,
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Success },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Success,
+                },
                 InteractionFeedback,
                 CombatButton,
-            ] on Tap { game.interact_tertiary(); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -3781,7 +4187,7 @@ fn context_actions(game: model!(Game), docked: bool) -> Entity {
                     text: ${ context_action_label(game.hud().context_prompt, game.input_mode(), 2, docked) },
                     capacity: 32
                 )
-            }
+            } on Tap { game.interact_tertiary(); }
         }
     }
 }
@@ -3813,24 +4219,37 @@ fn transform_banner(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 174)),
-                right: Dimension::px(12),
-                bottom: Dimension::px(0),
-                left: Dimension::px(12),
-            } },
-            visible: ${ game.transform_banner_tag().is_some()
-                && !game.cine().hides_hud()
-                && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS }
-        ) [IgnoreHitTest] {
+            padding: @width {
+                Padding {
+                    top: Dimension::px(pick(width, 64, 174)),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
+                }
+            },
+            visible: ${
+                game.transform_banner_tag().is_some() && !game.cine().hides_hud()
+                    && game.clock_ms().saturating_sub(game.transform_banner_ms())
+                        < TRANSFORM_BANNER_MS
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (
                 padding: @width { pad(width, 6, 12) },
                 row_gap: 2,
                 column_gap: 2,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: theme::COIN },
-                Pulse { game: game.clone(), accent: theme::COIN, period_ms: 900 },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: theme::COIN,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: theme::COIN,
+                    period_ms: 900,
+                },
                 IgnoreHitTest,
             ] {
                 Text (
@@ -3895,26 +4314,40 @@ fn clean_arch_banner(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 174)),
-                right: Dimension::px(12),
-                bottom: Dimension::px(0),
-                left: Dimension::px(12),
-            } },
-            visible: ${ game.clean_arch_banner_ms() > 0
-                && !game.cine().hides_hud()
-                && game.clock_ms().saturating_sub(game.clean_arch_banner_ms()) < CLEAN_ARCH_BANNER_MS
-                && !(game.transform_banner_tag().is_some()
-                    && game.clock_ms().saturating_sub(game.transform_banner_ms()) < TRANSFORM_BANNER_MS) }
-        ) [IgnoreHitTest] {
+            padding: @width {
+                Padding {
+                    top: Dimension::px(pick(width, 64, 174)),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
+                }
+            },
+            visible: ${
+                game.clean_arch_banner_ms() > 0 && !game.cine().hides_hud()
+                    && game.clock_ms().saturating_sub(game.clean_arch_banner_ms())
+                        < CLEAN_ARCH_BANNER_MS
+                    && !(game.transform_banner_tag().is_some()
+                        && game.clock_ms().saturating_sub(game.transform_banner_ms())
+                            < TRANSFORM_BANNER_MS)
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (
                 padding: @width { pad(width, 6, 12) },
                 row_gap: 2,
                 column_gap: 2,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Success },
-                Pulse { game: game.clone(), accent: ColorToken::Success, period_ms: 900 },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Success,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Success,
+                    period_ms: 900,
+                },
                 IgnoreHitTest,
             ] {
                 Text (
@@ -3977,24 +4410,37 @@ fn shop_robbed_banner(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 174)),
-                right: Dimension::px(12),
-                bottom: Dimension::px(0),
-                left: Dimension::px(12),
-            } },
-            visible: ${ game.shop_robbed_banner_ms() > 0
-                && !game.cine().hides_hud()
-                && game.clock_ms().saturating_sub(game.shop_robbed_banner_ms()) < SHOP_ROB_BANNER_MS }
-        ) [IgnoreHitTest] {
+            padding: @width {
+                Padding {
+                    top: Dimension::px(pick(width, 64, 174)),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
+                }
+            },
+            visible: ${
+                game.shop_robbed_banner_ms() > 0 && !game.cine().hides_hud()
+                    && game.clock_ms().saturating_sub(game.shop_robbed_banner_ms())
+                        < SHOP_ROB_BANNER_MS
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (
                 padding: @width { pad(width, 6, 12) },
                 row_gap: 2,
                 column_gap: 2,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Alert, accent: ColorToken::Error },
-                Pulse { game: game.clone(), accent: ColorToken::Error, period_ms: 600 },
+                Surface {
+                    skin: Skin::Alert,
+                    accent: ColorToken::Error,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Error,
+                    period_ms: 600,
+                },
                 IgnoreHitTest,
             ] {
                 Text (
@@ -4038,24 +4484,37 @@ fn tainted_unlock_banner(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::FlexStart,
-            padding: @width { Padding {
-                top: Dimension::px(pick(width, 64, 174)),
-                right: Dimension::px(12),
-                bottom: Dimension::px(0),
-                left: Dimension::px(12),
-            } },
-            visible: ${ game.tainted_unlock_ms() > 0
-                && !game.cine().hides_hud()
-                && game.clock_ms().saturating_sub(game.tainted_unlock_ms()) < TAINTED_UNLOCK_BANNER_MS }
-        ) [IgnoreHitTest] {
+            padding: @width {
+                Padding {
+                    top: Dimension::px(pick(width, 64, 174)),
+                    right: Dimension::px(12),
+                    bottom: Dimension::px(0),
+                    left: Dimension::px(12),
+                }
+            },
+            visible: ${
+                game.tainted_unlock_ms() > 0 && !game.cine().hides_hud()
+                    && game.clock_ms().saturating_sub(game.tainted_unlock_ms())
+                        < TAINTED_UNLOCK_BANNER_MS
+            }
+        ) [
+            IgnoreHitTest,
+        ] {
             Column (
                 padding: @width { pad(width, 6, 12) },
                 row_gap: 2,
                 column_gap: 2,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Tertiary },
-                Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 700 },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Tertiary,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Tertiary,
+                    period_ms: 700,
+                },
                 IgnoreHitTest,
             ] {
                 Text (
@@ -4107,7 +4566,9 @@ fn surface_buff_strip(game: model!(Game)) -> Entity {
             visible: ${ game.hud().phase == Phase::Arena && game.hud().surface_buffs != 0 },
             gap: theme::GAP_XS,
             align: AlignItems::Center
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             surface_buff_pill (game.clone(), SURFACE_BUFF_AMERICANO, lbl_americano, col_coin)
             surface_buff_pill (game.clone(), SURFACE_BUFF_COFFEE, lbl_coffee, col_coin)
             surface_buff_pill (game.clone(), SURFACE_BUFF_CRYO, lbl_cryo, col_shield)
@@ -4128,7 +4589,10 @@ fn surface_buff_pill(game: model!(Game), bit: u8, label: Phrase, accent: ColorTo
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::Badge, accent },
+            Surface {
+                skin: Skin::Badge,
+                accent,
+            },
             IgnoreHitTest,
         ] {
             View (
@@ -4136,7 +4600,9 @@ fn surface_buff_pill(game: model!(Game), bit: u8, label: Phrase, accent: ColorTo
                 height: Dimension::px(4),
                 bg_color: accent,
                 shrink: 0
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -4548,18 +5014,22 @@ fn show_toast(game: &crate::model::GameHandle, slot: usize) -> bool {
 fn loot_toast_feed(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ game.screen() == Screen::Arena && !game.aftermath().holding() && !game.paused() && !game.full_map_open()
-                && !game.cine().hides_hud()
-                && (game.hud().phase == Phase::Arena
-                    || (game.hud().phase == Phase::Shop && game.route_picker().is_none()
-                        && !crate::ui::shop::compact())) },
+            visible: ${
+                game.screen() == Screen::Arena && !game.aftermath().holding() && !game.paused()
+                    && !game.full_map_open() && !game.cine().hides_hud()
+                    && (game.hud().phase == Phase::Arena
+                        || (game.hud().phase == Phase::Shop && game.route_picker().is_none()
+                            && !crate::ui::shop::compact()))
+            },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top + toast_layout(&game).top },
             left: ${ crate::ui::safe_area::current().left + toast_layout(&game).left },
             width: ${ Dimension::px(toast_layout(&game).width) },
             gap: 4,
             align: AlignItems::Stretch
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             walk ${ 0..3usize } with slot by slot {
                 toast_pill (game.clone(), slot)
             }
@@ -4588,8 +5058,14 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
             align: AlignItems::Stretch,
             shrink: 0
         ) [
-            Surface { skin: Skin::Toast, accent: ColorToken::Primary },
-            Glint { game: game.clone(), period_ms: 2100 },
+            Surface {
+                skin: Skin::Toast,
+                accent: ColorToken::Primary,
+            },
+            Glint {
+                game: game.clone(),
+                period_ms: 2100,
+            },
             IgnoreHitTest,
         ] {
             // Dynamic rarity/semantic 2px top LED rail flush across the toast frame.
@@ -4600,7 +5076,9 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::px(2),
                 bg_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             // Dynamic 4px glowing vertical status pillar on the left edge.
             View (
                 position: Position::Absolute,
@@ -4609,8 +5087,12 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 width: Dimension::px(4),
                 height: Dimension::px(22),
                 bg_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 }
-            ) [IgnoreHitTest]
-            Row (width: Dimension::FULL, gap: 5, align: AlignItems::Center, shrink: 0) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ]
+            Row (width: Dimension::FULL, gap: 5, align: AlignItems::Center, shrink: 0) [
+                IgnoreHitTest,
+            ] {
                 View (
                     visible: ${ toast_has_tech_icon(game.toasts()[slot]) },
                     width: Dimension::px(18),
@@ -4634,7 +5116,10 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                     justify: JustifyContent::Center,
                     shrink: 0
                 ) [
-                    Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Well,
+                        accent: ColorToken::Primary,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -4649,7 +5134,8 @@ fn toast_pill(game: model!(Game), slot: usize) -> Entity {
                 }
                 Text (
                     style: crate::ui::widgets::NOTE,
-                    grow: 1, min_width: 0,
+                    grow: 1,
+                    min_width: 0,
                     text_color: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).3 },
                     text: ${ toast_parts(game.toasts()[slot], game.lang(), game.input_mode()).1 },
                     capacity: 160

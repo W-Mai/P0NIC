@@ -99,8 +99,16 @@ pub(super) fn objective(game: model!(Game)) -> Entity {
         Column (
             visible: ${ game.hud().phase == Phase::Arena && game.hud().route.is_some() && !game.stats_panel() },
             width: @width { pick(width, 124, 304) },
-            padding: Padding::hv_px(4, 3), gap: 2, align: AlignItems::Stretch
-        ) [Surface {skin: Skin::Plate, accent: ColorToken::Primary}, IgnoreHitTest] {
+            padding: Padding::hv_px(4, 3),
+            gap: 2,
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Plate,
+                accent: ColorToken::Primary,
+            },
+            IgnoreHitTest,
+        ] {
             Text (
                 style: LABEL,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
@@ -110,9 +118,16 @@ pub(super) fn objective(game: model!(Game)) -> Entity {
                 capacity: 72
             )
             ProgressBar (
-                visible: ${ matches!(game.hud().route, Some(RouteView::Capture { .. } | RouteView::Twins { .. } | RouteView::Bounty { seconds: 1.., .. })) },
-                style: METER_BAR, height: 6,
-                track_color: theme::TRACK, fill_color: ${ color(game.hud()) },
+                visible: ${
+                    matches!(
+                        game.hud().route, Some(RouteView::Capture { .. } | RouteView::Twins { .. } |
+                        RouteView::Bounty { seconds : 1.., .. })
+                    )
+                },
+                style: METER_BAR,
+                height: 6,
+                track_color: theme::TRACK,
+                fill_color: ${ color(game.hud()) },
                 value: ${ progress(game.hud()) }
             )
         }

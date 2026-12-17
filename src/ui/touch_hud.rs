@@ -262,14 +262,13 @@ pub fn virtual_joystick(game: model!(Game)) -> Entity {
             width: Dimension::FULL,
             height: Dimension::FULL,
             visible: ${
-                game.input_mode() == InputMode::Touch
-                    && game.screen() == Screen::Arena
-                    && game.hud().phase == Phase::Arena
-                    && !game.paused()
-                    && !game.cine().hides_hud()
+                game.input_mode() == InputMode::Touch && game.screen() == Screen::Arena
+                    && game.hud().phase == Phase::Arena && !game.paused() && !game.cine().hides_hud()
             }
         ) [
-            VirtualJoystick { game: game.clone() },
+            VirtualJoystick {
+                game: game.clone(),
+            },
             IgnoreHitTest,
         ]
     }
@@ -304,13 +303,12 @@ pub fn touch_action_arc(game: model!(Game)) -> Entity {
                 }
             },
             visible: ${
-                game.input_mode() == InputMode::Touch
-                    && game.screen() == Screen::Arena
-                    && game.hud().phase == Phase::Arena
-                    && !game.paused()
-                    && !game.cine().hides_hud()
+                game.input_mode() == InputMode::Touch && game.screen() == Screen::Arena
+                    && game.hud().phase == Phase::Arena && !game.paused() && !game.cine().hides_hud()
             }
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
                 column_gap: ${ if narrow_arc() { theme::GAP_XS } else { theme::GAP_SM } },
                 align: AlignItems::FlexEnd

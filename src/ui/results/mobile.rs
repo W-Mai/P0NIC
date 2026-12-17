@@ -143,14 +143,28 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
         Column (
             visible: ${ compact() },
             width: ${ Dimension::px(panel_width()) },
-            height: ${ Dimension::px((safe_area::current().content_height() - 8).clamp(1, if tall() { 584 } else { 378 })) },
-            padding: Padding::px(6), gap: 4, align: AlignItems::Stretch
-        ) [Surface { skin: Skin::Panel, accent: ColorToken::Primary }] {
+            height: ${
+                Dimension::px(
+                    (safe_area::current().content_height() - 8)
+                        .clamp(1, if tall() { 584 } else { 378 }),
+                )
+            },
+            padding: Padding::px(6),
+            gap: 4,
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Panel,
+                accent: ColorToken::Primary,
+            },
+        ] {
             Row (
-                gap: 4, align: AlignItems::Stretch, shrink: 0,
+                gap: 4,
+                align: AlignItems::Stretch,
+                shrink: 0,
                 height: ${ if short() { 26 } else { 36 } }
             ) {
-                receipt(game.clone(),true)
+                receipt (game.clone(), true)
                 walk ${ 0..3usize } with i by i {
                     section (game.clone(), i)
                 }
@@ -158,15 +172,25 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
             report (game.clone())
             equipment (game.clone())
             records (game.clone())
-            View (width: Dimension::FULL, height: 24, shrink: 0, justify: JustifyContent::Center) [IgnoreHitTest] {
+            View (width: Dimension::FULL, height: 24, shrink: 0, justify: JustifyContent::Center) [
+                IgnoreHitTest,
+            ] {
                 award (game.clone())
                 Text (
                     visible: ${ crate::ui::achievements::results_unlock(&game).is_none() },
-                    style: CAPTION, width: Dimension::FULL, height: 20,
-                    text: ${ status(&game) }, capacity: 160
+                    style: CAPTION,
+                    width: Dimension::FULL,
+                    height: 20,
+                    text: ${ status(&game) },
+                    capacity: 160
                 )
             }
-            Row (height: ${ if short() { 30 } else { 40 } }, shrink: 0, gap: 4, align: AlignItems::Stretch) {
+            Row (
+                height: ${ if short() { 30 } else { 40 } },
+                shrink: 0,
+                gap: 4,
+                align: AlignItems::Stretch
+            ) {
                 action (game.clone(), 0)
                 action (game.clone(), 2)
                 action (game.clone(), 1)
@@ -179,19 +203,39 @@ pub(super) fn small_results(game: model!(Game)) -> Entity {
 fn section(game: model!(Game), i: usize) -> Entity {
     ui! {
         View (grow: 1, min_width: 0, align: AlignItems::Center, justify: JustifyContent::Center) [
-            Surface { skin: Skin::Secondary, accent: ColorToken::Primary }, InteractionFeedback,
-        ] on Tap {
-            game.show_results_tab([ResultsTab::Report, ResultsTab::Gear(0), ResultsTab::Records][i]);
-        } {
+            Surface {
+                skin: Skin::Secondary,
+                accent: ColorToken::Primary,
+            },
+            InteractionFeedback,
+        ] {
             View (
-                visible: ${ tab(&game) == i }, position: Position::Absolute,
-                top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
-            ) [Surface { skin: Skin::CardSelected, accent: theme::COIN }, IgnoreHitTest]
+                visible: ${ tab(&game) == i },
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Surface {
+                    skin: Skin::CardSelected,
+                    accent: theme::COIN,
+                },
+                IgnoreHitTest,
+            ]
             Text (
-                style: CAPTION, width: Dimension::FULL, height: 20,
+                style: CAPTION,
+                width: Dimension::FULL,
+                height: 20,
                 text_color: ${ if tab(&game) == i { theme::COIN } else { ColorToken::OnSurface } },
                 text: ${ [REPORT, GEAR, i18n::RECORDS][i] }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            game.show_results_tab(
+                [ResultsTab::Report, ResultsTab::Gear(0), ResultsTab::Records][i],
+            );
         }
     }
 }
@@ -212,29 +256,64 @@ fn action(game: model!(Game), slot: u8) -> Entity {
     ui! {
         View (
             visible: ${ slot != 2 || can_revive(&game) },
-            shrink: 0, width: ${ action_width(&game, slot) },
-            justify: JustifyContent::Center, align: AlignItems::Center
-        ) [Surface { skin, accent }, InteractionFeedback] on Tap {
-            match slot {
-                0 => { audio::queue_ui(&game, audio::UI_CONFIRM); game.confirm(); },
-                1 => { audio::queue_ui(&game, audio::UI_MOVE); game.back_to_title(); },
-                _ => game.hotfix_revive(),
-            }
-        } {
+            shrink: 0,
+            width: ${ action_width(&game, slot) },
+            justify: JustifyContent::Center,
+            align: AlignItems::Center
+        ) [
+            Surface { skin, accent },
+            InteractionFeedback,
+        ] {
             View (
                 visible: ${ game.focus_index() == slot && game.input_mode() != InputMode::Touch },
-                position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
-            ) [Pulse { game: game.clone(), accent, period_ms: 1600 }, IgnoreHitTest]
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Pulse {
+                    game: game.clone(),
+                    accent,
+                    period_ms: 1600,
+                },
+                IgnoreHitTest,
+            ]
             Text (
-                style: LABEL, width: Dimension::FULL, height: 20,
+                style: LABEL,
+                width: Dimension::FULL,
+                height: 20,
                 font_size: ${ if safe_area::current().content_width() < 530 { 12 } else { 16 } },
-                text_color: ${ match slot { 0 => ColorToken::OnPrimary, 1 => ColorToken::OnSurface, _ => theme::ROUTE_TWINS } },
-                text: ${ match slot {
-                    0 => i18n::RESTART.get().to_string(),
-                    1 => TITLE_BUTTON.get().to_string(),
-                    _ => revive_label(&game, true),
-                } }, capacity: 64
-            ) [IgnoreHitTest]
+                text_color: ${
+                    match slot {
+                        0 => ColorToken::OnPrimary,
+                        1 => ColorToken::OnSurface,
+                        _ => theme::ROUTE_TWINS,
+                    }
+                },
+                text: ${
+                    match slot {
+                        0 => i18n::RESTART.get().to_string(),
+                        1 => TITLE_BUTTON.get().to_string(),
+                        _ => revive_label(&game, true),
+                    }
+                },
+                capacity: 64
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            match slot {
+                0 => {
+                    audio::queue_ui(&game, audio::UI_CONFIRM);
+                    game.confirm();
+                }
+                1 => {
+                    audio::queue_ui(&game, audio::UI_MOVE);
+                    game.back_to_title();
+                }
+                _ => game.hotfix_revive(),
+            }
         }
     }
 }
@@ -243,8 +322,11 @@ fn action(game: model!(Game), slot: u8) -> Entity {
 fn stats(game: model!(Game), profile: bool) -> Entity {
     ui! {
         Row (
-            width: Dimension::FULL, height: ${ if short() { 40 } else { 58 } },
-            gap: 3, shrink: 0, align: AlignItems::Stretch
+            width: Dimension::FULL,
+            height: ${ if short() { 40 } else { 58 } },
+            gap: 3,
+            shrink: 0,
+            align: AlignItems::Stretch
         ) {
             walk ${ 0..4usize } with i by i {
                 tile (game.clone(), i, profile)
@@ -257,19 +339,28 @@ fn stats(game: model!(Game), profile: bool) -> Entity {
 fn tile(game: model!(Game), i: usize, profile: bool) -> Entity {
     ui! {
         Column (
-            grow: 1, min_width: 0,
-            align: AlignItems::Center, justify: JustifyContent::Center
-        ) [Surface { skin: Skin::Stat, accent: ColorToken::Primary }] {
+            grow: 1,
+            min_width: 0,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::Stat,
+                accent: ColorToken::Primary,
+            },
+        ] {
             Text (
                 style: FIGURE,
-                font_size: ${ if metric(&game,i,profile).1 >= 100_000 || short() { 16 } else { 22 } },
+                font_size: ${ if metric(&game, i, profile).1 >= 100_000 || short() { 16 } else { 22 } },
                 height: ${ if short() { 20 } else { 28 } },
                 text_color: ${ [theme::COIN, theme::ROUTE_TWINS, theme::METER_SHIELD, ColorToken::Secondary][i] },
-                text: ${ format_args!("{}", figure(&game,i,profile,false)) }, capacity: 16
+                text: ${ format_args!("{}", figure(& game, i, profile, false)) },
+                capacity: 16
             )
             Text (
-                style: CAPTION, height: 15,
-                text: ${ metric(&game,i,profile).0 }
+                style: CAPTION,
+                height: 15,
+                text: ${ metric(&game, i, profile).0 }
             )
         }
     }
@@ -283,9 +374,13 @@ fn mini_hero() -> bool {
 fn report(game: model!(Game)) -> Entity {
     ui! {
         Row (
-            visible: ${ tab(&game) == 0 }, width: Dimension::FULL, min_height: 0,
+            visible: ${ tab(&game) == 0 },
+            width: Dimension::FULL,
+            min_height: 0,
             direction: @width { if tall() { FlexDirection::Column } else { FlexDirection::Row } },
-            grow: 1, gap: 6, align: AlignItems::Center
+            grow: 1,
+            gap: 6,
+            align: AlignItems::Center
         ) {
             View (visible: ${ mini_hero() }, width: 68, height: 68, shrink: 0) {
                 portrait (game.clone(), 68, false)
@@ -294,26 +389,39 @@ fn report(game: model!(Game)) -> Entity {
                 portrait (game.clone(), 132, false)
             }
             Column (
-                grow: 1, min_width: 0, min_height: 0, align: AlignItems::Center,
+                grow: 1,
+                min_width: 0,
+                min_height: 0,
+                align: AlignItems::Center,
                 width: ${ if tall() { Dimension::FULL } else { Dimension::Auto } },
                 height: ${ if tall() { Dimension::Auto } else { Dimension::FULL } },
-                justify: JustifyContent::Center, row_gap: @width { if short() { 2 } else { 6 } }
+                justify: JustifyContent::Center,
+                row_gap: @width { if short() { 2 } else { 6 } }
             ) {
                 Text (
                     visible: ${ detailed() && finished(&game) },
-                    style: CAPTION, width: Dimension::FULL, height: 20, text_color: ColorToken::OnSurface,
-                    text: ${ report_line(&game) }, capacity: 160
+                    style: CAPTION,
+                    width: Dimension::FULL,
+                    height: 20,
+                    text_color: ColorToken::OnSurface,
+                    text: ${ report_line(&game) },
+                    capacity: 160
                 )
                 stats (game.clone(), false)
                 Text (
                     visible: ${ detailed() },
-                    style: CAPTION, width: Dimension::FULL, height: 20,
-                    text: ${ combat_line(&game) }, capacity: 160
+                    style: CAPTION,
+                    width: Dimension::FULL,
+                    height: 20,
+                    text: ${ combat_line(&game) },
+                    capacity: 160
                 )
                 Text (
                     visible: ${ finished(&game) },
-                    width: Dimension::FULL, height: ${ if short() { 16 } else { 24 } },
-                    style: LABEL, font_size: ${ if short() { 12 } else { 16 } },
+                    width: Dimension::FULL,
+                    height: ${ if short() { 16 } else { 24 } },
+                    style: LABEL,
+                    font_size: ${ if short() { 12 } else { 16 } },
                     text_color: ${ game.summary().map(|s| ending_meta(s.ending).3).unwrap_or(theme::COIN) },
                     text: ${ ending_copy(&game).0 }
                 )
@@ -321,9 +429,8 @@ fn report(game: model!(Game)) -> Entity {
                     style: BODY,
                     width: Dimension::FULL,
                     height: ${ if short() { 46 } else { 64 } },
-                    text: ${ if finished(&game) {
-                        ending_copy(&game).1
-                    } else { RETIRED } }, capacity: 256
+                    text: ${ if finished(&game) { ending_copy(&game).1 } else { RETIRED } },
+                    capacity: 256
                 )
             }
         }
@@ -364,24 +471,48 @@ fn ending_type(game: &GameHandle) -> String {
 fn records(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ tab(&game) == 2 }, grow: 1, min_height: 0, width: Dimension::FULL,
-            align: AlignItems::Center, justify: JustifyContent::Center,
+            visible: ${ tab(&game) == 2 },
+            grow: 1,
+            min_height: 0,
+            width: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
             row_gap: @width { if short() { 2 } else { 8 } }
         ) {
             stats (game.clone(), true)
             Text (
-                style: CAPTION, height: 18, text_color: theme::COIN,
-                text: ${ ending_type(&game) }, capacity: 128
+                style: CAPTION,
+                height: 18,
+                text_color: theme::COIN,
+                text: ${ ending_type(&game) },
+                capacity: 128
             )
             Text (
-                style: BODY, width: Dimension::FULL, height: 42,
-                text_color: ColorToken::OnSurface, text: ${ opens(&game) }, capacity: 320
+                style: BODY,
+                width: Dimension::FULL,
+                height: 42,
+                text_color: ColorToken::OnSurface,
+                text: ${ opens(&game) },
+                capacity: 320
             )
             Column (
-                visible: ${ tall() && detailed() }, width: Dimension::FULL,
-                padding: Padding::px(6), gap: 2, align: AlignItems::Stretch
-            ) [Surface { skin: Skin::Well, accent: theme::COIN }] {
-                Text (style: LABEL, height: 20, text: ${ i18n::ENDING_SEALS }, text_color: theme::COIN)
+                visible: ${ tall() && detailed() },
+                width: Dimension::FULL,
+                padding: Padding::px(6),
+                gap: 2,
+                align: AlignItems::Stretch
+            ) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: theme::COIN,
+                },
+            ] {
+                Text (
+                    style: LABEL,
+                    height: 20,
+                    text: ${ i18n::ENDING_SEALS },
+                    text_color: theme::COIN
+                )
                 walk ${ 0..EndingId::COUNT } with i by i {
                     seal (game.clone(), i)
                 }
@@ -396,12 +527,24 @@ fn seal(game: model!(Game), i: usize) -> Entity {
     ui! {
         Row (height: 20, gap: 8, align: AlignItems::Center) {
             Text (
-                style: CAPTION, width: 32, height: 18, text_color: theme::COIN,
-                text: ${ format_args!("{:02}", i + 1) }, capacity: 4
+                style: CAPTION,
+                width: 32,
+                height: 18,
+                text_color: theme::COIN,
+                text: ${ format_args!("{:02}", i + 1) },
+                capacity: 4
             )
             Text (
-                style: CAPTION, grow: 1, height: 18,
-                text_color: ${ if unlocked(&game, ending) { ending_meta(ending).3 } else { ColorToken::OnSurfaceVariant } },
+                style: CAPTION,
+                grow: 1,
+                height: 18,
+                text_color: ${
+                    if unlocked(&game, ending) {
+                        ending_meta(ending).3
+                    } else {
+                        ColorToken::OnSurfaceVariant
+                    }
+                },
                 text: ${ if unlocked(&game, ending) { ending_meta(ending).1 } else { i18n::ENDING_LOCKED } }
             )
             View (width: 32)
@@ -418,20 +561,30 @@ fn unlocked(game: &GameHandle, ending: EndingId) -> bool {
 fn equipment(game: model!(Game)) -> Entity {
     ui! {
         Column (
-            visible: ${ tab(&game) == 1 }, grow: 1, min_height: 0, width: Dimension::FULL,
-            align: AlignItems::Center, justify: JustifyContent::Center,
+            visible: ${ tab(&game) == 1 },
+            grow: 1,
+            min_height: 0,
+            width: Dimension::FULL,
+            align: AlignItems::Center,
+            justify: JustifyContent::Center,
             row_gap: @width { if short() { 2 } else { 6 } }
         ) {
             Column (
-                visible: ${ tall() && detailed() }, gap: 4,
-                align: AlignItems::Center, shrink: 0
+                visible: ${ tall() && detailed() },
+                gap: 4,
+                align: AlignItems::Center,
+                shrink: 0
             ) {
                 portrait (game.clone(), 132, false)
                 Text (style: CAPTION, height: 18, text: ${ hero_name(&game) })
             }
             Text (
-                visible: ${ tall() }, style: LABEL, height: 22, text_color: theme::COIN,
-                text: ${ format_args!("{}   {}/6", i18n::RING_CIRCUIT.get(), results_ring_count(&game)) }, capacity: 48
+                visible: ${ tall() },
+                style: LABEL,
+                height: 22,
+                text_color: theme::COIN,
+                text: ${ format_args!("{}   {}/6", i18n::RING_CIRCUIT.get(), results_ring_count(& game)) },
+                capacity: 48
             )
             Row (gap: 3, justify: JustifyContent::Center, align: AlignItems::Center, shrink: 0) {
                 walk ${ cell_range(0, WEAPON_SLOTS) } with slot by slot {
@@ -439,8 +592,12 @@ fn equipment(game: model!(Game)) -> Entity {
                 }
             }
             Text (
-                visible: ${ tall() }, style: LABEL, height: 22, text_color: theme::COIN,
-                text: ${ items_label(&game) }, capacity: 48
+                visible: ${ tall() },
+                style: LABEL,
+                height: 22,
+                text_color: theme::COIN,
+                text: ${ items_label(&game) },
+                capacity: 48
             )
             Row (gap: 3, justify: JustifyContent::Center, align: AlignItems::Center, shrink: 0) {
                 page_button (game.clone(), false)
@@ -450,26 +607,50 @@ fn equipment(game: model!(Game)) -> Entity {
                 page_button (game.clone(), true)
             }
             Column (
-                width: Dimension::FULL, height: ${ if short() { 54 } else { 72 } },
-                padding: Padding::px(3), align: AlignItems::Center, justify: JustifyContent::Center
-            ) [Surface { skin: Skin::Well, accent: ColorToken::Primary }] {
+                width: Dimension::FULL,
+                height: ${ if short() { 54 } else { 72 } },
+                padding: Padding::px(3),
+                align: AlignItems::Center,
+                justify: JustifyContent::Center
+            ) [
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
+            ] {
                 Row (width: Dimension::FULL, height: 16, align: AlignItems::Center, gap: 2) {
                     Text (
-                        style: CAPTION, width: 42, height: 16, shrink: 0,
-                        text: ${ format_args!("{}/{}", page(&game)+1, last(&game)+1) }, capacity: 16
+                        style: CAPTION,
+                        width: 42,
+                        height: 16,
+                        shrink: 0,
+                        text: ${ format_args!("{}/{}", page(& game) + 1, last(& game) + 1) },
+                        capacity: 16
                     )
                     Text (
-                        style: CAPTION, grow: 1, min_width: 0, height: 16, text_color: theme::COIN,
+                        style: CAPTION,
+                        grow: 1,
+                        min_width: 0,
+                        height: 16,
+                        text_color: theme::COIN,
                         text: ${ if focused_name(&game) == HOVER_HINT { HINT } else { focused_name(&game) } }
                     )
                     Text (
-                        style: CAPTION, width: 42, height: 16, shrink: 0, text_color: theme::COIN,
-                        text: ${ focused_tier(&game) }, capacity: 8
+                        style: CAPTION,
+                        width: 42,
+                        height: 16,
+                        shrink: 0,
+                        text_color: theme::COIN,
+                        text: ${ focused_tier(&game) },
+                        capacity: 8
                     )
                 }
                 Text (
-                    style: BODY, width: Dimension::FULL, height: ${ if short() { 30 } else { 46 } },
-                    text: ${ focused_desc(&game) }, capacity: 320
+                    style: BODY,
+                    width: Dimension::FULL,
+                    height: ${ if short() { 30 } else { 46 } },
+                    text: ${ focused_desc(&game) },
+                    capacity: 320
                 )
             }
         }
@@ -493,7 +674,11 @@ fn big_cells() -> bool {
 #[compose]
 fn gear_cell(game: model!(Game), slot: usize) -> Entity {
     ui! {
-        cell_at (game.clone(), slot, ${ if short() { 24 } else if big_cells() { WIDE_CELL } else { 34 } })
+        cell_at (
+            game.clone(),
+            slot,
+            ${ if short() { 24 } else if big_cells() { WIDE_CELL } else { 34 } }
+        )
     }
 }
 
@@ -502,23 +687,38 @@ fn page_button(game: model!(Game), next: bool) -> Entity {
     ui! {
         View (
             visible: ${ last(&game) > 0 },
-            width: 30, height: ${ if short() { 24 } else if big_cells() { WIDE_CELL } else { 34 } },
-            align: AlignItems::Center, justify: JustifyContent::Center
-        ) [Surface { skin: Skin::Quiet, accent: ColorToken::Primary }, InteractionFeedback] on Tap {
-            let current = page(&game);
-            game.show_results_tab(ResultsTab::Gear(if next {
-                current.saturating_add(1)
-            } else {
-                current.saturating_sub(1)
-            }));
-        } {
+            width: 30,
+            height: ${ if short() { 24 } else if big_cells() { WIDE_CELL } else { 34 } },
+            align: AlignItems::Center,
+            justify: JustifyContent::Center
+        ) [
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
+            InteractionFeedback,
+        ] {
             Text (
-                style: LABEL, height: 18,
-                text_color: ${ if (next && page(&game) < last(&game)) || (!next && page(&game) > 0) {
-                    theme::COIN
-                } else { theme::EDGE } },
+                style: LABEL,
+                height: 18,
+                text_color: ${
+                    if (next && page(&game) < last(&game)) || (!next && page(&game) > 0) {
+                        theme::COIN
+                    } else {
+                        theme::EDGE
+                    }
+                },
                 text: ${ if next { ">" } else { "<" } }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
+        } on Tap {
+            let current = page(&game);
+            game.show_results_tab(
+                ResultsTab::Gear(
+                    if next { current.saturating_add(1) } else { current.saturating_sub(1) },
+                ),
+            );
         }
     }
 }

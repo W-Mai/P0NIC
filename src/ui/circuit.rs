@@ -599,15 +599,12 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
             justify: if studio { JustifyContent::SpaceBetween } else { JustifyContent::FlexStart },
             align: AlignItems::Stretch,
             border_width: 1,
-            border_color: ${
-                if game.hud().ring_closed_loop {
-                    theme::COIN
-                } else {
-                    theme::EDGE
-                }
-            }
+            border_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::EDGE } }
         ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             // Top luminous PCB bus accent rail (gold on Closed-Loop, cyan otherwise).
             View (
@@ -616,14 +613,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::px(2),
-                bg_color: ${
-                    if game.hud().ring_closed_loop {
-                        theme::COIN
-                    } else {
-                        theme::METER_SHIELD
-                    }
-                }
-            ) [IgnoreHitTest]
+                bg_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::METER_SHIELD } }
+            ) [
+                IgnoreHitTest,
+            ]
 
             // Header: title, Closed-Loop status/progress, 5-Set Combo pills, and live gesture hint.
             Row (
@@ -644,18 +637,15 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         height: Dimension::px(20),
                         padding: Padding::hv_px(7, 0),
                         border_width: 1,
-                        border_color: ${
-                            if game.hud().ring_closed_loop {
-                                theme::COIN
-                            } else {
-                                theme::EDGE_SOFT
-                            }
-                        },
+                        border_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { theme::EDGE_SOFT } },
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         shrink: 0
                     ) [
-                        Surface { skin: Skin::Quiet, accent: theme::COIN },
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::COIN,
+                        },
                         IgnoreHitTest,
                     ] {
                         View (
@@ -666,26 +656,20 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             width: Dimension::FULL,
                             height: Dimension::px(2),
                             bg_color: theme::COIN
-                        ) [IgnoreHitTest]
+                        ) [
+                            IgnoreHitTest,
+                        ]
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
                             height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                            text_color: ${
-                                if game.hud().ring_closed_loop {
-                                    theme::COIN
-                                } else {
-                                    ColorToken::OnSurfaceVariant
-                                }
-                            },
+                            text_color: ${ if game.hud().ring_closed_loop { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                             text: ${
                                 if game.hud().ring_closed_loop {
                                     i18n::CLOSED_LOOP.get().to_string()
                                 } else {
                                     format!(
-                                        "{} {}/4",
-                                        i18n::RING_LINKS_PROGRESS.get(),
-                                        game.hud().ring_link_count.min(4)
+                                        "{} {}/4", i18n::RING_LINKS_PROGRESS.get(), game.hud().ring_link_count.min(4)
                                     )
                                 }
                             },
@@ -703,27 +687,55 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         }
                     }
                 }
-                Row (visible: ${studio && game.hud().phase == crate::sim::Phase::Shop},shrink:0,gap:5,align:AlignItems::Center) {
-                    View (visible:${game.undo_order().is_some()},height:Dimension::px(24),padding:Padding::hv_px(6,0),justify:JustifyContent::Center)
-                    [Surface {skin:Skin::Quiet,accent:theme::COIN},InteractionFeedback] on Tap {game.update(Game::undo_swap);} {
-                        Text (style:CAPTION,text:${Phrase::new("Undo Z","撤销 Z")})
-                    }
-                    View (height:Dimension::px(24),padding:Padding::hv_px(8,0),justify:JustifyContent::Center)
-                    [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD},InteractionFeedback] on Tap {game.update(|g|g.plan_open(None));} {
-                        Text (style:CAPTION,text_color:theme::METER_SHIELD,text:${if game.input_mode()==InputMode::Gamepad{Phrase::new("Preview L3","试排 L3")}else{Phrase::new("Preview B","试排 B")}})
-                    }
+                Row (
+                    visible: ${ studio && game.hud().phase == crate::sim::Phase::Shop },
+                    shrink: 0,
+                    gap: 5,
+                    align: AlignItems::Center
+                ) {
+                    View (
+                        visible: ${ game.undo_order().is_some() },
+                        height: Dimension::px(24),
+                        padding: Padding::hv_px(6, 0),
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::COIN,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (style: CAPTION, text: ${ Phrase::new("Undo Z", "撤销 Z") })
+                    } on Tap { game.update(Game::undo_swap); }
+                    View (
+                        height: Dimension::px(24),
+                        padding: Padding::hv_px(8, 0),
+                        justify: JustifyContent::Center
+                    ) [
+                        Surface {
+                            skin: Skin::Quiet,
+                            accent: theme::METER_SHIELD,
+                        },
+                        InteractionFeedback,
+                    ] {
+                        Text (
+                            style: CAPTION,
+                            text_color: theme::METER_SHIELD,
+                            text: ${
+                                if game.input_mode() == InputMode::Gamepad {
+                                    Phrase::new("Preview L3", "试排 L3")
+                                } else {
+                                    Phrase::new("Preview B", "试排 B")
+                                }
+                            }
+                        )
+                    } on Tap { game.update(|g| g.plan_open(None)); }
                 }
                 Text (
                     visible: ${ !studio && !crate::ui::shop::compact() },
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if game.ring_swap_armed() {
-                            theme::COIN
-                        } else {
-                            ColorToken::OnSurfaceVariant
-                        }
-                    },
+                    text_color: ${ if game.ring_swap_armed() { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                     text: ${
                         if game.ring_drag().is_some() && studio != game.paused() {
                             i18n::RING_DRAG_HINT
@@ -766,7 +778,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Quiet, accent: theme::COIN },
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: theme::COIN,
+                    },
                     IgnoreHitTest,
                 ] {
                     View (
@@ -777,7 +792,9 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         width: Dimension::FULL,
                         height: Dimension::px(2),
                         bg_color: theme::COIN
-                    ) [IgnoreHitTest]
+                    ) [
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -819,7 +836,9 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 height: Dimension::px(20),
                 gap: theme::GAP_XS,
                 align: AlignItems::Center
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -842,7 +861,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                     justify: JustifyContent::Center,
                     shrink: 0
                 ) [
-                    Surface { skin: Skin::Badge, accent: theme::COIN },
+                    Surface {
+                        skin: Skin::Badge,
+                        accent: theme::COIN,
+                    },
                     IgnoreHitTest,
                 ] {
                     View (
@@ -850,7 +872,9 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                         height: Dimension::px(3),
                         bg_color: theme::COIN,
                         shrink: 0
-                    ) [IgnoreHitTest]
+                    ) [
+                        IgnoreHitTest,
+                    ]
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -878,7 +902,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                 border_width: 1,
                 border_color: theme::EDGE
             ) [
-                Surface { skin: Skin::CardMuted, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::CardMuted,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 Text (
                     visible: ${ !selected_slot_occupied(&game) },
@@ -925,7 +952,10 @@ fn execution_ring_board(game: model!(Game), show_inline_inspector: bool, studio:
                             justify: JustifyContent::Center,
                             shrink: 0
                         ) [
-                            Surface { skin: Skin::Badge, accent: theme::COIN },
+                            Surface {
+                                skin: Skin::Badge,
+                                accent: theme::COIN,
+                            },
                             IgnoreHitTest,
                         ] {
                             Text (
@@ -1094,7 +1124,10 @@ fn synergy_combo_pill(game: model!(Game), bit: u32, label: Phrase, accent: Color
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::Badge, accent },
+            Surface {
+                skin: Skin::Badge,
+                accent,
+            },
             IgnoreHitTest,
         ] {
             View (
@@ -1102,7 +1135,9 @@ fn synergy_combo_pill(game: model!(Game), bit: u32, label: Phrase, accent: Color
                 height: Dimension::px(3),
                 bg_color: accent,
                 shrink: 0
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1125,18 +1160,15 @@ pub fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
             height: Dimension::px(20),
             padding: Padding::hv_px(6, 0),
             border_width: 1,
-            border_color: ${
-                if (game.hud().transformations & bit) != 0 {
-                    theme::COIN
-                } else {
-                    theme::EDGE
-                }
-            },
+            border_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::EDGE } },
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             shrink: 0
         ) [
-            Surface { skin: Skin::Quiet, accent: theme::COIN },
+            Surface {
+                skin: Skin::Quiet,
+                accent: theme::COIN,
+            },
             IgnoreHitTest,
         ] {
             View (
@@ -1145,24 +1177,14 @@ pub fn shop_combo_pill(game: model!(Game), tag: TransformTag) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::px(2),
-                bg_color: ${
-                    if (game.hud().transformations & bit) != 0 {
-                        theme::COIN
-                    } else {
-                        theme::TIER[1]
-                    }
-                }
-            ) [IgnoreHitTest]
+                bg_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } }
+            ) [
+                IgnoreHitTest,
+            ]
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text_color: ${
-                    if (game.hud().transformations & bit) != 0 {
-                        theme::COIN
-                    } else {
-                        theme::TIER[1]
-                    }
-                },
+                text_color: ${ if (game.hud().transformations & bit) != 0 { theme::COIN } else { theme::TIER[1] } },
                 text: ${ format_args!("{} {}/3", short.get(), game.hud().tag_counts[idx].min(3)) },
                 capacity: 16,
                 shrink: 0
@@ -1183,7 +1205,9 @@ fn circuit_bus_connector(game: model!(Game), slot: usize) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center,
             gap: 1
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             // Segment 0 of travelling signal pulse.
             View (
                 width: Dimension::px(4),
@@ -1280,8 +1304,13 @@ fn ring_node_wide(game: model!(Game), slot: usize, studio: bool) -> Entity {
                     }
                 }
             ) [
-                ShopHoverTarget { focus: focus_slot },
-                Surface { skin: Skin::Slot, accent: ColorToken::Primary },
+                ShopHoverTarget {
+                    focus: focus_slot,
+                },
+                Surface {
+                    skin: Skin::Slot,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
             ] {
                 // Top 3px full-width neon LED rail identifying role, link partner, or warning!
@@ -1544,14 +1573,16 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
                 }
             }
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-            RingCell { board: if studio { Board::ShopStrip } else { Board::PauseStrip }, slot: slot as u8 },
-        ] on Tap { game.tap_ring_slot(slot); }
-        on DragStart(drag::begin::callback(game.clone()))
-        on DragMove(drag::preview::callback(game.clone()))
-        on DragEnd(drag::drop_slot::callback(game.clone()))
-        on DragCancel { game.update(|g| g.ring_drag = None); } {
+            RingCell {
+                board: if studio { Board::ShopStrip } else { Board::PauseStrip },
+                slot: slot as u8,
+            },
+        ] {
             View (
                 position: Position::Absolute,
                 top: 0,
@@ -1563,7 +1594,11 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
                         || (game.focus_index() == focus_slot && game.input_mode() != InputMode::Touch)
                 }
             ) [
-                Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1200 },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Primary,
+                    period_ms: 1200,
+                },
                 IgnoreHitTest,
             ]
             Text (
@@ -1574,5 +1609,10 @@ fn ring_node_compact(game: model!(Game), slot: usize, studio: bool) -> Entity {
             )
             drag_outline (game.clone(), slot, studio)
         }
+            on Tap { game.tap_ring_slot(slot); }
+            on DragStart(drag::begin::callback(game.clone()))
+            on DragMove(drag::preview::callback(game.clone()))
+            on DragEnd(drag::drop_slot::callback(game.clone()))
+            on DragCancel { game.update(|g| g.ring_drag = None); }
     }
 }

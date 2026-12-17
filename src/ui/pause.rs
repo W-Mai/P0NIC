@@ -56,19 +56,28 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                pause_compact_tab().set(0);
-            } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if pause_compact_tab().get() == 0 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text_color: ${
+                        if pause_compact_tab().get() == 0 {
+                            theme::COIN
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
                     text: ${ i18n::PAUSE_TAB_MENU }
                 )
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                pause_compact_tab().set(0);
             }
             View (
                 width: Dimension::px(88),
@@ -76,19 +85,28 @@ fn compact_pause_tabs(game: model!(Game)) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                pause_compact_tab().set(1);
-            } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${ if pause_compact_tab().get() == 1 { theme::COIN } else { ColorToken::OnSurfaceVariant } },
+                    text_color: ${
+                        if pause_compact_tab().get() == 1 {
+                            theme::COIN
+                        } else {
+                            ColorToken::OnSurfaceVariant
+                        }
+                    },
                     text: ${ i18n::RING_CIRCUIT }
                 )
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                pause_compact_tab().set(1);
             }
         }
     }
@@ -106,7 +124,9 @@ pub fn pause(game: model!(Game)) -> Entity {
             height: Dimension::FULL,
             bg_color: DIM,
             container: true
-        ) [HitTarget] {
+        ) [
+            HitTarget,
+        ] {
             pause_content (game.clone())
         }
     }
@@ -133,13 +153,25 @@ fn pause_content(game: model!(Game)) -> Entity {
                 column_gap: @width { gap(width, 4, 12) },
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-                Glint { game: game.clone(), period_ms: 5200 },
+                Surface {
+                    skin: Skin::Panel,
+                    accent: ColorToken::Primary,
+                },
+                Glint {
+                    game: game.clone(),
+                    period_ms: 5200,
+                },
             ] {
                 Text (
                     style: TITLE,
                     font_size: @width { title_size(width) },
-                    height: @width { pick(width, Dimension::px(line_box(theme::TEXT_BODY)), Dimension::px(line_box(theme::TEXT_HEADLINE))) },
+                    height: @width {
+                        pick(
+                            width,
+                            Dimension::px(line_box(theme::TEXT_BODY)),
+                            Dimension::px(line_box(theme::TEXT_HEADLINE)),
+                        )
+                    },
                     text: ${ i18n::PAUSE }
                 )
                 compact_pause_tabs (game.clone())
@@ -320,13 +352,17 @@ fn pause_content(game: model!(Game)) -> Entity {
                 ) {
                     execution_ring_strip (game.clone())
                 }
-                View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
+                View (visible: @width { !is_compact(width) }) [
+                    IgnoreHitTest,
+                ] {
                     Row (
                         gap: theme::GAP_XS,
                         align: AlignItems::Center,
                         justify: JustifyContent::Center,
                         visible: ${ game.input_mode() != InputMode::Touch }
-                    ) [IgnoreHitTest] {
+                    ) [
+                        IgnoreHitTest,
+                    ] {
                         Text (
                             style: LABEL,
                             font_size: theme::TEXT_CAPTION,
@@ -363,7 +399,10 @@ fn pause_content(game: model!(Game)) -> Entity {
 fn language_switch(game: model!(Game)) -> Entity {
     ui! {
         View (padding: Padding::px(3)) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             View (
                 width: Dimension::px(SEGMENT_W * 2 + SEGMENT_GAP),
@@ -377,7 +416,11 @@ fn language_switch(game: model!(Game)) -> Entity {
                     height: Dimension::FULL,
                     visible: ${ game.focus_index() == 3 && game.input_mode() != InputMode::Touch }
                 ) [
-                    Pulse { game: game.clone(), accent: ColorToken::Primary, period_ms: 1800 },
+                    Pulse {
+                        game: game.clone(),
+                        accent: ColorToken::Primary,
+                        period_ms: 1800,
+                    },
                     IgnoreHitTest,
                 ]
                 Row (width: Dimension::FULL, height: Dimension::FULL, gap: SEGMENT_GAP) {
@@ -391,7 +434,10 @@ fn language_switch(game: model!(Game)) -> Entity {
                     width: Dimension::px(SEGMENT_W),
                     height: Dimension::px(28)
                 ) [
-                    Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Primary,
+                        accent: ColorToken::Primary,
+                    },
                     IgnoreHitTest,
                 ]
                 Row (
@@ -401,7 +447,9 @@ fn language_switch(game: model!(Game)) -> Entity {
                     width: Dimension::FULL,
                     height: Dimension::FULL,
                     gap: SEGMENT_GAP
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     segment_label (game.clone(), ${ Lang::Zh }, ${ i18n::LANG_ZH })
                     segment_label (game.clone(), ${ Lang::En }, ${ i18n::LANG_EN })
                 }
@@ -415,9 +463,12 @@ fn language_switch(game: model!(Game)) -> Entity {
 fn segment_body(game: model!(Game), lang: prop!(Lang)) -> Entity {
     ui! {
         View (width: Dimension::px(SEGMENT_W), height: Dimension::px(28)) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap { game.set_lang(lang.get()); } {}
+        ] on Tap { game.set_lang(lang.get()); }
     }
 }
 

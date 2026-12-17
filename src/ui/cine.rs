@@ -261,17 +261,19 @@ fn clear_reward(reward: Option<AuditReward>) -> String {
 pub fn cine(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Arena
-                && game.hud().phase == Phase::Arena
-                && !game.paused()
-                && game.cine() != Cine::None },
+            visible: ${
+                game.screen() == Screen::Arena && game.hud().phase == Phase::Arena && !game.paused()
+                    && game.cine() != Cine::None
+            },
             position: Position::Absolute,
             top: 0,
             left: 0,
             width: Dimension::FULL,
             height: Dimension::FULL,
             container: true
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             // Top & bottom cinema letterbox bars (BossIntro, Transform & subtle BossDeath).
             View (
                 visible: ${ matches!(game.cine(), Cine::Transform { .. }) },
@@ -280,24 +282,45 @@ pub fn cine(game: model!(Game)) -> Entity {
                 left: 0,
                 width: Dimension::FULL,
                 height: Dimension::FULL
-            ) on Tap { game.update(|g| { g.skip_cine(); }); }
+            ) on Tap {
+                game.update(|g| {
+                    g.skip_cine();
+                });
+            }
             View (
                 position: Position::Absolute,
                 top: 0,
                 left: 0,
                 width: Dimension::FULL,
-                height: ${ Dimension::Percent(Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
+                height: ${
+                    Dimension::Percent(
+                        Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms()),
+                    )
+                },
                 bg_color: ColorToken::Surface
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             View (
                 position: Position::Absolute,
-                top: ${ Dimension::Percent(Fixed::from_int(100) - Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
+                top: ${
+                    Dimension::Percent(
+                        Fixed::from_int(100)
+                            - Fixed::from_int(BAR_PCT)
+                                * bars(game.cine(), game.cine_ms(), game.cine_len_ms()),
+                    )
+                },
                 left: 0,
                 width: Dimension::FULL,
-                height: ${ Dimension::Percent(Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms())) },
+                height: ${
+                    Dimension::Percent(
+                        Fixed::from_int(BAR_PCT) * bars(game.cine(), game.cine_ms(), game.cine_len_ms()),
+                    )
+                },
                 bg_color: ColorToken::Surface
-            ) [IgnoreHitTest]
-
+            ) [
+                IgnoreHitTest,
+            ]
             cine_labels (game.clone())
         }
     }
@@ -313,11 +336,15 @@ fn cine_labels(game: model!(Game)) -> Entity {
             width: ${ crate::ui::safe_area::current().width() },
             height: ${ crate::ui::safe_area::current().height() },
             container: true
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             // 3-Piece Transformation assembly progress strip (upper-third, clear of centered 3D hero).
             Column (
-                visible: ${ matches!(game.cine(), Cine::Transform { .. })
-                    && game.cine_ms() < TRANSFORM_ORBIT_LOCK_MS + 200 },
+                visible: ${
+                    matches!(game.cine(), Cine::Transform { .. })
+                        && game.cine_ms() < TRANSFORM_ORBIT_LOCK_MS + 200
+                },
                 position: Position::Absolute,
                 top: ${ Dimension::Percent(Fixed::from_int(12)) },
                 left: 0,
@@ -325,13 +352,18 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     padding: (Dimension::px(16), Dimension::px(6)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Panel, accent: theme::COIN },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: theme::COIN,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -346,15 +378,19 @@ fn cine_labels(game: model!(Game)) -> Entity {
 
             // Bottom letterbox skip hint while assembling (before the final title plate appears).
             Column (
-                visible: ${ matches!(game.cine(), Cine::Transform { .. })
-                    && game.cine_ms() < TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140) },
+                visible: ${
+                    matches!(game.cine(), Cine::Transform { .. })
+                        && game.cine_ms() < TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140)
+                },
                 position: Position::Absolute,
                 top: ${ Dimension::Percent(Fixed::from_int(92)) },
                 left: 0,
                 width: Dimension::FULL,
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     style: CAPTION,
                     font_size: theme::TEXT_CAPTION,
@@ -366,8 +402,10 @@ fn cine_labels(game: model!(Game)) -> Entity {
 
             // 3-Piece Transformation final showcase title plate (lower-third, cleanly below hero).
             Column (
-                visible: ${ matches!(game.cine(), Cine::Transform { .. })
-                    && game.cine_ms() >= TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140) },
+                visible: ${
+                    matches!(game.cine(), Cine::Transform { .. })
+                        && game.cine_ms() >= TRANSFORM_ORBIT_LOCK_MS.saturating_sub(140)
+                },
                 position: Position::Absolute,
                 top: @width { Dimension::Percent(Fixed::from_int(pick(width, 60, 66))) },
                 left: 0,
@@ -375,15 +413,20 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ transform_plate_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     padding: (Dimension::px(20), Dimension::px(10)),
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
                 ) [
-                    Surface { skin: Skin::Panel, accent: theme::COIN },
-                ] on Tap { game.update(|g| { g.skip_cine(); }); } {
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: theme::COIN,
+                    },
+                ] {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -393,7 +436,11 @@ fn cine_labels(game: model!(Game)) -> Entity {
                     )
                     Text (
                         font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY))) },
+                        height: @width {
+                            Dimension::px(
+                                pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY)),
+                            )
+                        },
                         text_color: ColorToken::OnSurface,
                         text: ${
                             match game.cine() {
@@ -417,6 +464,10 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ skip_hint(game.input_mode()) }
                     )
+                } on Tap {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
                 }
             }
 
@@ -430,7 +481,9 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     width: @width { pick(width, Dimension::FULL, Dimension::px(540)) },
                     padding: (Dimension::px(12), Dimension::px(8)),
@@ -438,8 +491,11 @@ fn cine_labels(game: model!(Game)) -> Entity {
                     row_gap: 3,
                     column_gap: 3
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-                ] on Tap { game.update(|g| { g.skip_cine(); }); } {
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
+                ] {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -452,9 +508,21 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurface,
-                        text: ${ typed_of(game.cine(), role_of(&game), game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        text: ${
+                            typed_of(
+                                game.cine(),
+                                role_of(&game),
+                                game.cine_ms(),
+                                game.cine_len_ms(),
+                                game.lang(),
+                            )
+                        },
                         capacity: 160
                     )
+                } on Tap {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
                 }
             }
 
@@ -468,20 +536,29 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     width: @width { pick(width, Dimension::px(280), Dimension::px(380)) },
                     padding: (Dimension::px(16), Dimension::px(6)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Error },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Error,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
                         style: LABEL,
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                        height: @width {
+                            Dimension::px(
+                                pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                            )
+                        },
                         text_color: ColorToken::Error,
                         text: ${ warn_text(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
@@ -500,15 +577,20 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     padding: (Dimension::px(18), Dimension::px(10)),
                     align: AlignItems::Center,
                     row_gap: 4,
                     column_gap: 4
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-                ] on Tap { game.update(|g| { g.skip_cine(); }); } {
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
+                ] {
                     Text (
                         style: LABEL,
                         font_size: theme::TEXT_CAPTION,
@@ -516,14 +598,20 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         text_color: ColorToken::Primary,
                         text: ${
                             match game.cine() {
-                                Cine::BossIntro { boss, major } => act_badge_for_boss(boss, role_of(&game), major),
+                                Cine::BossIntro { boss, major } => {
+                                    act_badge_for_boss(boss, role_of(&game), major)
+                                }
                                 _ => i18n::ACT_MID_BADGE,
                             }
                         }
                     )
                     Text (
                         font_size: @width { pick(width, theme::TEXT_HEADLINE, theme::TEXT_DISPLAY) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY))) },
+                        height: @width {
+                            Dimension::px(
+                                pick(width, line_box(theme::TEXT_HEADLINE), line_box(theme::TEXT_DISPLAY)),
+                            )
+                        },
                         text_color: ColorToken::OnSurface,
                         text: ${ name_of(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
@@ -533,7 +621,15 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                         height: @width { Dimension::px(pick(width, line_box(theme::TEXT_CAPTION), line_box(theme::TEXT_BODY))) },
                         text_color: ColorToken::OnSurfaceVariant,
-                        text: ${ typed_of(game.cine(), role_of(&game), game.cine_ms(), game.cine_len_ms(), game.lang()) },
+                        text: ${
+                            typed_of(
+                                game.cine(),
+                                role_of(&game),
+                                game.cine_ms(),
+                                game.cine_len_ms(),
+                                game.lang(),
+                            )
+                        },
                         capacity: 160
                     )
                     Text (
@@ -543,6 +639,10 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         text_color: ColorToken::OnSurfaceVariant,
                         text: ${ skip_hint(game.input_mode()) }
                     )
+                } on Tap {
+                    game.update(|g| {
+                        g.skip_cine();
+                    });
                 }
             }
 
@@ -556,20 +656,29 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 padding: (Dimension::px(12), Dimension::px(0)),
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     width: @width { pick(width, Dimension::px(240), Dimension::px(300)) },
                     padding: (Dimension::px(16), Dimension::px(6)),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
                         style: LABEL,
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
-                        height: @width { Dimension::px(pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE))) },
+                        height: @width {
+                            Dimension::px(
+                                pick(width, line_box(theme::TEXT_BODY), line_box(theme::TEXT_HEADLINE)),
+                            )
+                        },
                         text_color: ColorToken::Primary,
                         text: ${ card_name_of(game.cine(), role_of(&game), game.lang()) },
                         capacity: 48
@@ -586,14 +695,19 @@ fn cine_labels(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 align: AlignItems::Center,
                 opacity: ${ fade_alpha(game.cine_ms(), game.cine_len_ms()) }
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 Column (
                     padding: (Dimension::px(22), Dimension::px(8)),
                     align: AlignItems::Center,
                     row_gap: 2,
                     column_gap: 2
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Success },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Success,
+                    },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -601,15 +715,26 @@ fn cine_labels(game: model!(Game)) -> Entity {
                         font_size: @width { pick(width, theme::TEXT_BODY, theme::TEXT_HEADLINE) },
                         height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
                         text_color: ${ if game.audit_reward().is_some() { theme::COIN } else { ColorToken::Success } },
-                        text: ${ if game.audit_reward().is_some() {
-                            Phrase::new("DEBT CLEARED  0%", "技术债已核销  0%")
-                        } else { i18n::CINE_BOSS_CLEARED } }
+                        text: ${
+                            if game.audit_reward().is_some() {
+                                Phrase::new("DEBT CLEARED  0%", "技术债已核销  0%")
+                            } else {
+                                i18n::CINE_BOSS_CLEARED
+                            }
+                        }
                     )
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text_color: ${ if game.audit_reward().is_some() { ColorToken::OnSurface } else { ColorToken::OnSurfaceVariant } },
-                        text: ${ clear_reward(game.audit_reward()) }, capacity: 128
+                        text_color: ${
+                            if game.audit_reward().is_some() {
+                                ColorToken::OnSurface
+                            } else {
+                                ColorToken::OnSurfaceVariant
+                            }
+                        },
+                        text: ${ clear_reward(game.audit_reward()) },
+                        capacity: 128
                     )
                 }
             }

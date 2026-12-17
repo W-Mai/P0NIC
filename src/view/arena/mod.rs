@@ -49,8 +49,16 @@ pub fn layers(game: model!(Game)) -> Entity {
         ) [
             resolution::Battlefield,
         ] {
-            View (position: Position::Absolute, top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL) [
-                ground::ArenaGround { game: game.clone() },
+            View (
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                ground::ArenaGround {
+                    game: game.clone(),
+                },
             ]
         }
     }

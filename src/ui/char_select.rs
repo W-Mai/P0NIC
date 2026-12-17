@@ -166,7 +166,10 @@ fn slot_cap(game: model!(Game), slot: u8) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (style: SLOT_CAP_TEXT, text: ${ format_args!("{digit}") }, capacity: 4)
@@ -252,7 +255,10 @@ pub fn char_select(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true, game: game.clone() },
+                Backdrop {
+                    glow: true,
+                    game: game.clone(),
+                },
             ]
             Column (
                 position: Position::Absolute,
@@ -334,8 +340,14 @@ fn character_card(game: model!(Game), character: CharacterId, slot: u8) -> Entit
             scale_x: ${ deal_scale(&game, slot) },
             scale_y: ${ deal_scale(&game, slot) }
         ) [
-            CardSlot { slot, live: char_select_live },
-            CardEntry { slot, resolve: hero_slot },
+            CardSlot {
+                slot,
+                live: char_select_live,
+            },
+            CardEntry {
+                slot,
+                resolve: hero_slot,
+            },
         ] {
             View (
                 visible: ${ game.selected_character() == character },
@@ -398,7 +410,9 @@ fn character_card_body(game: model!(Game), character: CharacterId, slot: u8) -> 
             align: AlignItems::Stretch,
             row_gap: @width { gap(width, 2, 4) },
             column_gap: @width { gap(width, 2, 4) }
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
                 visible: @width { !is_compact(width) },
                 width: Dimension::FULL,
@@ -412,9 +426,7 @@ fn character_card_body(game: model!(Game), character: CharacterId, slot: u8) -> 
             Text (
                 style: CARD_NAME,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
-                height: @width {
-                    Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY)))
-                },
+                height: @width { Dimension::px(line_box(pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY))) },
                 text: ${ i18n::phrase(def.name) }
             )
             Text (
@@ -464,7 +476,9 @@ fn locked_wide(character: CharacterId) -> Entity {
             align: AlignItems::Stretch,
             row_gap: 2,
             column_gap: 2
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
                 width: Dimension::FULL,
                 height: Dimension::px(20),
@@ -491,9 +505,7 @@ fn locked_wide(character: CharacterId) -> Entity {
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                 text: ${
                     format_args!(
-                        "{} {} {}",
-                        lock_head(character).get(),
-                        lock_number(character).unwrap_or(0),
+                        "{} {} {}", lock_head(character).get(), lock_number(character).unwrap_or(0),
                         lock_tail(character).get()
                     )
                 },
@@ -519,7 +531,9 @@ fn locked_compact() -> Entity {
             height: Dimension::FULL,
             align: AlignItems::Center,
             justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Text (
                 style: LOCK_LINE,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -545,8 +559,14 @@ fn character_detail(game: model!(Game)) -> Entity {
             row_gap: @width { gap(width, 8, 16) },
             column_gap: @width { gap(width, 8, 16) }
         ) [
-            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-            Glint { game: game.clone(), period_ms: 2600 },
+            Surface {
+                skin: Skin::Panel,
+                accent: ColorToken::Primary,
+            },
+            Glint {
+                game: game.clone(),
+                period_ms: 2600,
+            },
         ] {
             View (
                 visible: ${ game.selected_tainted() },
@@ -747,7 +767,10 @@ fn stamp_badge(game: model!(Game), bit: u8, label: Phrase, ink: Color) -> Entity
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (
@@ -781,8 +804,14 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
             row_gap: 8,
             column_gap: 8
         ) [
-            Surface { skin: Skin::Panel, accent: ColorToken::Primary },
-            Glint { game: game.clone(), period_ms: 2600 },
+            Surface {
+                skin: Skin::Panel,
+                accent: ColorToken::Primary,
+            },
+            Glint {
+                game: game.clone(),
+                period_ms: 2600,
+            },
         ] {
             View (
                 visible: ${ game.selected_tainted() },
@@ -792,8 +821,15 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Surface { skin: Skin::Hero, accent: ColorToken::Tertiary },
-                Pulse { game: game.clone(), accent: ColorToken::Tertiary, period_ms: 2200 },
+                Surface {
+                    skin: Skin::Hero,
+                    accent: ColorToken::Tertiary,
+                },
+                Pulse {
+                    game: game.clone(),
+                    accent: ColorToken::Tertiary,
+                    period_ms: 2200,
+                },
                 IgnoreHitTest,
             ]
             Row (
@@ -809,13 +845,7 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                             style: LABEL,
                             font_size: theme::TEXT_HEADLINE,
                             height: Dimension::px(line_box(theme::TEXT_HEADLINE)),
-                            text_color: ${
-                                if game.selected_tainted() {
-                                    ColorToken::Tertiary
-                                } else {
-                                    ColorToken::OnSurface
-                                }
-                            },
+                            text_color: ${ if game.selected_tainted() { ColorToken::Tertiary } else { ColorToken::OnSurface } },
                             text: ${
                                 if game.selected_tainted() {
                                     tainted_phrase(game.selected_character()).0
@@ -837,9 +867,12 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                     align: AlignItems::Center,
                     justify: JustifyContent::Center
                 ) [
-                    Surface { skin: Skin::Quiet, accent: ColorToken::Tertiary },
+                    Surface {
+                        skin: Skin::Quiet,
+                        accent: ColorToken::Tertiary,
+                    },
                     InteractionFeedback,
-                ] on Tap { game.toggle_tainted(); } {
+                ] {
                     View (
                         visible: ${ game.selected_tainted() },
                         position: Position::Absolute,
@@ -848,7 +881,10 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                         width: Dimension::FULL,
                         height: Dimension::FULL
                     ) [
-                        Surface { skin: Skin::Secondary, accent: ColorToken::Tertiary },
+                        Surface {
+                            skin: Skin::Secondary,
+                            accent: ColorToken::Tertiary,
+                        },
                         IgnoreHitTest,
                     ]
                     Text (
@@ -873,8 +909,10 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                                 i18n::TAINTED_HUD_PILL
                             }
                         }
-                    ) [IgnoreHitTest]
-                }
+                    ) [
+                        IgnoreHitTest,
+                    ]
+                } on Tap { game.toggle_tainted(); }
             }
             Text (
                 style: NOTE,
@@ -888,12 +926,22 @@ fn character_detail_portrait(game: model!(Game)) -> Entity {
                     }
                 }
             )
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, wrap: FlexWrap::Wrap) {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                wrap: FlexWrap::Wrap
+            ) {
                 walk ${ 0..4usize } with slot by slot {
                     weapon_chip (game.clone(), slot)
                 }
             }
-            Row (width: Dimension::FULL, gap: theme::GAP_XS, align: AlignItems::Center, justify: JustifyContent::FlexStart) {
+            Row (
+                width: Dimension::FULL,
+                gap: theme::GAP_XS,
+                align: AlignItems::Center,
+                justify: JustifyContent::FlexStart
+            ) {
                 walk ${ 0..4usize } with slot by slot {
                     stat_chip (game.clone(), slot)
                 }
@@ -961,13 +1009,25 @@ fn weapon_chip(game: model!(Game), slot: usize) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Key, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Key,
+                accent: ColorToken::Primary,
+            },
             IgnoreHitTest,
         ] {
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                text: ${ i18n::phrase(game.selected_character().def().start_weapons.get(slot).map_or(("", ""), |w| w.def().name)) }
+                text: ${
+                    i18n::phrase(
+                        game
+                            .selected_character()
+                            .def()
+                            .start_weapons
+                            .get(slot)
+                            .map_or(("", ""), |w| w.def().name),
+                    )
+                }
             )
         }
     }
@@ -982,7 +1042,10 @@ fn stat_chip(game: model!(Game), slot: usize) -> Entity {
             padding: (Dimension::px(8), Dimension::px(4)),
             align: AlignItems::Center
         ) [
-            Surface { skin: Skin::Stat, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Stat,
+                accent: ColorToken::Primary,
+            },
         ] {
             Text (
                 style: CAPTION,
@@ -1004,7 +1067,9 @@ fn stat_chip(game: model!(Game), slot: usize) -> Entity {
 #[compose]
 fn big_swatch(palette: prop!(Palette)) -> Entity {
     ui! {
-        Row (gap: 2, align: AlignItems::Center) [IgnoreHitTest] {
+        Row (gap: 2, align: AlignItems::Center) [
+            IgnoreHitTest,
+        ] {
             View (style: BIG_CHIP, bg_color: ${ rgb(palette.get().primary) })
             View (style: BIG_CHIP, bg_color: ${ rgb(palette.get().secondary) })
             View (style: BIG_CHIP, bg_color: ${ rgb(palette.get().accent) })
@@ -1026,7 +1091,10 @@ fn danger_switch(game: model!(Game)) -> Entity {
                 prompt_cap (game.clone(), PROMPT_TAB_PREV)
             }
             View (padding: Padding::px(3)) [
-                Surface { skin: Skin::Well, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Well,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 Row (gap: 3) {
                     walk ${ 0..=5u8 } with level by level {
@@ -1063,9 +1131,12 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.set_danger(level); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -1074,7 +1145,7 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                     text: ${ format_args!("{level}") },
                     capacity: 4
                 )
-            }
+            } on Tap { game.set_danger(level); }
             View (
                 visible: ${ game.danger() != level },
                 width: Dimension::FULL,
@@ -1082,9 +1153,12 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                 align: AlignItems::Center,
                 justify: JustifyContent::Center
             ) [
-                Surface { skin: Skin::Key, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Key,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.set_danger(level); } {
+            ] {
                 Text (
                     style: LABEL,
                     font_size: theme::TEXT_CAPTION,
@@ -1093,7 +1167,7 @@ fn danger_segment(game: model!(Game), level: u8) -> Entity {
                     text: ${ format_args!("{level}") },
                     capacity: 4
                 )
-            }
+            } on Tap { game.set_danger(level); }
         }
     }
 }
@@ -1125,9 +1199,12 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                     }
                 }
             ) [
-                Surface { skin: Skin::Secondary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Secondary,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.back(); } {
+            ] {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                     View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
                     Text (
@@ -1152,7 +1229,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         prompt_cap (game.clone(), PROMPT_BACK)
                     }
                 }
-            }
+            } on Tap { game.back(); }
             View (
                 width: @width {
                     if !is_compact(width) {
@@ -1173,9 +1250,12 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                     }
                 }
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap { game.confirm(); } {
+            ] {
                 Row (width: Dimension::FULL, height: Dimension::FULL, align: AlignItems::Center) {
                     View (width: Dimension::px(KEY_SLOT_W), height: Dimension::px(1))
                     Text (
@@ -1201,7 +1281,7 @@ pub(crate) fn actions(game: model!(Game)) -> Entity {
                         prompt_cap_on_primary (game.clone(), PROMPT_CONFIRM)
                     }
                 }
-            }
+            } on Tap { game.confirm(); }
         }
     }
 }

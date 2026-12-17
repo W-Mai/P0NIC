@@ -161,10 +161,16 @@ fn tint(game: &GameHandle, slot: usize) -> Option<ColorToken> {
 pub fn drag_outline(game: model!(Game), slot: usize, studio: bool) -> Entity {
     ui! {
         View (
-            position: Position::Absolute, left: 0, top: 0,
-            width: Dimension::FULL, height: Dimension::FULL,
+            position: Position::Absolute,
+            left: 0,
+            top: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
             visible: ${ studio != game.paused() && tint(&game, slot).is_some() },
-            border_width: 3, border_color: ${ tint(&game,slot).unwrap_or(theme::EDGE) }
-        ) [IgnoreHitTest]
+            border_width: 3,
+            border_color: ${ tint(&game, slot).unwrap_or(theme::EDGE) }
+        ) [
+            IgnoreHitTest,
+        ]
     }
 }

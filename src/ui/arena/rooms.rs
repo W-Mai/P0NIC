@@ -129,11 +129,29 @@ fn field_tip(h: crate::model::HudView) -> Phrase {
 #[compose]
 pub(super) fn field(game: model!(Game)) -> Entity {
     ui! {
-        Column (visible:${game.hud().field_cue.is_some() && !game.stats_panel() && game.cine()==crate::model::Cine::None},
-            width:@width{pick(width,124,304)},padding:Padding::hv_px(4,3),align:AlignItems::Stretch)
-        [Surface{skin:Skin::Plate,accent:theme::METER_SHIELD},IgnoreHitTest]{
-            Text (style:LABEL,font_size:@width{pick(width,theme::TEXT_CAPTION,theme::TEXT_BODY)},
-                height:@width{pick(width,16,22)},text_color:ColorToken::OnSurface,text:${field_tip(game.hud()).get().to_string()},capacity:64)
+        Column (
+            visible: ${
+                game.hud().field_cue.is_some() && !game.stats_panel()
+                    && game.cine() == crate::model::Cine::None
+            },
+            width: @width { pick(width, 124, 304) },
+            padding: Padding::hv_px(4, 3),
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Plate,
+                accent: theme::METER_SHIELD,
+            },
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width { pick(width, 16, 22) },
+                text_color: ColorToken::OnSurface,
+                text: ${ field_tip(game.hud()).get().to_string() },
+                capacity: 64
+            )
         }
     }
 }
@@ -141,13 +159,38 @@ pub(super) fn field(game: model!(Game)) -> Entity {
 #[compose]
 pub(super) fn brief(game: model!(Game)) -> Entity {
     ui! {
-        Column (visible:${game.hud().room_cue.is_some() && !game.stats_panel() && game.hud().boss_name.is_none()},
-            width:@width{pick(width,124,304)},padding:Padding::hv_px(4,3),gap:2,align:AlignItems::Stretch)
-        [Surface{skin:Skin::Plate,accent:theme::METER_SHIELD},IgnoreHitTest]{
-            Text (style:LABEL,font_size:@width{pick(width,theme::TEXT_CAPTION,theme::TEXT_BODY)},
-                height:@width{pick(width,16,22)},text_color:theme::COIN,text:${heading(game.hud())},capacity:96)
-            Text (style:LABEL,font_size:@width{pick(width,theme::TEXT_CAPTION,theme::TEXT_BODY)},
-                height:@width{pick(width,16,22)},text_color:ColorToken::OnSurface,text:${detail(game.hud())},capacity:96)
+        Column (
+            visible: ${
+                game.hud().room_cue.is_some() && !game.stats_panel()
+                    && game.hud().boss_name.is_none()
+            },
+            width: @width { pick(width, 124, 304) },
+            padding: Padding::hv_px(4, 3),
+            gap: 2,
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Plate,
+                accent: theme::METER_SHIELD,
+            },
+            IgnoreHitTest,
+        ] {
+            Text (
+                style: LABEL,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width { pick(width, 16, 22) },
+                text_color: theme::COIN,
+                text: ${ heading(game.hud()) },
+                capacity: 96
+            )
+            Text (
+                style: LABEL,
+                font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
+                height: @width { pick(width, 16, 22) },
+                text_color: ColorToken::OnSurface,
+                text: ${ detail(game.hud()) },
+                capacity: 96
+            )
         }
     }
 }

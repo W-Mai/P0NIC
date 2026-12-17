@@ -120,37 +120,78 @@ pub(super) fn aftermath(game: model!(Game)) -> Entity {
     ui! {
         View (
             visible: ${ game.aftermath().outcome != Outcome::None && !game.paused() },
-            position: Position::Absolute, top: 0, left: 0,
-            width: Dimension::FULL, height: Dimension::FULL
-        ) [IgnoreHitTest] {
+            position: Position::Absolute,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL
+        ) [
+            IgnoreHitTest,
+        ] {
             View (
-                position: Position::Absolute, top: 0, left: 0,
-                width: Dimension::FULL, height: Dimension::FULL
-            ) [Curtain { game: game.clone() }, IgnoreHitTest]
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
+            ) [
+                Curtain { game: game.clone() },
+                IgnoreHitTest,
+            ]
             Row (
                 visible: ${ lettering(game.aftermath()) > 0 },
                 position: Position::Absolute,
-                top: ${ current().top + current().content_height() * if game.aftermath().blocking { 23 } else { 34 } / 100 },
-                left: ${ current().left }, width: ${ current().width() },
-                justify: JustifyContent::Center, align: AlignItems::Center, gap: 6,
+                top: ${
+                    current().top
+                        + current().content_height() * if game.aftermath().blocking { 23 } else { 34 }
+                            / 100
+                },
+                left: ${ current().left },
+                width: ${ current().width() },
+                justify: JustifyContent::Center,
+                align: AlignItems::Center,
+                gap: 6,
                 opacity: ${ lettering(game.aftermath()) }
-            ) [IgnoreHitTest] {
-                View (width: ${ wing(game.aftermath()) }, height: 2,
-                    bg_color: ${ accent(game.aftermath()) }) [IgnoreHitTest]
-                Column (align: AlignItems::Center, padding: Padding::hv_px(12, 5),
-                    bg_color: theme::SCRIM) [IgnoreHitTest] {
-                    Text (style: LABEL, font_size: ${ size(game.aftermath()) },
+            ) [
+                IgnoreHitTest,
+            ] {
+                View (
+                    width: ${ wing(game.aftermath()) },
+                    height: 2,
+                    bg_color: ${ accent(game.aftermath()) }
+                ) [
+                    IgnoreHitTest,
+                ]
+                Column (
+                    align: AlignItems::Center,
+                    padding: Padding::hv_px(12, 5),
+                    bg_color: theme::SCRIM
+                ) [
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: ${ size(game.aftermath()) },
                         height: ${ line_box(size(game.aftermath())) },
                         text_color: ${ accent(game.aftermath()) },
-                        text: ${ title(game.aftermath().outcome) })
+                        text: ${ title(game.aftermath().outcome) }
+                    )
                 }
-                View (width: ${ wing(game.aftermath()) }, height: 2,
-                    bg_color: ${ accent(game.aftermath()) }) [IgnoreHitTest]
+                View (
+                    width: ${ wing(game.aftermath()) },
+                    height: 2,
+                    bg_color: ${ accent(game.aftermath()) }
+                ) [
+                    IgnoreHitTest,
+                ]
             }
             View (
                 visible: ${ game.aftermath().holding() },
-                position: Position::Absolute, top: 0, left: 0,
-                width: Dimension::FULL, height: Dimension::FULL
+                position: Position::Absolute,
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
             ) on Tap { game.update(|g| g.skip_aftermath()); }
         }
     }

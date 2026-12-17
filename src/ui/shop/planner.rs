@@ -436,16 +436,49 @@ fn socket_info(g: &GameHandle, slot: usize) -> (String, ColorToken) {
 #[compose]
 fn socket(game: model!(Game), i: usize) -> Entity {
     ui! {
-        Column (grow:1,min_width:0, height:Dimension::FULL, padding:Padding::hv_px(4,0),gap:2,
-            border_width:2,border_color:${color(&game,i)},justify:JustifyContent::Center,align:AlignItems::Stretch)
-        [Surface {skin:Skin::Quiet,accent:theme::METER_SHIELD}, InteractionFeedback]
-        on Tap {game.update(|g| {
-            if g.plan.is_some_and(|p|p.trade.is_some()) {g.trade_in_at(i)} else {g.plan_slot(i)}
-        });} {
-            Text (style:OFFER_ACTION,text_color:${if color(&game,i)==theme::EDGE_SOFT{ColorToken::OnSurface}else{color(&game,i)}},
-                 text:${socket_label(&game,i)},capacity:120)
-            Text (style:OFFER_ACTION,text_color:${socket_info(&game,i).1},
-                 text:${socket_info(&game,i).0},capacity:96)
+        Column (
+            grow: 1,
+            min_width: 0,
+            height: Dimension::FULL,
+            padding: Padding::hv_px(4, 0),
+            gap: 2,
+            border_width: 2,
+            border_color: ${ color(&game, i) },
+            justify: JustifyContent::Center,
+            align: AlignItems::Stretch
+        ) [
+            Surface {
+                skin: Skin::Quiet,
+                accent: theme::METER_SHIELD,
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: OFFER_ACTION,
+                text_color: ${
+                    if color(&game, i) == theme::EDGE_SOFT {
+                        ColorToken::OnSurface
+                    } else {
+                        color(&game, i)
+                    }
+                },
+                text: ${ socket_label(&game, i) },
+                capacity: 120
+            )
+            Text (
+                style: OFFER_ACTION,
+                text_color: ${ socket_info(&game, i).1 },
+                text: ${ socket_info(&game, i).0 },
+                capacity: 96
+            )
+        } on Tap {
+            game.update(|g| {
+                if g.plan.is_some_and(|p| p.trade.is_some()) {
+                    g.trade_in_at(i)
+                } else {
+                    g.plan_slot(i)
+                }
+            });
         }
     }
 }
@@ -475,13 +508,51 @@ fn action(g: &GameHandle, i: usize) -> Phrase {
 #[compose]
 fn control(game: model!(Game), i: usize) -> Entity {
     ui! {
-        View (grow:1,min_width:0, height:Dimension::FULL,
-            visible:${match i {1=>game.undo_order().is_some()&&game.plan().is_some_and(|p|p.offer.is_none()),2=>picking(&game)||!game.hud().daily_run,_=>true}},
-            justify:JustifyContent::Center,align:AlignItems::Center)
-        [Surface {skin:if i==3 {Skin::Card} else {Skin::Quiet}, accent:if i==3 {theme::COIN}else{theme::METER_SHIELD}}, InteractionFeedback]
-        on Tap {game.update(|g|match i{0=>g.plan_cancel(),1=>g.undo_swap(),2 if g.plan.is_some_and(|p|p.trade.is_some())=>g.expand_trade_in(),2=>g.test_plan(),_=>g.plan_accept()});} {
-            Text (style:OFFER_ACTION,text_color:${if i==2 && picking(&game){theme::METER_SHIELD}else if i>=2 && !game.plan().is_some_and(|p|p.ready){ColorToken::OnSurfaceVariant}else if i==3{theme::COIN}else{ColorToken::OnSurface}},
-                text:${action(&game,i)})
+        View (
+            grow: 1,
+            min_width: 0,
+            height: Dimension::FULL,
+            visible: ${
+                match i {
+                    1 => {
+                        game.undo_order().is_some() && game.plan().is_some_and(|p| p.offer.is_none())
+                    }
+                    2 => picking(&game) || !game.hud().daily_run,
+                    _ => true,
+                }
+            },
+            justify: JustifyContent::Center,
+            align: AlignItems::Center
+        ) [
+            Surface {
+                skin: if i == 3 { Skin::Card } else { Skin::Quiet },
+                accent: if i == 3 { theme::COIN } else { theme::METER_SHIELD },
+            },
+            InteractionFeedback,
+        ] {
+            Text (
+                style: OFFER_ACTION,
+                text_color: ${
+                    if i == 2 && picking(&game) {
+                        theme::METER_SHIELD
+                    } else if i >= 2 && !game.plan().is_some_and(|p| p.ready) {
+                        ColorToken::OnSurfaceVariant
+                    } else if i == 3 {
+                        theme::COIN
+                    } else {
+                        ColorToken::OnSurface
+                    }
+                },
+                text: ${ action(&game, i) }
+            )
+        } on Tap {
+            game.update(|g| match i {
+                0 => g.plan_cancel(),
+                1 => g.undo_swap(),
+                2 if g.plan.is_some_and(|p| p.trade.is_some()) => g.expand_trade_in(),
+                2 => g.test_plan(),
+                _ => g.plan_accept(),
+            });
         }
     }
 }
@@ -489,48 +560,184 @@ fn control(game: model!(Game), i: usize) -> Entity {
 #[compose]
 pub(super) fn planner(game: model!(Game)) -> Entity {
     ui! {
-        View (visible:${game.plan().is_some() && game.practice().is_none()},
-            position:Position::Absolute,top:${area().top},left:${area().left},width:${area().width()},height:${area().height()},
-            justify:JustifyContent::Center,align:AlignItems::Center,container:true) [HitTarget] {
-            Column (width:${Dimension::px(surface_width())},height:${Dimension::px(surface_height(&game))},
-                row_gap:${if short(){3}else{7}},padding:@width{Padding::px(if width<Fixed::from_int(680){6}else{10})},align:AlignItems::Stretch)
-            [Surface{skin:Skin::Plate,accent:theme::METER_SHIELD}] {
-                Row (width:Dimension::FULL,shrink:0,gap:4,align:AlignItems::Center) {
-                    Text (style:CAPTION_START,grow:1,min_width:0,text_color:theme::COIN,text:${title(&game)},capacity:120)
-                    Text (style:OFFER_ACTION,visible:${!narrow() && !picking(&game)},text_color:theme::METER_SHIELD,text:${bonus(&game)},capacity:96)
+        View (
+            visible: ${ game.plan().is_some() && game.practice().is_none() },
+            position: Position::Absolute,
+            top: ${ area().top },
+            left: ${ area().left },
+            width: ${ area().width() },
+            height: ${ area().height() },
+            justify: JustifyContent::Center,
+            align: AlignItems::Center,
+            container: true
+        ) [
+            HitTarget,
+        ] {
+            Column (
+                width: ${ Dimension::px(surface_width()) },
+                height: ${ Dimension::px(surface_height(&game)) },
+                row_gap: ${ if short() { 3 } else { 7 } },
+                padding: @width { Padding::px(if width < Fixed::from_int(680) { 6 } else { 10 }) },
+                align: AlignItems::Stretch
+            ) [
+                Surface {
+                    skin: Skin::Plate,
+                    accent: theme::METER_SHIELD,
+                },
+            ] {
+                Row (width: Dimension::FULL, shrink: 0, gap: 4, align: AlignItems::Center) {
+                    Text (
+                        style: CAPTION_START,
+                        grow: 1,
+                        min_width: 0,
+                        text_color: theme::COIN,
+                        text: ${ title(&game) },
+                        capacity: 120
+                    )
+                    Text (
+                        style: OFFER_ACTION,
+                        visible: ${ !narrow() && !picking(&game) },
+                        text_color: theme::METER_SHIELD,
+                        text: ${ bonus(&game) },
+                        capacity: 96
+                    )
                 }
-                Text (style:CAPTION_START,shrink:0,text:${balance(&game)},capacity:160)
-                Text (style:CAPTION_START,visible:${narrow() && !picking(&game)},text_color:theme::METER_SHIELD,text:${bonus(&game)},capacity:96)
-                walk ${0..2usize} with row by row {
-                    Row (width:Dimension::FULL,height:${Dimension::px(card_h())},gap:4,shrink:0,align:AlignItems::Stretch) {
-                        socket(game.clone(),row*3)
-                        socket(game.clone(),row*3+1)
-                        socket(game.clone(),row*3+2)
+                Text (style: CAPTION_START, shrink: 0, text: ${ balance(&game) }, capacity: 160)
+                Text (
+                    style: CAPTION_START,
+                    visible: ${ narrow() && !picking(&game) },
+                    text_color: theme::METER_SHIELD,
+                    text: ${ bonus(&game) },
+                    capacity: 96
+                )
+                walk ${ 0..2usize } with row by row {
+                    Row (
+                        width: Dimension::FULL,
+                        height: ${ Dimension::px(card_h()) },
+                        gap: 4,
+                        shrink: 0,
+                        align: AlignItems::Stretch
+                    ) {
+                        socket (game.clone(), row * 3)
+                        socket (game.clone(), row * 3 + 1)
+                        socket (game.clone(), row * 3 + 2)
                     }
                 }
-                View (visible:${picking(&game)},grow:1,min_height:0,justify:JustifyContent::Center) {
-                    Text (style:CAPTION_START,text_color:theme::COIN, text:${
-                        if game.input_mode()==InputMode::Touch {Phrase::new("Net cost includes sale. Confirm debt separately.", "实付已扣除卖价，挂账需另行确认。")} else {Phrase::new("Click a slot to trade. Confirm debt separately.", "点击格子直接换购，挂账需另行确认。")}
-                    })
+                View (
+                    visible: ${ picking(&game) },
+                    grow: 1,
+                    min_height: 0,
+                    justify: JustifyContent::Center
+                ) {
+                    Text (
+                        style: CAPTION_START,
+                        text_color: theme::COIN,
+                        text: ${
+                            if game.input_mode() == InputMode::Touch {
+                                Phrase::new(
+                                    "Net cost includes sale. Confirm debt separately.",
+                                    "实付已扣除卖价，挂账需另行确认。",
+                                )
+                            } else {
+                                Phrase::new(
+                                    "Click a slot to trade. Confirm debt separately.",
+                                    "点击格子直接换购，挂账需另行确认。",
+                                )
+                            }
+                        }
+                    )
                 }
-                Scroll (visible:${!picking(&game)},width:Dimension::FULL,grow:1,min_height:0,clip_children:true) {
-                    Column (width:Dimension::FULL,height:Dimension::Content,gap:4,shrink:0,align:AlignItems::Stretch) {
-                        Text (style:BODY,text_color:ColorToken::Success,text:${change(&game,true)},capacity:2048)
-                        Text (style:BODY,text_color:ColorToken::Error,text:${change(&game,false)},capacity:2048)
-                        Text (style:BODY,text_color:theme::COIN,text:${report(&game)},capacity:256)
-                        Text (style:BODY,visible:${game.input_mode()!=InputMode::Touch && !short()},text_color:ColorToken::OnSurfaceVariant,
-                            text:${if game.input_mode()==InputMode::Gamepad {Phrase::new("D-pad · Y trial · RB stance · A apply · B cancel","方向键选格  Y 试打  RB 打法  A 确认  B 取消")} else {Phrase::new("Arrows · T trial · Tab stance · Enter apply · Esc cancel","方向键选格  T 试打  Tab 打法  回车确认  Esc 取消")}})
+                Scroll (
+                    visible: ${ !picking(&game) },
+                    width: Dimension::FULL,
+                    grow: 1,
+                    min_height: 0,
+                    clip_children: true
+                ) {
+                    Column (
+                        width: Dimension::FULL,
+                        height: Dimension::Content,
+                        gap: 4,
+                        shrink: 0,
+                        align: AlignItems::Stretch
+                    ) {
+                        Text (
+                            style: BODY,
+                            text_color: ColorToken::Success,
+                            text: ${ change(&game, true) },
+                            capacity: 2048
+                        )
+                        Text (
+                            style: BODY,
+                            text_color: ColorToken::Error,
+                            text: ${ change(&game, false) },
+                            capacity: 2048
+                        )
+                        Text (
+                            style: BODY,
+                            text_color: theme::COIN,
+                            text: ${ report(&game) },
+                            capacity: 256
+                        )
+                        Text (
+                            style: BODY,
+                            visible: ${ game.input_mode() != InputMode::Touch && !short() },
+                            text_color: ColorToken::OnSurfaceVariant,
+                            text: ${
+                                if game.input_mode() == InputMode::Gamepad {
+                                    Phrase::new(
+                                        "D-pad · Y trial · RB stance · A apply · B cancel",
+                                        "方向键选格  Y 试打  RB 打法  A 确认  B 取消",
+                                    )
+                                } else {
+                                    Phrase::new(
+                                        "Arrows · T trial · Tab stance · Enter apply · Esc cancel",
+                                        "方向键选格  T 试打  Tab 打法  回车确认  Esc 取消",
+                                    )
+                                }
+                            }
+                        )
                     }
                 }
-                Row (width:Dimension::FULL,height:${Dimension::px(if narrow(){44}else{button_h()})},shrink:0,
-                     padding:Padding::hv_px(8,0),align:AlignItems::Center,gap:8,visible:${!picking(&game)&&!game.hud().daily_run})
-                [Surface{skin:Skin::Well,accent:theme::METER_SHIELD},InteractionFeedback]
-                on Tap {game.update(Game::plan_stance);} {
-                    Text (style:OFFER_ACTION,text_color:theme::METER_SHIELD,shrink:0,text:${stance(&game)})
-                    Text (style:BODY,text_color:ColorToken::OnSurface,grow:1,min_width:0,text:${style_info(&game)})
-                }
-                Row (width:Dimension::FULL,height:${Dimension::px(button_h())},shrink:0,gap:4,align:AlignItems::Stretch) {
-                    walk ${0..4usize} with i by i { control(game.clone(),i) }
+                Row (
+                    width: Dimension::FULL,
+                    height: ${ Dimension::px(if narrow() { 44 } else { button_h() }) },
+                    shrink: 0,
+                    padding: Padding::hv_px(8, 0),
+                    align: AlignItems::Center,
+                    gap: 8,
+                    visible: ${ !picking(&game) && !game.hud().daily_run }
+                ) [
+                    Surface {
+                        skin: Skin::Well,
+                        accent: theme::METER_SHIELD,
+                    },
+                    InteractionFeedback,
+                ] {
+                    Text (
+                        style: OFFER_ACTION,
+                        text_color: theme::METER_SHIELD,
+                        shrink: 0,
+                        text: ${ stance(&game) }
+                    )
+                    Text (
+                        style: BODY,
+                        text_color: ColorToken::OnSurface,
+                        grow: 1,
+                        min_width: 0,
+                        text: ${ style_info(&game) }
+                    )
+                } on Tap { game.update(Game::plan_stance); }
+                Row (
+                    width: Dimension::FULL,
+                    height: ${ Dimension::px(button_h()) },
+                    shrink: 0,
+                    gap: 4,
+                    align: AlignItems::Stretch
+                ) {
+                    walk ${ 0..4usize } with i by i {
+                        control (game.clone(), i)
+                    }
                 }
             }
         }

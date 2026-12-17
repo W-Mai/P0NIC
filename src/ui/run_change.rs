@@ -33,9 +33,14 @@ pub(super) fn prompt(game: model!(Game)) -> Entity {
         View (
             visible: ${ game.pending_run_change().is_some() },
             position: Position::Absolute,
-            top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL,
+            top: 0,
+            left: 0,
+            width: Dimension::FULL,
+            height: Dimension::FULL,
             bg_color: DIM
-        ) [HitTarget] {
+        ) [
+            HitTarget,
+        ] {
             // Only the controls are inset. Dim the whole viewport behind them.
             Column (
                 position: Position::Absolute,
@@ -50,29 +55,37 @@ pub(super) fn prompt(game: model!(Game)) -> Entity {
                 Column (
                     width: @width { Dimension::px((width.to_int() - 16).clamp(1, 336)) },
                     padding: Padding::px(14),
-                    row_gap: 8, column_gap: 8,
+                    row_gap: 8,
+                    column_gap: 8,
                     align: AlignItems::Stretch
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
                 ] {
                     Text (
                         style: TITLE,
                         font_size: theme::TEXT_BODY,
                         height: Dimension::px(line_box(theme::TEXT_BODY)),
-                        text: ${ match game.pending_run_change() {
-                            Some(RunChange::Daily) => DAILY,
-                            Some(RunChange::Abandon) => LEAVE,
-                            _ => NEW,
-                        } }
+                        text: ${
+                            match game.pending_run_change() {
+                                Some(RunChange::Daily) => DAILY,
+                                Some(RunChange::Abandon) => LEAVE,
+                                _ => NEW,
+                            }
+                        }
                     )
                     Text (
                         style: CAPTION,
                         height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                        text: ${ if game.pending_run_change() == Some(RunChange::Abandon) {
-                            LEAVE_NOTE
-                        } else {
-                            REPLACE_NOTE
-                        } }
+                        text: ${
+                            if game.pending_run_change() == Some(RunChange::Abandon) {
+                                LEAVE_NOTE
+                            } else {
+                                REPLACE_NOTE
+                            }
+                        }
                     )
                     Row (width: Dimension::FULL, gap: 10, align: AlignItems::Center) {
                         choice (game.clone(), false)
@@ -98,15 +111,25 @@ fn choice(game: model!(Game), discard: bool) -> Entity {
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Secondary, accent },
+            Surface {
+                skin: Skin::Secondary,
+                accent,
+            },
             InteractionFeedback,
-        ] on Tap { game.resolve_run_change(discard); } {
+        ] {
             View (
                 visible: ${ game.discard_selected() == discard && game.input_mode() != InputMode::Touch },
                 position: Position::Absolute,
-                top: 0, left: 0, width: Dimension::FULL, height: Dimension::FULL
+                top: 0,
+                left: 0,
+                width: Dimension::FULL,
+                height: Dimension::FULL
             ) [
-                Pulse { game: game.clone(), accent, period_ms: 1400 },
+                Pulse {
+                    game: game.clone(),
+                    accent,
+                    period_ms: 1400,
+                },
                 IgnoreHitTest,
             ]
             Text (
@@ -114,12 +137,14 @@ fn choice(game: model!(Game), discard: bool) -> Entity {
                 font_size: theme::TEXT_BODY,
                 height: Dimension::px(line_box(theme::TEXT_BODY)),
                 text_color: accent,
-                text: ${ match (discard, game.pending_run_change()) {
-                    (false, _) => CANCEL,
-                    (true, Some(RunChange::Abandon)) => i18n::ABANDON,
-                    _ => REPLACE,
-                } }
+                text: ${
+                    match (discard, game.pending_run_change()) {
+                        (false, _) => CANCEL,
+                        (true, Some(RunChange::Abandon)) => i18n::ABANDON,
+                        _ => REPLACE,
+                    }
+                }
             )
-        }
+        } on Tap { game.resolve_run_change(discard); }
     }
 }

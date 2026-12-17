@@ -492,20 +492,28 @@ fn achievement_kind(def: &AchievementDef) -> EntryKind {
 pub fn achievement_banner(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() != Screen::Results && banner_id(&game).is_some() && !meta_ui().get().open },
+            visible: ${
+                game.screen() != Screen::Results && banner_id(&game).is_some()
+                    && !meta_ui().get().open
+            },
             position: Position::Absolute,
             top: ${ crate::ui::safe_area::current().top + 14 },
             left: ${ crate::ui::safe_area::current().left },
             width: ${ crate::ui::safe_area::current().width() },
             align: AlignItems::Center,
             justify: JustifyContent::Center
-        ) [IgnoreHitTest] {
+        ) [
+            IgnoreHitTest,
+        ] {
             Row (
                 padding: @width { banner_pad(width) },
                 gap: theme::GAP_SM,
                 align: AlignItems::Center
             ) [
-                Surface { skin: Skin::Primary, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Primary,
+                    accent: ColorToken::Primary,
+                },
             ] {
                 Text (
                     style: CAPTION,
@@ -537,7 +545,10 @@ fn banner_pad(width: Fixed) -> Padding {
 pub fn achievements(game: model!(Game)) -> Entity {
     ui! {
         View (
-            visible: ${ game.screen() == Screen::Title && meta_ui().get().open && meta_ui().get().achievements && !meta_ui().get().records },
+            visible: ${
+                game.screen() == Screen::Title && meta_ui().get().open
+                    && meta_ui().get().achievements && !meta_ui().get().records
+            },
             width: Dimension::FULL,
             height: Dimension::FULL
         ) {
@@ -548,7 +559,10 @@ pub fn achievements(game: model!(Game)) -> Entity {
                 width: Dimension::FULL,
                 height: Dimension::FULL
             ) [
-                Backdrop { glow: true, game: game.clone() },
+                Backdrop {
+                    glow: true,
+                    game: game.clone(),
+                },
             ]
             Column (
                 position: Position::Absolute,
@@ -570,7 +584,10 @@ pub fn achievements(game: model!(Game)) -> Entity {
                     align: AlignItems::Stretch,
                     container: true
                 ) [
-                    Surface { skin: Skin::Panel, accent: ColorToken::Primary },
+                    Surface {
+                        skin: Skin::Panel,
+                        accent: ColorToken::Primary,
+                    },
                 ] {
                     achievements_head (game.clone())
                     achievements_body (game.clone())
@@ -622,7 +639,9 @@ fn achievements_head(game: model!(Game)) -> Entity {
                     width: ${ (layout().width - 224).clamp(48, 200) },
                     height: Dimension::px(8),
                     align: AlignItems::Stretch
-                ) [IgnoreHitTest] {
+                ) [
+                    IgnoreHitTest,
+                ] {
                     ProgressBar (
                         style: METER_BAR,
                         height: Dimension::px(8),
@@ -663,12 +682,12 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
                 }
             }
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            audio::queue_ui(&game, audio::UI_MOVE);
-            meta_ui().update(|s| s.filter_achievements(filter as u8));
-        } {
+        ] {
             Text (
                 style: LABEL,
                 font_size: theme::TEXT_CAPTION,
@@ -682,6 +701,9 @@ fn ach_filter_chip(game: model!(Game), filter: usize) -> Entity {
                 },
                 text: ${ ACH_FILTER_LABELS[filter] }
             )
+        } on Tap {
+            audio::queue_ui(&game, audio::UI_MOVE);
+            meta_ui().update(|s| s.filter_achievements(filter as u8));
         }
     }
 }
@@ -701,9 +723,13 @@ fn achievements_body(game: model!(Game)) -> Entity {
         ) {
             Text (
                 visible: ${ page_slots(&game).next().is_none() },
-                style: CAPTION, width: Dimension::FULL, height: Dimension::FULL,
+                style: CAPTION,
+                width: Dimension::FULL,
+                height: Dimension::FULL,
                 text: ${ NO_MATCHES }
-            ) [IgnoreHitTest]
+            ) [
+                IgnoreHitTest,
+            ]
             walk ${ page_slots(&game) } with cell by cell {
                 achievement_card (game.clone(), cell.0, cell.1)
             }
@@ -765,7 +791,10 @@ fn achievements_detail(game: model!(Game)) -> Entity {
             align: AlignItems::Stretch,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Well, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Well,
+                accent: ColorToken::Primary,
+            },
         ] {
             Row (
                 width: Dimension::FULL,
@@ -847,26 +876,36 @@ fn achievement_card(game: model!(Game), slot: usize, height: i32) -> Entity {
                 left: Dimension::px(12 + icon),
                 right: Dimension::px(8),
                 top: Dimension::px(3),
-                bottom: Dimension::px(3)
+                bottom: Dimension::px(3),
             },
             align: AlignItems::Stretch,
             justify: JustifyContent::Center,
             border_width: ${ if focused_slot(&game) == Some(slot) { 2 } else { 1 } },
             border_color: ${ ach_card_border(&game, slot) }
         ) [
-            Surface { skin: Skin::Card, accent: ColorToken::Primary },
-            CardSlot { slot: slot as u8, live: achievements_live },
-        ] on Tap {
-            pin_card(slot as u8);
-        } {
+            Surface {
+                skin: Skin::Card,
+                accent: ColorToken::Primary,
+            },
+            CardSlot {
+                slot: slot as u8,
+                live: achievements_live,
+            },
+        ] {
             View (
                 visible: ${ focused_slot(&game) == Some(slot) },
-                position: Position::Absolute, left: 2, top: 5,
-                width: 3, height: Dimension::px(height - 10), bg_color: theme::METER_SHIELD
-            ) [IgnoreHitTest]
+                position: Position::Absolute,
+                left: 2,
+                top: 5,
+                width: 3,
+                height: Dimension::px(height - 10),
+                bg_color: theme::METER_SHIELD
+            ) [
+                IgnoreHitTest,
+            ]
             card_model (game.clone(), slot as u8, icon, 6, (height - icon) / 2)
             card_lines (game.clone(), slot)
-        }
+        } on Tap { pin_card(slot as u8); }
     }
 }
 
@@ -885,18 +924,14 @@ fn card_lines(game: model!(Game), slot: usize) -> Entity {
                     min_width: 0,
                     style: CAPTION_START,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if slot_reached(&game, slot) { theme::COIN } else { ColorToken::OnSurface }
-                    },
+                    text_color: ${ if slot_reached(&game, slot) { theme::COIN } else { ColorToken::OnSurface } },
                     text: ${ slot_name(&game, slot) },
                     capacity: 48
                 )
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
-                    text_color: ${
-                        if slot_reached(&game, slot) { theme::COIN } else { ColorToken::OnSurfaceVariant }
-                    },
+                    text_color: ${ if slot_reached(&game, slot) { theme::COIN } else { ColorToken::OnSurfaceVariant } },
                     text: ${
                         if slot_reached(&game, slot) {
                             DONE.get().to_string()
@@ -938,11 +973,16 @@ fn card_lines(game: model!(Game), slot: usize) -> Entity {
                 )
             }
             View (
-                visible: ${ let l = layout(); l.card >= 50 || (l.card >= 32 && !l.show_condition()) },
+                visible: ${
+                    let l = layout();
+                    l.card >= 50 || (l.card >= 32 && !l.show_condition())
+                },
                 width: Dimension::FULL,
                 height: Dimension::px(4),
                 align: AlignItems::Stretch
-            ) [IgnoreHitTest] {
+            ) [
+                IgnoreHitTest,
+            ] {
                 ProgressBar (
                     style: METER_BAR,
                     height: Dimension::px(4),
@@ -979,20 +1019,28 @@ fn achievements_foot(game: model!(Game)) -> Entity {
                 justify: JustifyContent::Center,
                 gap: theme::GAP_XS
             ) [
-                Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+                Surface {
+                    skin: Skin::Quiet,
+                    accent: ColorToken::Primary,
+                },
                 InteractionFeedback,
-            ] on Tap {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                meta_ui().update(|state| { state.open = false; });
-            } {
+            ] {
                 prompt_cap (game.clone(), PROMPT_BACK)
                 Text (
                     style: CAPTION,
                     height: Dimension::px(line_box(theme::TEXT_CAPTION)),
                     text: ${ BACK }
                 )
+            } on Tap {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                meta_ui()
+                    .update(|state| {
+                        state.open = false;
+                    });
             }
-            View (visible: ${ layout().width >= 790 }) [IgnoreHitTest] {
+            View (visible: ${ layout().width >= 790 }) [
+                IgnoreHitTest,
+            ] {
                 Text (
                     visible: ${ game.input_mode() != InputMode::Touch },
                     style: CAPTION,
@@ -1032,20 +1080,20 @@ fn page_button(game: model!(Game), delta: i32) -> Entity {
     ui! {
         View (
             visible: ${ delta.abs() == 1 || layout().width >= 284 },
-            width: ${ let l = layout(); (l.footer + 4).min(((l.width-172)/4).max(26)) },
+            width: ${
+                let l = layout();
+                (l.footer + 4).min(((l.width - 172) / 4).max(26))
+            },
             height: ${ layout().footer },
             align: AlignItems::Center,
             justify: JustifyContent::Center
         ) [
-            Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
+            Surface {
+                skin: Skin::Quiet,
+                accent: ColorToken::Primary,
+            },
             InteractionFeedback,
-        ] on Tap {
-            let (page, total) = page_number(&game);
-            if (delta > 0 && page < total) || (delta < 0 && page > 1) {
-                audio::queue_ui(&game, audio::UI_MOVE);
-                jump_page(delta, total - 1, total - 1);
-            }
-        } {
+        ] {
             Text (
                 style: CAPTION,
                 height: Dimension::px(line_box(theme::TEXT_CAPTION)),
@@ -1054,8 +1102,21 @@ fn page_button(game: model!(Game), delta: i32) -> Entity {
                     let enabled = if delta > 0 { cur < last } else { cur > 1 };
                     if enabled { ColorToken::OnSurface } else { theme::EDGE_SOFT }
                 },
-                text: ${ match delta { -5 => "<<", -1 => "<", 1 => ">", _ => ">>" } }
+                text: ${
+                    match delta {
+                        -5 => "<<",
+                        -1 => "<",
+                        1 => ">",
+                        _ => ">>",
+                    }
+                }
             )
+        } on Tap {
+            let (page, total) = page_number(&game);
+            if (delta > 0 && page < total) || (delta < 0 && page > 1) {
+                audio::queue_ui(&game, audio::UI_MOVE);
+                jump_page(delta, total - 1, total - 1);
+            }
         }
     }
 }
