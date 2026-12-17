@@ -5956,6 +5956,36 @@ fn route_arrow(p: &mut ArenaPainter<'_, '_>, at: Point, dir: (Fixed, Fixed), col
     );
 }
 
+fn boss_route_arrow(
+    p: &mut ArenaPainter<'_, '_>,
+    at: Point,
+    dir: (Fixed, Fixed),
+    color: Color,
+    pulse: bool,
+) {
+    let (dx, dy) = dir;
+    let point =
+        |f: i32, side: i32| Point::new(at.x + dx * f - dy * side, at.y + dy * f + dx * side);
+    // Bold pixel-snapped obsidian silhouette + vibrant Boss chevron + pulsing core.
+    p.quad(
+        [point(12, 0), point(-8, 11), point(-4, 0), point(-8, -11)],
+        Color::rgba(22, 12, 28, 242),
+    );
+    p.quad(
+        [point(9, 0), point(-6, 8), point(-2, 0), point(-6, -8)],
+        color,
+    );
+    let core = if pulse {
+        Color::rgb(255, 244, 178)
+    } else {
+        Color::rgb(255, 172, 152)
+    };
+    p.quad(
+        [point(5, 0), point(-2, 4), point(0, 0), point(-2, -4)],
+        core,
+    );
+}
+
 /// If a target is outside the camera, point from the player instead of
 /// drawing under a thumb or behind a cutout at the edge of the screen.
 fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &Game) {
@@ -5971,7 +6001,13 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
         };
         sim.tower.live_at(h.x, h.y).then_some((h.x, h.y, ink))
     });
-    if (!r.progress.enabled && !speech && signal.is_none())
+    let has_live_boss = sim.enemies.iter().any(|e| {
+        e.alive
+            && e.boss_role != crate::sim::BossRole::Phantom
+            && (e.kind.def().boss || e.boss_role != crate::sim::BossRole::Standard)
+            && sim.tower.live_at(e.x, e.y)
+    });
+    if (!r.progress.enabled && !speech && signal.is_none() && !has_live_boss)
         || sim.phase != crate::sim::Phase::Arena
         || sim.cinematic
     {
@@ -5983,6 +6019,36 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
     };
     let edge = Fixed::from_int(22);
     let reach = (view.h / 6).clamp(Fixed::from_int(36), Fixed::from_int(78));
+    if has_live_boss {
+        let pulse = ((game.clock_ms / 180) & 1) == 0;
+        let boss_edge = Fixed::from_int(26);
+        for e in &sim.enemies {
+            if !e.alive
+                || e.boss_role == crate::sim::BossRole::Phantom
+                || (!e.kind.def().boss && e.boss_role == crate::sim::BossRole::Standard)
+                || !sim.tower.live_at(e.x, e.y)
+            {
+                continue;
+            }
+            if let Some(at) = project(cam, view, [e.x, Fixed::ZERO, e.y])
+                && at.x >= view.x + boss_edge
+                && at.x < view.x + view.w - boss_edge
+                && at.y >= view.y + boss_edge
+                && at.y < view.y + view.h - boss_edge
+            {
+                continue;
+            }
+            let ink = if e.boss_role == crate::sim::BossRole::MergeIncoming {
+                BRANCH_BEARING_INK
+            } else {
+                BOSS_BEARING_INK
+            };
+            if let Some((dx, dy)) = route_bearing(cam, e.x - px, e.y - py) {
+                let pos = Point::new(hero.x + reach * dx, hero.y + reach * dy);
+                boss_route_arrow(p, pos, (dx, dy), ink, pulse);
+            }
+        }
+    }
     let mut indicate = |x: Fixed, y: Fixed, color| {
         if let Some(at) = project(cam, view, [x, Fixed::ZERO, y])
             && at.x >= view.x + edge
@@ -6054,6 +6120,8 @@ fn route_bearings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
 
 const BOUNTY_INK: Color = Color::rgb(255, 181, 55);
 const TWIN_INK: Color = Color::rgb(252, 116, 142);
+const BOSS_BEARING_INK: Color = Color::rgb(255, 62, 78);
+const BRANCH_BEARING_INK: Color = Color::rgb(82, 224, 255);
 
 fn health_bars(
     p: &mut ArenaPainter<'_, '_>,

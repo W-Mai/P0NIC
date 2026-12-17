@@ -51,6 +51,14 @@ const AUTO_AIM_HOLD_MS: u32 = 400;
 const AUTO_AIM_TAU: Fixed64 = Fixed64::from_bits(58_982);
 /// Fastest the drift may turn the heading, in degrees per second.
 const AUTO_AIM_RATE: i64 = 80;
+/// Faster quiet window when a live Boss dominates third-person combat.
+const BOSS_AUTO_AIM_DELAY_MS: u32 = 650;
+/// Shorter rival-sector hold when tracking a fast Boss in third person.
+const BOSS_AUTO_AIM_HOLD_MS: u32 = 160;
+/// Faster time constant (0.45 s) for third-person Boss drift.
+const BOSS_AUTO_AIM_TAU: Fixed64 = Fixed64::from_bits(29_491);
+/// Fastest Boss drift turn rate, in degrees per second.
+const BOSS_AUTO_AIM_RATE: i64 = 125;
 
 /// Where the fight is, as the model sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,6 +67,168 @@ pub struct Threat {
     pub sector: u8,
     /// Camera heading in degrees, in (-180, 180], that looks at it.
     pub heading: Fixed,
+    /// True when a live non-phantom Boss dominates the encounter.
+    pub boss: bool,
+}
+
+/// Inputs for top-down adaptive tactical framing ("大框套小框" upgraded).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FramingInput {
+    /// Player world position `[x, y]`.
+    pub player: [Fixed; 2],
+    /// Live Boss focus world position `[x, y]` (centroid when split), if any.
+    pub boss: Option<[Fixed; 2]>,
+    /// Concentration-gated mob-room direction & intensity (`|mob_bias| <= 1`),
+    /// already suppressed to zero when surrounded or under minimal pressure.
+    pub mob_bias: [Fixed; 2],
+    /// Manual-aim world position `[x, y]` when Manual Aim mode is active.
+    pub manual_aim: Option<[Fixed; 2]>,
+    /// Visible world half-extents `[half_w, half_h]` of the current viewport.
+    pub view_half: [Fixed; 2],
+    /// True when touch controls are active (tighter safe-box clears thumb pads).
+    pub touch: bool,
+}
+
+/// Desired tactical camera shift from the player plus the hard Player Safe-Box.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FramingSpec {
+    /// Target XZ offset added to the player anchor (in world units).
+    pub desired: [Fixed; 2],
+    /// Hard maximum `|cam - player|` allowed in XZ (world units) so the player
+    /// always keeps dodge margin behind them and stays clear of HUDs.
+    pub safe_box: [Fixed; 2],
+    /// True when Boss-priority framing is driving the offset (tighter damping).
+    pub boss_active: bool,
+}
+
+fn clamp_ellipse(x: f32, z: f32, rx: f32, rz: f32) -> (f32, f32) {
+    if rx <= 0.0 || rz <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let norm = (x / rx).hypot(z / rz);
+    if norm > 1.0 {
+        (x / norm, z / norm)
+    } else {
+        (x, z)
+    }
+}
+
+/// Compute the desired top-down tactical framing offset and hard Player Safe-Box.
+///
+/// Priority order:
+/// 1. Live Boss opposing-side framing (keeps Boss & hero across the frame while
+///    ramping smoothly to zero when crossing within 40..120 world units).
+/// 2. Concentration-gated mob-wave bias (pulls gently toward one-sided packs;
+///    returns to centered when surrounded).
+/// 3. Subtle manual-aim cursor peek (always clamped inside the Player Safe-Box).
+pub fn compute_framing(input: FramingInput) -> FramingSpec {
+    let hw = input.view_half[0].to_f32().max(1.0);
+    let hh = input.view_half[1].to_f32().max(1.0);
+    let (safe_x, safe_z) = if input.touch {
+        (hw * 0.26, hh * 0.22)
+    } else {
+        (hw * 0.42, hh * 0.34)
+    };
+    let (peek_rx, peek_rz) = if input.touch {
+        (hw * 0.07, hh * 0.06)
+    } else {
+        (hw * 0.11, hh * 0.09)
+    };
+    let (peek_x, peek_z) = match input.manual_aim {
+        Some(aim) => {
+            let ax = (aim[0] - input.player[0]).to_f32() * 0.12;
+            let az = (aim[1] - input.player[1]).to_f32() * 0.12;
+            clamp_ellipse(ax, az, peek_rx, peek_rz)
+        }
+        None => (0.0, 0.0),
+    };
+
+    let (raw_x, raw_z, boss_active) = if let Some(boss) = input.boss {
+        let vx = (boss[0] - input.player[0]).to_f32();
+        let vz = (boss[1] - input.player[1]).to_f32();
+        let dist = vx.hypot(vz);
+        let ramp = if dist <= 40.0 {
+            0.0
+        } else if dist >= 120.0 {
+            1.0
+        } else {
+            let t = (dist - 40.0) / 80.0;
+            t * t * (3.0 - 2.0 * t)
+        };
+        (
+            vx * 0.44 * ramp + peek_x * 0.5,
+            vz * 0.44 * ramp + peek_z * 0.5,
+            true,
+        )
+    } else {
+        let (mob_x, mob_z) = if input.touch {
+            (hw * 0.15, hh * 0.13)
+        } else {
+            (hw * 0.24, hh * 0.20)
+        };
+        (
+            input.mob_bias[0].to_f32() * mob_x + peek_x,
+            input.mob_bias[1].to_f32() * mob_z + peek_z,
+            false,
+        )
+    };
+
+    let (dx, dz) = clamp_ellipse(raw_x, raw_z, safe_x, safe_z);
+    FramingSpec {
+        desired: [Fixed::from_f32(dx), Fixed::from_f32(dz)],
+        safe_box: [Fixed::from_f32(safe_x), Fixed::from_f32(safe_z)],
+        boss_active,
+    }
+}
+
+/// Critically smooth the tactical framing offset with an exponential ease and a
+/// hard speed cap so Boss teleports or pack shifts never whip the camera.
+pub fn step_framing_offset(
+    current: [Fixed; 2],
+    desired: [Fixed; 2],
+    boss_active: bool,
+    dt_ms: u32,
+) -> [Fixed; 2] {
+    let dx = (desired[0] - current[0]).to_f32();
+    let dz = (desired[1] - current[1]).to_f32();
+    let dist = dx.hypot(dz);
+    if dist < 0.5 {
+        return desired;
+    }
+    let dt_ms_f = dt_ms.min(100) as f32;
+    let (tau_ms, max_speed) = if boss_active {
+        (220.0_f32, 320.0_f32)
+    } else {
+        (420.0_f32, 190.0_f32)
+    };
+    let alpha = 1.0 - (-dt_ms_f / tau_ms).exp();
+    let mut step = dist * alpha;
+    let cap = max_speed * (dt_ms_f / 1000.0);
+    if step > cap {
+        step = cap;
+    }
+    if step >= dist {
+        return desired;
+    }
+    let ratio = step / dist;
+    [
+        current[0] + Fixed::from_f32(dx * ratio),
+        current[1] + Fixed::from_f32(dz * ratio),
+    ]
+}
+
+/// Hard Player Safe-Box guard: clamps `cam` in XZ relative to `player` so high
+/// speed dashes or rapid Boss blinks never push the player near screen edges.
+pub fn clamp_camera_to_player_safe_box(
+    cam: [Fixed; 3],
+    player: [Fixed; 3],
+    safe_box: [Fixed; 2],
+) -> [Fixed; 3] {
+    [
+        cam[0].clamp(player[0] - safe_box[0], player[0] + safe_box[0]),
+        cam[1],
+        cam[2].clamp(player[2] - safe_box[1], player[2] + safe_box[1]),
+    ]
 }
 
 /// Integer pixel-art resolution: a 640×360 frame at 2× on 1280×720 desktop,
@@ -155,6 +325,8 @@ pub struct CameraRig {
     aim_hold_ms: u32,
     /// Direction the drift is easing toward: the last accepted threat heading.
     aim_heading: Fixed64,
+    /// True while the current third-person drift target is a live Boss.
+    aim_boss: bool,
     /// Smoothed cinematic zoom multiplier (1 = normal).
     zoom: Fixed,
     zoom_target: Fixed,
@@ -178,6 +350,7 @@ impl CameraRig {
             aim_sector: u8::MAX,
             aim_hold_ms: 0,
             aim_heading: Fixed64::ZERO,
+            aim_boss: false,
             zoom: Fixed::ONE,
             zoom_target: Fixed::ONE,
         }
@@ -201,6 +374,7 @@ impl CameraRig {
         self.yaw.velocity = Fixed64::ZERO;
         self.idle_ms = 0;
         self.aim_hold_ms = 0;
+        self.aim_boss = false;
         if self.third_person {
             self.heading = wrap_degrees(Fixed64::from_int(90) - Fixed64::from(facing));
         }
@@ -216,22 +390,35 @@ impl CameraRig {
     }
 
     /// Ease the heading toward `threat` once the player has left the camera
-    /// alone for [`AUTO_AIM_DELAY_MS`]. The drift never pauses: a rival sector
-    /// must lead for [`AUTO_AIM_HOLD_MS`] before the direction it is heading
-    /// for changes, and the approach is exponential under a speed cap, so the
-    /// turn is slow in and slow out.
+    /// alone for [`AUTO_AIM_DELAY_MS`] (or [`BOSS_AUTO_AIM_DELAY_MS`] when a
+    /// live Boss dominates the fight). The drift never pauses: a rival sector
+    /// must lead for the hold window before the direction changes, and the
+    /// approach is exponential under a speed cap, so the turn is slow in and
+    /// slow out while still yielding immediately to manual `turn()`.
     pub fn drift(&mut self, dt_ms: u32, threat: Option<Threat>) {
         self.idle_ms = self.idle_ms.saturating_add(dt_ms);
-        if !self.third_person || self.idle_ms < AUTO_AIM_DELAY_MS {
+        let boss_active = threat.is_some_and(|t| t.boss);
+        self.aim_boss = boss_active;
+        let delay = if boss_active {
+            BOSS_AUTO_AIM_DELAY_MS
+        } else {
+            AUTO_AIM_DELAY_MS
+        };
+        if !self.third_person || self.idle_ms < delay {
             return;
         }
         let Some(threat) = threat else {
             self.aim_hold_ms = 0;
             return;
         };
+        let hold = if boss_active {
+            BOSS_AUTO_AIM_HOLD_MS
+        } else {
+            AUTO_AIM_HOLD_MS
+        };
         if threat.sector != self.aim_sector {
             self.aim_hold_ms = self.aim_hold_ms.saturating_add(dt_ms);
-            if self.aim_hold_ms >= AUTO_AIM_HOLD_MS {
+            if self.aim_hold_ms >= hold {
                 self.aim_sector = threat.sector;
                 self.aim_heading = Fixed64::from(threat.heading);
                 self.aim_hold_ms = 0;
@@ -243,8 +430,13 @@ impl CameraRig {
         }
         let dt = Fixed64::from_int(i64::from(dt_ms.min(1000))) / Fixed64::from_int(1000);
         let delta = wrap_degrees(self.aim_heading - self.heading);
-        let cap = Fixed64::from_int(AUTO_AIM_RATE) * dt;
-        self.heading += (delta * (dt / AUTO_AIM_TAU)).clamp(-cap, cap);
+        let (tau, rate) = if boss_active {
+            (BOSS_AUTO_AIM_TAU, BOSS_AUTO_AIM_RATE)
+        } else {
+            (AUTO_AIM_TAU, AUTO_AIM_RATE)
+        };
+        let cap = Fixed64::from_int(rate) * dt;
+        self.heading += (delta * (dt / tau)).clamp(-cap, cap);
     }
 
     /// The heading the springs are sent to, in degrees.
@@ -254,7 +446,12 @@ impl CameraRig {
 
     /// Whether the camera is free to drift toward the fight.
     pub fn auto_aiming(&self) -> bool {
-        self.third_person && self.idle_ms >= AUTO_AIM_DELAY_MS
+        let delay = if self.aim_boss {
+            BOSS_AUTO_AIM_DELAY_MS
+        } else {
+            AUTO_AIM_DELAY_MS
+        };
+        self.third_person && self.idle_ms >= delay
     }
 
     /// Advance both springs by `dt_ms`.
@@ -750,5 +947,93 @@ mod tests {
             center[0]
         };
         assert!((chase(60) - chase(120)).abs() < Fixed::from_ratio(1, 10));
+    }
+
+    #[test]
+    fn compute_framing_keeps_boss_opposite_without_close_flip_or_safe_box_breach() {
+        let f = Fixed::from_int;
+        let view_half = [f(320), f(220)];
+        let player = [f(600), f(500)];
+
+        // Close crossing (< 40u): zero offset so overlapping the Boss never flips the camera.
+        let close = compute_framing(FramingInput {
+            player,
+            boss: Some([f(625), f(510)]),
+            mob_bias: [Fixed::ZERO; 2],
+            manual_aim: None,
+            view_half,
+            touch: false,
+        });
+        assert_eq!(close.desired, [Fixed::ZERO; 2]);
+        assert!(close.boss_active);
+
+        // Mid-range Boss (300u right): shifts toward Boss (~44% = 132u) inside safe box (134.4u).
+        let mid = compute_framing(FramingInput {
+            player,
+            boss: Some([f(900), f(500)]),
+            mob_bias: [Fixed::ZERO; 2],
+            manual_aim: None,
+            view_half,
+            touch: false,
+        });
+        assert!(mid.desired[0] > f(120) && mid.desired[0] <= mid.safe_box[0]);
+        assert_eq!(mid.desired[1], Fixed::ZERO);
+
+        // Extreme far Boss (900u diagonal): strictly clamped inside elliptical Safe-Box.
+        let far = compute_framing(FramingInput {
+            player,
+            boss: Some([f(1500), f(1400)]),
+            mob_bias: [Fixed::ZERO; 2],
+            manual_aim: None,
+            view_half,
+            touch: false,
+        });
+        assert!(far.desired[0].abs() <= far.safe_box[0] + Fixed::ONE);
+        assert!(far.desired[1].abs() <= far.safe_box[1] + Fixed::ONE);
+
+        // Touch mode uses a tighter Safe-Box so the hero stays clear of thumb pads.
+        let touch_far = compute_framing(FramingInput {
+            player,
+            boss: Some([f(1500), f(500)]),
+            mob_bias: [Fixed::ZERO; 2],
+            manual_aim: None,
+            view_half,
+            touch: true,
+        });
+        assert!(touch_far.safe_box[0] < far.safe_box[0]);
+        assert!(touch_far.desired[0] <= touch_far.safe_box[0] + Fixed::ONE);
+
+        // Surrounded mobs (mob_bias = 0) yield zero framing shift.
+        let surrounded = compute_framing(FramingInput {
+            player,
+            boss: None,
+            mob_bias: [Fixed::ZERO; 2],
+            manual_aim: None,
+            view_half,
+            touch: false,
+        });
+        assert_eq!(surrounded.desired, [Fixed::ZERO; 2]);
+        assert!(!surrounded.boss_active);
+
+        // Speed-capped framing glide prevents teleport whip and snaps cleanly to zero.
+        let step = step_framing_offset([Fixed::ZERO; 2], [f(200), Fixed::ZERO], true, 16);
+        assert!(step[0] > Fixed::ZERO && step[0] <= f(6));
+        assert_eq!(
+            step_framing_offset(
+                [Fixed::from_ratio(1, 4), Fixed::ZERO],
+                [Fixed::ZERO; 2],
+                false,
+                16
+            ),
+            [Fixed::ZERO; 2]
+        );
+
+        // Hard Player Safe-Box guard clamps extreme lag cleanly.
+        let clamped = clamp_camera_to_player_safe_box(
+            [f(900), Fixed::ZERO, f(800)],
+            [f(600), Fixed::ZERO, f(500)],
+            [f(134), f(75)],
+        );
+        assert_eq!(clamped, [f(734), Fixed::ZERO, f(575)]);
     }
 }

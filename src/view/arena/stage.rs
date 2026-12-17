@@ -149,12 +149,16 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
             * (Fixed::ONE - g.fx.cine_pitch_blend.clamp(Fixed::ZERO, Fixed::ONE));
         let mut zoom_cam = camera::camera(target);
         zoom_cam.scale = g.fx.rig.zoom().max(Fixed::ONE) * camera::viewport_fov_scale(rect);
-        let half = visible_half(zoom_cam, rect).map(|extent| extent * inset);
+        let full_half = visible_half(zoom_cam, rect);
+        let half = full_half.map(|extent| extent * inset);
         let dt_ms = g.last_step_ms.clamp(1, 50);
         let (bw, bh) = g.sim.world_bounds();
+        let framing = tactical_framing(g, full_half);
         g.fx.airborne = g.sim.mobility() != crate::sim::Mobility::Ground;
-        g.fx.follow(
+        g.fx.follow_framed(
             target,
+            framing,
+            free * cine_relax,
             [half[0] * free * cine_relax, half[1] * free * cine_relax],
             [bw, bh],
             dt_ms,
@@ -173,6 +177,106 @@ pub fn camera_follow(game: model!(Game), grounds: query!(ArenaGround, ComputedRe
         g.fx.visible_count = count;
         cast::prepare(g);
     });
+}
+
+/// Zero-allocation tactical framing analyzer ("大框套小框" upgraded):
+/// - Priority 1: Live non-phantom Boss centroid (opposing-side framing).
+/// - Priority 2: Concentration-gated mob pack bias (pulls gently toward one-sided
+///   waves; returns to centered when surrounded so 360° bullets stay readable).
+/// - Priority 3: Subtle manual-aim cursor peek, clamped inside the Player Safe-Box.
+fn tactical_framing(g: &Game, full_half: [Fixed; 2]) -> camera::FramingSpec {
+    use crate::data::EnemyBehavior;
+    use crate::sim::{AimMode, BossRole, Phase};
+    let (px, py) = (g.sim.player.x, g.sim.player.y);
+    let mut boss_sx = 0.0_f32;
+    let mut boss_sy = 0.0_f32;
+    let mut boss_n = 0_u32;
+    let mut mob_ux = 0.0_f32;
+    let mut mob_uy = 0.0_f32;
+    let mut mob_w_sum = 0.0_f32;
+
+    if g.sim.phase == Phase::Arena {
+        for e in &g.sim.enemies {
+            if !e.alive || !g.sim.tower.live_at(e.x, e.y) {
+                continue;
+            }
+            let def = e.kind.def();
+            let is_boss =
+                (def.boss || e.boss_role != BossRole::Standard) && e.boss_role != BossRole::Phantom;
+            if is_boss {
+                boss_sx += e.x.to_f32();
+                boss_sy += e.y.to_f32();
+                boss_n += 1;
+                continue;
+            }
+            if boss_n > 0 {
+                continue;
+            }
+            let dx = (e.x - px).to_f32();
+            let dy = (e.y - py).to_f32();
+            let dist = dx.hypot(dy);
+            if !(36.0..=480.0).contains(&dist) {
+                continue;
+            }
+            let base_w = if e.elite {
+                4.0_f32
+            } else if matches!(
+                def.behavior,
+                EnemyBehavior::Shooter
+                    | EnemyBehavior::Charger
+                    | EnemyBehavior::Turret
+                    | EnemyBehavior::Cackler
+                    | EnemyBehavior::Clock(_)
+            ) {
+                2.0_f32
+            } else {
+                1.0_f32
+            };
+            let dist_w = 1.0 / (1.0 + dist * 0.0035);
+            let w = base_w * dist_w;
+            mob_ux += (dx / dist) * w;
+            mob_uy += (dy / dist) * w;
+            mob_w_sum += w;
+        }
+    }
+
+    let boss = (boss_n > 0).then(|| {
+        let inv = 1.0 / (boss_n as f32);
+        [
+            Fixed::from_f32(boss_sx * inv),
+            Fixed::from_f32(boss_sy * inv),
+        ]
+    });
+
+    let mob_bias = if boss.is_none() && mob_w_sum >= 1.5 {
+        let mag = mob_ux.hypot(mob_uy);
+        let concentration = mag / mob_w_sum;
+        if concentration > 0.30 && mag > 1e-4 {
+            let t = ((concentration - 0.30) / 0.42).clamp(0.0, 1.0);
+            let gain = t * t * (3.0 - 2.0 * t);
+            [
+                Fixed::from_f32((mob_ux / mag) * gain),
+                Fixed::from_f32((mob_uy / mag) * gain),
+            ]
+        } else {
+            [Fixed::ZERO; 2]
+        }
+    } else {
+        [Fixed::ZERO; 2]
+    };
+
+    let manual_aim =
+        (!g.paused && g.sim.phase == Phase::Arena && g.sim.active.aim_mode == AimMode::Manual)
+            .then_some([g.sim.active.manual_aim_x, g.sim.active.manual_aim_y]);
+
+    camera::compute_framing(camera::FramingInput {
+        player: [px, py],
+        boss,
+        mob_bias,
+        manual_aim,
+        view_half: full_half,
+        touch: g.fx.rig.touch,
+    })
 }
 
 /// The hero's parts this frame, as a bitmask over the part slots.

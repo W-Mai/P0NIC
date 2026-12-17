@@ -881,6 +881,84 @@ fn main() {
                 });
             }
         }
+        "cam_boss_framing" | "cam_boss_offscreen" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            let boss_dx = if scene == "cam_boss_offscreen" {
+                620
+            } else {
+                370
+            };
+            let boss_dy = if scene == "cam_boss_offscreen" {
+                120
+            } else {
+                0
+            };
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.player.x = Fixed::from_int(560);
+                g.sim.player.y = Fixed::from_int(500);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                let uid = 9001;
+                let def = p0nic::data::EnemyId::Butcher.def();
+                g.sim.enemies.push(sim::Enemy {
+                    uid,
+                    kind: p0nic::data::EnemyId::Butcher,
+                    x: Fixed::from_int(560 + boss_dx),
+                    y: Fixed::from_int(500 + boss_dy),
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: Fixed::from_int(5000),
+                    max_hp: Fixed::from_int(5000),
+                    radius: def.radius,
+                    facing: Fixed::PI,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(9),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase: 0,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: sim::BossRole::Standard,
+                    posture: Fixed::ZERO,
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                });
+                g.sim.boss_uid = Some(uid);
+            });
+            for _ in 0..80 {
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.x = Fixed::from_int(560);
+                    g.sim.player.y = Fixed::from_int(500);
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    if let Some(b) = g
+                        .sim
+                        .enemies
+                        .iter_mut()
+                        .find(|e| e.alive && e.kind.def().boss)
+                    {
+                        b.x = Fixed::from_int(560 + boss_dx);
+                        b.y = Fixed::from_int(500 + boss_dy);
+                    }
+                });
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
         "xform_new_sets_3d" => {
             game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);

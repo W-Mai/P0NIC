@@ -78,7 +78,15 @@ pub fn boss_marker(game: model!(Game), grounds: query!(ground::ArenaGround, Comp
             .sim
             .enemies
             .iter()
-            .find(|e| e.alive && Some(e.uid) == g.sim.boss_uid)
+            .find(|e| e.alive && Some(e.uid) == g.sim.boss_uid && g.sim.tower.live_at(e.x, e.y))
+            .or_else(|| {
+                g.sim.enemies.iter().find(|e| {
+                    e.alive
+                        && e.boss_role != crate::sim::BossRole::Phantom
+                        && (e.kind.def().boss || e.boss_role != crate::sim::BossRole::Standard)
+                        && g.sim.tower.live_at(e.x, e.y)
+                })
+            })
             .map(|b| [fixed(b.x), Fixed::ZERO, fixed(b.y)])
             .or_else(|| {
                 g.sim.hazards.iter().find_map(|h| match h.kind {

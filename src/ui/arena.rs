@@ -74,11 +74,11 @@ const BOSS_SLOT: u8 = 23;
 /// One phase diamond's edge.
 const DIAMOND: i32 = 9;
 /// The off-screen boss arrow: how far in from the edge it sits, and its shape.
-const ARROW_INSET: i32 = 14;
-const ARROW_TIP: i32 = 7;
-const ARROW_BACK: i32 = 6;
-const ARROW_NOTCH: i32 = 2;
-const ARROW_HALF: i32 = 6;
+const ARROW_INSET: i32 = 18;
+const ARROW_TIP: i32 = 10;
+const ARROW_BACK: i32 = 8;
+const ARROW_NOTCH: i32 = 3;
+const ARROW_HALF: i32 = 8;
 
 /// Banner opacity: ramp in, hold, ramp out across [`BANNER_MS`].
 fn banner_alpha(elapsed: u64) -> u8 {
@@ -1337,6 +1337,24 @@ pub fn paint_boss_arrow(
             Point::new(back.x - side_x, back.y + side_y),
         ],
         theme::BOSS_ARROW,
+    );
+    let inner_tip = Point::new(x + ux * Fixed::from_int(5), y + uy * Fixed::from_int(5));
+    let inner_back = Point::new(x - ux * Fixed::from_int(2), y - uy * Fixed::from_int(2));
+    let inner_sx = uy * Fixed::from_int(3);
+    let inner_sy = ux * Fixed::from_int(3);
+    let core = if ((game.clock_ms / 180) & 1) == 0 {
+        Color::rgb(255, 244, 182)
+    } else {
+        Color::rgb(255, 182, 160)
+    };
+    painter.quad(
+        [
+            inner_tip,
+            Point::new(inner_back.x + inner_sx, inner_back.y - inner_sy),
+            Point::new(x, y),
+            Point::new(inner_back.x - inner_sx, inner_back.y + inner_sy),
+        ],
+        core,
     );
 }
 

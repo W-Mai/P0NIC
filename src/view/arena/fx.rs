@@ -358,6 +358,8 @@ pub struct Fx {
     shake_ms: u32,
     cam: [Fixed; 3],
     cam_ready: bool,
+    /// Smoothed top-down tactical framing offset (`[dx, dz]` added to hero).
+    framing_offset: [Fixed; 2],
     floor_pan: Option<FloorPan>,
     player: [Fixed; 3],
     pub view_rect: Rect,
@@ -431,6 +433,7 @@ impl Default for Fx {
             shake_ms: 0,
             cam: [Fixed::from_int(800), Fixed::ZERO, Fixed::from_int(500)],
             cam_ready: false,
+            framing_offset: [Fixed::ZERO; 2],
             floor_pan: None,
             player: [Fixed::ZERO; 3],
             view_rect: Rect::new(
@@ -657,6 +660,29 @@ impl Fx {
 
     /// Smooth the follow camera toward the player, clamped to the active world bounds.
     pub fn follow(&mut self, target: [Fixed; 3], half: [Fixed; 2], bounds: [Fixed; 2], dt_ms: u32) {
+        self.follow_framed(
+            target,
+            super::camera::FramingSpec::default(),
+            Fixed::ZERO,
+            half,
+            bounds,
+            dt_ms,
+        );
+    }
+
+    /// Smooth the follow camera toward `target` with adaptive tactical framing
+    /// ("大框套小框" upgraded): the inner quiet disc follows `target + framing_offset`
+    /// while the outer hard Player Safe-Box guard guarantees the hero stays well
+    /// inside comfortable dodge margins even during dashes or rapid Boss blinks.
+    pub fn follow_framed(
+        &mut self,
+        target: [Fixed; 3],
+        framing: super::camera::FramingSpec,
+        free: Fixed,
+        half: [Fixed; 2],
+        bounds: [Fixed; 2],
+        dt_ms: u32,
+    ) {
         let dx = target[0] - self.prev_player[0];
         let dz = target[2] - self.prev_player[1];
         // The first sample on another floor is never a stride, even if
@@ -729,7 +755,7 @@ impl Fx {
         self.prev_player = [target[0], target[2]];
         self.player = target;
         self.rig.set_zoom_target(self.cine_zoom);
-        let target = match self.cine_focus {
+        let cine_target = match self.cine_focus {
             Some(f) if self.cine_w > Fixed::ZERO => [
                 target[0] + (f[0] - target[0]) * self.cine_w,
                 target[1] + (f[1] - target[1]) * self.cine_w,
@@ -737,14 +763,16 @@ impl Fx {
             ],
             _ => target,
         };
-        let goal = super::camera::clamp_center(target, half, bounds);
+        let player_clamped = super::camera::clamp_center(cine_target, half, bounds);
         if !self.cam_ready || (teleported && !arriving) {
             self.floor_pan = None;
-            self.cam = goal;
+            self.framing_offset = [Fixed::ZERO; 2];
+            self.cam = player_clamped;
             self.cam_ready = true;
             return;
         }
         if let Some(pan) = &mut self.floor_pan {
+            self.framing_offset = [Fixed::ZERO; 2];
             pan.elapsed_ms = pan.elapsed_ms.saturating_add(dt_ms).min(FLOOR_PAN_MS);
             // Quartic ease-out in real time. Interpolate at higher precision
             // so a long flight across the map doesn't step in 1/256 jumps.
@@ -752,7 +780,8 @@ impl Fx {
                 / Fixed64::from_int(i64::from(FLOOR_PAN_MS));
             let weight = left * left * left * left;
             self.cam = std::array::from_fn(|i| {
-                goal[i] + (Fixed64::from(pan.from[i] - goal[i]) * weight).to_fixed()
+                player_clamped[i]
+                    + (Fixed64::from(pan.from[i] - player_clamped[i]) * weight).to_fixed()
             });
             if pan.elapsed_ms == FLOOR_PAN_MS {
                 self.floor_pan = None;
@@ -760,15 +789,48 @@ impl Fx {
             return;
         }
         if self.cine_focus.is_none() && self.cine_pitch_blend.is_zero() {
-            self.cam = self
+            let free = free.clamp(Fixed::ZERO, Fixed::ONE);
+            let desired = [framing.desired[0] * free, framing.desired[1] * free];
+            self.framing_offset = super::camera::step_framing_offset(
+                self.framing_offset,
+                desired,
+                framing.boss_active,
+                dt_ms,
+            );
+            let composed = [
+                target[0] + self.framing_offset[0],
+                target[1],
+                target[2] + self.framing_offset[1],
+            ];
+            let goal = super::camera::clamp_center(composed, half, bounds);
+            let next = self
                 .rig
                 .follow_center(self.cam, goal, self.view_rect, dt_ms);
+            if free > Fixed::ZERO
+                && framing.safe_box[0] > Fixed::ZERO
+                && framing.safe_box[1] > Fixed::ZERO
+            {
+                // Hard Player Safe-Box ("大框"): respect natural boundary apron
+                // clamping at walls while guaranteeing the player is never pushed
+                // past safe_box (+ tiny follow cushion) during dashes/blinks.
+                let guard = [
+                    framing.safe_box[0].max((player_clamped[0] - target[0]).abs())
+                        + Fixed::from_int(14),
+                    framing.safe_box[1].max((player_clamped[2] - target[2]).abs())
+                        + Fixed::from_int(10),
+                ];
+                let guarded = super::camera::clamp_camera_to_player_safe_box(next, target, guard);
+                self.cam = super::camera::clamp_center(guarded, half, bounds);
+            } else {
+                self.cam = next;
+            }
             return;
         }
+        self.framing_offset = [Fixed::ZERO; 2];
         // Cinematic subjects can intentionally leave the player's follow band.
         let t = (Fixed::from_ratio(dt_ms.min(1000) as i32, 1000) * 8).min(Fixed::ONE);
         for axis in 0..3 {
-            self.cam[axis] += (goal[axis] - self.cam[axis]) * t;
+            self.cam[axis] += (player_clamped[axis] - self.cam[axis]) * t;
         }
     }
 
@@ -1598,6 +1660,7 @@ impl Fx {
                     from: self.cam,
                     elapsed_ms: 0,
                 });
+                self.framing_offset = [Fixed::ZERO; 2];
                 // Wipe transient ground scars when ascending to a new Tower floor.
                 self.decals = [DECAL; DECALS];
                 self.decal_head = 0;

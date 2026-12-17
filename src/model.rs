@@ -1818,8 +1818,9 @@ impl Game {
     }
 
     /// Where the fight is: the 30° sector around the player that holds the most
-    /// enemies (a boss counts for four), refined to the mean direction of that
-    /// sector and its neighbours. `None` while nothing is alive.
+    /// enemies (a live non-phantom boss counts for 24, an elite for 3), refined
+    /// to the mean direction of that sector and its neighbours. `None` while
+    /// nothing is alive in the active room.
     fn threat(&self) -> Option<Threat> {
         const SECTORS: usize = 12;
         let (px, pz) = (self.sim.player.x, self.sim.player.y);
@@ -1830,8 +1831,9 @@ impl Game {
         }
         let mut weight = [Fixed::ZERO; SECTORS];
         let mut sum = [(Fixed::ZERO, Fixed::ZERO); SECTORS];
+        let mut has_boss = false;
         for enemy in &self.sim.enemies {
-            if !enemy.alive {
+            if !enemy.alive || !self.sim.tower.live_at(enemy.x, enemy.y) {
                 continue;
             }
             let (dx, dz) = (enemy.x - px, enemy.y - pz);
@@ -1847,8 +1849,14 @@ impl Game {
                     sector = i;
                 }
             }
-            let w = if enemy.kind.def().boss {
-                Fixed::from_int(4)
+            let is_boss = (enemy.kind.def().boss
+                || enemy.boss_role != crate::sim::BossRole::Standard)
+                && enemy.boss_role != crate::sim::BossRole::Phantom;
+            let w = if is_boss {
+                has_boss = true;
+                Fixed::from_int(24)
+            } else if enemy.elite {
+                Fixed::from_int(3)
             } else {
                 Fixed::ONE
             };
@@ -1875,6 +1883,7 @@ impl Game {
         Some(Threat {
             sector: top as u8,
             heading,
+            boss: has_boss,
         })
     }
 

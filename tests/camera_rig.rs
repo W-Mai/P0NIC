@@ -172,6 +172,7 @@ fn drift_waits_then_eases_toward_the_fight() {
     let threat = Threat {
         sector: 6,
         heading: Fixed::from_int(-90),
+        boss: false,
     };
     for _ in 0..100 {
         rig.drift(16, Some(threat));
@@ -197,6 +198,7 @@ fn manual_turn_holds_the_drift_off() {
     let threat = Threat {
         sector: 3,
         heading: Fixed::ZERO,
+        boss: false,
     };
     for _ in 0..300 {
         rig.drift(16, Some(threat));
@@ -228,6 +230,7 @@ fn a_rival_sector_must_lead_before_the_drift_switches() {
     let first = Threat {
         sector: 6,
         heading: Fixed::from_int(-90),
+        boss: false,
     };
     for _ in 0..400 {
         rig.drift(16, Some(first));
@@ -237,6 +240,7 @@ fn a_rival_sector_must_lead_before_the_drift_switches() {
     let rival = Threat {
         sector: 0,
         heading: Fixed::ZERO,
+        boss: false,
     };
     for _ in 0..10 {
         rig.drift(16, Some(rival));
@@ -832,4 +836,264 @@ fn swapping_from_touch_to_keyboard_drops_center_preference_on_the_next_attack() 
             }
         }
     });
+}
+
+#[test]
+fn boss_drift_locks_faster_than_mobs_and_yields_to_manual_turn() {
+    let mut rig = CameraRig::new();
+    rig.toggle(Fixed::ZERO);
+    settle(&mut rig);
+    let boss_threat = Threat {
+        sector: 6,
+        heading: Fixed::from_int(-90),
+        boss: true,
+    };
+    // Boss auto-drift activates after 650 ms (vs 2000 ms for mobs).
+    for _ in 0..50 {
+        rig.drift(16, Some(boss_threat));
+        rig.step(16);
+    }
+    assert!(rig.auto_aiming(), "boss drift should engage within 800 ms");
+    // Give it ~1.5s more to rotate strongly toward the Boss.
+    for _ in 0..95 {
+        rig.drift(16, Some(boss_threat));
+        rig.step(16);
+    }
+    assert!(
+        (rig.heading() - Fixed::from_int(90)).abs() > Fixed::from_int(60),
+        "boss drift should swing decisively toward the Boss: {}",
+        rig.heading()
+    );
+    // Manual camera turn immediately takes precedence and restarts the quiet window.
+    rig.turn(Fixed::from_int(25));
+    let held = rig.heading();
+    for _ in 0..30 {
+        rig.drift(16, Some(boss_threat));
+        rig.step(16);
+    }
+    assert!(!rig.auto_aiming(), "manual turn pauses Boss drift");
+    assert_eq!(rig.heading(), held);
+}
+
+fn make_test_enemy(uid: u32, kind: p0nic::data::EnemyId, x: i32, y: i32) -> p0nic::sim::Enemy {
+    let def = kind.def();
+    p0nic::sim::Enemy {
+        uid,
+        kind,
+        x: Fixed::from_int(x),
+        y: Fixed::from_int(y),
+        vx: Fixed::ZERO,
+        vy: Fixed::ZERO,
+        hp: Fixed::from_int(5000),
+        max_hp: Fixed::from_int(5000),
+        radius: def.radius,
+        facing: Fixed::ZERO,
+        elite: false,
+        state: p0nic::sim::AiState::Chase,
+        state_time: Fixed::ZERO,
+        attack_cd: Fixed::from_int(9),
+        hit_flash: Fixed::ZERO,
+        burn: Fixed::ZERO,
+        burn_dps: Fixed::ZERO,
+        chill: Fixed::ZERO,
+        anim: Fixed::ZERO,
+        phase: 0,
+        dash_x: Fixed::ZERO,
+        dash_y: Fixed::ZERO,
+        alive: true,
+        boss_role: p0nic::sim::BossRole::Standard,
+        posture: Fixed::ZERO,
+        stagger_timer: Fixed::ZERO,
+        stagger_count: 0,
+        dps_window: Fixed::ZERO,
+        phase_invuln: Fixed::ZERO,
+        charge_combo: 0,
+        charge_total: 0,
+    }
+}
+
+#[test]
+fn top_down_boss_framing_puts_boss_opposite_hero_within_safe_box() {
+    use p0nic::data::EnemyId;
+    use p0nic::view::arena::camera::boss_indicator;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.enemies.clear();
+        g.sim.hazards.clear();
+        g.sim.player.x = Fixed::from_int(600);
+        g.sim.player.y = Fixed::from_int(500);
+        g.sim.player.max_hp = Fixed::from_int(9999);
+        g.sim.player.hp = Fixed::from_int(9999);
+        let uid = 9001;
+        g.sim
+            .enemies
+            .push(make_test_enemy(uid, EnemyId::Butcher, 980, 500));
+        g.sim.boss_uid = Some(uid);
+    });
+    for _ in 0..80 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(600);
+            g.sim.player.y = Fixed::from_int(500);
+            if let Some(b) = g
+                .sim
+                .enemies
+                .iter_mut()
+                .find(|e| e.alive && e.kind.def().boss)
+            {
+                b.x = Fixed::from_int(980);
+                b.y = Fixed::from_int(500);
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    game.read(|g| {
+        let cam = g.fx.camera();
+        let view = g.fx.view_rect;
+        // Camera shifted toward the Boss on the right, keeping BOTH hero (left)
+        // and Boss (right, 380u away — off-screen without framing!) inside view.
+        assert!(
+            cam.center[0] > g.sim.player.x + Fixed::from_int(100),
+            "camera center should shift toward Boss: cam={:?}, player_x={}",
+            cam.center,
+            g.sim.player.x
+        );
+        let p_hero = project(cam, view, [g.sim.player.x, Fixed::ZERO, g.sim.player.y]).unwrap();
+        let p_boss = project(
+            cam,
+            view,
+            [Fixed::from_int(980), Fixed::ZERO, Fixed::from_int(500)],
+        )
+        .unwrap();
+        let hx = (p_hero.x / view.w).to_f32();
+        let bx = (p_boss.x / view.w).to_f32();
+        assert!(
+            (0.25..=0.40).contains(&hx),
+            "hero should sit comfortably on the left side inside Safe-Box: hx={hx}"
+        );
+        assert!(
+            (0.65..=0.96).contains(&bx),
+            "Boss 380u away should stay visible on the opposite right side: bx={bx}"
+        );
+        assert!(boss_indicator().is_some_and(|ind| ind.on_screen));
+    });
+
+    // Move Boss far off-screen (900u right): hero MUST stay inside Safe-Box and
+    // boss_indicator flips to off-screen!
+    for _ in 0..60 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(600);
+            g.sim.player.y = Fixed::from_int(500);
+            if let Some(b) = g
+                .sim
+                .enemies
+                .iter_mut()
+                .find(|e| e.alive && e.kind.def().boss)
+            {
+                b.x = Fixed::from_int(1500);
+                b.y = Fixed::from_int(500);
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    game.read(|g| {
+        let cam = g.fx.camera();
+        let view = g.fx.view_rect;
+        let p_hero = project(cam, view, [g.sim.player.x, Fixed::ZERO, g.sim.player.y]).unwrap();
+        let hx = (p_hero.x / view.w).to_f32();
+        assert!(
+            hx >= 0.24,
+            "hard Player Safe-Box must hold even for far Bosses: hx={hx}"
+        );
+        assert!(boss_indicator().is_some_and(|ind| !ind.on_screen));
+    });
+}
+
+#[test]
+fn mob_wave_bias_shifts_toward_one_sided_pack_and_centers_when_surrounded() {
+    use p0nic::data::EnemyId;
+
+    let _clock = mock::install();
+    mock::set_ms(0);
+    let mut app = App::headless(1280, 720);
+    let game = install(&mut app);
+    game.set_mode(p0nic::sim::RunMode::Classic);
+    game.start_run();
+    game.update(|g| {
+        g.skip_cine();
+        g.sim.enemies.clear();
+        g.sim.hazards.clear();
+        g.sim.player.x = Fixed::from_int(800);
+        g.sim.player.y = Fixed::from_int(500);
+        g.sim.player.max_hp = Fixed::from_int(9999);
+        g.sim.player.hp = Fixed::from_int(9999);
+        for (i, dy) in [-60, -30, 0, 30, 60].into_iter().enumerate() {
+            g.sim.enemies.push(make_test_enemy(
+                9100 + i as u32,
+                EnemyId::Shooter,
+                1040,
+                500 + dy,
+            ));
+        }
+    });
+    for _ in 0..90 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(800);
+            g.sim.player.y = Fixed::from_int(500);
+            for (i, e) in g.sim.enemies.iter_mut().enumerate() {
+                e.x = Fixed::from_int(1040);
+                e.y = Fixed::from_int(440 + (i as i32) * 30);
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let one_sided_dx = game.read(|g| (g.fx.camera().center[0] - g.sim.player.x).to_f32());
+    assert!(
+        one_sided_dx > 40.0 && one_sided_dx <= 90.0,
+        "one-sided mob pack should pull camera gently toward the heavy side: dx={one_sided_dx}"
+    );
+
+    // Surround the hero equally from the opposite side: concentration drops < 0.30,
+    // so the camera eases smoothly back to centered for 360° danmaku reading.
+    game.update(|g| {
+        for (i, dy) in [-60, -30, 0, 30, 60].into_iter().enumerate() {
+            g.sim.enemies.push(make_test_enemy(
+                9200 + i as u32,
+                EnemyId::Shooter,
+                560,
+                500 + dy,
+            ));
+        }
+    });
+    for _ in 0..150 {
+        game.update(|g| {
+            g.sim.player.x = Fixed::from_int(800);
+            g.sim.player.y = Fixed::from_int(500);
+            for (i, e) in g.sim.enemies.iter_mut().enumerate() {
+                if i < 5 {
+                    e.x = Fixed::from_int(1040);
+                    e.y = Fixed::from_int(440 + (i as i32) * 30);
+                } else {
+                    e.x = Fixed::from_int(560);
+                    e.y = Fixed::from_int(440 + ((i - 5) as i32) * 30);
+                }
+            }
+        });
+        mock::advance_ms(16);
+        app.tick();
+    }
+    let surrounded_dx = game.read(|g| (g.fx.camera().center[0] - g.sim.player.x).abs().to_f32());
+    assert!(
+        surrounded_dx < 16.0,
+        "surrounded hero should ease back to centered camera: |dx|={surrounded_dx}"
+    );
 }
