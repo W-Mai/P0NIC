@@ -7,15 +7,13 @@
 //! than a three-colour data entry: a cream belly, a pink nose, grey-brown hands.
 
 use super::palette::{
-    ACCENT, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL, STEEL_LO,
-    TRIM, dark_bank, light_bank, outline_color, slots,
+    ACCENT, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, GOLD, INK, PUPIL, STEEL, STEEL_LO, TRIM,
+    slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, Scratch, bands, blank, blob, cone, footprint_radius, limb, pack, paint_front,
-    paint_top, put, roof, voxel_model, window,
+    CX, CY, Scratch, bands, blank, blob, cone, limb, paint_front, paint_top, put, voxel_model,
 };
 use crate::data::Palette;
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
 
 /// Milk Frog (奶蛙 / 哈基蛙): smooth chubby pear-shaped golden-yellow body with
 /// ZERO horns and ZERO tail — a wide rounded cream-beige belly tapering smoothly

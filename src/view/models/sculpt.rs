@@ -1,22 +1,24 @@
-//! Compile-time voxel sculpting.
+//! On-demand runtime voxel sculpting backed by [`std::sync::LazyLock`].
 //!
-//! Every model is painted into one fixed scratch grid by `const fn` shape
-//! primitives, trimmed to its occupied bounds and packed into a single sparse
-//! level. Nothing allocates: the whole cast is baked into the binary.
+//! Every model is painted into one transient scratch grid by shape primitives,
+//! trimmed to its occupied bounds and packed tightly into a single sparse
+//! level on first access. This eliminates megabytes of zero-padded `.rodata`
+//! from binaries and WebAssembly while keeping steady-state lookups O(1) and
+//! allocation-free.
 //!
 //! Shape primitives take half-cell units: cell `(x, y, z)` spans `[x, x+1)` on
 //! each axis and its centre is `(2x+1, 2y+1, 2z+1)`, so doubling lets a centre
 //! or radius sit between two cells. Scratch axes: `x` runs right, `y` runs from
 //! the front (`y = 0`, where faces look) to the back, and `z` is the layer
 //! index with `0` on the ground. The stage's own `y` grows toward the camera,
-//! so [`pack`] mirrors the rows on the way out.
+//! so [`bake_runtime`] mirrors the rows on the way out.
 
 use mirui::types::Fixed;
-use mirui_sprite_stack::StackSample;
+use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel, StackSample};
 
 use super::palette::{
     ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, INK, PUPIL, RIM_OFFSET,
-    SHADE_OFFSET, STEEL, STEEL_LO, TRIM, TRIM_HI,
+    SHADE_OFFSET, SLOTS, STEEL, STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color,
 };
 
 /// Marks an empty cell. Palette slots stay below this value.
@@ -85,6 +87,7 @@ pub(super) const fn put(g: &mut Scratch, x: i32, y: i32, z: i32, col: u8) {
 }
 
 /// Inclusive cell box.
+#[inline(never)]
 pub(super) const fn block(g: &mut Scratch, lo: [i32; 3], hi: [i32; 3], col: u8) {
     let mut z = lo[2];
     while z <= hi[2] {
@@ -102,6 +105,7 @@ pub(super) const fn block(g: &mut Scratch, lo: [i32; 3], hi: [i32; 3], col: u8) 
 }
 
 /// Clears an inclusive cell box.
+#[inline(never)]
 pub(super) const fn carve(g: &mut Scratch, lo: [i32; 3], hi: [i32; 3]) {
     block(g, lo, hi, EMPTY);
 }
@@ -127,6 +131,7 @@ const fn fits(dx: i32, rx: i32, dy: i32, ry: i32, dz: i32, rz: i32, power: i32) 
 // The parameters are the shape itself: centre, radii, roundness, taper, layer
 // range and colour.
 #[allow(clippy::too_many_arguments)]
+#[inline(never)]
 pub(super) const fn blob_z(
     g: &mut Scratch,
     c: [i32; 3],
@@ -163,12 +168,14 @@ pub(super) const fn blob_z(
 }
 
 /// Ellipsoid (`power == 2`) or rounded box (`power == 4`).
+#[inline(never)]
 pub(super) const fn blob(g: &mut Scratch, c: [i32; 3], r: [i32; 3], power: i32, col: u8) {
     blob_z(g, c, r, power, 0, 0, H as i32 - 1, col);
 }
 
 /// Vertical elliptical annulus from layer `z0` to `z1`. Radii are `[x, y]`
 /// half-cells; a non-positive inner radius fills the whole ellipse.
+#[inline(never)]
 pub(super) const fn ring(
     g: &mut Scratch,
     c: [i32; 2],
@@ -210,6 +217,7 @@ pub(super) const fn ring(
 
 /// Cylinder along `axis` (0 = x, 1 = y, 2 = z) spanning cells `lo..=hi`.
 /// `c` holds the centre on the two remaining axes in ascending order.
+#[inline(never)]
 pub(super) const fn cyl(
     g: &mut Scratch,
     axis: usize,
@@ -249,6 +257,7 @@ pub(super) const fn cyl(
 }
 
 /// Vertical cone frustum: radii `r0` at layer `z0` growing to `r1` at `z1`.
+#[inline(never)]
 pub(super) const fn cone(
     g: &mut Scratch,
     c: [i32; 2],
@@ -274,6 +283,7 @@ pub(super) const fn cone(
 }
 
 /// Capsule from `a` to `b` with radius `r`, all in half-cells.
+#[inline(never)]
 pub(super) const fn limb(g: &mut Scratch, a: [i32; 3], b: [i32; 3], r: i32, col: u8) {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let den =
@@ -315,6 +325,7 @@ pub(super) const fn limb(g: &mut Scratch, a: [i32; 3], b: [i32; 3], r: i32, col:
 
 /// Recolours `from` cells by height: layers at or above `hi` become `to_hi`,
 /// layers at or below `lo` become `to_lo`. Reads as a soft top light.
+#[inline(never)]
 pub(super) const fn bands(g: &mut Scratch, from: u8, to_hi: u8, to_lo: u8, hi: i32, lo: i32) {
     let mut z = 0;
     while z < H as i32 {
@@ -391,6 +402,7 @@ pub(super) const fn back_of(g: &Scratch, x: i32, z: i32) -> i32 {
 /// front of the surface and `FACE_DEPTH` cells into it. The depth matters on a
 /// receding wall, where one layer's face would otherwise leave a gap of body
 /// colour before the next layer's.
+#[inline(never)]
 pub(super) const fn paint_front(
     g: &mut Scratch,
     x0: i32,
@@ -446,6 +458,7 @@ pub(super) const fn face_plane(g: &Scratch, x0: i32, x1: i32, z0: i32, z1: i32, 
 
 /// Paints a flat plate at `plane` across the rectangle, filling back into the
 /// wall so a receding surface leaves no gap behind the plate.
+#[inline(never)]
 pub(super) const fn paint_at(
     g: &mut Scratch,
     x0: i32,
@@ -477,6 +490,7 @@ pub(super) const fn paint_at(
 }
 
 /// [`paint_at`] on a plane of its own, for details that do not share a face.
+#[inline(never)]
 pub(super) const fn paint_plate(
     g: &mut Scratch,
     x0: i32,
@@ -494,6 +508,7 @@ pub(super) const fn paint_plate(
 /// the centre line, each with a pupil in its lower inner corner. The white
 /// above and outside the pupil is what makes an eye read at gameplay scale.
 /// Returns the shared face plane for [`brow`].
+#[inline(never)]
 pub(super) const fn eyes(g: &mut Scratch, z: i32, dx: i32, w: i32, h: i32, bulge: i32) -> i32 {
     let mid = W as i32 / 2;
     let plane = face_plane(g, mid - dx - w, mid + dx + w - 1, z, z + h - 1, bulge);
@@ -513,6 +528,7 @@ pub(super) const fn eyes(g: &mut Scratch, z: i32, dx: i32, w: i32, h: i32, bulge
 /// Angry brows: a plate over each eye whose inner end drops one cell into the
 /// top of the eye. `plane` comes from [`eyes`], so the brow covers the eye's
 /// top face instead of sitting behind it.
+#[inline(never)]
 pub(super) const fn brow(g: &mut Scratch, z: i32, dx: i32, w: i32, col: u8, plane: i32) {
     let mid = W as i32 / 2;
     let mut side = -1;
@@ -527,6 +543,7 @@ pub(super) const fn brow(g: &mut Scratch, z: i32, dx: i32, w: i32, col: u8, plan
 
 /// Paints the back of every `(x, z)` column in the rectangle: `bulge` cells
 /// behind the surface and `FACE_DEPTH` cells into it.
+#[inline(never)]
 pub(super) const fn paint_back(
     g: &mut Scratch,
     x0: i32,
@@ -556,6 +573,7 @@ pub(super) const fn paint_back(
 
 /// Paints the topmost `depth + 1` occupied cells of every `(x, y)` column in
 /// the rectangle.
+#[inline(never)]
 pub(super) const fn paint_top(
     g: &mut Scratch,
     x0: i32,
@@ -631,27 +649,28 @@ const fn rim_tone(col: u8) -> u8 {
 ///   perimeters (`z == 0`), underside overhangs/chins (`!below`), and outer
 ///   back-right vertical silhouette contours receive a crisp dark pixel rim so
 ///   pale characters and props never float or blend into bright tiles.
-pub(super) const fn roof<const GW: usize, const GD: usize, const GH: usize>(
-    mut g: [[[u8; GW]; GD]; GH],
-) -> [[[u8; GW]; GD]; GH] {
-    let orig = g;
+#[inline(never)]
+fn roof_in_place<const GW: usize, const GD: usize, const GH: usize>(g: &mut [[[u8; GW]; GD]; GH]) {
+    // Every neighbour test only checks occupancy (`!= EMPTY`), and tone mapping
+    // never converts an occupied cell to `EMPTY`, so mutating in place produces
+    // bit-for-bit identical output without cloning the scratch grid.
     let mut y = 0;
     while y < GD as i32 {
         let mut x = 0;
         while x < GW as i32 {
             let mut z = 0;
             while z < GH as i32 {
-                let col = get(&orig, x, y, z);
+                let col = get(g, x, y, z);
                 if col != EMPTY && !preserve_slot(col) {
-                    let above = get(&orig, x, y, z + 1) != EMPTY;
-                    let below = z > 0 && get(&orig, x, y, z - 1) != EMPTY;
-                    let nx_m = get(&orig, x - 1, y, z) != EMPTY;
-                    let nx_p = get(&orig, x + 1, y, z) != EMPTY;
-                    let ny_m = get(&orig, x, y - 1, z) != EMPTY;
-                    let ny_p = get(&orig, x, y + 1, z) != EMPTY;
+                    let above = get(g, x, y, z + 1) != EMPTY;
+                    let below = z > 0 && get(g, x, y, z - 1) != EMPTY;
+                    let nx_m = get(g, x - 1, y, z) != EMPTY;
+                    let nx_p = get(g, x + 1, y, z) != EMPTY;
+                    let ny_m = get(g, x, y - 1, z) != EMPTY;
+                    let ny_p = get(g, x, y + 1, z) != EMPTY;
                     let is_perimeter = !nx_m || !nx_p || !ny_m || !ny_p;
-                    let riser = ny_m && get(&orig, x, y - 1, z + 1) == EMPTY;
-                    let under_brim = !ny_m && get(&orig, x, y - 1, z + 1) != EMPTY;
+                    let riser = ny_m && get(g, x, y - 1, z + 1) == EMPTY;
+                    let under_brim = !ny_m && get(g, x, y - 1, z + 1) != EMPTY;
 
                     if !above {
                         // Exposed column top: always lit brighter than shaded walls.
@@ -686,7 +705,6 @@ pub(super) const fn roof<const GW: usize, const GD: usize, const GH: usize>(
         }
         y += 1;
     }
-    g
 }
 
 /// Nearest-neighbour resample of the trimmed region `b` into an `OW` x `OD` x
@@ -694,6 +712,7 @@ pub(super) const fn roof<const GW: usize, const GD: usize, const GH: usize>(
 /// reads well and then widened here: at one world unit per cell the stage's
 /// 32-layer cap forbids a uniform upscale, and a boss has to stay wider than it
 /// is tall to read from the arena's camera.
+#[inline(never)]
 pub(super) const fn resample<
     const SW: usize,
     const SD: usize,
@@ -766,64 +785,6 @@ pub(super) const fn window<const GW: usize, const GD: usize, const GH: usize>(
     ]
 }
 
-/// Flattened samples plus one layer boundary per layer.
-pub(super) struct Cells<const SIZE: usize, const OFFSETS: usize> {
-    pub cells: [StackSample; SIZE],
-    pub offsets: [usize; OFFSETS],
-    pub used: usize,
-}
-
-const NO_SAMPLE: StackSample = StackSample {
-    x: 0,
-    y: 0,
-    color: 0,
-};
-
-/// Flattens the trimmed region `b` into one sparse level of `OFFSETS - 1`
-/// layers. `SIZE` must cover the region's cell count.
-pub(super) const fn pack<
-    const SIZE: usize,
-    const OFFSETS: usize,
-    const GW: usize,
-    const GD: usize,
-    const GH: usize,
->(
-    g: &[[[u8; GW]; GD]; GH],
-    b: [i32; 6],
-) -> Cells<SIZE, OFFSETS> {
-    let mut data = Cells {
-        cells: [NO_SAMPLE; SIZE],
-        offsets: [0; OFFSETS],
-        used: 0,
-    };
-    let mut layer = 0;
-    while layer + 1 < OFFSETS {
-        let z = b[2] + layer as i32;
-        let mut y = b[1];
-        while y <= b[4] {
-            let mut x = b[0];
-            while x <= b[3] {
-                let col = g[z as usize][y as usize][x as usize];
-                if col != EMPTY {
-                    assert!(data.used < SIZE, "packed cell buffer too small");
-                    data.cells[data.used] = StackSample {
-                        x: (x - b[0]) as u8,
-                        // The stage's `y` grows toward the camera.
-                        y: (b[4] - y) as u8,
-                        color: col,
-                    };
-                    data.used += 1;
-                }
-                x += 1;
-            }
-            y += 1;
-        }
-        data.offsets[layer + 1] = data.used;
-        layer += 1;
-    }
-    data
-}
-
 const fn isqrt(v: i64) -> i64 {
     if v <= 0 {
         return 0;
@@ -869,9 +830,79 @@ pub(super) const fn footprint_radius<const GW: usize, const GD: usize, const GH:
     Fixed::from_ratio((isqrt(best) * spacing_q8 as i64) as i32, 512)
 }
 
-/// Bakes one model. `$grid` paints the scratch grid of type `$dims`,
-/// `$palette` fills the shared slot table and `$spacing` is the Q8 size of one
-/// cell in world units.
+/// Bakes a sculpted voxel grid once on first access into tightly packed
+/// `'static` slices, avoiding megabytes of zero-padded compile-time `.rodata`.
+#[inline(never)]
+pub(super) fn bake_runtime<const GW: usize, const GD: usize, const GH: usize>(
+    mut grid: [[[u8; GW]; GD]; GH],
+    spacing: i32,
+    palette: [[u8; 4]; SLOTS],
+) -> super::VoxelModel {
+    roof_in_place(&mut grid);
+    let b = window(&grid);
+    let mw = (b[3] - b[0] + 1) as usize;
+    let md = (b[4] - b[1] + 1) as usize;
+    let mh = (b[5] - b[2] + 1) as usize;
+
+    let mut offsets = Vec::with_capacity(mh + 1);
+    offsets.push(0);
+    let mut cells = Vec::new();
+    for layer in 0..mh {
+        let z = (b[2] + layer as i32) as usize;
+        for y in b[1]..=b[4] {
+            let row = &grid[z][y as usize];
+            for x in b[0]..=b[3] {
+                let col = row[x as usize];
+                if col != EMPTY {
+                    cells.push(StackSample {
+                        x: (x - b[0]) as u8,
+                        // The stage's `y` grows toward the camera.
+                        y: (b[4] - y) as u8,
+                        color: col,
+                    });
+                }
+            }
+        }
+        offsets.push(cells.len());
+    }
+    assert!(
+        !cells.is_empty(),
+        "a baked model must carry at least one voxel"
+    );
+
+    let offsets: &'static [usize] = Box::leak(offsets.into_boxed_slice());
+    let cells: &'static [StackSample] = Box::leak(cells.into_boxed_slice());
+    let levels: &'static [SparseLevel<'static>] =
+        Box::leak(Box::new([
+            SparseLevel::new(1, offsets, cells).expect("runtime voxel sparse level")
+        ]));
+    let pal: &'static [[u8; 4]] = Box::leak(Box::new(palette));
+    let light: &'static [u32] = Box::leak(Box::new(light_bank(palette)));
+    let dark: &'static [u32] = Box::leak(Box::new(dark_bank(palette)));
+    let stack: &'static PreparedSpriteStack<'static> = Box::leak(Box::new(
+        PreparedSpriteStack::new(
+            [mw as u16, md as u16, mh as u16],
+            [mw as i32 * 128, md as i32 * 128, 0],
+            spacing,
+            pal,
+            levels,
+        )
+        .expect("runtime voxel model"),
+    ));
+    let radius = footprint_radius(&grid, spacing);
+    super::VoxelModel {
+        stack,
+        light,
+        dark,
+        outline: outline_color(palette),
+        layers: mh as u16,
+        radius,
+    }
+}
+
+/// Declares one lazily baked voxel model. `$grid` paints the scratch grid of
+/// type `$dims`, `$palette` fills the shared slot table and `$spacing` is the
+/// Q8 size of one cell in world units.
 macro_rules! voxel_model {
     ($name:ident, $grid:expr, $spacing:literal, $palette:expr $(,)?) => {
         voxel_model!(@bake $name, Scratch, $grid, $spacing, $palette);
@@ -880,36 +911,11 @@ macro_rules! voxel_model {
         voxel_model!(@bake $name, $dims, $grid, $spacing, $palette);
     };
     (@bake $name:ident, $dims:ty, $grid:expr, $spacing:literal, $palette:expr) => {
-        pub(super) static $name: super::VoxelModel = {
-            const GRID: $dims = roof($grid);
-            const B: [i32; 6] = window(&GRID);
-            const MW: usize = (B[3] - B[0] + 1) as usize;
-            const MD: usize = (B[4] - B[1] + 1) as usize;
-            const MH: usize = (B[5] - B[2] + 1) as usize;
-            const DATA: Cells<{ MW * MD * MH }, { MH + 1 }> = pack(&GRID, B);
-            assert!(DATA.used > 0, "a baked model must carry at least one voxel");
-            const LEVELS: [SparseLevel<'static>; 1] =
-                [SparseLevel::new(1, &DATA.offsets, DATA.cells.split_at(DATA.used).0).unwrap()];
-            const PALETTE: [[u8; 4]; SLOTS] = $palette;
-            const LIGHT: [u32; SLOTS] = light_bank(PALETTE);
-            const DARK: [u32; SLOTS] = dark_bank(PALETTE);
-            const STACK: PreparedSpriteStack<'static> = PreparedSpriteStack::new(
-                [MW as u16, MD as u16, MH as u16],
-                [MW as i32 * 128, MD as i32 * 128, 0],
-                $spacing,
-                &PALETTE,
-                &LEVELS,
-            )
-            .expect("compile-time voxel model");
-            super::VoxelModel {
-                stack: &STACK,
-                light: &LIGHT,
-                dark: &DARK,
-                outline: outline_color(PALETTE),
-                layers: MH as u16,
-                radius: footprint_radius(&GRID, $spacing),
-            }
-        };
+        pub(super) static $name: std::sync::LazyLock<super::VoxelModel> =
+            std::sync::LazyLock::new(|| {
+                let grid: $dims = $grid;
+                crate::view::models::sculpt::bake_runtime(grid, $spacing, $palette)
+            });
     };
 }
 pub(super) use voxel_model;

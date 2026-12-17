@@ -9,16 +9,14 @@
 //! exact depth-sorting, dual-bank lighting, hit-flash, and 1.5x boss scaling
 //! with every other boss in both Top-Down and 3D Third-Person views.
 
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
-
 use super::VoxelModel;
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL,
-    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, EMBER, EYE, GLOW, GOLD, INK, PUPIL, STEEL, STEEL_LO,
+    TRIM, TRIM_HI, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, Scratch, blank, blob, block, carve, cone, cyl, footprint_radius, limb, pack,
-    paint_front, paint_top, put, ring, roof, voxel_model, window,
+    CX, CY, Scratch, blank, blob, block, carve, cone, cyl, limb, paint_front, paint_top, put, ring,
+    voxel_model,
 };
 use crate::data::Palette;
 use crate::sim::BossRole;

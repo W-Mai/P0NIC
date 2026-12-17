@@ -6,16 +6,14 @@
 //! variant inside each family, so every hero reads differently from above.
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL,
-    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, PUPIL, STEEL, STEEL_LO,
+    TRIM, TRIM_HI, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, H, Scratch, bands, blank, blob, blob_z, block, cell, cone, cyl, eyes,
-    footprint_radius, limb, pack, paint_back, paint_front, paint_plate, paint_top, put, ring, roof,
-    voxel_model, window,
+    CX, CY, H, Scratch, bands, blank, blob, blob_z, block, cell, cone, cyl, eyes, limb, paint_back,
+    paint_front, paint_plate, paint_top, put, ring, voxel_model,
 };
 use crate::data::{Accessory, CharacterId, CharacterLook, Hat};
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
 
 /// Compile-time `CharacterId` to `CharacterLook`. The data table is a `static`,
 /// which a const context cannot read, so the mapping is repeated here and

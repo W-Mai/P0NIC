@@ -10,15 +10,14 @@
 //! boss has to stay wider than it is tall to fill its collision circle.
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, PUPIL, SLOTS,
-    STEEL, STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, PUPIL, STEEL,
+    STEEL_LO, TRIM, TRIM_HI, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, Scratch, bands, blank, blob, block, carve, cone, cyl, eyes, footprint_radius,
-    limb, pack, paint_front, put, resample, ring, roof, voxel_model, window,
+    CX, CY, Scratch, bands, blank, blob, block, carve, cone, cyl, eyes, limb, paint_front, put,
+    resample, ring, voxel_model, window,
 };
 use crate::data::Palette;
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
 
 // ---------------------------------------------------------------- heroes ---
 

@@ -35,10 +35,14 @@ desktop = ["mirui/sdl", "sdl-audio"]
 no-default-features = true
 
 [dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 mirui = { version = "0.61.1", features = ["std", "persistence", "audio"] }
 mirui-sprite-stack = "0.61.1"
 mirx = "0.61.1"
 sdl2 = { version = "0.37", optional = true, default-features = false }
+
+[build-dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mirui = { version = "0.61.1", features = ["web-canvas"] }
@@ -97,3 +101,16 @@ opt-level = 2
 [profile.test]
 opt-level = 1
 debug = "line-tables-only"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.release.package.mirui]
+opt-level = 3
+
+[profile.release.package.mirui-sprite-stack]
+opt-level = 3

@@ -6,16 +6,14 @@
 //! room furniture depth-sorts, casts shadows, and parallax-tilts identically to
 //! heroes and bosses in both Top-Down and 3D Third-Person views.
 
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
-
 use super::VoxelModel;
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, SLOTS, STEEL,
-    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, STEEL, STEEL_LO,
+    TRIM, TRIM_HI, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, Scratch, blank, blob, block, carve, cone, cyl, footprint_radius, pack,
-    paint_front, paint_top, put, ring, roof, voxel_model, window,
+    CX, CY, Scratch, blank, blob, block, carve, cone, cyl, paint_front, paint_top, put, ring,
+    voxel_model,
 };
 use crate::data::Palette;
 use crate::sim::props::PropKind;

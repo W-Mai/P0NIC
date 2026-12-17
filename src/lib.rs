@@ -33,8 +33,32 @@ use mirui_sprite_stack::SpriteStackPlugin;
 
 use crate::model::{Game, GameHandle};
 
-const UI_FONT: &[u8] = include_bytes!("../assets/fonts/play_ui.mirx");
-const PATCH_FONT: &[u8] = include_bytes!("../assets/fonts/play_ui_patch.mirx");
+use std::sync::OnceLock;
+
+const UI_FONT_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/play_ui.mirx.z"));
+const PATCH_FONT_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/play_ui_patch.mirx.z"));
+
+fn inflate_static(
+    slot: &'static OnceLock<&'static [u8]>,
+    compressed: &[u8],
+    label: &str,
+) -> &'static [u8] {
+    slot.get_or_init(|| {
+        let raw = miniz_oxide::inflate::decompress_to_vec_zlib(compressed)
+            .unwrap_or_else(|e| panic!("inflate {label}: {e:?}"));
+        Box::leak(raw.into_boxed_slice())
+    })
+}
+
+fn ui_font_bytes() -> &'static [u8] {
+    static CACHE: OnceLock<&'static [u8]> = OnceLock::new();
+    inflate_static(&CACHE, UI_FONT_Z, "UI font atlas")
+}
+
+fn patch_font_bytes() -> &'static [u8] {
+    static CACHE: OnceLock<&'static [u8]> = OnceLock::new();
+    inflate_static(&CACHE, PATCH_FONT_Z, "patch font atlas")
+}
 
 /// Install without persistence (tests, snapshots).
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) -> GameHandle {
@@ -56,9 +80,10 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
 
     // Ark Pixel 12px (Han + ASCII) primary; the patch face backs the glyphs it lacks.
     let limits = &mirx::reader::PayloadLimits::HOST;
-    let ui_font = Font::from_mirx("ArkPixel", 12, UI_FONT, limits).expect("decode UI atlas");
-    let patch =
-        Font::from_mirx("ArkPixelPatch", 12, PATCH_FONT, limits).expect("decode patch atlas");
+    let ui_font =
+        Font::from_mirx("ArkPixel", 12, ui_font_bytes(), limits).expect("decode UI atlas");
+    let patch = Font::from_mirx("ArkPixelPatch", 12, patch_font_bytes(), limits)
+        .expect("decode patch atlas");
     let fonts = FontManager::new(MaxSize::Unbound, ui_font.clone())
         .with_static(FontToken::Default, ui_font)
         .with_static(FontToken::FALLBACK, patch);

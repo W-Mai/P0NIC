@@ -6,16 +6,14 @@
 //! while they still fill their collision circle.
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, PUPIL, SLOTS,
-    STEEL, STEEL_LO, TRIM, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, PUPIL, STEEL,
+    STEEL_LO, TRIM, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, H, Scratch, bands, blank, blob, blob_z, block, brow, carve, cell, cone, cyl,
-    eyes, footprint_radius, front_of, limb, pack, paint_front, paint_top, put, resample, ring,
-    roof, voxel_model, window,
+    CX, CY, H, Scratch, bands, blank, blob, blob_z, block, brow, carve, cell, cone, cyl, eyes,
+    front_of, limb, paint_front, paint_top, put, resample, ring, voxel_model, window,
 };
 use crate::data::{EnemyId, EnemyLook};
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
 
 /// Resampled boss grid: 64x30x26 cells at one world unit per cell.
 type ButcherGrid = [[[u8; 64]; 30]; 26];

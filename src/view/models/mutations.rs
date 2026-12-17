@@ -6,16 +6,15 @@
 //! them. The stage places them relative to the hero's pose.
 
 use super::palette::{
-    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, PUPIL, SLOTS, STEEL,
-    STEEL_LO, TRIM, TRIM_HI, dark_bank, light_bank, outline_color, slots,
+    ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EYE, GLOW, GOLD, INK, PUPIL, STEEL, STEEL_LO,
+    TRIM, TRIM_HI, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, Scratch, blank, blob, block, cone, cyl, footprint_radius, limb, pack,
-    paint_front, paint_top, put, ring, roof, voxel_model, window,
+    CX, CY, Scratch, blank, blob, block, cone, cyl, limb, paint_front, paint_top, put, ring,
+    voxel_model,
 };
 use crate::data::Palette;
 use crate::view::mutations::{Accessory, Aura};
-use mirui_sprite_stack::{PreparedSpriteStack, SparseLevel};
 
 /// Two horns curling up from the temples, red at the root.
 const fn horns() -> Scratch {

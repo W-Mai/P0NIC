@@ -31,9 +31,15 @@ if [ -z "$bindgen" ]; then
     exit 1
 fi
 
-"$cargo_bin" build --release --lib --target wasm32-unknown-unknown --no-default-features
+# Keep target_features custom section intact for wasm-bindgen, then let wasm-opt
+# strip & shrink the final wasm output if installed.
+CARGO_PROFILE_RELEASE_STRIP=none "$cargo_bin" build --release --lib --target wasm32-unknown-unknown --no-default-features
 "$bindgen" --target web --out-dir web-dist \
     target/wasm32-unknown-unknown/release/p0nic.wasm
+if command -v wasm-opt >/dev/null 2>&1; then
+    wasm-opt -Os --strip-debug --strip-producers \
+        web-dist/p0nic_bg.wasm -o web-dist/p0nic_bg.wasm
+fi
 
 # Compute a deterministic content hash of the JS glue + WASM binary so index.html
 # always fetches a matching pair and never hits stale-cache LinkErrors on deploy.

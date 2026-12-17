@@ -17,18 +17,14 @@ use std::sync::OnceLock;
 
 use mirui::types::Fixed;
 use mirui_sprite_stack::raster::sprites::SpritePaint;
-use mirui_sprite_stack::{
-    Geometry, LayerEntrance, Pose, PreparedSpriteStack, SampledStyle, SampledVisual, SparseLevel,
-    StackVisual,
-};
+use mirui_sprite_stack::{Geometry, LayerEntrance, Pose, SampledStyle, SampledVisual, StackVisual};
 
 use super::palette::{
     ACCENT, ACCENT_HI, BODY, BODY_HI, BODY_LO, BONE, EMBER, EYE, GLOW, GOLD, INK, SLOTS, STEEL,
     STEEL_LO, TRIM, TRIM_HI, dark_bank, expand_slots, light_bank, outline_color, slots,
 };
 use super::sculpt::{
-    CX, CY, Cells, EMPTY, H, Scratch, blank, blob, block, footprint_radius, pack, put,
-    ring as annulus, roof, voxel_model, window,
+    CX, CY, EMPTY, H, Scratch, blank, blob, block, put, ring as annulus, voxel_model,
 };
 use super::{ModelKind, VoxelModel, model};
 use crate::data::{
@@ -1638,7 +1634,7 @@ mod tests {
         let gem = entry_prop(EntryKind::Trophy(3));
         assert_eq!(gem.palette.expect("tinted")[0], [120, 220, 200, 255]);
         assert!(
-            core::ptr::eq(gem.model, &CUP_GEM),
+            core::ptr::eq(gem.model, &*CUP_GEM),
             "the top tier is the gem cup"
         );
     }
