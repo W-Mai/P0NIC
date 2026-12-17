@@ -24,7 +24,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // and chained boss rush combo counters.
 // v15 expands TransformTag to 8 sets and appends Tri-Phase Alchemist,
 // Void Kernel, and 996 Overdrive runtime counters.
-const VERSION: u16 = 15;
+// v16 expands MAX_PROPS from 128 to 256, appends 4 office furniture PropKinds,
+// and appends extended prop slots + explicit prop facing bytes.
+const VERSION: u16 = 16;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -393,8 +395,12 @@ tags!(PropKind {
     Archive=15,
     TeaCart=16,
     CableReel=17,
-    Couch=18,
-    Bollard=19,
+    Couch = 18,
+    Bollard = 19,
+    CubiclePartition = 20,
+    ConferenceTable = 21,
+    ReceptionDesk = 22,
+    WaterDispenser = 23,
 });
 
 tags!(RoomKind {
@@ -711,6 +717,8 @@ record!(Prop {
     timer,
     room_id,
     hits,
+} reset {
+    facing: 0,
 });
 record!(RevertSnapshot {
     valid,
@@ -849,16 +857,39 @@ record!(WorkerTurret {
     timer,
     cooldown,
 });
-record!(WorldPropsState {
-    props,
-    patches,
-    pedestals,
-    player_coffee_haste,
-    player_cryo_skate,
-    player_steam_dodge,
-    player_iced_americano,
-    shop_robbed,
-});
+const LEGACY_MAX_PROPS: usize = 128;
+
+impl Wire for WorldPropsState {
+    fn put(&self, out: &mut Vec<u8>) {
+        for prop in &self.props[..LEGACY_MAX_PROPS] {
+            prop.put(out);
+        }
+        self.patches.put(out);
+        self.pedestals.put(out);
+        self.player_coffee_haste.put(out);
+        self.player_cryo_skate.put(out);
+        self.player_steam_dodge.put(out);
+        self.player_iced_americano.put(out);
+        self.shop_robbed.put(out);
+    }
+
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        let mut props = [Prop::default(); props::MAX_PROPS];
+        for slot in &mut props[..LEGACY_MAX_PROPS] {
+            *slot = Prop::get(input)?;
+        }
+        Some(Self {
+            props,
+            patches: Wire::get(input)?,
+            pedestals: Wire::get(input)?,
+            player_coffee_haste: Wire::get(input)?,
+            player_cryo_skate: Wire::get(input)?,
+            player_steam_dodge: Wire::get(input)?,
+            player_iced_americano: Wire::get(input)?,
+            shop_robbed: Wire::get(input)?,
+        })
+    }
+}
 
 record!(WaveTrack {
     incomplete,
@@ -1006,6 +1037,12 @@ impl Sim {
         self.alch_puddle_cd.put(out);
         self.void_kill_counter.put(out);
         self.overdrive_timer.put(out);
+        for prop in &self.world_props.props[LEGACY_MAX_PROPS..] {
+            prop.put(out);
+        }
+        for prop in &self.world_props.props {
+            prop.facing.put(out);
+        }
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1108,6 +1145,14 @@ impl Sim {
             sim.alch_puddle_cd = Fixed::get(&mut payload)?;
             sim.void_kill_counter = u8::get(&mut payload)?;
             sim.overdrive_timer = Fixed::get(&mut payload)?;
+        }
+        if version >= 16 {
+            for prop in &mut sim.world_props.props[LEGACY_MAX_PROPS..] {
+                *prop = Prop::get(&mut payload)?;
+            }
+            for prop in &mut sim.world_props.props {
+                prop.facing = u8::get(&mut payload)?;
+            }
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1347,6 +1392,12 @@ mod tests {
         s.alch_puddle_cd.put(&mut suffix);
         s.void_kill_counter.put(&mut suffix);
         s.overdrive_timer.put(&mut suffix);
+        for prop in &s.world_props.props[LEGACY_MAX_PROPS..] {
+            prop.put(&mut suffix);
+        }
+        for prop in &s.world_props.props {
+            prop.facing.put(&mut suffix);
+        }
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);

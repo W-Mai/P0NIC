@@ -202,6 +202,108 @@ const fn post() -> Scratch {
     g
 }
 
+/// CubiclePartition: slim modular office desk divider with steel T-feet,
+/// slate-fabric acoustic lower panel, and frosted cyan glass privacy screen.
+const fn partition() -> Scratch {
+    let mut g = blank();
+    // Steel T-foot stabilizers at both ends
+    block(&mut g, [11, 22, 0], [14, 33, 1], STEEL_LO);
+    block(&mut g, [41, 22, 0], [44, 33, 1], STEEL_LO);
+    // Vertical aluminum end posts + bottom rail
+    block(&mut g, [11, 26, 1], [13, 29, 22], STEEL);
+    block(&mut g, [42, 26, 1], [44, 29, 22], STEEL);
+    block(&mut g, [13, 26, 1], [42, 29, 2], STEEL_LO);
+    // Lower acoustic fabric panel (z = 3..13) with sticky note accents
+    block(&mut g, [14, 26, 3], [41, 29, 13], BODY);
+    paint_front(&mut g, 16, 39, 5, 11, 0, BODY_HI);
+    block(&mut g, [17, 25, 8], [21, 26, 11], GOLD);
+    block(&mut g, [34, 25, 7], [38, 26, 10], EMBER);
+    // Mid aluminum transom + frosted privacy glass upper pane (z = 14..21)
+    block(&mut g, [13, 26, 14], [42, 29, 15], STEEL);
+    block(&mut g, [14, 27, 16], [41, 28, 21], ACCENT);
+    paint_front(&mut g, 16, 38, 17, 20, 0, ACCENT_HI);
+    put(&mut g, 19, 26, 19, EYE);
+    put(&mut g, 35, 26, 18, EYE);
+    // Top cap rail
+    block(&mut g, [11, 26, 22], [44, 29, 23], STEEL_LO);
+    g
+}
+
+/// ConferenceTable: rich dark walnut boardroom table module with brushed-steel
+/// twin pedestals, beveled tabletop, recessed brass cable hub, and meeting pads.
+const fn conference_table() -> Scratch {
+    let mut g = blank();
+    // Brushed steel base sleds + vertical pedestals (z = 0..8)
+    block(&mut g, [14, 21, 0], [18, 34, 1], STEEL_LO);
+    block(&mut g, [37, 21, 0], [41, 34, 1], STEEL_LO);
+    block(&mut g, [15, 25, 2], [17, 30, 8], STEEL);
+    block(&mut g, [38, 25, 2], [40, 30, 8], STEEL);
+    block(&mut g, [17, 26, 5], [38, 29, 7], STEEL_LO);
+    // Wide walnut slab tabletop (z = 9..12)
+    block(&mut g, [8, 15, 9], [47, 40, 10], BODY_LO);
+    block(&mut g, [8, 15, 11], [47, 40, 12], BODY);
+    paint_top(&mut g, 10, 45, 17, 38, 0, BODY_HI);
+    // Center recessed steel/brass power & HDMI conference cable strip
+    block(&mut g, [18, 26, 12], [37, 29, 12], STEEL_LO);
+    block(&mut g, [22, 27, 13], [26, 28, 13], GOLD);
+    block(&mut g, [30, 27, 13], [33, 28, 13], ACCENT);
+    // Open conference notebook + water glass on opposite ends
+    block(&mut g, [11, 18, 13], [16, 23, 13], BONE);
+    block(&mut g, [40, 32, 13], [44, 37, 13], STEEL);
+    put(&mut g, 42, 34, 14, GLOW);
+    g
+}
+
+/// ReceptionDesk: commanding L-stepped corporate lobby reception counter with
+/// glowing cyan/gold front signage strip and dual monitors behind the riser.
+const fn reception_desk() -> Scratch {
+    let mut g = blank();
+    // Base kickplate + deep navy counter carcass (z = 0..17)
+    block(&mut g, [8, 17, 0], [47, 38, 2], STEEL_LO);
+    block(&mut g, [7, 16, 2], [48, 37, 11], BODY_LO);
+    block(&mut g, [8, 16, 3], [47, 36, 11], BODY);
+    // Inner work desktop surface (z = 11..12)
+    paint_top(&mut g, 9, 46, 23, 36, 0, TRIM);
+    // Raised front privacy riser wall (y = 16..22, z = 12..18)
+    block(&mut g, [7, 16, 12], [48, 22, 18], BODY);
+    block(&mut g, [7, 15, 18], [48, 23, 19], BODY_HI);
+    // Glowing corporate front signage stripe + gold trim emblem!
+    block(&mut g, [11, 15, 7], [44, 16, 8], GOLD);
+    block(&mut g, [16, 15, 12], [39, 16, 15], INK);
+    block(&mut g, [18, 15, 13], [26, 15, 14], GLOW);
+    block(&mut g, [29, 15, 13], [37, 15, 14], ACCENT_HI);
+    // Dual lobby monitors tucked behind the front riser
+    block(&mut g, [14, 24, 12], [23, 26, 19], STEEL_LO);
+    block(&mut g, [15, 25, 13], [22, 26, 18], ACCENT);
+    block(&mut g, [32, 24, 12], [41, 26, 19], STEEL_LO);
+    block(&mut g, [33, 25, 13], [40, 26, 18], ACCENT);
+    // Small welcome bell / phone on top ledge
+    block(&mut g, [41, 17, 20], [44, 20, 21], GOLD);
+    g
+}
+
+/// WaterDispenser: chilled office water cooler tower with drip tray, red/blue
+/// taps, and tall glowing translucent-cyan 5-gallon water jug on top.
+const fn water_dispenser() -> Scratch {
+    let mut g = blank();
+    // White-slate tower cabinet (z = 0..17)
+    block(&mut g, [20, 20, 0], [35, 35, 2], STEEL_LO);
+    block(&mut g, [21, 21, 2], [34, 34, 17], BODY);
+    paint_front(&mut g, 22, 33, 3, 16, 0, BODY_HI);
+    // Recessed cup alcove + drip grate + cold(cyan)/hot(red) taps!
+    carve(&mut g, [23, 20, 9], [32, 24, 14]);
+    block(&mut g, [23, 21, 8], [32, 24, 9], STEEL_LO);
+    put(&mut g, 25, 22, 14, ACCENT_HI);
+    put(&mut g, 30, 22, 14, EMBER);
+    // Top jug collar + tall glowing cyan 5-gallon bottle (z = 18..29)
+    cyl(&mut g, 2, [CX, CY], 7, 17, 18, STEEL);
+    cyl(&mut g, 2, [CX, CY], 7, 19, 27, ACCENT);
+    ring(&mut g, [CX, CY], [6, 6], [7, 7], 22, 23, ACCENT_HI);
+    cyl(&mut g, 2, [CX, CY], 5, 28, 29, GLOW);
+    paint_front(&mut g, 24, 26, 20, 26, 1, EYE);
+    g
+}
+
 voxel_model!(
     PLANTER,
     planter(),
@@ -249,4 +351,36 @@ voxel_model!(
     post(),
     368,
     slots(Palette::new([176, 121, 52], [51, 47, 66], [239, 185, 85]))
+);
+voxel_model!(
+    CUBICLE_PARTITION,
+    partition(),
+    364,
+    slots(Palette::new(
+        [74, 88, 114],
+        [126, 146, 176],
+        [118, 214, 240]
+    ))
+);
+voxel_model!(
+    CONFERENCE_TABLE,
+    conference_table(),
+    384,
+    slots(Palette::new([112, 68, 44], [156, 102, 66], [96, 198, 232]))
+);
+voxel_model!(
+    RECEPTION_DESK,
+    reception_desk(),
+    396,
+    slots(Palette::new([48, 76, 128], [186, 142, 92], [86, 224, 248]))
+);
+voxel_model!(
+    WATER_DISPENSER,
+    water_dispenser(),
+    368,
+    slots(Palette::new(
+        [206, 216, 228],
+        [134, 152, 176],
+        [76, 214, 248]
+    ))
 );

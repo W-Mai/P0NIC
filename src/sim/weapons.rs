@@ -7,7 +7,8 @@ use super::projectiles::{ProjStyle, Projectile};
 use super::stats::{BASE_CRIT, armor_multiplier};
 use super::synergy::{AstFlags, SignalKind};
 use super::{
-    AimInput, MAX_PROJECTILES, MAX_WEAPONS, MoveInput, Sim, SimEvent, angle_diff, deg_to_rad, dist,
+    AimInput, MAX_PROJECTILES, MAX_WEAPONS, MoveInput, PropKind, Sim, SimEvent, TileKind,
+    angle_diff, deg_to_rad, dist,
 };
 use crate::data::{ItemEffect, Stat, TransformTag, WeaponId, WeaponKind};
 
@@ -197,6 +198,11 @@ impl Sim {
         if let Some(i) = preferred {
             return Some((self.enemies[i].x, self.enemies[i].y));
         }
+        if let AimInput::Direction(dir) = input
+            && let Some(point) = self.directional_prop_target(dir, base, extended)
+        {
+            return Some(point);
+        }
         if let Some(point) = self.focus_in_range(base, extended) {
             return Some(point);
         }
@@ -274,6 +280,80 @@ impl Sim {
             }
         }
         (best[1], best[0])
+    }
+
+    /// When holding an aim direction in Auto mode and no enemy is inside that
+    /// ±45° cone, deliberately target shootable boss nodes, destructible 3D
+    /// props (including office furnishings as cover you choose to clear), or
+    /// cracked/glass walls in that cone. Pure auto-aim never calls this.
+    fn directional_prop_target(
+        &self,
+        dir: MoveInput,
+        base: Fixed,
+        extended: Fixed,
+    ) -> Option<(Fixed, Fixed)> {
+        let (px, py) = (self.player.x, self.player.y);
+        let in_cone = |tx: Fixed, ty: Fixed, radius: Fixed| -> Option<Fixed> {
+            let (dx, dy) = (tx - px, ty - py);
+            let forward = dx * dir.x + dy * dir.y;
+            let side = (dx * dir.y - dy * dir.x).abs();
+            if forward <= Fixed::ZERO || side > forward {
+                return None;
+            }
+            let d = dist(px, py, tx, ty);
+            if d > extended + radius || (d > base + radius && !self.in_3d_focus_cone(tx, ty, 35)) {
+                return None;
+            }
+            Some(d + side)
+        };
+
+        let mut best: Option<(u8, Fixed, Fixed, Fixed)> = None;
+        for n in &self.boss_arena.nodes {
+            if !n.shootable() || !self.tower.live_at(n.x, n.y) {
+                continue;
+            }
+            if let Some(cost) = in_cone(n.x, n.y, n.radius)
+                && self.tower.shot_path_clear(px, py, n.x, n.y)
+                && best.is_none_or(|(p, c, _, _)| (0u8, cost) < (p, c))
+            {
+                best = Some((0, cost, n.x, n.y));
+            }
+        }
+        for p in &self.world_props.props {
+            if !p.destructible()
+                || p.kind == PropKind::Shopkeeper
+                || self.is_switch(p)
+                || !self.tower.live_at(p.x, p.y)
+            {
+                continue;
+            }
+            if let Some(cost) = in_cone(p.x, p.y, p.radius)
+                && self.tower.shot_path_clear(px, py, p.x, p.y)
+                && best.is_none_or(|(pr, c, _, _)| (1u8, cost) < (pr, c))
+            {
+                best = Some((1, cost, p.x, p.y));
+            }
+        }
+        if let Some((_, _, x, y)) = best {
+            return Some((x, y));
+        }
+        if self.tower.active {
+            let reach = extended.min(Fixed::from_int(320));
+            let tx = px + dir.x * reach;
+            let ty = py + dir.y * reach;
+            if let Some(hit) = self.tower.first_cover(px, py, tx, ty) {
+                let tk = self.tower.tile(hit.col, hit.row);
+                if matches!(tk, TileKind::WallCracked | TileKind::ArmoredGlass) {
+                    let cx = super::terrain::tile_center(hit.col);
+                    let cy = super::terrain::tile_center(hit.row);
+                    if self.tower.live_at(cx, cy) && in_cone(cx, cy, Fixed::from_int(40)).is_some()
+                    {
+                        return Some((cx, cy));
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Touch has no second stick. Let a deliberate turn pick a visible lane,

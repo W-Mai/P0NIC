@@ -1,4 +1,4 @@
-//! 3D destructible office props (128-slot fixed pool), three-element ground
+//! 3D destructible office props (256-slot fixed pool), three-element ground
 //! surface reactions (32-slot fixed pool), and glowing 3D artifact pedestals
 //! (16-slot fixed pool). Pure fixed-point, zero heap allocation.
 
@@ -13,7 +13,7 @@ use crate::data::{
     ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag, WeaponId,
 };
 
-pub const MAX_PROPS: usize = 128;
+pub const MAX_PROPS: usize = 256;
 pub const MAX_PATCHES: usize = 32;
 pub const MAX_PEDESTALS: usize = 16;
 
@@ -42,11 +42,15 @@ pub enum PropKind {
     CableReel = 17,
     Couch = 18,
     Bollard = 19,
+    CubiclePartition = 20,
+    ConferenceTable = 21,
+    ReceptionDesk = 22,
+    WaterDispenser = 23,
 }
 
 impl PropKind {
-    /// Furnishings obey collisions and manual fire. Automatic weapons
-    /// leave them in place so they remain useful as cover.
+    /// Furnishings obey collisions and manual / directional fire. Pure auto-aim
+    /// leaves them in place so they remain useful as cover.
     pub const fn furnishing(self) -> bool {
         matches!(
             self,
@@ -58,6 +62,9 @@ impl PropKind {
                 | Self::CableReel
                 | Self::Couch
                 | Self::Bollard
+                | Self::CubiclePartition
+                | Self::ConferenceTable
+                | Self::ReceptionDesk
         )
     }
 }
@@ -75,6 +82,8 @@ pub struct Prop {
     pub timer: Fixed,
     pub room_id: u8,
     pub hits: u8,
+    /// Explicit facing direction (`0 = auto`, `1 = 0°/S`, `2 = -90°/W`, `3 = 180°/N`, `4 = 90°/E`).
+    pub facing: u8,
 }
 
 impl Prop {
@@ -91,6 +100,7 @@ impl Prop {
                         | PropKind::CryoTank
                         | PropKind::StonePillar
                         | PropKind::VendingShredder
+                        | PropKind::WaterDispenser
                 ))
     }
 
@@ -200,8 +210,21 @@ impl WorldPropsState {
 }
 
 impl Sim {
-    /// Spawn a 3D world prop into the 128-slot fixed pool.
+    /// Spawn a 3D world prop into the 256-slot fixed pool with auto facing (`0`).
     pub fn spawn_prop(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) -> bool {
+        self.spawn_prop_faced(kind, x, y, room_id, 0)
+    }
+
+    /// Spawn a 3D world prop with an explicit facing (`0 = auto`, `1 = S/0°`,
+    /// `2 = W/-90°`, `3 = N/180°`, `4 = E/90°`).
+    pub fn spawn_prop_faced(
+        &mut self,
+        kind: PropKind,
+        x: Fixed,
+        y: Fixed,
+        room_id: u8,
+        facing: u8,
+    ) -> bool {
         let (hp, radius) = Self::prop_size(kind);
         let (x, y) = self.floor_drop(x, y, radius);
         let Some(slot) = self.world_props.props.iter_mut().find(|p| !p.active) else {
@@ -218,6 +241,7 @@ impl Sim {
             timer: Fixed::ZERO,
             room_id,
             hits: 0,
+            facing,
         };
         true
     }
@@ -245,6 +269,10 @@ impl Sim {
             PropKind::CableReel => (Fixed::from_int(32), Fixed::from_int(18)),
             PropKind::Couch => (Fixed::from_int(40), Fixed::from_int(25)),
             PropKind::Bollard => (Fixed::from_int(46), Fixed::from_int(14)),
+            PropKind::CubiclePartition => (Fixed::from_int(22), Fixed::from_int(16)),
+            PropKind::ConferenceTable => (Fixed::from_int(55), Fixed::from_int(28)),
+            PropKind::ReceptionDesk => (Fixed::from_int(70), Fixed::from_int(30)),
+            PropKind::WaterDispenser => (Fixed::from_int(28), Fixed::from_int(18)),
         }
     }
 
@@ -787,6 +815,14 @@ impl Sim {
                 for e in &mut self.enemies {
                     if e.alive && dist(x, y, e.x, e.y) <= Fixed::from_int(140) + e.radius {
                         e.chill = Fixed::from_int(2);
+                    }
+                }
+            }
+            PropKind::WaterDispenser => {
+                self.spawn_surface(SurfaceKind::Cryo, x, y, Fixed::from_int(68));
+                for e in &mut self.enemies {
+                    if e.alive && dist(x, y, e.x, e.y) <= Fixed::from_int(110) + e.radius {
+                        e.chill = e.chill.max(Fixed::from_ratio(8, 5));
                     }
                 }
             }

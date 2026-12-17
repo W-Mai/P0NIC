@@ -288,30 +288,77 @@ const fn cryo_tank() -> Scratch {
     g
 }
 
-/// StonePillar: imposing chiseled dark-slate Boss Hall architectural column
-/// with stepped plinth, fluted octagonal shaft, and ornate cap.
-const fn stone_pillar() -> Scratch {
+/// StonePillar: imposing chiseled dark-slate architectural column with stepped
+/// plinth, industrial yellow-black safety bumper band, fluted shaft, and optional
+/// taped Meme/safety vertical poster on its cardinal faces (`poster`: 0=plain,
+/// 1=MilkFrog/Doge gold-cream taped poster, 2=ThisIsFine/Hazard crimson poster).
+const fn stone_pillar_styled(poster: u8) -> Scratch {
     let mut g = blank();
     // Wide stepped base plinth (z = 0..4)
     block(&mut g, [15, 15, 0], [40, 40, 2], BODY_LO);
     block(&mut g, [17, 17, 3], [38, 38, 4], STEEL_LO);
     // Tall fluted column shaft (z = 5..26)
     cyl(&mut g, 4, [CX, CY], 11, 5, 25, BODY);
+    // Industrial yellow-black floor bumper stripe (z = 5..7)
+    let mut bx = 18;
+    while bx <= 36 {
+        let ink = if ((bx / 3) & 1) == 0 { GOLD } else { INK };
+        block(&mut g, [bx, 16, 5], [bx + 2, 17, 7], ink);
+        block(&mut g, [bx, 38, 5], [bx + 2, 39, 7], ink);
+        block(&mut g, [16, bx, 5], [17, bx + 2, 7], ink);
+        block(&mut g, [38, bx, 5], [39, bx + 2, 7], ink);
+        bx += 3;
+    }
     // Vertical architectural highlight ribs on 4 cardinal faces
-    block(&mut g, [26, 16, 6], [29, 18, 24], BODY_HI);
-    block(&mut g, [26, 37, 6], [29, 39, 24], BODY_LO);
-    block(&mut g, [16, 26, 6], [18, 29, 24], BODY_HI);
-    block(&mut g, [37, 26, 6], [39, 29, 24], BODY_LO);
-    // Subtle glowing gold corporate band & glowing circuit ribs near top
+    block(&mut g, [26, 16, 8], [29, 18, 24], BODY_HI);
+    block(&mut g, [26, 37, 8], [29, 39, 24], BODY_LO);
+    block(&mut g, [16, 26, 8], [18, 29, 24], BODY_HI);
+    block(&mut g, [37, 26, 8], [39, 29, 24], BODY_LO);
+    // Subtle glowing gold corporate band near top
     ring(&mut g, [CX, CY], [10, 10], [12, 12], 22, 23, GOLD);
-    block(&mut g, [27, 16, 10], [28, 16, 19], GLOW);
-    block(&mut g, [16, 27, 10], [16, 28, 19], GLOW);
+    if poster == 0 {
+        block(&mut g, [27, 16, 10], [28, 16, 19], GLOW);
+        block(&mut g, [16, 27, 10], [16, 28, 19], GLOW);
+    } else if poster == 1 {
+        // Taped cream/yellow MilkFrog / Doge vertical Meme poster on front & left!
+        block(&mut g, [21, 16, 10], [34, 17, 21], INK);
+        block(&mut g, [22, 16, 11], [33, 16, 20], BONE);
+        block(&mut g, [24, 16, 13], [31, 16, 18], GOLD);
+        put(&mut g, 25, 16, 17, ACCENT_HI);
+        put(&mut g, 30, 16, 17, ACCENT_HI);
+        put(&mut g, 26, 16, 17, INK);
+        put(&mut g, 29, 16, 17, INK);
+        block(&mut g, [25, 16, 13], [30, 16, 15], EYE);
+        // Silver tape corners
+        put(&mut g, 21, 16, 21, STEEL);
+        put(&mut g, 34, 16, 21, STEEL);
+        // Matching side poster on left face (for 3D camera orbits)
+        block(&mut g, [16, 22, 11], [17, 33, 20], INK);
+        block(&mut g, [16, 23, 12], [16, 32, 19], BONE);
+        block(&mut g, [16, 25, 14], [16, 30, 18], GOLD);
+    } else {
+        // Taped crimson-orange "This Is Fine" / Hazard vertical poster!
+        block(&mut g, [21, 16, 10], [34, 17, 21], INK);
+        block(&mut g, [22, 16, 11], [33, 16, 20], EMBER);
+        block(&mut g, [24, 16, 12], [31, 16, 17], GOLD);
+        block(&mut g, [26, 16, 18], [29, 16, 19], INK);
+        put(&mut g, 31, 16, 13, EYE);
+        put(&mut g, 21, 16, 21, STEEL);
+        put(&mut g, 34, 16, 21, STEEL);
+        block(&mut g, [16, 22, 11], [17, 33, 20], INK);
+        block(&mut g, [16, 23, 12], [16, 32, 19], EMBER);
+        block(&mut g, [16, 25, 13], [16, 30, 17], GOLD);
+    }
     // Flared capital crown (z = 26..30)
     block(&mut g, [17, 17, 26], [38, 38, 27], STEEL_LO);
     block(&mut g, [15, 15, 28], [40, 40, 30], BODY_HI);
     paint_top(&mut g, 18, 37, 18, 37, 0, STEEL);
     put(&mut g, 18, 18, 30, EYE);
     g
+}
+
+const fn stone_pillar() -> Scratch {
+    stone_pillar_styled(0)
 }
 
 /// VendingShredder: purple-and-steel reroll vending kiosk with glowing neon
@@ -525,6 +572,22 @@ voxel_model!(
     ))
 );
 voxel_model!(
+    STONE_PILLAR_POSTER_A,
+    stone_pillar_styled(1),
+    400,
+    slots(Palette::new(
+        [108, 114, 138],
+        [246, 206, 56],
+        [110, 202, 104]
+    ))
+);
+voxel_model!(
+    STONE_PILLAR_POSTER_B,
+    stone_pillar_styled(2),
+    400,
+    slots(Palette::new([108, 114, 138], [232, 92, 54], [250, 188, 66]))
+);
+voxel_model!(
     VENDING_SHREDDER,
     vending_shredder(),
     384,
@@ -569,6 +632,12 @@ voxel_model!(
 
 /// Compile-time 3D voxel model for any interactive arena/tower prop.
 pub fn prop_model(kind: PropKind) -> &'static VoxelModel {
+    prop_model_variant(kind, 0)
+}
+
+/// Compile-time 3D voxel model for a prop with an optional deterministic visual
+/// variant (used by `StonePillar` to show taped Meme/Hazard column posters).
+pub fn prop_model_variant(kind: PropKind, variant: u8) -> &'static VoxelModel {
     match kind {
         PropKind::CubicleDesk => &CUBICLE_DESK,
         PropKind::LootServerBlue => &LOOT_SERVER_BLUE,
@@ -576,7 +645,11 @@ pub fn prop_model(kind: PropKind) -> &'static VoxelModel {
         PropKind::CoffeeMachine => &COFFEE_MACHINE,
         PropKind::OilDrum => &OIL_DRUM,
         PropKind::CryoTank => &CRYO_TANK,
-        PropKind::StonePillar => &STONE_PILLAR,
+        PropKind::StonePillar => match variant % 4 {
+            1 | 2 => &STONE_PILLAR_POSTER_A,
+            3 => &STONE_PILLAR_POSTER_B,
+            _ => &STONE_PILLAR,
+        },
         PropKind::VendingShredder => &VENDING_SHREDDER,
         PropKind::Shopkeeper => &SHOPKEEPER_COUNTER,
         PropKind::GlitchRift => &GLITCH_RIFT,
@@ -590,6 +663,10 @@ pub fn prop_model(kind: PropKind) -> &'static VoxelModel {
         PropKind::CableReel => &office::CABLE_REEL,
         PropKind::Couch => &office::COUCH,
         PropKind::Bollard => &office::BOLLARD,
+        PropKind::CubiclePartition => &office::CUBICLE_PARTITION,
+        PropKind::ConferenceTable => &office::CONFERENCE_TABLE,
+        PropKind::ReceptionDesk => &office::RECEPTION_DESK,
+        PropKind::WaterDispenser => &office::WATER_DISPENSER,
     }
 }
 
@@ -615,7 +692,7 @@ pub fn server_rack_online_model() -> &'static VoxelModel {
 
 /// All furniture models, for unit-test invariant verification.
 #[cfg(test)]
-pub fn all_furniture() -> [&'static VoxelModel; 24] {
+pub fn all_furniture() -> [&'static VoxelModel; 30] {
     [
         &CUBICLE_DESK,
         &LOOT_SERVER_BLUE,
@@ -626,6 +703,8 @@ pub fn all_furniture() -> [&'static VoxelModel; 24] {
         &OIL_DRUM,
         &CRYO_TANK,
         &STONE_PILLAR,
+        &STONE_PILLAR_POSTER_A,
+        &STONE_PILLAR_POSTER_B,
         &VENDING_SHREDDER,
         &SHOPKEEPER_COUNTER,
         &PEDESTAL_PLINTH,
@@ -641,6 +720,10 @@ pub fn all_furniture() -> [&'static VoxelModel; 24] {
         &office::CABLE_REEL,
         &office::COUCH,
         &office::BOLLARD,
+        &office::CUBICLE_PARTITION,
+        &office::CONFERENCE_TABLE,
+        &office::RECEPTION_DESK,
+        &office::WATER_DISPENSER,
     ]
 }
 

@@ -41,7 +41,7 @@ pub const PEDESTAL_REWARD_UID_BASE: u32 = PEDESTAL_PLINTH_UID_BASE - MAX_PEDESTA
 /// Sentinel uids for solid 3D BossArena structures (`StonePillar`, `SupportPillar`, `ServerRack`, `CryoCooler`).
 pub const BOSS_NODE_UID_BASE: u32 = PEDESTAL_REWARD_UID_BASE - crate::sim::MAX_BOSS_NODES as u32;
 /// Maximum visible 3D world props mounted concurrently inside `CAP`.
-const MAX_VISIBLE_PROPS: usize = 24;
+const MAX_VISIBLE_PROPS: usize = 34;
 /// Maximum visible 3D pedestals mounted concurrently (2 members each: plinth + reward).
 const MAX_VISIBLE_PEDESTALS: usize = 8;
 /// Maximum simultaneous stage members (player + nearest enemies + the hero's parts).
@@ -714,15 +714,36 @@ fn world_prop_visual(game: &Game, slot: usize) -> Actor {
     let Some(prop) = game.sim.world_props.props.get(slot).filter(|p| p.active) else {
         return retired_part_visual(0);
     };
-    let model = models::prop_model(prop.kind);
+    let variant = if prop.kind == PropKind::StonePillar {
+        let h = (prop.x.to_int().wrapping_mul(31))
+            ^ (prop.y.to_int().wrapping_mul(17))
+            ^ (i32::from(prop.room_id).wrapping_mul(13));
+        match h.rem_euclid(8) {
+            0 | 1 => 0, // 25% plain industrial bumper
+            2..=4 => 1, // 37.5% Poster A (MilkFrog / Doge)
+            _ => 2,     // 37.5% Poster B (This Is Fine / Hazard)
+        }
+    } else {
+        0
+    };
+    let model = models::prop_model_variant(prop.kind, variant);
     let mut x = fixed(prop.x);
     let mut y = Fixed::ZERO;
     let z = fixed(prop.y);
-    let mut yaw = Fixed::ZERO;
+    let mut yaw = match prop.facing {
+        1 => Fixed::ZERO,
+        2 => Fixed::from_int(-90),
+        3 => Fixed::from_int(180),
+        4 => Fixed::from_int(90),
+        _ => Fixed::ZERO,
+    };
     let mut flash = Fixed::ZERO;
 
     match prop.kind {
-        k if game.sim.tower.active && (k.furnishing() || k == PropKind::CubicleDesk) => {
+        k if prop.facing == 0
+            && game.sim.tower.active
+            && (k.furnishing() || k == PropKind::CubicleDesk) =>
+        {
             // Turn furniture into its aisle, including on mirrored wings.
             let room = game
                 .sim

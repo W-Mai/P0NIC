@@ -4348,3 +4348,77 @@ fn classic_low_danger_silently_refills_hp_between_waves() {
     assert_eq!(final_wave.phase, Phase::Victory);
     assert_eq!(final_wave.player.hp, Fixed::from_int(4));
 }
+
+#[test]
+fn directional_auto_aim_targets_furnishings_and_water_dispenser_chills() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.world_props.clear();
+    sim.enemies.clear();
+    sim.player.x = f(400);
+    sim.player.y = f(400);
+    assert!(sim.spawn_prop_faced(PropKind::CubiclePartition, f(520), f(400), 0, 2));
+    assert!(sim.spawn_prop_faced(PropKind::WaterDispenser, f(400), f(520), 0, 1));
+    assert!(sim.spawn_prop_faced(PropKind::ConferenceTable, f(280), f(400), 0, 4));
+    assert!(sim.spawn_prop_faced(PropKind::ReceptionDesk, f(400), f(280), 0, 3));
+
+    // Pure auto-aim leaves furnishings untouched as cover.
+    sim.weapons[0].cooldown = Fixed::ZERO;
+    sim.projectiles.clear();
+    sim.update_weapons(FIXED_DT, AimInput::Free);
+    assert!(
+        sim.projectiles.is_empty(),
+        "pure auto-aim must leave furnishings intact as cover"
+    );
+
+    // Holding East arrow in Auto mode deliberately targets the CubiclePartition!
+    let east = AimInput::Direction(MoveInput {
+        x: Fixed::ONE,
+        y: Fixed::ZERO,
+    });
+    sim.weapons[0].cooldown = Fixed::ZERO;
+    sim.update_weapons(FIXED_DT, east);
+    assert_eq!(sim.projectiles.len(), 1);
+    assert!(
+        sim.projectiles[0].vx > f(100) && sim.projectiles[0].vy.abs() < f(20),
+        "held East direction must shoot the CubiclePartition"
+    );
+
+    // Holding North arrow hits the WaterDispenser and breaks it into a Cryo puddle.
+    push_enemy(&mut sim, EnemyId::Chaser, f(450), f(520), f(100));
+    let wd_x = sim.world_props.props[1].x;
+    let wd_y = sim.world_props.props[1].y;
+    assert!(sim.hit_world_prop(wd_x, wd_y, f(16), f(80), false));
+    assert!(!sim.world_props.props[1].active);
+    assert!(
+        sim.world_props
+            .patches
+            .iter()
+            .any(|p| p.active && p.kind == SurfaceKind::Cryo),
+        "breaking WaterDispenser must spill a Cryo puddle"
+    );
+    assert!(
+        sim.enemies[0].chill > Fixed::ZERO,
+        "WaterDispenser burst must chill nearby foes"
+    );
+
+    // Checkpoint v16 round-trips extended props (slot >= 128) and explicit facing!
+    let mut big = Sim::new(cfg(WeaponId::Missile));
+    big.world_props.clear();
+    for i in 0..140usize {
+        let x = f(160 + (i as i32 % 20) * 60);
+        let y = f(160 + (i as i32 / 20) * 90);
+        assert!(big.spawn_prop_faced(PropKind::CubiclePartition, x, y, 0, ((i % 4) + 1) as u8));
+    }
+    assert!(big.world_props.props[139].active);
+    assert_eq!(big.world_props.props[139].facing, 4);
+    let mut buf = Vec::new();
+    assert!(big.save_checkpoint(&mut buf));
+    let loaded = Sim::load_checkpoint(&buf).expect("v16 checkpoint roundtrip");
+    assert_eq!(
+        loaded.world_props.props[139].kind,
+        PropKind::CubiclePartition
+    );
+    assert_eq!(loaded.world_props.props[139].facing, 4);
+    assert!(loaded.world_props.props[139].active);
+}

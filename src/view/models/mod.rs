@@ -93,8 +93,8 @@ pub enum ModelKind {
 
 /// The model for `kind`: O(1), no allocation, returns a reference to a compile-time static.
 pub use furniture::{
-    pedestal_model, prop_model, server_rack_burning_model, server_rack_online_model,
-    tower_wall_model,
+    pedestal_model, prop_model, prop_model_variant, server_rack_burning_model,
+    server_rack_online_model, tower_wall_model,
 };
 pub use mutations::{accessory_model, aura_model, shadow_model, sparkle_model};
 pub use roster::roster_model;
