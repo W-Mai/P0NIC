@@ -125,6 +125,6 @@ fn interior_sets_keep_door_approaches_switches_and_loot_reachable_before_breakin
             }
         }
     }
-    assert_eq!(furniture, 0xff << 12);
+    assert_eq!(furniture, 0x7ff << 12);
     assert_eq!(variants, [7; 10]);
 }

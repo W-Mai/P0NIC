@@ -62,6 +62,7 @@ pub fn paint_ground(
             game.fx.rig.blend(),
             [bw, bh],
             game.sim.tower.has_floor().then_some(&game.sim.tower),
+            game.sim.wave,
             game.clock_ms,
             Some(&optics),
         );
@@ -88,6 +89,7 @@ pub fn paint_ground(
             aw,
             ah,
             game.sim.tower.has_floor().then_some(&game.sim.tower),
+            game.sim.wave,
             game.clock_ms,
             Some(&optics),
         );
@@ -253,6 +255,56 @@ pub fn paint_ground(
                     project(cam, view, [x1, Fixed::ZERO, ah]),
                 )
             {
+                if !game.sim.tower.active {
+                    // Classic top-down North office wall strip with multi-size Meme murals!
+                    let wall_h = Fixed::from_int(46);
+                    let bays = (aw.to_int() / TILE).max(1) as usize;
+                    let c0 = (x0.to_int() / TILE).max(0) as usize;
+                    let c1 = ((x1.to_int() + TILE - 1) / TILE).min(bays as i32) as usize;
+                    if let (Some(yb), Some(yt)) = (
+                        project(cam, view, [cam.center[0], Fixed::ZERO, ah]).map(|pt| pt.y.round()),
+                        project(cam, view, [cam.center[0], wall_h, ah]).map(|pt| pt.y.round()),
+                    ) && yb > yt
+                    {
+                        for col in c0..c1 {
+                            let wx0 = Fixed::from_int(col as i32 * TILE);
+                            let wx1 = Fixed::from_int((col + 1) as i32 * TILE).min(aw);
+                            if let (Some(p0), Some(p1)) = (
+                                project(cam, view, [wx0, Fixed::ZERO, ah]),
+                                project(cam, view, [wx1, Fixed::ZERO, ah]),
+                            ) {
+                                let rx0 = p0.x.round().min(p1.x.round());
+                                let rx1 = p0.x.round().max(p1.x.round());
+                                let rect = Rect::new(rx0, yt, rx1 - rx0, yb - yt);
+                                if rect.w > Fixed::ZERO && rect.h > Fixed::ZERO {
+                                    let _ = crate::materials::with_wall_tile(
+                                        crate::materials::WALL_CLASSIC_BRICK,
+                                        |tex| p.blit(rect, tex),
+                                    );
+                                    if let Some(decal) = floor::murals::classic_wall_decal(
+                                        game.sim.wave,
+                                        0,
+                                        bays,
+                                        col,
+                                    ) && let Some(tex) = decal.texture()
+                                    {
+                                        p.blit(rect, &tex);
+                                    }
+                                    p.fill(
+                                        Rect::new(
+                                            rect.x,
+                                            rect.y - Fixed::from_int(4),
+                                            rect.w,
+                                            Fixed::from_int(4),
+                                        ),
+                                        Color::rgb(52, 58, 86),
+                                        Fixed::ZERO,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
                 p.line(a, b, theme().edge, edge);
             }
         }
@@ -1224,6 +1276,12 @@ fn tower_floor_overlay(
                     if let Some(tex) = face.face() {
                         p.blit(rect_from(x0, top, x1, yb), &tex);
                     }
+                    if tk == TileKind::Pillar
+                        && let Some(decal) = floor::murals::tower_pillar_decal(tower, c, r, 0)
+                        && let Some(tex) = decal.texture()
+                    {
+                        p.blit(rect_from(x0, top, x1, yb), &tex);
+                    }
                     if let Some(tex) = cap.face() {
                         p.blit(rect_from(x0, north, x1, top), &tex);
                     }
@@ -1335,6 +1393,14 @@ fn tower_floor_overlay(
                                 p.blit(front_rect, tex);
                             })
                             .is_some();
+                            if blitted
+                                && !cracked
+                                && tk == TileKind::WallSolid
+                                && let Some(decal) = floor::murals::tower_wall_decal(tower, c, r, 0)
+                                && let Some(tex) = decal.texture()
+                            {
+                                p.blit(front_rect, &tex);
+                            }
                             if !blitted {
                                 p.fill(front_rect, front_col, Fixed::ZERO);
                                 if !cracked {

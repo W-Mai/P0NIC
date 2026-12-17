@@ -29,6 +29,7 @@ use crate::view::arena::ground::{TILE, cell_hash, slab_color, theme};
 use crate::view::arena::paint::ArenaPainter;
 
 mod inlays;
+pub(super) mod murals;
 mod section;
 pub(super) mod structures;
 mod terrain;
@@ -691,16 +692,27 @@ pub(super) fn rasterize_tower_walls_3d(
                             let west_open = c == 0 || !is_solid(c - 1, r);
                             let east_open = c + 1 >= TOWER_COLS || !is_solid(c + 1, r);
 
+                            let decal_for = |face: u8| {
+                                if tk == TileKind::WallSolid {
+                                    murals::tower_wall_decal(tower, c, r, face)
+                                } else if tk == TileKind::Pillar {
+                                    murals::tower_pillar_decal(tower, c, r, face)
+                                } else {
+                                    None
+                                }
+                            };
+
                             if south_open && ez < wz0 {
+                                let quad = [
+                                    [wx0, 0.0, wz0],
+                                    [wx1, 0.0, wz0],
+                                    [wx1, wh, wz0],
+                                    [wx0, wh, wz0],
+                                ];
                                 emit_textured_world_quad(
                                     buf,
                                     &wcam,
-                                    [
-                                        [wx0, 0.0, wz0],
-                                        [wx1, 0.0, wz0],
-                                        [wx1, wh, wz0],
-                                        [wx0, wh, wz0],
-                                    ],
+                                    quad,
                                     UV_QUAD,
                                     tex,
                                     shade(256),
@@ -710,17 +722,33 @@ pub(super) fn rasterize_tower_walls_3d(
                                     &mut y0,
                                     &mut y1,
                                 );
+                                if let Some(decal) = decal_for(0) {
+                                    emit_textured_world_quad(
+                                        buf,
+                                        &wcam,
+                                        quad,
+                                        UV_QUAD,
+                                        &decal.mip,
+                                        shade(256),
+                                        256,
+                                        fog_rgb,
+                                        true,
+                                        &mut y0,
+                                        &mut y1,
+                                    );
+                                }
                             }
                             if north_open && ez > wz1 {
+                                let quad = [
+                                    [wx1, 0.0, wz1],
+                                    [wx0, 0.0, wz1],
+                                    [wx0, wh, wz1],
+                                    [wx1, wh, wz1],
+                                ];
                                 emit_textured_world_quad(
                                     buf,
                                     &wcam,
-                                    [
-                                        [wx1, 0.0, wz1],
-                                        [wx0, 0.0, wz1],
-                                        [wx0, wh, wz1],
-                                        [wx1, wh, wz1],
-                                    ],
+                                    quad,
                                     UV_QUAD,
                                     tex,
                                     shade(226),
@@ -730,17 +758,33 @@ pub(super) fn rasterize_tower_walls_3d(
                                     &mut y0,
                                     &mut y1,
                                 );
+                                if let Some(decal) = decal_for(1) {
+                                    emit_textured_world_quad(
+                                        buf,
+                                        &wcam,
+                                        quad,
+                                        UV_QUAD,
+                                        &decal.mip,
+                                        shade(226),
+                                        256,
+                                        fog_rgb,
+                                        true,
+                                        &mut y0,
+                                        &mut y1,
+                                    );
+                                }
                             }
                             if west_open && ex < wx0 {
+                                let quad = [
+                                    [wx0, 0.0, wz1],
+                                    [wx0, 0.0, wz0],
+                                    [wx0, wh, wz0],
+                                    [wx0, wh, wz1],
+                                ];
                                 emit_textured_world_quad(
                                     buf,
                                     &wcam,
-                                    [
-                                        [wx0, 0.0, wz1],
-                                        [wx0, 0.0, wz0],
-                                        [wx0, wh, wz0],
-                                        [wx0, wh, wz1],
-                                    ],
+                                    quad,
                                     UV_QUAD,
                                     tex,
                                     shade(272),
@@ -750,17 +794,33 @@ pub(super) fn rasterize_tower_walls_3d(
                                     &mut y0,
                                     &mut y1,
                                 );
+                                if let Some(decal) = decal_for(2) {
+                                    emit_textured_world_quad(
+                                        buf,
+                                        &wcam,
+                                        quad,
+                                        UV_QUAD,
+                                        &decal.mip,
+                                        shade(272),
+                                        256,
+                                        fog_rgb,
+                                        true,
+                                        &mut y0,
+                                        &mut y1,
+                                    );
+                                }
                             }
                             if east_open && ex > wx1 {
+                                let quad = [
+                                    [wx1, 0.0, wz0],
+                                    [wx1, 0.0, wz1],
+                                    [wx1, wh, wz1],
+                                    [wx1, wh, wz0],
+                                ];
                                 emit_textured_world_quad(
                                     buf,
                                     &wcam,
-                                    [
-                                        [wx1, 0.0, wz0],
-                                        [wx1, 0.0, wz1],
-                                        [wx1, wh, wz1],
-                                        [wx1, wh, wz0],
-                                    ],
+                                    quad,
                                     UV_QUAD,
                                     tex,
                                     shade(206),
@@ -770,6 +830,21 @@ pub(super) fn rasterize_tower_walls_3d(
                                     &mut y0,
                                     &mut y1,
                                 );
+                                if let Some(decal) = decal_for(3) {
+                                    emit_textured_world_quad(
+                                        buf,
+                                        &wcam,
+                                        quad,
+                                        UV_QUAD,
+                                        &decal.mip,
+                                        shade(206),
+                                        256,
+                                        fog_rgb,
+                                        true,
+                                        &mut y0,
+                                        &mut y1,
+                                    );
+                                }
                             }
                             // Riveted industrial steel roof deck cap (slightly brighter on exposed parapet corners).
                             let exposed_edges = i32::from(south_open)
@@ -892,7 +967,9 @@ pub(super) fn rasterize_tower_walls_3d(
     })
 }
 
-/// Rasterize Classic Arena 3D perimeter stone brick masonry walls using `WALL_CLASSIC_BRICK`.
+/// Rasterize Classic Arena 3D perimeter stone brick masonry walls using
+/// `WALL_CLASSIC_BRICK` overlaid with organic multi-size Meme wall murals.
+#[allow(clippy::too_many_arguments)]
 fn rasterize_classic_walls_3d(
     p: &mut ArenaPainter<'_, '_>,
     cam: Camera,
@@ -900,6 +977,7 @@ fn rasterize_classic_walls_3d(
     height: Fixed,
     aw: Fixed,
     ah: Fixed,
+    wave: u32,
 ) -> bool {
     let Some(distance) = cam.focal_distance else {
         return true;
@@ -919,7 +997,9 @@ fn rasterize_classic_walls_3d(
     let wh = f64::from(height.to_f32());
     let w = f64::from(aw.to_f32());
     let h = f64::from(ah.to_f32());
-    let seg = 160.0f64;
+    let seg = f64::from(TILE);
+    let x_bays = (aw.to_int() / TILE).max(1) as usize;
+    let z_bays = (ah.to_int() / TILE).max(1) as usize;
 
     crate::materials::wall_mips(|walls| {
         let brick = &walls[crate::materials::WALL_CLASSIC_BRICK];
@@ -933,7 +1013,7 @@ fn rasterize_classic_walls_3d(
             }
             let mut y0 = fh;
             let mut y1 = 0usize;
-            const UV_WALL: [[f64; 2]; 4] = [[0.0, 1.0], [2.0, 1.0], [2.0, 0.0], [0.0, 0.0]];
+            const UV_BAY: [[f64; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
 
             let th_void = theme().void;
             let fog_rgb = (
@@ -941,75 +1021,73 @@ fn rasterize_classic_walls_3d(
                 i32::from(th_void.g),
                 i32::from(th_void.b),
             );
-            let mut x = 0.0;
-            while x < w {
+            for col in 0..x_bays {
+                let x = col as f64 * seg;
                 let x2 = (x + seg).min(w);
                 if eye_z > 0.0 {
+                    // South perimeter wall (viewed looking -Z: left-to-right is x2 -> x)
+                    let quad = [[x2, 0.0, 0.0], [x, 0.0, 0.0], [x, wh, 0.0], [x2, wh, 0.0]];
                     emit_textured_world_quad(
-                        &mut buf,
-                        &wcam,
-                        [[x, 0.0, 0.0], [x2, 0.0, 0.0], [x2, wh, 0.0], [x, wh, 0.0]],
-                        UV_WALL,
-                        brick,
-                        220,
-                        256,
-                        fog_rgb,
-                        true,
-                        &mut y0,
+                        &mut buf, &wcam, quad, UV_BAY, brick, 220, 256, fog_rgb, true, &mut y0,
                         &mut y1,
                     );
+                    if let Some(decal) =
+                        murals::classic_wall_decal(wave, 1, x_bays, x_bays - 1 - col)
+                    {
+                        emit_textured_world_quad(
+                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 220, 256, fog_rgb, true,
+                            &mut y0, &mut y1,
+                        );
+                    }
                 }
                 if eye_z < h {
+                    // North perimeter wall (viewed looking +Z: left-to-right is x -> x2)
+                    let quad = [[x, 0.0, h], [x2, 0.0, h], [x2, wh, h], [x, wh, h]];
                     emit_textured_world_quad(
-                        &mut buf,
-                        &wcam,
-                        [[x2, 0.0, h], [x, 0.0, h], [x, wh, h], [x2, wh, h]],
-                        UV_WALL,
-                        brick,
-                        244,
-                        256,
-                        fog_rgb,
-                        true,
-                        &mut y0,
+                        &mut buf, &wcam, quad, UV_BAY, brick, 244, 256, fog_rgb, true, &mut y0,
                         &mut y1,
                     );
+                    if let Some(decal) = murals::classic_wall_decal(wave, 0, x_bays, col) {
+                        emit_textured_world_quad(
+                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 244, 256, fog_rgb, true,
+                            &mut y0, &mut y1,
+                        );
+                    }
                 }
-                x = x2;
             }
-            let mut z = 0.0;
-            while z < h {
+            for row in 0..z_bays {
+                let z = row as f64 * seg;
                 let z2 = (z + seg).min(h);
                 if eye_x > 0.0 {
+                    // West perimeter wall (viewed looking -X: left-to-right is z -> z2)
+                    let quad = [[0.0, 0.0, z], [0.0, 0.0, z2], [0.0, wh, z2], [0.0, wh, z]];
                     emit_textured_world_quad(
-                        &mut buf,
-                        &wcam,
-                        [[0.0, 0.0, z2], [0.0, 0.0, z], [0.0, wh, z], [0.0, wh, z2]],
-                        UV_WALL,
-                        brick,
-                        256,
-                        256,
-                        fog_rgb,
-                        true,
-                        &mut y0,
+                        &mut buf, &wcam, quad, UV_BAY, brick, 256, 256, fog_rgb, true, &mut y0,
                         &mut y1,
                     );
+                    if let Some(decal) = murals::classic_wall_decal(wave, 2, z_bays, row) {
+                        emit_textured_world_quad(
+                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 256, 256, fog_rgb, true,
+                            &mut y0, &mut y1,
+                        );
+                    }
                 }
                 if eye_x < w {
+                    // East perimeter wall (viewed looking +X: left-to-right is z2 -> z)
+                    let quad = [[w, 0.0, z2], [w, 0.0, z], [w, wh, z], [w, wh, z2]];
                     emit_textured_world_quad(
-                        &mut buf,
-                        &wcam,
-                        [[w, 0.0, z], [w, 0.0, z2], [w, wh, z2], [w, wh, z]],
-                        UV_WALL,
-                        brick,
-                        206,
-                        256,
-                        fog_rgb,
-                        true,
-                        &mut y0,
+                        &mut buf, &wcam, quad, UV_BAY, brick, 206, 256, fog_rgb, true, &mut y0,
                         &mut y1,
                     );
+                    if let Some(decal) =
+                        murals::classic_wall_decal(wave, 3, z_bays, z_bays - 1 - row)
+                    {
+                        emit_textured_world_quad(
+                            &mut buf, &wcam, quad, UV_BAY, &decal.mip, 206, 256, fog_rgb, true,
+                            &mut y0, &mut y1,
+                        );
+                    }
                 }
-                z = z2;
             }
             if y0 < y1 {
                 let slice = &buf[y0 * fw * 4..y1 * fw * 4];
@@ -1080,6 +1158,7 @@ pub fn projected_floor(
     blend: Fixed,
     bounds: [Fixed; 2],
     map: Option<&crate::sim::TowerState>,
+    wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
 ) {
@@ -1092,10 +1171,10 @@ pub fn projected_floor(
     // baked `.mirx` pixel-art floor textures (`tower_floors.mirx` 1F..6F or
     // `floor_tiles.mirx`) in ONE single aligned blit per frame (fast on both
     // desktop `SwRenderer` and `WebCanvas`, exact pixel lock to `StackViewport`).
-    if rasterize_textured_floor(p, cam, view, aw, ah, map, clock, optics) {
+    if rasterize_textured_floor(p, cam, view, aw, ah, map, wave, clock, optics) {
         if tower.is_none() {
             let wall_h = Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO);
-            if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah)
+            if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah, wave)
                 && let Some(f) = Frame::new(p, cam, view)
             {
                 walls(p, f, wall_h, aw, ah);
@@ -1186,6 +1265,7 @@ pub(super) fn rasterize_textured_floor(
     aw: Fixed,
     ah: Fixed,
     map: Option<&crate::sim::TowerState>,
+    _wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
 ) -> bool {
