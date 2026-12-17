@@ -15,6 +15,7 @@ exclude = [
     "tools/*",
     "dist/*",
     "web-dist/*",
+    "platforms/*",
     ".agents/*",
     ".cargo/*",
     ".github/*",
@@ -24,22 +25,27 @@ exclude = [
 ]
 
 [lib]
-crate-type = ["rlib", "cdylib"]
+crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]
 default = ["desktop"]
 sdl-audio = ["dep:sdl2"]
+mobile-audio = ["dep:cpal"]
 desktop = ["mirui/sdl", "sdl-audio"]
+mobile = ["mirui/wgpu", "mobile-audio", "dep:winit"]
+android = ["mobile", "mirui/wgpu-android"]
 
 [package.metadata.docs.rs]
 no-default-features = true
 
 [dependencies]
+cpal = { version = "0.18", optional = true }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 mirui = { version = "0.61.1", features = ["std", "persistence", "audio"] }
 mirui-sprite-stack = "0.61.1"
 mirx = "0.61.1"
 sdl2 = { version = "0.37", optional = true, default-features = false }
+winit = { version = "0.30", optional = true, default-features = false }
 
 [build-dependencies]
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }

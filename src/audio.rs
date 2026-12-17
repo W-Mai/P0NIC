@@ -8,7 +8,12 @@ mod director;
 mod music;
 mod score;
 mod sfx;
-#[cfg(any(test, feature = "sdl-audio", target_arch = "wasm32"))]
+#[cfg(any(
+    test,
+    feature = "sdl-audio",
+    feature = "mobile-audio",
+    target_arch = "wasm32"
+))]
 mod sidechain;
 #[cfg(test)]
 mod tests;
@@ -633,7 +638,10 @@ pub fn set_volumes(music: u8, sfx: u8) {
 pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     director::reset();
     let _ = app;
-    #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        any(feature = "sdl-audio", feature = "mobile-audio"),
+        not(target_arch = "wasm32")
+    ))]
     let host_silent = core::any::type_name::<B>().contains("FramebufSurface")
         || std::env::var_os("P0NIC_SILENT").is_some()
         || std::env::var_os("SDL_AUDIODRIVER").is_some_and(|v| v == "dummy");
@@ -641,6 +649,17 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     if !host_silent {
         app.add_plugin(mirui::app::plugins::AudioPlugin::new(
             sidechain::sdl::Output::default(),
+            synth_bank(),
+        ));
+    }
+    #[cfg(all(
+        feature = "mobile-audio",
+        not(feature = "sdl-audio"),
+        not(target_arch = "wasm32")
+    ))]
+    if !host_silent {
+        app.add_plugin(mirui::app::plugins::AudioPlugin::new(
+            sidechain::cpal_out::Output::default(),
             synth_bank(),
         ));
     }
@@ -652,7 +671,10 @@ pub fn install<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
     // The menu layers start once. The commands wait in the bus until the host
     // output is ready: the browser unlocks Web Audio on the first gesture.
     #[cfg(any(
-        all(feature = "sdl-audio", not(target_arch = "wasm32")),
+        all(
+            any(feature = "sdl-audio", feature = "mobile-audio"),
+            not(target_arch = "wasm32")
+        ),
         target_arch = "wasm32"
     ))]
     if let Some(audio) = app.audio().filter(|audio| {

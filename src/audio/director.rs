@@ -134,7 +134,10 @@ pub(super) fn attach(game: &GameHandle) {
 
 /// Starts `set` at once, whatever was playing.
 #[cfg(any(
-    all(feature = "sdl-audio", not(target_arch = "wasm32")),
+    all(
+        any(feature = "sdl-audio", feature = "mobile-audio"),
+        not(target_arch = "wasm32")
+    ),
     target_arch = "wasm32",
     test
 ))]

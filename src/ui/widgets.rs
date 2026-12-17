@@ -55,11 +55,11 @@ thread_local! {
 pub fn publish_viewport_size(width: u16, height: u16) {
     // Desktop and headless surfaces have no cutout, but responsive controls
     // still need the actual height on first layout and after every resize.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     if width != 0 && height != 0 {
         super::safe_area::publish((width, height), [0; 4]);
     }
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
     let _ = width;
     if height > 0 {
         VIEWPORT_HEIGHT.with(|h| h.set(i32::from(height)));

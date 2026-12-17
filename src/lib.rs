@@ -18,8 +18,40 @@ pub mod touch;
 pub mod ui;
 pub mod view;
 
+#[cfg(all(feature = "mobile", any(target_os = "android", target_os = "ios")))]
+pub mod mobile;
 #[cfg(target_arch = "wasm32")]
 pub mod web;
+
+/// Whether the active host is a touch-first mobile form factor (native
+/// Android / iOS, or a coarse-pointer mobile browser).
+pub(crate) fn is_mobile_host() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web::touch_host()
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        true
+    }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    {
+        false
+    }
+}
+
+/// Whether a mobile host is currently throttling the internal world render
+/// budget due to sustained frame pressure.
+pub(crate) fn is_reduced_mobile_budget() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        web::reduced()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
 
 use mirui::app::plugins::StdInstantClockPlugin;
 use mirui::core::cache::MaxSize;

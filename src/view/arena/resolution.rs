@@ -40,10 +40,7 @@ fn sync_resolution(
     buffers: query!(Entity, OffscreenRender),
     commands: commands!(),
 ) {
-    #[cfg(target_arch = "wasm32")]
-    let (mobile, reduced) = (crate::web::touch_host(), crate::web::reduced());
-    #[cfg(not(target_arch = "wasm32"))]
-    let (mobile, reduced) = (false, false);
+    let (mobile, reduced) = (crate::is_mobile_host(), crate::is_reduced_mobile_budget());
     let scale = world_scale(
         (display.width, display.height),
         render_choice(),

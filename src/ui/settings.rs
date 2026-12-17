@@ -617,8 +617,7 @@ fn fps_row(game: model!(Game), row: u8, cap: prop!(u8)) -> Entity {
 
 fn fps_label(cap: u8) -> Phrase {
     match cap {
-        #[cfg(target_arch = "wasm32")]
-        0 if crate::web::touch_host() => i18n::AUTO,
+        0 if crate::is_mobile_host() => i18n::AUTO,
         0 => i18n::OFF,
         30 => Phrase::new("30", "30"),
         60 => Phrase::new("60", "60"),

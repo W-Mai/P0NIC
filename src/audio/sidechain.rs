@@ -5,6 +5,12 @@ use mirui::audio::{AudioCommand, AudioCue, CueId};
 mod kit;
 mod voice;
 
+#[cfg(all(
+    feature = "mobile-audio",
+    not(feature = "sdl-audio"),
+    not(target_arch = "wasm32")
+))]
+pub(super) mod cpal_out;
 #[cfg(all(feature = "sdl-audio", not(target_arch = "wasm32")))]
 pub(super) mod sdl;
 #[cfg(target_arch = "wasm32")]
@@ -56,7 +62,13 @@ fn bus(cue: &AudioCue) -> Bus {
     }
 }
 
-#[cfg(any(test, all(feature = "sdl-audio", not(target_arch = "wasm32"))))]
+#[cfg(any(
+    test,
+    all(
+        any(feature = "sdl-audio", feature = "mobile-audio"),
+        not(target_arch = "wasm32")
+    )
+))]
 mod pcm;
 
 #[cfg(test)]

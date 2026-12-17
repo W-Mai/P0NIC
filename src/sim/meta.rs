@@ -108,7 +108,7 @@ pub fn daily_day_code() -> u32 {
         #[wasm_bindgen(js_namespace = Date)]
         fn now() -> f64;
     }
-    let days = (now() / 86_400_000.0).floor() as i64;
+    let days = (now() as i64).div_euclid(86_400_000);
     day_code_from_unix_days(days.max(0))
 }
 

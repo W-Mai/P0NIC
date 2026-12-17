@@ -85,7 +85,7 @@ impl SafeArea {
 
 /// Round inward to keep even the outermost UI pixel clear of the cutout.
 /// Use CSS-to-logical ratios, independent of DPR and dynamic render scale.
-#[cfg(any(target_arch = "wasm32", test))]
+#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios", test))]
 pub(crate) fn logical_edges(css: (u16, u16), logical: (u16, u16), edges: [i32; 4]) -> [i32; 4] {
     let scale = |edge: i32, extent: u16, size: u16| {
         let n = edge.clamp(0, i32::from(extent)) as u32 * u32::from(size);

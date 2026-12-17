@@ -2274,7 +2274,7 @@ fn nav_row_daily(game: model!(Game)) -> Entity {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
 #[compose]
 fn nav_row_quit(game: model!(Game)) -> Entity {
     let accent = ColorToken::Error;
@@ -2330,7 +2330,7 @@ fn nav_row_quit(game: model!(Game)) -> Entity {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 #[compose]
 fn nav_row_quit(_game: model!(Game)) -> Entity {
     ui! {

@@ -235,10 +235,10 @@ fn lang_of(lang: u8) -> Lang {
         .unwrap_or_default()
 }
 
-/// The desktop save file: `<user data dir>/p0nic/save.bin`.
+/// The native save file: `<user data dir>/p0nic/save.bin`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn data_path() -> Option<PathBuf> {
-    let base = if cfg!(target_os = "macos") {
+    let base = if cfg!(any(target_os = "macos", target_os = "ios")) {
         env_path("HOME")?
             .join("Library")
             .join("Application Support")
@@ -279,12 +279,32 @@ pub fn open_storage() -> Option<StorageHandle> {
     }
 }
 
+/// Opens a save store inside a host-supplied directory (e.g. Android
+/// `internal_data_path()`). Falls back to in-memory records on failure.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn open_storage_in(dir: &Path) -> Option<StorageHandle> {
+    let path = dir.join(SAVE_FILE);
+    match open_file(&path) {
+        Ok(storage) => Some(storage),
+        Err(error) => {
+            mirui::warn!(
+                "p0nic save at {} unavailable, keeping records in memory: {error}",
+                path.display()
+            );
+            None
+        }
+    }
+}
+
 /// Opens the save file at `path`. A file the backend cannot read is moved
 /// aside to the first free `<file>.corrupt-<n>` beside it, bytes intact, and a
 /// fresh store takes its place: one bad record must not lock the player out of
 /// saving for good.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_file(path: &Path) -> Result<StorageHandle, StorageError> {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
     match FileStorage::open(path) {
         Ok(storage) => Ok(storage.into_handle()),
         Err(error) => {
