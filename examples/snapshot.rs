@@ -2475,7 +2475,8 @@ fn main() {
             }
         }
         "steam_hero" => {
-            // Iconic B2 Core Prod DB 3D Boss showdown with realistic endgame stats & 6-ring loop.
+            // Iconic B2 Core Prod DB 3D Boss showdown with realistic endgame stats,
+            // layered 3D transformation armor & closed-loop 6-ring circuit.
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.update(|g| {
@@ -2491,7 +2492,7 @@ fn main() {
                     .unwrap_or(6);
                 let (cx, cy) = g.sim.tower.rooms[boss_room].center_world();
                 g.sim.player.x = cx;
-                g.sim.player.y = cy + Fixed::from_int(170);
+                g.sim.player.y = cy + Fixed::from_int(168);
                 g.sim.player.max_hp = Fixed::from_int(140);
                 g.sim.player.hp = Fixed::from_int(140);
                 g.sim.player.shield = Fixed::from_int(20);
@@ -2516,7 +2517,8 @@ fn main() {
                     .grant_middleware(p0nic::data::MiddlewareId::HomingRouter, 3);
                 g.sim
                     .grant_middleware(p0nic::data::MiddlewareId::PointerBus, 3);
-                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit()
+                    | p0nic::data::TransformTag::AiCode.bit();
                 g.sim.spawn_legacy_monolith(cx, cy - Fixed::from_int(40));
                 if let Some(bi) =
                     g.sim.enemies.iter().position(|e| {
@@ -2526,6 +2528,7 @@ fn main() {
                     g.sim.enemies[bi].state = p0nic::sim::AiState::Chase;
                     g.sim.enemies[bi].facing = Fixed::PI * Fixed::HALF;
                 }
+                g.toasts = Default::default();
             });
             game.toggle_camera();
             for step in 0..90 {
@@ -2542,22 +2545,44 @@ fn main() {
                     g.sim.player.hp = Fixed::from_int(128);
                     g.sim.player.shield = Fixed::from_int(18);
                     g.sim.player.real_hp_lost_wave = Fixed::ZERO;
-                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit()
+                        | p0nic::data::TransformTag::AiCode.bit();
                     g.transform_banner_tag = None;
+                    g.toasts = Default::default();
                 });
             }
         }
         "steam_tower_3d" => {
-            // 3D Tower Dungeon exploration with frosted glass, laser vault gate & pedestal hover card.
+            // 3D Tower exploration inside a real furnished big-tech office room with
+            // clustered glowing workstations, laser vault gate, background wall murals,
+            // and a live 3D pedestal hover card.
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.toggle_camera();
             game.update(|g| {
-                g.sim.tower = p0nic::sim::tower::TowerState::generate_with_layout(2, 0, 4, false);
-                g.sim.world_props.clear();
-                let (ax, ay) = g.sim.tower.rooms[0].center_world();
-                g.sim.player.x = ax;
-                g.sim.player.y = ay - Fixed::from_int(72);
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.enter_tower_floor(2, 0);
+                let rm = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .take(usize::from(g.sim.tower.room_count))
+                    .find(|rm| rm.kind == p0nic::sim::RoomKind::CombatCubicles)
+                    .copied()
+                    .unwrap_or(g.sim.tower.rooms[0]);
+                let rid = usize::from(rm.id);
+                g.sim.tower.rooms[rid].cleared = true;
+                g.sim.tower.rooms[rid].discovered = true;
+                g.sim.tower.rooms[rid].entered = true;
+                g.sim.tower.rooms[rid].combat_waves_left = 0;
+                g.sim.tower.current_room = rm.id;
+                g.sim.tower.active_combat_room = None;
+                g.sim.enemies.clear();
+                let (cx, cy) = rm.center_world();
+                g.sim.player.x = cx - Fixed::from_int(22);
+                g.sim.player.y = cy + Fixed::from_int(38);
                 g.sim.player.facing = -Fixed::PI * Fixed::HALF;
                 g.sim.player.max_hp = Fixed::from_int(120);
                 g.sim.player.hp = Fixed::from_int(104);
@@ -2574,16 +2599,16 @@ fn main() {
                     .grant_middleware(p0nic::data::MiddlewareId::PointerBus, 2);
                 g.sim.spawn_pedestal(
                     p0nic::sim::OfferKind::Middleware(p0nic::data::MiddlewareId::RecurseProxy, 3),
-                    ax + Fixed::from_int(26),
-                    ay - Fixed::from_int(92),
+                    cx + Fixed::from_int(18),
+                    cy + Fixed::from_int(12),
                     85,
-                    0,
+                    rm.id,
                     false,
                     false,
                 );
-                g.skip_cine();
+                g.toasts = Default::default();
             });
-            for _ in 0..40 {
+            for _ in 0..46 {
                 mock::advance_ms(20);
                 app.tick();
                 game.update(|g| {
@@ -2591,19 +2616,25 @@ fn main() {
                     g.sim.player.hp = Fixed::from_int(104);
                     g.skip_cine();
                     g.transform_banner_tag = None;
+                    g.toasts = Default::default();
                 });
             }
         }
         "steam_elements" => {
-            // 3D Mech transformation surrounded by 64px pixel elemental puddles & flames.
-            game.set_mode(p0nic::sim::RunMode::Tower);
+            // Live 3D combat in the full clustered open-plan office: layered 3-piece
+            // 3D transformation armor, electrified coffee + burning oil + cryo mist,
+            // glowing workstation islands, and a candid mixed office horde mid-clash.
+            game.set_mode(p0nic::sim::RunMode::Classic);
             enter_arena(&game);
             game.toggle_camera();
             game.update(|g| {
-                g.sim.enter_tower_floor(2, 0);
-                let (cx, cy) = g.sim.tower.rooms[0].center_world();
-                g.sim.player.x = cx + Fixed::from_int(18);
-                g.sim.player.y = cy - Fixed::from_int(36);
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.wave_time = Fixed::from_int(14);
+                let cx = p0nic::sim::ARENA_W * Fixed::HALF;
+                let cy = p0nic::sim::ARENA_H * Fixed::HALF;
+                g.sim.player.x = cx - Fixed::from_int(8);
+                g.sim.player.y = cy + Fixed::from_int(12);
                 g.sim.player.facing = -Fixed::PI * Fixed::HALF;
                 g.sim.player.max_hp = Fixed::from_int(130);
                 g.sim.player.hp = Fixed::from_int(116);
@@ -2614,16 +2645,23 @@ fn main() {
                 g.sim.player.materials = 192;
                 g.sim.kills = 154;
                 g.sim.debt.pct = 38;
+                for kind in [
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Fireball, 3),
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Shock, 3),
+                ] {
+                    let (px, py) = (g.sim.player.x, g.sim.player.y);
+                    g.sim.spawn_pedestal(kind, px, py, 0, 0, false, false);
+                    g.sim.interact_nearest_pedestal(false);
+                }
                 for mw in [
                     p0nic::data::MiddlewareId::RecurseProxy,
                     p0nic::data::MiddlewareId::EspressoPump,
-                    p0nic::data::MiddlewareId::PointerBus,
                     p0nic::data::MiddlewareId::CryoPipe,
-                    p0nic::data::MiddlewareId::FlameBarrel,
                 ] {
                     g.sim.grant_middleware(mw, 3);
                 }
-                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit()
+                    | p0nic::data::TransformTag::MemeCat.bit();
                 g.sim
                     .world_props
                     .patches
@@ -2631,27 +2669,21 @@ fn main() {
                     .for_each(|p| p.active = false);
                 g.sim.spawn_surface(
                     p0nic::sim::SurfaceKind::BurningOil,
-                    cx - Fixed::from_int(115),
-                    cy - Fixed::from_int(130),
-                    Fixed::from_int(52),
-                );
-                g.sim.spawn_surface(
-                    p0nic::sim::SurfaceKind::Cryo,
-                    cx + Fixed::from_int(115),
-                    cy - Fixed::from_int(130),
-                    Fixed::from_int(54),
-                );
-                g.sim.spawn_surface(
-                    p0nic::sim::SurfaceKind::Oil,
-                    cx - Fixed::from_int(120),
-                    cy + Fixed::from_int(36),
-                    Fixed::from_int(54),
+                    cx - Fixed::from_int(104),
+                    cy - Fixed::from_int(86),
+                    Fixed::from_int(56),
                 );
                 g.sim.spawn_surface(
                     p0nic::sim::SurfaceKind::Coffee,
-                    cx + Fixed::from_int(115),
-                    cy + Fixed::from_int(28),
-                    Fixed::from_int(56),
+                    cx + Fixed::from_int(92),
+                    cy - Fixed::from_int(74),
+                    Fixed::from_int(60),
+                );
+                g.sim.spawn_surface(
+                    p0nic::sim::SurfaceKind::Cryo,
+                    cx - Fixed::from_int(12),
+                    cy - Fixed::from_int(148),
+                    Fixed::from_int(58),
                 );
                 if let Some(p) = g
                     .sim
@@ -2662,36 +2694,145 @@ fn main() {
                 {
                     p.shock_flash = Fixed::ONE;
                 }
-                g.skip_cine();
+                // Candid mixed office encounter weaving around the workstation islands.
+                g.sim.enemies.clear();
+                for (uid, kind, dx, dy, ang, laugh) in [
+                    (
+                        8101u32,
+                        p0nic::data::EnemyId::MilkFrog,
+                        -102,
+                        -114,
+                        Fixed::from_ratio(11, 10),
+                        false,
+                    ),
+                    (
+                        8102u32,
+                        p0nic::data::EnemyId::Hakimi,
+                        84,
+                        -124,
+                        Fixed::from_ratio(22, 10),
+                        false,
+                    ),
+                    (
+                        8103u32,
+                        p0nic::data::EnemyId::MilkFrog,
+                        86,
+                        -46,
+                        Fixed::from_ratio(25, 10),
+                        true,
+                    ),
+                    (
+                        8104u32,
+                        p0nic::data::EnemyId::Runner,
+                        -148,
+                        -56,
+                        Fixed::from_ratio(4, 10),
+                        false,
+                    ),
+                    (
+                        8105u32,
+                        p0nic::data::EnemyId::Shooter,
+                        18,
+                        -180,
+                        Fixed::PI * Fixed::HALF,
+                        false,
+                    ),
+                ] {
+                    let def = kind.def();
+                    g.sim.enemies.push(sim::Enemy {
+                        uid,
+                        kind,
+                        x: cx + Fixed::from_int(dx),
+                        y: cy + Fixed::from_int(dy),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: def.hp * Fixed::from_int(6),
+                        max_hp: def.hp * Fixed::from_int(6),
+                        radius: def.radius,
+                        facing: ang,
+                        elite: false,
+                        state: if laugh {
+                            sim::AiState::Laugh
+                        } else {
+                            sim::AiState::Chase
+                        },
+                        state_time: Fixed::from_ratio(2, 10),
+                        attack_cd: Fixed::from_int(3),
+                        hit_flash: Fixed::ZERO,
+                        burn: if uid == 8104 {
+                            Fixed::from_int(2)
+                        } else {
+                            Fixed::ZERO
+                        },
+                        burn_dps: Fixed::from_int(3),
+                        chill: if uid == 8102 {
+                            Fixed::from_int(2)
+                        } else {
+                            Fixed::ZERO
+                        },
+                        anim: Fixed::from_ratio((uid % 5) as i32, 3),
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
+                    });
+                }
+                g.toasts = Default::default();
             });
-            for _ in 0..42 {
-                mock::advance_ms(20);
+            // Advance clock past wave-start banner fade before stepping combat.
+            mock::advance_ms(3200);
+            for step in 0..34 {
+                mock::advance_ms(16);
                 app.tick();
                 game.update(|g| {
                     g.sim.player.max_hp = Fixed::from_int(130);
                     g.sim.player.hp = Fixed::from_int(116);
-                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit();
+                    g.sim.transformations = p0nic::data::TransformTag::HardwareOps.bit()
+                        | p0nic::data::TransformTag::MemeCat.bit();
                     g.transform_banner_tag = None;
                     g.skip_cine();
+                    g.toasts = Default::default();
+                    if step == 30
+                        && let Some(p) = g
+                            .sim
+                            .world_props
+                            .patches
+                            .iter_mut()
+                            .find(|p| p.active && p.kind == p0nic::sim::SurfaceKind::Coffee)
+                    {
+                        p.shock_flash = Fixed::ONE;
+                    }
                 });
             }
         }
         "steam_boss404" => {
-            // 404 Void 3D Boss fight with 6-band RGB pixel-tear scanlines & neon void walls.
+            // 404 Void 3D Boss fight in the real 404 BossHall with pixel-tear scanlines,
+            // layered Singularity + VoidKernel armor, and zero obstructing toast banners.
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);
             game.toggle_camera();
             game.update(|g| {
                 g.save.update(|s| s.transform_cine = false);
                 g.sim.enter_tower_floor(6, 0);
-                g.sim
-                    .world_props
-                    .props
-                    .iter_mut()
-                    .for_each(|p| p.active = false);
-                let (cx, cy) = g.sim.tower.rooms[0].center_world();
+                let boss_room = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .position(|r| r.active && r.kind == p0nic::sim::RoomKind::BossHall)
+                    .unwrap_or(6);
+                let (cx, cy) = g.sim.tower.rooms[boss_room].center_world();
+                g.sim.tower.current_room = boss_room as u8;
                 g.sim.player.x = cx;
-                g.sim.player.y = cy + Fixed::from_int(56);
+                g.sim.player.y = cy + Fixed::from_int(112);
                 g.sim.player.facing = -Fixed::PI * Fixed::HALF;
                 g.sim.player.max_hp = Fixed::from_int(120);
                 g.sim.player.hp = Fixed::from_int(94);
@@ -2702,6 +2843,15 @@ fn main() {
                 g.sim.player.materials = 215;
                 g.sim.kills = 208;
                 g.sim.debt.pct = 64;
+                for kind in [
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Missile, 4),
+                    p0nic::sim::OfferKind::Weapon(p0nic::data::WeaponId::Shock, 3),
+                ] {
+                    let (px, py) = (g.sim.player.x, g.sim.player.y);
+                    g.sim
+                        .spawn_pedestal(kind, px, py, 0, boss_room as u8, false, false);
+                    g.sim.interact_nearest_pedestal(false);
+                }
                 for mw in [
                     p0nic::data::MiddlewareId::RecurseProxy,
                     p0nic::data::MiddlewareId::PointerBus,
@@ -2709,7 +2859,10 @@ fn main() {
                 ] {
                     g.sim.grant_middleware(mw, 3);
                 }
-                g.sim.spawn_undefined_404(cx, cy - Fixed::from_int(68));
+                g.sim.transformations = p0nic::data::TransformTag::AiCode.bit()
+                    | p0nic::data::TransformTag::VoidKernel.bit();
+                g.sim.spawn_undefined_404(cx, cy - Fixed::from_int(52));
+                g.toasts = Default::default();
                 g.skip_cine();
             });
             for _ in 0..42 {
@@ -2718,7 +2871,10 @@ fn main() {
                 game.update(|g| {
                     g.sim.player.max_hp = Fixed::from_int(120);
                     g.sim.player.hp = Fixed::from_int(94);
+                    g.sim.transformations = p0nic::data::TransformTag::AiCode.bit()
+                        | p0nic::data::TransformTag::VoidKernel.bit();
                     g.transform_banner_tag = None;
+                    g.toasts = Default::default();
                     g.skip_cine();
                 });
             }
@@ -3633,7 +3789,7 @@ fn main() {
             enter_arena(&game);
             game.update(|g| {
                 g.skip_cine();
-                g.sim.enter_tower_floor(1, 77);
+                g.sim.enter_tower_floor(2, 0);
                 let rm = g
                     .sim
                     .tower
