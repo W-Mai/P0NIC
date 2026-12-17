@@ -81,113 +81,12 @@ if [ -n "$sdl_dylib" ] && [ -f "$sdl_dylib" ]; then
     fi
 fi
 
-# Generate a 1024x1024 PNG icon from the 8x8 pixel warning badge and pack .icns.
-work_icon="$(mktemp -d)"
-iconset="$work_icon/AppIcon.iconset"
-mkdir -p "$iconset"
-
-python3 - "$work_icon/icon_1024.png" <<'EOF'
-import struct, sys, zlib
-
-out_path = sys.argv[1]
-W = H = 1024
-
-MARK = [
-    "01111110",
-    "11333311",
-    "13233231",
-    "13322331",
-    "13322331",
-    "13233231",
-    "11333311",
-    "01111110",
-]
-
-bg = (24, 19, 38, 255)
-border = (61, 49, 91, 255)
-ring_hi = (255, 132, 140, 255)
-ring = (255, 58, 72, 255)
-cross_outer = (255, 188, 180, 255)
-cross_core = (255, 236, 228, 255)
-well = (44, 8, 16, 255)
-shadow = (8, 6, 12, 190)
-
-# Render at 256x256 and 4x nearest-neighbour scale to 1024x1024 for speed.
-S = 256
-grid = [[bg for _ in range(S)] for _ in range(S)]
-
-# Rounded square card with border
-for y in range(12, S - 12):
-    for x in range(12, S - 12):
-        # chamfer corners
-        dx = min(x - 12, (S - 13) - x)
-        dy = min(y - 12, (S - 13) - y)
-        if dx + dy < 18:
-            continue
-        if dx < 4 or dy < 4 or dx + dy < 22:
-            grid[y][x] = border
-        else:
-            grid[y][x] = bg
-
-cell = 22
-x0 = (S - 8 * cell) // 2
-y0 = (S - 8 * cell) // 2
-
-# Shadow pass
-for r, row in enumerate(MARK):
-    for c, ch in enumerate(row):
-        if ch == '0':
-            continue
-        for py in range(y0 + r * cell + 8, y0 + (r + 1) * cell + 8):
-            for px in range(x0 + c * cell, x0 + (c + 1) * cell):
-                if 0 <= px < S and 0 <= py < S:
-                    grid[py][px] = shadow
-
-# Main pass
-for r, row in enumerate(MARK):
-    for c, ch in enumerate(row):
-        if ch == '0':
-            continue
-        if ch == '1':
-            col = ring_hi if (r == 0 or (r == 1 and c in (1, 6))) else ring
-        elif ch == '2':
-            col = cross_outer
-        else:
-            col = well
-        for py in range(y0 + r * cell, y0 + (r + 1) * cell):
-            for px in range(x0 + c * cell, x0 + (c + 1) * cell):
-                grid[py][px] = col
-        if ch == '2':
-            inset = 5
-            for py in range(y0 + r * cell + inset, y0 + (r + 1) * cell - inset):
-                for px in range(x0 + c * cell + inset, x0 + (c + 1) * cell - inset):
-                    grid[py][px] = cross_core
-
-raw = bytearray()
-for y in range(S):
-    row_bytes = bytearray([0])
-    for x in range(S):
-        row_bytes.extend(grid[y][x] * 4)
-    raw.extend(row_bytes * 4)
-
-def chunk(kind, body):
-    crc = zlib.crc32(kind + body) & 0xffffffff
-    return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', crc)
-
-ihdr = struct.pack('>IIBBBBB', W, H, 8, 6, 0, 0, 0)
-png = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', zlib.compress(bytes(raw), 6)) + chunk(b'IEND', b'')
-open(out_path, 'wb').write(png)
-EOF
-
-if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
-    for sz in 16 32 128 256 512; do
-        sips -z "$sz" "$sz" "$work_icon/icon_1024.png" --out "$iconset/icon_${sz}x${sz}.png" >/dev/null
-        sz2=$((sz * 2))
-        sips -z "$sz2" "$sz2" "$work_icon/icon_1024.png" --out "$iconset/icon_${sz}x${sz}@2x.png" >/dev/null
-    done
-    iconutil -c icns "$iconset" -o "$res_dir/AppIcon.icns"
+# Build macOS AppIcon.icns from the approved 80x80 pixel-art master (Apple HIG 824/1024 Squircle).
+if command -v iconutil >/dev/null 2>&1 && [ -f "$root/tools/gen_icons.py" ]; then
+    python3 "$root/tools/gen_icons.py" --icns "$res_dir/AppIcon.icns"
+elif [ -f "$root/assets/icons/AppIcon.icns" ]; then
+    cp "$root/assets/icons/AppIcon.icns" "$res_dir/AppIcon.icns"
 fi
-rm -rf "$work_icon"
 
 app_ver="$(awk -F'"' '/^version[[:space:]]*=/ { print $2; exit }' "$root/Cargo.toml")"
 app_ver="${app_ver:-0.4.0}"

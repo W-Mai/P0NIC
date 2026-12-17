@@ -52,6 +52,9 @@ sed "s/__P0NIC_BUILD__/${build_ver}/g" index.html > web-dist/index.html
 echo "Stamped web-dist/index.html with build ${build_ver}"
 
 cp docs/assets/favicon.svg web-dist/favicon.svg
+cp docs/assets/icon-192.png web-dist/icon-192.png
+cp docs/assets/icon-512.png web-dist/icon-512.png
+cp docs/assets/apple-touch-icon.png web-dist/apple-touch-icon.png
 cp docs/assets/hero_zh.png web-dist/og-cover.png
 cp docs/assets/robots.txt web-dist/robots.txt
 cp docs/assets/sitemap.xml web-dist/sitemap.xml

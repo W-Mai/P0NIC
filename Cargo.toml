@@ -44,6 +44,9 @@ sdl2 = { version = "0.37", optional = true, default-features = false }
 [build-dependencies]
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 mirui = { version = "0.61.1", features = ["web-canvas"] }
 wasm-bindgen = "0.2.122"
