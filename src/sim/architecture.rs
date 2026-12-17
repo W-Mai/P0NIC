@@ -1,9 +1,6 @@
 //! Authored room footprints. Keep the full outer walking lane and the centre
 //! (mission triggers, rewards and lift) free, even in the short annexes.
-use super::{
-    RoomDef, RoomKind, RouteForkKind, Sim, TOWER_TILE, TileKind, TowerState,
-    route_fork::is_route_wave,
-};
+use super::{RoomDef, RoomKind, RouteForkKind, Sim, TOWER_TILE, TileKind, TowerState};
 use mirui::types::Fixed;
 
 pub(super) const CLASSIC_COLS: u8 =
@@ -176,12 +173,15 @@ impl Sim {
     /// Equipment plinths and service slots are level with the firing plane;
     /// they never change a classic projectile or block a route objective.
     pub(super) fn layout_classic_floor(&mut self, route: RouteForkKind) {
+        let is_boss_wave = self.mode == super::RunMode::BossRush || self.wave_def().boss.is_some();
         let t = &mut self.tower;
         debug_assert!(!t.active);
         t.room_count = 0;
         t.rooms[0] = RoomDef::default();
         t.tiles.fill(TileKind::Void as u8);
-        if self.wave < 6 || !is_route_wave(self.wave) || route == RouteForkKind::DoubleTrouble {
+        // Keep Boss Rush, DoubleTrouble, and Act Boss waves completely open for full dodge sightlines;
+        // regular Classic waves (W1..=W19) get Act-themed department WallGlass & datacenter Gap trenches!
+        if is_boss_wave || route == RouteForkKind::DoubleTrouble {
             return;
         }
         let (w, h) = (CLASSIC_COLS, CLASSIC_ROWS);
@@ -215,7 +215,14 @@ impl Sim {
         } else {
             (8, 3)
         };
-        if route == RouteForkKind::PantryIncident {
+        if self.wave < 6 && route == RouteForkKind::StandardSprint {
+            // Act I (W1–W4): 4 symmetric smashable department WallGlass dividers
+            // framing the outer corner office wings cleanly outside the central kiting lane!
+            slot(4, 2, TileKind::WallGlass);
+            slot(20, 2, TileKind::WallGlass);
+            slot(4, 13, TileKind::WallGlass);
+            slot(20, 13, TileKind::WallGlass);
+        } else if route == RouteForkKind::PantryIncident {
             slot(4, a, TileKind::Plinth);
             slot(15, b, TileKind::Plinth);
             // Breakable glass café screens framing the cross-avenue.

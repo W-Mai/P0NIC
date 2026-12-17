@@ -1507,9 +1507,8 @@ impl Sim {
                             vx = dirx * sp;
                             vy = diry * sp;
                             if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                                let beat = self.enemies[i].charge_total % 3;
-                                self.enemies[i].charge_total =
-                                    self.enemies[i].charge_total.wrapping_add(1);
+                                let beat = self.boss_arena.step_tick_cd.to_int().rem_euclid(3);
+                                self.boss_arena.step_tick_cd = Fixed::from_int((beat + 1) % 3);
                                 let dmg = self.enemy_damage(&self.enemies[i]);
                                 match beat {
                                     0 => {
@@ -1521,11 +1520,11 @@ impl Sim {
                                                 ey,
                                                 aim + Fixed::from_ratio(k * 15, 100),
                                                 Fixed::from_int(295),
-                                                dmg * Fixed::from_ratio(11, 20),
+                                                dmg * Fixed::HALF,
                                                 ProjStyle::Star,
                                             );
                                         }
-                                        self.enemies[i].attack_cd = Fixed::from_ratio(19, 10);
+                                        self.enemies[i].attack_cd = Fixed::from_ratio(20, 10);
                                     }
                                     1 => {
                                         // Beat 2: Executive Charge or Tactical Blink!
@@ -1894,16 +1893,13 @@ impl Sim {
                         self.enemies[i].state = AiState::Recover;
                         self.enemies[i].state_time = Fixed::ZERO;
                         self.enemies[i].attack_cd = Fixed::from_int(2);
-                        // Even when a wall cuts Iron Shoulder Check / Butcher Rush short,
-                        // unleash the impact shockwave fan so the finish stays punchy!
-                        if brole == BossRole::Standard
-                            && matches!(bkind, EnemyId::Butcher | EnemyId::KunIdol)
-                        {
+                        // Even when a wall cuts KunIdol's Iron Shoulder Check short,
+                        // unleash its 3-way impact shockwave fan!
+                        if brole == BossRole::Standard && bkind == EnemyId::KunIdol {
                             let aim = Fixed::atan2(py - by, px - bx);
                             let dmg =
                                 self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(11, 20);
-                            let half = if bkind == EnemyId::Butcher { 2 } else { 1 };
-                            for k in -half..=half {
+                            for k in -1..=1 {
                                 self.spawn_enemy_shot(
                                     bx,
                                     by,

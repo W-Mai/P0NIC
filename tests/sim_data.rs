@@ -96,9 +96,12 @@ fn every_item_line_states_a_real_effect() {
 
 #[test]
 fn enemies_consistent_with_bosses() {
-    assert_eq!(EnemyId::COUNT, 55);
+    assert_eq!(EnemyId::COUNT, 58);
     assert_eq!(EnemyId::ALL.len(), EnemyId::COUNT);
     assert_eq!(EnemyId::ALL[52], EnemyId::ProdOutage);
+    assert_eq!(EnemyId::ALL[55], EnemyId::KunIdol);
+    assert_eq!(EnemyId::ALL[56], EnemyId::MilkFrogKing);
+    assert_eq!(EnemyId::ALL[57], EnemyId::PieChartOverlord);
     let mut bosses = 0;
     for (i, id) in EnemyId::ALL.iter().enumerate() {
         assert_eq!(*id as usize, i);
@@ -110,7 +113,7 @@ fn enemies_consistent_with_bosses() {
             bosses += 1;
         }
     }
-    assert_eq!(bosses, 9);
+    assert_eq!(bosses, 12);
     // 4 main bosses at waves 5/10/15/20; 5 mid bosses at 9/12/13/17/18.
     let main = [
         EnemyId::Butcher,

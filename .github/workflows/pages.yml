@@ -29,8 +29,10 @@ jobs:
           components: rustfmt, clippy
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Install xrune-fmt
+        run: cargo install --locked xrune-fmt --version 1.11.1
+      - name: Check formatting (cargo fmt + xrune-fmt)
+        run: sh tools/check_fmt.sh
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings
 
@@ -59,11 +61,13 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Install wasm-bindgen-cli 0.2.130
+      - name: Install wasm-bindgen-cli 0.2.130 & binaryen (wasm-opt)
         run: |
+          sudo apt-get update && sudo apt-get install -y binaryen
           curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
           wasm-bindgen --version
+          wasm-opt --version
       - name: Build web-dist
         run: sh tools/build_web.sh
       - name: Verify Pages bundle & WebAssembly module

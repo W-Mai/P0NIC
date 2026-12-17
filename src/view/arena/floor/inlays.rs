@@ -119,7 +119,17 @@ impl Plan {
         let cx = (c as i32) * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
         let cy = (r as i32) * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
         let z_mark = zone_stamp(zones, Some(self.room.id), cx, cy);
-        if z_mark != 0 { z_mark } else { base }
+        if z_mark != 0 {
+            return z_mark;
+        }
+        // When furniture-bound FloorZones are present in this room, suppress legacy
+        // coordinate-hardcoded carpets (keep BossHall crest/arena floor markings intact).
+        let has_room_zones = zones.iter().any(|z| z.active && z.room_id == self.room.id);
+        if has_room_zones && self.room.kind != RoomKind::BossHall {
+            0
+        } else {
+            base
+        }
     }
 }
 

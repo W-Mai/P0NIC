@@ -38,6 +38,9 @@ mkdir -p "$macos_dir" "$res_dir" "$fw_dir"
 
 cp "$bin_path" "$macos_dir/p0nic"
 chmod +x "$macos_dir/p0nic"
+# Strip any leftover symbol table with macOS native strip (guards against
+# rustup's rust-objcopy failing to load libLLVM.dylib during cargo release).
+/usr/bin/strip -x "$macos_dir/p0nic" 2>/dev/null || true
 
 # Bundle libSDL2 if the binary links against an external Homebrew/system dylib,
 # plus libSDL3 when libSDL2 is Homebrew's sdl2-compat shim (which dlopen()s

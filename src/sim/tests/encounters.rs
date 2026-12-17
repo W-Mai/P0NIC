@@ -1313,3 +1313,198 @@ fn boss_differentiation_bulldoze_git_tether_and_role_invariants() {
         "NasdaqBehemoth must flip from Bull to Bear after 6s"
     );
 }
+
+#[test]
+fn boss_audit_closures_cover_basketballs_rack_rollback_highest_tier_lock_and_all_12_boss_rush() {
+    let f = Fixed::from_int;
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. KunIdol fires dedicated ProjStyle::Basketball (radius 10, wall-bouncing)
+    //    and GoldenBall orbit stays clamped inside Tower BossHall walls.
+    let mut kun = Sim::new_with_mode(cfg(WeaponId::Missile), RunMode::Tower);
+    kun.enter_tower_floor(1, 0);
+    let ri = kun
+        .tower
+        .rooms
+        .iter()
+        .position(|r| r.active && r.kind == RoomKind::BossHall)
+        .unwrap();
+    kun.tower.current_room = ri as u8;
+    kun.tower.active_combat_room = Some(ri as u8);
+    let (rx0, ry0, rw, rh) = kun.boss_arena_rect();
+    kun.enemies.clear();
+    kun.spawn_enemy(EnemyId::KunIdol, rx0 + f(32), ry0 + f(32), false);
+    kun.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::GoldenBall,
+        x: rx0 + f(50),
+        y: ry0 + f(50),
+        radius: f(22),
+        hp: f(40),
+        max_hp: f(40),
+        timer: f(8),
+        aux: Fixed::PI,
+    };
+    kun.update_boss_arena(Fixed::from_ratio(1, 10));
+    let gb = kun.boss_arena.nodes[0];
+    assert!(
+        gb.x >= rx0 + f(40)
+            && gb.x <= rx0 + rw - f(40)
+            && gb.y >= ry0 + f(40)
+            && gb.y <= ry0 + rh - f(40),
+        "GoldenBall must stay inside BossHall walls: ({}, {}) vs rect ({rx0},{ry0},{rw},{rh})",
+        gb.x,
+        gb.y
+    );
+
+    // 2. ProdOutage Rollback Disruptor laser bolt physically deducts ServerRack repair progress!
+    let mut out = Sim::new(cfg(WeaponId::Missile));
+    out.world_props.clear();
+    out.player.x = f(200);
+    out.player.y = f(200);
+    out.boss_arena.nodes[0] = BossNode {
+        active: true,
+        kind: BossNodeKind::ServerRack,
+        x: f(600),
+        y: f(500),
+        radius: f(28),
+        hp: f(100),
+        max_hp: f(100),
+        timer: f(2),
+        aux: Fixed::ZERO,
+    };
+    out.spawn_enemy_shot(f(585), f(500), Fixed::ZERO, f(200), f(10), ProjStyle::Laser);
+    out.update_projectiles(Fixed::from_ratio(1, 10), AimInput::Free);
+    assert!(
+        out.boss_arena.nodes[0].timer < f(2),
+        "ProdOutage laser bolt must roll back ServerRack repair progress, got {}",
+        out.boss_arena.nodes[0].timer
+    );
+
+    // 3. DebtCollector locks the HIGHEST-TIER occupied 6-Ring slot (not random).
+    let mut dc = Sim::new(cfg(WeaponId::Missile));
+    dc.world_props.clear();
+    dc.spawn_debt_collector();
+    dc.weapons.clear();
+    dc.weapons.push(WeaponInst {
+        def: WeaponId::ShortClub,
+        tier: 1,
+        ring_slot: 0,
+        cooldown: Fixed::ZERO,
+        cooldown_total: Fixed::ONE,
+        aim: Fixed::ZERO,
+        swing: Fixed::ZERO,
+        swing_dir: Fixed::ONE,
+        idle_angle: Fixed::ZERO,
+    });
+    dc.weapons.push(WeaponInst {
+        def: WeaponId::Missile,
+        tier: 4,
+        ring_slot: 3,
+        cooldown: Fixed::ZERO,
+        cooldown_total: Fixed::ONE,
+        aim: Fixed::ZERO,
+        swing: Fixed::ZERO,
+        swing_dir: Fixed::ONE,
+        idle_angle: Fixed::ZERO,
+    });
+    dc.interest_chain_hit();
+    assert_eq!(
+        dc.boss_arena.locked_ring_slot,
+        Some(3),
+        "DebtCollector must lock the highest-tier slot (slot 3, T4)"
+    );
+
+    // 4. MergeHell Git Conflict Laser Tether emits dedicated Threat::GitTether (not Brood Link)!
+    let mut mh = Sim::new(cfg(WeaponId::Missile));
+    mh.world_props.clear();
+    mh.spawn_enemy(EnemyId::MergeHell, f(400), f(500), false);
+    mh.spawn_enemy(EnemyId::MergeHell, f(700), f(500), false);
+    mh.enemies[0].phase = 1;
+    mh.enemies[1].phase = 1;
+    mh.enemies[1].boss_role = BossRole::MergeIncoming;
+    mh.player.x = f(550);
+    mh.player.y = f(500);
+    mh.player.shield = Fixed::ZERO;
+    mh.player.hp = f(8);
+    mh.player.invuln = Fixed::ZERO;
+    mh.boss_arena.tether_cd = Fixed::ZERO;
+    mh.step(FIXED_DT, idle);
+    let last_hit = mh.final_hit().expect("fatal tether must record final_hit");
+    assert!(
+        matches!(last_hit.threat, Threat::GitTether(..)),
+        "MergeHell tether must emit Threat::GitTether, got {:?}",
+        last_hit.threat
+    );
+
+    // 5. BossRush across seeds 0..4 spawns ALL 12 standard Bosses (including MergeHell & Tyrant)!
+    let mut seen = std::collections::HashSet::new();
+    for seed in 0..4u64 {
+        let mut c = cfg(WeaponId::Missile);
+        c.seed = seed;
+        let mut br = Sim::new_with_mode(c, RunMode::BossRush);
+        for wave in 1..=6u32 {
+            br.wave = wave;
+            br.boss_pending = true;
+            br.hazards.clear();
+            br.update_spawner(FIXED_DT);
+            for h in &br.hazards {
+                if let HazardKind::Spawn(kind, _) = h.kind {
+                    seen.insert(kind);
+                }
+            }
+        }
+    }
+    for expected in [
+        EnemyId::TheDeadline,
+        EnemyId::Butcher,
+        EnemyId::ScopeCreep,
+        EnemyId::Brood,
+        EnemyId::TheBurnout,
+        EnemyId::MergeHell,
+        EnemyId::Golem,
+        EnemyId::ProdOutage,
+        EnemyId::Tyrant,
+        EnemyId::KunIdol,
+        EnemyId::MilkFrogKing,
+        EnemyId::PieChartOverlord,
+    ] {
+        assert!(
+            seen.contains(&expected),
+            "BossRush seeds 0..4 must cover all 12 standard Bosses; missing {expected:?}"
+        );
+    }
+
+    // 6. Undefined404 room-center mirror-blink lands opposite the player across arena center!
+    let mut u4 = Sim::new(cfg(WeaponId::Missile));
+    u4.world_props.clear();
+    u4.spawn_undefined_404(f(900), f(500));
+    u4.player.x = f(450);
+    u4.player.y = f(320);
+    let (rx0, ry0, rw, rh) = u4.boss_arena_rect();
+    let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
+    u4.enemies[0].attack_cd = Fixed::ZERO;
+    assert!(u4.try_start_boss_blink(0));
+    assert!(
+        (u4.enemies[0].dash_x - (rcx * 2 - u4.player.x)).abs() < f(4)
+            && (u4.enemies[0].dash_y - (rcy * 2 - u4.player.y)).abs() < f(4),
+        "Undefined404 must mirror-blink across arena center ({rcx},{rcy}), landed ({}, {})",
+        u4.enemies[0].dash_x,
+        u4.enemies[0].dash_y
+    );
+
+    // 7. PieChartOverlord P2 gimmick activates a real sweeping crimson BossLaser!
+    let mut pie = Sim::new(cfg(WeaponId::Missile));
+    pie.world_props.clear();
+    pie.spawn_enemy(EnemyId::PieChartOverlord, f(700), f(500), false);
+    pie.enemies[0].phase = 1;
+    pie.boss_arena.gimmick_timer = Fixed::ZERO;
+    pie.step(FIXED_DT, idle);
+    assert!(
+        pie.boss_arena.laser.active,
+        "PieChartOverlord P2 must fire its sweeping crimson Laser Pointer beam"
+    );
+}

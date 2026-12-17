@@ -178,7 +178,8 @@ fn tower_rooms_deliver_real_clustered_office_density_across_all_seeds_and_floors
                     }
                     RoomKind::ServerRack => {
                         let servers = count(PropKind::LootServerBlue);
-                        let hazards = count(PropKind::CryoTank) + count(PropKind::ExplosiveBattery);
+                        let cryo = count(PropKind::CryoTank);
+                        let battery = count(PropKind::ExplosiveBattery);
                         let plan = s.tower.interior_variant(*room);
                         let total_active = s.world_props.props.iter().filter(|p| p.active).count();
                         let room_props: Vec<_> = s
@@ -189,8 +190,8 @@ fn tower_rooms_deliver_real_clustered_office_density_across_all_seeds_and_floors
                             .map(|p| (p.kind, p.x.to_int(), p.y.to_int()))
                             .collect();
                         assert!(
-                            servers >= 5 && hazards >= 1,
-                            "seed {seed} floor {floor} plan={plan} total_active={total_active} {room:?}: servers={servers} hazards={hazards} props={room_props:?}"
+                            servers >= 6 && cryo >= 1 && battery >= 1,
+                            "seed {seed} floor {floor} plan={plan} total_active={total_active} {room:?}: servers={servers} cryo={cryo} battery={battery} props={room_props:?}"
                         );
                     }
                     RoomKind::Atrium => {

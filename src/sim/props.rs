@@ -13,7 +13,7 @@ use super::{MAX_PROJECTILES, Sim, SimEvent, dist};
 use crate::data::{ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag};
 
 pub const MAX_PROPS: usize = 512;
-pub const MAX_FLOOR_ZONES: usize = 32;
+pub const MAX_FLOOR_ZONES: usize = 64;
 pub const MAX_PATCHES: usize = 32;
 pub const MAX_PEDESTALS: usize = 16;
 

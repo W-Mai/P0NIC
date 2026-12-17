@@ -30,7 +30,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // appends FloorZone carpet/mosaic/cold-aisle rectangles.
 // v18 adds 3 meme Bosses (KunIdol, MilkFrogKing, PieChartOverlord), 3 SkyKinds,
 // 3 BossNodeKinds, and appends 4 BossArenaState runtime cycle fields.
-const VERSION: u16 = 18;
+// v19 expands MAX_FLOOR_ZONES from 32 to 64 for 13-14 room Tower floors.
+const VERSION: u16 = 19;
+const V17_MAX_FLOOR_ZONES: usize = 32;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -1088,11 +1090,16 @@ impl Sim {
             prop.put(out);
             prop.facing.put(out);
         }
-        self.world_props.zones.put(out);
+        for z in &self.world_props.zones[..V17_MAX_FLOOR_ZONES] {
+            z.put(out);
+        }
         self.boss_arena.nasdaq_bull.put(out);
         self.boss_arena.tether_cd.put(out);
         self.boss_arena.pie_angle.put(out);
         self.boss_arena.step_tick_cd.put(out);
+        for z in &self.world_props.zones[V17_MAX_FLOOR_ZONES..] {
+            z.put(out);
+        }
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1209,13 +1216,20 @@ impl Sim {
                 *prop = Prop::get(&mut payload)?;
                 prop.facing = u8::get(&mut payload)?;
             }
-            sim.world_props.zones = Wire::get(&mut payload)?;
+            for z in &mut sim.world_props.zones[..V17_MAX_FLOOR_ZONES] {
+                *z = FloorZone::get(&mut payload)?;
+            }
         }
         if version >= 18 {
             sim.boss_arena.nasdaq_bull = bool::get(&mut payload)?;
             sim.boss_arena.tether_cd = Fixed::get(&mut payload)?;
             sim.boss_arena.pie_angle = Fixed::get(&mut payload)?;
             sim.boss_arena.step_tick_cd = Fixed::get(&mut payload)?;
+        }
+        if version >= 19 {
+            for z in &mut sim.world_props.zones[V17_MAX_FLOOR_ZONES..] {
+                *z = FloorZone::get(&mut payload)?;
+            }
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1473,11 +1487,16 @@ mod tests {
             prop.put(&mut suffix);
             prop.facing.put(&mut suffix);
         }
-        s.world_props.zones.put(&mut suffix);
+        for z in &s.world_props.zones[..V17_MAX_FLOOR_ZONES] {
+            z.put(&mut suffix);
+        }
         s.boss_arena.nasdaq_bull.put(&mut suffix);
         s.boss_arena.tether_cd.put(&mut suffix);
         s.boss_arena.pie_angle.put(&mut suffix);
         s.boss_arena.step_tick_cd.put(&mut suffix);
+        for z in &s.world_props.zones[V17_MAX_FLOOR_ZONES..] {
+            z.put(&mut suffix);
+        }
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2086,11 +2105,16 @@ mod tests {
             prop.put(&mut v17_tail);
             prop.facing.put(&mut v17_tail);
         }
-        s16.world_props.zones.put(&mut v17_tail);
+        for z in &s16.world_props.zones[..V17_MAX_FLOOR_ZONES] {
+            z.put(&mut v17_tail);
+        }
         s16.boss_arena.nasdaq_bull.put(&mut v17_tail);
         s16.boss_arena.tether_cd.put(&mut v17_tail);
         s16.boss_arena.pie_angle.put(&mut v17_tail);
         s16.boss_arena.step_tick_cd.put(&mut v17_tail);
+        for z in &s16.world_props.zones[V17_MAX_FLOOR_ZONES..] {
+            z.put(&mut v17_tail);
+        }
         saved.truncate(saved.len() - v17_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&16u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2098,6 +2122,53 @@ mod tests {
         assert!(from_v16.world_props.props[200].active);
         assert_eq!(from_v16.world_props.props[200].facing, 3);
         assert!(!from_v16.world_props.zones[0].active);
+
+        // Also verify v15 (128-prop legacy layout) backward compatibility!
+        let mut s15 = run(RunMode::Classic);
+        s15.world_props.clear();
+        s15.world_props.props[42] = Prop {
+            active: true,
+            kind: PropKind::CubicleDesk,
+            x: Fixed::from_int(420),
+            y: Fixed::from_int(380),
+            radius: Fixed::from_int(18),
+            hp: Fixed::from_int(40),
+            max_hp: Fixed::from_int(40),
+            timer: Fixed::ZERO,
+            room_id: 0,
+            hits: 0,
+            facing: 0,
+        };
+        let mut saved15 = bytes(&s15);
+        let mut v16_plus_tail = Vec::new();
+        for prop in &s15.world_props.props[LEGACY_MAX_PROPS..V16_MAX_PROPS] {
+            prop.put(&mut v16_plus_tail);
+        }
+        for prop in &s15.world_props.props[..V16_MAX_PROPS] {
+            prop.facing.put(&mut v16_plus_tail);
+        }
+        for prop in &s15.world_props.props[V16_MAX_PROPS..] {
+            prop.put(&mut v16_plus_tail);
+            prop.facing.put(&mut v16_plus_tail);
+        }
+        for z in &s15.world_props.zones[..V17_MAX_FLOOR_ZONES] {
+            z.put(&mut v16_plus_tail);
+        }
+        s15.boss_arena.nasdaq_bull.put(&mut v16_plus_tail);
+        s15.boss_arena.tether_cd.put(&mut v16_plus_tail);
+        s15.boss_arena.pie_angle.put(&mut v16_plus_tail);
+        s15.boss_arena.step_tick_cd.put(&mut v16_plus_tail);
+        for z in &s15.world_props.zones[V17_MAX_FLOOR_ZONES..] {
+            z.put(&mut v16_plus_tail);
+        }
+        saved15.truncate(saved15.len() - v16_plus_tail.len() - 8);
+        saved15[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&15u16.to_le_bytes());
+        checksum(&saved15).put(&mut saved15);
+        let from_v15 = Sim::load_checkpoint(&saved15).expect("v15 (128-prop) checkpoint must load");
+        assert!(from_v15.world_props.props[42].active);
+        assert_eq!(from_v15.world_props.props[42].kind, PropKind::CubicleDesk);
+        assert!(!from_v15.world_props.props[200].active);
+        assert!(!from_v15.world_props.zones[0].active);
     }
 
     #[test]
@@ -2171,7 +2242,7 @@ mod tests {
         assert_eq!(loaded.boss_arena.pie_angle, Fixed::from_ratio(5, 4));
         assert_eq!(loaded.boss_arena.step_tick_cd, Fixed::from_ratio(3, 4));
 
-        // Verify v17 backward compatibility by stripping the 13-byte v18 tail.
+        // Verify v17 backward compatibility by stripping v18+v19 tail, plus v19 64-zone roundtrip!
         let mut s17 = run(RunMode::Classic);
         let mut saved = bytes(&s17);
         let mut v18_tail = Vec::new();
@@ -2179,6 +2250,9 @@ mod tests {
         s17.boss_arena.tether_cd.put(&mut v18_tail);
         s17.boss_arena.pie_angle.put(&mut v18_tail);
         s17.boss_arena.step_tick_cd.put(&mut v18_tail);
+        for z in &s17.world_props.zones[V17_MAX_FLOOR_ZONES..] {
+            z.put(&mut v18_tail);
+        }
         saved.truncate(saved.len() - v18_tail.len() - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&17u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -2187,5 +2261,22 @@ mod tests {
         assert_eq!(from_v17.boss_arena.pie_angle, Fixed::ZERO);
         s17.boss_arena.nasdaq_bull = true;
         assert_eq!(bytes(&from_v17), bytes(&s17));
+
+        // Verify v19 high-index FloorZone (slot 48 >= 32) roundtrips cleanly!
+        let mut s19 = run(RunMode::Tower);
+        s19.world_props.clear();
+        for i in 0..49 {
+            assert!(s19.add_floor_zone(
+                FloorZoneKind::CarpetWork,
+                (i % 12) as u8,
+                100 + i * 4,
+                100,
+                64,
+                48,
+            ));
+        }
+        let loaded19 = resume(&s19);
+        assert!(loaded19.world_props.zones[48].active);
+        assert_eq!(loaded19.world_props.zones[48].x, 100 + 48 * 4);
     }
 }

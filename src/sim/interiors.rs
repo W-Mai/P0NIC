@@ -656,18 +656,51 @@ impl Sim {
                 let bar_y = (half_h - 54).clamp(84, 152);
                 let wing_x = (half_w - 86).max(115);
                 if north_door {
-                    // North doorway opens toward the BreakLounge wing: place flanking coffee &
-                    // water stations cleanly in the NW & NE corner bays + cozy south booths!
+                    // North doorway opens toward the BreakLounge wing: vary NW/NE flanking bars
+                    // & south seating across all 3 plans so layouts stay genuinely distinct!
+                    let flip = if plan == 1 { -1 } else { 1 };
                     ctx.add_zone(self, FloorZoneKind::TilePantry, -wing_x, -bar_y, 132, 82);
                     ctx.add_zone(self, FloorZoneKind::TilePantry, wing_x, -bar_y, 132, 82);
-                    ctx.place(self, CoffeeMachine, -wing_x - 22, -bar_y - 12, 1);
-                    ctx.place(self, WaterDispenser, -wing_x + 22, -bar_y - 12, 1);
-                    ctx.place(self, TeaCart, -wing_x, -bar_y + 24, 3);
-                    ctx.place(self, CoffeeMachine, wing_x - 22, -bar_y - 12, 1);
-                    ctx.place(self, LootServerBlue, wing_x + 22, -bar_y - 12, 1);
-                    ctx.place(self, OilDrum, wing_x, -bar_y + 26, 3);
-                    stamp_lounge_booth(self, &ctx, -wing_x, bar_y, false);
-                    stamp_lounge_booth(self, &ctx, wing_x, bar_y, false);
+                    ctx.place(
+                        self,
+                        CoffeeMachine,
+                        -wing_x * flip - 22 * flip,
+                        -bar_y - 12,
+                        1,
+                    );
+                    ctx.place(
+                        self,
+                        WaterDispenser,
+                        -wing_x * flip + 22 * flip,
+                        -bar_y - 12,
+                        1,
+                    );
+                    ctx.place(self, TeaCart, -wing_x * flip, -bar_y + 24, 3);
+                    ctx.place(
+                        self,
+                        CoffeeMachine,
+                        wing_x * flip - 22 * flip,
+                        -bar_y - 12,
+                        1,
+                    );
+                    ctx.place(
+                        self,
+                        LootServerBlue,
+                        wing_x * flip + 22 * flip,
+                        -bar_y - 12,
+                        1,
+                    );
+                    ctx.place(self, OilDrum, wing_x * flip, -bar_y + 26, 3);
+                    if plan == 2 {
+                        ctx.add_zone(self, FloorZoneKind::TilePantry, -wing_x, bar_y, 136, 82);
+                        ctx.place(self, CoffeeMachine, -wing_x - 24, bar_y, 3);
+                        ctx.place(self, TeaCart, -wing_x + 18, bar_y, 3);
+                        ctx.place(self, Planter, -wing_x - 56, bar_y + 18, 3);
+                        stamp_lounge_booth(self, &ctx, wing_x, bar_y, false);
+                    } else {
+                        stamp_lounge_booth(self, &ctx, -wing_x, bar_y, false);
+                        stamp_lounge_booth(self, &ctx, wing_x, bar_y, false);
+                    }
                     // Ensure at least 2 coffee machines even when an off-center north door clips one bay.
                     let coffee_n = self
                         .world_props
@@ -817,6 +850,49 @@ impl Sim {
                             }
                         }
                     }
+                }
+                // Guarantee every ServerRack room meets the spec minimum (>= 6 servers, >= 1 CryoTank,
+                // >= 1 ExplosiveBattery) even on compact rooms where off-center doors clip an aisle.
+                let count_sr = |s: &Sim, k: PropKind| {
+                    s.world_props
+                        .props
+                        .iter()
+                        .filter(|p| p.active && p.room_id == room.id && p.kind == k)
+                        .count()
+                };
+                let candidates = [
+                    (-wing_x, -(half_h - 32), 1),
+                    (wing_x, -(half_h - 32), 1),
+                    (-wing_x, half_h - 32, 3),
+                    (wing_x, half_h - 32, 3),
+                    (-wing_x + 42, -(half_h - 32), 1),
+                    (wing_x - 42, -(half_h - 32), 1),
+                    (-wing_x + 42, half_h - 32, 3),
+                    (wing_x - 42, half_h - 32, 3),
+                    (-(half_w - 36), 0, 4),
+                    (half_w - 36, 0, 2),
+                    (-(half_w - 36), -44, 4),
+                    (half_w - 36, 44, 2),
+                ];
+                if count_sr(self, CryoTank) == 0 {
+                    for &(ox, oy, f) in &candidates {
+                        if ctx.place(self, CryoTank, ox, oy, f) {
+                            break;
+                        }
+                    }
+                }
+                if count_sr(self, ExplosiveBattery) == 0 {
+                    for &(ox, oy, f) in &candidates {
+                        if ctx.place(self, ExplosiveBattery, ox, oy, f) {
+                            break;
+                        }
+                    }
+                }
+                for &(ox, oy, f) in &candidates {
+                    if count_sr(self, LootServerBlue) >= 6 {
+                        break;
+                    }
+                    ctx.place(self, LootServerBlue, ox, oy, f);
                 }
             }
 

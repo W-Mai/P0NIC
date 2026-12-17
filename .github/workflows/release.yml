@@ -160,8 +160,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm32-unknown-unknown
-      - name: Install wasm-bindgen-cli 0.2.130 & build web bundle
+      - name: Install wasm-bindgen-cli 0.2.130, binaryen (wasm-opt) & build web bundle
         run: |
+          sudo apt-get update && sudo apt-get install -y binaryen
           curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
           sh tools/build_web.sh
@@ -250,8 +251,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: wasm32-unknown-unknown-harmony
-      - name: Install wasm-bindgen-cli 0.2.130 & stage HarmonyOS H1 project
+      - name: Install wasm-bindgen-cli 0.2.130, binaryen (wasm-opt) & stage HarmonyOS H1 project
         run: |
+          sudo apt-get update && sudo apt-get install -y binaryen
           curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
             | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
           sh tools/build_harmony_h1.sh

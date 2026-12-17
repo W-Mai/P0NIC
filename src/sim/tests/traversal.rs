@@ -480,17 +480,17 @@ fn classic_reserves_an_open_tutorial_and_boss_fights_and_never_starts_in_a_gap()
     let mut s = Sim::new(cfg(WeaponId::Missile));
     for wave in 1..=WAVE_COUNT {
         s.wave = wave;
+        let is_boss = s.wave_def().boss.is_some();
         for route in [
+            RouteForkKind::StandardSprint,
             RouteForkKind::ServerAnomaly,
             RouteForkKind::PantryIncident,
             RouteForkKind::DoubleTrouble,
         ] {
             s.layout_classic_floor(route);
             assert!(!s.tower.active);
-            let expected = wave >= 6
-                && route_fork::is_route_wave(wave)
-                && route != RouteForkKind::DoubleTrouble;
-            assert_eq!(s.tower.has_floor(), expected);
+            let expected = !is_boss && route != RouteForkKind::DoubleTrouble;
+            assert_eq!(s.tower.has_floor(), expected, "wave={wave} route={route:?}");
             if !expected {
                 continue;
             }
@@ -499,10 +499,11 @@ fn classic_reserves_an_open_tutorial_and_boss_fights_and_never_starts_in_a_gap()
                     .fits(s.player.x, s.player.y, s.player.radius, Mobility::Ground)
             );
             assert!(
-                s.tower
-                    .tiles
-                    .iter()
-                    .any(|&v| TileKind::from_u8(v).is_structure())
+                s.tower.tiles.iter().any(|&v| {
+                    let tk = TileKind::from_u8(v);
+                    tk.is_structure() || tk == TileKind::WallGlass
+                }),
+                "wave={wave} route={route:?} must place architectural glass/gap tiles"
             );
         }
     }
