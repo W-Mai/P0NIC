@@ -4,7 +4,6 @@ use std::fmt;
 
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::widgets::{ProgressBar, Text};
 
 use crate::i18n::Lang;
 use crate::model::{Game, HudView, RouteView};

@@ -18,7 +18,6 @@ use drag::{Board, RingCell, drag_outline};
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{MiddlewareScope, TransformTag, weapon_transform_tag};

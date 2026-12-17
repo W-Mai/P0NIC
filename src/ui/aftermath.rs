@@ -4,7 +4,6 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::widgets::Text;
 
 use super::safe_area::current;
 use super::surface::fill_linear;

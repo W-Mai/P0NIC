@@ -10,7 +10,6 @@
 
 use mirui::prelude::*;
 use mirui::render::command::DrawCommand;
-use mirui::ui::widgets::{ProgressBar, Text};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::i18n;

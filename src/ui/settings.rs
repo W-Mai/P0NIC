@@ -7,7 +7,6 @@ use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::input::event::input::{Key, PhysicalKey};
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;

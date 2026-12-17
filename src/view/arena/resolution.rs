@@ -9,11 +9,17 @@ use crate::settings::{RenderChoice, fit_size, render_choice};
 #[component]
 pub(super) struct Battlefield;
 
+/// Offscreen pool byte budget for the retained world colour buffer (1800 x 720 RGBA + resize overlap).
+pub const OFFSCREEN_POOL_BUDGET: usize = 12 * 1024 * 1024;
+
+/// Initial `AppConfig` reserving [`OFFSCREEN_POOL_BUDGET`] before widget construction.
+pub fn app_config() -> mirui::app::AppConfig {
+    mirui::app::AppConfig::default().with_offscreen_pool_budget(OFFSCREEN_POOL_BUDGET)
+}
+
 /// Opt in before installing the UI. Other hosts (e.g. headless snapshots)
 /// can still draw everything directly at their requested scale.
 pub fn enable<B: Surface, F: RendererFactory<B>>(app: &mut App<B, F>) {
-    // The largest preset is 1800 x 720 RGBA. Allow overlap during resize.
-    app.with_offscreen_pool_budget(12 * 1024 * 1024);
     app.add_system(sync_resolution::system());
 }
 

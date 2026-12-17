@@ -371,7 +371,9 @@ fn build_mobile_host(
             Ok(MobileGameSurface::new(inner, create_bridge))
         },
         move |surface| {
-            let mut app = App::new(surface);
+            let mut app = App::builder(surface)
+                .with_config(crate::view::arena::resolution::app_config())
+                .build();
             crate::view::arena::resolution::enable(&mut app);
             let storage: Option<StorageHandle> = storage_dir
                 .as_deref()

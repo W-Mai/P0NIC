@@ -6,7 +6,6 @@
 //! and nothing here writes a colour or a shadow.
 
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{Stat, WeaponId};

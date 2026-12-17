@@ -12,9 +12,7 @@ use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
 use mirui::ui::InteractionFeedback;
-use mirui::ui::widgets::{
-    ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
-};
+use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 
 use crate::data::{EnemyId, SPELL_CARDS, SpellCard, Stat, TransformTag};
 use crate::i18n::{self, Lang};

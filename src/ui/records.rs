@@ -5,9 +5,7 @@
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
-use mirui::ui::widgets::{
-    ParagraphStyle, ProgressBar, Text, TextAlign, TextOverflow, TextVerticalAlign,
-};
+use mirui::ui::widgets::{ParagraphStyle, Text, TextAlign, TextOverflow, TextVerticalAlign};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;

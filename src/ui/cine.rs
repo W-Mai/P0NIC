@@ -7,7 +7,6 @@ use mirui::core::i18n::{Locale, Phrase};
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
 use mirui::ui::IgnoreHitTest;
-use mirui::ui::widgets::Text;
 
 use crate::data::{EnemyId, TransformTag};
 use crate::i18n::{self, Lang};
@@ -748,6 +747,7 @@ mod tests {
     use mirui::app::RenderViewport;
     use mirui::core::time::mock;
     use mirui::ui::ComputedRect;
+    use mirui::ui::widgets::Text;
 
     // Emulate the browser publishing the logical insets before layout.
     #[system(order = Animation)]

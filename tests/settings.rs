@@ -228,7 +228,9 @@ fn changing_world_quality_preserves_ui_pixels_and_input_coordinates() {
     let _clock = mock::install();
     mock::set_ms(0);
     let surface = FramebufSurface::with_scale(1280, 720, Fixed::from_int(2), |_, _| {});
-    let mut app = App::new(ScaledSurface::for_ui(surface, None));
+    let mut app = App::builder(ScaledSurface::for_ui(surface, None))
+        .with_config(p0nic::view::arena::resolution::app_config())
+        .build();
     p0nic::view::arena::resolution::enable(&mut app);
     let game = install(&mut app);
     game.start_run();

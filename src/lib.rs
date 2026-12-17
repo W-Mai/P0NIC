@@ -108,7 +108,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     ui::widgets::publish_viewport_size(vp_w, vp_h);
 
     app.with_theme(theme::arena());
-    app.with_default_widgets().with_default_systems();
+    app.with_default_systems();
 
     // Ark Pixel 12px (Han + ASCII) primary; the patch face backs the glyphs it lacks.
     let limits = &mirx::reader::PayloadLimits::HOST;
@@ -119,7 +119,7 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
     let fonts = FontManager::new(MaxSize::Unbound, ui_font.clone())
         .with_static(FontToken::Default, ui_font)
         .with_static(FontToken::FALLBACK, patch);
-    app.with_fonts(fonts);
+    app.set_fonts(fonts);
 
     app.add_plugin(StdInstantClockPlugin);
     app.add_plugin(SpriteStackPlugin);

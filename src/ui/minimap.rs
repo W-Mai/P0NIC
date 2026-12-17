@@ -2,7 +2,6 @@
 //! schematic overlay (`M` or tap minimap). Zero per-frame heap allocation.
 
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::i18n;

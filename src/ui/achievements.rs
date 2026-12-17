@@ -12,7 +12,6 @@ use core::cell::RefCell;
 use mirui::core::i18n::Phrase;
 use mirui::core::model::ModelHandle;
 use mirui::prelude::*;
-use mirui::ui::widgets::{ProgressBar, Text};
 use mirui::ui::{IgnoreHitTest, InteractionFeedback};
 
 use crate::audio;

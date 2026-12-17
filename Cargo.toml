@@ -41,9 +41,9 @@ no-default-features = true
 [dependencies]
 cpal = { version = "0.18", optional = true }
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
-mirui = { version = "0.61.1", features = ["std", "persistence", "audio"] }
-mirui-sprite-stack = "0.61.1"
-mirx = "0.61.1"
+mirui = { version = "0.62.0", features = ["std", "persistence", "audio"] }
+mirui-sprite-stack = "0.62.0"
+mirx = "0.62.0"
 sdl2 = { version = "0.37", optional = true, default-features = false }
 winit = { version = "0.30", optional = true, default-features = false }
 
@@ -54,7 +54,7 @@ miniz_oxide = { version = "0.8", default-features = false, features = ["with-all
 winresource = "0.1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-mirui = { version = "0.61.1", features = ["web-canvas"] }
+mirui = { version = "0.62.0", features = ["web-canvas"] }
 wasm-bindgen = "0.2.122"
 web-sys = { version = "0.3.99", features = [
     "AudioBuffer",

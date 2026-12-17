@@ -59,7 +59,10 @@ pub fn start() {
         touch,
     };
     canvas.set_hidden(false);
-    let mut app = App::with_factory(surface, GameRenderer(WebCanvasRendererFactory::new()));
+    let mut app = App::builder(surface)
+        .with_factory(GameRenderer(WebCanvasRendererFactory::new()))
+        .with_config(crate::view::arena::resolution::app_config())
+        .build();
     crate::view::arena::resolution::enable(&mut app);
     let game = crate::install_with_storage(&mut app, crate::save::open_storage());
     game.enter_splash();

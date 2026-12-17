@@ -8,7 +8,6 @@
 
 use mirui::core::i18n::Phrase;
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::data::{ItemId, Stat};

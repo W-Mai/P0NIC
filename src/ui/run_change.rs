@@ -1,7 +1,6 @@
 //! One live run can survive a restart. Replacing it always defaults to Cancel.
 use mirui::core::i18n::Phrase;
 use mirui::prelude::*;
-use mirui::ui::widgets::Text;
 use mirui::ui::{HitTarget, IgnoreHitTest, InteractionFeedback};
 
 use crate::i18n;
