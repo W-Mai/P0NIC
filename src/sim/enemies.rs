@@ -404,10 +404,11 @@ impl Sim {
             {
                 self.enemies[i].chill = self.enemies[i].chill.max(Fixed::HALF);
             }
-            // Alt+F4: execute weakened normal foes.
+            // Alt+F4: execute weakened normal foes (only while still alive with > 0 HP).
             if self.has_effect(crate::data::ItemEffect::AltF4)
                 && !def.boss
                 && !self.enemies[i].elite
+                && self.enemies[i].hp > Fixed::ZERO
                 && self.enemies[i].hp < self.enemies[i].max_hp * Fixed::from_ratio(15, 100)
             {
                 self.enemies[i].hp = Fixed::ZERO;
@@ -587,6 +588,7 @@ impl Sim {
                             let uid = self.enemies[i].uid;
                             for j in 0..self.enemies.len() {
                                 if self.enemies[j].alive
+                                    && self.enemies[j].hp > Fixed::ZERO
                                     && !self.enemies[j].merge_frozen()
                                     && self.enemies[j].uid != uid
                                     && dist(ex, ey, self.enemies[j].x, self.enemies[j].y)
@@ -775,13 +777,15 @@ impl Sim {
                         }
                     }
                     EnemyBehavior::Zen => {
-                        // Unshakeable: walks in and slowly recovers.
+                        // Unshakeable: walks in and slowly recovers (never self-revives at <= 0 HP).
                         contact = true;
                         self.enemies[i].state = AiState::Chase;
                         vx = dirx * speed;
                         vy = diry * speed;
-                        let m = self.enemies[i].max_hp;
-                        self.enemies[i].hp = (self.enemies[i].hp + dt).min(m);
+                        if self.enemies[i].hp > Fixed::ZERO {
+                            let m = self.enemies[i].max_hp;
+                            self.enemies[i].hp = (self.enemies[i].hp + dt).min(m);
+                        }
                     }
                     EnemyBehavior::Drifter => {
                         // Weaves in from the side and flops down with a slam.
