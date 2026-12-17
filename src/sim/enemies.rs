@@ -898,6 +898,9 @@ impl Sim {
                                 sky: Some(SkyKind::Calendar),
                                 palm: false,
                             });
+                            self.emit(SimEvent::BossAccent {
+                                kind: EnemyId::TheDeadline,
+                            });
                             if phase >= 1 {
                                 let aim = Fixed::atan2(py - ey, px - ex);
                                 for k in -1..=1i32 {
@@ -1396,6 +1399,9 @@ impl Sim {
                                             ProjStyle::Laser,
                                         );
                                     }
+                                    self.emit(SimEvent::BossAccent {
+                                        kind: EnemyId::ProdOutage,
+                                    });
                                     self.enemies[i].attack_cd = Fixed::from_ratio(17, 10);
                                 } else if d >= Fixed::from_int(130)
                                     && self.rng.chance(Fixed::from_ratio(13, 20))
@@ -1591,6 +1597,9 @@ impl Sim {
                                             1,
                                         );
                                     }
+                                    self.emit(SimEvent::BossAccent {
+                                        kind: EnemyId::KunIdol,
+                                    });
                                     self.enemies[i].attack_cd = Fixed::from_ratio(19, 10);
                                 }
                             }
@@ -1656,6 +1665,9 @@ impl Sim {
                                             kind: HazardKind::Laugh,
                                             sky: None,
                                             palm: false,
+                                        });
+                                        self.emit(SimEvent::BossAccent {
+                                            kind: EnemyId::MilkFrogKing,
                                         });
                                         let aim = Fixed::atan2(py - ey, px - ex);
                                         for k in -2..=2i32 {
@@ -1752,6 +1764,9 @@ impl Sim {
                                     kind: HazardKind::BossRing,
                                     sky: Some(SkyKind::PieSlice),
                                     palm: false,
+                                });
+                                self.emit(SimEvent::BossAccent {
+                                    kind: EnemyId::PieChartOverlord,
                                 });
                                 self.enemies[i].attack_cd = (Fixed::from_ratio(23, 10)
                                     - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(2, 10))
@@ -1937,6 +1952,9 @@ impl Sim {
                             ProjStyle::Star,
                         );
                     }
+                    self.emit(SimEvent::BossAccent {
+                        kind: EnemyId::Golem,
+                    });
                     self.enemies[i].attack_cd = Fixed::from_ratio(23, 10);
                 }
                 (vx, vy)

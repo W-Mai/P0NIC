@@ -81,6 +81,13 @@ pub const SHOP_BASS: CueId = CueId::new(50);
 pub const SHOP_ARP: CueId = CueId::new(51);
 pub const SHOP_LEAD: CueId = CueId::new(52);
 pub const SHOP_DRUMS: CueId = CueId::new(53);
+/// Signature Boss rhythmic SFX accents (`54..=59`).
+pub const BOSS_TICK: CueId = CueId::new(54);
+pub const BOSS_ALARM: CueId = CueId::new(55);
+pub const BOSS_BASKET: CueId = CueId::new(56);
+pub const BOSS_BOING: CueId = CueId::new(57);
+pub const BOSS_LASER_CLICK: CueId = CueId::new(58);
+pub const BOSS_MONOLITH_HUM: CueId = CueId::new(59);
 pub const RESULTS_WIN: CueId = CueId::new(60);
 pub const RESULTS_LOSE: CueId = CueId::new(61);
 /// The achievement phrase. Its score loops so the mixer protects its voice.
@@ -352,6 +359,7 @@ fn cue_at(event: &SimEvent, now_ms: u64) -> Option<CueId> {
         SimEvent::BossStaggered { .. } => STAGGER,
         SimEvent::BossCharge { .. } => STAMP,
         SimEvent::BossBlink { .. } => ABILITY,
+        SimEvent::BossAccent { kind } => return boss_accent_cue(*kind, now_ms),
         SimEvent::FieldWarning => GRAZE_D,
         SimEvent::FieldStrike(_) => STAMP,
         SimEvent::FieldDischarged { .. } => GRAZE_B,
@@ -407,7 +415,7 @@ fn sfx_step() -> u16 {
 /// so every effect carries a quieter copy of itself per step in the bank and
 /// the level picks the copy. Cues that are not effects pass through.
 pub(super) fn scaled(cue: CueId) -> CueId {
-    if !matches!(cue.get(), 1..=17 | 19 | 34..=49 | 60..=99 | 244..=255) {
+    if !matches!(cue.get(), 1..=17 | 19 | 34..=49 | 54..=99 | 244..=255) {
         return cue;
     }
     match sfx_step() {
@@ -442,6 +450,23 @@ const ACHIEVEMENT_STOP_MS: u64 = ACHIEVEMENT_MS - 30;
 thread_local! {
     static ACHIEVEMENT_STOP_AT: Cell<u64> = const { Cell::new(0) };
     static ACHIEVEMENT_ACTIVE_CUE: Cell<u16> = const { Cell::new(0) };
+    static LAST_BOSS_ACCENT_MS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn boss_accent_cue(kind: crate::data::EnemyId, now_ms: u64) -> Option<CueId> {
+    let last = LAST_BOSS_ACCENT_MS.get();
+    if last != 0 && now_ms.saturating_sub(last) < 260 {
+        return None;
+    }
+    LAST_BOSS_ACCENT_MS.set(now_ms);
+    Some(match kind {
+        crate::data::EnemyId::TheDeadline => BOSS_TICK,
+        crate::data::EnemyId::ProdOutage => BOSS_ALARM,
+        crate::data::EnemyId::KunIdol => BOSS_BASKET,
+        crate::data::EnemyId::MilkFrogKing => BOSS_BOING,
+        crate::data::EnemyId::PieChartOverlord => BOSS_LASER_CLICK,
+        _ => BOSS_MONOLITH_HUM,
+    })
 }
 
 /// True if `cue` is `ACHIEVEMENT` or any of its volume-scaled variants.

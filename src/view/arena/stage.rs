@@ -642,7 +642,22 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     }
     let elite = e.elite && !e.kind.def().boss && role == crate::sim::BossRole::Standard;
     let is_boss = e.kind.def().boss || role != crate::sim::BossRole::Standard;
-    let mut scale = models::enemy_scale(e) * sy;
+    let phase_scale = if is_boss {
+        Fixed::ONE + Fixed::from_ratio(i32::from(e.phase) * 3, 100)
+    } else {
+        Fixed::ONE
+    };
+    let mut scale = models::enemy_scale(e) * sy * phase_scale;
+    let mut stagger_dx = Fixed::ZERO;
+    if is_boss && e.stagger_timer > Fixed::ZERO {
+        // BSOD Stagger electric micro-tremor jitter!
+        let jit = if ((game.clock_ms / 45) & 1) == 0 {
+            2
+        } else {
+            -2
+        };
+        stagger_dx = Fixed::from_int(jit);
+    }
     if is_boss && e.state == crate::sim::AiState::Windup {
         // Coil crouch before bull-rush charge.
         bob -= Fixed::from_int(2);
@@ -656,7 +671,8 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     // The 404 morph has no hit event. Keep its own short flash.
     let telegraph_flash = is_boss
         && ((e.state == crate::sim::AiState::Windup && ((game.clock_ms / 85) & 1) == 0)
-            || (e.state == crate::sim::AiState::Blink && ((game.clock_ms / 55) & 1) == 0));
+            || (e.state == crate::sim::AiState::Blink && ((game.clock_ms / 55) & 1) == 0)
+            || (e.stagger_timer > Fixed::ZERO && ((game.clock_ms / 95) & 3) == 0));
     let flashing = pulse.is_some_and(|p| p.bright())
         || telegraph_flash
         || (role == crate::sim::BossRole::Undefined404 && e.hit_flash > Fixed::from_ratio(21, 100));
@@ -695,7 +711,7 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     let mut actor = Actor::new(
         stack,
         Pose {
-            position: [e.x + dx, bob, e.y + dy],
+            position: [e.x + dx + stagger_dx, bob, e.y + dy],
             yaw,
             pitch: Fixed::ZERO,
             roll,

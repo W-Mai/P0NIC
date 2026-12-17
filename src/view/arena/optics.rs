@@ -846,6 +846,96 @@ impl OpticsField {
                     }
                     _ => {}
                 }
+                // Bespoke Boss floor atmosphere lighting & heat shimmer!
+                if e.stagger_timer > Fixed::ZERO {
+                    if let Some((cx, cy, rx, ry)) = to_buf(
+                        fixed(e.x),
+                        Fixed::ZERO,
+                        fixed(e.y),
+                        fixed(e.radius) * Fixed::from_ratio(26, 10),
+                    ) {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r: 36,
+                            g: 112,
+                            b: 186,
+                            intensity: 205,
+                        });
+                    }
+                } else {
+                    let boss_light: Option<([i16; 3], i16, bool)> = match (e.boss_role, e.kind) {
+                        (crate::sim::BossRole::NasdaqBehemoth, _) => {
+                            if sim.boss_arena.nasdaq_bull {
+                                Some(([34, 146, 82], 185, false))
+                            } else {
+                                Some(([162, 36, 44], 195, false))
+                            }
+                        }
+                        (crate::sim::BossRole::LegacyMonolith, _) => {
+                            Some(([22, 134, 84], 188, false))
+                        }
+                        (crate::sim::BossRole::Standard, crate::data::EnemyId::TheBurnout) => {
+                            let hot = sim.boss_arena.heat_pct >= Fixed::from_int(65);
+                            Some((
+                                if hot { [176, 62, 18] } else { [138, 66, 20] },
+                                if hot { 215 } else { 155 },
+                                hot,
+                            ))
+                        }
+                        (crate::sim::BossRole::Standard, crate::data::EnemyId::KunIdol) => {
+                            let alt = ((clock / 420) & 1) == 0;
+                            Some((
+                                if alt { [152, 114, 28] } else { [36, 128, 158] },
+                                186,
+                                false,
+                            ))
+                        }
+                        (crate::sim::BossRole::Standard, crate::data::EnemyId::MilkFrogKing) => {
+                            let laughing = e.state == AiState::Laugh;
+                            Some(([162, 136, 26], if laughing { 220 } else { 172 }, false))
+                        }
+                        (
+                            crate::sim::BossRole::Standard,
+                            crate::data::EnemyId::PieChartOverlord,
+                        ) => {
+                            let alt = ((clock / 360) & 1) == 0;
+                            Some((if alt { [36, 136, 162] } else { [152, 38, 98] }, 186, false))
+                        }
+                        _ => None,
+                    };
+                    if let Some(([r, g, b], intensity, heat)) = boss_light
+                        && let Some((cx, cy, rx, ry)) = to_buf(
+                            fixed(e.x),
+                            Fixed::ZERO,
+                            fixed(e.y),
+                            fixed(e.radius) * Fixed::from_ratio(28, 10),
+                        )
+                    {
+                        out.push_light(PointLight {
+                            cx,
+                            cy,
+                            rx,
+                            ry,
+                            r,
+                            g,
+                            b,
+                            intensity,
+                        });
+                        if heat {
+                            out.push_heat(HeatZone {
+                                cx,
+                                cy: cy - ry / 3,
+                                rx: (rx * 70 / 100).max(16),
+                                ry: (ry * 75 / 100).max(16),
+                                amp: ((2 * warp_scale) / 100).max(1) as i16,
+                                phase: ((clock / 13) as i32) + cx * 3,
+                            });
+                        }
+                    }
+                }
             }
         }
 

@@ -10,17 +10,18 @@ use mirui::audio::{AudioCue, CueId, NoteEvent, Score, Waveform};
 
 use super::score::{MS, note};
 use super::{
-    ABILITY, ACHIEVEMENT, BEAM, BIG_BLAST, BLAST, BOSS_DEATH, BOSS_DEATH_CINE,
-    BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD, BOSS_PHASE, BOSS_SPAWN, BOSS_WARN, BOW,
-    CLEAR, CONTACT_CRYSTAL, CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, ENEMY_DEATH, FLAME,
-    FROST, GRAZE_A, GRAZE_B, GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT, HURT_ALLROUNDER,
-    HURT_ASSASSIN, HURT_BURNOUT, HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER,
-    HURT_HUNTER, HURT_INTERN, HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK,
-    HURT_RANGER, HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP,
-    LEVEL_UP, LOW_HP, MEDAL, MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP,
-    PLAYER_DEATH, PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK,
-    SHIELD_HIT, SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING,
-    UI_CONFIRM, UI_MOVE, VAULT_ENTER, VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
+    ABILITY, ACHIEVEMENT, BEAM, BIG_BLAST, BLAST, BOSS_ALARM, BOSS_BASKET, BOSS_BOING, BOSS_DEATH,
+    BOSS_DEATH_CINE, BOSS_DEATH_CINE_LOUD, BOSS_INTRO, BOSS_INTRO_LOUD, BOSS_LASER_CLICK,
+    BOSS_MONOLITH_HUM, BOSS_PHASE, BOSS_SPAWN, BOSS_TICK, BOSS_WARN, BOW, CLEAR, CONTACT_CRYSTAL,
+    CONTACT_METAL, CONTACT_SOFT, CRATE, CRIT, DASH, ENEMY_DEATH, FLAME, FROST, GRAZE_A, GRAZE_B,
+    GRAZE_D, GRAZE_E, GRAZE_G, HEAL, HEAVY_HIT, HURT_ALLROUNDER, HURT_ASSASSIN, HURT_BURNOUT,
+    HURT_ENGINEER, HURT_GARBAGE_COLLECTOR, HURT_GUARDIAN, HURT_HEALER, HURT_HUNTER, HURT_INTERN,
+    HURT_MAGE, HURT_NIGHT_OWL, HURT_NULL_POINTER, HURT_OVERTIME_MONK, HURT_RANGER,
+    HURT_RUBBER_DUCK, HURT_STACK_FRAME, HURT_TANK, HURT_WARRIOR, JUST_DODGE, KEYCAP, LEVEL_UP,
+    LOW_HP, MEDAL, MELEE_HIT, ORB, PAUSE, PHASE_BEAT_2, PHASE_BEAT_3, PICKUP, PLAYER_DEATH,
+    PLAYER_HURT, RANGED_SHOT, RESULTS_LOSE, RESULTS_WIN, RESUME, SHIELD_BREAK, SHIELD_HIT,
+    SHOP_BUY, SHOP_ENTER, SHOP_REROLL, SHOP_SELL, SLASH, SPARK, STAGGER, STAMP, SWING, UI_CONFIRM,
+    UI_MOVE, VAULT_ENTER, VICTORY, VOLLEY, WAVE_START, WEAKPOINT,
 };
 
 /// Menu cursor: a click of noise under a short high tick.
@@ -638,6 +639,56 @@ static SHIELD_BREAK_NOTES: [NoteEvent; 6] = [
     note(214, 76, 45, 72, Waveform::Sine),
 ];
 
+/// TheDeadline mechanical clockwork escapement click-tock.
+static BOSS_TICK_NOTES: [NoteEvent; 4] = [
+    note(0, 12, 92, 54, Waveform::Noise),
+    note(12, 24, 86, 52, Waveform::Square),
+    note(68, 12, 82, 46, Waveform::Noise),
+    note(80, 28, 74, 48, Waveform::Triangle),
+];
+
+/// ProdOutage urgent twin data-center alert siren chirps.
+static BOSS_ALARM_NOTES: [NoteEvent; 4] = [
+    note(0, 52, 88, 56, Waveform::Square),
+    note(52, 42, 79, 44, Waveform::Square),
+    note(110, 52, 88, 58, Waveform::Square),
+    note(162, 46, 79, 36, Waveform::Triangle),
+];
+
+/// KunIdol bouncy hardwood basketball dribble thump.
+static BOSS_BASKET_NOTES: [NoteEvent; 4] = [
+    note(0, 16, 70, 66, Waveform::Noise),
+    note(16, 36, 62, 70, Waveform::Square),
+    note(52, 46, 69, 64, Waveform::Triangle),
+    note(98, 44, 60, 44, Waveform::Triangle),
+];
+
+/// MilkFrogKing springy comic frog ribbit-boing.
+static BOSS_BOING_NOTES: [NoteEvent; 5] = [
+    note(0, 28, 55, 58, Waveform::Triangle),
+    note(28, 30, 62, 62, Waveform::Triangle),
+    note(58, 34, 69, 64, Waveform::Triangle),
+    note(92, 42, 74, 54, Waveform::Sine),
+    note(134, 48, 67, 34, Waveform::Sine),
+];
+
+/// PieChartOverlord executive slide-clicker + crisp laser pointer ping.
+static BOSS_LASER_CLICK_NOTES: [NoteEvent; 4] = [
+    note(0, 10, 96, 48, Waveform::Noise),
+    note(10, 24, 94, 52, Waveform::Square),
+    note(38, 48, 99, 54, Waveform::Sine),
+    note(86, 54, 87, 28, Waveform::Sine),
+];
+
+/// LegacyMonolith / NasdaqBehemoth resonant mainframe hum pulse (mid-harmonic
+/// square bite over sub-bass drop so it reads cleanly on laptop/phone speakers).
+static BOSS_MONOLITH_HUM_NOTES: [NoteEvent; 4] = [
+    note(0, 48, 57, 68, Waveform::Square),
+    note(48, 60, 64, 66, Waveform::Square),
+    note(108, 72, 52, 62, Waveform::Triangle),
+    note(180, 66, 45, 48, Waveform::Triangle),
+];
+
 // Monophonic scores for hosts which consume the public AudioBank directly.
 static BOW_NOTES: [NoteEvent; 3] = [
     note(0, 14, 66, 48, Waveform::Noise),
@@ -890,6 +941,18 @@ pub(super) const SFX_CUES: &[AudioCue] = &[
         SHIELD_BREAK,
         Score::new(MS, 290, false, &SHIELD_BREAK_NOTES),
     ),
+    AudioCue::new(BOSS_TICK, Score::new(MS, 120, false, &BOSS_TICK_NOTES)),
+    AudioCue::new(BOSS_ALARM, Score::new(MS, 220, false, &BOSS_ALARM_NOTES)),
+    AudioCue::new(BOSS_BASKET, Score::new(MS, 150, false, &BOSS_BASKET_NOTES)),
+    AudioCue::new(BOSS_BOING, Score::new(MS, 195, false, &BOSS_BOING_NOTES)),
+    AudioCue::new(
+        BOSS_LASER_CLICK,
+        Score::new(MS, 155, false, &BOSS_LASER_CLICK_NOTES),
+    ),
+    AudioCue::new(
+        BOSS_MONOLITH_HUM,
+        Score::new(MS, 260, false, &BOSS_MONOLITH_HUM_NOTES),
+    ),
 ];
 /// The effect volume is cut into this many steps below full.
 pub(super) const VOLUME_STEPS: u16 = 20;
@@ -1092,4 +1155,10 @@ variant_bank! {
     hurt_garbage_collector: HURT_GARBAGE_COLLECTOR, HURT_GARBAGE_COLLECTOR_NOTES;
     shield_hit: SHIELD_HIT, SHIELD_HIT_NOTES;
     shield_break: SHIELD_BREAK, SHIELD_BREAK_NOTES;
+    boss_tick: BOSS_TICK, BOSS_TICK_NOTES;
+    boss_alarm: BOSS_ALARM, BOSS_ALARM_NOTES;
+    boss_basket: BOSS_BASKET, BOSS_BASKET_NOTES;
+    boss_boing: BOSS_BOING, BOSS_BOING_NOTES;
+    boss_laser_click: BOSS_LASER_CLICK, BOSS_LASER_CLICK_NOTES;
+    boss_monolith_hum: BOSS_MONOLITH_HUM, BOSS_MONOLITH_HUM_NOTES;
 }

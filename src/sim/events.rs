@@ -179,6 +179,10 @@ pub enum SimEvent {
         x1: Fixed,
         y1: Fixed,
     },
+    /// Signature rhythmic audio accent fired by a boss's defining ability.
+    BossAccent {
+        kind: EnemyId,
+    },
     ShopBought {
         offer: usize,
     },

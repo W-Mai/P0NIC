@@ -365,9 +365,10 @@ pub(super) fn paint_boss_role_sigils(
         dark: [u8; 3],
         style: u8,
     }
+    let phase_boost = 1.0 + f64::from(e.phase) * 0.08;
     let role_mode = match e.boss_role {
         BossRole::DebtCollector => Some(RoleSigil {
-            mult: 1.38,
+            mult: 1.38 * phase_boost,
             rim: [255, 86, 98],
             accent: [214, 34, 56],
             dark: [28, 8, 18],
@@ -380,15 +381,25 @@ pub(super) fn paint_boss_role_sigils(
             dark: [12, 22, 42],
             style: 2,
         }),
-        BossRole::NasdaqBehemoth => Some(RoleSigil {
-            mult: 1.48,
-            rim: [255, 214, 72],
-            accent: [238, 72, 68],
-            dark: [32, 16, 12],
-            style: 3,
+        BossRole::NasdaqBehemoth => Some(if sim.boss_arena.nasdaq_bull {
+            RoleSigil {
+                mult: 1.48 * phase_boost,
+                rim: [86, 248, 152],
+                accent: [255, 214, 72],
+                dark: [12, 32, 20],
+                style: 3,
+            }
+        } else {
+            RoleSigil {
+                mult: 1.48 * phase_boost,
+                rim: [255, 78, 84],
+                accent: [255, 198, 66],
+                dark: [36, 10, 14],
+                style: 3,
+            }
         }),
         BossRole::Undefined404 => Some(RoleSigil {
-            mult: 1.42,
+            mult: 1.42 * phase_boost,
             rim: [72, 246, 255],
             accent: [244, 68, 198],
             dark: [22, 8, 36],
@@ -402,7 +413,7 @@ pub(super) fn paint_boss_role_sigils(
             style: 5,
         }),
         BossRole::LegacyMonolith => Some(RoleSigil {
-            mult: 1.48,
+            mult: 1.54 * phase_boost,
             rim: [54, 246, 158],
             accent: [198, 138, 62],
             dark: [10, 26, 18],
@@ -415,8 +426,89 @@ pub(super) fn paint_boss_role_sigils(
             dark: [30, 10, 18],
             style: 2,
         }),
-        BossRole::Standard => None,
+        BossRole::Standard => match e.kind {
+            crate::data::EnemyId::TheDeadline => Some(RoleSigil {
+                mult: 1.58 * phase_boost,
+                rim: [255, 198, 76],
+                accent: [226, 56, 66],
+                dark: [32, 10, 18],
+                style: 7, // Clock dial with 12 hour ticks & ticking second hand!
+            }),
+            crate::data::EnemyId::TheBurnout => {
+                let hot = sim.boss_arena.heat_pct >= Fixed::from_int(65);
+                Some(RoleSigil {
+                    mult: (if hot { 1.54 } else { 1.36 }) * phase_boost,
+                    rim: if hot { [255, 224, 96] } else { [255, 148, 58] },
+                    accent: if hot { [255, 62, 34] } else { [214, 86, 36] },
+                    dark: [36, 12, 10],
+                    style: 8, // Thermodynamic heat shimmer furnace ring!
+                })
+            }
+            crate::data::EnemyId::ProdOutage => Some(RoleSigil {
+                mult: 1.46 * phase_boost,
+                rim: [255, 66, 74],
+                accent: [255, 168, 64],
+                dark: [32, 8, 14],
+                style: 9, // Emergency crimson blackout strobe perimeter!
+            }),
+            crate::data::EnemyId::KunIdol => Some(RoleSigil {
+                mult: 1.58 * phase_boost,
+                rim: [255, 182, 58],
+                accent: [82, 234, 255],
+                dark: [26, 18, 22],
+                style: 10, // Golden-cyan concert stage spotlight + basketball court arc!
+            }),
+            crate::data::EnemyId::MilkFrogKing => Some(RoleSigil {
+                mult: 1.56 * phase_boost,
+                rim: [255, 228, 78],
+                accent: [122, 226, 114],
+                dark: [34, 24, 12],
+                style: 11, // Butter-gold comedy spotlight + expanding concentric laugh ripples!
+            }),
+            crate::data::EnemyId::PieChartOverlord => Some(RoleSigil {
+                mult: 1.62 * phase_boost,
+                rim: [86, 238, 255],
+                accent: [242, 82, 146],
+                dark: [20, 14, 38],
+                style: 12, // Rotating 3-color holographic Pie-Chart sectors synced to pie_angle!
+            }),
+            crate::data::EnemyId::Butcher => Some(RoleSigil {
+                mult: 1.28 * phase_boost,
+                rim: [255, 112, 86],
+                accent: [212, 48, 54],
+                dark: [30, 10, 16],
+                style: 13,
+            }),
+            crate::data::EnemyId::Brood | crate::data::EnemyId::ScopeCreep => Some(RoleSigil {
+                mult: 1.28 * phase_boost,
+                rim: [176, 244, 102],
+                accent: [152, 86, 242],
+                dark: [18, 24, 18],
+                style: 13,
+            }),
+            crate::data::EnemyId::Golem => Some(RoleSigil {
+                mult: 1.32 * phase_boost,
+                rim: [255, 178, 72],
+                accent: [148, 158, 184],
+                dark: [24, 18, 26],
+                style: 13,
+            }),
+            crate::data::EnemyId::Tyrant => Some(RoleSigil {
+                mult: 1.42 * phase_boost,
+                rim: [255, 214, 76],
+                accent: [232, 62, 92],
+                dark: [28, 12, 26],
+                style: 13,
+            }),
+            _ => None,
+        },
     };
+
+    let pie_rot = f64::from(sim.boss_arena.pie_angle.to_f32());
+    let hot_burnout = sim.boss_arena.heat_pct >= Fixed::from_int(65);
+    let boss_phase = e.phase;
+    let clock_step = ((clock_ms / 770) as f64) * (core::f64::consts::TAU / 12.0);
+    let strobe_on = ((clock_ms / 180) & 1) == 0;
 
     if let Some(RoleSigil {
         mult,
@@ -468,6 +560,141 @@ pub(super) fn paint_boss_role_sigils(
                 };
             }
 
+            // Style 7: TheDeadline giant pixel-art Clock Dial (12 hour ticks + ticking red hand!).
+            if style == 7 {
+                if rn > 0.87 {
+                    if rn > 0.96 || rn < 0.90 {
+                        return [dark[0], dark[1], dark[2], 240];
+                    }
+                    let hr_notch = ((ang * 6.0 / core::f64::consts::PI).rem_euclid(1.0)) < 0.18;
+                    return if hr_notch {
+                        [255, 242, 186, 248]
+                    } else {
+                        [rim[0], rim[1], rim[2], 228]
+                    };
+                }
+                if (0.74..=0.86).contains(&rn) {
+                    let tick_a = ((ang + core::f64::consts::FRAC_PI_2)
+                        .rem_euclid(core::f64::consts::TAU / 12.0)
+                        - core::f64::consts::TAU / 24.0)
+                        .abs();
+                    if tick_a * dist < 1.8 {
+                        return [255, 232, 148, 238];
+                    }
+                }
+                // Ticking crimson second hand snapping every 0.77s + slow brass minute hand!
+                let sec_diff = ((ang - clock_step + core::f64::consts::PI)
+                    .rem_euclid(core::f64::consts::TAU)
+                    - core::f64::consts::PI)
+                    .abs();
+                if rn > 0.14 && rn < 0.84 && sec_diff * dist < 2.0 {
+                    return [255, 76, 86, 244];
+                }
+                let min_diff = ((ang - spin * 0.25 + core::f64::consts::PI)
+                    .rem_euclid(core::f64::consts::TAU)
+                    - core::f64::consts::PI)
+                    .abs();
+                if rn > 0.14 && rn < 0.62 && min_diff * dist < 2.2 {
+                    return [255, 212, 92, 230];
+                }
+                let cut = (2.5 + rn * 3.5) as i32;
+                return if cut > bayer {
+                    [accent[0], accent[1], accent[2], 62]
+                } else {
+                    [0, 0, 0, 0]
+                };
+            }
+
+            // Style 10: KunIdol golden-cyan concert spotlight & basketball court free-throw arc!
+            if style == 10 {
+                if rn > 0.88 {
+                    if rn > 0.96 || rn < 0.90 {
+                        return [dark[0], dark[1], dark[2], 238];
+                    }
+                    let beam = ((ang * 4.0 + spin * 1.4).sin()) >= 0.0;
+                    return if beam {
+                        [rim[0], rim[1], rim[2], 244]
+                    } else {
+                        [accent[0], accent[1], accent[2], 242]
+                    };
+                }
+                // Crisp white-gold court half-line & inner key circle!
+                if (rn - 0.56).abs() < 0.045 || (sz.abs() < 1.6 && rn < 0.88) {
+                    return [255, 242, 194, 218];
+                }
+                // Sweeping dual stage spotlight cones rotating across the floor.
+                let spot = ((ang - spin * 0.9) * 2.0).cos();
+                if spot > 0.68 && bayer < 10 {
+                    return [accent[0], accent[1], accent[2], 92];
+                }
+                let cut = (3.0 + (1.0 - rn) * 3.5) as i32;
+                return if cut > bayer {
+                    [rim[0], rim[1], rim[2], 66]
+                } else {
+                    [0, 0, 0, 0]
+                };
+            }
+
+            // Style 11: MilkFrogKing butter-gold comedy spotlight & expanding golden laugh ripples!
+            if style == 11 {
+                if rn > 0.88 {
+                    if rn > 0.96 || rn < 0.90 {
+                        return [dark[0], dark[1], dark[2], 238];
+                    }
+                    return [rim[0], rim[1], rim[2], 242];
+                }
+                let ripple = ((rn * 3.2 - (clock_ms as f64) * 0.0032).rem_euclid(1.0) - 0.5).abs();
+                if ripple < 0.095 {
+                    return if ripple < 0.045 {
+                        [255, 250, 198, 224]
+                    } else {
+                        [rim[0], rim[1], rim[2], 178]
+                    };
+                }
+                if (rn - 0.64).abs() < 0.035 && bayer < 11 {
+                    return [accent[0], accent[1], accent[2], 192];
+                }
+                let cut = (4.0 + (1.0 - rn) * 4.5) as i32;
+                return if cut > bayer {
+                    [rim[0], rim[1], rim[2], 74]
+                } else {
+                    [0, 0, 0, 0]
+                };
+            }
+
+            // Style 12: PieChartOverlord rotating 3-color holographic Pie-Chart floor wedges!
+            if style == 12 {
+                let rel = (ang - pie_rot).rem_euclid(core::f64::consts::TAU);
+                let wedge = (rel / (core::f64::consts::TAU / 3.0)).floor() as i32;
+                let spoke_dist = (rel % (core::f64::consts::TAU / 3.0))
+                    .min((core::f64::consts::TAU / 3.0) - (rel % (core::f64::consts::TAU / 3.0)))
+                    * dist;
+                let wedge_col = match wedge {
+                    0 => [255, 210, 68], // Gold Q4 Promise slice
+                    1 => [72, 236, 252], // Cyan Synergy slice
+                    _ => [242, 82, 148], // Magenta Valuation slice
+                };
+                if rn > 0.88 {
+                    if rn > 0.96 || rn < 0.90 {
+                        return [dark[0], dark[1], dark[2], 242];
+                    }
+                    return [wedge_col[0], wedge_col[1], wedge_col[2], 246];
+                }
+                if spoke_dist < 2.2 {
+                    return if spoke_dist < 1.0 {
+                        [246, 252, 255, 245]
+                    } else {
+                        [dark[0], dark[1], dark[2], 235]
+                    };
+                }
+                let cut = (4.0 + rn * 5.0) as i32;
+                return if cut > bayer {
+                    [wedge_col[0], wedge_col[1], wedge_col[2], 96]
+                } else {
+                    [dark[0], dark[1], dark[2], 32]
+                };
+            }
+
             // Outer rim band with style-distinct pixel detailing.
             if rn > target_r - 0.14 {
                 if rn > target_r - 0.035 || rn < target_r - 0.115 {
@@ -482,6 +709,16 @@ pub(super) fn paint_boss_role_sigils(
                         [accent[0], accent[1], accent[2], 242]
                     };
                 }
+                if style == 9 {
+                    // ProdOutage flashing emergency red strobe beacons!
+                    let seg =
+                        (((ang + spin * 1.4) * 6.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.5;
+                    return if seg == strobe_on {
+                        [rim[0], rim[1], rim[2], 248]
+                    } else {
+                        [dark[0], dark[1], dark[2], 200]
+                    };
+                }
                 if style == 3 || style == 6 {
                     // Double-band ticker / copper bus accents.
                     let tick_on =
@@ -492,22 +729,42 @@ pub(super) fn paint_boss_role_sigils(
                         [accent[0], accent[1], accent[2], 232]
                     };
                 }
+                if style == 8 && hot_burnout && ((tx + tz + tick) & 3) == 0 {
+                    return [255, 248, 198, 248];
+                }
                 return [rim[0], rim[1], rim[2], 240];
             }
 
-            // Inner accent ring for DebtCollector / NasdaqBehemoth / LegacyMonolith.
-            if (style == 1 || style == 3 || style == 6) && (rn - 0.72).abs() < 0.055 {
-                let dash =
-                    (((ang + spin * 1.6) * 8.0 / core::f64::consts::TAU).rem_euclid(1.0)) < 0.68;
+            // LegacyMonolith emerald SQL matrix floor grid inside hexagon!
+            if style == 6 && ((tx & 7) == 0 || (tz & 7) == 0) && bayer < 10 {
+                return [rim[0], rim[1], rim[2], 122];
+            }
+
+            // Phase 2+ inner escalation ring for all bosses!
+            let inner_ring = style == 1
+                || style == 3
+                || style == 6
+                || (style == 8 && hot_burnout)
+                || boss_phase >= 1;
+            if inner_ring && (rn - 0.72).abs() < 0.055 {
+                let speed_mul = if boss_phase >= 2 { 2.4 } else { 1.6 };
+                let dash = (((ang + spin * speed_mul) * 8.0 / core::f64::consts::TAU)
+                    .rem_euclid(1.0))
+                    < if boss_phase >= 2 { 0.80 } else { 0.65 };
                 if dash {
-                    return [accent[0], accent[1], accent[2], 228];
+                    return if boss_phase >= 2 && ((tx + tz + tick) & 7) == 0 {
+                        [255, 250, 218, 244]
+                    } else {
+                        [accent[0], accent[1], accent[2], 228]
+                    };
                 }
             }
 
-            // Subtle Bayer-dithered underglow inside the boss's footprint.
-            let cut = (2.5 + (rn * 4.5)) as i32;
+            // Subtle Bayer-dithered underglow inside the boss's footprint (brighter in P2/P3!).
+            let phase_alpha = 68u8.saturating_add(boss_phase.saturating_mul(22));
+            let cut = (2.5 + (rn * 4.5) + f64::from(boss_phase) * 1.4) as i32;
             if cut > bayer {
-                [accent[0], accent[1], accent[2], 74]
+                [accent[0], accent[1], accent[2], phase_alpha]
             } else {
                 [0, 0, 0, 0]
             }

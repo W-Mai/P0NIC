@@ -2272,6 +2272,105 @@ fn boss_arena_airborne_fx(
         }
     }
 
+    // 4a. MergeHell live crackling Red-Cyan Git Conflict Laser Tether between HEAD & incoming!
+    {
+        let head = sim.enemies.iter().find(|e| {
+            e.alive
+                && e.hp > Fixed::ZERO
+                && e.boss_role == BossRole::Standard
+                && e.kind == crate::data::EnemyId::MergeHell
+                && !e.merge_frozen()
+                && e.stagger_timer <= Fixed::ZERO
+        });
+        let incoming = sim.enemies.iter().find(|e| {
+            e.alive
+                && e.hp > Fixed::ZERO
+                && e.boss_role == BossRole::MergeIncoming
+                && !e.merge_frozen()
+                && e.stagger_timer <= Fixed::ZERO
+        });
+        if let (Some(h), Some(inc)) = (head, incoming)
+            && sim.tower.live_at(h.x, h.y)
+            && sim.tower.live_at(inc.x, inc.y)
+            && let (Some(a), Some(b)) = (
+                project(cam, view, [fixed(h.x), fixed(22.0), fixed(h.y)]),
+                project(cam, view, [fixed(inc.x), fixed(22.0), fixed(inc.y)]),
+            )
+        {
+            // Dual opposing red (HEAD) + cyan (incoming) crackling conflict arcs!
+            energy_tether(
+                p,
+                a,
+                b,
+                Color::rgba(255, 64, 82, 195),
+                Color::rgba(255, 224, 210, 245),
+                clock_ms,
+                19,
+            );
+            energy_tether(
+                p,
+                Point::new(a.x, a.y + Fixed::from_int(2)),
+                Point::new(b.x, b.y - Fixed::from_int(2)),
+                Color::rgba(62, 218, 255, 195),
+                Color::rgba(224, 252, 255, 245),
+                clock_ms.wrapping_add(47),
+                43,
+            );
+            // Central crackling Git merge conflict spark flash!
+            let mx = ((a.x + b.x) / 2).to_int() & !1;
+            let my = ((a.y + b.y) / 2).to_int() & !1;
+            if ((clock_ms / 65) & 1) == 0 {
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int(mx - 4),
+                        Fixed::from_int(my - 4),
+                        Fixed::from_int(8),
+                        Fixed::from_int(8),
+                    ),
+                    Color::rgba(255, 252, 240, 240),
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+
+    // 4a-2. BSOD Stagger electric cobalt-cyan pixel glitch scanlines across staggered bosses!
+    for e in &sim.enemies {
+        if !e.alive
+            || e.stagger_timer <= Fixed::ZERO
+            || (!e.kind.def().boss && e.boss_role == BossRole::Standard)
+            || !sim.tower.live_at(e.x, e.y)
+        {
+            continue;
+        }
+        if let Some(bc) = project(cam, view, [fixed(e.x), fixed(24.0), fixed(e.y)])
+            && on_screen(view, bc)
+        {
+            let tick = (clock_ms / 55) as i32;
+            for k in 0..3i32 {
+                let h = (tick.wrapping_mul(17) + k.wrapping_mul(31)) & 15;
+                let ox = ((h - 8) * 2) & !1;
+                let oy = ((k - 1) * 10 + ((tick + k) & 3) * 2) & !1;
+                let w = (18 + (h & 7) * 2) & !1;
+                let col = if (k + tick) & 1 == 0 {
+                    Color::rgba(64, 184, 255, 215)
+                } else {
+                    Color::rgba(222, 248, 255, 235)
+                };
+                p.fill(
+                    Rect::new(
+                        Fixed::from_int((bc.x.to_int() & !1) + ox - w / 2),
+                        Fixed::from_int((bc.y.to_int() & !1) + oy),
+                        Fixed::from_int(w),
+                        Fixed::from_int(2),
+                    ),
+                    col,
+                    Fixed::ZERO,
+                );
+            }
+        }
+    }
+
     // 4b. Airborne Boss Charge embers / sonic plow & Blink glitch dissolve / vertical tear.
     mobility::paint_airborne(p, cam, view, sim, clock_ms);
 

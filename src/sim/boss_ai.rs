@@ -2945,6 +2945,9 @@ impl Sim {
             if self.boss_arena.step_tick_cd >= Fixed::from_int(6) {
                 self.boss_arena.step_tick_cd = Fixed::ZERO;
                 self.boss_arena.nasdaq_bull = !self.boss_arena.nasdaq_bull;
+                self.emit(SimEvent::BossAccent {
+                    kind: EnemyId::Golem,
+                });
             }
             // Bull Market FOMO Pull: gentle inward attraction (respects dash & walls).
             if self.boss_arena.nasdaq_bull && self.dash.timer <= Fixed::ZERO {
