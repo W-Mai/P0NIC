@@ -105,6 +105,86 @@ impl Plan {
     }
 }
 
+/// 4-Act full-floor office zone inlays for Classic 20-Wave (`1600×1000`, `20×12` tiles):
+/// cubicle carpets, boardroom diagram rugs, pantry mosaics, datacenter cable trays,
+/// and executive crimson-gold carpets underneath the 3D furniture pods.
+pub(super) fn classic_stamp(wave: u32, ix: i32, iz: i32, aw_tiles: i32, ah_tiles: i32) -> u8 {
+    use Print::*;
+    let mark = |p: Print, turn: u8| 1 + (p as u8) * 4 + turn;
+    let act = ((wave.saturating_sub(1)) / 5).min(3) as u8;
+    let cx = aw_tiles / 2;
+    let cz = ah_tiles / 2;
+    let dx = (ix - cx).min(ix - (cx - 1)).abs();
+    let dz = (iz - cz).min(iz - (cz - 1)).abs();
+    let border = ix == 0 || iz == 0 || ix >= aw_tiles - 1 || iz >= ah_tiles - 1;
+    match act {
+        // Act I (W1–5): Open office carpets + center lobby runner + NE pantry mosaic
+        0 => {
+            if dx == 0 && !border {
+                mark(Runner, 0)
+            } else if ix >= cx + 2 && iz <= cz - 2 && !border {
+                if ix == cx + 4 && iz == cz - 3 {
+                    mark(Coffee, 0)
+                } else {
+                    mark(Mosaic, 0)
+                }
+            } else if !border && dx >= 2 && dz >= 2 {
+                mark(Mat, 1)
+            } else {
+                0
+            }
+        }
+        // Act II (W6–10): Boardroom rugs + panoramic cafe mosaic + weave lounge
+        1 => {
+            if dz == 0 && !border {
+                mark(Runner, 1)
+            } else if ix >= cx + 2 && iz <= cz - 2 && !border {
+                if (ix + iz) % 5 == 0 {
+                    mark(Coffee, (ix & 3) as u8)
+                } else {
+                    mark(Mosaic, 0)
+                }
+            } else if ix <= cx - 3 && iz >= cz + 2 && !border {
+                mark(Weave, 0)
+            } else if !border && dx >= 2 && dz >= 2 {
+                if dx == 4 && dz == 3 {
+                    mark(Diagram, 0)
+                } else {
+                    mark(Mat, 1)
+                }
+            } else {
+                0
+            }
+        }
+        // Act III (W11–15): Datacenter hot/cold cable trays & central cyan circuit spine
+        2 => {
+            if dx == 0 && !border {
+                mark(Circuit, 0)
+            } else if !border && dz >= 2 && (ix == 3 || ix == 6 || ix == 13 || ix == 16) {
+                mark(Cable, 0)
+            } else if !border && dz == 0 && dx >= 2 {
+                mark(Circuit, 1)
+            } else {
+                0
+            }
+        }
+        // Act IV (W16–20): Executive velvet aisle, central crest & war-room border
+        _ => {
+            if dx == 0 && dz == 0 {
+                mark(Crest, 0)
+            } else if (dx == 0 || dz == 0) && !border {
+                mark(Velvet, u8::from(dz == 0))
+            } else if border {
+                mark(Arena, u8::from(iz == 0 || iz >= ah_tiles - 1))
+            } else if dx >= 3 && dz >= 2 {
+                mark(Mat, 1)
+            } else {
+                0
+            }
+        }
+    }
+}
+
 type Rgb = [u8; 3];
 const CLEAR: [u8; 4] = [0; 4];
 fn ink(c: Rgb, a: u8) -> [u8; 4] {

@@ -4041,6 +4041,7 @@ fn blueprint_recycling_quotes_do_not_depend_on_the_remaining_fragments() {
 fn held_aim_prefers_a_clear_sector_then_resumes_normal_priority() {
     let f = Fixed::from_int;
     let mut s = Sim::new(cfg(WeaponId::Missile));
+    s.world_props.clear();
     s.player.x = f(120);
     s.player.y = f(120);
     let east = AimInput::Direction(MoveInput {
@@ -4421,4 +4422,49 @@ fn directional_auto_aim_targets_furnishings_and_water_dispenser_chills() {
     );
     assert_eq!(loaded.world_props.props[139].facing, 4);
     assert!(loaded.world_props.props[139].active);
+}
+
+#[test]
+fn classic_20_wave_office_campus_is_dense_non_overlapping_and_keeps_center_clear() {
+    let f = Fixed::from_int;
+    let (cx, cy) = (ARENA_W * Fixed::HALF, ARENA_H * Fixed::HALF);
+    for wave in 1..=WAVE_COUNT {
+        let mut sim = Sim::new(RunConfig {
+            seed: 42 + u64::from(wave),
+            ..cfg(WeaponId::Missile)
+        });
+        sim.wave = wave;
+        sim.spawn_classic_wave_props();
+        let active: Vec<_> = sim
+            .world_props
+            .props
+            .iter()
+            .copied()
+            .filter(|p| p.active)
+            .collect();
+        assert!(
+            active.len() >= 42,
+            "wave {wave} expected dense office campus (>=42 props), got {}",
+            active.len()
+        );
+        assert!(
+            active.iter().any(|p| p.kind == PropKind::StonePillar),
+            "wave {wave} must place postered structural columns"
+        );
+        for (i, p) in active.iter().enumerate() {
+            assert!(
+                dist(p.x, p.y, cx, cy) >= p.radius + f(120),
+                "wave {wave} prop {:?} encroaches center spawn sanctuary",
+                p.kind
+            );
+            for q in &active[i + 1..] {
+                assert!(
+                    dist(p.x, p.y, q.x, q.y) >= p.radius + q.radius,
+                    "wave {wave} props {:?} and {:?} overlap",
+                    p.kind,
+                    q.kind
+                );
+            }
+        }
+    }
 }

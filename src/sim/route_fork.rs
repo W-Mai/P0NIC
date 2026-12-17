@@ -219,6 +219,7 @@ impl Sim {
                 self.spawn_prop(PropKind::CoffeeMachine, cx - Fixed::from_int(210), cy, 0);
                 self.spawn_prop(PropKind::CoffeeMachine, cx + Fixed::from_int(210), cy, 0);
                 self.spawn_prop(PropKind::LootServerBlue, cx, cy - Fixed::from_int(210), 0);
+                self.dress_classic_office_campus(false);
                 for k in 0..4 {
                     let ox = if k % 2 == 0 { -260 } else { 260 };
                     let oy = if k < 2 { -180 } else { 180 };
@@ -258,6 +259,7 @@ impl Sim {
                 );
                 self.spawn_prop(PropKind::LootServerBlue, cx, cy - Fixed::from_int(230), 0);
                 self.spawn_prop(PropKind::LootServerBlue, cx, cy + Fixed::from_int(230), 0);
+                self.dress_classic_office_campus(false);
             }
             RouteForkKind::DoubleTrouble => {
                 self.spawn_classic_wave_props();

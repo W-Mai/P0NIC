@@ -1706,6 +1706,14 @@ mod tests {
         let mut migrated = Sim::load_checkpoint(&old).unwrap();
         assert!(migrated.feats.incomplete && migrated.feats.wave.incomplete);
         migrated.feats = classic.feats;
+        for (m, c) in migrated
+            .world_props
+            .props
+            .iter_mut()
+            .zip(classic.world_props.props.iter())
+        {
+            m.facing = c.facing;
+        }
         assert_eq!(bytes(&migrated), bytes(&classic));
 
         let mut continued = v2(&classic);
@@ -1879,6 +1887,14 @@ mod tests {
         let mut migrated = Sim::load_checkpoint(&old).unwrap();
         assert!(migrated.feats.incomplete && migrated.feats.wave.incomplete);
         migrated.feats = classic.feats;
+        for (m, c) in migrated
+            .world_props
+            .props
+            .iter_mut()
+            .zip(classic.world_props.props.iter())
+        {
+            m.facing = c.facing;
+        }
         assert_eq!(bytes(&migrated), bytes(&classic));
 
         let day = 20_261_213;

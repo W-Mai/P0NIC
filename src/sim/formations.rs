@@ -10,14 +10,43 @@ const F: fn(i32) -> Fixed = Fixed::from_int;
 
 impl Sim {
     pub(super) fn wave_entry(&mut self) -> (Fixed, Fixed) {
-        if !(13..=20).contains(&self.wave) || self.daily_run {
+        if self.daily_run {
             return self.edge_point();
         }
         let side = self.rng.below(4);
         let t = self.rng.next_fixed();
-        // N, E, S, W. The opening side rotates with the run.
+        // N, E, S, W. The opening side rotates with the run across all 20 waves.
         let beat = (self.wave_time.to_int() as u32 / 4 + self.config.seed as u32 % 4) % 4;
         let (edge, along) = match self.wave {
+            // Act I (W1–5): readable single front -> opposite wings -> L-corner -> office flanks
+            1 => (beat, Fixed::from_ratio(1, 5) + t * Fixed::from_ratio(3, 5)),
+            2 => ((beat + 2 * (side % 2)) % 4, t),
+            3 => ((beat + side % 2) % 4, t),
+            4 => (1 + 2 * (side % 2), t),
+            5 => (side, Fixed::from_ratio(1, 6) + t * Fixed::from_ratio(2, 3)),
+            // Act II (W6–10): boardroom aisles -> cross corridors -> corner pinches
+            6 => (2 * (side % 2), t),
+            7 => ((beat + side % 2) % 4, Fixed::from_ratio(1, 4) + t / 2),
+            8 => (side, Fixed::from_ratio(1, 4) + t / 2),
+            9 => (
+                side,
+                if t < Fixed::HALF {
+                    t / 3
+                } else {
+                    Fixed::ONE - t / 3
+                },
+            ),
+            10 => ((beat + 2 * (side % 2)) % 4, t),
+            // Act III (W11–15): datacenter hot/cold horizontal sweeps & rotating fronts
+            11 => (
+                1 + 2 * (side % 2),
+                if (side / 2) == 0 {
+                    t / 2
+                } else {
+                    Fixed::HALF + t / 2
+                },
+            ),
+            12 => ((beat + side % 3) % 4, t),
             13 => (beat, t),                        // the hot front rotates
             14 => ((beat + 2 * (side % 2)) % 4, t), // two opposite firing lanes
             15 => (
@@ -28,6 +57,7 @@ impl Sim {
                     Fixed::HALF + t / 2
                 },
             ),
+            // Act IV (W16–20): executive war-room pincers & boss gauntlets
             16 => ((beat + 2 * (side % 2)) % 4, Fixed::from_ratio(1, 4) + t / 2),
             17 => (
                 1 + 2 * (side % 2),

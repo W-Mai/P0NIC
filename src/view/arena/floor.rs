@@ -1265,7 +1265,7 @@ pub(super) fn rasterize_textured_floor(
     aw: Fixed,
     ah: Fixed,
     map: Option<&crate::sim::TowerState>,
-    _wave: u32,
+    wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
 ) -> bool {
@@ -1635,6 +1635,10 @@ pub(super) fn rasterize_textured_floor(
     let border_tile_fp = ((3.0 * inv_tile) * FP_SCALE) as i64;
 
     let fittings = map.map(|t| (t, structures::kit(0)));
+    let classic_sheets = inlays::sheets();
+    let aw_tiles = (aw_i / TILE).max(1);
+    let ah_tiles = (ah_i / TILE).max(1);
+    let classic_act = ((wave.saturating_sub(1)) / 5).min(3) as u8;
     crate::materials::classic_mips(th.slab_a, |classic_tiles| {
         let view = terrain::View {
             cam,
@@ -1644,6 +1648,7 @@ pub(super) fn rasterize_textured_floor(
                 slabs: [th.slab_a, th.slab_b],
                 void: th.void,
                 edge: th.edge,
+                act: classic_act,
             },
         };
         view.paint(
@@ -1757,7 +1762,13 @@ pub(super) fn rasterize_textured_floor(
                             ) {
                             recess.sample(t, kit, (ix as usize, iz as usize), (fx, fz), filter)
                         } else {
-                            filter.sample(&classic_tiles[variant], fx, 65535 - fz)
+                            let texel = filter.sample(&classic_tiles[variant], fx, 65535 - fz);
+                            let inlay_id = inlays::classic_stamp(wave, ix, iz, aw_tiles, ah_tiles);
+                            if inlay_id == 0 {
+                                texel
+                            } else {
+                                inlays::over(classic_sheets, inlay_id, (fx, fz), filter, texel)
+                            }
                         };
                         let mut r = i32::from(src[0]);
                         let mut g = i32::from(src[1]);

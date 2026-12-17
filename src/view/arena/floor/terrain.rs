@@ -20,6 +20,7 @@ pub(super) enum Material {
         slabs: [(i32, i32, i32); 2],
         void: Color,
         edge: Color,
+        act: u8,
     },
     Tower {
         floor: u8,

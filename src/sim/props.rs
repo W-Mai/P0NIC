@@ -276,44 +276,275 @@ impl Sim {
         }
     }
 
-    /// Draw three props from spaced anchors without replacement. At most
-    /// two anchors can be excluded by the player and the objective spawns.
+    /// Populate the 1600×1000 Classic 20-Wave arena with a rich, structured
+    /// 4-Act office floorplan (50–74 grouped furnishings + 4 postered structural
+    /// columns + elemental clusters) while guaranteeing an open center spawn
+    /// sanctuary, wide 192u×176u cross-highways, and zero overlap.
     pub(crate) fn spawn_classic_wave_props(&mut self) {
-        self.world_props.clear();
-        let kinds = [
-            PropKind::CoffeeMachine,
-            PropKind::ExplosiveBattery,
-            PropKind::LootServerBlue,
-            PropKind::CryoTank,
-            PropKind::OilDrum,
-            PropKind::CubicleDesk,
-        ];
-        let mut anchors = [
-            (300, 240),
-            (800, 240),
-            (1300, 240),
-            (480, 500),
-            (1120, 500),
-            (300, 760),
-            (800, 760),
-            (1300, 760),
-        ];
-        let mut n = 0;
-        for i in (0..anchors.len()).rev() {
-            let j = self.rng.below(i as u32 + 1) as usize;
-            anchors.swap(i, j);
-            let (x, y) = anchors[i];
-            let px = Fixed::from_int(x + self.rng.below(121) as i32 - 60);
-            let py = Fixed::from_int(y + self.rng.below(121) as i32 - 60);
-            if dist(px, py, self.player.x, self.player.y) < Fixed::from_int(150) {
-                continue;
+        self.dress_classic_office_campus(true);
+    }
+
+    pub(crate) fn dress_classic_office_campus(&mut self, clear_first: bool) {
+        use PropKind::*;
+        if clear_first {
+            self.world_props.clear();
+        }
+        let f = Fixed::from_int;
+        let (cx, cy) = (super::ARENA_W * Fixed::HALF, super::ARENA_H * Fixed::HALF);
+        let act = ((self.wave.saturating_sub(1)) / 5).min(3) as u8;
+        let in_act = (self.wave.saturating_sub(1)) % 5;
+        // Deterministic seed-shuffled archetype (`0..3`) + H/V mirroring so consecutive
+        // waves feel architecturally coherent yet never repeat identically.
+        let seed_mix = (self.config.seed as u32)
+            .wrapping_mul(0x9e37_79b9)
+            .wrapping_add(u32::from(act) * 31)
+            .wrapping_add(in_act * 13);
+        let arch = ((seed_mix >> 3) + in_act) % 3;
+        let flip_x: i32 = if (seed_mix & 1) == 0 { 1 } else { -1 };
+        let flip_y: i32 = if (seed_mix & 2) == 0 { 1 } else { -1 };
+        let mirror_facing = |facing: u8| -> u8 {
+            let fx = if flip_x < 0 {
+                match facing {
+                    2 => 4,
+                    4 => 2,
+                    o => o,
+                }
+            } else {
+                facing
+            };
+            if flip_y < 0 {
+                match fx {
+                    1 => 3,
+                    3 => 1,
+                    o => o,
+                }
+            } else {
+                fx
             }
-            let kind = kinds[self.rng.below(kinds.len() as u32) as usize];
-            self.spawn_prop(kind, px, py, 0);
-            n += 1;
-            if n == 3 {
-                break;
+        };
+
+        let try_place = |sim: &mut Self, kind: PropKind, dx: i32, dy: i32, facing: u8| {
+            let x = cx + f(dx * flip_x);
+            let y = cy + f(dy * flip_y);
+            let (_, r) = Self::prop_size(kind);
+            if x < f(82) + r
+                || x > super::ARENA_W - f(82) - r
+                || y < f(82) + r
+                || y > super::ARENA_H - f(82) - r
+            {
+                return;
             }
+            // Preserve the central spawn sanctuary & player breathing pocket.
+            if dist(x, y, cx, cy) < r + f(128)
+                || dist(x, y, sim.player.x, sim.player.y) < r + f(116)
+            {
+                return;
+            }
+            // Keep the main cross-highways wide open (except perimeter trim).
+            let near_ns = (x - cx).abs() < r + f(82) && (y - cy).abs() < f(340);
+            let near_ew = (y - cy).abs() < r + f(74) && (x - cx).abs() < f(580);
+            if near_ns || near_ew {
+                return;
+            }
+            if sim.tower.has_floor() && !sim.tower.fits(x, y, r + f(6), super::Mobility::Ground) {
+                return;
+            }
+            if sim
+                .world_props
+                .props
+                .iter()
+                .any(|p| p.active && dist(p.x, p.y, x, y) < r + p.radius + f(10))
+            {
+                return;
+            }
+            sim.spawn_prop_faced(kind, x, y, 0, mirror_facing(facing));
+        };
+
+        // 1. Four iconic load-bearing structural pillars (poster-taped in 3D!) framing
+        //    the four quadrant districts across all 4 Acts.
+        for &(px, py) in &[(-360, -210), (360, -210), (-360, 210), (360, 210)] {
+            try_place(self, StonePillar, px, py, 1);
+        }
+
+        // Helper closures for real office furniture pods (coordinates relative to arena center).
+        let stamp_cubicle_pod = |sim: &mut Self, ox: i32, oy: i32, dir: i32| {
+            // Back-to-back workstation bay: partition spine + 2 desks + 2 task chairs + endcap!
+            try_place(sim, CubiclePartition, ox - 36, oy, 1);
+            try_place(sim, CubiclePartition, ox + 36, oy, 1);
+            try_place(
+                sim,
+                CubicleDesk,
+                ox - 36,
+                oy + 52 * dir,
+                if dir > 0 { 1 } else { 3 },
+            );
+            try_place(
+                sim,
+                CubicleDesk,
+                ox + 36,
+                oy + 52 * dir,
+                if dir > 0 { 1 } else { 3 },
+            );
+            try_place(
+                sim,
+                TaskChair,
+                ox - 36,
+                oy + 100 * dir,
+                if dir > 0 { 3 } else { 1 },
+            );
+            try_place(
+                sim,
+                TaskChair,
+                ox + 36,
+                oy + 100 * dir,
+                if dir > 0 { 3 } else { 1 },
+            );
+            try_place(sim, Archive, ox - 92, oy, 4);
+            try_place(sim, Planter, ox + 92, oy, 2);
+        };
+        let stamp_boardroom = |sim: &mut Self, ox: i32, oy: i32| {
+            try_place(sim, ConferenceTable, ox, oy, 1);
+            try_place(sim, TaskChair, ox - 56, oy - 48, 1);
+            try_place(sim, TaskChair, ox + 56, oy - 48, 1);
+            try_place(sim, TaskChair, ox - 56, oy + 48, 3);
+            try_place(sim, TaskChair, ox + 56, oy + 48, 3);
+            try_place(sim, Whiteboard, ox, oy - 102, 1);
+            try_place(sim, WaterDispenser, ox + 104, oy - 42, 2);
+        };
+        let stamp_pantry = |sim: &mut Self, ox: i32, oy: i32| {
+            try_place(sim, CoffeeMachine, ox - 44, oy - 44, 1);
+            try_place(sim, TeaCart, ox + 14, oy - 44, 1);
+            try_place(sim, WaterDispenser, ox + 66, oy - 44, 1);
+            try_place(sim, Couch, ox - 48, oy + 54, 3);
+            try_place(sim, Couch, ox + 48, oy + 54, 3);
+            try_place(sim, Planter, ox - 104, oy, 4);
+            try_place(sim, Planter, ox + 104, oy, 2);
+        };
+        let stamp_reception = |sim: &mut Self, ox: i32, oy: i32| {
+            try_place(sim, ReceptionDesk, ox, oy, 1);
+            try_place(sim, Planter, ox - 74, oy, 1);
+            try_place(sim, Planter, ox + 74, oy, 1);
+            try_place(sim, Couch, ox - 48, oy + 84, 3);
+            try_place(sim, Bollard, ox + 42, oy + 72, 1);
+            try_place(sim, Bollard, ox + 84, oy + 72, 1);
+        };
+        let stamp_server_aisle = |sim: &mut Self, ox: i32, oy: i32| {
+            // Twin hot/cold facing server racks + airflow partition + cryo/UPS hazard pair!
+            try_place(sim, LootServerBlue, ox - 52, oy - 48, 1);
+            try_place(sim, Archive, ox + 10, oy - 48, 1);
+            try_place(sim, LootServerBlue, ox + 70, oy - 48, 1);
+            try_place(sim, CableReel, ox - 52, oy + 52, 3);
+            try_place(sim, CryoTank, ox + 10, oy + 52, 3);
+            try_place(sim, ExplosiveBattery, ox + 70, oy + 52, 3);
+            try_place(sim, Bollard, ox - 106, oy - 48, 4);
+            try_place(sim, Bollard, ox - 106, oy + 52, 4);
+        };
+
+        // 2. Act-specific full-floor architectural zoning (NW, NE, SW, SE quadrants
+        //    + perimeter walls + outer tactical flanks).
+        match act {
+            // ── Act I (Waves 1–5): Open Office Campus (Cubicles + Pantry + Reception) ──
+            0 => {
+                stamp_cubicle_pod(self, -520, -240, 1);
+                stamp_cubicle_pod(self, 520, 240, -1);
+                if arch == 0 {
+                    stamp_pantry(self, 520, -240);
+                    stamp_reception(self, -520, 230);
+                } else if arch == 1 {
+                    stamp_boardroom(self, 520, -240);
+                    stamp_pantry(self, -520, 230);
+                } else {
+                    stamp_cubicle_pod(self, -520, 240, -1);
+                    stamp_pantry(self, 520, -240);
+                }
+                // Inner-quadrant work desks & elemental office fixtures
+                try_place(self, CubicleDesk, -220, -280, 1);
+                try_place(self, TaskChair, -220, -230, 3);
+                try_place(self, CoffeeMachine, 220, -280, 1);
+                try_place(self, ExplosiveBattery, -220, 280, 3);
+                try_place(self, LootServerBlue, 220, 280, 3);
+                try_place(self, WaterDispenser, -240, -140, 4);
+                try_place(self, OilDrum, 240, 140, 2);
+            }
+            // ── Act II (Waves 6–10): Boardrooms & Panoramic Cafe Lounge ──
+            1 => {
+                stamp_boardroom(self, -520, -230);
+                stamp_boardroom(self, 520, 230);
+                stamp_pantry(self, 520, -230);
+                if arch == 0 {
+                    stamp_reception(self, -520, 230);
+                } else {
+                    stamp_cubicle_pod(self, -520, 230, -1);
+                }
+                // Mid-floor elemental synergy pockets + conference sideboards
+                try_place(self, CoffeeMachine, -220, -290, 1);
+                try_place(self, CryoTank, 220, -290, 1);
+                try_place(self, OilDrum, -220, 290, 3);
+                try_place(self, ExplosiveBattery, 220, 290, 3);
+                try_place(self, TeaCart, 230, -150, 2);
+                try_place(self, Whiteboard, -230, 150, 4);
+                try_place(self, LootServerBlue, -230, -150, 4);
+            }
+            // ── Act III (Waves 11–15): Production Datacenter Hot/Cold Server Aisles ──
+            2 => {
+                stamp_server_aisle(self, -510, -240);
+                stamp_server_aisle(self, 510, -240);
+                stamp_server_aisle(self, 510, 240);
+                if arch == 0 {
+                    stamp_server_aisle(self, -510, 240);
+                } else {
+                    stamp_reception(self, -520, 230);
+                    try_place(self, Whiteboard, -520, 130, 1);
+                }
+                // Cold-aisle baffles & central UPS/cryo chain nodes
+                try_place(self, CubiclePartition, -220, -260, 4);
+                try_place(self, CubiclePartition, 220, -260, 2);
+                try_place(self, CubiclePartition, -220, 260, 4);
+                try_place(self, CubiclePartition, 220, 260, 2);
+                try_place(self, CryoTank, -220, -170, 1);
+                try_place(self, ExplosiveBattery, 220, -170, 1);
+                try_place(self, OilDrum, -220, 170, 3);
+                try_place(self, CoffeeMachine, 220, 170, 3);
+            }
+            // ── Act IV (Waves 16–20): Executive War Room & Quant Trading Floor ──
+            _ => {
+                stamp_boardroom(self, -530, -250);
+                stamp_server_aisle(self, 520, -250);
+                stamp_reception(self, -530, 250);
+                stamp_boardroom(self, 520, 250);
+                // Grand velvet stanchions & high-value tactical combos (wide inner ring for bosses!)
+                for &(bx, by) in &[(-230, -320), (230, -320), (-230, 320), (230, 320)] {
+                    try_place(self, Bollard, bx, by, 1);
+                }
+                try_place(self, LootServerBlue, -230, -220, 4);
+                try_place(self, ExplosiveBattery, 230, -220, 2);
+                try_place(self, CryoTank, -230, 220, 4);
+                try_place(self, CoffeeMachine, 230, 220, 2);
+                try_place(self, OilDrum, 0, -360, 1);
+                try_place(self, WaterDispenser, 0, 360, 3);
+            }
+        }
+
+        // 3. Perimeter office fixtures (wall-hugging archives, planters, whiteboards,
+        //    cable reels) so the edges of the 1600×1000 campus never look empty!
+        let trim: &[(PropKind, i32, i32, u8)] = &[
+            (Planter, -690, -390, 1),
+            (Archive, -340, -390, 1),
+            (Whiteboard, -140, -390, 1),
+            (Whiteboard, 140, -390, 1),
+            (Archive, 340, -390, 1),
+            (Planter, 690, -390, 1),
+            (Planter, -690, 390, 3),
+            (Archive, -340, 390, 3),
+            (CableReel, -140, 390, 3),
+            (CableReel, 140, 390, 3),
+            (Archive, 340, 390, 3),
+            (Planter, 690, 390, 3),
+            (WaterDispenser, -690, -140, 4),
+            (TeaCart, 690, 140, 2),
+        ];
+        for &(k, dx, dy, facing) in trim {
+            try_place(self, k, dx, dy, facing);
         }
     }
 
