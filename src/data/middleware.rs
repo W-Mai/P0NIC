@@ -154,10 +154,13 @@ pub enum MiddlewareId {
     FlameBarrel = 13,
     CritCompiler = 14,
     ShieldProxy = 15,
+    MirrorProxy = 16,
+    KillPipeline = 17,
+    QuantumSync = 18,
 }
 
 impl MiddlewareId {
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 19;
     pub const ALL: [Self; Self::COUNT] = [
         Self::RecurseProxy,
         Self::MemoryLeak,
@@ -175,6 +178,9 @@ impl MiddlewareId {
         Self::FlameBarrel,
         Self::CritCompiler,
         Self::ShieldProxy,
+        Self::MirrorProxy,
+        Self::KillPipeline,
+        Self::QuantumSync,
     ];
 
     pub fn def(self) -> &'static MiddlewareDef {
@@ -401,6 +407,45 @@ pub static MIDDLEWARES: [MiddlewareDef; MiddlewareId::COUNT] = [
         price: [46, 68, 102, 148],
         scope: MiddlewareScope::BothNeighbors,
         tag: TransformTag::SlackHeal,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::MirrorProxy,
+        name: ("Mirror Proxy", "镜面折跃代理"),
+        desc: (
+            "Next weapon bullets bounce off walls and split into twin prism bolts on first bounce.",
+            "下游弹幕获得多次弹墙，首次折跃分裂为双联棱镜射线。",
+        ),
+        short: ("Mirror x2", "弹墙分裂"),
+        rarity: 4,
+        price: [62, 92, 134, 188],
+        scope: MiddlewareScope::Downstream,
+        tag: TransformTag::AiCode,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::KillPipeline,
+        name: ("Kill Pipeline", "斩杀零冷回流"),
+        desc: (
+            "Adjacent kills immediately zero-reset the next clockwise weapon cooldown (+10% dmg).",
+            "两邻武器伤害 +10%，击杀立即清零下游冷却并激活热缓存。",
+        ),
+        short: ("Kill 0CD", "斩杀零冷"),
+        rarity: 4,
+        price: [64, 94, 138, 192],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::CrunchOverdrive,
+    },
+    MiddlewareDef {
+        id: MiddlewareId::QuantumSync,
+        name: ("Quantum Sync", "量子同步总线"),
+        desc: (
+            "Adjacent ranged weapons fire an extra synced flank shot (+15% dmg) and pulse Crit.",
+            "两邻武器伤害 +15%，远程发射同步触发侧翼联射并沿环广播暴击信号。",
+        ),
+        short: ("Sync Twin", "量子联射"),
+        rarity: 4,
+        price: [66, 96, 140, 196],
+        scope: MiddlewareScope::BothNeighbors,
+        tag: TransformTag::ElementalAlch,
     },
 ];
 

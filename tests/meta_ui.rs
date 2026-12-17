@@ -372,7 +372,7 @@ fn a_tap_pins_a_card_until_it_is_tapped_again() {
 }
 
 #[test]
-fn codex_tech_tab_lists_all_38_tech_entries_and_pages_cleanly() {
+fn codex_tech_tab_lists_all_41_tech_entries_and_pages_cleanly() {
     use p0nic::ui::codex::{COMPACT_PER_PAGE, TABS, TECH_COUNT, slot_entry, tab_len};
     use p0nic::view::models::EntryKind;
 
@@ -384,8 +384,8 @@ fn codex_tech_tab_lists_all_38_tech_entries_and_pages_cleanly() {
     tick(&mut app);
 
     assert_eq!(TABS, 5);
-    assert_eq!(TECH_COUNT, 38);
-    assert_eq!(tab_len(4), 38);
+    assert_eq!(TECH_COUNT, 41);
+    assert_eq!(tab_len(4), 41);
 
     press(&mut app, PhysicalKey::KeyC);
     // ArrowUp from tab 0 wraps straight to tab 4 (Tech Stack).
@@ -402,7 +402,7 @@ fn codex_tech_tab_lists_all_38_tech_entries_and_pages_cleanly() {
     assert!(matches!(mw_kind, EntryKind::Middleware(_)));
     assert!(mw_met);
 
-    // Turning to the last page must reach page 1 wide (24+14=38) and page 6 compact (6*6+2=38).
+    // Turning to the last page must reach page 1 wide (24+17=41) and page 6 compact (6*6+5=41).
     press(&mut app, PhysicalKey::End);
     assert_eq!(
         meta_ui().get().page,
@@ -412,8 +412,9 @@ fn codex_tech_tab_lists_all_38_tech_entries_and_pages_cleanly() {
         meta_ui().get().page_compact,
         last_page_of(TECH_COUNT, COMPACT_PER_PAGE) as u8
     );
-    // Last entry on wide page 2 (slot 13 -> index 37) must be a HotfixMacro.
-    let (macro_kind, macro_met) = slot_entry(&game, 13, false);
+    // Last entry on wide page 2 (slot 16 -> index 40) must be a HotfixMacro.
+    let last_slot = (TECH_COUNT - 1) % WIDE_PER_PAGE;
+    let (macro_kind, macro_met) = slot_entry(&game, last_slot, false);
     assert!(matches!(macro_kind, EntryKind::Macro(_)));
     assert!(macro_met);
 }

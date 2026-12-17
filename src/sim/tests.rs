@@ -1730,7 +1730,7 @@ fn five_tainted_heroes_rewrite_rules_and_dark_closet_unlocks_meta() {
 #[test]
 fn expanded_sixteen_middlewares_and_shield_proxy_work() {
     use crate::data::MiddlewareId;
-    assert_eq!(MiddlewareId::COUNT, 16);
+    assert_eq!(MiddlewareId::COUNT, 19);
     let mut sim = Sim::new(cfg(WeaponId::Missile));
     // Slot 0 = Missile, install 4 new middlewares and verify their compiled AST flags & multipliers.
     assert!(sim.grant_middleware(MiddlewareId::HomingRouter, 3));
@@ -4554,5 +4554,90 @@ fn boss_rush_gauntlet_and_career_stamp_card_roundtrip() {
     assert_eq!(
         decoded.char_stamps(sim.config.character),
         sim.meta.char_stamps(sim.config.character)
+    );
+}
+
+#[test]
+fn new_t4_middlewares_mirror_proxy_kill_pipeline_and_quantum_sync_work() {
+    let f = Fixed::from_int;
+    // 1. MirrorProxy: first wall bounce splits projectile into twin prism bolts!
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.world_props.clear();
+    sim.enemies.clear();
+    assert!(sim.grant_middleware(crate::data::MiddlewareId::MirrorProxy, 4));
+    assert!(sim.grant_weapon(WeaponId::Missile, 2));
+    // Slot 0 = Missile T1, Slot 1 = MirrorProxy -> downstream Slot 2 = Missile T2!
+    let spec = sim.compiled_ring[2];
+    assert!(spec.flags.contains(synergy::AstFlags::MIRROR_SPLIT));
+    assert!(spec.bounce_left >= 4);
+    sim.projectiles.clear();
+    sim.projectiles.push(projectiles::Projectile {
+        x: f(20),
+        y: f(300),
+        vx: f(-400),
+        vy: Fixed::ZERO,
+        radius: f(6),
+        damage: f(20),
+        crit: false,
+        pierce_left: 0,
+        life: f(2),
+        from_player: true,
+        weapon: Some(WeaponId::Missile),
+        style: projectiles::ProjStyle::Bolt,
+        explosion: Fixed::ZERO,
+        burn: Fixed::ZERO,
+        chill: Fixed::ZERO,
+        chain: 0,
+        last_hit: 0,
+        hit_count: 0,
+        len: Fixed::ZERO,
+        path: [(Fixed::ZERO, Fixed::ZERO); 8],
+        path_n: 0,
+        accel: Fixed::ZERO,
+        sway: Fixed::ZERO,
+        delay: Fixed::ZERO,
+        ast: spec.flags,
+        slot: 2,
+        recurse_depth: 0,
+        bounce_left: spec.bounce_left,
+        orbit_timer: Fixed::ZERO,
+        orbit_angle: Fixed::ZERO,
+    });
+    sim.update_projectiles(Fixed::from_ratio(1, 20), AimInput::Free);
+    assert_eq!(
+        sim.projectiles.len(),
+        2,
+        "MirrorProxy bounce must split into 2 prism bolts"
+    );
+    assert!(
+        sim.projectiles.iter().all(|p| p.vx > Fixed::ZERO),
+        "both split prism bolts must reflect back into arena"
+    );
+
+    // 2. KillPipeline: kill from slot 0 resets downstream slot 2's cooldown to 0!
+    let mut kp = Sim::new(cfg(WeaponId::Missile));
+    assert!(kp.grant_middleware(crate::data::MiddlewareId::KillPipeline, 4));
+    assert!(kp.grant_weapon(WeaponId::Missile, 2));
+    kp.weapons[1].cooldown = f(3);
+    kp.emit_ring_signal(0, synergy::SignalKind::Kill);
+    assert_eq!(
+        kp.weapons[1].cooldown,
+        Fixed::ZERO,
+        "KillPipeline must zero-reset downstream cooldown on kill"
+    );
+
+    // 3. QuantumSync: ranged weapon fires synchronized twin flank volley!
+    let mut qs = Sim::new(cfg(WeaponId::Missile));
+    qs.world_props.clear();
+    qs.enemies.clear();
+    assert!(qs.grant_middleware(crate::data::MiddlewareId::QuantumSync, 4));
+    qs.weapons[0].cooldown = Fixed::ZERO;
+    let (px, py) = (qs.player.x, qs.player.y);
+    push_enemy(&mut qs, EnemyId::Tank, px + f(140), py, f(400));
+    qs.projectiles.clear();
+    qs.update_weapons(FIXED_DT, AimInput::Free);
+    assert!(
+        qs.projectiles.len() >= 2,
+        "QuantumSync must fire a synchronized twin flank shot"
     );
 }

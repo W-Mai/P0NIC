@@ -635,6 +635,18 @@ fn middleware_shape_and_palette(id: MiddlewareId) -> (Shape, Palette) {
             Shape::Shield,
             Palette::new([88, 196, 252], [44, 96, 154], [196, 238, 255]),
         ),
+        MiddlewareId::MirrorProxy => (
+            Shape::Shard,
+            Palette::new([134, 242, 255], [56, 128, 196], [248, 224, 255]),
+        ),
+        MiddlewareId::KillPipeline => (
+            Shape::Spark,
+            Palette::new([255, 92, 114], [148, 34, 58], [255, 228, 112]),
+        ),
+        MiddlewareId::QuantumSync => (
+            Shape::Ring,
+            Palette::new([98, 250, 206], [36, 134, 116], [236, 255, 168]),
+        ),
     }
 }
 

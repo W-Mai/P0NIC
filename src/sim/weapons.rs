@@ -175,6 +175,12 @@ impl Sim {
                     aim,
                 });
                 self.fire_projectiles(id, tier, rslot, aim, px, py);
+                if spec.flags.contains(AstFlags::QUANTUM_SYNC) {
+                    let side_x = px - Fixed::sin_rad(aim) * Fixed::from_int(16);
+                    let side_y = py + Fixed::cos_rad(aim) * Fixed::from_int(16);
+                    self.fire_projectiles(id, tier, rslot, aim, side_x, side_y);
+                    self.emit_ring_signal(rslot, SignalKind::Crit);
+                }
             }
         }
     }

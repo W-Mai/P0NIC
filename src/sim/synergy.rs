@@ -49,6 +49,12 @@ impl AstFlags {
     pub(super) const RELAY: Self = Self(1 << 17);
     // Preserve shot intent in flight even if the player releases the mark.
     pub(super) const DIRECTED: Self = Self(1 << 18);
+    /// T4 MirrorProxy: split into mirrored twin prism bolts on first wall bounce.
+    pub const MIRROR_SPLIT: Self = Self(1 << 19);
+    /// T4 KillPipeline: kills zero-reset the next clockwise weapon's cooldown.
+    pub const KILL_PIPELINE: Self = Self(1 << 20);
+    /// T4 QuantumSync: fires a synchronized shoulder-offset flanking shot + crit pulse.
+    pub const QUANTUM_SYNC: Self = Self(1 << 21);
 
     pub const fn contains(self, other: Self) -> bool {
         (self.0 & other.0) == other.0
@@ -704,6 +710,22 @@ impl Sim {
                         }
                     }
                 }
+                if self.compiled_ring[from_slot]
+                    .flags
+                    .contains(AstFlags::KILL_PIPELINE)
+                    && let Some(ns) = self.next_weapon_slot(from_slot)
+                    && ns != from_slot
+                {
+                    let nbit = 1u8 << (ns as u8);
+                    if (self.ring_triggered_mask & nbit) == 0 {
+                        self.ring_triggered_mask |= nbit;
+                        if let RingEntry::Weapon(wi) = self.ring_entry(ns) {
+                            self.weapons[wi].cooldown = Fixed::ZERO;
+                        }
+                        self.ring_hot_cache[ns] = Fixed::from_ratio(8, 5);
+                        self.ring_pulse[ns] = Fixed::from_ratio(45, 100);
+                    }
+                }
                 self.ring_pulse[from_slot] = Fixed::from_ratio(4, 10);
             }
             SignalKind::Freeze | SignalKind::None => {}
@@ -1253,6 +1275,22 @@ fn apply_middleware_to_slot(spec: &mut CompiledSlot, m: MiddlewareInst) {
         }
         MiddlewareId::ShieldProxy => {
             spec.flags.insert(AstFlags::SHIELD_REFLECT);
+            spec.dmg_mult = spec.dmg_mult * Fixed::from_ratio(115, 100);
+        }
+        MiddlewareId::MirrorProxy => {
+            spec.flags.insert(AstFlags::MIRROR_SPLIT);
+            spec.flags.insert(AstFlags::WALL_BOUNCE);
+            spec.bounce_left = spec.bounce_left.max(2 + tier / 2);
+            spec.life_mult = spec.life_mult * Fixed::from_ratio(7, 5);
+        }
+        MiddlewareId::KillPipeline => {
+            spec.flags.insert(AstFlags::KILL_PIPELINE);
+            spec.flags.insert(AstFlags::CRIT_OVERCLOCK);
+            spec.dmg_mult = spec.dmg_mult * Fixed::from_ratio(110, 100);
+        }
+        MiddlewareId::QuantumSync => {
+            spec.flags.insert(AstFlags::QUANTUM_SYNC);
+            spec.signal_out = SignalKind::Crit;
             spec.dmg_mult = spec.dmg_mult * Fixed::from_ratio(115, 100);
         }
     }

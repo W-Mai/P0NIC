@@ -4,7 +4,7 @@ use mirui::types::Fixed;
 
 use super::props::{ElementStimulus, SurfaceKind};
 use super::synergy::{AstFlags, SignalKind};
-use super::{AimInput, AimMode, Sim, SimEvent, dist};
+use super::{AimInput, AimMode, MAX_PROJECTILES, Sim, SimEvent, dist};
 use crate::data::WeaponId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -231,6 +231,31 @@ impl Sim {
                 }
                 if bounced && !self.projectiles[i].ast.contains(AstFlags::MEMORY_LEAK) {
                     self.projectiles[i].bounce_left -= 1;
+                }
+                if bounced && self.projectiles[i].ast.contains(AstFlags::MIRROR_SPLIT) {
+                    // First mirror bounce splits into twin ±18° prism bolts!
+                    self.projectiles[i].ast =
+                        AstFlags(self.projectiles[i].ast.0 & !AstFlags::MIRROR_SPLIT.0);
+                    let parent = self.projectiles[i];
+                    let speed = (parent.vx * parent.vx + parent.vy * parent.vy)
+                        .sqrt()
+                        .max(Fixed::from_int(120));
+                    let base_ang = Fixed::atan2(parent.vy, parent.vx);
+                    let spread = super::deg_to_rad(Fixed::from_int(18));
+                    // Deflect parent slightly right and spawn mirrored twin slightly left.
+                    let a_right = base_ang + spread;
+                    self.projectiles[i].vx = Fixed::cos_rad(a_right) * speed;
+                    self.projectiles[i].vy = Fixed::sin_rad(a_right) * speed;
+                    if self.projectiles.len() < MAX_PROJECTILES {
+                        let a_left = base_ang - spread;
+                        let mut twin = parent;
+                        twin.vx = Fixed::cos_rad(a_left) * speed;
+                        twin.vy = Fixed::sin_rad(a_left) * speed;
+                        twin.damage = (parent.damage * Fixed::from_ratio(3, 4)).max(Fixed::ONE);
+                        twin.bounce_left = parent.bounce_left.min(1);
+                        twin.ast = AstFlags(parent.ast.0 & !AstFlags::DIRECTED.0);
+                        self.projectiles.push(twin);
+                    }
                 }
             }
             // Sine-wave bullets sway perpendicular to travel.

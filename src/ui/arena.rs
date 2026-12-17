@@ -2073,29 +2073,37 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
             gap: 0
         ) [IgnoreHitTest] {
             weapon_slot (game.clone(), slot)
-            // Live neon circuit connector bridge between adjacent occupied slots.
+            // Live neon electric pulse marquee bridge between adjacent occupied slots.
             View (visible: @width { !is_compact(width) }) [IgnoreHitTest] {
                 Row (
                     visible: ${
                         slot < 5 && game.ring_slots()[slot + 1].kind != RingSlotKind::Empty
                     },
-                    width: Dimension::px(8),
+                    width: Dimension::px(12),
                     height: Dimension::px(12),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
-                    gap: 0
+                    gap: 1
                 ) [IgnoreHitTest] {
                     View (
-                        width: Dimension::px(2),
+                        width: Dimension::px(3),
                         height: Dimension::px(2),
                         bg_color: ${
                             let s = game.ring_slots()[slot];
+                            let closed = game.hud().ring_closed_loop;
+                            let phase = ((game.clock_ms() / 110) + slot as u64) % 4;
                             if s.pulsed {
-                                theme::COIN
-                            } else if s.linked_next {
-                                theme::METER_SHIELD
+                                Color::rgb(255, 244, 156)
+                            } else if (s.linked_next || closed) && phase == 0 {
+                                if closed {
+                                    Color::rgb(255, 214, 78)
+                                } else {
+                                    Color::rgb(112, 248, 255)
+                                }
+                            } else if s.linked_next || closed {
+                                Color::rgb(52, 148, 178)
                             } else {
-                                theme::EDGE_SOFT
+                                Color::rgb(54, 64, 94)
                             }
                         }
                     )
@@ -2105,26 +2113,42 @@ fn weapon_ring_node(game: model!(Game), slot: usize) -> Entity {
                         border_radius: 0,
                         bg_color: ${
                             let s = game.ring_slots()[slot];
+                            let closed = game.hud().ring_closed_loop;
+                            let phase = ((game.clock_ms() / 110) + slot as u64) % 4;
                             if s.pulsed {
-                                theme::COIN
-                            } else if s.linked_next {
-                                theme::METER_SHIELD
+                                Color::rgb(255, 252, 206)
+                            } else if (s.linked_next || closed) && phase == 1 {
+                                if closed {
+                                    Color::rgb(255, 232, 118)
+                                } else {
+                                    Color::rgb(162, 252, 255)
+                                }
+                            } else if s.linked_next || closed {
+                                Color::rgb(78, 198, 224)
                             } else {
-                                theme::EDGE_SOFT
+                                Color::rgb(64, 74, 108)
                             }
                         }
                     )
                     View (
-                        width: Dimension::px(2),
+                        width: Dimension::px(3),
                         height: Dimension::px(2),
                         bg_color: ${
                             let s = game.ring_slots()[slot];
+                            let closed = game.hud().ring_closed_loop;
+                            let phase = ((game.clock_ms() / 110) + slot as u64) % 4;
                             if s.pulsed {
-                                theme::COIN
-                            } else if s.linked_next {
-                                theme::METER_SHIELD
+                                Color::rgb(255, 244, 156)
+                            } else if (s.linked_next || closed) && phase == 2 {
+                                if closed {
+                                    Color::rgb(255, 214, 78)
+                                } else {
+                                    Color::rgb(112, 248, 255)
+                                }
+                            } else if s.linked_next || closed {
+                                Color::rgb(52, 148, 178)
                             } else {
-                                theme::EDGE_SOFT
+                                Color::rgb(54, 64, 94)
                             }
                         }
                     )
