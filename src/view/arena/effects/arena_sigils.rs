@@ -493,6 +493,13 @@ pub(super) fn paint_boss_role_sigils(
                 dark: [24, 18, 26],
                 style: 13,
             }),
+            crate::data::EnemyId::MergeHell => Some(RoleSigil {
+                mult: 1.34 * phase_boost,
+                rim: [255, 96, 92],
+                accent: [66, 222, 255],
+                dark: [24, 12, 28],
+                style: 2, // P1 & P3 crimson-cyan Git conflict branch ring!
+            }),
             crate::data::EnemyId::Tyrant => Some(RoleSigil {
                 mult: 1.42 * phase_boost,
                 rim: [255, 214, 76],

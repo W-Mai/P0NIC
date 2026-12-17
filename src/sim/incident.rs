@@ -13,6 +13,7 @@ pub enum Threat {
     Shot(Projectile),
     Area(Hazard),
     Link(Fixed, Fixed, Fixed, Fixed),
+    GitTether(Fixed, Fixed, Fixed, Fixed),
     Heat,
     Sweep(BossLaser),
     Grid(u8),
@@ -50,7 +51,7 @@ impl Threat {
                 (sx - px, sy - py)
             }
             Self::Sweep(l) => (l.origin_x - px, l.origin_y - py),
-            Self::Link(x, y, ..) => (x - px, y - py),
+            Self::Link(x, y, ..) | Self::GitTether(x, y, ..) => (x - px, y - py),
             Self::Heat | Self::Grid(_) | Self::Backfire => return None,
         };
         (!dx.is_zero() || !dy.is_zero()).then_some((dx, dy))
@@ -142,7 +143,9 @@ impl Sim {
                             && within(a.y)
                             && radius(a.radius)
                     }
-                    Threat::Link(x, y, u, v) => [x, y, u, v].into_iter().all(within),
+                    Threat::Link(x, y, u, v) | Threat::GitTether(x, y, u, v) => {
+                        [x, y, u, v].into_iter().all(within)
+                    }
                     Threat::Heat | Threat::Backfire => true,
                     Threat::Sweep(l) => {
                         within(l.origin_x)
@@ -268,7 +271,7 @@ impl Sim {
                     fire_flash: Fixed::ZERO,
                 };
             }
-            Threat::Link(x, y, u, v) => {
+            Threat::Link(x, y, u, v) | Threat::GitTether(x, y, u, v) => {
                 let angle = Fixed::atan2(v - y, u - x);
                 s.boss_arena.laser = BossLaser {
                     active: true,
@@ -349,7 +352,7 @@ impl Sim {
                         HazardKind::Intercept(_) | HazardKind::BossRing | HazardKind::Slam
                     ) && self.player_in_approval_zone())
             }
-            Threat::Link(bx, by, u, v) => {
+            Threat::Link(bx, by, u, v) | Threat::GitTether(bx, by, u, v) => {
                 self.boss_arena.laser.charge_timer = d.remaining;
                 let length = dist(bx, by, u, v).max(Fixed::ONE);
                 let (dx, dy) = ((u - bx) / length, (v - by) / length);

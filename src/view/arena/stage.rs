@@ -647,7 +647,14 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
     } else {
         Fixed::ONE
     };
-    let mut scale = models::enemy_scale(e) * sy * phase_scale;
+    let bloat_scale = if e.kind == crate::data::EnemyId::ScopeCreep
+        && role == crate::sim::BossRole::Standard
+    {
+        (e.radius / e.kind.def().radius.max(Fixed::ONE)).clamp(Fixed::ONE, Fixed::from_ratio(5, 4))
+    } else {
+        Fixed::ONE
+    };
+    let mut scale = models::enemy_scale(e) * sy * phase_scale * bloat_scale;
     let mut stagger_dx = Fixed::ZERO;
     if is_boss && e.stagger_timer > Fixed::ZERO {
         // BSOD Stagger electric micro-tremor jitter!
@@ -659,8 +666,20 @@ fn actor_visual(game: &Game, uid: u32) -> Actor {
         stagger_dx = Fixed::from_int(jit);
     }
     if is_boss && e.state == crate::sim::AiState::Windup {
-        // Coil crouch before bull-rush charge.
-        bob -= Fixed::from_int(2);
+        // Coil crouch before bull-rush charge or frog leap!
+        bob -= Fixed::from_int(if e.kind == crate::data::EnemyId::MilkFrogKing {
+            4
+        } else {
+            2
+        });
+    } else if is_boss
+        && e.kind == crate::data::EnemyId::MilkFrogKing
+        && e.state == crate::sim::AiState::Dash
+    {
+        // Grand MilkFrog true vertical parabolic hop-leap arc!
+        let p = (e.state_time / crate::sim::enemies::BOSS_CHARGE_DURATION)
+            .clamp(Fixed::ZERO, Fixed::ONE);
+        bob += Fixed::sin_rad(p * Fixed::PI) * Fixed::from_int(44);
     } else if is_boss && e.state == crate::sim::AiState::Blink {
         // Phase-out levitation and flicker as boss teleports to rift.
         bob += Fixed::from_int(6);

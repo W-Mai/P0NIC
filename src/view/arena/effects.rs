@@ -3530,6 +3530,7 @@ fn pixel_proj_sprite(style: ProjStyle, from_player: bool) -> Option<usize> {
         style,
         ProjStyle::Keycap
             | ProjStyle::InterestChain
+            | ProjStyle::Basketball
             | ProjStyle::Copy
             | ProjStyle::Bsod
             | ProjStyle::Regex
@@ -3575,8 +3576,22 @@ fn projectile_color(style: ProjStyle, from_player: bool) -> Color {
     if style == ProjStyle::InterestChain {
         return Color::rgb(255, 66, 144);
     }
+    if style == ProjStyle::Basketball {
+        return Color::rgb(246, 126, 32);
+    }
     if !from_player {
-        return Color::rgb(240, 110, 110);
+        return match style {
+            ProjStyle::Bsod => Color::rgb(58, 174, 255),
+            ProjStyle::Fireball => Color::rgb(255, 118, 36),
+            ProjStyle::Venom | ProjStyle::Spore => Color::rgb(148, 236, 76),
+            ProjStyle::Ofuda => Color::rgb(255, 214, 72),
+            ProjStyle::Ring => Color::rgb(255, 212, 68),
+            ProjStyle::Star => Color::rgb(88, 238, 142),
+            ProjStyle::Laser | ProjStyle::CurveLaser => Color::rgb(255, 64, 74),
+            ProjStyle::BigOrb => Color::rgb(232, 168, 92),
+            ProjStyle::Kunai => Color::rgb(255, 96, 88),
+            _ => Color::rgb(240, 110, 110),
+        };
     }
     match style {
         ProjStyle::Fireball => Color::rgb(255, 160, 70),
@@ -4959,6 +4974,57 @@ fn projectiles(
                     r * Fixed::from_ratio(72, 100),
                     Color::rgba(255, 250, 236, 210),
                     Fixed::from_int(2),
+                );
+            }
+            ProjStyle::Basketball => {
+                // Crisp spinning pixel-art orange basketball with dark outline,
+                // burnt-orange shadow crescent, specular gleam & rotating black seams!
+                let br = r.max(Fixed::from_int(8));
+                let spin = proj.life * 7;
+                let ca = Fixed::cos_rad(spin);
+                let sa = Fixed::sin_rad(spin);
+                let seam_col = Color::rgba(28, 16, 12, 235);
+                p.disc(
+                    center,
+                    br + Fixed::from_int(4),
+                    Color::rgba(255, 142, 36, 48),
+                );
+                p.disc(
+                    center,
+                    br + Fixed::from_int(2),
+                    Color::rgba(22, 12, 10, 240),
+                );
+                p.disc(center, br, Color::rgb(198, 76, 18));
+                p.disc(
+                    Point::new(center.x - Fixed::ONE, center.y - Fixed::ONE),
+                    br - Fixed::ONE,
+                    color,
+                );
+                // Equatorial & meridian rotating basketball seam curves.
+                let ex = ca * (br - Fixed::ONE);
+                let ey = sa * (br - Fixed::ONE);
+                let px = -sa * (br - Fixed::ONE);
+                let py = ca * (br - Fixed::ONE);
+                p.line(
+                    Point::new(center.x - ex, center.y - ey),
+                    Point::new(center.x + ex, center.y + ey),
+                    seam_col,
+                    Fixed::from_int(2),
+                );
+                p.line(
+                    Point::new(center.x - px, center.y - py),
+                    Point::new(center.x + px, center.y + py),
+                    seam_col,
+                    Fixed::from_int(2),
+                );
+                // Warm top-left specular pixel highlight.
+                p.disc(
+                    Point::new(
+                        center.x - br * Fixed::from_ratio(35, 100),
+                        center.y - br * Fixed::from_ratio(35, 100),
+                    ),
+                    Fixed::from_int(2),
+                    Color::rgb(255, 224, 152),
                 );
             }
             ProjStyle::BigOrb => {

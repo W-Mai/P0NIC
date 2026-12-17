@@ -323,6 +323,7 @@ fn reason(t: Threat) -> Phrase {
         },
         Threat::Shot(p) => match p.style {
             ProjStyle::InterestChain => P::new("Interest chain", "利息锁链"),
+            ProjStyle::Basketball => P::new("Basketball", "反弹篮球"),
             ProjStyle::Laser | ProjStyle::CurveLaser => P::new("Beam shot", "激光弹"),
             ProjStyle::Spore | ProjStyle::Venom => P::new("Toxic shot", "毒液弹"),
             ProjStyle::Star => P::new("Star shot", "星形弹"),
@@ -352,6 +353,7 @@ fn reason(t: Threat) -> Phrase {
         Threat::Grid(_) => P::new("KPI grid", "绩效棋盘"),
         Threat::Sweep(_) => P::new("Laser sweep", "旋转激光"),
         Threat::Link(..) => P::new("Egg link", "虫卵连线"),
+        Threat::GitTether(..) => P::new("Git conflict tether", "Git 冲突激光"),
         Threat::Heat => P::new("Overheat", "过热"),
         Threat::Backfire => P::new("Legacy bug", "祖传 Bug 反噬"),
     }
@@ -423,6 +425,10 @@ fn advice(g: &GameHandle) -> Phrase {
         Threat::Link(..) => P::new(
             "Cross the link quickly. Focus its egg to remove it in a fight.",
             "迅速横穿连线，实战中可集火末端的虫卵切断它。",
+        ),
+        Threat::GitTether(..) => P::new(
+            "Dash across the red-cyan Git laser, or stagger one branch to sever it.",
+            "用闪避穿过红青冲突激光，或集火击破任一分支切断连线。",
         ),
         Threat::Heat => P::new(
             "Head into a cool zone. In combat, break a cooler for relief.",

@@ -345,7 +345,10 @@ impl Enemy {
             && self.hp > Fixed::ZERO
             && (self.boss_role == BossRole::LegacyMonolith
                 || (self.boss_role == BossRole::Standard
-                    && matches!(self.kind, EnemyId::Golem | EnemyId::TheDeadline)))
+                    && matches!(
+                        self.kind,
+                        EnemyId::Golem | EnemyId::TheDeadline | EnemyId::PieChartOverlord
+                    )))
     }
 }
 
@@ -1418,19 +1421,22 @@ impl Sim {
                     timer: Fixed::from_int(10),
                     aux: Fixed::ZERO,
                 });
-                let candidates = [
-                    EnemyId::TheDeadline,
-                    EnemyId::Butcher,
-                    EnemyId::ScopeCreep,
-                    EnemyId::Brood,
-                    EnemyId::TheBurnout,
-                    EnemyId::MergeHell,
-                    EnemyId::Golem,
-                    EnemyId::ProdOutage,
+                let candidates: [(u16, EnemyId); 11] = [
+                    (0, EnemyId::TheDeadline),
+                    (1, EnemyId::Butcher),
+                    (2, EnemyId::ScopeCreep),
+                    (3, EnemyId::Brood),
+                    (4, EnemyId::TheBurnout),
+                    (5, EnemyId::MergeHell),
+                    (6, EnemyId::Golem),
+                    (7, EnemyId::ProdOutage),
+                    (13, EnemyId::KunIdol),
+                    (14, EnemyId::MilkFrogKing),
+                    (15, EnemyId::PieChartOverlord),
                 ];
                 let mut picked = [EnemyId::TheDeadline, EnemyId::Golem];
                 let mut pn = 0usize;
-                for (bit, &cand) in candidates.iter().enumerate() {
+                for &(bit, cand) in &candidates {
                     if (self.boss_arena.defeated_mask & (1u16 << bit)) != 0 && pn < 2 {
                         picked[pn] = cand;
                         pn += 1;
@@ -1670,6 +1676,29 @@ impl Sim {
             tick_cd: Fixed::ZERO,
             oscillate: false,
             half_time: Fixed::ZERO,
+        };
+    }
+
+    fn start_pie_laser(&mut self, idx: usize) {
+        if self.boss_arena.laser.active || idx >= self.enemies.len() {
+            return;
+        }
+        let (bx, by) = (self.enemies[idx].x, self.enemies[idx].y);
+        let aim = Fixed::atan2(self.player.y - by, self.player.x - bx) - Fixed::from_ratio(7, 10);
+        self.boss_arena.laser_uid = Some(self.enemies[idx].uid);
+        self.boss_arena.laser = BossLaser {
+            active: true,
+            origin_x: bx,
+            origin_y: by,
+            angle: aim,
+            angular_vel: Fixed::from_ratio(11, 10),
+            charge_timer: Fixed::ONE,
+            active_timer: Fixed::from_ratio(12, 5),
+            length: Fixed::from_int(760),
+            width: Fixed::from_int(15),
+            tick_cd: Fixed::ZERO,
+            oscillate: true,
+            half_time: Fixed::from_ratio(6, 5),
         };
     }
 
@@ -1943,16 +1972,19 @@ impl Sim {
         if self.boss_arena.locked_ring_slot.is_some() || !self.live_chain_caster() {
             return;
         }
-        let mut occupied = [0u8; MAX_WEAPONS];
-        let mut count = 0;
+        // Lock the highest-tier occupied 6-Ring slot (breaking ties deterministically).
+        let mut best_slot: Option<(u8, u8)> = None;
         for s in 0..MAX_WEAPONS {
-            if !matches!(self.ring_entry(s), RingEntry::Empty) {
-                occupied[count] = s as u8;
-                count += 1;
+            let tier = match self.ring_entry(s) {
+                RingEntry::Empty => continue,
+                RingEntry::Weapon(wi) => self.weapons[wi].tier,
+                RingEntry::Middleware(m) => m.tier,
+            };
+            if best_slot.is_none_or(|(_, bt)| tier > bt) {
+                best_slot = Some((s as u8, tier));
             }
         }
-        if count != 0 {
-            let slot = occupied[self.rng.below(count as u32) as usize];
+        if let Some((slot, _)) = best_slot {
             self.boss_arena.locked_ring_slot = Some(slot);
             self.boss_arena.locked_slot_timer = CHAIN_DURATION;
             if self.middlewares[usize::from(slot)].is_some() {
@@ -2156,11 +2188,17 @@ impl Sim {
             }
             BossNodeKind::GoldenBall => {
                 // Dunk-Counter! Popping KunIdol's orbiting Golden Basketball chunks
-                // -8% HP and slams +50 posture straight into the idol!
+                // -8% HP, slams +50 posture, and bursts a shockwave around the Idol!
                 if let Some(bi) = boss_idx {
+                    let (kx, ky) = (self.enemies[bi].x, self.enemies[bi].y);
                     let chunk = self.enemies[bi].max_hp * Fixed::from_ratio(8, 100);
                     self.counter_damage(bi, chunk);
                     self.add_boss_posture(bi, Fixed::from_int(50));
+                    self.emit(SimEvent::Explosion {
+                        x: kx,
+                        y: ky,
+                        radius: Fixed::from_int(96),
+                    });
                 }
                 self.spawn_pickup(super::PickupKind::Material, nx, ny, 6);
             }
@@ -2457,14 +2495,14 @@ impl Sim {
                     self.spawn_db_shards(bx, by, Fixed::from_ratio(1, 2));
                 }
                 self.start_monolith_laser(bi);
-                // SQL Table-Lock Checkerboard: stamp 3 alternating emerald lock tiles!
+                // SQL Table-Lock Checkerboard: stamp an alternating 5-cell checkerboard around player!
                 let (px, py) = (self.player.x, self.player.y);
-                let offsets = [(0, 0), (112, 0), (-112, 112)];
+                let offsets = [(-112, -112), (112, -112), (0, 0), (-112, 112), (112, 112)];
                 for (ox, oy) in offsets {
                     self.stamp_hazard(
                         px + Fixed::from_int(ox),
                         py + Fixed::from_int(oy),
-                        Fixed::from_int(16),
+                        Fixed::from_int(14),
                         SkyKind::Boulder,
                     );
                 }
@@ -2730,6 +2768,9 @@ impl Sim {
                                 pad,
                             );
                         }
+                        if phase >= 1 {
+                            self.start_pie_laser(bi);
+                        }
                     }
                     _ => {
                         self.boss_arena.gimmick_timer = Fixed::from_int(5);
@@ -2866,19 +2907,55 @@ impl Sim {
                     self.boss_arena.nodes[ni].active = false;
                     self.on_boss_node_destroyed(BossNodeKind::AlarmNode, nx, ny);
                 }
+                BossNodeKind::DbShard => {
+                    // LegacyMonolith DbShards slowly orbit the mainframe and fire emerald prism bolts!
+                    if let Some(mi) = self.boss_node_owner(BossNodeKind::DbShard)
+                        && self.enemies[mi].stagger_timer <= Fixed::ZERO
+                    {
+                        let (mx, my) = (self.enemies[mi].x, self.enemies[mi].y);
+                        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                        let pad = Fixed::from_int(56);
+                        let angle = self.enemies[mi].anim * Fixed::from_ratio(42, 100)
+                            + self.boss_arena.nodes[ni].aux * Fixed::from_int(2) * Fixed::PI / 3;
+                        let sx = (mx + Fixed::cos_rad(angle) * Fixed::from_int(185))
+                            .clamp(rx0 + pad, rx0 + rw - pad);
+                        let sy = (my + Fixed::sin_rad(angle) * Fixed::from_int(140))
+                            .clamp(ry0 + pad, ry0 + rh - pad);
+                        self.boss_arena.nodes[ni].x = sx;
+                        self.boss_arena.nodes[ni].y = sy;
+                        self.boss_arena.nodes[ni].timer += dt;
+                        if !self.cinematic
+                            && self.boss_arena.nodes[ni].timer >= Fixed::from_ratio(13, 5)
+                        {
+                            self.boss_arena.nodes[ni].timer = Fixed::ZERO;
+                            let aim = Fixed::atan2(py - sy, px - sx);
+                            let dmg =
+                                self.enemy_damage(&self.enemies[mi]) * Fixed::from_ratio(9, 20);
+                            self.spawn_enemy_shot(
+                                sx,
+                                sy,
+                                aim,
+                                Fixed::from_int(260),
+                                dmg,
+                                ProjStyle::Star,
+                            );
+                        }
+                    }
+                }
                 BossNodeKind::GoldenBall => {
-                    // Orbits KunIdol in a brisk court arc!
+                    // Orbits KunIdol strictly inside the locked boss arena rect!
                     if let Some(ki) = self.boss_node_owner(BossNodeKind::GoldenBall) {
                         let (kx, ky) = (self.enemies[ki].x, self.enemies[ki].y);
-                        let (bw, bh) = self.world_bounds();
+                        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                        let pad = Fixed::from_int(42);
                         self.boss_arena.nodes[ni].aux += Fixed::from_ratio(17, 10) * dt;
                         let a = self.boss_arena.nodes[ni].aux;
                         self.boss_arena.nodes[ni].x = (kx
                             + Fixed::cos_rad(a) * Fixed::from_int(155))
-                        .clamp(Fixed::from_int(56), bw - Fixed::from_int(56));
+                        .clamp(rx0 + pad, rx0 + rw - pad);
                         self.boss_arena.nodes[ni].y = (ky
                             + Fixed::sin_rad(a) * Fixed::from_int(120))
-                        .clamp(Fixed::from_int(56), bh - Fixed::from_int(56));
+                        .clamp(ry0 + pad, ry0 + rh - pad);
                     }
                     self.boss_arena.nodes[ni].timer -= dt;
                     if self.boss_arena.nodes[ni].timer <= Fixed::ZERO {
@@ -2949,17 +3026,29 @@ impl Sim {
                     kind: EnemyId::Golem,
                 });
             }
-            // Bull Market FOMO Pull: gentle inward attraction (respects dash & walls).
-            if self.boss_arena.nasdaq_bull && self.dash.timer <= Fixed::ZERO {
+            // Bull Market FOMO Pull: gently attracts player AND loose coins toward the Bell Bull!
+            if self.boss_arena.nasdaq_bull {
                 let (nx, ny) = (self.enemies[ni_boss].x, self.enemies[ni_boss].y);
-                let d_n = dist(px, py, nx, ny);
-                if d_n > Fixed::from_int(95) && d_n < Fixed::from_int(350) {
-                    let pull = Fixed::from_int(26) * dt;
-                    let tx = px + (nx - px) / d_n * pull;
-                    let ty = py + (ny - py) / d_n * pull;
-                    if self.tower.fits(tx, ty, self.player.radius, self.mobility()) {
-                        self.player.x = tx;
-                        self.player.y = ty;
+                if self.dash.timer <= Fixed::ZERO {
+                    let d_n = dist(px, py, nx, ny);
+                    if d_n > Fixed::from_int(95) && d_n < Fixed::from_int(350) {
+                        let pull = Fixed::from_int(26) * dt;
+                        let tx = px + (nx - px) / d_n * pull;
+                        let ty = py + (ny - py) / d_n * pull;
+                        if self.tower.fits(tx, ty, self.player.radius, self.mobility()) {
+                            self.player.x = tx;
+                            self.player.y = ty;
+                        }
+                    }
+                }
+                for p in &mut self.pickups {
+                    if p.kind == super::PickupKind::Material {
+                        let dp = dist(p.x, p.y, nx, ny);
+                        if dp > Fixed::from_int(54) && dp < Fixed::from_int(320) {
+                            let cp = Fixed::from_int(42) * dt;
+                            p.x += (nx - p.x) / dp * cp;
+                            p.y += (ny - p.y) / dp * cp;
+                        }
                     }
                 }
             }
@@ -2989,7 +3078,7 @@ impl Sim {
                 {
                     self.boss_arena.tether_cd = Fixed::from_ratio(9, 20);
                     self.hurt_from(
-                        super::Threat::Link(hx, hy, ix, iy),
+                        super::Threat::GitTether(hx, hy, ix, iy),
                         Fixed::from_int(12),
                         px,
                         py,

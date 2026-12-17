@@ -877,7 +877,12 @@ impl Sim {
                             vx = Fixed::ZERO;
                             vy = Fixed::ZERO;
                         } else {
-                            // Crisp mechanical second-hand snap forward!
+                            // Crisp mechanical second-hand snap forward with audible tick!
+                            if self.enemies[i].state != AiState::Chase && !self.cinematic {
+                                self.emit(SimEvent::BossAccent {
+                                    kind: EnemyId::TheDeadline,
+                                });
+                            }
                             self.enemies[i].state = AiState::Chase;
                             vx = dirx * sp * Fixed::from_ratio(28, 10);
                             vy = diry * sp * Fixed::from_ratio(28, 10);
@@ -1027,6 +1032,9 @@ impl Sim {
                             .filter(|n| n.active && n.kind == BossNodeKind::StickyNote)
                             .count() as i32;
                         let bloat_mult = Fixed::ONE + Fixed::from_ratio(notes * 7, 100);
+                        // Physically bloat ScopeCreep radius alongside speed (+5% per note, max +25%)!
+                        let size_mult = Fixed::ONE + Fixed::from_ratio((notes * 5).min(25), 100);
+                        self.enemies[i].radius = self.enemies[i].kind.def().radius * size_mult;
                         let phase = self.enemies[i].phase;
                         let sp = speed
                             * bloat_mult
@@ -1339,6 +1347,36 @@ impl Sim {
                                             ProjStyle::Kunai,
                                         );
                                     }
+                                    // P1 Flanking Dash-Clone: project a phantom mirror strike from
+                                    // the opposite side of the player!
+                                    if self.enemies[i].phase == 0 {
+                                        let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                                        let pad = Fixed::from_int(48);
+                                        let fx = (px * 2 - ex).clamp(rx0 + pad, rx0 + rw - pad);
+                                        let fy = (py * 2 - ey).clamp(ry0 + pad, ry0 + rh - pad);
+                                        let faim = Fixed::atan2(py - fy, px - fx);
+                                        self.add_hazard(Hazard {
+                                            x: fx,
+                                            y: fy,
+                                            radius: Fixed::from_int(56),
+                                            delay: Fixed::from_ratio(11, 20),
+                                            total: Fixed::from_ratio(11, 20),
+                                            damage: dmg,
+                                            kind: HazardKind::BossRing,
+                                            sky: None,
+                                            palm: false,
+                                        });
+                                        for side in [-1i32, 1i32] {
+                                            self.spawn_enemy_shot(
+                                                fx,
+                                                fy,
+                                                faim + Fixed::from_ratio(side * 18, 100),
+                                                Fixed::from_int(285),
+                                                dmg,
+                                                ProjStyle::Merge,
+                                            );
+                                        }
+                                    }
                                     self.enemies[i].attack_cd = Fixed::from_ratio(18, 10);
                                 }
                             }
@@ -1407,6 +1445,9 @@ impl Sim {
                                     && self.rng.chance(Fixed::from_ratio(13, 20))
                                     && self.try_start_boss_blink(i)
                                 {
+                                    self.emit(SimEvent::BossAccent {
+                                        kind: EnemyId::ProdOutage,
+                                    });
                                     vx = Fixed::ZERO;
                                     vy = Fixed::ZERO;
                                 } else {
@@ -1466,19 +1507,21 @@ impl Sim {
                             vx = dirx * sp;
                             vy = diry * sp;
                             if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
-                                let beat = ((self.enemies[i].anim.to_int() / 2) as u32) % 3;
+                                let beat = self.enemies[i].charge_total % 3;
+                                self.enemies[i].charge_total =
+                                    self.enemies[i].charge_total.wrapping_add(1);
                                 let dmg = self.enemy_damage(&self.enemies[i]);
                                 match beat {
                                     0 => {
-                                        // Beat 1: Golden Scepter Wide Arc Sweep!
+                                        // Beat 1: Golden Scepter 7-Bolt Wide Arc Sweep!
                                         let aim = Fixed::atan2(py - ey, px - ex);
-                                        for k in -2..=2i32 {
+                                        for k in -3..=3i32 {
                                             self.spawn_enemy_shot(
                                                 ex,
                                                 ey,
-                                                aim + Fixed::from_ratio(k * 18, 100),
+                                                aim + Fixed::from_ratio(k * 15, 100),
                                                 Fixed::from_int(295),
-                                                dmg * Fixed::from_ratio(3, 5),
+                                                dmg * Fixed::from_ratio(11, 20),
                                                 ProjStyle::Star,
                                             );
                                         }
@@ -1593,7 +1636,7 @@ impl Sim {
                                             aim + off,
                                             Fixed::from_int(305),
                                             dmg,
-                                            ProjStyle::BigOrb,
+                                            ProjStyle::Basketball,
                                             1,
                                         );
                                     }
@@ -1726,8 +1769,10 @@ impl Sim {
                             }
                             if !self.cinematic && self.enemies[i].attack_cd <= Fixed::ZERO {
                                 let dmg = self.enemy_damage(&self.enemies[i]);
-                                // 3-Wedge Rotating Pie-Chart Sector Laser-Pointer Burst!
+                                // 3-Wedge Rotating Pie-Chart Sector Blasts + Laser-Pointer Spokes!
                                 let base = self.boss_arena.pie_angle;
+                                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                                let pad = Fixed::from_int(56);
                                 for w in 0..3i32 {
                                     let spoke = base + Fixed::from_int(w * 2) * Fixed::PI / 3;
                                     self.spawn_enemy_shot(
@@ -1738,6 +1783,22 @@ impl Sim {
                                         dmg * Fixed::from_ratio(3, 5),
                                         ProjStyle::Laser,
                                     );
+                                    // Project a real radial Pie-Chart Sector blast along each wedge!
+                                    let wx = (ex + Fixed::cos_rad(spoke) * Fixed::from_int(145))
+                                        .clamp(rx0 + pad, rx0 + rw - pad);
+                                    let wy = (ey + Fixed::sin_rad(spoke) * Fixed::from_int(120))
+                                        .clamp(ry0 + pad, ry0 + rh - pad);
+                                    self.add_hazard(Hazard {
+                                        x: wx,
+                                        y: wy,
+                                        radius: Fixed::from_int(64),
+                                        delay: Fixed::from_ratio(4, 5),
+                                        total: Fixed::from_ratio(4, 5),
+                                        damage: dmg * Fixed::from_ratio(13, 20),
+                                        kind: HazardKind::BossRing,
+                                        sky: None,
+                                        palm: false,
+                                    });
                                     if phase >= 1 {
                                         self.spawn_enemy_shot(
                                             ex,
@@ -1825,11 +1886,34 @@ impl Sim {
                         self.enemies[i].vx = Fixed::ZERO;
                         self.enemies[i].vy = Fixed::ZERO;
                     } else {
+                        let bkind = self.enemies[i].kind;
+                        let brole = self.enemies[i].boss_role;
+                        let (bx, by) = (self.enemies[i].x, self.enemies[i].y);
                         self.enemies[i].charge_combo = 0;
                         self.enemies[i].charge_total = 0;
                         self.enemies[i].state = AiState::Recover;
                         self.enemies[i].state_time = Fixed::ZERO;
                         self.enemies[i].attack_cd = Fixed::from_int(2);
+                        // Even when a wall cuts Iron Shoulder Check / Butcher Rush short,
+                        // unleash the impact shockwave fan so the finish stays punchy!
+                        if brole == BossRole::Standard
+                            && matches!(bkind, EnemyId::Butcher | EnemyId::KunIdol)
+                        {
+                            let aim = Fixed::atan2(py - by, px - bx);
+                            let dmg =
+                                self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(11, 20);
+                            let half = if bkind == EnemyId::Butcher { 2 } else { 1 };
+                            for k in -half..=half {
+                                self.spawn_enemy_shot(
+                                    bx,
+                                    by,
+                                    aim + Fixed::from_ratio(k * 20, 100),
+                                    Fixed::from_int(310),
+                                    dmg,
+                                    ProjStyle::Kunai,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -2034,26 +2118,37 @@ impl Sim {
                         self.boss_charge_ai(i, dirx, diry, sp * mult, d, true, false);
                         vx = self.enemies[i].vx;
                         vy = self.enemies[i].vy;
-                    } else {
+                    } else if bull {
+                        // Bull Market: 5-way rising emerald-gold star spreads!
                         let aim = Fixed::atan2(py - ey, px - ex);
-                        let style = if bull {
-                            ProjStyle::Star
-                        } else {
-                            ProjStyle::Laser
-                        };
-                        let shot_sp = Fixed::from_int(if bull { 255 } else { 335 });
                         for k in -2..=2i32 {
                             self.spawn_enemy_shot(
                                 ex,
                                 ey,
                                 aim + Fixed::from_ratio(k * 16, 100),
-                                shot_sp,
+                                Fixed::from_int(255),
                                 dmg * Fixed::from_ratio(3, 5),
-                                style,
+                                ProjStyle::Star,
                             );
                         }
-                        self.enemies[i].attack_cd =
-                            Fixed::from_ratio(if bull { 21 } else { 17 }, 10);
+                        self.enemies[i].attack_cd = Fixed::from_ratio(21, 10);
+                    } else {
+                        // Bear Market: rapid downward crimson K-line rain from upper ceiling!
+                        let (rx0, ry0, rw, _) = self.boss_arena_rect();
+                        let top_y = ry0 + Fixed::from_int(34);
+                        for k in -2..=2i32 {
+                            let sx = (px + Fixed::from_int(k * 76))
+                                .clamp(rx0 + Fixed::from_int(44), rx0 + rw - Fixed::from_int(44));
+                            self.spawn_enemy_shot(
+                                sx,
+                                top_y,
+                                Fixed::PI * Fixed::HALF,
+                                Fixed::from_int(345),
+                                dmg * Fixed::from_ratio(3, 5),
+                                ProjStyle::Laser,
+                            );
+                        }
+                        self.enemies[i].attack_cd = Fixed::from_ratio(16, 10);
                     }
                 }
                 (vx, vy)
@@ -2182,7 +2277,9 @@ impl Sim {
                             - Fixed::from_int(i32::from(phase)) * Fixed::from_ratio(3, 10))
                         .max(Fixed::from_int(2));
                         if post_slam
-                            && dist(bx, by, self.player.x, self.player.y) < Fixed::from_int(220)
+                            && (self.enemies[i].kind == EnemyId::MilkFrogKing
+                                || dist(bx, by, self.player.x, self.player.y)
+                                    < Fixed::from_int(220))
                         {
                             let dmg = self.enemy_damage(&self.enemies[i]);
                             self.add_hazard(Hazard {
@@ -2284,13 +2381,41 @@ impl Sim {
         let min_y = ry0 + pad;
         let max_y = (ry0 + rh - pad).max(min_y);
         let (px, py) = (self.player.x, self.player.y);
-        let base_angle = if self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO {
+        let safe_player = er + self.player.radius + Fixed::from_int(60);
+        let min_leap = Fixed::from_int(130);
+        // Undefined404 attempts a true spatial mirror-blink across room center first!
+        if e.boss_role == BossRole::Undefined404 {
+            let rcx = rx0 + rw * Fixed::HALF;
+            let rcy = ry0 + rh * Fixed::HALF;
+            let mx = (rcx * 2 - px).clamp(min_x, max_x);
+            let my = (rcy * 2 - py).clamp(min_y, max_y);
+            if dist(mx, my, px, py) >= safe_player
+                && dist(mx, my, e.x, e.y) >= min_leap
+                && self.tower.fits(mx, my, er, mob)
+            {
+                let blocked_by_pillar = self.boss_arena.nodes.iter().any(|n| {
+                    n.active
+                        && matches!(
+                            n.kind,
+                            super::boss_ai::BossNodeKind::StonePillar
+                                | super::boss_ai::BossNodeKind::SupportPillar
+                        )
+                        && dist(mx, my, n.x, n.y) < er + n.radius + Fixed::from_int(8)
+                });
+                if !blocked_by_pillar {
+                    return Some((mx, my));
+                }
+            }
+        }
+        let mut base_angle = if self.player.vx != Fixed::ZERO || self.player.vy != Fixed::ZERO {
             Fixed::atan2(self.player.vy, self.player.vx)
         } else {
             Fixed::atan2(e.y - py, e.x - px) + Fixed::PI
         };
-        let safe_player = er + self.player.radius + Fixed::from_int(60);
-        let min_leap = Fixed::from_int(130);
+        // ProdOutage stalks from BEHIND the player's back in the dark!
+        if e.boss_role == BossRole::Standard && e.kind == EnemyId::ProdOutage {
+            base_angle += Fixed::PI;
+        }
         let ring = Fixed::from_int(152);
         let offsets = [0i32, 50, -50, 100, -100, 145, -145, 180];
         for deg in offsets {

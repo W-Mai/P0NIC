@@ -1779,18 +1779,26 @@ impl Sim {
                     1 => EnemyId::Butcher,
                     _ => EnemyId::KunIdol,
                 },
-                2 => match self.rng.below(3) {
+                2 => match self.rng.below(4) {
                     0 => EnemyId::ScopeCreep,
                     1 => EnemyId::Brood,
+                    2 => EnemyId::KunIdol,
                     _ => EnemyId::MilkFrogKing,
                 },
-                3 => match self.rng.below(4) {
+                3 => match self.rng.below(5) {
                     0 => EnemyId::TheBurnout,
                     1 => EnemyId::MergeHell,
                     2 => EnemyId::Golem,
+                    3 => EnemyId::MilkFrogKing,
                     _ => EnemyId::PieChartOverlord,
                 },
-                _ => EnemyId::Tyrant,
+                _ => {
+                    if self.tower.lap > 0 && self.rng.below(3) == 0 {
+                        EnemyId::PieChartOverlord
+                    } else {
+                        EnemyId::Tyrant
+                    }
+                }
             };
             self.spawn_enemy(boss, cx, cy, false);
             return;

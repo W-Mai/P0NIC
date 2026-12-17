@@ -26,44 +26,36 @@ impl Sim {
         }
         if self.boss_pending {
             if self.mode == super::RunMode::BossRush {
-                let alt = (self.config.seed & 1) == 1;
+                // 4-variant seed rotation drawing from ALL 12 standard Bosses while
+                // guaranteeing Wave 1 = TheDeadline and 2+ Meme Bosses on every run!
+                let v = (self.config.seed % 4) as usize;
                 let lineup: &[EnemyId] = match self.wave {
                     1 => &[EnemyId::TheDeadline],
-                    2 => {
-                        if alt {
-                            &[EnemyId::KunIdol]
-                        } else {
-                            &[EnemyId::Butcher]
-                        }
-                    }
-                    3 => {
-                        if alt {
-                            &[EnemyId::ScopeCreep]
-                        } else {
-                            &[EnemyId::MilkFrogKing]
-                        }
-                    }
-                    4 => {
-                        if alt {
-                            &[EnemyId::MilkFrogKing]
-                        } else {
-                            &[EnemyId::Brood]
-                        }
-                    }
-                    5 => {
-                        if alt {
-                            &[EnemyId::TheBurnout]
-                        } else {
-                            &[EnemyId::PieChartOverlord]
-                        }
-                    }
-                    _ => {
-                        if alt {
-                            &[EnemyId::PieChartOverlord, EnemyId::ProdOutage]
-                        } else {
-                            &[EnemyId::ProdOutage, EnemyId::Golem]
-                        }
-                    }
+                    2 => match v {
+                        0 | 2 => &[EnemyId::KunIdol],
+                        _ => &[EnemyId::Butcher],
+                    },
+                    3 => match v {
+                        1 | 2 => &[EnemyId::MilkFrogKing],
+                        _ => &[EnemyId::ScopeCreep],
+                    },
+                    4 => match v {
+                        0 => &[EnemyId::Brood],
+                        1 => &[EnemyId::MergeHell],
+                        2 => &[EnemyId::TheBurnout],
+                        _ => &[EnemyId::MilkFrogKing],
+                    },
+                    5 => match v {
+                        0 | 3 => &[EnemyId::PieChartOverlord],
+                        1 => &[EnemyId::TheBurnout],
+                        _ => &[EnemyId::Golem],
+                    },
+                    _ => match v {
+                        0 => &[EnemyId::ProdOutage, EnemyId::Golem],
+                        1 => &[EnemyId::PieChartOverlord, EnemyId::Tyrant],
+                        2 => &[EnemyId::MergeHell, EnemyId::ProdOutage],
+                        _ => &[EnemyId::KunIdol, EnemyId::Tyrant],
+                    },
                 };
                 for (bi, &boss) in lineup.iter().enumerate() {
                     let bx = if lineup.len() > 1 {
@@ -89,7 +81,20 @@ impl Sim {
                         palm: false,
                     });
                 }
-            } else if let Some(boss) = wdef.boss {
+            } else if let Some(base_boss) = wdef.boss {
+                // Classic mid-boss waves (W9, W12, W17) rotate in the 3 Meme Bosses by seed
+                // while keeping W5/W10/W15/W20 Act Boss anchors untouched!
+                let swap = ((self.config.seed ^ u64::from(self.wave)) & 1) == 1;
+                let boss = if swap {
+                    match self.wave {
+                        9 => EnemyId::KunIdol,
+                        12 => EnemyId::MilkFrogKing,
+                        17 => EnemyId::PieChartOverlord,
+                        _ => base_boss,
+                    }
+                } else {
+                    base_boss
+                };
                 let (x, y) = self.edge_point();
                 let r = boss.def().radius;
                 self.add_hazard(Hazard {

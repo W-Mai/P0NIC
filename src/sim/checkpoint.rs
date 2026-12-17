@@ -381,6 +381,7 @@ tags!(ProjStyle {
     MiniCat = 34,
     ReflectedBolt = 35,
     InterestChain = 36,
+    Basketball = 37,
 });
 
 tags!(PropKind {
@@ -974,7 +975,7 @@ record!(Tally {
     crit,
 });
 record!(Loadout { stance, tally });
-tags!(Threat {Body(e)=0,Shot(p)=1,Area(h)=2,Link(x,y,u,v)=3,Heat=4,Sweep(l)=5,Grid(parity)=6,Backfire=7,});
+tags!(Threat {Body(e)=0,Shot(p)=1,Area(h)=2,Link(x,y,u,v)=3,Heat=4,Sweep(l)=5,Grid(parity)=6,Backfire=7,GitTether(x,y,u,v)=8,});
 record!(Injury {
     threat,
     time,

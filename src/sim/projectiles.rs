@@ -51,6 +51,8 @@ pub enum ProjStyle {
     ReflectedBolt,
     /// A live debt-collector link. Ordinary boss orbs never seal a slot.
     InterestChain,
+    /// KunIdol's spinning orange wall-bouncing basketball.
+    Basketball,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -485,8 +487,9 @@ impl Sim {
                 }
             } else {
                 let damage = self.projectiles[i].damage;
+                let style = self.projectiles[i].style;
                 if dist(x, y, px, py) <= radius + self.player.radius {
-                    let chain = self.projectiles[i].style == ProjStyle::InterestChain;
+                    let chain = style == ProjStyle::InterestChain;
                     if self.dash.just_window > Fixed::ZERO {
                         self.try_just_dodge(x, y);
                         removed = chain;
@@ -497,6 +500,38 @@ impl Sim {
                             self.interest_chain_hit();
                         }
                         removed = true;
+                    }
+                } else if style == ProjStyle::Laser {
+                    // ProdOutage Rollback Disruptor bolts physically roll back any
+                    // ServerRack currently being repaired on contact!
+                    for ni in 0..super::boss_ai::MAX_BOSS_NODES {
+                        let n = self.boss_arena.nodes[ni];
+                        if n.active
+                            && n.kind == super::boss_ai::BossNodeKind::ServerRack
+                            && n.aux < Fixed::ONE
+                            && n.timer > Fixed::ZERO
+                            && dist(x, y, n.x, n.y) <= radius + n.radius
+                        {
+                            self.boss_arena.nodes[ni].timer = (self.boss_arena.nodes[ni].timer
+                                - Fixed::from_ratio(13, 20))
+                            .max(Fixed::ZERO);
+                            self.emit(SimEvent::CoverImpact {
+                                x: n.x,
+                                y: n.y,
+                                glass: false,
+                            });
+                            removed = true;
+                            break;
+                        }
+                    }
+                    if !removed
+                        && self.projectiles[i].last_hit != u32::MAX
+                        && dist(x, y, px, py) <= radius + self.player.radius + Fixed::from_int(14)
+                    {
+                        self.projectiles[i].last_hit = u32::MAX;
+                        self.meta.record_graze();
+                        self.try_just_dodge(x, y);
+                        self.emit(SimEvent::Graze { x, y });
                     }
                 } else if self.projectiles[i].last_hit != u32::MAX
                     && dist(x, y, px, py) <= radius + self.player.radius + Fixed::from_int(14)
@@ -582,6 +617,7 @@ impl Sim {
     ) {
         debug_assert!(self.projectiles.len() < super::MAX_PROJECTILES);
         let radius = match style {
+            ProjStyle::Basketball => Fixed::from_int(10),
             ProjStyle::BossOrb | ProjStyle::InterestChain => Fixed::from_int(8),
             _ => Fixed::from_int(5),
         };

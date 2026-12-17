@@ -1914,6 +1914,13 @@ fn boss_tactical_text(game: &crate::model::GameHandle) -> String {
                     format!("Pies x{}", hud.boss_obj_cur)
                 }
             }
+            GoldenBall if hud.boss_obj_cur > 1 => {
+                if zh {
+                    format!("打爆金球 x{}", hud.boss_obj_cur)
+                } else {
+                    format!("Dunk balls x{}", hud.boss_obj_cur)
+                }
+            }
             _ => {
                 let p = active_tactical_phrase(game);
                 if zh { p.zh } else { p.en }.to_string()

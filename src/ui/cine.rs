@@ -169,9 +169,11 @@ fn act_badge_for_boss(boss: EnemyId, role: BossRole, major: bool) -> Phrase {
         return i18n::ACT_MID_BADGE;
     }
     match boss {
-        EnemyId::Butcher => i18n::ACT_2_BADGE,
-        EnemyId::Brood => i18n::ACT_3_BADGE,
-        EnemyId::Golem => i18n::ACT_4_BADGE,
+        EnemyId::Butcher | EnemyId::TheDeadline | EnemyId::KunIdol => i18n::ACT_2_BADGE,
+        EnemyId::Brood | EnemyId::ScopeCreep | EnemyId::MilkFrogKing => i18n::ACT_3_BADGE,
+        EnemyId::Golem | EnemyId::TheBurnout | EnemyId::MergeHell | EnemyId::PieChartOverlord => {
+            i18n::ACT_4_BADGE
+        }
         _ => i18n::ACT_5_BADGE,
     }
 }
