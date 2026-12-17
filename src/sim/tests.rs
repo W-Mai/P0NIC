@@ -4428,9 +4428,10 @@ fn directional_auto_aim_targets_furnishings_and_water_dispenser_chills() {
 fn classic_20_wave_office_campus_is_dense_non_overlapping_and_keeps_center_clear() {
     let f = Fixed::from_int;
     let (cx, cy) = (ARENA_W * Fixed::HALF, ARENA_H * Fixed::HALF);
+    let mut prev_sig: Vec<(u8, i32, i32)> = Vec::new();
     for wave in 1..=WAVE_COUNT {
         let mut sim = Sim::new(RunConfig {
-            seed: 42 + u64::from(wave),
+            seed: 42,
             ..cfg(WeaponId::Missile)
         });
         sim.wave = wave;
@@ -4442,10 +4443,31 @@ fn classic_20_wave_office_campus_is_dense_non_overlapping_and_keeps_center_clear
             .copied()
             .filter(|p| p.active)
             .collect();
+        let is_boss = wave.is_multiple_of(5);
+        let min_total = if is_boss { 55 } else { 65 };
         assert!(
-            active.len() >= 42,
-            "wave {wave} expected dense office campus (>=42 props), got {}",
+            active.len() >= min_total,
+            "wave {wave} expected real clustered office campus (>={min_total} props), got {}",
             active.len()
+        );
+        assert!(
+            props::MAX_PROPS - active.len() >= props::MAX_PROPS / 8,
+            "wave {wave} exhausted reserved prop slots ({} active)",
+            active.len()
+        );
+        let in_start_view = active
+            .iter()
+            .filter(|p| (p.x - cx).abs() <= f(320) && (p.y - cy).abs() <= f(220))
+            .count();
+        let min_view = if is_boss { 8 } else { 12 };
+        assert!(
+            in_start_view >= min_view,
+            "wave {wave} Frame-1 640x440 viewport too sparse (need >={min_view}, got {in_start_view})"
+        );
+        let active_zones = sim.world_props.zones.iter().filter(|z| z.active).count();
+        assert!(
+            active_zones >= 4,
+            "wave {wave} expected >=4 synced FloorZone inlays, got {active_zones}"
         );
         assert!(
             active.iter().any(|p| p.kind == PropKind::StonePillar),
@@ -4466,6 +4488,19 @@ fn classic_20_wave_office_campus_is_dense_non_overlapping_and_keeps_center_clear
                 );
             }
         }
+        let sig: Vec<(u8, i32, i32)> = active
+            .iter()
+            .map(|p| (p.kind as u8, p.x.to_int(), p.y.to_int()))
+            .collect();
+        if !prev_sig.is_empty() {
+            assert_ne!(
+                sig,
+                prev_sig,
+                "wave {wave} must vary organically from wave {}",
+                wave - 1
+            );
+        }
+        prev_sig = sig;
     }
 }
 

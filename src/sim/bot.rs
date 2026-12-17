@@ -318,6 +318,48 @@ pub fn bot_move(sim: &Sim) -> MoveInput {
         ax += (Fixed64::from_fixed(cx) - px64) / Fixed64::from_int(500);
         ay += (Fixed64::from_fixed(cy) - py64) / Fixed64::from_int(500);
     }
+    // Gently skirt the single nearest solid office prop with a tangential glide
+    // so the bot slides smoothly around multi-desk islands without summing forces
+    // from adjacent props into a local-minimum trap against chasing bosses.
+    if !sought_safe_zone {
+        let mut closest: Option<(Fixed, Fixed, Fixed, Fixed)> = None;
+        for p in &sim.world_props.props {
+            if !p.blocks_actor() {
+                continue;
+            }
+            let avoid = p.radius + sim.player.radius + Fixed::from_int(26);
+            let dx = px - p.x;
+            let dy = py - p.y;
+            if dx.abs() >= avoid || dy.abs() >= avoid {
+                continue;
+            }
+            let d = dist(px, py, p.x, p.y).max(Fixed::ONE);
+            if d < avoid && closest.is_none_or(|(bd, _, _, _)| d < bd) {
+                closest = Some((d, avoid, dx, dy));
+            }
+        }
+        if let Some((d, avoid, dx, dy)) = closest {
+            let d64 = Fixed64::from_fixed(d);
+            let a64 = Fixed64::from_fixed(avoid);
+            let w = (a64 - d64) / a64;
+            let nx = Fixed64::from_fixed(dx) / d64;
+            let ny = Fixed64::from_fixed(dy) / d64;
+            let push = Fixed64::from_int(12) * w;
+            ax += nx * push;
+            ay += ny * push;
+            // Slide along whichever tangent aligns with the current escape heading
+            // (`(ax, ay)` already blends enemy threats, hazards, and wall margins).
+            let (tx, ty) = (-ny, nx);
+            let dot = ax * tx + ay * ty;
+            let sign = if dot >= Fixed64::ZERO {
+                Fixed64::ONE
+            } else {
+                -Fixed64::ONE
+            };
+            ax += tx * sign * push;
+            ay += ty * sign * push;
+        }
+    }
     let len = (ax.mul_wide(ax) + ay.mul_wide(ay)).sqrt();
     let len = len.max(Fixed64::from_fixed(Fixed::from_ratio(1, 256)));
     let wanted = MoveInput {
@@ -339,17 +381,23 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
     let gap = hero.radius + speed / 4;
     let edge = !sim.tower.active
         && (hero.x < gap || hero.x > ARENA_W - gap || hero.y < gap || hero.y > ARENA_H - gap);
-    let has_blocking_props = sim.world_props.props.iter().any(|v| v.blocks_actor())
-        || sim.boss_arena.nodes.iter().any(|n| {
-            n.active
-                && matches!(
-                    n.kind,
-                    BossNodeKind::StonePillar | BossNodeKind::SupportPillar
-                )
-        });
+    let prop_reach = gap + Fixed::from_int(36);
+    let near_blocking_prop = sim.world_props.props.iter().any(|v| {
+        v.blocks_actor()
+            && (v.x - hero.x).abs() < prop_reach + v.radius
+            && (v.y - hero.y).abs() < prop_reach + v.radius
+    }) || sim.boss_arena.nodes.iter().any(|n| {
+        n.active
+            && matches!(
+                n.kind,
+                BossNodeKind::StonePillar | BossNodeKind::SupportPillar
+            )
+            && (n.x - hero.x).abs() < prop_reach + n.radius
+            && (n.y - hero.y).abs() < prop_reach + n.radius
+    });
     let tight = sim.tower.active_combat_room.is_some()
         || edge
-        || (!sim.tower.active && (sim.tower.has_floor() || has_blocking_props));
+        || (!sim.tower.active && (sim.tower.has_floor() || near_blocking_prop));
     let check_shots = hero.invuln <= Fixed::ZERO && !sim.projectiles.is_empty();
     if !tight && !check_shots {
         return wanted;
@@ -444,6 +492,17 @@ fn dodge_path(sim: &Sim, wanted: MoveInput) -> MoveInput {
                 continue;
             }
             let d = dist(tx, ty, e.x + e.vx / 4, e.y + e.vy / 4) - e.radius - hero.radius;
+            gap = gap.min(d);
+        }
+        for h in &sim.hazards {
+            if h.damage <= Fixed::ZERO
+                || h.delay > Fixed::from_ratio(45, 100)
+                || !h.reaches(sim.mobility())
+            {
+                continue;
+            }
+            let (hx, hy) = h.closest(tx, ty);
+            let d = dist(tx, ty, hx, hy) - h.radius - hero.radius;
             gap = gap.min(d);
         }
         // A short commitment to the previous stride prevents the two

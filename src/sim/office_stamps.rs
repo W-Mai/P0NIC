@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Shared clustered office furniture stamps used by BOTH Tower rooms
 //! (`interiors.rs`) and Classic 20-Wave / Boss Rush campuses (`props.rs`).
 //!
@@ -110,12 +109,12 @@ impl StampCtx {
             flip_y,
             room: None,
             room_id: 0,
-            min_x: f(28),
-            max_x: super::ARENA_W - f(28),
-            min_y: f(28),
-            max_y: super::ARENA_H - f(28),
-            center_clear_r: 118,
-            player_clear_r: 108,
+            min_x: f(20),
+            max_x: super::ARENA_W - f(20),
+            min_y: f(20),
+            max_y: super::ARENA_H - f(20),
+            center_clear_r: 122,
+            player_clear_r: 112,
             door_apron: 0,
             reserve_slots: 16,
             extra_gap: 1,
@@ -550,8 +549,8 @@ pub(super) fn stamp_secondary_bay(
     }
 }
 
-/// 8. Classic 1600×1000 wall-hugging perimeter office trim (keeps the main N/S and E/W
-///    avenues clear while dressing the outer walls with real office fixtures).
+/// 8. Classic 1600×1000 wall-flush perimeter office trim (keeps the main N/S, E/W
+///    avenues and the 130u outer perimeter boulevard wide open while dressing the walls).
 pub(super) fn stamp_perimeter_office_trim(
     sim: &mut Sim,
     ctx: &StampCtx,
@@ -559,27 +558,27 @@ pub(super) fn stamp_perimeter_office_trim(
 ) -> usize {
     use PropKind::*;
     let mut placed = 0;
-    for &wx in &[-640, -340, 340, 640] {
+    for &wx in &[-620, -340, 340, 620] {
         match theme {
             OfficeTheme::Office => {
-                placed += usize::from(ctx.place(sim, Archive, wx - 18, -445, 1));
-                placed += usize::from(ctx.place(sim, Archive, wx + 18, -445, 1));
+                placed += usize::from(ctx.place(sim, Archive, wx - 18, -462, 1));
+                placed += usize::from(ctx.place(sim, Archive, wx + 18, -462, 1));
                 let south = if wx < 0 { Planter } else { Whiteboard };
-                placed += usize::from(ctx.place(sim, south, wx, 445, 3));
+                placed += usize::from(ctx.place(sim, south, wx, 462, 3));
             }
             OfficeTheme::Pantry => {
                 let north = if wx.abs() > 500 { Planter } else { Couch };
                 let south = if wx.abs() > 500 { Archive } else { Whiteboard };
-                placed += usize::from(ctx.place(sim, north, wx, -445, 1));
-                placed += usize::from(ctx.place(sim, south, wx, 445, 3));
+                placed += usize::from(ctx.place(sim, north, wx, -460, 1));
+                placed += usize::from(ctx.place(sim, south, wx, 462, 3));
             }
             OfficeTheme::Server => {
-                placed += usize::from(ctx.place(sim, CableReel, wx, -445, 1));
-                placed += usize::from(ctx.place(sim, Archive, wx, 445, 3));
+                placed += usize::from(ctx.place(sim, CableReel, wx, -462, 1));
+                placed += usize::from(ctx.place(sim, Archive, wx, 462, 3));
             }
             OfficeTheme::Exec => {
-                placed += usize::from(ctx.place(sim, Planter, wx, -445, 1));
-                placed += usize::from(ctx.place(sim, Bollard, wx, 445, 3));
+                placed += usize::from(ctx.place(sim, Planter, wx, -462, 1));
+                placed += usize::from(ctx.place(sim, Bollard, wx, 462, 3));
             }
         }
     }
@@ -589,8 +588,8 @@ pub(super) fn stamp_perimeter_office_trim(
             OfficeTheme::Pantry => VendingShredder,
             OfficeTheme::Office | OfficeTheme::Exec => Archive,
         };
-        placed += usize::from(ctx.place(sim, side, -738, wy, 4));
-        placed += usize::from(ctx.place(sim, side, 738, wy, 2));
+        placed += usize::from(ctx.place(sim, side, -760, wy, 4));
+        placed += usize::from(ctx.place(sim, side, 760, wy, 2));
     }
     placed
 }

@@ -399,7 +399,7 @@ pub struct Fx {
     pub view_rect: Rect,
     /// Visible actor uids (player sentinel + nearest on-screen enemies), shared
     /// by the ground shadows, actor pass and overhead readouts.
-    pub visible: [u32; 128],
+    pub visible: [u32; super::stage::CAP],
     pub visible_count: usize,
     pub(super) actors: Vec<super::stage::Actor>,
     pub hurt: Fixed,
@@ -485,7 +485,7 @@ impl Default for Fx {
                 Fixed::from_int(1280),
                 Fixed::from_int(720),
             ),
-            visible: [0u32; 128],
+            visible: [0u32; super::stage::CAP],
             visible_count: 0,
             actors: Vec::with_capacity(super::stage::CAP),
             hurt: Fixed::ZERO,

@@ -515,7 +515,7 @@ impl Sim {
         } else {
             Fixed::from_int(120)
         };
-        if self.tower.active {
+        if self.tower.has_floor() {
             // The entire footprint lands simultaneously. Clear only the
             // ordinary panes accepted by collector_entry, even if one pane
             // would occlude another from a point blast at the centre.

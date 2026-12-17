@@ -41,11 +41,11 @@ pub const PEDESTAL_REWARD_UID_BASE: u32 = PEDESTAL_PLINTH_UID_BASE - MAX_PEDESTA
 /// Sentinel uids for solid 3D BossArena structures (`StonePillar`, `SupportPillar`, `ServerRack`, `CryoCooler`).
 pub const BOSS_NODE_UID_BASE: u32 = PEDESTAL_REWARD_UID_BASE - crate::sim::MAX_BOSS_NODES as u32;
 /// Maximum visible 3D world props mounted concurrently inside `CAP`.
-const MAX_VISIBLE_PROPS: usize = 34;
+const MAX_VISIBLE_PROPS: usize = 96;
 /// Maximum visible 3D pedestals mounted concurrently (2 members each: plinth + reward).
 const MAX_VISIBLE_PEDESTALS: usize = 8;
-/// Maximum simultaneous stage members (player + nearest enemies + the hero's parts).
-pub const CAP: usize = 128;
+/// Maximum simultaneous stage members (player + nearest enemies + office props + hero's parts).
+pub const CAP: usize = 192;
 /// The hero's own stage members: shadow, base head/back (non-set items),
 /// 8 layered set heads, 8 layered set backs, up to 5 orbiters, 6 aura cubes,
 /// and 4 pop sparkles (`34 <= 63`, fitting cleanly in `u64` portrait masks).

@@ -1273,7 +1273,10 @@ impl Sim {
                         } else {
                             !matches!(
                                 TileKind::from_u8(v),
-                                TileKind::Floor | TileKind::Gap | TileKind::Plinth
+                                TileKind::Floor
+                                    | TileKind::Gap
+                                    | TileKind::Plinth
+                                    | TileKind::WallGlass
                             )
                         }
                     })))
@@ -1413,9 +1416,11 @@ mod tests {
     #[test]
     fn a_v11_run_keeps_the_original_floor_and_rebuilds_hover_from_gear() {
         let mut s = run(RunMode::Classic);
-        for p in &mut s.world_props.props {
+        for p in &mut s.world_props.props[..LEGACY_MAX_PROPS] {
             p.facing = 0;
         }
+        s.world_props.props[LEGACY_MAX_PROPS..].fill(Prop::default());
+        s.world_props.zones = [props::FloorZone::default(); props::MAX_FLOOR_ZONES];
         s.grant_item(ItemId::LieFlat, 1);
         let mut saved = bytes(&s);
         // v11 ends after the sweep owner and its checksum.
@@ -1587,9 +1592,11 @@ mod tests {
     #[test]
     fn v7_keeps_the_shop_rng_and_starts_with_no_historical_triggers() {
         let mut sim = run(RunMode::Classic);
-        for p in &mut sim.world_props.props {
+        for p in &mut sim.world_props.props[..LEGACY_MAX_PROPS] {
             p.facing = 0;
         }
+        sim.world_props.props[LEGACY_MAX_PROPS..].fill(Prop::default());
+        sim.world_props.zones = [props::FloorZone::default(); props::MAX_FLOOR_ZONES];
         sim.phase = Phase::Shop;
         sim.gen_offers();
         sim.clearance_draws = 1;
@@ -1600,9 +1607,11 @@ mod tests {
     #[test]
     fn v6_keeps_the_current_xp_bar_then_switches_to_the_new_curve() {
         let mut sim = run(RunMode::Classic);
-        for p in &mut sim.world_props.props {
+        for p in &mut sim.world_props.props[..LEGACY_MAX_PROPS] {
             p.facing = 0;
         }
+        sim.world_props.props[LEGACY_MAX_PROPS..].fill(Prop::default());
+        sim.world_props.zones = [props::FloorZone::default(); props::MAX_FLOOR_ZONES];
         sim.player.level = 20;
         sim.player.xp_next = 101;
         sim.player.xp = 100;

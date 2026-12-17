@@ -218,6 +218,11 @@ impl Sim {
         if route == RouteForkKind::PantryIncident {
             slot(4, a, TileKind::Plinth);
             slot(15, b, TileKind::Plinth);
+            // Breakable glass café screens framing the cross-avenue.
+            slot(6, 3, TileKind::WallGlass);
+            slot(13, 3, TileKind::WallGlass);
+            slot(6, 9, TileKind::WallGlass);
+            slot(13, 9, TileKind::WallGlass);
         } else {
             slot(left, a, TileKind::Gap);
             slot(
@@ -232,6 +237,14 @@ impl Sim {
             if server || self.wave >= 11 {
                 slot(left, a + 1, TileKind::Gap);
                 slot(right, b + 1, TileKind::Gap);
+                if self.wave.is_multiple_of(2) {
+                    slot(6, 4, TileKind::WallGlass);
+                    slot(13, 8, TileKind::WallGlass);
+                }
+            } else {
+                // Act II department glass dividers framing the office floor.
+                slot(6, a, TileKind::WallGlass);
+                slot(13, b, TileKind::WallGlass);
             }
         }
     }
