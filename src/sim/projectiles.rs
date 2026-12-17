@@ -257,6 +257,35 @@ impl Sim {
                         self.projectiles.push(twin);
                     }
                 }
+            } else if !self.projectiles[i].from_player && self.projectiles[i].bounce_left > 0 {
+                // Enemy rebounding shots (KunIdol basketballs & Undefined404 glitch bolts)
+                // ricochet crisply off boss room boundaries!
+                let (rx0, ry0, rw, rh) = self.boss_arena_rect();
+                let pad = Fixed::from_int(14);
+                let (min_x, max_x) = (rx0 + pad, rx0 + rw - pad);
+                let (min_y, max_y) = (ry0 + pad, ry0 + rh - pad);
+                let mut bounced = false;
+                if self.projectiles[i].x < min_x && self.projectiles[i].vx < Fixed::ZERO {
+                    self.projectiles[i].x = min_x;
+                    self.projectiles[i].vx = -self.projectiles[i].vx;
+                    bounced = true;
+                } else if self.projectiles[i].x > max_x && self.projectiles[i].vx > Fixed::ZERO {
+                    self.projectiles[i].x = max_x;
+                    self.projectiles[i].vx = -self.projectiles[i].vx;
+                    bounced = true;
+                }
+                if self.projectiles[i].y < min_y && self.projectiles[i].vy < Fixed::ZERO {
+                    self.projectiles[i].y = min_y;
+                    self.projectiles[i].vy = -self.projectiles[i].vy;
+                    bounced = true;
+                } else if self.projectiles[i].y > max_y && self.projectiles[i].vy > Fixed::ZERO {
+                    self.projectiles[i].y = max_y;
+                    self.projectiles[i].vy = -self.projectiles[i].vy;
+                    bounced = true;
+                }
+                if bounced {
+                    self.projectiles[i].bounce_left -= 1;
+                }
             }
             // Sine-wave bullets sway perpendicular to travel.
             if self.projectiles[i].sway != Fixed::ZERO {
@@ -513,6 +542,33 @@ impl Sim {
             damage,
             style,
         );
+        self.emit(super::SimEvent::EnemyShot { x, y });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_enemy_bouncy_shot(
+        &mut self,
+        x: Fixed,
+        y: Fixed,
+        aim: Fixed,
+        speed: Fixed,
+        damage: Fixed,
+        style: ProjStyle,
+        bounces: u8,
+    ) {
+        if self.projectiles.len() >= super::MAX_PROJECTILES {
+            return;
+        }
+        self.push_enemy_projectile(
+            x,
+            y,
+            [Fixed::cos_rad(aim) * speed, Fixed::sin_rad(aim) * speed],
+            damage,
+            style,
+        );
+        if let Some(p) = self.projectiles.last_mut() {
+            p.bounce_left = bounces;
+        }
         self.emit(super::SimEvent::EnemyShot { x, y });
     }
 

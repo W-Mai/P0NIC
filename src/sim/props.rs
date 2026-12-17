@@ -1313,6 +1313,44 @@ impl Sim {
         hit_kind
     }
 
+    /// Heavy charging or stomping bosses bulldoze destructible office furniture
+    /// (`CubicleDesk`, `TaskChair`, `CubiclePartition`, `ConferenceTable`, etc.)
+    /// into flying splinters while sparing indestructible `StonePillar` cover,
+    /// `Shopkeeper`, portals, and room-task switches.
+    pub(crate) fn boss_bulldoze_furniture(&mut self, x: Fixed, y: Fixed, radius: Fixed) -> usize {
+        let mut smashed = [(PropKind::CubicleDesk, Fixed::ZERO, Fixed::ZERO, 0u8); 4];
+        let mut n = 0usize;
+        for i in 0..MAX_PROPS {
+            if n >= smashed.len() {
+                break;
+            }
+            let prop = self.world_props.props[i];
+            if !prop.active
+                || !prop.destructible()
+                || matches!(prop.kind, PropKind::StonePillar | PropKind::Shopkeeper)
+                || self.spare_switch(&prop)
+            {
+                continue;
+            }
+            if dist(x, y, prop.x, prop.y) <= radius + prop.radius
+                && self.tower.shot_path_clear(x, y, prop.x, prop.y)
+            {
+                self.world_props.props[i].active = false;
+                smashed[n] = (prop.kind, prop.x, prop.y, prop.room_id);
+                n += 1;
+            }
+        }
+        for &(kind, px, py, room_id) in &smashed[..n] {
+            self.emit(SimEvent::Explosion {
+                x: px,
+                y: py,
+                radius: Fixed::from_int(44),
+            });
+            self.on_prop_destroyed(kind, px, py, room_id);
+        }
+        n
+    }
+
     fn trigger_shop_robbery(&mut self, x: Fixed, y: Fixed) {
         self.feats.visit_shop();
         self.world_props.shop_robbed = true;

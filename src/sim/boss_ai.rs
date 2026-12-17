@@ -2260,6 +2260,10 @@ impl Sim {
         let mut live_boss_idx: Option<usize> = None;
         let mut brood = None;
         let mut burnout = None;
+        let mut merge_head = None;
+        let mut merge_incoming = None;
+        let mut nasdaq_idx = None;
+        let mut pie_idx = None;
         for i in 0..self.enemies.len() {
             if !self.enemies[i].alive || self.enemies[i].hp <= Fixed::ZERO {
                 continue;
@@ -2270,12 +2274,14 @@ impl Sim {
             if self.boss_uid == Some(self.enemies[i].uid) || live_boss_idx.is_none() {
                 live_boss_idx = Some(i);
             }
-            if self.enemies[i].boss_role == BossRole::Standard {
-                match self.enemies[i].kind {
-                    EnemyId::Brood => brood = Some(i),
-                    EnemyId::TheBurnout => burnout = Some(i),
-                    _ => {}
-                }
+            match (self.enemies[i].boss_role, self.enemies[i].kind) {
+                (BossRole::Standard, EnemyId::Brood) => brood = Some(i),
+                (BossRole::Standard, EnemyId::TheBurnout) => burnout = Some(i),
+                (BossRole::Standard, EnemyId::MergeHell) => merge_head = Some(i),
+                (BossRole::MergeIncoming, _) => merge_incoming = Some(i),
+                (BossRole::NasdaqBehemoth, _) => nasdaq_idx = Some(i),
+                (BossRole::Standard, EnemyId::PieChartOverlord) => pie_idx = Some(i),
+                _ => {}
             }
             // The phase shield overlaps the camera move. Beyond that shield,
             // watching a shot must neither spend a break nor refill the budget.
@@ -2312,6 +2318,48 @@ impl Sim {
                         radius: Fixed::from_int(110),
                     });
                     self.trigger_boss_stagger(i, BOSS_STAGGER_DURATION);
+                }
+            }
+
+            // Golem cover-shatter: if Golem crashes into a StonePillar in P3+, shatter
+            // it into a 5-shard directional rock shrapnel cone!
+            if self.enemies[i].kind == EnemyId::Golem
+                && self.enemies[i].boss_role == BossRole::Standard
+                && self.enemies[i].phase >= 2
+                && self.enemies[i].state == AiState::Dash
+            {
+                let (gx, gy, gr) = (self.enemies[i].x, self.enemies[i].y, self.enemies[i].radius);
+                let mut hit_rock = None;
+                for n in &mut self.boss_arena.nodes {
+                    if n.active
+                        && n.kind == BossNodeKind::StonePillar
+                        && dist(gx, gy, n.x, n.y) <= gr + n.radius
+                    {
+                        n.active = false;
+                        hit_rock = Some((n.x, n.y));
+                        break;
+                    }
+                }
+                if let Some((rx, ry)) = hit_rock {
+                    self.emit(SimEvent::Explosion {
+                        x: rx,
+                        y: ry,
+                        radius: Fixed::from_int(96),
+                    });
+                    let base = Fixed::atan2(ry - gy, rx - gx);
+                    let dmg = self.enemy_damage(&self.enemies[i]) * Fixed::from_ratio(3, 5);
+                    for k in -2..=2i32 {
+                        let a = base + Fixed::from_ratio(k * 22, 100);
+                        self.spawn_enemy_shot(
+                            rx,
+                            ry,
+                            a,
+                            Fixed::from_int(310),
+                            dmg,
+                            ProjStyle::BigOrb,
+                        );
+                    }
+                    self.add_shield(Fixed::from_int(6));
                 }
             }
         }
@@ -2409,8 +2457,17 @@ impl Sim {
                     self.spawn_db_shards(bx, by, Fixed::from_ratio(1, 2));
                 }
                 self.start_monolith_laser(bi);
+                // SQL Table-Lock Checkerboard: stamp 3 alternating emerald lock tiles!
                 let (px, py) = (self.player.x, self.player.y);
-                self.stamp_hazard(px, py, Fixed::from_int(18), SkyKind::Boulder);
+                let offsets = [(0, 0), (112, 0), (-112, 112)];
+                for (ox, oy) in offsets {
+                    self.stamp_hazard(
+                        px + Fixed::from_int(ox),
+                        py + Fixed::from_int(oy),
+                        Fixed::from_int(16),
+                        SkyKind::Boulder,
+                    );
+                }
             } else {
                 let (rx0, ry0, rw, rh) = self.boss_arena_rect();
                 let (rcx, rcy) = (rx0 + rw * Fixed::HALF, ry0 + rh * Fixed::HALF);
@@ -2867,9 +2924,76 @@ impl Sim {
             }
         }
 
-        // 6. TheBurnout heat buildup / cooling & Brood P2+ violet coupling laser collision.
+        // 6. TheBurnout heat buildup / cooling, Brood P2+ violet coupling laser,
+        //    MergeHell live red-cyan Git Conflict Laser Tether, Nasdaq Bull/Bear cycle,
+        //    and PieChartOverlord continuous sector rotation.
         self.boss_arena.player_in_cool_zone = in_cool_zone;
         self.boss_arena.coupling_tick_cd = (self.boss_arena.coupling_tick_cd - dt).max(Fixed::ZERO);
+        self.boss_arena.tether_cd = (self.boss_arena.tether_cd - dt).max(Fixed::ZERO);
+        if let Some(pi_boss) = pie_idx
+            && self.enemies[pi_boss].stagger_timer <= Fixed::ZERO
+        {
+            self.boss_arena.pie_angle += Fixed::from_ratio(17, 20) * dt;
+            if self.boss_arena.pie_angle >= Fixed::PI * 2 {
+                self.boss_arena.pie_angle -= Fixed::PI * 2;
+            }
+        }
+        if let Some(ni_boss) = nasdaq_idx
+            && self.enemies[ni_boss].stagger_timer <= Fixed::ZERO
+        {
+            self.boss_arena.step_tick_cd += dt;
+            if self.boss_arena.step_tick_cd >= Fixed::from_int(6) {
+                self.boss_arena.step_tick_cd = Fixed::ZERO;
+                self.boss_arena.nasdaq_bull = !self.boss_arena.nasdaq_bull;
+            }
+            // Bull Market FOMO Pull: gentle inward attraction (respects dash & walls).
+            if self.boss_arena.nasdaq_bull && self.dash.timer <= Fixed::ZERO {
+                let (nx, ny) = (self.enemies[ni_boss].x, self.enemies[ni_boss].y);
+                let d_n = dist(px, py, nx, ny);
+                if d_n > Fixed::from_int(95) && d_n < Fixed::from_int(350) {
+                    let pull = Fixed::from_int(26) * dt;
+                    let tx = px + (nx - px) / d_n * pull;
+                    let ty = py + (ny - py) / d_n * pull;
+                    if self.tower.fits(tx, ty, self.player.radius, self.mobility()) {
+                        self.player.x = tx;
+                        self.player.y = ty;
+                    }
+                }
+            }
+        }
+        if let (Some(hi), Some(ii)) = (merge_head, merge_incoming)
+            && !self.enemies[hi].merge_frozen()
+            && !self.enemies[ii].merge_frozen()
+            && self.enemies[hi].stagger_timer <= Fixed::ZERO
+            && self.enemies[ii].stagger_timer <= Fixed::ZERO
+            && self.boss_arena.tether_cd <= Fixed::ZERO
+        {
+            let (hx, hy) = (self.enemies[hi].x, self.enemies[hi].y);
+            let (ix, iy) = (self.enemies[ii].x, self.enemies[ii].y);
+            let vx = ix - hx;
+            let vy = iy - hy;
+            let len = (vx * vx + vy * vy).sqrt();
+            if len > Fixed::from_int(24) {
+                let ux = vx / len;
+                let uy = vy / len;
+                let rx = px - hx;
+                let ry = py - hy;
+                let proj = rx * ux + ry * uy;
+                let perp = (rx * uy - ry * ux).abs();
+                if proj > Fixed::from_int(18)
+                    && proj < len - Fixed::from_int(18)
+                    && perp <= self.player.radius + Fixed::from_int(8)
+                {
+                    self.boss_arena.tether_cd = Fixed::from_ratio(9, 20);
+                    self.hurt_from(
+                        super::Threat::Link(hx, hy, ix, iy),
+                        Fixed::from_int(12),
+                        px,
+                        py,
+                    );
+                }
+            }
+        }
         if let Some(i) = brood
             && self.enemies[i].phase >= 1
             && self.enemies[i].stagger_timer <= Fixed::ZERO
