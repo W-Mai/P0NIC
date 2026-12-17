@@ -55,9 +55,9 @@ Short on cash for a game-breaking relic? **Put it on Tech Debt!**
 - **30%–99% Red-Hot Overclock**: Every tier of debt cranks your crit lethality and tears open black-market glitch rifts—at the cost of ruthless Code Auditors hunting you down.
 - **100% OVERFLOW**: **The Debt Collector** smashes through the wall to lock down your weapon slots and slam tracking audit stamps. Defeat him against the odds to wipe your debt clean and claim legendary loot!
 
-### Elemental Chain Reactions & 5 Full 3D Transformations
+### Elemental Chain Reactions & 8 Full 3D Transformations
 - **Wreck the Office**: Smash coffee machines to flood the floor with espresso, zap it with lightning for **300% Electro-Charge**, detonate batteries to ignite oil pools, or flash-freeze hot spills into stealth steam!
-- **5 Stackable 3D Transformations + Piece-by-Piece Assembly Cinematics**: Collect 3 matching set pieces to trigger a dramatic 3D gear-assembly showcase (skippable anytime)—morph into the hovering **Cyber Cat God**, sprout neural wings as **AGI Singularity**, meditate into the **Zen Capybara**, plow straight through walls as the **P0 Firefight Mech**, or rain gold as the **Capital Reaper**! Stack multiple sets simultaneously to wear EVERY transformation at once!
+- **8 Stackable 3D Transformations + Piece-by-Piece Assembly Cinematics**: Collect 3 distinct matching set pieces to trigger a dramatic 3D gear-assembly showcase (skippable anytime)—morph into the hovering **Cyber Cat God**, sprout neural wings as **AGI Singularity**, meditate into the **Zen Capybara**, plow straight through walls as the **P0 Firefight Mech**, rain gold as the **Capital Reaper**, spill rotating elemental pools as the **Tri-Phase Alchemist**, collapse bullet-eating wells as the **Void Kernel**, or unleash dash shockwaves as **996 Overdrive**! Stack multiple sets simultaneously to wear EVERY transformation at once!
 
 ### Two Modes, 18 Office Survivors & Hidden Tainted Forms
 - **Tower Ascent**: Raid 7 handcrafted floors from 1F cubicles up to **5F Nasdaq**, the **404 Void**, and the secret **B2 Core Prod Database**, facing 9 multi-phase bosses and 8 wild endings.
