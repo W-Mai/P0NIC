@@ -129,7 +129,18 @@ jobs:
           exec "$dir/p0nic-bin" "$@"
           SH
           chmod +x dist/P0NIC/P0NIC
-          cp docs/assets/favicon.svg dist/P0NIC/p0nic.svg
+          cp assets/icons/p0nic.svg dist/P0NIC/p0nic.svg
+          cp assets/icons/p0nic-512.png dist/P0NIC/p0nic-512.png
+          cat > dist/P0NIC/P0NIC.desktop <<'DESKTOP'
+          [Desktop Entry]
+          Type=Application
+          Name=P0NIC
+          Comment=Office Crucible Survivor — 3D voxel arena roguelite
+          Exec=P0NIC
+          Icon=p0nic-512.png
+          Terminal=false
+          Categories=Game;ActionGame;
+          DESKTOP
           cp README.md README.en.md dist/P0NIC/
           tar -C dist -czf dist/P0NIC-linux-x86_64-portable.tar.gz P0NIC
           ls -lh dist/P0NIC-linux-x86_64-portable.tar.gz
@@ -162,9 +173,96 @@ jobs:
           name: P0NIC-web-wasm.zip
           path: dist/P0NIC-web-wasm.zip
 
+  android:
+    name: Android arm64-v8a APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-linux-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - name: Build Android arm64-v8a APK
+        env:
+          P0NIC_ANDROID_KEYSTORE_B64: ${{ secrets.P0NIC_ANDROID_KEYSTORE_B64 }}
+          P0NIC_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.P0NIC_ANDROID_KEYSTORE_PASSWORD }}
+          P0NIC_ANDROID_KEY_ALIAS: ${{ secrets.P0NIC_ANDROID_KEY_ALIAS }}
+          P0NIC_ANDROID_KEY_PASSWORD: ${{ secrets.P0NIC_ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ]; then
+            if [ -n "${ANDROID_NDK_ROOT:-}" ] && [ -d "$ANDROID_NDK_ROOT" ]; then
+              export ANDROID_NDK_HOME="$ANDROID_NDK_ROOT"
+            elif [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/ndk" ]; then
+              export ANDROID_NDK_HOME="$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -n 1)"
+            fi
+          fi
+          echo "Using ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-<unset>}"
+          if [ -n "${P0NIC_ANDROID_KEYSTORE_B64:-}" ]; then
+            printf '%s' "$P0NIC_ANDROID_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            export P0NIC_ANDROID_KEYSTORE="$RUNNER_TEMP/release.keystore"
+          fi
+          sh tools/build_android.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P0NIC-android-arm64.apk
+          path: dist/P0NIC-android-arm64.apk
+
+  ios:
+    name: iOS arm64 Unsigned .ipa
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: aarch64-apple-ios
+      - name: Install XcodeGen & build iOS unsigned .ipa
+        run: |
+          brew install xcodegen
+          sh tools/build_ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P0NIC-ios-arm64-unsigned.ipa
+          path: dist/P0NIC-ios-arm64-unsigned.ipa
+
+  harmony:
+    name: HarmonyOS NEXT H1 Offline ArkWeb Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32-unknown-unknown-harmony
+      - name: Install wasm-bindgen-cli 0.2.130 & stage HarmonyOS H1 project
+        run: |
+          curl -fsSL https://github.com/rustwasm/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz \
+            | tar -xz --strip-components=1 -C "$HOME/.cargo/bin" wasm-bindgen-0.2.130-x86_64-unknown-linux-musl/wasm-bindgen
+          sh tools/build_harmony_h1.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: P0NIC-harmony-h1-project.zip
+          path: dist/P0NIC-harmony-h1-project.zip
+
   publish:
     name: Publish GitHub Release
-    needs: [macos, windows, linux, web]
+    needs: [macos, windows, linux, web, android, ios, harmony]
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-latest
     steps:
@@ -223,7 +321,10 @@ jobs:
             echo "| 🍎 **macOS** | Intel (\`x86_64\`) | [\`P0NIC-macos-x86_64.app.zip\`](${DL_BASE}/P0NIC-macos-x86_64.app.zip) | 解压双击 \`P0NIC.app\` |"
             echo "| 🪟 **Windows** | \`x86_64\` | [\`P0NIC-windows-x86_64-portable.zip\`](${DL_BASE}/P0NIC-windows-x86_64-portable.zip) | 解压运行 \`P0NIC.exe\` |"
             echo "| 🐧 **Linux** | \`x86_64\` | [\`P0NIC-linux-x86_64-portable.tar.gz\`](${DL_BASE}/P0NIC-linux-x86_64-portable.tar.gz) | 解压运行 \`./P0NIC/P0NIC\` |"
-            echo "| 🌐 **WebAssembly** | Browser | [\`P0NIC-web-wasm.zip\`](${DL_BASE}/P0NIC-web-wasm.zip) | 或直接访问 [benign.host/P0NIC](https://benign.host/P0NIC/) |"
+            echo "| 🤖 **Android** | \`arm64-v8a\` | [\`P0NIC-android-arm64.apk\`](${DL_BASE}/P0NIC-android-arm64.apk) | 直接安装（兼容 HarmonyOS 4 及以下） |"
+            echo "| 📱 **iOS** | \`arm64\` | [\`P0NIC-ios-arm64-unsigned.ipa\`](${DL_BASE}/P0NIC-ios-arm64-unsigned.ipa) | AltStore / SideStore / TrollStore 侧载，或 Safari 添加到主屏离线 PWA |"
+            echo "| 🔷 **HarmonyOS NEXT** | H1 离线包 | [\`P0NIC-harmony-h1-project.zip\`](${DL_BASE}/P0NIC-harmony-h1-project.zip) | DevEco Studio 打开一键签名编译离线 \`.hap\` |"
+            echo "| 🌐 **Web / PWA** | Browser | [\`P0NIC-web-wasm.zip\`](${DL_BASE}/P0NIC-web-wasm.zip) | 或直接访问 [benign.host/P0NIC](https://benign.host/P0NIC/)（支持离线缓存） |"
             echo ''
             echo '> **macOS 首次打开提示「已损坏 / 未验证开发者」**：由于绿色包未做 Apple 付费公证，在终端执行以下一行清除隔离属性并完成本地重签即可打开：'
             echo '> ```bash'

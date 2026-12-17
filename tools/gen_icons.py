@@ -459,6 +459,37 @@ def main():
     write_png(os.path.join(DOCS_ASSETS, "icon-512.png"), 512, 512, render_full_bleed(mw, mh, mrgba, 512))
     write_png(os.path.join(DOCS_ASSETS, "apple-touch-icon.png"), 180, 180, render_full_bleed(mw, mh, mrgba, 180))
 
+    # 8. Sync into native platform project directories when present
+    sync_pairs = [
+        (
+            os.path.join(ICONS_DIR, "android_bg_432.png"),
+            os.path.join(ROOT, "platforms", "android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher_background.png"),
+        ),
+        (
+            os.path.join(ICONS_DIR, "android_fg_432.png"),
+            os.path.join(ROOT, "platforms", "android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher_foreground.png"),
+        ),
+        (
+            os.path.join(ICONS_DIR, "android_legacy_512.png"),
+            os.path.join(ROOT, "platforms", "android", "app", "src", "main", "res", "mipmap-xxxhdpi", "ic_launcher.png"),
+        ),
+        (
+            os.path.join(ICONS_DIR, "ios_1024.png"),
+            os.path.join(ROOT, "platforms", "ios", "Assets.xcassets", "AppIcon.appiconset", "AppIcon-1024.png"),
+        ),
+        (
+            os.path.join(ICONS_DIR, "harmony_512.png"),
+            os.path.join(ROOT, "platforms", "harmony", "AppScope", "resources", "base", "media", "app_icon.png"),
+        ),
+        (
+            os.path.join(ICONS_DIR, "harmony_512.png"),
+            os.path.join(ROOT, "platforms", "harmony", "entry", "src", "main", "resources", "base", "media", "icon.png"),
+        ),
+    ]
+    for src, dst in sync_pairs:
+        if os.path.isdir(os.path.dirname(dst)):
+            shutil.copy2(src, dst)
+
     print("Generated all P0NIC platform icons from assets/icons/master_80.png")
 
 

@@ -1,0 +1,9 @@
+{
+  "name": "entry",
+  "version": "0.16.1",
+  "description": "P0NIC HarmonyOS NEXT H1 entry module",
+  "main": "",
+  "author": "W-Mai",
+  "license": "MIT",
+  "dependencies": {}
+}

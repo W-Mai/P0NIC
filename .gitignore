@@ -12,6 +12,21 @@
 /snapshot.png
 /*.zip
 
+# Platform native build outputs
+/platforms/android/.gradle/
+/platforms/android/build/
+/platforms/android/app/build/
+/platforms/android/app/src/main/jniLibs/
+/platforms/android/local.properties
+/platforms/ios/P0NIC.xcodeproj/
+/platforms/ios/build/
+/platforms/harmony/.hvigor/
+/platforms/harmony/build/
+/platforms/harmony/oh_modules/
+/platforms/harmony/entry/build/
+/platforms/harmony/entry/oh_modules/
+/platforms/harmony/entry/src/main/resources/rawfile/www/
+
 # IDE and OS noise
 /.idea/
 .DS_Store

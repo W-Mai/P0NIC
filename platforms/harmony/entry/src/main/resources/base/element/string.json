@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_desc",
+      "value": "P0NIC — 公司修罗场生存（离线版）"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "P0NIC 主舞台"
+    },
+    {
+      "name": "EntryAbility_label",
+      "value": "P0NIC"
+    }
+  ]
+}

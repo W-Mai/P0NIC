@@ -71,7 +71,11 @@ jobs:
           test -s web-dist/index.html
           test -s web-dist/p0nic.js
           test -s web-dist/p0nic_bg.wasm
+          test -s web-dist/sw.js
           test -s web-dist/favicon.svg
+          test -s web-dist/icon-192.png
+          test -s web-dist/icon-512.png
+          test -s web-dist/apple-touch-icon.png
           test -s web-dist/og-cover.png
           test -s web-dist/robots.txt
           test -s web-dist/sitemap.xml

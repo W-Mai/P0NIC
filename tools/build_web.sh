@@ -49,7 +49,8 @@ else
     build_ver="$(cat web-dist/p0nic.js web-dist/p0nic_bg.wasm | shasum -a 256 | cut -c1-12)"
 fi
 sed "s/__P0NIC_BUILD__/${build_ver}/g" index.html > web-dist/index.html
-echo "Stamped web-dist/index.html with build ${build_ver}"
+sed "s/__P0NIC_BUILD__/${build_ver}/g" docs/assets/sw.js > web-dist/sw.js
+echo "Stamped web-dist/index.html and web-dist/sw.js with build ${build_ver}"
 
 cp docs/assets/favicon.svg web-dist/favicon.svg
 cp docs/assets/icon-192.png web-dist/icon-192.png
