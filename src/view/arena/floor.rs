@@ -1158,6 +1158,7 @@ pub fn projected_floor(
     blend: Fixed,
     bounds: [Fixed; 2],
     map: Option<&crate::sim::TowerState>,
+    zones: &[crate::sim::FloorZone],
     wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
@@ -1171,7 +1172,7 @@ pub fn projected_floor(
     // baked `.mirx` pixel-art floor textures (`tower_floors.mirx` 1F..6F or
     // `floor_tiles.mirx`) in ONE single aligned blit per frame (fast on both
     // desktop `SwRenderer` and `WebCanvas`, exact pixel lock to `StackViewport`).
-    if rasterize_textured_floor(p, cam, view, aw, ah, map, wave, clock, optics) {
+    if rasterize_textured_floor(p, cam, view, aw, ah, map, zones, wave, clock, optics) {
         if tower.is_none() {
             let wall_h = Fixed::from_int(WALL_H) * blend.max(Fixed::ZERO);
             if !rasterize_classic_walls_3d(p, cam, view, wall_h, aw, ah, wave)
@@ -1265,6 +1266,7 @@ pub(super) fn rasterize_textured_floor(
     aw: Fixed,
     ah: Fixed,
     map: Option<&crate::sim::TowerState>,
+    zones: &[crate::sim::FloorZone],
     wave: u32,
     clock: u64,
     optics: Option<&crate::view::arena::optics::OpticsField>,
@@ -1390,7 +1392,7 @@ pub(super) fn rasterize_textured_floor(
                     let exposure = t.room_exposure(*rm, c, r);
                     cell_meta[TOWER_CELLS + idx] = exposure.light();
                     if exposure.light() != 0 && exposure != crate::sim::Exposure::Threshold {
-                        cell_meta[TOWER_CELLS * 2 + idx] = plan.stamp(t, c, r);
+                        cell_meta[TOWER_CELLS * 2 + idx] = plan.stamp_with_zones(t, zones, c, r);
                     }
                     // A dark threshold never tells you which room is beyond.
                     cell_meta[idx] = (cell_meta[idx] & !0x07)
@@ -1639,6 +1641,23 @@ pub(super) fn rasterize_textured_floor(
     let aw_tiles = (aw_i / TILE).max(1);
     let ah_tiles = (ah_i / TILE).max(1);
     let classic_act = ((wave.saturating_sub(1)) / 5).min(3) as u8;
+    let zhash = inlays::zones_hash(zones);
+    // Precompute Classic tile inlay IDs once on the stack (zero heap alloc, O(1) lookup per pixel).
+    let mut classic_inlays = [0u8; 32 * 24];
+    let grid_w = (aw_tiles as usize).min(32);
+    let grid_h = (ah_tiles as usize).min(24);
+    for gz in 0..grid_h {
+        let wy = (gz as i32) * TILE + TILE / 2;
+        for gx in 0..grid_w {
+            let wx = (gx as i32) * TILE + TILE / 2;
+            let z_id = inlays::zone_stamp(zones, None, wx, wy);
+            classic_inlays[gz * 32 + gx] = if z_id != 0 {
+                z_id
+            } else {
+                inlays::classic_stamp(wave, gx as i32, gz as i32, aw_tiles, ah_tiles)
+            };
+        }
+    }
     crate::materials::classic_mips(th.slab_a, |classic_tiles| {
         let view = terrain::View {
             cam,
@@ -1649,6 +1668,7 @@ pub(super) fn rasterize_textured_floor(
                 void: th.void,
                 edge: th.edge,
                 act: classic_act,
+                zones_hash: zhash,
             },
         };
         view.paint(
@@ -1763,7 +1783,15 @@ pub(super) fn rasterize_textured_floor(
                             recess.sample(t, kit, (ix as usize, iz as usize), (fx, fz), filter)
                         } else {
                             let texel = filter.sample(&classic_tiles[variant], fx, 65535 - fz);
-                            let inlay_id = inlays::classic_stamp(wave, ix, iz, aw_tiles, ah_tiles);
+                            let inlay_id = if ix >= 0
+                                && iz >= 0
+                                && (ix as usize) < grid_w
+                                && (iz as usize) < grid_h
+                            {
+                                classic_inlays[(iz as usize) * 32 + (ix as usize)]
+                            } else {
+                                0
+                            };
                             if inlay_id == 0 {
                                 texel
                             } else {

@@ -5,7 +5,7 @@ use crate::materials::{
     FLOOR_TILE_SIZE,
     mip::{Filter, Tile},
 };
-use crate::sim::{RoomDef, RoomKind, TileKind, TowerState};
+use crate::sim::{FloorZone, FloorZoneKind, RoomDef, RoomKind, TileKind, TowerState};
 use std::sync::OnceLock;
 
 #[derive(Clone, Copy)]
@@ -103,6 +103,94 @@ impl Plan {
             _ => 0,
         }
     }
+
+    pub(super) fn stamp_with_zones(
+        &self,
+        t: &TowerState,
+        zones: &[FloorZone],
+        c: usize,
+        r: usize,
+    ) -> u8 {
+        let base = self.stamp(t, c, r);
+        // Never cover doorway Exit arrows (`1..=4`).
+        if (1..=4).contains(&base) {
+            return base;
+        }
+        let cx = (c as i32) * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
+        let cy = (r as i32) * crate::sim::TOWER_TILE + crate::sim::TOWER_TILE / 2;
+        let z_mark = zone_stamp(zones, Some(self.room.id), cx, cy);
+        if z_mark != 0 { z_mark } else { base }
+    }
+}
+
+/// Resolve an inlay stamp ID directly from active `FloorZone` rectangles bound to
+/// spawned furniture clusters (`0` if the tile center lies outside all zones).
+pub(super) fn zone_stamp(zones: &[FloorZone], room_id: Option<u8>, wx: i32, wy: i32) -> u8 {
+    use Print::*;
+    let mark = |p: Print, turn: u8| 1 + (p as u8) * 4 + turn;
+    let mut best = 0u8;
+    for z in zones {
+        if !z.active {
+            continue;
+        }
+        if let Some(rid) = room_id
+            && z.room_id != rid
+        {
+            continue;
+        }
+        let x0 = i32::from(z.x);
+        let y0 = i32::from(z.y);
+        let x1 = x0 + i32::from(z.w);
+        let y1 = y0 + i32::from(z.h);
+        if wx < x0 || wx >= x1 || wy < y0 || wy >= y1 {
+            continue;
+        }
+        best = match z.kind {
+            FloorZoneKind::None => 0,
+            FloorZoneKind::CarpetWork => mark(Mat, 1),
+            FloorZoneKind::CarpetBoard => {
+                let zcx = (x0 + x1) / 2;
+                let zcy = (y0 + y1) / 2;
+                if (wx - zcx).abs() <= 40 && (wy - zcy).abs() <= 40 {
+                    mark(Diagram, 0)
+                } else {
+                    mark(Velvet, 1)
+                }
+            }
+            FloorZoneKind::TilePantry => mark(Mosaic, 0),
+            FloorZoneKind::ColdAisle => mark(Circuit, u8::from(z.w >= z.h)),
+            FloorZoneKind::CarpetReception => mark(Runner, 0),
+            FloorZoneKind::CarpetLounge => mark(Weave, 0),
+            FloorZoneKind::Caution => mark(Slalom, 0),
+        };
+    }
+    best
+}
+
+/// Deterministic content hash of active `FloorZone`s for the Classic floor cache key.
+pub(super) fn zones_hash(zones: &[FloorZone]) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    for z in zones {
+        if !z.active {
+            continue;
+        }
+        for b in [
+            z.kind as u8,
+            z.room_id,
+            z.x as u8,
+            (z.x >> 8) as u8,
+            z.y as u8,
+            (z.y >> 8) as u8,
+            z.w as u8,
+            (z.w >> 8) as u8,
+            z.h as u8,
+            (z.h >> 8) as u8,
+        ] {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100_0000_01b3);
+        }
+    }
+    h
 }
 
 /// 4-Act full-floor office zone inlays for Classic 20-Wave (`1600×1000`, `20×12` tiles):

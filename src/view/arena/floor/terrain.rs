@@ -21,6 +21,7 @@ pub(super) enum Material {
         void: Color,
         edge: Color,
         act: u8,
+        zones_hash: u64,
     },
     Tower {
         floor: u8,

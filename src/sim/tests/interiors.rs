@@ -128,3 +128,83 @@ fn interior_sets_keep_door_approaches_switches_and_loot_reachable_before_breakin
     assert_eq!(furniture, 0x7ff << 12);
     assert_eq!(variants, [7; 10]);
 }
+
+#[test]
+fn tower_rooms_deliver_real_clustered_office_density_across_all_seeds_and_floors() {
+    for seed in 0..12 {
+        let mut s = Sim::new_with_mode(
+            RunConfig {
+                seed,
+                ..cfg(WeaponId::ShortArrow)
+            },
+            RunMode::Tower,
+        );
+        for floor in 1..=7 {
+            s.enter_tower_floor(floor, (seed % 2) as u8);
+            for room in &s.tower.rooms[..usize::from(s.tower.room_count)] {
+                let count = |k: PropKind| {
+                    s.world_props
+                        .props
+                        .iter()
+                        .filter(|p| p.active && p.room_id == room.id && p.kind == k)
+                        .count()
+                };
+                match room.kind {
+                    RoomKind::CombatCubicles => {
+                        let desks = count(PropKind::CubicleDesk);
+                        let chairs = count(PropKind::TaskChair);
+                        let parts = count(PropKind::CubiclePartition);
+                        assert!(
+                            desks >= 4 && chairs >= 4 && parts >= 2,
+                            "seed {seed} floor {floor} {room:?}: desks={desks} chairs={chairs} parts={parts}"
+                        );
+                    }
+                    RoomKind::CombatMeeting => {
+                        let tables = count(PropKind::ConferenceTable);
+                        let chairs = count(PropKind::TaskChair);
+                        assert!(
+                            tables >= 2 && chairs >= 4,
+                            "seed {seed} floor {floor} {room:?}: tables={tables} chairs={chairs}"
+                        );
+                    }
+                    RoomKind::CombatPantry => {
+                        let coffee = count(PropKind::CoffeeMachine);
+                        let water = count(PropKind::WaterDispenser);
+                        let lounge = count(PropKind::Couch) + count(PropKind::TeaCart);
+                        assert!(
+                            coffee >= 2 && water >= 1 && lounge >= 2,
+                            "seed {seed} floor {floor} {room:?}: coffee={coffee} water={water} lounge={lounge}"
+                        );
+                    }
+                    RoomKind::ServerRack => {
+                        let servers = count(PropKind::LootServerBlue);
+                        let hazards = count(PropKind::CryoTank) + count(PropKind::ExplosiveBattery);
+                        let plan = s.tower.interior_variant(*room);
+                        let total_active = s.world_props.props.iter().filter(|p| p.active).count();
+                        let room_props: Vec<_> = s
+                            .world_props
+                            .props
+                            .iter()
+                            .filter(|p| p.active && p.room_id == room.id)
+                            .map(|p| (p.kind, p.x.to_int(), p.y.to_int()))
+                            .collect();
+                        assert!(
+                            servers >= 5 && hazards >= 1,
+                            "seed {seed} floor {floor} plan={plan} total_active={total_active} {room:?}: servers={servers} hazards={hazards} props={room_props:?}"
+                        );
+                    }
+                    RoomKind::Atrium => {
+                        let rec = count(PropKind::ReceptionDesk);
+                        let keeper = count(PropKind::Shopkeeper);
+                        let couches = count(PropKind::Couch);
+                        assert!(
+                            rec >= 1 && keeper >= 1 && couches >= 1,
+                            "seed {seed} floor {floor} {room:?}: rec={rec} keeper={keeper} couches={couches}"
+                        );
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+}

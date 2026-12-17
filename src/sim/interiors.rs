@@ -1,16 +1,47 @@
-//! Real clustered office floor plans built from breakable 3D furniture pods
-//! (cubicle pods with partitions/desks/chairs, walnut conference suites,
-//! L-shaped reception lobbies, pantry bars, lounge booths, and datacenter bays).
-//! Positions are expressed in normalized room coordinates so pods hold together
-//! on both compact annexes and wide skybridges while keeping main lanes open.
-use super::{
-    MAX_PROPS, Mobility, PropKind, RoomDef, RoomKind, Sim, TOWER_TILE, TileKind, TowerState, dist,
+//! Real clustered office floor plans for Tower rooms (adapted across compact `9×7..12×6`, standard
+//! `11×8..13×8`, and wide skybridge `18..24×6` Tower rooms).
+//!
+//! Uses shared `office_stamps` primitives so every room features genuine joined
+//! workstation rows, walnut conference suites with surrounding chairs, mosaic
+//! pantry bars with lounge booths, and opposing hot/cold datacenter server aisles
+//! while keeping doorways (`100u`), pedestals, switches, and combat lanes 100% open.
+
+use super::office_stamps::{
+    ColSide, OfficeTheme, PodSide, StampCtx, stamp_conference_suite, stamp_cubicle_col,
+    stamp_cubicle_pod, stamp_lounge_booth, stamp_pantry_bar, stamp_secondary_bay,
+    stamp_server_aisle,
 };
-use mirui::types::Fixed;
+use super::{FloorZoneKind, PropKind, RoomDef, RoomKind, Sim, TOWER_TILE, TileKind, TowerState};
+
+fn has_door_on_side(tower: &TowerState, room: RoomDef, side: u8) -> bool {
+    let is_door = |c: usize, r: usize| {
+        matches!(
+            tower.tile(c, r),
+            TileKind::DoorOpen | TileKind::DoorVault | TileKind::WallCracked
+        )
+    };
+    let (x0, y0, w, h) = (
+        usize::from(room.x0),
+        usize::from(room.y0),
+        usize::from(room.w),
+        usize::from(room.h),
+    );
+    match side {
+        // North wall
+        0 => (x0 + 1..x0 + w - 1).any(|c| is_door(c, y0)),
+        // South wall
+        1 => (x0 + 1..x0 + w - 1).any(|c| is_door(c, y0 + h - 1)),
+        // West wall
+        2 => (y0 + 1..y0 + h - 1).any(|r| is_door(x0, r)),
+        // East wall
+        _ => (y0 + 1..y0 + h - 1).any(|r| is_door(x0 + w - 1, r)),
+    }
+}
 
 impl TowerState {
-    /// Also selects the floor inlay. No draws from shop or combat RNG, and
-    /// opening a door or breaking a piece of furniture never changes the plan.
+    /// Deterministic 3-way architectural plan per room (`0..3`).
+    /// No draws from shop or combat RNG, and opening a door or breaking furniture
+    /// never changes the plan.
     pub(crate) fn interior_variant(&self, room: RoomDef) -> u8 {
         let v = self.rooms[1];
         let key = [self.layout_id, self.floor, self.lap, v.x0, v.y0, room.id]
@@ -20,332 +51,900 @@ impl TowerState {
     }
 }
 
-/// Facing helper: `0 = auto`, `1 = S (0°)`, `2 = W (-90°)`, `3 = N (180°)`, `4 = E (90°)`.
-const fn flip_facing_x(facing: u8, sign: i32) -> u8 {
-    if sign >= 0 {
-        return facing;
-    }
-    match facing {
-        2 => 4,
-        4 => 2,
-        other => other,
-    }
-}
-
-// Each entry is `(PropKind, dx_pct, dy_pct, facing)`.
-// Clusters stay grouped inside quadrant bays while preserving the room's
-// center, door aprons (>= 128u), and outer retreat lanes.
-fn arrangement(kind: RoomKind, plan: u8) -> &'static [(PropKind, i16, i16, u8)] {
-    use PropKind::*;
-    use RoomKind::*;
-    match (kind, plan) {
-        // ── Lobby / Atrium: L-shaped reception + waiting couches + stanchions ──
-        (Atrium, 0) => &[
-            (ReceptionDesk, -84, -98, 1),
-            (Couch, 84, -98, 1),
-            (WaterDispenser, 42, -98, 1),
-            (Planter, -100, 96, 3),
-            (Planter, 100, 96, 3),
-            (Bollard, -36, 54, 1),
-            (Bollard, 36, 54, 1),
-        ],
-        (Atrium, 1) => &[
-            (ReceptionDesk, 78, -98, 1),
-            (Planter, -100, -98, 1),
-            (Couch, -66, -98, 1),
-            (TeaCart, -98, 88, 4),
-            (Couch, 76, 98, 3),
-            (WaterDispenser, -58, 96, 3),
-            (Whiteboard, 36, -98, 1),
-        ],
-        (Atrium, _) => &[
-            (ReceptionDesk, -78, 96, 3),
-            (Whiteboard, -84, -98, 1),
-            (TaskChair, -50, -96, 1),
-            (WaterDispenser, 56, -98, 1),
-            (Planter, 96, -98, 1),
-            (Couch, 84, 98, 3),
-            (Planter, -100, 96, 3),
-        ],
-        // ── Vault: executive archive stacks + velvet-rope bollards ──
-        (Vault, _) => &[
-            (Archive, -96, -94, 1),
-            (Archive, 96, -94, 1),
-            (Bollard, -48, 68, 1),
-            (Bollard, 48, 68, 1),
-            (Bollard, -70, 68, 1),
-            (Bollard, 70, 68, 1),
-        ],
-        // ── Secret Closet: tucked archives, partition & cable spool ──
-        (Secret, _) => &[
-            (Archive, -100, -98, 1),
-            (CubiclePartition, -100, 98, 3),
-            (CableReel, 100, 98, 1),
-            (Archive, 100, -98, 1),
-        ],
-        // ── Pantry: serving bar + water cooler + cozy cafe booths ──
-        (CombatPantry, 0) => &[
-            (TeaCart, -72, -98, 1),
-            (WaterDispenser, -100, -98, 1),
-            (Bollard, -100, 74, 4),
-            (Bollard, -68, 74, 4),
-            (Couch, 98, 88, 3),
-            (Planter, 96, -96, 1),
-        ],
-        (CombatPantry, 1) => &[
-            (Couch, -94, 92, 3),
-            (TaskChair, -58, 92, 3),
-            (TeaCart, -88, -94, 1),
-            (WaterDispenser, -56, -96, 1),
-            (Couch, 86, -98, 1),
-            (TaskChair, 50, -98, 1),
-            (Planter, 98, 88, 3),
-        ],
-        (CombatPantry, _) => &[
-            (Planter, -100, 96, 3),
-            (TeaCart, -64, 96, 3),
-            (TeaCart, 64, 96, 3),
-            (Planter, 100, 96, 3),
-            (Whiteboard, -96, -96, 1),
-            (WaterDispenser, 96, -96, 1),
-        ],
-        // ── Meeting Room: walnut conference suites + chairs + whiteboards ──
-        (CombatMeeting, 0) => &[
-            (ConferenceTable, -74, -98, 1),
-            (ConferenceTable, 74, -98, 1),
-            (Whiteboard, -94, 98, 3),
-            (TaskChair, -54, 96, 3),
-            (TaskChair, 54, 96, 3),
-            (Whiteboard, 94, 98, 3),
-        ],
-        (CombatMeeting, 1) => &[
-            (ConferenceTable, 84, -98, 1),
-            (Whiteboard, 92, 98, 3),
-            (TaskChair, 52, 98, 3),
-            (TaskChair, -52, 98, 3),
-            (ConferenceTable, -86, 98, 3),
-            (Archive, -94, -98, 1),
-        ],
-        (CombatMeeting, _) => &[
-            (ConferenceTable, -84, -98, 1),
-            (TaskChair, -46, -96, 1),
-            (Planter, -96, 98, 3),
-            (TaskChair, 56, 98, 3),
-            (Whiteboard, 94, 98, 3),
-            (Archive, 94, -98, 1),
-        ],
-        // ── Open Cubicles: workstation pods tucked cleanly along north/south bays ──
-        (CombatCubicles, 0) => &[
-            (CubiclePartition, -98, -98, 1),
-            (Archive, -66, -98, 1),
-            (TaskChair, -96, 94, 3),
-            (WaterDispenser, -64, 96, 3),
-            (CubiclePartition, 98, 98, 3),
-            (Archive, 66, 98, 3),
-            (TaskChair, 96, -94, 1),
-        ],
-        (CombatCubicles, 1) => &[
-            (CubiclePartition, -98, -96, 1),
-            (Planter, -66, -96, 1),
-            (Whiteboard, -92, 96, 3),
-            (CubiclePartition, 98, 96, 3),
-            (Planter, 66, 96, 3),
-            (Whiteboard, 92, -96, 1),
-            (TaskChair, -58, 96, 3),
-        ],
-        (CombatCubicles, _) => &[
-            (CubiclePartition, -98, -98, 1),
-            (Archive, -66, -98, 1),
-            (CableReel, 98, -98, 1),
-            (CableReel, 68, -98, 1),
-            (CubiclePartition, 98, 98, 3),
-            (Archive, 66, 98, 3),
-            (TaskChair, -98, 96, 3),
-        ],
-        // ── Server Room: hot/cold aisle baffles, archives, cable reels & crash bollards ──
-        (ServerRack, 0) => &[
-            (Archive, -98, -98, 1),
-            (Archive, -66, -98, 1),
-            (Bollard, 94, -94, 1),
-            (CableReel, 96, 96, 3),
-            (CableReel, 66, 96, 3),
-            (Bollard, -94, 94, 3),
-        ],
-        (ServerRack, _) => &[
-            (CableReel, -94, -98, 1),
-            (CableReel, 94, 98, 3),
-            (Bollard, -98, 94, 3),
-            (Bollard, -72, 94, 3),
-            (Archive, 98, -98, 1),
-            (Archive, 66, -98, 1),
-        ],
-        // ── Elite Trial: slalom bollards + breakable partition screens ──
-        (EliteTrial, 0) => &[
-            (Bollard, -98, -96, 1),
-            (Bollard, -72, -96, 1),
-            (CubiclePartition, -98, 96, 3),
-            (Bollard, 72, 96, 3),
-            (Bollard, 98, 96, 3),
-            (CableReel, 98, -96, 1),
-        ],
-        (EliteTrial, _) => &[
-            (Bollard, -98, -96, 1),
-            (Bollard, -98, 96, 3),
-            (Bollard, 98, -96, 1),
-            (Bollard, 98, 96, 3),
-            (CubiclePartition, -48, 96, 3),
-            (CubiclePartition, 48, -96, 1),
-        ],
-        // ── Break Lounge: plush couches, tea carts, water cooler & planters ──
-        (BreakLounge, 0) => &[
-            (Planter, -96, -98, 1),
-            (Couch, -96, 98, 3),
-            (TeaCart, -56, 98, 3),
-            (WaterDispenser, -58, -98, 1),
-            (Planter, 96, -98, 1),
-            (Couch, 96, 98, 3),
-            (TeaCart, 56, 98, 3),
-        ],
-        (BreakLounge, _) => &[
-            (Couch, -94, -98, 1),
-            (Couch, -94, 98, 3),
-            (Planter, -54, 98, 3),
-            (TeaCart, 94, 96, 3),
-            (Planter, 62, 96, 3),
-            (TaskChair, 96, -96, 1),
-            (WaterDispenser, 62, -96, 1),
-        ],
-        // ── Boss Hall: crisp corner bollards + outer planters; dodge lanes 100% open ──
-        (BossHall, _) => &[
-            (Bollard, -100, -100, 1),
-            (Bollard, 100, -100, 1),
-            (Bollard, -100, 100, 3),
-            (Bollard, 100, 100, 3),
-            (Planter, -76, -100, 1),
-            (Planter, 76, 100, 3),
-        ],
-    }
-}
-
 impl Sim {
     pub(super) fn dress_rooms(&mut self) {
-        let mut free = self.world_props.props.iter().filter(|p| !p.active).count();
-        for i in 0..usize::from(self.tower.room_count) {
+        let room_count = usize::from(self.tower.room_count);
+        for i in 0..room_count {
             let room = self.tower.rooms[i];
-            let (cx, cy) = room.center_world();
             let plan = self.tower.interior_variant(room);
             let sign = if (room.x0 ^ room.y0 ^ self.tower.lap) & 1 == 0 {
                 1
             } else {
                 -1
             };
-            let before = free;
-            let extent = |n: u8| (i32::from(n) - 2) * TOWER_TILE / 2;
-            let reach = |n: u8| extent(n) - 72;
-            let mut place = |k: PropKind, dx: i16, dy: i16, facing: u8| {
-                // Reserve slots for switches, rifts, the lift and event props.
-                if free <= MAX_PROPS / 8 {
-                    return;
-                }
-                let x = cx + Fixed::from_int(sign * i32::from(dx) * reach(room.w) / 100);
-                let y = cy + Fixed::from_int(i32::from(dy) * reach(room.h) / 100);
-                let (_, r) = Self::prop_size(k);
-                let f = flip_facing_x(facing, sign);
-                if self.can_furnish(room, x, y, r) && self.spawn_prop_faced(k, x, y, room.id, f) {
-                    free -= 1;
-                }
-            };
-            let set = arrangement(room.kind, plan);
-            for &(k, x, y, facing) in set {
-                place(k, x, y, facing);
-            }
-            if room.w >= 18 {
-                // Populate the extra bays on long bridges with cohesive office pods
-                // without narrowing the central combat highway.
-                for side in [-1, 1] {
-                    match room.kind {
-                        RoomKind::BreakLounge => {
-                            place(PropKind::Couch, side * 42, -98, 1);
-                            place(PropKind::TeaCart, side * 54, -98, 1);
-                        }
-                        RoomKind::CombatMeeting => {
-                            place(PropKind::ConferenceTable, side * 48, side * 88, 1);
-                            place(PropKind::TaskChair, side * 58, side * 88, 1);
-                        }
-                        _ => {
-                            place(PropKind::CubiclePartition, side * 40, side * 90, 1);
-                            place(PropKind::CubicleDesk, side * 48, side * 84, 1);
-                            place(PropKind::TaskChair, side * 57, side * 84, 1);
-                        }
-                    }
-                }
-            }
-            // A corner pair against the wall can fit a short room with
-            // doors on three sides even when its main bay had to be omitted.
-            let target = if room.kind == RoomKind::Secret { 2 } else { 4 };
-            for (j, (sx, sy)) in [(-1, -1), (1, 1), (-1, 1), (1, -1)].into_iter().enumerate() {
-                if free <= MAX_PROPS / 8 || before - free >= target {
-                    break;
-                }
-                let (k, _, _, facing) = set[j % set.len()];
-                let (_, r) = Self::prop_size(k);
-                let edge = |n| Fixed::from_int(extent(n) - 6) - r;
-                let x = cx + edge(room.w) * (sx * sign);
-                let y = cy + edge(room.h) * sy;
-                let f = flip_facing_x(facing, sign);
-                if self.can_furnish(room, x, y, r) && self.spawn_prop_faced(k, x, y, room.id, f) {
-                    free -= 1;
-                }
-            }
+            self.dress_single_tower_room(room, plan, sign);
         }
     }
 
-    fn can_furnish(&self, room: RoomDef, x: Fixed, y: Fixed, r: Fixed) -> bool {
-        let f = Fixed::from_int;
-        let (cx, cy) = room.center_world();
-        if !self.tower.fits(x, y, r + f(4), Mobility::Ground)
-            || dist(cx, cy, x, y) < r + f(65)
-            || room.kind == RoomKind::CombatPantry && dist(cx, cy + f(96), x, y) < r + f(52)
-            || self.world_props.props.iter().any(|p| {
-                p.active && p.room_id == room.id && dist(p.x, p.y, x, y) < r + p.radius + f(14)
-            })
-            || self
-                .world_props
-                .pedestals
-                .iter()
-                .any(|p| p.active && p.room_id == room.id && dist(p.x, p.y, x, y) < r + f(66))
-            || self
-                .pickups
-                .iter()
-                .any(|p| dist(p.x, p.y, x, y) < r + f(32))
-        {
-            return false;
-        }
-        // Widen the approach to each exit, including undiscovered seams.
-        let (col, row) = TowerState::world_to_tile(x, y);
-        for c in col.saturating_sub(2)..=col + 2 {
-            for z in row.saturating_sub(2)..=row + 2 {
-                if room.rim(c, z)
-                    && matches!(
-                        self.tower.tile(c, z),
-                        TileKind::DoorOpen | TileKind::WallCracked | TileKind::DoorVault
-                    )
-                {
-                    let centre = |i: usize| f((i as i32) * TOWER_TILE + TOWER_TILE / 2);
-                    let dx = (x - centre(c)).abs();
-                    let dy = (y - centre(z)).abs();
-                    let (side, depth) =
-                        if c == usize::from(room.x0) || c + 1 == usize::from(room.x0 + room.w) {
-                            (dy, dx)
-                        } else {
-                            (dx, dy)
-                        };
-                    if side < f(TOWER_TILE / 2 + 18) + r && depth < f(128) + r {
-                        return false;
+    fn dress_single_tower_room(&mut self, room: RoomDef, plan: u8, sign: i32) {
+        use PropKind::*;
+        let iw = (i32::from(room.w) - 2) * TOWER_TILE;
+        let ih = (i32::from(room.h) - 2) * TOWER_TILE;
+        let half_w = iw / 2;
+        let half_h = ih / 2;
+        let wide = room.w >= 18;
+        let tall = room.h >= 8;
+
+        // Keep center open in rooms that host player spawns, room-task triggers, or
+        // the 4F CombatMeeting mini-boss.
+        let center_clear = match room.kind {
+            RoomKind::BossHall => 120,
+            RoomKind::CombatMeeting => 50,
+            RoomKind::Atrium | RoomKind::CombatPantry => 58,
+            RoomKind::Vault | RoomKind::Secret => 56,
+            _ => 52,
+        };
+        let ctx = StampCtx::tower_room(room, sign, center_clear);
+        let roll = u32::from(plan)
+            .wrapping_add(u32::from(room.id) * 5)
+            .wrapping_add(u32::from(self.tower.floor) * 3);
+
+        match room.kind {
+            // ── 1. Atrium / Lobby: welcome carpet axis + reception desk + lounge booths ──
+            RoomKind::Atrium => {
+                ctx.add_zone(self, FloorZoneKind::CarpetReception, 0, 0, 108, ih - 24);
+                let nx = (half_w - 84).max(120);
+                let ny = (half_h - 36).max(108);
+                let place_reception = |sim: &mut Self, prefs: &[(i32, i32, u8)]| {
+                    for &(rx, ry, rf) in prefs {
+                        if ctx.place(sim, ReceptionDesk, rx, ry, rf) {
+                            return;
+                        }
+                    }
+                };
+                match plan {
+                    0 => {
+                        place_reception(
+                            self,
+                            &[
+                                (0, -ny, 1),
+                                (-nx + 8, -ny, 1),
+                                (nx - 8, -ny, 1),
+                                (-nx + 8, ny, 3),
+                                (nx - 8, ny, 3),
+                            ],
+                        );
+                        ctx.place(self, Bollard, -56, -24, 1);
+                        ctx.place(self, Bollard, 56, -24, 1);
+                        stamp_lounge_booth(self, &ctx, -nx + 12, ny - 14, false);
+                        stamp_lounge_booth(self, &ctx, nx - 12, ny - 14, false);
+                        ctx.place(self, Whiteboard, -nx + 10, -ny, 1);
+                        ctx.place(self, WaterDispenser, nx - 28, -ny, 1);
+                        ctx.place(self, Planter, nx + 24, -ny, 1);
+                    }
+                    1 => {
+                        place_reception(
+                            self,
+                            &[
+                                (nx - 8, -ny, 1),
+                                (-nx + 8, -ny, 1),
+                                (0, -ny, 1),
+                                (nx - 8, ny, 3),
+                            ],
+                        );
+                        stamp_lounge_booth(self, &ctx, -nx + 14, -ny + 14, true);
+                        ctx.place(self, Couch, nx - 14, ny - 4, 3);
+                        ctx.place(self, TeaCart, nx - 14, ny - 40, 1);
+                        ctx.place(self, WaterDispenser, -nx + 14, ny - 6, 3);
+                        ctx.place(self, Planter, -nx - 24, ny - 6, 3);
+                        ctx.place(self, Whiteboard, 20, -ny, 1);
+                        ctx.place(self, Bollard, -56, 32, 1);
+                        ctx.place(self, Bollard, 56, 32, 1);
+                    }
+                    _ => {
+                        place_reception(
+                            self,
+                            &[
+                                (-nx + 8, ny, 3),
+                                (nx - 8, ny, 3),
+                                (0, -ny, 1),
+                                (-nx + 8, -ny, 1),
+                            ],
+                        );
+                        ctx.place(self, Whiteboard, -nx + 12, -ny, 1);
+                        ctx.place(self, TaskChair, -nx + 12, -ny + 32, 3);
+                        ctx.place(self, TaskChair, -nx + 44, -ny + 32, 3);
+                        ctx.place(self, WaterDispenser, nx - 36, -ny, 1);
+                        ctx.place(self, Planter, nx + 18, -ny, 1);
+                        stamp_lounge_booth(self, &ctx, nx - 14, ny - 22, false);
+                        stamp_lounge_booth(self, &ctx, -nx + 14, ny - 22, false);
+                        ctx.place(self, Planter, -nx - 24, -ny, 1);
+                    }
+                }
+                // Ensure every Atrium lobby always has at least one welcoming waiting couch
+                // opposite the reception counter even when doors occupy two walls.
+                let has_couch = self
+                    .world_props
+                    .props
+                    .iter()
+                    .any(|p| p.active && p.room_id == room.id && p.kind == Couch);
+                if !has_couch {
+                    for &(lx, ly, f) in &[
+                        (-nx + 4, ny - 4, 3),
+                        (nx - 4, ny - 4, 3),
+                        (-nx + 4, -ny + 4, 1),
+                        (nx - 4, -ny + 4, 1),
+                        (0, -ny + 4, 1),
+                    ] {
+                        if ctx.place(self, Couch, lx, ly, f) {
+                            ctx.place(self, TeaCart, lx, ly + if f == 1 { 36 } else { -36 }, 4 - f);
+                            break;
+                        }
                     }
                 }
             }
+
+            // ── 2. Open Cubicles: real multi-desk workstation pods + partitions + chairs ──
+            RoomKind::CombatCubicles => {
+                let e_a = match roll % 3 {
+                    0 => CoffeeMachine,
+                    1 => ExplosiveBattery,
+                    _ => WaterDispenser,
+                };
+                let e_b = match (roll + 1) % 3 {
+                    0 => OilDrum,
+                    1 => CryoTank,
+                    _ => CoffeeMachine,
+                };
+
+                if wide {
+                    // Long skybridges (18..24 × 6): 4 full inward-facing workstation rows
+                    // lining both north and south bays with a wide central combat highway!
+                    let y_n = -(half_h - 20);
+                    let y_s = half_h - 20;
+                    let outer_x = (half_w - 175).max(330);
+                    let inner_x = 165;
+                    let cols_n = if room.w >= 22 { 3 } else { 2 };
+                    stamp_cubicle_pod(
+                        self,
+                        &ctx,
+                        -outer_x,
+                        y_n,
+                        cols_n,
+                        PodSide::SouthOfSpine,
+                        Some(Planter),
+                        Some(e_a),
+                    );
+                    stamp_cubicle_pod(
+                        self,
+                        &ctx,
+                        outer_x,
+                        y_n,
+                        cols_n,
+                        PodSide::SouthOfSpine,
+                        Some(CryoTank),
+                        Some(Planter),
+                    );
+                    stamp_cubicle_pod(
+                        self,
+                        &ctx,
+                        -outer_x,
+                        y_s,
+                        cols_n,
+                        PodSide::NorthOfSpine,
+                        Some(Planter),
+                        Some(ExplosiveBattery),
+                    );
+                    stamp_cubicle_pod(
+                        self,
+                        &ctx,
+                        outer_x,
+                        y_s,
+                        cols_n,
+                        PodSide::NorthOfSpine,
+                        Some(e_b),
+                        Some(Planter),
+                    );
+                    // Mid-bridge clusters (variant-differentiated)
+                    if plan == 0 {
+                        stamp_cubicle_pod(
+                            self,
+                            &ctx,
+                            -inner_x,
+                            y_n,
+                            2,
+                            PodSide::SouthOfSpine,
+                            None,
+                            None,
+                        );
+                        stamp_cubicle_pod(
+                            self,
+                            &ctx,
+                            inner_x,
+                            y_s,
+                            2,
+                            PodSide::NorthOfSpine,
+                            None,
+                            None,
+                        );
+                    } else if plan == 1 {
+                        stamp_conference_suite(self, &ctx, -inner_x, y_s - 22, 2, false, e_a);
+                        stamp_conference_suite(self, &ctx, inner_x, y_n + 22, 2, false, e_b);
+                    } else {
+                        stamp_lounge_booth(self, &ctx, -inner_x, y_s - 24, false);
+                        stamp_cubicle_pod(
+                            self,
+                            &ctx,
+                            inner_x,
+                            y_n,
+                            2,
+                            PodSide::SouthOfSpine,
+                            None,
+                            Some(Whiteboard),
+                        );
+                    }
+                } else if room.h <= 6 {
+                    // Compact 12×6 (`ih = 256`): north & south wall-hugging workstation bays
+                    // leave a crisp ~76u central E-W highway + central N-S aisle!
+                    let y_n = -(half_h - 18);
+                    let y_s = half_h - 18;
+                    let wing_x = (half_w - 132).max(150);
+                    match plan {
+                        0 => {
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                y_n,
+                                3,
+                                PodSide::SouthOfSpine,
+                                Some(Planter),
+                                Some(e_a),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                y_s,
+                                3,
+                                PodSide::NorthOfSpine,
+                                Some(e_b),
+                                Some(Planter),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                y_n,
+                                2,
+                                PodSide::SouthOfSpine,
+                                None,
+                                Some(Archive),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                y_s,
+                                2,
+                                PodSide::NorthOfSpine,
+                                Some(Archive),
+                                None,
+                            );
+                        }
+                        1 => {
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                y_n,
+                                3,
+                                PodSide::SouthOfSpine,
+                                Some(Planter),
+                                Some(ExplosiveBattery),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                y_n,
+                                3,
+                                PodSide::SouthOfSpine,
+                                Some(CryoTank),
+                                Some(Planter),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                y_s,
+                                2,
+                                PodSide::NorthOfSpine,
+                                Some(Whiteboard),
+                                None,
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                y_s,
+                                2,
+                                PodSide::NorthOfSpine,
+                                None,
+                                Some(WaterDispenser),
+                            );
+                        }
+                        _ => {
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                y_n,
+                                3,
+                                PodSide::SouthOfSpine,
+                                Some(Archive),
+                                Some(e_a),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                y_s,
+                                3,
+                                PodSide::NorthOfSpine,
+                                Some(e_b),
+                                Some(Archive),
+                            );
+                            ctx.place(self, Whiteboard, wing_x, y_n + 14, 1);
+                            ctx.place(self, TaskChair, wing_x - 24, y_n + 46, 3);
+                            ctx.place(self, TaskChair, wing_x + 24, y_n + 46, 3);
+                            stamp_lounge_booth(self, &ctx, -wing_x, y_s - 22, false);
+                        }
+                    }
+                } else {
+                    // Standard 11×7, 11×8, 13×7 (`ih = 320..384`): full clustered workstation islands!
+                    let wing_x = (half_w * 54 / 100).max(145);
+                    let row_y = if tall { 98 } else { 84 };
+                    let edge_n = -(half_h - 20);
+                    let edge_s = half_h - 20;
+                    let cnt = if room.w >= 11 { 3 } else { 2 };
+                    match plan {
+                        0 => {
+                            // Twin back-to-back diagonal pods (if h>=8) or deep inward pods + standup corner!
+                            if tall {
+                                stamp_cubicle_pod(
+                                    self,
+                                    &ctx,
+                                    -wing_x,
+                                    -row_y,
+                                    cnt,
+                                    PodSide::Double,
+                                    Some(Planter),
+                                    Some(e_a),
+                                );
+                                stamp_cubicle_pod(
+                                    self,
+                                    &ctx,
+                                    wing_x,
+                                    row_y,
+                                    cnt,
+                                    PodSide::Double,
+                                    Some(e_b),
+                                    Some(Planter),
+                                );
+                            } else {
+                                stamp_cubicle_pod(
+                                    self,
+                                    &ctx,
+                                    -wing_x,
+                                    edge_n,
+                                    cnt,
+                                    PodSide::SouthOfSpine,
+                                    Some(Planter),
+                                    Some(e_a),
+                                );
+                                stamp_cubicle_pod(
+                                    self,
+                                    &ctx,
+                                    wing_x,
+                                    edge_s,
+                                    cnt,
+                                    PodSide::NorthOfSpine,
+                                    Some(e_b),
+                                    Some(Planter),
+                                );
+                                stamp_cubicle_pod(
+                                    self,
+                                    &ctx,
+                                    -wing_x,
+                                    edge_s,
+                                    2,
+                                    PodSide::NorthOfSpine,
+                                    Some(Archive),
+                                    None,
+                                );
+                            }
+                            // Agile standup whiteboard bay in NE
+                            ctx.add_zone(
+                                self,
+                                FloorZoneKind::CarpetWork,
+                                wing_x,
+                                edge_n + 36,
+                                132,
+                                84,
+                            );
+                            ctx.place(self, Whiteboard, wing_x, edge_n + 14, 1);
+                            ctx.place(self, TaskChair, wing_x - 28, edge_n + 48, 3);
+                            ctx.place(self, TaskChair, wing_x + 28, edge_n + 48, 3);
+                            ctx.place(self, WaterDispenser, wing_x + 62, edge_n + 20, 2);
+                            // Archive pair in SW
+                            ctx.place(self, Archive, -wing_x - 20, edge_s - 12, 3);
+                            ctx.place(self, Archive, -wing_x + 18, edge_s - 12, 3);
+                        }
+                        1 => {
+                            // 4-quadrant tech office bays (all 4 corners packed with desks & chairs!)
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                edge_n,
+                                cnt,
+                                PodSide::SouthOfSpine,
+                                Some(Planter),
+                                Some(e_a),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                edge_n,
+                                cnt,
+                                PodSide::SouthOfSpine,
+                                Some(CryoTank),
+                                Some(Planter),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                edge_s,
+                                cnt,
+                                PodSide::NorthOfSpine,
+                                Some(Planter),
+                                Some(ExplosiveBattery),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                edge_s,
+                                cnt,
+                                PodSide::NorthOfSpine,
+                                Some(e_b),
+                                Some(Planter),
+                            );
+                        }
+                        _ => {
+                            // Quadrant vertical workstation columns hugging the 4 corner bays
+                            // (naturally clears all 4 mid-wall doorways even on 4-door hubs!)
+                            let col_x = half_w - 20;
+                            let col_y = (half_h - 62).max(94);
+                            stamp_cubicle_col(
+                                self,
+                                &ctx,
+                                -col_x,
+                                -col_y,
+                                2,
+                                ColSide::EastOfSpine,
+                                None,
+                                Some(e_a),
+                            );
+                            stamp_cubicle_col(
+                                self,
+                                &ctx,
+                                col_x,
+                                col_y,
+                                2,
+                                ColSide::WestOfSpine,
+                                Some(e_b),
+                                None,
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                edge_n,
+                                cnt,
+                                PodSide::SouthOfSpine,
+                                Some(Whiteboard),
+                                Some(Planter),
+                            );
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                -wing_x,
+                                edge_s,
+                                cnt,
+                                PodSide::NorthOfSpine,
+                                Some(Planter),
+                                Some(ExplosiveBattery),
+                            );
+                            // Add opposite-corner short pod so 4-door + secret-wall rooms stay lush!
+                            stamp_cubicle_pod(
+                                self,
+                                &ctx,
+                                wing_x,
+                                edge_s,
+                                2,
+                                PodSide::NorthOfSpine,
+                                Some(Archive),
+                                None,
+                            );
+                        }
+                    }
+                }
+            }
+
+            // ── 3. Meeting Room: joined walnut conference suites + surrounding chairs + whiteboards ──
+            RoomKind::CombatMeeting => {
+                let drink = if (roll & 1) == 0 {
+                    CoffeeMachine
+                } else {
+                    WaterDispenser
+                };
+                let north_door = has_door_on_side(&self.tower, room, 0);
+                let south_door = has_door_on_side(&self.tower, room, 1);
+                let secs = if room.w >= 11 { 3 } else { 2 };
+                let row_y = (half_h - 54).clamp(84, 152);
+                let wing_x = (half_w - 64).max(120);
+                let bx = (half_w - 92).clamp(124, 150);
+                if north_door || south_door {
+                    // Door on N/S axis: keep the central N-S lane open and place opposing
+                    // walnut conference suites cleanly in the corner bays!
+                    stamp_conference_suite(self, &ctx, -bx, -row_y, 2, false, drink);
+                    stamp_conference_suite(self, &ctx, bx, row_y, 2, false, drink);
+                    if plan == 0 {
+                        stamp_conference_suite(self, &ctx, bx, -row_y, 2, false, drink);
+                        stamp_lounge_booth(self, &ctx, -bx, row_y, false);
+                    } else if plan == 1 {
+                        stamp_lounge_booth(self, &ctx, bx, -row_y, true);
+                        stamp_conference_suite(self, &ctx, -bx, row_y, 2, false, drink);
+                    } else {
+                        stamp_conference_suite(self, &ctx, -bx, row_y, 2, false, drink);
+                        ctx.place(self, Whiteboard, bx, -row_y - 16, 1);
+                        ctx.place(self, TaskChair, bx - 22, -row_y + 18, 3);
+                        ctx.place(self, TaskChair, bx + 22, -row_y + 18, 3);
+                        ctx.place(self, Archive, bx - 20, -row_y - 44, 1);
+                    }
+                    ctx.place(self, ExplosiveBattery, -wing_x, 0, 4);
+                    ctx.place(self, OilDrum, wing_x, 0, 2);
+                } else {
+                    match plan {
+                        0 => {
+                            stamp_conference_suite(self, &ctx, 0, -row_y, secs, true, drink);
+                            stamp_conference_suite(self, &ctx, 0, row_y, secs, false, drink);
+                            ctx.place(self, ExplosiveBattery, -wing_x, row_y, 4);
+                            ctx.place(self, OilDrum, wing_x, -row_y, 2);
+                            ctx.place(self, Planter, -wing_x, -row_y, 1);
+                            ctx.place(self, Planter, wing_x, row_y, 3);
+                        }
+                        1 => {
+                            stamp_conference_suite(self, &ctx, 0, -row_y, secs, true, drink);
+                            stamp_conference_suite(self, &ctx, -bx, row_y, 2, false, drink);
+                            stamp_lounge_booth(self, &ctx, bx, row_y, false);
+                            ctx.place(self, ExplosiveBattery, -wing_x, -row_y + 34, 4);
+                            ctx.place(self, OilDrum, wing_x, -row_y + 34, 2);
+                        }
+                        _ => {
+                            stamp_conference_suite(self, &ctx, -bx, -row_y, 2, false, drink);
+                            stamp_conference_suite(self, &ctx, bx, row_y, 2, false, drink);
+                            ctx.place(self, Whiteboard, bx, -row_y - 16, 1);
+                            ctx.place(self, TaskChair, bx - 24, -row_y + 18, 3);
+                            ctx.place(self, TaskChair, bx + 24, -row_y + 18, 3);
+                            ctx.place(self, Archive, -bx - 20, row_y + 16, 3);
+                            ctx.place(self, Archive, -bx + 18, row_y + 16, 3);
+                            ctx.place(self, ExplosiveBattery, -bx, row_y - 26, 4);
+                            ctx.place(self, OilDrum, bx, -row_y + 42, 2);
+                        }
+                    }
+                }
+            }
+
+            // ── 4. Pantry: mosaic coffee bar + dual cozy lounge booths + elemental triangle ──
+            RoomKind::CombatPantry => {
+                let north_door = has_door_on_side(&self.tower, room, 0);
+                let bar_y = (half_h - 54).clamp(84, 152);
+                let wing_x = (half_w - 86).max(115);
+                if north_door {
+                    // North doorway opens toward the BreakLounge wing: place flanking coffee &
+                    // water stations cleanly in the NW & NE corner bays + cozy south booths!
+                    ctx.add_zone(self, FloorZoneKind::TilePantry, -wing_x, -bar_y, 132, 82);
+                    ctx.add_zone(self, FloorZoneKind::TilePantry, wing_x, -bar_y, 132, 82);
+                    ctx.place(self, CoffeeMachine, -wing_x - 22, -bar_y - 12, 1);
+                    ctx.place(self, WaterDispenser, -wing_x + 22, -bar_y - 12, 1);
+                    ctx.place(self, TeaCart, -wing_x, -bar_y + 24, 3);
+                    ctx.place(self, CoffeeMachine, wing_x - 22, -bar_y - 12, 1);
+                    ctx.place(self, LootServerBlue, wing_x + 22, -bar_y - 12, 1);
+                    ctx.place(self, OilDrum, wing_x, -bar_y + 26, 3);
+                    stamp_lounge_booth(self, &ctx, -wing_x, bar_y, false);
+                    stamp_lounge_booth(self, &ctx, wing_x, bar_y, false);
+                    // Ensure at least 2 coffee machines even when an off-center north door clips one bay.
+                    let coffee_n = self
+                        .world_props
+                        .props
+                        .iter()
+                        .filter(|p| p.active && p.room_id == room.id && p.kind == CoffeeMachine)
+                        .count();
+                    if coffee_n < 2 {
+                        for &(cx_off, cy_off, f) in &[
+                            (-wing_x - 20, 0, 4),
+                            (wing_x + 20, 0, 2),
+                            (0, -bar_y, 1),
+                            (-wing_x, bar_y - 46, 1),
+                            (wing_x, bar_y - 46, 1),
+                        ] {
+                            if ctx.place(self, CoffeeMachine, cx_off, cy_off, f) {
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    match plan {
+                        0 => {
+                            stamp_pantry_bar(self, &ctx, 0, -bar_y, false);
+                            stamp_lounge_booth(self, &ctx, -wing_x, bar_y, false);
+                            stamp_lounge_booth(self, &ctx, wing_x, bar_y, false);
+                            ctx.place(self, OilDrum, -wing_x - 36, -bar_y, 4);
+                            ctx.place(self, LootServerBlue, wing_x + 32, -bar_y, 2);
+                        }
+                        1 => {
+                            stamp_pantry_bar(self, &ctx, -wing_x + 30, -bar_y, false);
+                            stamp_lounge_booth(self, &ctx, wing_x, -bar_y, true);
+                            stamp_lounge_booth(self, &ctx, -wing_x, bar_y, false);
+                            ctx.place(self, CoffeeMachine, wing_x, bar_y - 12, 3);
+                            ctx.place(self, WaterDispenser, wing_x - 42, bar_y - 12, 3);
+                            ctx.place(self, TeaCart, wing_x, bar_y + 22, 1);
+                            ctx.place(self, OilDrum, wing_x + 38, bar_y, 2);
+                            ctx.place(self, Planter, -wing_x - 44, -bar_y, 1);
+                        }
+                        _ => {
+                            stamp_pantry_bar(self, &ctx, 0, -bar_y, false);
+                            ctx.add_zone(self, FloorZoneKind::TilePantry, -wing_x, bar_y, 140, 82);
+                            ctx.place(self, CoffeeMachine, -wing_x - 24, bar_y, 3);
+                            ctx.place(self, TeaCart, -wing_x + 18, bar_y, 3);
+                            ctx.place(self, Planter, -wing_x - 56, bar_y + 18, 3);
+                            stamp_lounge_booth(self, &ctx, wing_x, bar_y, false);
+                            ctx.place(self, Whiteboard, -wing_x - 10, -bar_y - 18, 1);
+                            ctx.place(self, LootServerBlue, wing_x + 28, -bar_y, 2);
+                        }
+                    }
+                }
+            }
+
+            // ── 5. Server Rack: opposing hot/cold server aisles flanking the central core lane ──
+            RoomKind::ServerRack => {
+                // Note: `tower.rs` spawns the room-task switch `LootServerBlue` at `(cx, cy - 65)`.
+                // Flanking aisles keep the central discharge lane (`x = cx ± 68`) open!
+                let wing_x = (half_w - 86).max(148);
+                let row_y = (half_h - 52).clamp(80, 128);
+                match plan {
+                    0 => {
+                        if room.w <= 9 {
+                            // Narrow 9-wide server annex: north & south horizontal rack banks
+                            // avoid both E/W door aprons and mid-row Gap/WallGlass tiles!
+                            let y_n = -(half_h - 30);
+                            let y_s = half_h - 30;
+                            let hx = (half_w - 86).max(118);
+                            ctx.add_zone(self, FloorZoneKind::ColdAisle, 0, y_n + 26, iw - 64, 52);
+                            ctx.add_zone(self, FloorZoneKind::ColdAisle, 0, y_s - 26, iw - 64, 52);
+                            for dx in [-40, 0, 40] {
+                                ctx.place(self, LootServerBlue, -hx + dx, y_n, 1);
+                                ctx.place(self, LootServerBlue, hx + dx, y_n, 1);
+                                ctx.place(self, LootServerBlue, -hx + dx, y_s, 3);
+                                ctx.place(self, LootServerBlue, hx + dx, y_s, 3);
+                            }
+                            ctx.place(self, CryoTank, -hx + 40, y_n + 44, 1);
+                            ctx.place(self, ExplosiveBattery, hx - 40, y_s - 44, 3);
+                            ctx.place(self, CableReel, hx - 40, y_n + 44, 1);
+                            ctx.place(self, Archive, -hx + 40, y_s - 44, 3);
+                        } else {
+                            // Dual vertical hot/cold aisles on west & east wings (up to 12 racks!)
+                            let cnt = if room.h >= 8 { 4 } else { 3 };
+                            stamp_server_aisle(self, &ctx, -wing_x, 0, cnt, false);
+                            stamp_server_aisle(self, &ctx, wing_x, 0, cnt, false);
+                            ctx.place(self, CableReel, -wing_x + 48, row_y + 14, 3);
+                            ctx.place(self, CableReel, wing_x - 48, -row_y - 14, 1);
+                            ctx.place(self, Bollard, -92, row_y + 16, 3);
+                            ctx.place(self, Bollard, 92, -row_y - 16, 1);
+                        }
+                    }
+                    1 => {
+                        // Horizontal hot/cold server aisles + ops monitoring desk bay
+                        let cnt = if room.w >= 11 { 3 } else { 2 };
+                        let hx = (half_w - 110).max(128);
+                        if room.h <= 6 {
+                            // Compact 6-tile height (`half_h = 128`): center both opposing
+                            // horizontal aisles vertically (`y = ±44`, edges `±63 <= 122`)!
+                            stamp_server_aisle(self, &ctx, -hx, 0, cnt, true);
+                            stamp_server_aisle(self, &ctx, hx, 0, cnt, true);
+                            ctx.place(self, CableReel, -hx, -(half_h - 24), 1);
+                            ctx.place(self, Archive, hx, half_h - 24, 3);
+                        } else {
+                            let sy = (half_h - 72).clamp(56, 84);
+                            stamp_server_aisle(self, &ctx, -hx, -sy, cnt, true);
+                            stamp_server_aisle(self, &ctx, hx, sy, cnt, true);
+                            stamp_secondary_bay(self, &ctx, hx, -sy, OfficeTheme::Server, 0);
+                            stamp_secondary_bay(self, &ctx, -hx, sy, OfficeTheme::Server, 1);
+                        }
+                    }
+                    _ => {
+                        // 4-bank corner compute clusters + cable reels + protective bollards
+                        let hx = (half_w - 94).max(132);
+                        for &sy in &[-1, 1] {
+                            let y_outer = sy * (half_h - 30);
+                            let y_inner = sy * (half_h - 72);
+                            let f = if sy < 0 { 1 } else { 3 };
+                            ctx.add_zone(
+                                self,
+                                FloorZoneKind::ColdAisle,
+                                -hx,
+                                sy * (half_h - 50),
+                                136,
+                                56,
+                            );
+                            ctx.add_zone(
+                                self,
+                                FloorZoneKind::ColdAisle,
+                                hx,
+                                sy * (half_h - 50),
+                                136,
+                                56,
+                            );
+                            for dx in [-40, 0, 40] {
+                                ctx.place(self, LootServerBlue, -hx + dx, y_outer, f);
+                                ctx.place(self, LootServerBlue, hx + dx, y_outer, f);
+                            }
+                            if sy < 0 {
+                                ctx.place(self, CryoTank, -hx + 40, y_inner, f);
+                                ctx.place(self, ExplosiveBattery, hx - 40, y_inner, f);
+                                ctx.place(self, CableReel, -hx, y_inner, f);
+                                ctx.place(self, Archive, hx, y_inner, f);
+                            } else {
+                                ctx.place(self, ExplosiveBattery, -hx + 40, y_inner, f);
+                                ctx.place(self, CryoTank, hx - 40, y_inner, f);
+                                ctx.place(self, Archive, -hx, y_inner, f);
+                                ctx.place(self, CableReel, hx, y_inner, f);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── 6. Elite Trial: symmetric stress-test lab with bollards, partitions & monitors ──
+            RoomKind::EliteTrial => {
+                let wing_x = (half_w - 92).max(145);
+                let row_y = (half_h - 32).clamp(80, 128);
+                ctx.add_zone(self, FloorZoneKind::Caution, 0, 0, 210, 150);
+                for &(sx, sy) in &[(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    let f = if sy < 0 { 1 } else { 3 };
+                    ctx.place(self, Bollard, sx * (wing_x + 36), sy * row_y, f);
+                    ctx.place(self, Bollard, sx * wing_x, sy * row_y, f);
+                }
+                if plan == 0 {
+                    stamp_cubicle_pod(
+                        self,
+                        &ctx,
+                        -wing_x,
+                        -(half_h - 20),
+                        2,
+                        PodSide::SouthOfSpine,
+                        None,
+                        Some(CableReel),
+                    );
+                    stamp_cubicle_pod(
+                        self,
+                        &ctx,
+                        wing_x,
+                        half_h - 20,
+                        2,
+                        PodSide::NorthOfSpine,
+                        Some(Archive),
+                        None,
+                    );
+                    ctx.place(self, CubiclePartition, wing_x, -(half_h - 22), 1);
+                    ctx.place(self, CubiclePartition, -wing_x, half_h - 22, 3);
+                } else {
+                    stamp_secondary_bay(self, &ctx, -wing_x, -row_y + 18, OfficeTheme::Server, 0);
+                    stamp_secondary_bay(self, &ctx, wing_x, row_y - 18, OfficeTheme::Server, 1);
+                    ctx.place(self, CubiclePartition, wing_x, -row_y + 8, 1);
+                    ctx.place(self, CubiclePartition, -wing_x, row_y - 8, 3);
+                }
+            }
+
+            // ── 7. Break Lounge: plush woven carpet oasis with dual lounge booths & cafe bar ──
+            RoomKind::BreakLounge => {
+                ctx.add_zone(
+                    self,
+                    FloorZoneKind::CarpetLounge,
+                    0,
+                    0,
+                    (iw * 74 / 100).max(260),
+                    (ih * 68 / 100).max(160),
+                );
+                let wing_x = (half_w - 102).max(122);
+                let row_y = (half_h - 46).clamp(76, 128);
+                if wide {
+                    let outer_x = (half_w - 190).max(290);
+                    stamp_lounge_booth(self, &ctx, -outer_x, row_y, false);
+                    stamp_lounge_booth(self, &ctx, outer_x, row_y, false);
+                    stamp_lounge_booth(self, &ctx, -outer_x, -row_y, true);
+                    stamp_lounge_booth(self, &ctx, outer_x, -row_y, true);
+                    stamp_pantry_bar(self, &ctx, 0, -row_y, false);
+                    ctx.place(self, Planter, -150, row_y, 3);
+                    ctx.place(self, Planter, 150, row_y, 3);
+                } else if plan == 0 {
+                    stamp_lounge_booth(self, &ctx, -wing_x, row_y, false);
+                    stamp_lounge_booth(self, &ctx, wing_x, row_y, false);
+                    ctx.place(self, WaterDispenser, wing_x, -row_y, 1);
+                    ctx.place(self, Planter, wing_x + 42, -row_y, 1);
+                    ctx.place(self, Planter, -wing_x - 42, -row_y, 1);
+                    ctx.place(self, Whiteboard, 0, -row_y - 6, 1);
+                } else {
+                    stamp_lounge_booth(self, &ctx, -wing_x, -row_y + 6, true);
+                    stamp_lounge_booth(self, &ctx, wing_x, row_y - 6, false);
+                    ctx.place(self, Couch, -wing_x, row_y, 3);
+                    ctx.place(self, Planter, -wing_x + 48, row_y, 3);
+                    ctx.place(self, WaterDispenser, wing_x - 10, -row_y, 1);
+                    ctx.place(self, TaskChair, wing_x + 34, -row_y, 2);
+                }
+            }
+
+            // ── 8. Boss Hall: ceremonial corner fixtures + central crest carpet; lanes 100% open ──
+            RoomKind::BossHall => {
+                let zone_kind = if self.tower.floor == 7 {
+                    FloorZoneKind::ColdAisle
+                } else {
+                    FloorZoneKind::CarpetBoard
+                };
+                ctx.add_zone(self, zone_kind, 0, 0, 320, 200);
+                let cx_out = half_w - 38;
+                let cy_out = half_h - 32;
+                let corner_prop = if self.tower.floor == 7 {
+                    LootServerBlue
+                } else {
+                    Couch
+                };
+                for &(sx, sy) in &[(-1, -1), (1, -1), (-1, 1), (1, 1)] {
+                    let f = if sy < 0 { 1 } else { 3 };
+                    ctx.place(self, Bollard, sx * cx_out, sy * cy_out, f);
+                    ctx.place(self, corner_prop, sx * (cx_out - 56), sy * cy_out, f);
+                    ctx.place(self, Planter, sx * cx_out, sy * (cy_out - 48), f);
+                }
+            }
+
+            // ── 9. Vault: executive archive stacks + velvet-rope bollards ──
+            RoomKind::Vault => {
+                ctx.add_zone(self, FloorZoneKind::CarpetBoard, 0, 0, iw - 96, 112);
+                let wx = half_w - 36;
+                let wy = half_h - 26;
+                ctx.place(self, Archive, -wx, -wy, 1);
+                ctx.place(self, Archive, -wx + 36, -wy, 1);
+                ctx.place(self, Archive, wx, -wy, 1);
+                ctx.place(self, Archive, wx - 36, -wy, 1);
+                for &bx in &[-92, -52, 52, 92] {
+                    ctx.place(self, Bollard, bx, wy - 14, 1);
+                }
+            }
+
+            // ── 10. Secret Closet: tucked archives, partition & cable spool ──
+            RoomKind::Secret => {
+                let wx = half_w - 28;
+                let wy = half_h - 24;
+                ctx.place(self, Archive, -wx, -wy, 1);
+                ctx.place(self, Archive, wx, -wy, 1);
+                ctx.place(self, CubiclePartition, -wx, wy, 3);
+                ctx.place(self, CableReel, wx, wy, 3);
+            }
         }
-        true
     }
 }

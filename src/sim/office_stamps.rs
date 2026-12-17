@@ -226,8 +226,19 @@ impl StampCtx {
     }
 }
 
+/// Side mode for horizontal cubicle workstation pods.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PodSide {
+    /// Back-to-back desks & chairs on BOTH north and south sides of the partition spine.
+    Double,
+    /// Single row on the SOUTH side of a north-hugging partition spine (desks face S, chairs face N).
+    SouthOfSpine,
+    /// Single row on the NORTH side of a south-hugging partition spine (desks face N, chairs face S).
+    NorthOfSpine,
+}
+
 /// 1. Horizontal cubicle workstation pod (back-to-back or single-sided):
-///    partition spine + 2 desks/col + 2 chairs/col facing their desks + optional endcaps.
+///    partition spine + desks + chairs strictly facing their desk monitor + optional endcaps.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn stamp_cubicle_pod(
     sim: &mut Sim,
@@ -235,7 +246,7 @@ pub(super) fn stamp_cubicle_pod(
     ox: i32,
     oy: i32,
     count_x: i32,
-    double_sided: bool,
+    side: PodSide,
     end_a: Option<PropKind>,
     end_b: Option<PropKind>,
 ) -> usize {
@@ -243,28 +254,49 @@ pub(super) fn stamp_cubicle_pod(
     let step = 44;
     let start_x = ox - ((count_x - 1) * step) / 2;
     let zw = count_x * step + 54;
-    let zh = if double_sided { 138 } else { 88 };
-    let zy_off = if double_sided { 0 } else { -18 };
+    let (zh, zy_off) = match side {
+        PodSide::Double => (138, 0),
+        PodSide::SouthOfSpine => (82, 28),
+        PodSide::NorthOfSpine => (82, -28),
+    };
     ctx.add_zone(sim, FloorZoneKind::CarpetWork, ox, oy + zy_off, zw, zh);
 
     let mut placed = 0;
     for i in 0..count_x {
         let dx = start_x + i * step;
         placed += usize::from(ctx.place(sim, CubiclePartition, dx, oy, 1));
-        placed += usize::from(ctx.place(sim, CubicleDesk, dx, oy - 29, 1));
-        placed += usize::from(ctx.place(sim, TaskChair, dx, oy - 59, 1));
-        if double_sided {
-            placed += usize::from(ctx.place(sim, CubicleDesk, dx, oy + 29, 3));
+        if matches!(side, PodSide::Double | PodSide::NorthOfSpine) {
+            // North side of partition: monitor faces North (3), worker chair sits north facing South (1).
+            placed += usize::from(ctx.place(sim, CubicleDesk, dx, oy - 29, 3));
+            placed += usize::from(ctx.place(sim, TaskChair, dx, oy - 59, 1));
+        }
+        if matches!(side, PodSide::Double | PodSide::SouthOfSpine) {
+            // South side of partition: monitor faces South (1), worker chair sits south facing North (3).
+            placed += usize::from(ctx.place(sim, CubicleDesk, dx, oy + 29, 1));
             placed += usize::from(ctx.place(sim, TaskChair, dx, oy + 59, 3));
         }
     }
+    let end_y = oy
+        + match side {
+            PodSide::Double => 0,
+            PodSide::SouthOfSpine => 24,
+            PodSide::NorthOfSpine => -24,
+        };
     if let Some(k) = end_a {
-        placed += usize::from(ctx.place(sim, k, start_x - 42, oy, 4));
+        placed += usize::from(ctx.place(sim, k, start_x - 42, end_y, 4));
     }
     if let Some(k) = end_b {
-        placed += usize::from(ctx.place(sim, k, start_x + (count_x - 1) * step + 42, oy, 2));
+        placed += usize::from(ctx.place(sim, k, start_x + (count_x - 1) * step + 42, end_y, 2));
     }
     placed
+}
+
+/// Side mode for vertical cubicle workstation columns.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ColSide {
+    Double,
+    EastOfSpine,
+    WestOfSpine,
 }
 
 /// 2. Vertical cubicle workstation column (back-to-back or single-sided).
@@ -275,7 +307,7 @@ pub(super) fn stamp_cubicle_col(
     ox: i32,
     oy: i32,
     count_y: i32,
-    double_sided: bool,
+    side: ColSide,
     end_top: Option<PropKind>,
     end_bot: Option<PropKind>,
 ) -> usize {
@@ -283,25 +315,39 @@ pub(super) fn stamp_cubicle_col(
     let step = 44;
     let start_y = oy - ((count_y - 1) * step) / 2;
     let zh = count_y * step + 54;
-    let zw = if double_sided { 138 } else { 88 };
-    ctx.add_zone(sim, FloorZoneKind::CarpetWork, ox, oy, zw, zh);
+    let (zw, zx_off) = match side {
+        ColSide::Double => (138, 0),
+        ColSide::EastOfSpine => (82, 28),
+        ColSide::WestOfSpine => (82, -28),
+    };
+    ctx.add_zone(sim, FloorZoneKind::CarpetWork, ox + zx_off, oy, zw, zh);
 
     let mut placed = 0;
     for i in 0..count_y {
         let dy = start_y + i * step;
         placed += usize::from(ctx.place(sim, CubiclePartition, ox, dy, 2));
-        placed += usize::from(ctx.place(sim, CubicleDesk, ox - 29, dy, 4));
-        placed += usize::from(ctx.place(sim, TaskChair, ox - 59, dy, 4));
-        if double_sided {
-            placed += usize::from(ctx.place(sim, CubicleDesk, ox + 29, dy, 2));
+        if matches!(side, ColSide::Double | ColSide::WestOfSpine) {
+            // West side of partition: monitor faces West (2), worker chair sits west facing East (4).
+            placed += usize::from(ctx.place(sim, CubicleDesk, ox - 29, dy, 2));
+            placed += usize::from(ctx.place(sim, TaskChair, ox - 59, dy, 4));
+        }
+        if matches!(side, ColSide::Double | ColSide::EastOfSpine) {
+            // East side of partition: monitor faces East (4), worker chair sits east facing West (2).
+            placed += usize::from(ctx.place(sim, CubicleDesk, ox + 29, dy, 4));
             placed += usize::from(ctx.place(sim, TaskChair, ox + 59, dy, 2));
         }
     }
+    let end_x = ox
+        + match side {
+            ColSide::Double => 0,
+            ColSide::EastOfSpine => 24,
+            ColSide::WestOfSpine => -24,
+        };
     if let Some(k) = end_top {
-        placed += usize::from(ctx.place(sim, k, ox, start_y - 42, 3));
+        placed += usize::from(ctx.place(sim, k, end_x, start_y - 42, 3));
     }
     if let Some(k) = end_bot {
-        placed += usize::from(ctx.place(sim, k, ox, start_y + (count_y - 1) * step + 42, 1));
+        placed += usize::from(ctx.place(sim, k, end_x, start_y + (count_y - 1) * step + 42, 1));
     }
     placed
 }

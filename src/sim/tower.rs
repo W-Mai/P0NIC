@@ -889,73 +889,20 @@ impl Sim {
                     }
                 }
                 RoomKind::CombatPantry => {
-                    self.spawn_prop(
-                        PropKind::CoffeeMachine,
-                        cx - Fixed::from_int(90),
-                        cy,
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::CoffeeMachine,
-                        cx + Fixed::from_int(90),
-                        cy,
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::LootServerBlue,
-                        cx,
-                        cy - Fixed::from_int(85),
-                        room.id,
-                    );
+                    // Center espresso spill drives the room's Pantry short-circuit encounter;
+                    // the mosaic bar, twin coffee brewers, water cooler & lounge booths are
+                    // furnished cohesively by `interiors::dress_rooms`.
                     self.spawn_surface(SurfaceKind::Coffee, cx, cy, Fixed::from_int(78));
                 }
                 RoomKind::CombatMeeting => {
-                    // The training tables, interview desks and side lectern
-                    // leave the middle open, including the 4F mini-boss spawn.
-                    use PropKind::{
-                        CubicleDesk as Desk, ExplosiveBattery as Power, OilDrum as Oil,
-                    };
-                    let layout = match self.tower.interior_variant(room) {
-                        0 => [Desk, Desk, Power, Oil],
-                        1 => [Power, Desk, Desk, Oil],
-                        _ => [Desk, Oil, Power, Desk],
-                    };
-                    let left = if room.w.is_multiple_of(2) { -52 } else { -88 };
-                    for (kind, (dx, dy)) in
-                        layout
-                            .into_iter()
-                            .zip([(left, 62), (88, 62), (left, -62), (88, -62)])
-                    {
-                        self.spawn_prop(
-                            kind,
-                            cx + Fixed::from_int(dx),
-                            cy + Fixed::from_int(dy),
-                            room.id,
-                        );
-                    }
+                    // Walnut conference suites, inward-facing chairs, whiteboards & hazard
+                    // corners are furnished cohesively by `interiors::dress_rooms`.
                 }
                 RoomKind::CombatCubicles => {
-                    let spread = if room.w >= 11 { 120 } else { 85 };
-                    self.spawn_prop(
-                        PropKind::CubicleDesk,
-                        cx - Fixed::from_int(spread),
-                        cy,
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::CubicleDesk,
-                        cx + Fixed::from_int(spread),
-                        cy,
-                        room.id,
-                    );
-                    self.spawn_prop(PropKind::CryoTank, cx, cy - Fixed::from_int(70), room.id);
-                    self.spawn_prop(
-                        PropKind::ExplosiveBattery,
-                        cx,
-                        cy + Fixed::from_int(70),
-                        room.id,
-                    );
+                    // Multi-desk workstation pods, partitions, chairs & endcap elemental
+                    // props are furnished cohesively by `interiors::dress_rooms`.
                     if ri >= 7 {
+                        let spread = if room.w >= 11 { 120 } else { 85 };
                         self.spawn_prop(
                             PropKind::LootServerBlue,
                             cx - Fixed::from_int(spread),
@@ -1013,37 +960,13 @@ impl Sim {
                     );
                 }
                 RoomKind::ServerRack => {
-                    // High-yield datacenter demolition aisle: 3 blue shield servers + cryo/battery chain!
-                    let side = if ri == 7 { -1 } else { 1 };
-                    let bank = Fixed::from_int(i32::from(room.h) * TOWER_TILE / 2 - 140);
-                    self.spawn_prop(
-                        PropKind::LootServerBlue,
-                        cx + Fixed::from_int(125 * side),
-                        cy + bank,
-                        room.id,
-                    );
+                    // Keep the central powered core switch on `x == cx` for the room's
+                    // overload-lane encounter; opposing flanking hot/cold server rack aisles
+                    // are furnished cohesively by `interiors::dress_rooms`.
                     self.spawn_prop(
                         PropKind::LootServerBlue,
                         cx,
                         cy - Fixed::from_int(65),
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::LootServerBlue,
-                        cx - Fixed::from_int(110 * side),
-                        cy - Fixed::from_int(50),
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::CryoTank,
-                        cx + Fixed::from_int(6 * side),
-                        cy + bank,
-                        room.id,
-                    );
-                    self.spawn_prop(
-                        PropKind::ExplosiveBattery,
-                        cx - Fixed::from_int(115 * side),
-                        cy + bank,
                         room.id,
                     );
                 }
