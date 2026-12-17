@@ -4468,3 +4468,31 @@ fn classic_20_wave_office_campus_is_dense_non_overlapping_and_keeps_center_clear
         }
     }
 }
+
+#[test]
+fn explosive_battery_chain_reacts_nearby_batteries_and_cryo_dispensers() {
+    let f = Fixed::from_int;
+    let mut sim = Sim::new(cfg(WeaponId::Missile));
+    sim.world_props.clear();
+    assert!(sim.spawn_prop(PropKind::ExplosiveBattery, f(400), f(400), 0));
+    assert!(sim.spawn_prop(PropKind::ExplosiveBattery, f(500), f(400), 0));
+    assert!(sim.spawn_prop(PropKind::WaterDispenser, f(400), f(490), 0));
+    assert!(sim.hit_world_prop(f(400), f(400), f(10), f(100), false));
+    // First battery primes for 0.30s, then detonates, rupturing the water dispenser
+    // and priming the second battery with a staggered 0.18s fuse!
+    sim.update_world_props(Fixed::from_ratio(35, 100));
+    assert!(!sim.world_props.props[0].active);
+    assert!(
+        !sim.world_props.props[2].active,
+        "neighboring WaterDispenser must rupture in chain reaction"
+    );
+    assert!(
+        sim.world_props.props[1].active && sim.world_props.props[1].timer > Fixed::ZERO,
+        "neighboring battery must enter staggered chain fuse"
+    );
+    sim.update_world_props(Fixed::from_ratio(25, 100));
+    assert!(
+        !sim.world_props.props[1].active,
+        "chained battery must detonate after staggered fuse"
+    );
+}

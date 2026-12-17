@@ -1024,13 +1024,71 @@ impl Sim {
                 }
             }
             PropKind::ExplosiveBattery => {
-                self.explode_with_breach(
+                // `explode` already splashes walls, triggers fire/crit surfaces, and
+                // damages nearby enemies; run our chain-reaction pass right after so
+                // neighboring batteries enter a clean staggered fuse instead of double-hitting.
+                self.explode(
                     x,
                     y,
                     Fixed::from_int(145),
                     Fixed::from_int(48) * self.environment_multiplier(),
                     None,
                 );
+                let mut chain_burst = [(PropKind::CubicleDesk, Fixed::ZERO, Fixed::ZERO, 0u8); 4];
+                let mut chain_n = 0usize;
+                for prop in &mut self.world_props.props {
+                    if !prop.active || dist(x, y, prop.x, prop.y) > Fixed::from_int(175) {
+                        continue;
+                    }
+                    match prop.kind {
+                        PropKind::ExplosiveBattery => {
+                            prop.hp = Fixed::ONE;
+                            let fuse = Fixed::from_ratio(18, 100);
+                            prop.timer = if prop.timer > Fixed::ZERO {
+                                prop.timer.min(fuse)
+                            } else {
+                                fuse
+                            };
+                        }
+                        PropKind::OilDrum
+                        | PropKind::CoffeeMachine
+                        | PropKind::CryoTank
+                        | PropKind::WaterDispenser
+                            if chain_n < chain_burst.len() =>
+                        {
+                            prop.active = false;
+                            chain_burst[chain_n] = (prop.kind, prop.x, prop.y, prop.room_id);
+                            chain_n += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                for &(ck, cx, cy, cr) in &chain_burst[..chain_n] {
+                    self.on_prop_destroyed(ck, cx, cy, cr);
+                }
+            }
+            PropKind::CubiclePartition => {
+                // Shattered frosted glass shards nick nearby enemies!
+                for i in 0..self.enemies.len() {
+                    if self.enemies[i].alive
+                        && dist(x, y, self.enemies[i].x, self.enemies[i].y)
+                            <= Fixed::from_int(68) + self.enemies[i].radius
+                    {
+                        self.damage_enemy(
+                            i,
+                            Fixed::from_int(12),
+                            false,
+                            None,
+                            Fixed::from_int(80),
+                            Fixed::ZERO,
+                            Fixed::ZERO,
+                            0,
+                            Fixed::ZERO,
+                            [x, y],
+                            false,
+                        );
+                    }
+                }
             }
             PropKind::TeaCart => {
                 self.spawn_surface(SurfaceKind::Coffee, x, y, Fixed::from_int(45));

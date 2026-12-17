@@ -379,6 +379,9 @@ pub struct HudView {
     pub tainted: bool,
     pub blueprint_pm: bool,
     pub blueprint_frags: u8,
+    /// Rapid kill-streak Combo Heat counter (`>= 5` activates HUD pill) and tier (`0..=4`).
+    pub combo_count: u16,
+    pub combo_tier: u8,
     pub dash_ready_pct: i32,
     pub active_artifact: Option<ActiveArtifactId>,
     pub active_charge: u8,
@@ -471,6 +474,8 @@ impl Default for HudView {
             tainted: false,
             blueprint_pm: false,
             blueprint_frags: 0,
+            combo_count: 0,
+            combo_tier: 0,
             dash_ready_pct: 100,
             active_artifact: None,
             active_charge: 0,
@@ -1370,10 +1375,26 @@ impl Game {
                 }
                 self.sync_camera();
                 let step_dt = dt * self.time_scale();
+                // Layered tactile micro-hitstop (heavy crits, BSOD shatter, boss kills).
+                // Skipped during cinematics, autoplay/bot tests, or when screen shake is off.
+                let hitstopped = if self.fx.hitstop_ms > 0 {
+                    if self.autoplay == Autoplay::Off
+                        && !self.blocks_sim_cine()
+                        && self.save.read(|s| s.shake)
+                    {
+                        self.fx.hitstop_ms = self.fx.hitstop_ms.saturating_sub(elapsed_ms);
+                        true
+                    } else {
+                        self.fx.hitstop_ms = 0;
+                        false
+                    }
+                } else {
+                    false
+                };
                 // Physics-safe 2x sub-stepping: runs 2 equal sim steps and drains
                 // events between sub-steps so fire-rate, dodge windows, collision,
                 // and MAX_EVENTS stay 100% lossless!
-                for sub in 0..sub_steps {
+                for sub in 0..if hitstopped { 0 } else { sub_steps } {
                     if sub > 0 && (self.sim.phase != Phase::Arena || self.blocks_sim_cine()) {
                         break;
                     }
@@ -5172,6 +5193,12 @@ impl Game {
             tainted: self.sim.tainted,
             blueprint_pm: self.sim.tainted_kind() == Some(crate::sim::TaintedKind::BlueprintPm),
             blueprint_frags: self.sim.blueprint_frags,
+            combo_count: if self.fx.combo_tier() > 0 {
+                self.fx.combo_count
+            } else {
+                0
+            },
+            combo_tier: self.fx.combo_tier(),
             dash_ready_pct,
             active_artifact: self.sim.active.artifact,
             active_charge: self.sim.active.charge,

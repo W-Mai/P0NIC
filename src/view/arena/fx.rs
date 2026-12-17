@@ -42,6 +42,11 @@ const DUSTS: usize = 48;
 /// Spent brass shell casings, keycaps & circuit chips bouncing & resting on the floor.
 const CASINGS: usize = 48;
 const CASING_LIFE_MS: u32 = 4_800;
+/// 3D bouncing voxel debris cubes shattered off office furniture, elites, and bosses.
+const DEBRIS: usize = 64;
+const DEBRIS_LIFE_MS: u32 = 3_400;
+/// Combo heat kill-streak decay window (ms).
+const COMBO_DECAY_MS: u32 = 2_600;
 
 /// One 2px pixel dust puff kicked up by sprinting, dashing, or sharp braking.
 #[derive(Clone, Copy)]
@@ -96,6 +101,35 @@ const SHELL_CASING: ShellCasing = ShellCasing {
     life_ms: 0,
     kind: 0,
     spin: 0,
+};
+
+/// One 3D isometric voxel debris block that arcs, tumbles, bounces twice, and
+/// rests briefly on the floor after furniture or boss impacts.
+#[derive(Clone, Copy)]
+struct DebrisCube {
+    x: Fixed,
+    z: Fixed,
+    h: Fixed,
+    vx: Fixed,
+    vz: Fixed,
+    vh: Fixed,
+    life_ms: u32,
+    size_px: u8,
+    color: Color,
+    top_color: Color,
+}
+
+const DEBRIS_CUBE: DebrisCube = DebrisCube {
+    x: Fixed::ZERO,
+    z: Fixed::ZERO,
+    h: Fixed::ZERO,
+    vx: Fixed::ZERO,
+    vz: Fixed::ZERO,
+    vh: Fixed::ZERO,
+    life_ms: 0,
+    size_px: 4,
+    color: Color::rgb(180, 180, 190),
+    top_color: Color::rgb(220, 220, 230),
 };
 
 /// Decal kinds: 0 scorch, 1 frost, 2 electric.
@@ -408,6 +442,15 @@ pub struct Fx {
     dust_head: usize,
     casings: [ShellCasing; CASINGS],
     casing_head: usize,
+    debris: [DebrisCube; DEBRIS],
+    debris_head: usize,
+    /// Layered micro-hitstop countdown (ms) and cooldown gate so heavy hits feel
+    /// crunchy without ever stuttering rapid-fire weapons.
+    pub hitstop_ms: u32,
+    hitstop_cd_ms: u32,
+    /// Rapid kill-streak combo counter & decay timer for the Combo Heat HUD badge.
+    pub combo_count: u16,
+    pub combo_ms: u32,
     prev_player: [Fixed; 2],
     prev_vel: [Fixed; 2],
     dust_cd_ms: u32,
@@ -482,6 +525,12 @@ impl Default for Fx {
             dust_head: 0,
             casings: [SHELL_CASING; CASINGS],
             casing_head: 0,
+            debris: [DEBRIS_CUBE; DEBRIS],
+            debris_head: 0,
+            hitstop_ms: 0,
+            hitstop_cd_ms: 0,
+            combo_count: 0,
+            combo_ms: 0,
             prev_player: [Fixed::ZERO; 2],
             prev_vel: [Fixed::ZERO; 2],
             dust_cd_ms: 0,
@@ -623,6 +672,37 @@ impl Fx {
                         }
                     }
                 }
+            }
+        }
+        let debris_g = Fixed::from_int(460);
+        for b in &mut self.debris {
+            if b.life_ms > 0 {
+                b.life_ms = b.life_ms.saturating_sub(dt_ms);
+                if b.h > Fixed::ZERO || b.vh != Fixed::ZERO {
+                    b.x += b.vx * dt;
+                    b.z += b.vz * dt;
+                    b.vh -= debris_g * dt;
+                    b.h += b.vh * dt;
+                    if b.h <= Fixed::ZERO {
+                        b.h = Fixed::ZERO;
+                        if b.vh < Fixed::from_int(-32) {
+                            b.vh = -b.vh * Fixed::from_ratio(42, 100);
+                            b.vx = b.vx * Fixed::from_ratio(54, 100);
+                            b.vz = b.vz * Fixed::from_ratio(54, 100);
+                        } else {
+                            b.vh = Fixed::ZERO;
+                            b.vx = Fixed::ZERO;
+                            b.vz = Fixed::ZERO;
+                        }
+                    }
+                }
+            }
+        }
+        self.hitstop_cd_ms = self.hitstop_cd_ms.saturating_sub(dt_ms);
+        if self.combo_ms > 0 {
+            self.combo_ms = self.combo_ms.saturating_sub(dt_ms);
+            if self.combo_ms == 0 {
+                self.combo_count = 0;
             }
         }
         self.boom = (self.boom - dt * 4).max(Fixed::ZERO);
@@ -1216,6 +1296,10 @@ impl Fx {
             } => {
                 let (x, y) = (fixed(x), fixed(y));
                 self.number(Some(uid), x, y, amount.to_int(), crit, false);
+                if crit && amount >= Fixed::from_int(35) && self.hitstop_cd_ms == 0 {
+                    self.hitstop_ms = self.hitstop_ms.max(16);
+                    self.hitstop_cd_ms = 280;
+                }
                 if let Some(hit) = contact {
                     let weight = if crit {
                         Weight::Critical
@@ -1303,6 +1387,24 @@ impl Fx {
                 let (x, y) = (fixed(x), fixed(y));
                 let color = kill_color(kind, boss);
                 let radius = fixed(kind.def().radius);
+                self.combo_count = self.combo_count.saturating_add(1);
+                self.combo_ms = COMBO_DECAY_MS;
+                let top = Color::rgb(
+                    color.r.saturating_add(44),
+                    color.g.saturating_add(44),
+                    color.b.saturating_add(44),
+                );
+                self.emit_debris(
+                    x,
+                    y,
+                    color,
+                    top,
+                    if boss { 10 } else { 3 },
+                    if boss { 6 } else { 4 },
+                );
+                if boss {
+                    self.hitstop_ms = self.hitstop_ms.max(56);
+                }
                 self.deaths[self.death_head] = Death {
                     x,
                     y,
@@ -1526,6 +1628,10 @@ impl Fx {
                 );
                 self.boom = self.boom.max(Fixed::HALF);
                 self.impacts.shake(&mut self.shake, 1.0);
+                if radius >= Fixed::from_int(120) && self.hitstop_cd_ms == 0 {
+                    self.hitstop_ms = self.hitstop_ms.max(24);
+                    self.hitstop_cd_ms = 320;
+                }
             }
             SimEvent::LevelUp { .. } => {
                 self.level = Fixed::ONE;
@@ -1668,6 +1774,10 @@ impl Fx {
                 self.dust_head = 0;
                 self.casings = [SHELL_CASING; CASINGS];
                 self.casing_head = 0;
+                self.debris = [DEBRIS_CUBE; DEBRIS];
+                self.debris_head = 0;
+                self.combo_count = 0;
+                self.combo_ms = 0;
                 self.prev_vel = [Fixed::ZERO; 2];
                 self.rings = [RING; RINGS];
                 self.chains = [CHAIN; CHAINS];
@@ -2012,6 +2122,15 @@ impl Fx {
                 for _ in 0..10 {
                     self.bit(x, y, Color::rgb(112, 206, 255), 8, fixed(175.0));
                 }
+                self.emit_debris(
+                    x,
+                    y,
+                    Color::rgb(62, 168, 255),
+                    Color::rgb(190, 238, 255),
+                    8,
+                    5,
+                );
+                self.hitstop_ms = self.hitstop_ms.max(44);
                 self.add_shake(1.6);
             }
             SimEvent::BossCharge { x, y, .. } => {
@@ -2103,6 +2222,51 @@ impl Fx {
                     Fixed::from_ratio(4, 10),
                 );
                 self.burst(x, y, Color::rgb(122, 248, 255), 6, fixed(140.0));
+            }
+            SimEvent::PropDestroyed { kind, x, y } => {
+                use crate::sim::PropKind;
+                let (x, y) = (fixed(x), fixed(y));
+                let (base, top, count, sz) = match kind {
+                    PropKind::CubicleDesk => {
+                        (Color::rgb(184, 132, 82), Color::rgb(98, 212, 248), 8, 4)
+                    }
+                    PropKind::CubiclePartition => {
+                        (Color::rgb(112, 134, 162), Color::rgb(198, 232, 250), 9, 4)
+                    }
+                    PropKind::ConferenceTable => {
+                        (Color::rgb(126, 74, 46), Color::rgb(196, 140, 98), 10, 5)
+                    }
+                    PropKind::ReceptionDesk => {
+                        (Color::rgb(48, 108, 218), Color::rgb(232, 238, 248), 10, 5)
+                    }
+                    PropKind::WaterDispenser | PropKind::CryoTank => {
+                        (Color::rgb(68, 204, 244), Color::rgb(214, 250, 255), 9, 4)
+                    }
+                    PropKind::CoffeeMachine | PropKind::TeaCart => {
+                        (Color::rgb(142, 78, 44), Color::rgb(238, 206, 164), 8, 4)
+                    }
+                    PropKind::ExplosiveBattery => {
+                        (Color::rgb(228, 62, 54), Color::rgb(252, 214, 88), 10, 5)
+                    }
+                    PropKind::LootServerBlue => {
+                        (Color::rgb(46, 98, 214), Color::rgb(118, 232, 255), 9, 5)
+                    }
+                    PropKind::Planter => (Color::rgb(46, 152, 76), Color::rgb(146, 232, 128), 8, 4),
+                    PropKind::StonePillar => {
+                        (Color::rgb(122, 126, 146), Color::rgb(232, 198, 72), 11, 5)
+                    }
+                    PropKind::Couch => (Color::rgb(124, 72, 178), Color::rgb(192, 152, 232), 8, 5),
+                    _ => (Color::rgb(142, 148, 172), Color::rgb(212, 218, 236), 7, 4),
+                };
+                self.emit_debris(x, y, base, top, count, sz);
+                self.burst(x, y, top, 5, fixed(115.0));
+                self.add_shake(0.45);
+            }
+            SimEvent::WaveStarted { .. } | SimEvent::PlayerDied => {
+                self.combo_count = 0;
+                self.combo_ms = 0;
+                self.debris = [DEBRIS_CUBE; DEBRIS];
+                self.debris_head = 0;
             }
             SimEvent::TaintedUnlocked { .. } => {
                 let (x, y) = (self.player[0], self.player[2]);
@@ -2246,6 +2410,70 @@ impl Fx {
             spin: (n as u8).wrapping_mul(3),
         };
         self.casing_head = (self.casing_head + 1) % CASINGS;
+    }
+
+    fn emit_debris(
+        &mut self,
+        x: Fixed,
+        z: Fixed,
+        color: Color,
+        top_color: Color,
+        count: usize,
+        size_px: u8,
+    ) {
+        for i in 0..count {
+            let h = self.debris_head as i32 + i as i32 * 13;
+            let ang = Fixed::from_ratio((h * 47).rem_euclid(628), 100);
+            let speed = Fixed::from_int(52 + (h * 29).rem_euclid(88));
+            let vx = Fixed::cos_rad(ang) * speed;
+            let vz = Fixed::sin_rad(ang) * speed;
+            let vh = Fixed::from_int(96 + (h * 31).rem_euclid(78));
+            self.debris[self.debris_head] = DebrisCube {
+                x,
+                z,
+                h: Fixed::from_int(10 + (h * 7).rem_euclid(12)),
+                vx,
+                vz,
+                vh,
+                life_ms: DEBRIS_LIFE_MS,
+                size_px: if (i & 1) == 0 {
+                    size_px
+                } else {
+                    size_px.saturating_sub(1).max(3)
+                },
+                color,
+                top_color,
+            };
+            self.debris_head = (self.debris_head + 1) % DEBRIS;
+        }
+    }
+
+    /// `(x, z, h, life_frac, size_px, color, top_color)` for 3D bouncing voxel debris cubes.
+    pub fn debris(
+        &self,
+    ) -> impl Iterator<Item = (Fixed, Fixed, Fixed, Fixed, u8, Color, Color)> + '_ {
+        self.debris.iter().filter(|b| b.life_ms > 0).map(|b| {
+            (
+                b.x,
+                b.z,
+                b.h,
+                Fixed::from_ratio(b.life_ms as i32, DEBRIS_LIFE_MS as i32),
+                b.size_px,
+                b.color,
+                b.top_color,
+            )
+        })
+    }
+
+    /// Combo Heat tier (`0 = hidden`, `1 = HOTFIX`, `2 = ROLLBACK`, `3 = FORCE PUSH`, `4 = P0!`).
+    pub const fn combo_tier(&self) -> u8 {
+        match self.combo_count {
+            0..=4 => 0,
+            5..=11 => 1,
+            12..=24 => 2,
+            25..=44 => 3,
+            _ => 4,
+        }
     }
 
     /// `(x, z, y_lift, life_frac, size_px, bright)` for active 2px footstep/dash dust puffs.
@@ -2602,5 +2830,31 @@ mod tests {
         fx.ingest(&SimEvent::FloorEntered { floor: 2, lap: 0 });
         assert_eq!(fx.dusts().count(), 0);
         assert_eq!(fx.casings().count(), 0);
+
+        // Shattering a prop emits 3D bouncing voxel debris cubes, and rapid kills
+        // climb Combo Heat tiers + trigger micro-hitstop on heavy boss impacts.
+        fx.ingest(&SimEvent::PropDestroyed {
+            kind: crate::sim::PropKind::CubiclePartition,
+            x: Fixed::from_int(300),
+            y: Fixed::from_int(300),
+        });
+        assert!(fx.debris().count() >= 7);
+        for _ in 0..12 {
+            fx.ingest(&SimEvent::EnemyKilled {
+                uid: 1,
+                x: Fixed::from_int(320),
+                y: Fixed::from_int(320),
+                boss: false,
+                kind: crate::data::EnemyId::Chaser,
+            });
+        }
+        assert_eq!(fx.combo_count, 12);
+        assert_eq!(fx.combo_tier(), 2);
+        fx.ingest(&SimEvent::BossStaggered {
+            uid: 1,
+            x: Fixed::from_int(320),
+            y: Fixed::from_int(320),
+        });
+        assert!(fx.hitstop_ms >= 40);
     }
 }

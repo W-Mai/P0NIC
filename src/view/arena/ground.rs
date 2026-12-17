@@ -552,6 +552,7 @@ fn ground_details(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, game: &
     // casings, 2px dash/turn footstep dust, hazard telegraphs, floor pads &
     // boss zones, pickups, death stains, spawn mounds, melee sweeps, and blasts.
     casings(p, cam, view, &game.fx);
+    voxel_debris(p, cam, view, &game.fx);
     foot_dust(
         p,
         cam,
@@ -3193,6 +3194,80 @@ fn casings(p: &mut ArenaPainter<'_, '_>, cam: Camera, view: Rect, fx: &crate::vi
                 Fixed::ZERO,
             );
         }
+    }
+}
+
+/// 3D bouncing isometric voxel debris cubes shattered from office props, elites & bosses.
+fn voxel_debris(
+    p: &mut ArenaPainter<'_, '_>,
+    cam: Camera,
+    view: Rect,
+    fx: &crate::view::arena::Fx,
+) {
+    for (x, z, h, life, size_px, color, top_color) in fx.debris() {
+        let fade = (life * Fixed::from_int(4)).clamp(Fixed::ZERO, Fixed::ONE);
+        if fade <= Fixed::ZERO {
+            continue;
+        }
+        let Some(pt) = project(cam, view, [x, h, z]) else {
+            continue;
+        };
+        if pt.x < view.x - Fixed::from_int(12)
+            || pt.x > view.x + view.w + Fixed::from_int(12)
+            || pt.y < view.y - Fixed::from_int(12)
+            || pt.y > view.y + view.h + Fixed::from_int(12)
+        {
+            continue;
+        }
+        let a = (fade * 245).to_int().clamp(0, 250) as u8;
+        let sz = i32::from(size_px).max(3);
+        if h > Fixed::ONE
+            && let Some(sh) = project(cam, view, [x, Fixed::ZERO, z])
+        {
+            p.fill(
+                Rect::new(
+                    Fixed::from_int((sh.x.to_int() & !1) - sz / 2),
+                    Fixed::from_int(sh.y.to_int() & !1),
+                    Fixed::from_int(sz),
+                    Fixed::from_int(2),
+                ),
+                Color::rgba(6, 5, 16, (a / 2).min(115)),
+                Fixed::ZERO,
+            );
+        }
+        let px = (pt.x.to_int() & !1) - sz / 2;
+        let py = (pt.y.to_int() & !1) - sz / 2;
+        let top_h = (sz / 2).max(2);
+        p.fill(
+            Rect::new(
+                Fixed::from_int(px - 1),
+                Fixed::from_int(py - 1),
+                Fixed::from_int(sz + 2),
+                Fixed::from_int(sz + 2),
+            ),
+            Color::rgba(10, 12, 22, (a / 2).min(150)),
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(px),
+                Fixed::from_int(py),
+                Fixed::from_int(sz),
+                Fixed::from_int(top_h),
+            ),
+            Color::rgba(top_color.r, top_color.g, top_color.b, a),
+            Fixed::ZERO,
+        );
+        p.fill(
+            Rect::new(
+                Fixed::from_int(px),
+                Fixed::from_int(py + top_h),
+                Fixed::from_int(sz),
+                Fixed::from_int((sz - top_h).max(2)),
+            ),
+            Color::rgba(color.r, color.g, color.b, a),
+            Fixed::ZERO,
+        );
     }
 }
 

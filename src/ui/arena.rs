@@ -527,6 +527,55 @@ fn hud_top(game: model!(Game)) -> Entity {
                         }
                     }
                 }
+                // Combo Heat pixel kill-streak badge (appears cleanly at >= 5 rapid kills)
+                View (
+                    visible: ${ game.hud().combo_tier > 0 },
+                    padding: Padding::hv_px(10, 4),
+                    border_width: 2,
+                    border_color: ${
+                        match game.hud().combo_tier {
+                            1 => Color::rgb(250, 204, 21),
+                            2 => Color::rgb(249, 115, 22),
+                            3 => Color::rgb(232, 121, 249),
+                            _ => Color::rgb(255, 68, 92),
+                        }
+                    },
+                    gap: 6,
+                    align: AlignItems::Center
+                ) [
+                    Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                    IgnoreHitTest,
+                ] {
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_CAPTION,
+                        height: Dimension::px(line_box(theme::TEXT_CAPTION)),
+                        text_color: ${
+                            match game.hud().combo_tier {
+                                1 => Color::rgb(254, 240, 138),
+                                2 => Color::rgb(253, 186, 116),
+                                3 => Color::rgb(245, 208, 254),
+                                _ => Color::rgb(255, 198, 92),
+                            }
+                        },
+                        text: ${
+                            match game.hud().combo_tier {
+                                1 => "HOTFIX",
+                                2 => "ROLLBACK",
+                                3 => "FORCE PUSH",
+                                _ => "P0!",
+                            }
+                        }
+                    )
+                    Text (
+                        style: LABEL,
+                        font_size: theme::TEXT_BODY,
+                        height: Dimension::px(line_box(theme::TEXT_BODY)),
+                        text_color: ColorToken::OnSurface,
+                        text: ${ format_args!("{}x", game.hud().combo_count) },
+                        capacity: 8
+                    )
+                }
                 tower_minimap (game.clone(), false)
             }
         }
