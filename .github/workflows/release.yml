@@ -22,11 +22,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: macos-15-intel
             target: aarch64-apple-darwin
             label: apple-silicon
             archive: P0NIC-macos-aarch64.app.zip
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             label: intel
             archive: P0NIC-macos-x86_64.app.zip
@@ -221,7 +221,7 @@ jobs:
 
   ios:
     name: iOS arm64 Unsigned .ipa
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
