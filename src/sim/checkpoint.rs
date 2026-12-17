@@ -26,7 +26,9 @@ const MAGIC: &[u8; 4] = b"P0NR";
 // Void Kernel, and 996 Overdrive runtime counters.
 // v16 expands MAX_PROPS from 128 to 256, appends 4 office furniture PropKinds,
 // and appends extended prop slots + explicit prop facing bytes.
-const VERSION: u16 = 16;
+// v17 expands MAX_PROPS from 256 to 512 for full clustered office floors and
+// appends FloorZone carpet/mosaic/cold-aisle rectangles.
+const VERSION: u16 = 17;
 const MAX_SAVED_ITEMS: usize = 8192;
 pub(crate) const MAX_BYTES: usize = 192 * 1024;
 
@@ -45,7 +47,7 @@ macro_rules! integers {
         }
     )*};
 }
-integers!(u8, u16, u32, u64, i32, i64);
+integers!(u8, u16, u32, u64, i16, i32, i64);
 
 impl Wire for usize {
     fn put(&self, out: &mut Vec<u8>) {
@@ -859,6 +861,27 @@ record!(WorkerTurret {
     cooldown,
 });
 const LEGACY_MAX_PROPS: usize = 128;
+const V16_MAX_PROPS: usize = 256;
+
+impl Wire for FloorZoneKind {
+    fn put(&self, out: &mut Vec<u8>) {
+        (*self as u8).put(out);
+    }
+
+    fn get(input: &mut &[u8]) -> Option<Self> {
+        FloorZoneKind::from_u8(u8::get(input)?)
+    }
+}
+
+record!(FloorZone {
+    active,
+    kind,
+    room_id,
+    x,
+    y,
+    w,
+    h,
+});
 
 impl Wire for WorldPropsState {
     fn put(&self, out: &mut Vec<u8>) {
@@ -881,6 +904,7 @@ impl Wire for WorldPropsState {
         }
         Some(Self {
             props,
+            zones: [FloorZone::default(); props::MAX_FLOOR_ZONES],
             patches: Wire::get(input)?,
             pedestals: Wire::get(input)?,
             player_coffee_haste: Wire::get(input)?,
@@ -1038,12 +1062,17 @@ impl Sim {
         self.alch_puddle_cd.put(out);
         self.void_kill_counter.put(out);
         self.overdrive_timer.put(out);
-        for prop in &self.world_props.props[LEGACY_MAX_PROPS..] {
+        for prop in &self.world_props.props[LEGACY_MAX_PROPS..V16_MAX_PROPS] {
             prop.put(out);
         }
-        for prop in &self.world_props.props {
+        for prop in &self.world_props.props[..V16_MAX_PROPS] {
             prop.facing.put(out);
         }
+        for prop in &self.world_props.props[V16_MAX_PROPS..] {
+            prop.put(out);
+            prop.facing.put(out);
+        }
+        self.world_props.zones.put(out);
         checksum(out).put(out);
         out.len() <= MAX_BYTES
     }
@@ -1148,12 +1177,19 @@ impl Sim {
             sim.overdrive_timer = Fixed::get(&mut payload)?;
         }
         if version >= 16 {
-            for prop in &mut sim.world_props.props[LEGACY_MAX_PROPS..] {
+            for prop in &mut sim.world_props.props[LEGACY_MAX_PROPS..V16_MAX_PROPS] {
                 *prop = Prop::get(&mut payload)?;
             }
-            for prop in &mut sim.world_props.props {
+            for prop in &mut sim.world_props.props[..V16_MAX_PROPS] {
                 prop.facing = u8::get(&mut payload)?;
             }
+        }
+        if version >= 17 {
+            for prop in &mut sim.world_props.props[V16_MAX_PROPS..] {
+                *prop = Prop::get(&mut payload)?;
+                prop.facing = u8::get(&mut payload)?;
+            }
+            sim.world_props.zones = Wire::get(&mut payload)?;
         }
         sim.refresh_traversal();
         if !payload.is_empty() || !sim.can_resume() {
@@ -1396,12 +1432,17 @@ mod tests {
         s.alch_puddle_cd.put(&mut suffix);
         s.void_kill_counter.put(&mut suffix);
         s.overdrive_timer.put(&mut suffix);
-        for prop in &s.world_props.props[LEGACY_MAX_PROPS..] {
+        for prop in &s.world_props.props[LEGACY_MAX_PROPS..V16_MAX_PROPS] {
             prop.put(&mut suffix);
         }
-        for prop in &s.world_props.props {
+        for prop in &s.world_props.props[..V16_MAX_PROPS] {
             prop.facing.put(&mut suffix);
         }
+        for prop in &s.world_props.props[V16_MAX_PROPS..] {
+            prop.put(&mut suffix);
+            prop.facing.put(&mut suffix);
+        }
+        s.world_props.zones.put(&mut suffix);
         saved.truncate(saved.len() - suffix.len() - 5 - 8);
         saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&11u16.to_le_bytes());
         checksum(&saved).put(&mut saved);
@@ -1722,8 +1763,9 @@ mod tests {
             .iter_mut()
             .zip(classic.world_props.props.iter())
         {
-            m.facing = c.facing;
+            *m = *c;
         }
+        migrated.world_props.zones = classic.world_props.zones;
         assert_eq!(bytes(&migrated), bytes(&classic));
 
         let mut continued = v2(&classic);
@@ -1903,8 +1945,9 @@ mod tests {
             .iter_mut()
             .zip(classic.world_props.props.iter())
         {
-            m.facing = c.facing;
+            *m = *c;
         }
+        migrated.world_props.zones = classic.world_props.zones;
         assert_eq!(bytes(&migrated), bytes(&classic));
 
         let day = 20_261_213;
@@ -1949,5 +1992,68 @@ mod tests {
         game.boss_arena.locked_slot_timer = Fixed::ZERO;
         game.phase = Phase::Defeat;
         assert!(!game.save_checkpoint(&mut data));
+    }
+
+    #[test]
+    fn v17_roundtrips_512_props_and_floor_zones_and_loads_v16_checkpoints() {
+        let mut s = run(RunMode::Tower);
+        s.world_props.clear();
+        // Populate past the old 256-prop boundary to exercise slots 256..512.
+        for (i, slot) in s.world_props.props.iter_mut().enumerate().take(385) {
+            *slot = Prop {
+                active: i == 10 || i == 255 || i == 384,
+                kind: PropKind::CubicleDesk,
+                x: Fixed::from_int(300 + (i as i32 % 10) * 12),
+                y: Fixed::from_int(300 + (i as i32 / 10) * 12),
+                radius: Fixed::from_int(18),
+                hp: Fixed::from_int(40),
+                max_hp: Fixed::from_int(40),
+                timer: Fixed::ZERO,
+                room_id: 0,
+                hits: 0,
+                facing: ((i % 4) + 1) as u8,
+            };
+        }
+        assert!(s.add_floor_zone(FloorZoneKind::CarpetWork, 0, 120, 140, 240, 120));
+        assert!(s.add_floor_zone(FloorZoneKind::ColdAisle, 2, 420, 220, 180, 60));
+
+        let loaded = resume(&s);
+        assert!(loaded.world_props.props[384].active);
+        assert_eq!(loaded.world_props.props[384].facing, 1);
+        assert_eq!(loaded.world_props.zones[0].kind, FloorZoneKind::CarpetWork);
+        assert_eq!(loaded.world_props.zones[0].w, 240);
+        assert_eq!(loaded.world_props.zones[1].kind, FloorZoneKind::ColdAisle);
+        assert_eq!(loaded.world_props.zones[1].room_id, 2);
+
+        // Truncate v17 tail back to v16 format and verify backward compatibility.
+        let mut s16 = run(RunMode::Classic);
+        s16.world_props.clear();
+        s16.world_props.props[200] = Prop {
+            active: true,
+            kind: PropKind::ConferenceTable,
+            x: Fixed::from_int(500),
+            y: Fixed::from_int(500),
+            radius: Fixed::from_int(22),
+            hp: Fixed::from_int(55),
+            max_hp: Fixed::from_int(55),
+            timer: Fixed::ZERO,
+            room_id: 0,
+            hits: 0,
+            facing: 3,
+        };
+        let mut saved = bytes(&s16);
+        let mut v17_tail = Vec::new();
+        for prop in &s16.world_props.props[V16_MAX_PROPS..] {
+            prop.put(&mut v17_tail);
+            prop.facing.put(&mut v17_tail);
+        }
+        s16.world_props.zones.put(&mut v17_tail);
+        saved.truncate(saved.len() - v17_tail.len() - 8);
+        saved[MAGIC.len()..MAGIC.len() + 2].copy_from_slice(&16u16.to_le_bytes());
+        checksum(&saved).put(&mut saved);
+        let from_v16 = Sim::load_checkpoint(&saved).expect("v16 checkpoint must load");
+        assert!(from_v16.world_props.props[200].active);
+        assert_eq!(from_v16.world_props.props[200].facing, 3);
+        assert!(!from_v16.world_props.zones[0].active);
     }
 }

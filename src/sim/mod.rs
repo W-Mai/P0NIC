@@ -23,6 +23,7 @@ mod formations;
 pub use field::{FieldCue, FieldEvent, RELAY_HOLD};
 mod incident;
 mod interiors;
+mod office_stamps;
 pub use incident::{Injury, Rehearsal, Threat};
 mod loadout;
 pub mod rooms;
@@ -80,8 +81,8 @@ pub use pickups::{Hazard, HazardKind, Pickup, PickupKind};
 pub use player::Player;
 pub use projectiles::{ProjStyle, Projectile};
 pub use props::{
-    ElementStimulus, MAX_PATCHES, MAX_PEDESTALS, MAX_PROPS, Pedestal, Prop, PropKind, SurfaceKind,
-    SurfacePatch, WorldPropsState,
+    ElementStimulus, FloorZone, FloorZoneKind, MAX_FLOOR_ZONES, MAX_PATCHES, MAX_PEDESTALS,
+    MAX_PROPS, Pedestal, Prop, PropKind, SurfaceKind, SurfacePatch, WorldPropsState,
 };
 pub use rng::Rng;
 pub use route_fork::{RouteForkKind, RouteForkState};

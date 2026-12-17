@@ -1,6 +1,7 @@
-//! 3D destructible office props (256-slot fixed pool), three-element ground
-//! surface reactions (32-slot fixed pool), and glowing 3D artifact pedestals
-//! (16-slot fixed pool). Pure fixed-point, zero heap allocation.
+//! 3D destructible office props (512-slot fixed pool), clustered floor zones
+//! (32-slot fixed pool), three-element ground surface reactions (32-slot fixed
+//! pool), and glowing 3D artifact pedestals (16-slot fixed pool). Pure
+//! fixed-point, zero heap allocation.
 
 use mirui::types::Fixed;
 
@@ -11,7 +12,8 @@ use super::synergy::AstFlags;
 use super::{MAX_PROJECTILES, Sim, SimEvent, dist};
 use crate::data::{ActiveArtifactId, HotfixMacroId, ItemPool, MiddlewareId, TransformTag};
 
-pub const MAX_PROPS: usize = 256;
+pub const MAX_PROPS: usize = 512;
+pub const MAX_FLOOR_ZONES: usize = 32;
 pub const MAX_PATCHES: usize = 32;
 pub const MAX_PEDESTALS: usize = 16;
 
@@ -164,10 +166,55 @@ impl Default for OfferKind {
     }
 }
 
-/// Consolidated zero-alloc world-prop, surface-reaction & pedestal container.
+/// Architectural carpet / mosaic / cold-aisle floor inlay zones bound directly
+/// to clustered office furniture stamps (zero heap allocation).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FloorZoneKind {
+    #[default]
+    None = 0,
+    CarpetWork = 1,
+    CarpetBoard = 2,
+    TilePantry = 3,
+    ColdAisle = 4,
+    CarpetReception = 5,
+    CarpetLounge = 6,
+    Caution = 7,
+}
+
+impl FloorZoneKind {
+    pub const fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(Self::None),
+            1 => Some(Self::CarpetWork),
+            2 => Some(Self::CarpetBoard),
+            3 => Some(Self::TilePantry),
+            4 => Some(Self::ColdAisle),
+            5 => Some(Self::CarpetReception),
+            6 => Some(Self::CarpetLounge),
+            7 => Some(Self::Caution),
+            _ => None,
+        }
+    }
+}
+
+/// World-space rectangle of a functional office floor inlay zone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FloorZone {
+    pub active: bool,
+    pub kind: FloorZoneKind,
+    pub room_id: u8,
+    pub x: i16,
+    pub y: i16,
+    pub w: i16,
+    pub h: i16,
+}
+
+/// Consolidated zero-alloc world-prop, floor-zone, surface-reaction & pedestal container.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldPropsState {
     pub props: [Prop; MAX_PROPS],
+    pub zones: [FloorZone; MAX_FLOOR_ZONES],
     pub patches: [SurfacePatch; MAX_PATCHES],
     pub pedestals: [Pedestal; MAX_PEDESTALS],
     /// Player standing inside Coffee / Cryo / SteamMist / IcedAmericano buffs.
@@ -183,6 +230,7 @@ impl Default for WorldPropsState {
     fn default() -> Self {
         Self {
             props: [Prop::default(); MAX_PROPS],
+            zones: [FloorZone::default(); MAX_FLOOR_ZONES],
             patches: [SurfacePatch::default(); MAX_PATCHES],
             pedestals: [Pedestal::default(); MAX_PEDESTALS],
             player_coffee_haste: false,
@@ -197,6 +245,7 @@ impl Default for WorldPropsState {
 impl WorldPropsState {
     pub fn clear(&mut self) {
         self.props = [Prop::default(); MAX_PROPS];
+        self.zones = [FloorZone::default(); MAX_FLOOR_ZONES];
         self.patches = [SurfacePatch::default(); MAX_PATCHES];
         self.pedestals = [Pedestal::default(); MAX_PEDESTALS];
         self.player_coffee_haste = false;
@@ -208,7 +257,35 @@ impl WorldPropsState {
 }
 
 impl Sim {
-    /// Spawn a 3D world prop into the 256-slot fixed pool with auto facing (`0`).
+    /// Register an architectural floor inlay rectangle under a furniture cluster.
+    pub fn add_floor_zone(
+        &mut self,
+        kind: FloorZoneKind,
+        room_id: u8,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) -> bool {
+        if kind == FloorZoneKind::None || w <= 0 || h <= 0 {
+            return false;
+        }
+        let Some(slot) = self.world_props.zones.iter_mut().find(|z| !z.active) else {
+            return false;
+        };
+        *slot = FloorZone {
+            active: true,
+            kind,
+            room_id,
+            x: x.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            y: y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
+            w: w.clamp(1, i32::from(i16::MAX)) as i16,
+            h: h.clamp(1, i32::from(i16::MAX)) as i16,
+        };
+        true
+    }
+
+    /// Spawn a 3D world prop into the 512-slot fixed pool with auto facing (`0`).
     pub fn spawn_prop(&mut self, kind: PropKind, x: Fixed, y: Fixed, room_id: u8) -> bool {
         self.spawn_prop_faced(kind, x, y, room_id, 0)
     }
@@ -246,31 +323,31 @@ impl Sim {
 
     pub(super) const fn prop_size(kind: PropKind) -> (Fixed, Fixed) {
         match kind {
-            PropKind::CubicleDesk => (Fixed::from_int(40), Fixed::from_int(26)),
-            PropKind::LootServerBlue => (Fixed::from_int(60), Fixed::from_int(24)),
-            PropKind::ExplosiveBattery => (Fixed::from_int(25), Fixed::from_int(20)),
-            PropKind::CoffeeMachine => (Fixed::from_int(35), Fixed::from_int(20)),
-            PropKind::OilDrum => (Fixed::from_int(35), Fixed::from_int(20)),
-            PropKind::CryoTank => (Fixed::from_int(35), Fixed::from_int(20)),
-            PropKind::StonePillar => (Fixed::from_int(180), Fixed::from_int(30)),
-            PropKind::VendingShredder => (Fixed::from_int(50), Fixed::from_int(24)),
-            PropKind::Shopkeeper => (Fixed::from_int(999), Fixed::from_int(26)),
+            PropKind::CubicleDesk => (Fixed::from_int(40), Fixed::from_int(18)),
+            PropKind::LootServerBlue => (Fixed::from_int(60), Fixed::from_int(19)),
+            PropKind::ExplosiveBattery => (Fixed::from_int(25), Fixed::from_int(18)),
+            PropKind::CoffeeMachine => (Fixed::from_int(35), Fixed::from_int(18)),
+            PropKind::OilDrum => (Fixed::from_int(35), Fixed::from_int(18)),
+            PropKind::CryoTank => (Fixed::from_int(35), Fixed::from_int(18)),
+            PropKind::StonePillar => (Fixed::from_int(180), Fixed::from_int(26)),
+            PropKind::VendingShredder => (Fixed::from_int(50), Fixed::from_int(22)),
+            PropKind::Shopkeeper => (Fixed::from_int(999), Fixed::from_int(24)),
             PropKind::GlitchRift | PropKind::ElevatorPortal => {
                 (Fixed::from_int(999), Fixed::from_int(32))
             }
-            PropKind::TaintedCloset => (Fixed::from_int(30), Fixed::from_int(28)),
-            PropKind::Planter => (Fixed::from_int(12), Fixed::from_int(14)),
-            PropKind::TaskChair => (Fixed::from_int(10), Fixed::from_int(14)),
-            PropKind::Whiteboard => (Fixed::from_int(24), Fixed::from_int(23)),
-            PropKind::Archive => (Fixed::from_int(54), Fixed::from_int(21)),
-            PropKind::TeaCart => (Fixed::from_int(20), Fixed::from_int(18)),
-            PropKind::CableReel => (Fixed::from_int(32), Fixed::from_int(18)),
-            PropKind::Couch => (Fixed::from_int(40), Fixed::from_int(25)),
-            PropKind::Bollard => (Fixed::from_int(46), Fixed::from_int(14)),
-            PropKind::CubiclePartition => (Fixed::from_int(22), Fixed::from_int(16)),
-            PropKind::ConferenceTable => (Fixed::from_int(55), Fixed::from_int(28)),
-            PropKind::ReceptionDesk => (Fixed::from_int(70), Fixed::from_int(30)),
-            PropKind::WaterDispenser => (Fixed::from_int(28), Fixed::from_int(18)),
+            PropKind::TaintedCloset => (Fixed::from_int(30), Fixed::from_int(26)),
+            PropKind::Planter => (Fixed::from_int(12), Fixed::from_int(13)),
+            PropKind::TaskChair => (Fixed::from_int(10), Fixed::from_int(11)),
+            PropKind::Whiteboard => (Fixed::from_int(24), Fixed::from_int(16)),
+            PropKind::Archive => (Fixed::from_int(54), Fixed::from_int(16)),
+            PropKind::TeaCart => (Fixed::from_int(20), Fixed::from_int(14)),
+            PropKind::CableReel => (Fixed::from_int(32), Fixed::from_int(16)),
+            PropKind::Couch => (Fixed::from_int(40), Fixed::from_int(20)),
+            PropKind::Bollard => (Fixed::from_int(46), Fixed::from_int(12)),
+            PropKind::CubiclePartition => (Fixed::from_int(22), Fixed::from_int(10)),
+            PropKind::ConferenceTable => (Fixed::from_int(55), Fixed::from_int(22)),
+            PropKind::ReceptionDesk => (Fixed::from_int(70), Fixed::from_int(26)),
+            PropKind::WaterDispenser => (Fixed::from_int(28), Fixed::from_int(16)),
         }
     }
 
