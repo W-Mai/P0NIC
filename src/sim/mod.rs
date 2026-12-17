@@ -567,14 +567,14 @@ impl Sim {
         let mut sim = Self::new(config);
         sim.mode = mode;
         sim.tainted = tainted;
+        match mode {
+            RunMode::Tower => sim.enter_tower_floor(1, 0),
+            RunMode::BossRush => sim.init_boss_rush(),
+            RunMode::Classic => sim.spawn_classic_wave_props(),
+        }
         if tainted {
             sim.recompute_stats();
             sim.apply_tainted_run_start();
-        }
-        if mode == RunMode::Tower {
-            sim.enter_tower_floor(1, 0);
-        } else if mode == RunMode::BossRush {
-            sim.init_boss_rush();
         }
         sim
     }

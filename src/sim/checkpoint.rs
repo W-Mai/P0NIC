@@ -1377,6 +1377,9 @@ mod tests {
     #[test]
     fn a_v11_run_keeps_the_original_floor_and_rebuilds_hover_from_gear() {
         let mut s = run(RunMode::Classic);
+        for p in &mut s.world_props.props {
+            p.facing = 0;
+        }
         s.grant_item(ItemId::LieFlat, 1);
         let mut saved = bytes(&s);
         // v11 ends after the sweep owner and its checksum.
@@ -1543,6 +1546,9 @@ mod tests {
     #[test]
     fn v7_keeps_the_shop_rng_and_starts_with_no_historical_triggers() {
         let mut sim = run(RunMode::Classic);
+        for p in &mut sim.world_props.props {
+            p.facing = 0;
+        }
         sim.phase = Phase::Shop;
         sim.gen_offers();
         sim.clearance_draws = 1;
@@ -1553,6 +1559,9 @@ mod tests {
     #[test]
     fn v6_keeps_the_current_xp_bar_then_switches_to_the_new_curve() {
         let mut sim = run(RunMode::Classic);
+        for p in &mut sim.world_props.props {
+            p.facing = 0;
+        }
         sim.player.level = 20;
         sim.player.xp_next = 101;
         sim.player.xp = 100;

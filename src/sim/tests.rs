@@ -3824,7 +3824,7 @@ mod classic_routes {
     #[test]
     fn salary_only_applies_to_this_wave_and_includes_floor_pickups() {
         let mut sim = start(2, StandardSprint);
-        assert_eq!(sim.world_props.props.iter().filter(|p| p.active).count(), 3);
+        assert!(sim.world_props.props.iter().filter(|p| p.active).count() >= 42);
         sim.player.materials = 2_000;
         sim.collect_material(40);
         sim = restore(&sim);

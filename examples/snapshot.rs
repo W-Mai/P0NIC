@@ -3628,6 +3628,265 @@ fn main() {
                 app.tick();
             }
         }
+        "milkfrog_and_cubicles_3d" => {
+            game.set_mode(sim::RunMode::Tower);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.enter_tower_floor(1, 77);
+                let rm = g
+                    .sim
+                    .tower
+                    .rooms
+                    .iter()
+                    .take(usize::from(g.sim.tower.room_count))
+                    .find(|rm| rm.kind == sim::RoomKind::CombatCubicles)
+                    .copied()
+                    .unwrap_or(g.sim.tower.rooms[0]);
+                let (cx, cy) = rm.center_world();
+                g.sim.player.x = cx;
+                g.sim.player.y = cy + Fixed::from_int(72);
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.facing = -Fixed::PI * Fixed::HALF;
+                // Equip closed-loop 6-Ring with our new T4 middlewares to inspect pulse marquee!
+                let prev_phase = g.sim.phase;
+                g.sim.phase = Phase::Shop;
+                g.sim.offers.clear();
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Weapon(p0nic::data::WeaponId::Missile, 2),
+                    price: 0,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim.offers.push(sim::Offer {
+                    kind: sim::OfferKind::Weapon(p0nic::data::WeaponId::Fireball, 2),
+                    price: 0,
+                    locked: false,
+                    sold: false,
+                });
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::MirrorProxy, 4);
+                g.sim.buy(0);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::KillPipeline, 4);
+                g.sim.buy(1);
+                g.sim
+                    .grant_middleware(p0nic::data::MiddlewareId::QuantumSync, 4);
+                g.sim.phase = prev_phase;
+                // Clear existing enemies and spawn 3 MilkFrogs at front & 3/4 angles in front of camera.
+                g.sim.enemies.clear();
+                let mf_def = p0nic::data::EnemyId::MilkFrog.def();
+                for (idx, (dx, dy, ang)) in [
+                    (-68, -42, Fixed::PI * Fixed::HALF),
+                    (0, -56, Fixed::from_ratio(11, 10)),
+                    (66, -34, Fixed::from_ratio(20, 10)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    g.sim.enemies.push(sim::Enemy {
+                        uid: 7100 + idx as u32,
+                        kind: p0nic::data::EnemyId::MilkFrog,
+                        x: cx + Fixed::from_int(dx),
+                        y: cy + Fixed::from_int(dy),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: Fixed::from_int(9999),
+                        max_hp: Fixed::from_int(9999),
+                        radius: mf_def.radius,
+                        facing: ang,
+                        elite: false,
+                        state: sim::AiState::Chase,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::from_int(9),
+                        hit_flash: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        anim: Fixed::from_ratio(idx as i32, 3),
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
+                    });
+                }
+            });
+            game.toggle_camera();
+            game.update(|g| g.fx.rig.turn(Fixed::from_int(178)));
+            for _ in 0..32 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.hp = g.sim.player.max_hp;
+                });
+            }
+            // Pin 3 resculpted MilkFrogs directly in front of the player & North wall murals right before capture!
+            game.update(|g| {
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+                g.sim.enemies.clear();
+                let mf_def = p0nic::data::EnemyId::MilkFrog.def();
+                for (idx, (dx, dy, ang)) in [
+                    (-64, -76, Fixed::PI * Fixed::HALF),
+                    (0, -88, Fixed::from_ratio(11, 10)),
+                    (66, -72, Fixed::from_ratio(20, 10)),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    g.sim.enemies.push(sim::Enemy {
+                        uid: 7200 + idx as u32,
+                        kind: p0nic::data::EnemyId::MilkFrog,
+                        x: px + Fixed::from_int(dx),
+                        y: py + Fixed::from_int(dy),
+                        vx: Fixed::ZERO,
+                        vy: Fixed::ZERO,
+                        hp: Fixed::from_int(9999),
+                        max_hp: Fixed::from_int(9999),
+                        radius: mf_def.radius,
+                        facing: ang,
+                        elite: false,
+                        state: sim::AiState::Chase,
+                        state_time: Fixed::ZERO,
+                        attack_cd: Fixed::from_int(9),
+                        hit_flash: Fixed::ZERO,
+                        burn: Fixed::ZERO,
+                        burn_dps: Fixed::ZERO,
+                        chill: Fixed::ZERO,
+                        anim: Fixed::from_ratio(idx as i32, 3),
+                        phase: 0,
+                        dash_x: Fixed::ZERO,
+                        dash_y: Fixed::ZERO,
+                        alive: true,
+                        boss_role: sim::BossRole::Standard,
+                        posture: Fixed::ZERO,
+                        stagger_timer: Fixed::ZERO,
+                        stagger_count: 0,
+                        dps_window: Fixed::ZERO,
+                        phase_invuln: Fixed::ZERO,
+                        charge_combo: 0,
+                        charge_total: 0,
+                    });
+                }
+            });
+            for _ in 0..4 {
+                mock::advance_ms(16);
+                app.tick();
+            }
+        }
+        "classic_act1_full_floor" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                // Keep player right at real Frame-1 center spawn to verify office density immediately!
+                g.sim.player.x = sim::ARENA_W / Fixed::from_int(2);
+                g.sim.player.y = sim::ARENA_H / Fixed::from_int(2);
+            });
+            for _ in 0..24 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.hp = g.sim.player.max_hp;
+                });
+            }
+        }
+        "classic_act3_datacenter" => {
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.skip_cine();
+                g.sim.phase = Phase::Shop;
+                g.sim.wave = 11;
+                g.sim.next_wave();
+                g.skip_cine();
+                g.sim.player.max_hp = Fixed::from_int(9999);
+                g.sim.player.hp = Fixed::from_int(9999);
+                g.sim.player.x = sim::ARENA_W / Fixed::from_int(2);
+                g.sim.player.y = sim::ARENA_H / Fixed::from_int(2);
+                // Shatter a nearby prop so 3D bouncing voxel debris cubes scatter across the datacenter floor!
+                let px = g.sim.player.x;
+                let py = g.sim.player.y;
+                if let Some(p) = g
+                    .sim
+                    .world_props
+                    .props
+                    .iter()
+                    .copied()
+                    .filter(|p| {
+                        p.active
+                            && !matches!(
+                                p.kind,
+                                sim::PropKind::StonePillar | sim::PropKind::Shopkeeper
+                            )
+                    })
+                    .min_by_key(|p| {
+                        let dx = (p.x - px).to_int();
+                        let dy = (p.y - py).to_int();
+                        dx * dx + dy * dy
+                    })
+                {
+                    g.sim
+                        .hit_world_prop(p.x, p.y, Fixed::from_int(42), Fixed::from_int(999), true);
+                }
+                g.fx.combo_count = 28;
+                g.fx.combo_ms = 3400;
+            });
+            for _ in 0..10 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.hp = g.sim.player.max_hp;
+                    g.fx.combo_count = 28;
+                    g.fx.combo_ms = 3400;
+                });
+            }
+        }
+        "char_select_stamps" => {
+            game.update(|g| {
+                let ch = g.selected_character;
+                let mask = sim::meta::STAMP_TOWER_4F
+                    | sim::meta::STAMP_5F_NASDAQ
+                    | sim::meta::STAMP_B2_DROP_DB
+                    | sim::meta::STAMP_CLEAN_ARCH
+                    | sim::meta::STAMP_BOSS_RUSH;
+                g.sim.meta.record_stamps(ch, mask);
+                let encoded = g.sim.meta.encode();
+                g.save.update(|s| s.meta_bytes = encoded);
+            });
+            game.confirm();
+            for _ in 0..18 {
+                mock::advance_ms(33);
+                app.tick();
+            }
+        }
+        "boss_rush_arena" => {
+            game.set_mode(sim::RunMode::BossRush);
+            enter_arena(&game);
+            for _ in 0..42 {
+                mock::advance_ms(16);
+                app.tick();
+                game.update(|g| {
+                    g.skip_cine();
+                    g.sim.player.max_hp = Fixed::from_int(9999);
+                    g.sim.player.hp = g.sim.player.max_hp;
+                });
+            }
+        }
         "results_rich" | "results_defeat" | "results_build" | "results_disclaimer"
         | "results_records" => {
             game.set_mode(sim::RunMode::Classic);

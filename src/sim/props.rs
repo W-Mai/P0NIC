@@ -362,9 +362,18 @@ impl Sim {
             sim.spawn_prop_faced(kind, x, y, 0, mirror_facing(facing));
         };
 
-        // 1. Four iconic load-bearing structural pillars (poster-taped in 3D!) framing
-        //    the four quadrant districts across all 4 Acts.
-        for &(px, py) in &[(-360, -210), (360, -210), (-360, 210), (360, 210)] {
+        // 1. Iconic load-bearing structural pillars (poster-taped in 3D!) framing
+        //    BOTH the central starting viewport (±255, ±145) and outer wing districts.
+        for &(px, py) in &[
+            (-255, -145),
+            (255, -145),
+            (-255, 145),
+            (255, 145),
+            (-590, -295),
+            (590, -295),
+            (-590, 295),
+            (590, 295),
+        ] {
             try_place(self, StonePillar, px, py, 1);
         }
 
@@ -459,14 +468,21 @@ impl Sim {
                     stamp_cubicle_pod(self, -520, 240, -1);
                     stamp_pantry(self, 520, -240);
                 }
-                // Inner-quadrant work desks & elemental office fixtures
-                try_place(self, CubicleDesk, -220, -280, 1);
-                try_place(self, TaskChair, -220, -230, 3);
-                try_place(self, CoffeeMachine, 220, -280, 1);
-                try_place(self, ExplosiveBattery, -220, 280, 3);
-                try_place(self, LootServerBlue, 220, 280, 3);
-                try_place(self, WaterDispenser, -240, -140, 4);
-                try_place(self, OilDrum, 240, 140, 2);
+                // Inner-ring office bays right inside the Frame-1 starting viewport!
+                try_place(self, CubiclePartition, -180, -145, 1);
+                try_place(self, CubicleDesk, -180, -195, 1);
+                try_place(self, TaskChair, -138, -145, 4);
+                try_place(self, Planter, -310, -145, 1);
+                try_place(self, CoffeeMachine, 175, -145, 1);
+                try_place(self, TeaCart, 218, -195, 1);
+                try_place(self, WaterDispenser, 310, -145, 2);
+                try_place(self, ReceptionDesk, -185, 145, 3);
+                try_place(self, Couch, -310, 145, 3);
+                try_place(self, ExplosiveBattery, -145, 195, 3);
+                try_place(self, CubiclePartition, 180, 145, 3);
+                try_place(self, CubicleDesk, 180, 195, 3);
+                try_place(self, LootServerBlue, 310, 145, 2);
+                try_place(self, OilDrum, 138, 145, 2);
             }
             // ── Act II (Waves 6–10): Boardrooms & Panoramic Cafe Lounge ──
             1 => {
@@ -478,14 +494,19 @@ impl Sim {
                 } else {
                     stamp_cubicle_pod(self, -520, 230, -1);
                 }
-                // Mid-floor elemental synergy pockets + conference sideboards
-                try_place(self, CoffeeMachine, -220, -290, 1);
-                try_place(self, CryoTank, 220, -290, 1);
-                try_place(self, OilDrum, -220, 290, 3);
-                try_place(self, ExplosiveBattery, 220, 290, 3);
-                try_place(self, TeaCart, 230, -150, 2);
-                try_place(self, Whiteboard, -230, 150, 4);
-                try_place(self, LootServerBlue, -230, -150, 4);
+                // Inner-ring boardroom tables, cafe lounge & elemental synergy pockets
+                try_place(self, ConferenceTable, -180, -145, 1);
+                try_place(self, TaskChair, -180, -198, 1);
+                try_place(self, Whiteboard, -310, -145, 1);
+                try_place(self, CoffeeMachine, 175, -145, 1);
+                try_place(self, Couch, 310, -145, 2);
+                try_place(self, CryoTank, 185, -198, 1);
+                try_place(self, TeaCart, -175, 145, 3);
+                try_place(self, WaterDispenser, -310, 145, 4);
+                try_place(self, OilDrum, -180, 198, 3);
+                try_place(self, ConferenceTable, 180, 145, 3);
+                try_place(self, ExplosiveBattery, 310, 145, 2);
+                try_place(self, LootServerBlue, 180, 198, 3);
             }
             // ── Act III (Waves 11–15): Production Datacenter Hot/Cold Server Aisles ──
             2 => {
@@ -498,32 +519,38 @@ impl Sim {
                     stamp_reception(self, -520, 230);
                     try_place(self, Whiteboard, -520, 130, 1);
                 }
-                // Cold-aisle baffles & central UPS/cryo chain nodes
-                try_place(self, CubiclePartition, -220, -260, 4);
-                try_place(self, CubiclePartition, 220, -260, 2);
-                try_place(self, CubiclePartition, -220, 260, 4);
-                try_place(self, CubiclePartition, 220, 260, 2);
-                try_place(self, CryoTank, -220, -170, 1);
-                try_place(self, ExplosiveBattery, 220, -170, 1);
-                try_place(self, OilDrum, -220, 170, 3);
-                try_place(self, CoffeeMachine, 220, 170, 3);
+                // Inner-ring hot/cold server aisles, airflow baffles & UPS/cryo chain nodes!
+                try_place(self, LootServerBlue, -180, -145, 1);
+                try_place(self, Archive, -310, -145, 1);
+                try_place(self, CryoTank, -180, -198, 1);
+                try_place(self, LootServerBlue, 180, -145, 1);
+                try_place(self, CubiclePartition, 310, -145, 2);
+                try_place(self, ExplosiveBattery, 180, -198, 1);
+                try_place(self, CableReel, -180, 145, 3);
+                try_place(self, CubiclePartition, -310, 145, 4);
+                try_place(self, OilDrum, -180, 198, 3);
+                try_place(self, LootServerBlue, 180, 145, 3);
+                try_place(self, ExplosiveBattery, 310, 145, 2);
+                try_place(self, CoffeeMachine, 180, 198, 3);
             }
-            // ── Act IV (Waves 16–20): Executive War Room & Quant Trading Floor ──
+            // ── Act IV (Waves 16–20 & Boss Rush): Executive War Room & Quant Trading Floor ──
             _ => {
                 stamp_boardroom(self, -530, -250);
                 stamp_server_aisle(self, 520, -250);
                 stamp_reception(self, -530, 250);
                 stamp_boardroom(self, 520, 250);
-                // Grand velvet stanchions & high-value tactical combos (wide inner ring for bosses!)
-                for &(bx, by) in &[(-230, -320), (230, -320), (-230, 320), (230, 320)] {
+                // Grand velvet stanchions & high-value tactical combos framing the boss floor!
+                for &(bx, by) in &[(-190, -145), (190, -145), (-190, 145), (190, 145)] {
                     try_place(self, Bollard, bx, by, 1);
                 }
-                try_place(self, LootServerBlue, -230, -220, 4);
-                try_place(self, ExplosiveBattery, 230, -220, 2);
-                try_place(self, CryoTank, -230, 220, 4);
-                try_place(self, CoffeeMachine, 230, 220, 2);
-                try_place(self, OilDrum, 0, -360, 1);
-                try_place(self, WaterDispenser, 0, 360, 3);
+                try_place(self, LootServerBlue, -310, -145, 4);
+                try_place(self, ExplosiveBattery, 310, -145, 2);
+                try_place(self, CryoTank, -310, 145, 4);
+                try_place(self, CoffeeMachine, 310, 145, 2);
+                try_place(self, ConferenceTable, -210, -245, 1);
+                try_place(self, ReceptionDesk, 210, 245, 3);
+                try_place(self, OilDrum, 210, -245, 1);
+                try_place(self, WaterDispenser, -210, 245, 3);
             }
         }
 

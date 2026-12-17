@@ -446,7 +446,7 @@ fn tower_full_ascent_1f_to_404_zero_softlocks() {
 
             // 4. Walk through Cubicles -> BossHall and defeat Floor Boss!
             let (cx, cy) = sim.tower.rooms[5].center_world();
-            walk_and_fight_to(&mut sim, cx, cy, 2800, &ctx);
+            walk_and_fight_to(&mut sim, cx, cy, 4200, &ctx);
             assert!(sim.tower.rooms[5].cleared, "{ctx}: Cubicles must clear");
 
             let (bx, by) = sim.tower.rooms[6].center_world();

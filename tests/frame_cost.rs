@@ -164,7 +164,7 @@ fn measure_danmaku(scale: u16, bullets: i32, foes: i32, third_person: bool) -> s
         for i in 0..bullets {
             let a = Fixed::from_int(i * 137 % 360);
             let (sn, cs) = (Fixed::sin_deg(a), Fixed::cos_deg(a));
-            let d = Fixed::from_int(40 + (i * 29) % 160);
+            let d = Fixed::from_int(40 + (i * 29) % 96);
             let style = styles[(i as usize) % styles.len()];
             state.sim.projectiles.push(Projectile {
                 x: px + cs * d,

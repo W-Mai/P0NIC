@@ -1505,7 +1505,7 @@ fn mode_card(
         Column (
             grow: 1,
             height: Dimension::px(54),
-            padding: (Dimension::px(10), Dimension::px(6)),
+            padding: (Dimension::px(if portrait { 6 } else { 8 }), Dimension::px(6)),
             align: AlignItems::Stretch,
             justify: JustifyContent::Center,
             row_gap: 3,
@@ -1571,9 +1571,9 @@ fn mode_card(
                     text: ${ title }
                 )
                 View (
-                    visible: ${ featured },
+                    visible: ${ featured && !portrait },
                     height: Dimension::px(18),
-                    padding: Padding::hv_px(6, 0),
+                    padding: Padding::hv_px(5, 0),
                     align: AlignItems::Center,
                     justify: JustifyContent::Center,
                     shrink: 0

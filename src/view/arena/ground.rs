@@ -52,6 +52,11 @@ pub fn paint_ground(
 
     let (bw, bh) = game.sim.world_bounds();
     let optics = crate::view::arena::optics::OpticsField::collect(cam, view, game);
+    let floor_wave = if game.sim.mode == crate::sim::RunMode::BossRush {
+        16 + game.sim.wave.saturating_sub(1)
+    } else {
+        game.sim.wave
+    };
     if !is_flat(cam) {
         // Yaw or perspective shears the cells, so they go through the
         // projected floor: clipped polygons instead of screen rectangles.
@@ -62,7 +67,7 @@ pub fn paint_ground(
             game.fx.rig.blend(),
             [bw, bh],
             game.sim.tower.has_floor().then_some(&game.sim.tower),
-            game.sim.wave,
+            floor_wave,
             game.clock_ms,
             Some(&optics),
         );
@@ -89,7 +94,7 @@ pub fn paint_ground(
             aw,
             ah,
             game.sim.tower.has_floor().then_some(&game.sim.tower),
-            game.sim.wave,
+            floor_wave,
             game.clock_ms,
             Some(&optics),
         );

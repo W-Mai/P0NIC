@@ -527,10 +527,16 @@ fn hud_top(game: model!(Game)) -> Entity {
                         }
                     }
                 }
-                // Combo Heat pixel kill-streak badge (appears cleanly at >= 5 rapid kills)
+                // Clear Classic/BossRush top-right wave progress bar (`top: 98`) before Combo Heat badge.
                 View (
+                    visible: ${ !game.hud().tower_active && game.hud().combo_tier > 0 },
+                    height: Dimension::px(22)
+                ) [IgnoreHitTest]
+                // Combo Heat pixel kill-streak badge (appears cleanly at >= 5 rapid kills)
+                Row (
                     visible: ${ game.hud().combo_tier > 0 },
-                    padding: Padding::hv_px(10, 4),
+                    height: Dimension::px(28),
+                    padding: Padding::hv_px(10, 0),
                     border_width: 2,
                     border_color: ${
                         match game.hud().combo_tier {
@@ -543,7 +549,7 @@ fn hud_top(game: model!(Game)) -> Entity {
                     gap: 6,
                     align: AlignItems::Center
                 ) [
-                    Surface { skin: Skin::Plate, accent: ColorToken::Primary },
+                    Surface { skin: Skin::Quiet, accent: ColorToken::Primary },
                     IgnoreHitTest,
                 ] {
                     Text (
@@ -3188,7 +3194,7 @@ fn wave_feedback(game: model!(Game)) -> Entity {
                 )
             }
             Text (
-                visible: ${ { sync_feedback(&game); combo_now(game.clock_ms()) > 0 } },
+                visible: ${ { sync_feedback(&game); combo_now(game.clock_ms()) > 0 && game.hud().combo_tier == 0 } },
                 style: TITLE,
                 font_size: @width { pick(width, theme::TEXT_CAPTION, theme::TEXT_BODY) },
                 height: @width { pick(width, Dimension::px(line_box(theme::TEXT_CAPTION)), Dimension::px(line_box(theme::TEXT_BODY))) },

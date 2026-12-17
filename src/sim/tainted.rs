@@ -110,7 +110,7 @@ impl Sim {
                 self.compile_ring();
             }
             TaintedKind::BlueprintPm => {
-                self.blueprint_frags = 1;
+                self.gain_blueprint_frags(1);
             }
             TaintedKind::GhostAssassin => {
                 self.equip_active_artifact(ActiveArtifactId::RollbackShield);
