@@ -1646,6 +1646,7 @@ pub(super) fn rasterize_textured_floor(
     let mut classic_inlays = [0u8; 32 * 24];
     let grid_w = (aw_tiles as usize).min(32);
     let grid_h = (ah_tiles as usize).min(24);
+    let has_zones = zones.iter().any(|z| z.active);
     for gz in 0..grid_h {
         let wy = (gz as i32) * TILE + TILE / 2;
         for gx in 0..grid_w {
@@ -1654,7 +1655,7 @@ pub(super) fn rasterize_textured_floor(
             classic_inlays[gz * 32 + gx] = if z_id != 0 {
                 z_id
             } else {
-                inlays::classic_stamp(wave, gx as i32, gz as i32, aw_tiles, ah_tiles)
+                inlays::classic_stamp(wave, gx as i32, gz as i32, aw_tiles, ah_tiles, has_zones)
             };
         }
     }

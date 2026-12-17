@@ -3784,17 +3784,40 @@ fn main() {
                 app.tick();
             }
         }
-        "classic_act1_full_floor" => {
+        "classic_act1_full_floor"
+        | "classic_act1_3d"
+        | "classic_act1_dept"
+        | "classic_act2_conference"
+        | "classic_act4_exec" => {
             game.set_mode(sim::RunMode::Classic);
             enter_arena(&game);
+            let target_wave = match scene.as_str() {
+                "classic_act2_conference" => 6,
+                "classic_act4_exec" => 16,
+                _ => 1,
+            };
             game.update(|g| {
                 g.skip_cine();
+                if target_wave > 1 {
+                    g.sim.phase = Phase::Shop;
+                    g.sim.wave = target_wave - 1;
+                    g.sim.next_wave();
+                    g.skip_cine();
+                }
                 g.sim.player.max_hp = Fixed::from_int(9999);
                 g.sim.player.hp = Fixed::from_int(9999);
-                // Keep player right at real Frame-1 center spawn to verify office density immediately!
-                g.sim.player.x = sim::ARENA_W / Fixed::from_int(2);
-                g.sim.player.y = sim::ARENA_H / Fixed::from_int(2);
+                // Keep player right at real Frame-1 center spawn (or NW department wing) to verify office density!
+                let (ox, oy) = if scene == "classic_act1_dept" {
+                    (-340, -180)
+                } else {
+                    (0, 0)
+                };
+                g.sim.player.x = sim::ARENA_W / Fixed::from_int(2) + Fixed::from_int(ox);
+                g.sim.player.y = sim::ARENA_H / Fixed::from_int(2) + Fixed::from_int(oy);
             });
+            if scene == "classic_act1_3d" {
+                game.toggle_camera();
+            }
             for _ in 0..24 {
                 mock::advance_ms(16);
                 app.tick();
@@ -3992,8 +4015,8 @@ fn main() {
         | "vault_gate_3d" | "vault_gate_touch" | "vault_rewards" | "vault_chip"
         | "vault_chip_3d" | "office_atrium" | "office_atrium_3d" | "office_meeting"
         | "office_meeting_3d" | "office_pantry" | "office_pantry_3d" | "office_server"
-        | "office_server_3d" | "office_cubicles" | "office_lounge" | "office_trial"
-        | "office_boss" => {
+        | "office_server_3d" | "office_cubicles" | "office_cubicles_3d" | "office_lounge"
+        | "office_trial" | "office_boss" => {
             use p0nic::sim::TOWER_TILE;
             game.set_mode(p0nic::sim::RunMode::Tower);
             enter_arena(&game);

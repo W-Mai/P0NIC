@@ -409,8 +409,8 @@ impl Sim {
         let roll_b = roll_a.wrapping_add(1);
 
         // 1. Iconic load-bearing structural columns (taped with Meme posters in 3D!)
-        //    framing the central plaza on every wave with a wide ring-road all around.
-        let (col_x, col_y) = if act == 3 { (304, 198) } else { (300, 194) };
+        //    framing the real 640×360 Frame-1 Top-Down viewport with a wide ring-road.
+        let (col_x, col_y) = if act == 3 { (276, 144) } else { (272, 142) };
         for &(sx, sy) in &[(-1, -1), (1, -1), (-1, 1), (1, 1)] {
             ctx.place(self, StonePillar, sx * col_x, sy * col_y, 1);
         }
@@ -779,17 +779,17 @@ impl Sim {
             }
         }
 
-        // 3. Inner-Viewport Architectural Framing (strictly inside the 640×440 Frame-1
-        //    starting viewport, yet clear of the 122u spawn sanctuary, 192×176 highways,
-        //    and leaving a clean >=60u walkable ring around all 4 load-bearing columns!).
+        // 3. Inner-Viewport Architectural Framing (strictly inside the real 640×360
+        //    720p Frame-1 Top-Down viewport, clear of the 122u spawn sanctuary, 192×176
+        //    highways, and leaving a clean >=45u walkable aisle around all 4 columns!).
         if is_boss {
-            // Monumental boss plaza: keep the entire central 560×340 boss carpet
-            // 100% open and all 4 columns free-standing,
-            // placing 4 tactical elemental pickups along the inner frame edges!
-            ctx.place(self, CoffeeMachine, -col_x, -110, 4);
-            ctx.place(self, CryoTank, col_x, -110, 2);
-            ctx.place(self, OilDrum, -col_x, 110, 4);
-            ctx.place(self, ExplosiveBattery, col_x, 110, 2);
+            // Monumental boss plaza: keep the entire central 540×280 boss arena
+            // 100% open and all 4 columns free-standing, placing 4 tactical elemental
+            // pickups along the inner east/west edges (clear of columns & center!).
+            ctx.place(self, CoffeeMachine, -272, -72, 4);
+            ctx.place(self, CryoTank, 272, -72, 2);
+            ctx.place(self, OilDrum, -272, 72, 4);
+            ctx.place(self, ExplosiveBattery, 272, 72, 2);
         } else {
             match act {
                 0 => {
@@ -797,52 +797,59 @@ impl Sim {
                     for &(sx, sy) in &[(-1, -1), (1, 1)] {
                         let desk_f = if sy < 0 { 1 } else { 3 };
                         let chair_f = if sy < 0 { 3 } else { 1 };
-                        ctx.add_zone(self, FloorZoneKind::CarpetWork, sx * 174, sy * 150, 96, 88);
-                        ctx.place(self, CubiclePartition, sx * 168, sy * 178, desk_f);
-                        ctx.place(self, CubicleDesk, sx * 168, sy * 148, desk_f);
-                        ctx.place(self, TaskChair, sx * 168, sy * 117, chair_f);
+                        ctx.add_zone(self, FloorZoneKind::CarpetWork, sx * 168, sy * 128, 108, 86);
+                        ctx.place(self, CubiclePartition, sx * 160, sy * 158, desk_f);
+                        ctx.place(self, CubicleDesk, sx * 160, sy * 128, desk_f);
+                        ctx.place(self, TaskChair, sx * 160, sy * 97, chair_f);
                         ctx.place(
                             self,
                             Planter,
-                            sx * 206,
-                            sy * 148,
+                            sx * 198,
+                            sy * 128,
                             if sx < 0 { 4 } else { 2 },
                         );
                     }
                     // NE coffee station corner
-                    ctx.add_zone(self, FloorZoneKind::TilePantry, 178, -154, 96, 82);
-                    ctx.place(self, CoffeeMachine, 168, -148, 1);
-                    ctx.place(self, WaterDispenser, 168, -186, 1);
-                    ctx.place(self, TeaCart, 206, -148, 2);
+                    ctx.add_zone(self, FloorZoneKind::TilePantry, 170, -132, 100, 82);
+                    ctx.place(self, CoffeeMachine, 158, -120, 1);
+                    ctx.place(self, WaterDispenser, 158, -158, 1);
+                    ctx.place(self, TeaCart, 196, -120, 2);
                     // SW visitor lounge corner
-                    ctx.add_zone(self, FloorZoneKind::CarpetLounge, -176, 154, 98, 84);
-                    ctx.place(self, Couch, -174, 148, 3);
-                    ctx.place(self, TeaCart, -174, 184, 1);
-                    ctx.place(self, Archive, -138, 156, 4);
+                    ctx.add_zone(self, FloorZoneKind::CarpetLounge, -168, 132, 102, 82);
+                    ctx.place(self, Couch, -164, 120, 3);
+                    ctx.place(self, TeaCart, -164, 156, 1);
+                    ctx.place(self, Archive, -126, 126, 4);
                 }
                 1 => {
                     // Act II: NW & SE huddle tables + NE & SW café lounge nooks
                     for &(sx, sy) in &[(-1, -1), (1, 1)] {
-                        ctx.add_zone(self, FloorZoneKind::CarpetBoard, sx * 174, sy * 154, 98, 92);
-                        ctx.place(self, ConferenceTable, sx * 176, sy * 154, 1);
-                        ctx.place(self, TaskChair, sx * 176, sy * 118, 1);
-                        ctx.place(self, TaskChair, sx * 176, sy * 190, 3);
+                        ctx.add_zone(
+                            self,
+                            FloorZoneKind::CarpetBoard,
+                            sx * 166,
+                            sy * 130,
+                            106,
+                            86,
+                        );
+                        ctx.place(self, ConferenceTable, sx * 168, sy * 128, 1);
+                        ctx.place(self, TaskChair, sx * 168, sy * 93, 1);
+                        ctx.place(self, TaskChair, sx * 168, sy * 163, 3);
                         ctx.place(
                             self,
                             Whiteboard,
-                            sx * 136,
-                            sy * 154,
+                            sx * 128,
+                            sy * 128,
                             if sx < 0 { 4 } else { 2 },
                         );
                     }
-                    ctx.add_zone(self, FloorZoneKind::TilePantry, 176, -154, 96, 84);
-                    ctx.place(self, CoffeeMachine, 166, -146, 1);
-                    ctx.place(self, TeaCart, 166, -184, 1);
-                    ctx.place(self, Couch, 206, -150, 2);
-                    ctx.add_zone(self, FloorZoneKind::CarpetLounge, -176, 154, 96, 84);
-                    ctx.place(self, WaterDispenser, -166, 146, 3);
-                    ctx.place(self, TeaCart, -166, 184, 3);
-                    ctx.place(self, Couch, -206, 150, 4);
+                    ctx.add_zone(self, FloorZoneKind::TilePantry, 168, -130, 100, 82);
+                    ctx.place(self, CoffeeMachine, 158, -118, 1);
+                    ctx.place(self, TeaCart, 158, -156, 1);
+                    ctx.place(self, Couch, 198, -124, 2);
+                    ctx.add_zone(self, FloorZoneKind::CarpetLounge, -168, 130, 100, 82);
+                    ctx.place(self, WaterDispenser, -158, 118, 3);
+                    ctx.place(self, TeaCart, -158, 156, 3);
+                    ctx.place(self, Couch, -198, 124, 4);
                 }
                 2 => {
                     // Act III: 4 compact inner cold-aisle compute monitoring corners
@@ -854,19 +861,19 @@ impl Sim {
                             (true, false) => CableReel,
                             (false, false) => OilDrum,
                         };
-                        ctx.add_zone(self, FloorZoneKind::ColdAisle, sx * 176, sy * 154, 96, 84);
-                        ctx.place(self, LootServerBlue, sx * 160, sy * 148, inward_f);
-                        ctx.place(self, LootServerBlue, sx * 202, sy * 148, inward_f);
-                        ctx.place(self, haz, sx * 180, sy * 188, inward_f);
+                        ctx.add_zone(self, FloorZoneKind::ColdAisle, sx * 168, sy * 132, 102, 82);
+                        ctx.place(self, LootServerBlue, sx * 150, sy * 122, inward_f);
+                        ctx.place(self, LootServerBlue, sx * 192, sy * 122, inward_f);
+                        ctx.place(self, haz, sx * 170, sy * 162, inward_f);
                     }
                 }
                 _ => {
-                    // Act IV: Executive war-room flanking tables, velvet stanchions & tech consoles
+                    // Act IV: Executive war-room flanking lounges, stanchions & consoles
                     for &(sx, sy) in &[(-1, -1), (1, -1), (-1, 1), (1, 1)] {
                         let inward_f = if sy < 0 { 1 } else { 3 };
-                        ctx.place(self, Bollard, sx * 146, sy * 130, inward_f);
-                        ctx.place(self, Couch, sx * 186, sy * 148, inward_f);
-                        ctx.place(self, TeaCart, sx * 186, sy * 184, 4 - inward_f);
+                        ctx.place(self, Bollard, sx * 136, sy * 108, inward_f);
+                        ctx.place(self, Couch, sx * 176, sy * 122, inward_f);
+                        ctx.place(self, TeaCart, sx * 176, sy * 158, 4 - inward_f);
                     }
                 }
             }

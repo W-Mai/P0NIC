@@ -4457,12 +4457,12 @@ fn classic_20_wave_office_campus_is_dense_non_overlapping_and_keeps_center_clear
         );
         let in_start_view = active
             .iter()
-            .filter(|p| (p.x - cx).abs() <= f(320) && (p.y - cy).abs() <= f(220))
+            .filter(|p| (p.x - cx).abs() <= f(316) && (p.y - cy).abs() <= f(176))
             .count();
         let min_view = if is_boss { 8 } else { 12 };
         assert!(
             in_start_view >= min_view,
-            "wave {wave} Frame-1 640x440 viewport too sparse (need >={min_view}, got {in_start_view})"
+            "wave {wave} Frame-1 640x360 viewport too sparse (need >={min_view}, got {in_start_view})"
         );
         let active_zones = sim.world_props.zones.iter().filter(|z| z.active).count();
         assert!(

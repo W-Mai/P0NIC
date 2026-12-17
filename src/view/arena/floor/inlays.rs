@@ -194,9 +194,17 @@ pub(super) fn zones_hash(zones: &[FloorZone]) -> u64 {
 }
 
 /// 4-Act full-floor office zone inlays for Classic 20-Wave (`1600×1000`, `20×12` tiles):
-/// cubicle carpets, boardroom diagram rugs, pantry mosaics, datacenter cable trays,
-/// and executive crimson-gold carpets underneath the 3D furniture pods.
-pub(super) fn classic_stamp(wave: u32, ix: i32, iz: i32, aw_tiles: i32, ah_tiles: i32) -> u8 {
+/// when `has_zones` is true (live `FloorZone` carpets bound directly to furniture pods),
+/// only paints the clean architectural corridor guides so no phantom mosaic/carpet ever
+/// floats away from its matching furniture group.
+pub(super) fn classic_stamp(
+    wave: u32,
+    ix: i32,
+    iz: i32,
+    aw_tiles: i32,
+    ah_tiles: i32,
+    has_zones: bool,
+) -> u8 {
     use Print::*;
     let mark = |p: Print, turn: u8| 1 + (p as u8) * 4 + turn;
     let act = ((wave.saturating_sub(1)) / 5).min(3) as u8;
@@ -205,6 +213,42 @@ pub(super) fn classic_stamp(wave: u32, ix: i32, iz: i32, aw_tiles: i32, ah_tiles
     let dx = (ix - cx).min(ix - (cx - 1)).abs();
     let dz = (iz - cz).min(iz - (cz - 1)).abs();
     let border = ix == 0 || iz == 0 || ix >= aw_tiles - 1 || iz >= ah_tiles - 1;
+    if has_zones {
+        return match act {
+            0 => {
+                if dx == 0 && !border {
+                    mark(Runner, 0)
+                } else {
+                    0
+                }
+            }
+            1 => {
+                if dz == 0 && !border {
+                    mark(Runner, 1)
+                } else {
+                    0
+                }
+            }
+            2 => {
+                if dx == 0 && !border {
+                    mark(Circuit, 0)
+                } else if dz == 0 && dx >= 2 && !border {
+                    mark(Circuit, 1)
+                } else {
+                    0
+                }
+            }
+            _ => {
+                if dx == 0 && dz == 0 {
+                    mark(Crest, 0)
+                } else if border {
+                    mark(Arena, u8::from(iz == 0 || iz >= ah_tiles - 1))
+                } else {
+                    0
+                }
+            }
+        };
+    }
     match act {
         // Act I (W1–5): Open office carpets + center lobby runner + NE pantry mosaic
         0 => {
@@ -373,10 +417,12 @@ fn draw(p: Print, x: i32, y: i32) -> [u8; 4] {
             }
         }
         Mat => {
-            if edge == 3 && (u > 15 && v > 15) {
-                ink([143, 164, 202], 108)
-            } else if edge >= 2 {
-                ink([21, 31, 56], 123 + weave * 9)
+            if edge == 3 && (u > 14 && v > 14) {
+                ink([158, 186, 226], 136)
+            } else if edge == 2 {
+                ink([74, 108, 156], 144)
+            } else if edge >= 3 {
+                ink([38, 62, 102], 150 + weave * 12)
             } else {
                 CLEAR
             }
