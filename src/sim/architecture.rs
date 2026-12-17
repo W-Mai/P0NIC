@@ -200,6 +200,9 @@ impl Sim {
         }
         let server = route == RouteForkKind::ServerAnomaly;
         let mut slot = |x: usize, y: usize, k: TileKind| {
+            if x >= usize::from(w) || y >= usize::from(h) {
+                return;
+            }
             let centre = |i| Fixed::from_int(i * TOWER_TILE + TOWER_TILE / 2);
             if (self.player.x - centre(x as i32)).abs() < Fixed::from_int(112)
                 && (self.player.y - centre(y as i32)).abs() < Fixed::from_int(112)
@@ -217,11 +220,11 @@ impl Sim {
         };
         if self.wave < 6 && route == RouteForkKind::StandardSprint {
             // Act I (W1–W4): 4 symmetric smashable department WallGlass dividers
-            // framing the outer corner office wings cleanly outside the central kiting lane!
+            // inside CLASSIC_COLS (20) x CLASSIC_ROWS (13), framing the corner wings!
             slot(4, 2, TileKind::WallGlass);
-            slot(20, 2, TileKind::WallGlass);
-            slot(4, 13, TileKind::WallGlass);
-            slot(20, 13, TileKind::WallGlass);
+            slot(15, 2, TileKind::WallGlass);
+            slot(4, 10, TileKind::WallGlass);
+            slot(15, 10, TileKind::WallGlass);
         } else if route == RouteForkKind::PantryIncident {
             slot(4, a, TileKind::Plinth);
             slot(15, b, TileKind::Plinth);
