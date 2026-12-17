@@ -4961,6 +4961,239 @@ fn main() {
                 app.tick();
             }
         }
+        "boss_kun" | "boss_milkfrog_king" | "boss_pie" | "boss_merge_tether"
+        | "boss_deadline_dial" => {
+            use p0nic::data::EnemyId;
+            game.set_mode(sim::RunMode::Classic);
+            enter_arena(&game);
+            game.update(|g| {
+                g.save.update(|s| s.transform_cine = false);
+                g.skip_cine();
+                g.sim.enemies.clear();
+                g.sim.hazards.clear();
+                g.sim.projectiles.clear();
+                g.sim.boss_arena.clear_arena();
+                let (cx, cy) = (Fixed::from_int(800), Fixed::from_int(480));
+                g.sim.player.x = cx - Fixed::from_int(180);
+                g.sim.player.y = cy + Fixed::from_int(95);
+                g.sim.player.facing = Fixed::ZERO;
+                g.sim.player.max_hp = Fixed::from_int(140);
+                g.sim.player.hp = Fixed::from_int(128);
+                g.sim.add_shield(Fixed::from_int(28));
+
+                let make_boss = |uid: u32,
+                                 kind: EnemyId,
+                                 x: Fixed,
+                                 y: Fixed,
+                                 role: sim::BossRole,
+                                 phase: u8| sim::Enemy {
+                    uid,
+                    kind,
+                    x,
+                    y,
+                    vx: Fixed::ZERO,
+                    vy: Fixed::ZERO,
+                    hp: kind.def().hp * Fixed::from_ratio(3, 5),
+                    max_hp: kind.def().hp,
+                    radius: kind.def().radius,
+                    facing: Fixed::PI * Fixed::HALF,
+                    elite: false,
+                    state: sim::AiState::Chase,
+                    state_time: Fixed::ZERO,
+                    attack_cd: Fixed::from_int(8),
+                    hit_flash: Fixed::ZERO,
+                    burn: Fixed::ZERO,
+                    burn_dps: Fixed::ZERO,
+                    chill: Fixed::ZERO,
+                    anim: Fixed::ZERO,
+                    phase,
+                    dash_x: Fixed::ZERO,
+                    dash_y: Fixed::ZERO,
+                    alive: true,
+                    boss_role: role,
+                    posture: Fixed::from_int(48),
+                    stagger_timer: Fixed::ZERO,
+                    stagger_count: 0,
+                    dps_window: Fixed::ZERO,
+                    phase_invuln: Fixed::ZERO,
+                    charge_combo: 0,
+                    charge_total: 0,
+                };
+
+                match scene.as_str() {
+                    "boss_kun" => {
+                        let uid = 9501u32;
+                        g.sim.enemies.push(make_boss(
+                            uid,
+                            EnemyId::KunIdol,
+                            cx + Fixed::from_int(20),
+                            cy - Fixed::from_int(20),
+                            sim::BossRole::Standard,
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(uid);
+                        g.sim.boss_arena.nodes[0] = sim::BossNode {
+                            active: true,
+                            kind: sim::BossNodeKind::GoldenBall,
+                            x: cx + Fixed::from_int(170),
+                            y: cy - Fixed::from_int(30),
+                            radius: Fixed::from_int(22),
+                            hp: Fixed::from_int(42),
+                            max_hp: Fixed::from_int(42),
+                            timer: Fixed::from_int(10),
+                            aux: Fixed::ZERO,
+                        };
+                        g.sim.hazards.push(sim::Hazard {
+                            x: cx - Fixed::from_int(70),
+                            y: cy - Fixed::from_int(55),
+                            radius: Fixed::from_int(44),
+                            delay: Fixed::from_ratio(4, 10),
+                            total: Fixed::from_ratio(9, 10),
+                            damage: Fixed::from_int(10),
+                            kind: sim::HazardKind::Slam,
+                            sky: Some(sim::SkyKind::Basketball),
+                            palm: false,
+                        });
+                    }
+                    "boss_milkfrog_king" => {
+                        let uid = 9502u32;
+                        let mut king = make_boss(
+                            uid,
+                            EnemyId::MilkFrogKing,
+                            cx + Fixed::from_int(20),
+                            cy - Fixed::from_int(20),
+                            sim::BossRole::Standard,
+                            1,
+                        );
+                        king.state = sim::AiState::Laugh;
+                        g.sim.enemies.push(king);
+                        g.sim.boss_uid = Some(uid);
+                        let spots = [(-135, -75), (175, -75), (90, 95)];
+                        for (k, (ox, oy)) in spots.into_iter().enumerate() {
+                            g.sim.boss_arena.nodes[k] = sim::BossNode {
+                                active: true,
+                                kind: sim::BossNodeKind::FrogTotem,
+                                x: cx + Fixed::from_int(ox),
+                                y: cy + Fixed::from_int(oy),
+                                radius: Fixed::from_int(24),
+                                hp: Fixed::from_int(52),
+                                max_hp: Fixed::from_int(52),
+                                timer: Fixed::ZERO,
+                                aux: Fixed::from_int(k as i32),
+                            };
+                        }
+                        g.sim.hazards.push(sim::Hazard {
+                            x: cx - Fixed::from_int(45),
+                            y: cy + Fixed::from_int(25),
+                            radius: Fixed::from_int(42),
+                            delay: Fixed::from_ratio(4, 10),
+                            total: Fixed::from_ratio(9, 10),
+                            damage: Fixed::from_int(10),
+                            kind: sim::HazardKind::Slam,
+                            sky: Some(sim::SkyKind::FrogCrown),
+                            palm: false,
+                        });
+                    }
+                    "boss_pie" => {
+                        let uid = 9503u32;
+                        g.sim.enemies.push(make_boss(
+                            uid,
+                            EnemyId::PieChartOverlord,
+                            cx + Fixed::from_int(20),
+                            cy - Fixed::from_int(20),
+                            sim::BossRole::Standard,
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(uid);
+                        g.sim.boss_arena.pie_angle = Fixed::from_ratio(2, 5);
+                        let spots = [(-130, -45), (175, -20)];
+                        for (k, (ox, oy)) in spots.into_iter().enumerate() {
+                            g.sim.boss_arena.nodes[k] = sim::BossNode {
+                                active: true,
+                                kind: sim::BossNodeKind::PieSlice,
+                                x: cx + Fixed::from_int(ox),
+                                y: cy + Fixed::from_int(oy),
+                                radius: Fixed::from_int(23),
+                                hp: Fixed::from_int(46),
+                                max_hp: Fixed::from_int(46),
+                                timer: Fixed::from_ratio(11, 5),
+                                aux: Fixed::from_int(k as i32),
+                            };
+                        }
+                        g.sim.hazards.push(sim::Hazard {
+                            x: cx - Fixed::from_int(20),
+                            y: cy + Fixed::from_int(75),
+                            radius: Fixed::from_int(44),
+                            delay: Fixed::from_ratio(4, 10),
+                            total: Fixed::from_ratio(9, 10),
+                            damage: Fixed::from_int(10),
+                            kind: sim::HazardKind::Slam,
+                            sky: Some(sim::SkyKind::PieSlice),
+                            palm: false,
+                        });
+                    }
+                    "boss_merge_tether" => {
+                        let uid1 = 9504u32;
+                        let uid2 = 9505u32;
+                        g.sim.enemies.push(make_boss(
+                            uid1,
+                            EnemyId::MergeHell,
+                            cx - Fixed::from_int(105),
+                            cy - Fixed::from_int(25),
+                            sim::BossRole::Standard,
+                            1,
+                        ));
+                        g.sim.enemies.push(make_boss(
+                            uid2,
+                            EnemyId::MergeHell,
+                            cx + Fixed::from_int(145),
+                            cy - Fixed::from_int(25),
+                            sim::BossRole::MergeIncoming,
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(uid1);
+                        g.sim.boss_arena.merge_split_done = true;
+                    }
+                    _ => {
+                        let uid = 9506u32;
+                        g.sim.enemies.push(make_boss(
+                            uid,
+                            EnemyId::TheDeadline,
+                            cx + Fixed::from_int(20),
+                            cy - Fixed::from_int(25),
+                            sim::BossRole::Standard,
+                            1,
+                        ));
+                        g.sim.boss_uid = Some(uid);
+                        let spots = [(-150, -60), (165, -50), (40, 105)];
+                        for (k, (ox, oy)) in spots.into_iter().enumerate() {
+                            g.sim.boss_arena.nodes[k] = sim::BossNode {
+                                active: true,
+                                kind: sim::BossNodeKind::AlarmNode,
+                                x: cx + Fixed::from_int(ox),
+                                y: cy + Fixed::from_int(oy),
+                                radius: Fixed::from_int(22),
+                                hp: Fixed::from_int(45),
+                                max_hp: Fixed::from_int(45),
+                                timer: Fixed::ZERO,
+                                aux: Fixed::ZERO,
+                            };
+                        }
+                    }
+                }
+                let (bw, bh) = g.sim.world_bounds();
+                g.fx.follow(
+                    [cx, Fixed::ZERO, cy],
+                    [fixed(260.0), fixed(260.0)],
+                    [bw, bh],
+                    1000,
+                );
+            });
+            for _ in 0..8 {
+                mock::advance_ms(32);
+                app.tick();
+            }
+        }
         other => panic!("unknown scene {other:?}"),
     }
 

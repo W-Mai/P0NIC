@@ -1094,3 +1094,222 @@ fn burnout_heat_and_coolzones_and_all_special_boss_cards_match_mechanics() {
         3
     );
 }
+
+#[test]
+fn meme_bosses_counterplay_nodes_and_rebounding_shots_work() {
+    let f = Fixed::from_int;
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. KunIdol P2 spawns orbiting GoldenBall; shooting it triggers Dunk-Counter (-8% HP, +50 posture)
+    //    and its basketball shots carry bounce_left = 1 and rebound off arena boundaries!
+    let mut kun = boss_room(EnemyId::KunIdol);
+    assert_eq!(kun.counter_hint(), Some(CounterHint::GoldenBall));
+    let ball = kun
+        .boss_arena
+        .nodes
+        .iter()
+        .find(|n| n.active && n.kind == BossNodeKind::GoldenBall)
+        .copied()
+        .expect("KunIdol P2 must spawn GoldenBall");
+    let hp_before = kun.enemies[0].hp;
+    assert!(kun.hit_boss_node(ball.x, ball.y, f(30), f(200)));
+    assert!(
+        kun.enemies[0].hp < hp_before,
+        "popping GoldenBall must Dunk-Counter KunIdol HP"
+    );
+    assert!(
+        kun.enemies[0].posture >= f(45),
+        "popping GoldenBall must slam +50 posture"
+    );
+    // Step KunIdol until it fires rebounding basketballs and confirm bounce_left rebounds at wall!
+    kun.enemies[0].attack_cd = Fixed::ZERO;
+    kun.enemies[0].state = AiState::Chase;
+    kun.enemies[0].x = f(700);
+    kun.enemies[0].y = f(500);
+    kun.player.x = f(500);
+    kun.player.y = f(500);
+    kun.step(FIXED_DT, idle);
+    let mut bouncy_idx = kun
+        .projectiles
+        .iter()
+        .position(|p| !p.from_player && p.bounce_left > 0);
+    if bouncy_idx.is_none() {
+        // If RNG rolled Iron Shoulder instead, force the non-spell basketball shot cleanly.
+        kun.enemies[0].state = AiState::Chase;
+        kun.enemies[0].attack_cd = Fixed::ZERO;
+        kun.player.x = f(620);
+        kun.step(FIXED_DT, idle);
+        bouncy_idx = kun
+            .projectiles
+            .iter()
+            .position(|p| !p.from_player && p.bounce_left > 0);
+    }
+    let bi = bouncy_idx.expect("KunIdol must fire wall-bouncing basketballs");
+    kun.projectiles[bi].x = f(10);
+    kun.projectiles[bi].vx = f(-300);
+    kun.projectiles[bi].vy = Fixed::ZERO;
+    kun.step(FIXED_DT, idle);
+    assert!(
+        kun.projectiles[bi].vx > Fixed::ZERO && kun.projectiles[bi].bounce_left == 0,
+        "KunIdol basketball must rebound off arena boundary and consume 1 bounce"
+    );
+
+    // 2. MilkFrogKing P2 spawns 3 Golden FrogTotems; smashing all 3 triggers instant BSOD Stagger!
+    let mut frog = boss_room(EnemyId::MilkFrogKing);
+    assert_eq!(frog.counter_hint(), Some(CounterHint::FrogTotem));
+    let totems: Vec<(Fixed, Fixed)> = frog
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::FrogTotem)
+        .map(|n| (n.x, n.y))
+        .collect();
+    assert_eq!(totems.len(), 3, "MilkFrogKing P2 must erect 3 FrogTotems");
+    let frog_hp = frog.enemies[0].hp;
+    for (tx, ty) in totems {
+        assert!(frog.hit_boss_node(tx, ty, f(32), f(200)));
+    }
+    assert!(
+        frog.enemies[0].stagger_timer > Fixed::ZERO && frog.enemies[0].hp < frog_hp,
+        "breaking all 3 FrogTotems must trigger BSOD Stagger and chunk MilkFrogKing HP"
+    );
+
+    // 3. PieChartOverlord rotates pie_angle, spawns shootable PieSlices that backfire (-7% HP + coins),
+    //    and untouched PieSlices detonate into a hazard when their timer expires!
+    let mut pie = boss_room(EnemyId::PieChartOverlord);
+    let ang0 = pie.boss_arena.pie_angle;
+    pie.update_boss_arena(Fixed::HALF);
+    assert!(
+        pie.boss_arena.pie_angle > ang0,
+        "PieChartOverlord must rotate pie_angle continuously"
+    );
+    assert_eq!(pie.counter_hint(), Some(CounterHint::PieSlice));
+    let slices: Vec<(Fixed, Fixed)> = pie
+        .boss_arena
+        .nodes
+        .iter()
+        .filter(|n| n.active && n.kind == BossNodeKind::PieSlice)
+        .map(|n| (n.x, n.y))
+        .collect();
+    assert_eq!(
+        slices.len(),
+        2,
+        "PieChartOverlord P2 must spawn 2 PieSlices"
+    );
+    let pie_hp = pie.enemies[0].hp;
+    let pickups_before = pie.pickups.len();
+    assert!(pie.hit_boss_node(slices[0].0, slices[0].1, f(32), f(200)));
+    assert!(
+        pie.enemies[0].hp < pie_hp && pie.pickups.len() > pickups_before,
+        "shooting a PieSlice must backfire onto PieChartOverlord and shower real coins"
+    );
+    // Expire the remaining untouched PieSlice and verify explosion hazard spawns!
+    for n in &mut pie.boss_arena.nodes {
+        if n.active && n.kind == BossNodeKind::PieSlice {
+            n.timer = Fixed::from_ratio(1, 10);
+        }
+    }
+    let haz_before = pie.hazards.len();
+    pie.update_boss_arena(Fixed::HALF);
+    assert!(
+        pie.hazards.len() > haz_before,
+        "untouched PieSlice must detonate into a blast hazard on expiry"
+    );
+}
+
+#[test]
+fn boss_differentiation_bulldoze_git_tether_and_role_invariants() {
+    let f = Fixed::from_int;
+    let idle = MoveInput {
+        x: Fixed::ZERO,
+        y: Fixed::ZERO,
+    };
+
+    // 1. Heavy boss rush bulldozes CubicleDesk into splinters while SPARING StonePillar & Shopkeeper!
+    let mut b = boss_room(EnemyId::Butcher);
+    b.world_props.clear();
+    b.spawn_prop(PropKind::CubicleDesk, f(760), f(500), 0);
+    b.spawn_prop(PropKind::StonePillar, f(760), f(500), 0);
+    b.spawn_prop(PropKind::Shopkeeper, f(760), f(500), 0);
+    b.enemies[0].x = f(730);
+    b.enemies[0].y = f(500);
+    b.enemies[0].state = AiState::Dash;
+    b.enemies[0].state_time = Fixed::from_ratio(1, 10);
+    b.enemies[0].dash_x = Fixed::ONE;
+    b.enemies[0].dash_y = Fixed::ZERO;
+    b.step(FIXED_DT, idle);
+    assert!(
+        !b.world_props.props[0].active,
+        "heavy dashing Butcher must bulldoze CubicleDesk"
+    );
+    assert!(
+        b.world_props.props[1].active,
+        "bulldozing boss must SPARE StonePillar laser cover"
+    );
+    assert!(
+        b.world_props.props[2].active,
+        "bulldozing boss must SPARE Shopkeeper"
+    );
+
+    // 2. MergeHell P2 live Red-Cyan Git Conflict Laser Tether damages player crossing between HEAD & incoming!
+    let mut mh = boss_room(EnemyId::MergeHell);
+    mh.enemies[0].x = f(600);
+    mh.enemies[0].y = f(500);
+    mh.enemies[0].phase = 1;
+    mh.on_boss_phase_enter(0, 1);
+    let inc = mh
+        .enemies
+        .iter()
+        .position(|e| e.alive && e.boss_role == BossRole::MergeIncoming)
+        .expect("MergeHell P2 must spawn MergeIncoming twin");
+    mh.enemies[inc].x = f(900);
+    mh.enemies[inc].y = f(500);
+    mh.player.x = f(750);
+    mh.player.y = f(500);
+    mh.player.invuln = Fixed::ZERO;
+    mh.player.shield = Fixed::ZERO;
+    mh.stats.values[crate::data::Stat::Dodge as usize] = 0;
+    let php = mh.player.hp;
+    mh.update_boss_arena(FIXED_DT);
+    assert!(
+        mh.player.hp < php && mh.boss_arena.tether_cd > Fixed::ZERO,
+        "crossing MergeHell Git Conflict Laser Tether must damage player and trigger tether_cd"
+    );
+
+    // 3. ScopeCreep NEVER spawns Swarm mobs; LegacyMonolith NEVER bull-rushes; NasdaqBehemoth flips Bull -> Bear!
+    let mut sc = boss_room(EnemyId::ScopeCreep);
+    sc.enemies[0].attack_cd = Fixed::ZERO;
+    sc.step(FIXED_DT, idle);
+    assert!(
+        !sc.enemies.iter().any(|e| e.kind == EnemyId::Swarm),
+        "ScopeCreep must never copy Brood's Swarm spawns"
+    );
+
+    let mut lm = Sim::new(cfg(WeaponId::Missile));
+    lm.world_props.clear();
+    lm.spawn_legacy_monolith(f(800), f(500));
+    lm.enemies[0].state = AiState::Chase;
+    lm.enemies[0].attack_cd = Fixed::ZERO;
+    for _ in 0..30 {
+        lm.step(FIXED_DT, idle);
+        assert_ne!(
+            lm.enemies[0].state,
+            AiState::Dash,
+            "LegacyMonolith must stay an immovable fortress and never bull-rush"
+        );
+    }
+
+    let mut nq = Sim::new(cfg(WeaponId::Missile));
+    nq.world_props.clear();
+    nq.spawn_nasdaq_behemoth(f(800), f(500));
+    assert!(nq.boss_arena.nasdaq_bull);
+    nq.boss_arena.step_tick_cd = Fixed::from_ratio(59, 10);
+    nq.update_boss_arena(Fixed::from_ratio(2, 10));
+    assert!(
+        !nq.boss_arena.nasdaq_bull,
+        "NasdaqBehemoth must flip from Bull to Bear after 6s"
+    );
+}

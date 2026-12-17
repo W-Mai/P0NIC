@@ -942,12 +942,12 @@ type BurnoutBossGrid = [[[u8; 64]; 30]; 30];
 type MergeHellGrid = [[[u8; 64]; 34]; 30];
 /// Resampled boss grid: 64x30x31 cells at one world unit per cell.
 type ProdOutageGrid = [[[u8; 64]; 30]; 31];
-/// Resampled boss grid: 64x32x31 cells at one world unit per cell.
-type KunIdolGrid = [[[u8; 64]; 32]; 31];
-/// Resampled boss grid: 64x34x31 cells at one world unit per cell.
-type MilkFrogKingGrid = [[[u8; 64]; 34]; 31];
-/// Resampled boss grid: 64x32x31 cells at one world unit per cell.
-type PieOverlordGrid = [[[u8; 64]; 32]; 31];
+/// Resampled boss grid: 56x42x31 cells at one world unit per cell (balanced shoulders + hair).
+type KunIdolGrid = [[[u8; 56]; 42]; 31];
+/// Resampled boss grid: 56x52x31 cells at one world unit per cell (true round chubby pear!).
+type MilkFrogKingGrid = [[[u8; 56]; 52]; 31];
+/// Resampled boss grid: 58x40x31 cells at one world unit per cell (wide Gantt wings + pie core).
+type PieOverlordGrid = [[[u8; 58]; 40]; 31];
 
 /// The Deadline: a clock-face titan, calendar pages for wings and a scythe for
 /// each hand.
@@ -1293,10 +1293,10 @@ const fn kun_idol_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x32x31 cells at one world unit per cell.
+/// Resampled to 56x42x31 cells so the parted silver hair, suspenders and basketball keep natural volume.
 const fn kun_idol() -> KunIdolGrid {
     let src = kun_idol_sculpt();
-    resample::<56, 56, 32, 64, 32, 31>(&src, window(&src))
+    resample::<56, 56, 32, 56, 42, 31>(&src, window(&src))
 }
 
 /// Grand MilkFrog (终极奶蛙王): colossal butter-yellow pear-shaped MilkFrog
@@ -1310,11 +1310,8 @@ const fn milk_frog_king_sculpt() -> Scratch {
     blob(&mut g, [CX, CY + 1, 16], [22, 19, 13], 2, BODY);
     blob(&mut g, [CX, CY, 30], [18, 16, 12], 2, BODY);
     blob(&mut g, [CX, CY - 1, 42], [14, 13, 9], 2, BODY);
-    // Soft rounded lower rump + royal crimson capelet fluttering behind.
-    blob(&mut g, [CX, CY + 13, 14], [14, 9, 9], 2, BODY_LO);
-    block(&mut g, [16, 37, 6], [39, 41, 20], EMBER);
-    block(&mut g, [16, 37, 6], [39, 41, 7], GOLD);
-    block(&mut g, [16, 37, 19], [39, 41, 20], GOLD);
+    // Soft rounded lower rump (clean pure pear butt, ZERO cape slab or tail!).
+    blob(&mut g, [CX, CY + 12, 14], [14, 9, 9], 2, BODY_LO);
     bands(&mut g, BODY, BODY_HI, BODY_LO, 22, 3);
     // Wide Kung-Fu stance legs & flat dark olive-brown webbed frog feet.
     blob(&mut g, [CX - 12, CY, 5], [7, 6, 5], 2, BODY);
@@ -1346,35 +1343,36 @@ const fn milk_frog_king_sculpt() -> Scratch {
     blob(&mut g, [CX + 7, CY - 20, 16], [5, 4, 4], 2, STEEL_LO);
     put(&mut g, 23, 16, 8, INK);
     put(&mut g, 32, 16, 8, INK);
-    // Giant wide-set bulging mint-green-rimmed frog eyes + glossy pupils.
-    blob(&mut g, [CX - 10, CY - 12, 43], [5, 4, 5], 2, ACCENT);
-    blob(&mut g, [CX + 10, CY - 12, 43], [5, 4, 5], 2, ACCENT);
-    paint_front(&mut g, 19, 23, 20, 23, 2, EYE);
-    paint_front(&mut g, 32, 36, 20, 23, 2, EYE);
-    paint_front(&mut g, 20, 22, 21, 22, 3, PUPIL);
-    paint_front(&mut g, 33, 35, 21, 22, 3, PUPIL);
-    put(&mut g, 20, 16, 23, EYE);
-    put(&mut g, 33, 16, 23, EYE);
+    // Giant wide-set bulging mint-green-rimmed frog eyes + glossy pupils (placed high on
+    // the dome slope so both isometric top-down and 3D views read MilkFrog immediately!).
+    blob(&mut g, [CX - 11, CY - 13, 44], [6, 5, 5], 2, ACCENT);
+    blob(&mut g, [CX + 11, CY - 13, 44], [6, 5, 5], 2, ACCENT);
+    blob(&mut g, [CX - 11, CY - 16, 44], [4, 3, 4], 2, EYE);
+    blob(&mut g, [CX + 11, CY - 16, 44], [4, 3, 4], 2, EYE);
+    blob(&mut g, [CX - 11, CY - 18, 44], [2, 2, 2], 2, PUPIL);
+    blob(&mut g, [CX + 11, CY - 18, 44], [2, 2, 2], 2, PUPIL);
+    put(&mut g, 21, 18, 23, EYE);
+    put(&mut g, 34, 18, 23, EYE);
     // Huge roaring belly-laugh mouth with gleaming teeth and bright coral-pink tongue!
     paint_front(&mut g, 22, 33, 15, 19, 2, INK);
     paint_front(&mut g, 23, 32, 19, 19, 3, EYE);
     paint_front(&mut g, 25, 30, 15, 17, 3, EMBER);
-    // Jaunty Royal Golden Crown atop the dome head with 5 spires & glowing emerald gem!
-    ring(&mut g, [CX, CY - 1], [8, 8], [13, 13], 25, 28, GOLD);
+    // Bold Royal Golden Crown perched atop the dome head with 5 spires & glowing emerald jewel!
+    ring(&mut g, [CX, CY], [7, 7], [13, 13], 25, 28, GOLD);
     block(&mut g, [21, 22, 29], [23, 24, 31], GOLD);
     block(&mut g, [27, 21, 29], [28, 23, 31], GOLD);
     block(&mut g, [32, 22, 29], [34, 24, 31], GOLD);
-    block(&mut g, [23, 31, 29], [25, 33, 30], GOLD);
-    block(&mut g, [30, 31, 29], [32, 33, 30], GOLD);
+    block(&mut g, [23, 32, 29], [25, 34, 30], GOLD);
+    block(&mut g, [30, 32, 29], [32, 34, 30], GOLD);
     paint_front(&mut g, 27, 28, 26, 27, 2, GLOW);
     paint_front(&mut g, 27, 27, 27, 27, 3, EYE);
     g
 }
 
-/// Resampled to 64x34x31 cells at one world unit per cell.
+/// Resampled to 56x52x31 cells so the MilkFrog King preserves its round chubby pear silhouette!
 const fn milk_frog_king() -> MilkFrogKingGrid {
     let src = milk_frog_king_sculpt();
-    resample::<56, 56, 32, 64, 34, 31>(&src, window(&src))
+    resample::<56, 56, 32, 56, 52, 31>(&src, window(&src))
 }
 
 /// PPT Overlord (画饼总监): hovering executive mech built around a colossal
@@ -1402,15 +1400,20 @@ const fn pie_overlord_sculpt() -> Scratch {
     // Exploded 3D golden wedge jutting proudly forward from the top-left slice!
     block(&mut g, [19, 17, 15], [26, 22, 21], GOLD);
     block(&mut g, [20, 16, 16], [25, 17, 20], EYE);
-    // Executive PPT-slide monitor head crowned on top.
-    block(&mut g, [19, 21, 23], [36, 33, 31], BODY);
-    block(&mut g, [20, 20, 24], [35, 22, 30], EYE);
+    // Executive PPT-slide monitor head crowned with a glowing top-down 3-color pie hologram!
+    block(&mut g, [19, 21, 23], [36, 33, 28], BODY);
+    block(&mut g, [20, 20, 24], [35, 22, 28], EYE);
     // Glowing KPI upward bar-chart eyes on the slide face!
     block(&mut g, [22, 19, 25], [24, 20, 27], ACCENT);
-    block(&mut g, [26, 19, 25], [28, 20, 28], GOLD);
-    block(&mut g, [30, 19, 25], [32, 20, 29], EMBER);
-    // Red presenter header bar across top of the monitor visor.
-    block(&mut g, [19, 20, 30], [36, 33, 31], EMBER);
+    block(&mut g, [26, 19, 25], [28, 20, 27], GOLD);
+    block(&mut g, [30, 19, 25], [32, 20, 28], EMBER);
+    // Top-down holographic 3-slice Pie-Chart emblem inlaid boldly across the roof crown (z=29..30)!
+    block(&mut g, [19, 21, 29], [27, 27, 30], GOLD);
+    block(&mut g, [28, 21, 29], [36, 27, 30], ACCENT);
+    block(&mut g, [19, 28, 29], [36, 33, 30], TRIM_HI);
+    block(&mut g, [27, 21, 30], [28, 27, 30], INK);
+    block(&mut g, [19, 27, 30], [36, 27, 30], INK);
+    block(&mut g, [27, 26, 30], [28, 28, 30], EYE);
     // Floating Gantt-bar wings flanking left & right (clean silhouette gaps).
     block(&mut g, [2, 26, 21], [14, 30, 24], GOLD);
     block(&mut g, [4, 27, 15], [15, 31, 18], ACCENT);
@@ -1438,10 +1441,10 @@ const fn pie_overlord_sculpt() -> Scratch {
     g
 }
 
-/// Resampled to 64x32x31 cells at one world unit per cell.
+/// Resampled to 58x40x31 cells so the Pie-Chart core & Gantt wings keep crisp proportions!
 const fn pie_overlord() -> PieOverlordGrid {
     let src = pie_overlord_sculpt();
-    resample::<56, 56, 32, 64, 32, 31>(&src, window(&src))
+    resample::<56, 56, 32, 58, 40, 31>(&src, window(&src))
 }
 
 // ------------------------------------------------------------- the bakes ---
