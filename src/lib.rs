@@ -175,7 +175,10 @@ pub fn install_with_storage<B: Surface, F: RendererFactory<B>>(
         input::visibility::callback(game.clone()),
     );
 
-    let root = app.spawn_root().id();
+    // Keep the root edge-to-edge so the 3D arena and backdrops fill behind phone
+    // cutouts and gesture bars; every UI screen applies `ui::safe_area::current()`
+    // explicitly once on Android, iOS, and Web/HarmonyOS.
+    let root = app.spawn_root().ignore_safe_area().id();
     app.compose(root, ui::root(game.clone()));
     game
 }

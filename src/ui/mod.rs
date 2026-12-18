@@ -17,7 +17,7 @@ pub mod records;
 pub mod results;
 mod route;
 mod run_change;
-pub(crate) mod safe_area;
+pub mod safe_area;
 pub mod settings;
 pub mod shop;
 pub mod splash;

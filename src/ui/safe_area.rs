@@ -20,11 +20,27 @@ pub(crate) fn current() -> SafeArea {
     AREA.with(Signal::get)
 }
 
-pub(crate) fn publish(size: (u16, u16), edges: [i32; 4]) {
+pub fn publish(size: (u16, u16), edges: [i32; 4]) {
     let next = SafeArea::new(size, edges);
     AREA.with(|area| {
         if area.get_untracked() != next {
             area.set(next);
+        }
+    });
+}
+
+/// Update the logical viewport size on desktop/headless hosts while preserving
+/// any synthetic safe-area insets published at the same viewport dimensions.
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+pub(crate) fn publish_viewport(size: (u16, u16)) {
+    AREA.with(|area| {
+        let cur = area.get_untracked();
+        let cur_size = (
+            (cur.w + cur.left + cur.right).clamp(1, i32::from(u16::MAX)) as u16,
+            (cur.h + cur.top + cur.bottom).clamp(1, i32::from(u16::MAX)) as u16,
+        );
+        if cur_size != size {
+            area.set(SafeArea::new(size, [0; 4]));
         }
     });
 }
@@ -43,7 +59,7 @@ impl SafeArea {
     }
 
     pub fn short_landscape(self) -> bool {
-        self.h < 326 && self.w > self.h
+        self.h < 420 && self.w > self.h
     }
 
     /// Tall portrait mobile viewport (e.g. `390×844` / `400×866`), distinct from
@@ -120,5 +136,31 @@ mod tests {
             logical_edges((402, 874), (360, 783), [62, 0, 34, 0]),
             [56, 0, 31, 0]
         );
+    }
+
+    #[test]
+    fn android_cutout_and_landscape_classification() {
+        // 1080×2400 portrait phone -> 374×831 logical with punch-hole + gesture bar.
+        let portrait_edges = logical_edges((1080, 2400), (374, 831), [108, 0, 84, 0]);
+        assert_eq!(portrait_edges, [38, 0, 30, 0]);
+        let portrait = SafeArea::new((374, 831), portrait_edges);
+        assert!(portrait.portrait());
+        assert!(!portrait.short_landscape());
+        assert_eq!(portrait.content_width(), 374);
+        assert_eq!(portrait.content_height(), 763);
+
+        // 2400×1080 landscape phone -> 831×374 logical with left cutout + bottom pill.
+        let land_edges = logical_edges((2400, 1080), (831, 374), [0, 40, 67, 108]);
+        assert_eq!(land_edges, [0, 14, 24, 38]);
+        let landscape = SafeArea::new((831, 374), land_edges);
+        assert!(!landscape.portrait());
+        assert!(landscape.short_landscape());
+        assert!(landscape.map_beside_timer());
+        assert_eq!(landscape.content_width(), 779);
+        assert_eq!(landscape.content_height(), 350);
+
+        // Desktop 1280×720 and 960×540 stay non-short.
+        assert!(!SafeArea::new((1280, 720), [0; 4]).short_landscape());
+        assert!(!SafeArea::new((960, 540), [0; 4]).short_landscape());
     }
 }

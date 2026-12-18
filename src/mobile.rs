@@ -84,10 +84,70 @@ impl MobileBridge {
     }
 }
 
+/// Live physical-pixel safe-area insets pushed from Android's `MainActivity`
+/// `OnApplyWindowInsetsListener`. `NativeActivity::content_rect()` stays
+/// full-screen in edge-to-edge immersive mode, so this zero-dependency atomic
+/// channel feeds real punch-hole / gesture-bar / rounded-corner margins into
+/// `MobileGameSurface`.
+mod android_insets {
+    use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+
+    static WIN_W: AtomicI32 = AtomicI32::new(0);
+    static WIN_H: AtomicI32 = AtomicI32::new(0);
+    static TOP: AtomicI32 = AtomicI32::new(0);
+    static RIGHT: AtomicI32 = AtomicI32::new(0);
+    static BOTTOM: AtomicI32 = AtomicI32::new(0);
+    static LEFT: AtomicI32 = AtomicI32::new(0);
+    static REVISION: AtomicU64 = AtomicU64::new(0);
+
+    #[cfg(any(all(feature = "android", target_os = "android"), test))]
+    pub(super) fn store(win_w: i32, win_h: i32, top: i32, right: i32, bottom: i32, left: i32) {
+        WIN_W.store(win_w.max(0), Ordering::Relaxed);
+        WIN_H.store(win_h.max(0), Ordering::Relaxed);
+        TOP.store(top.max(0), Ordering::Relaxed);
+        RIGHT.store(right.max(0), Ordering::Relaxed);
+        BOTTOM.store(bottom.max(0), Ordering::Relaxed);
+        LEFT.store(left.max(0), Ordering::Relaxed);
+        REVISION.fetch_add(1, Ordering::Release);
+    }
+
+    pub(super) fn revision() -> u64 {
+        REVISION.load(Ordering::Acquire)
+    }
+
+    pub(super) fn logical_edges(logical: (u16, u16)) -> [i32; 4] {
+        let _ = revision();
+        let win_w = WIN_W.load(Ordering::Relaxed);
+        let win_h = WIN_H.load(Ordering::Relaxed);
+        if win_w <= 0 || win_h <= 0 {
+            return [0; 4];
+        }
+        // Ignore stale insets from the previous orientation mid-rotation.
+        if (win_w >= win_h) != (logical.0 >= logical.1) {
+            return [0; 4];
+        }
+        let src = (
+            win_w.clamp(1, i32::from(u16::MAX)) as u16,
+            win_h.clamp(1, i32::from(u16::MAX)) as u16,
+        );
+        crate::ui::safe_area::logical_edges(
+            src,
+            logical,
+            [
+                TOP.load(Ordering::Relaxed),
+                RIGHT.load(Ordering::Relaxed),
+                BOTTOM.load(Ordering::Relaxed),
+                LEFT.load(Ordering::Relaxed),
+            ],
+        )
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct CachedSafeArea {
     css: (u16, u16),
     logical: (u16, u16),
+    android_rev: u64,
     insets: SafeAreaInsets,
 }
 
@@ -160,12 +220,17 @@ impl MobileGameSurface {
     }
 
     fn scaled_safe_area(&self, css: (u16, u16), logical: (u16, u16)) -> SafeAreaInsets {
+        let android_rev = android_insets::revision();
         let cached = self.cached_safe_area.get();
-        if !self.safe_area_dirty.get() && cached.css == css && cached.logical == logical {
+        if !self.safe_area_dirty.get()
+            && cached.css == css
+            && cached.logical == logical
+            && cached.android_rev == android_rev
+        {
             return cached.insets;
         }
         let raw = self.inner.safe_area_insets();
-        let edges = crate::ui::safe_area::logical_edges(
+        let mirui_edges = crate::ui::safe_area::logical_edges(
             css,
             logical,
             [
@@ -175,6 +240,15 @@ impl MobileGameSurface {
                 raw.left.ceil().to_int(),
             ],
         );
+        let native_edges = android_insets::logical_edges(logical);
+        let max_v = i32::from(logical.1) / 4;
+        let max_h = i32::from(logical.0) / 4;
+        let edges = [
+            mirui_edges[0].max(native_edges[0]).clamp(0, max_v),
+            mirui_edges[1].max(native_edges[1]).clamp(0, max_h),
+            mirui_edges[2].max(native_edges[2]).clamp(0, max_v),
+            mirui_edges[3].max(native_edges[3]).clamp(0, max_h),
+        ];
         crate::ui::safe_area::publish(logical, edges);
         let insets = SafeAreaInsets {
             top: Fixed::from_int(edges[0]),
@@ -185,6 +259,7 @@ impl MobileGameSurface {
         self.cached_safe_area.set(CachedSafeArea {
             css,
             logical,
+            android_rev,
             insets,
         });
         self.safe_area_dirty.set(false);
@@ -449,6 +524,23 @@ fn build_mobile_host(
             app
         },
     )
+}
+
+/// Receives live Android `WindowInsets` (cutout + gesture/system-bar +
+/// rounded-corner margins) in physical window pixels from `MainActivity`.
+#[cfg(all(feature = "android", target_os = "android"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_host_benign_p0nic_MainActivity_nativeSetSafeAreaInsets(
+    _env: *mut core::ffi::c_void,
+    _class: *mut core::ffi::c_void,
+    win_w: i32,
+    win_h: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+    left: i32,
+) {
+    android_insets::store(win_w, win_h, top, right, bottom, left);
 }
 
 /// Native Android `NativeActivity` entry point invoked by `android-activity`.

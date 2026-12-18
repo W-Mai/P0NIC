@@ -57,7 +57,7 @@ pub fn publish_viewport_size(width: u16, height: u16) {
     // still need the actual height on first layout and after every resize.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
     if width != 0 && height != 0 {
-        super::safe_area::publish((width, height), [0; 4]);
+        super::safe_area::publish_viewport((width, height));
     }
     #[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
     let _ = width;
