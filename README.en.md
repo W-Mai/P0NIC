@@ -6,11 +6,12 @@
 
 <p>
   <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-en.svg" alt="Play in Browser" height="22" /></a>
+  <a href="https://w-mai.itch.io/p0nic"><img src="docs/assets/badge-itch-en.svg" alt="Play & Support on itch.io" height="22" /></a>
   <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-en.svg" alt="Portable Releases" height="22" /></a>
 </p>
 
 <p>
-  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://benign.host/P0NIC/"><strong>Play Instantly in Browser ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>Download Portable Bundles ↗</strong></a>
+  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://benign.host/P0NIC/"><strong>Play Instantly in Browser ↗</strong></a> · <a href="https://w-mai.itch.io/p0nic"><strong>Play on itch.io ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>Download Portable Bundles ↗</strong></a>
 </p>
 
 <a href="https://benign.host/P0NIC/">
@@ -70,7 +71,7 @@ Short on cash for a game-breaking relic? **Put it on Tech Debt!**
 ## Play Now
 
 ### 1. Play in Your Browser / Offline PWA (No Download)
-Jump straight in on desktop or mobile—or install to your Home Screen for offline play: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
+Jump straight in on desktop or mobile—or install to your Home Screen for offline play: **[https://benign.host/P0NIC/](https://benign.host/P0NIC/)** or **[https://w-mai.itch.io/p0nic](https://w-mai.itch.io/p0nic)** (browser play, multi-platform downloads & optional support).
 
 On phones, start with **Auto** for both render resolution and frame rate in **Settings**. The battlefield fills the screen while the HUD, menus and touch controls stay clear of cutouts and gesture areas. Auto follows browser refresh on touch devices. Optional frame caps are **30, 60 and 120 fps**.
 

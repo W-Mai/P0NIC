@@ -6,11 +6,12 @@
 
 <p>
   <a href="https://benign.host/P0NIC/"><img src="docs/assets/badge-play-zh.svg" alt="立即在浏览器开局" height="22" /></a>
+  <a href="https://w-mai.itch.io/p0nic"><img src="docs/assets/badge-itch-zh.svg" alt="在 itch.io 在线试玩与支持" height="22" /></a>
   <a href="https://github.com/W-Mai/P0NIC/releases"><img src="docs/assets/badge-releases-zh.svg" alt="下载桌面绿色包" height="22" /></a>
 </p>
 
 <p>
-  <strong>中文</strong> · <a href="README.en.md">English</a> · <a href="https://benign.host/P0NIC/"><strong>打开浏览器直接开局 ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>下载全平台绿色包 ↗</strong></a>
+  <strong>中文</strong> · <a href="README.en.md">English</a> · <a href="https://benign.host/P0NIC/"><strong>打开浏览器直接开局 ↗</strong></a> · <a href="https://w-mai.itch.io/p0nic"><strong>itch.io 主页 ↗</strong></a> · <a href="https://github.com/W-Mai/P0NIC/releases"><strong>下载全平台绿色包 ↗</strong></a>
 </p>
 
 <a href="https://benign.host/P0NIC/">
@@ -70,7 +71,7 @@
 ## 立刻开玩
 
 ### 1. 网页直玩 / 离线 PWA（免下载）
-点开即玩，电脑与手机皆可随时来一局，也支持添加到主屏幕离线畅玩：**[https://benign.host/P0NIC/](https://benign.host/P0NIC/)**
+点开即玩，电脑与手机皆可随时来一局，也支持添加到主屏幕离线畅玩：**[https://benign.host/P0NIC/](https://benign.host/P0NIC/)** 或 **[https://w-mai.itch.io/p0nic](https://w-mai.itch.io/p0nic)**（itch.io 网页试玩 + 全平台下载与自愿打赏）。
 
 手机建议先把 **设置 → 渲染** 和 **帧率上限** 选为 **自动**。战场和背景铺满屏幕，血条、菜单、按钮和触控区域避开刘海、灵动岛与底部手势区。触屏浏览器的自动帧率跟随浏览器刷新节奏，也可以选 **30、60 或 120 帧** 作为上限。
 

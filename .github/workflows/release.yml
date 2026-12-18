@@ -309,6 +309,7 @@ jobs:
             echo ''
             echo '<p>'
             echo "  <a href=\"https://benign.host/P0NIC/\"><img src=\"${RAW_BASE}/docs/assets/badge-play-zh.svg\" alt=\"Play in Browser\" height=\"22\" /></a>"
+            echo "  <a href=\"https://w-mai.itch.io/p0nic\"><img src=\"${RAW_BASE}/docs/assets/badge-itch-zh.svg\" alt=\"Play on itch.io\" height=\"22\" /></a>"
             echo "  <a href=\"https://github.com/${REPO}/releases/tag/${REL_TAG}\"><img src=\"${RAW_BASE}/docs/assets/badge-releases-zh.svg\" alt=\"Portable Bundles\" height=\"22\" /></a>"
             echo "  <a href=\"https://github.com/W-Mai/mirui\"><img src=\"${RAW_BASE}/docs/assets/badge-engine.svg\" alt=\"mirui Engine\" height=\"22\" /></a>"
             echo "  <img src=\"${RAW_BASE}/docs/assets/badge-rust.svg\" alt=\"Rust 2024\" height=\"22\" />"
